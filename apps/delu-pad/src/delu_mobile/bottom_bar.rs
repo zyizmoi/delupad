@@ -313,6 +313,7 @@ pub(crate) fn phone_bottom_bar(
             d.child(
                 div()
                     .id("bb-speak")
+                    .aria_label("Speak")
                     .debug_selector(|| "bb-speak".into())
                     .flex_none()
                     .size(px(CONTROL))
@@ -362,7 +363,10 @@ pub(crate) fn phone_bottom_bar(
                 .flex_none()
                 .h(px(CONTROL))
                 .when(width >= TIGHT_BELOW, |d| d.px(px(18.)))
-                .when(width < TIGHT_BELOW, |d| d.w(px(CONTROL)))
+                // only the tick fits
+                .when(width < TIGHT_BELOW, |d| {
+                    d.w(px(CONTROL)).aria_label("Check me")
+                })
                 .rounded_full()
                 .bg(delu::color(Token::Hl))
                 .border_1()

@@ -711,28 +711,29 @@ impl Editor {
                                 .px(px(3.))
                                 .py(px(6.))
                                 .when(*parent, |d| {
-                                    d.child(
-                                        div()
-                                            .size(px(10.))
-                                            .when(!folded, |d| {
-                                                d.opacity(0.)
-                                                    .group_hover(group.clone(), |s| s.opacity(1.))
-                                            })
-                                            .child(
-                                                icon(
-                                                    if folded {
-                                                        "triangle-right"
-                                                    } else {
-                                                        "triangle-down"
-                                                    },
-                                                    10.,
-                                                    Theme::icon(),
-                                                )
-                                                .hover(|s| s.text_color(Theme::text())),
-                                            ),
-                                    )
-                                    .on_click(
-                                        move |_, _, cx| {
+                                    d.aria_label(if folded { "Unfold" } else { "Fold" })
+                                        .child(
+                                            div()
+                                                .size(px(10.))
+                                                .when(!folded, |d| {
+                                                    d.opacity(0.).group_hover(group.clone(), |s| {
+                                                        s.opacity(1.)
+                                                    })
+                                                })
+                                                .child(
+                                                    icon(
+                                                        if folded {
+                                                            "triangle-right"
+                                                        } else {
+                                                            "triangle-down"
+                                                        },
+                                                        10.,
+                                                        Theme::icon(),
+                                                    )
+                                                    .hover(|s| s.text_color(Theme::text())),
+                                                ),
+                                        )
+                                        .on_click(move |_, _, cx| {
                                             cx.stop_propagation();
                                             ent2.update(cx, |ed, cx| {
                                                 if !ed.cat_collapsed.remove(&id) {
@@ -740,8 +741,7 @@ impl Editor {
                                                 }
                                                 cx.notify();
                                             });
-                                        },
-                                    )
+                                        })
                                 }),
                         )
                         .child(

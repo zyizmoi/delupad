@@ -2511,6 +2511,7 @@ impl Workspace {
                 crate::design::Button::ghost("gs-close")
                     .sized(crate::design::ButtonSize::Sm)
                     .icon("x")
+                    .aria_label("Close")
                     .debug_selector(|| "gs-close-x".into())
                     .on_click(cx.listener(|w, _, window, cx| {
                         cx.stop_propagation();

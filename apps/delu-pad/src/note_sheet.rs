@@ -749,6 +749,7 @@ fn compact_sheet(
                         .debug_selector(|| "note-sheet-close".into())
                         .sized(crate::design::ButtonSize::Sm)
                         .icon("x")
+                        .aria_label("Close")
                         .on_click(cx.listener(|w, _, _, cx| w.close_note_sheet(cx))),
                 ),
         )

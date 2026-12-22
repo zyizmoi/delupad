@@ -958,7 +958,12 @@ fn the_skipped_folders_say_delu_never_reads_them_by_itself(cx: &mut TestAppConte
 }
 
 /// Scrolls OpenCode Go's Add key to `at` points down the screen and presses it.
-fn press_add_key(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32), at: f32) {
+pub(super) fn press_add_key(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    at: f32,
+) {
     // its terms box stands before the field until accepted
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.reader.opencode_terms = true, cx)

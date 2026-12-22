@@ -1735,6 +1735,7 @@ impl Workspace {
             .sized(crate::design::ButtonSize::Xs)
             .relative()
             .icon("ellipsis")
+            .aria_label(format!("More for {}", e.title))
             .has_popup()
             .selected(open)
             .child(

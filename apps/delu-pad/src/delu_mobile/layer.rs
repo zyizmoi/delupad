@@ -599,6 +599,23 @@ pub(crate) fn bar_item(
         .gap(px(7.))
         .cursor_pointer()
         .text_color(delu::color(Token::Ink))
+        // some show a glyph alone, so each says what it does
+        .aria_label(match item {
+            BarItem::Highlight => "Highlight",
+            BarItem::Note => "Note",
+            BarItem::Copy => "Copy",
+            BarItem::CopyAll => "Copy all",
+            BarItem::Cut => "Cut",
+            BarItem::Paste => "Paste",
+            BarItem::Bold => "Bold",
+            BarItem::Italic => "Italic",
+            BarItem::LinkStep => "Link",
+            BarItem::LinkNote => "Link to a note",
+            BarItem::LinkWeb => "Link to a website",
+            BarItem::Aa => "Format",
+            BarItem::Back => "Back",
+            BarItem::AttachHere => "Attach here",
+        })
         .on_click(move |_, w, cx| p(item, w, cx));
     let ico = |name: &str| crate::design::icon(name, 18., delu::color(Token::Ink));
     let name = match item {

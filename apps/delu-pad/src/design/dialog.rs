@@ -126,6 +126,7 @@ fn close_button(on_close: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>) -> im
     super::Button::ghost("dialog-close")
         .sized(super::ButtonSize::Sm)
         .icon("x")
+        .aria_label("Close")
         .absolute()
         .top(px(16.))
         .right(px(16.))
@@ -158,6 +159,7 @@ impl RenderOnce for Dialog {
         // DialogTitle text-sm `leading-none`; AlertDialogTitle text-lg (its line, 28); a long one (a
         // document's name in 是否删除) wraps, as shadcn's does (#521)
         let (title_size, title_line) = if alert { (18., 28.) } else { (g.text, g.text) };
+        let named = title.clone();
         let header = (title.is_some() || description.is_some()).then(|| {
             div()
                 .flex()
@@ -183,44 +185,50 @@ impl RenderOnce for Dialog {
                 })
         });
         let d = under(base, |d| {
-            d.occlude()
-                .w(px(if alert { 512. } else { 448. }))
-                .max_w(px(max_w))
-                .max_h(px(max_h))
-                .bg(color::popover())
-                .rounded(px(g.dialog_r))
-                .shadow(shadow::dialog())
-                .p(px(g.dialog_pad))
-                .flex()
-                .flex_col()
-                .gap(px(g.dialog_gap))
-                .font_family(crate::theme::ui_family())
-                .text_size(px(g.text))
-                .line_height(px(super::text::SM_LINE))
-                .text_color(color::foreground())
-                .children(header)
-                .children(children)
-                .when(cfg!(test), |d| d.debug_selector(|| "dialog-card".into()))
-                .children(footer)
-                .when_some(close, |d, f| d.relative().child(close_button(f)))
-                .when(escape.is_some() || enter.is_some(), |d| {
-                    d.on_key_down(move |e, window, cx| {
-                        let f = match e.keystroke.key.as_str() {
-                            "escape" => escape.as_ref(),
-                            "enter"
-                                if !e.keystroke.modifiers.modified()
-                                    && !super::focus::on_button(window) =>
-                            {
-                                enter.as_ref()
-                            }
-                            _ => None,
-                        };
-                        if let Some(f) = f {
-                            cx.stop_propagation();
-                            f(window, cx);
+            d.role(if alert {
+                Role::AlertDialog
+            } else {
+                Role::Dialog
+            })
+            .when_some(named, |d, t| d.aria_label(t))
+            .occlude()
+            .w(px(if alert { 512. } else { 448. }))
+            .max_w(px(max_w))
+            .max_h(px(max_h))
+            .bg(color::popover())
+            .rounded(px(g.dialog_r))
+            .shadow(shadow::dialog())
+            .p(px(g.dialog_pad))
+            .flex()
+            .flex_col()
+            .gap(px(g.dialog_gap))
+            .font_family(crate::theme::ui_family())
+            .text_size(px(g.text))
+            .line_height(px(super::text::SM_LINE))
+            .text_color(color::foreground())
+            .children(header)
+            .children(children)
+            .when(cfg!(test), |d| d.debug_selector(|| "dialog-card".into()))
+            .children(footer)
+            .when_some(close, |d, f| d.relative().child(close_button(f)))
+            .when(escape.is_some() || enter.is_some(), |d| {
+                d.on_key_down(move |e, window, cx| {
+                    let f = match e.keystroke.key.as_str() {
+                        "escape" => escape.as_ref(),
+                        "enter"
+                            if !e.keystroke.modifiers.modified()
+                                && !super::focus::on_button(window) =>
+                        {
+                            enter.as_ref()
                         }
-                    })
+                        _ => None,
+                    };
+                    if let Some(f) = f {
+                        cx.stop_propagation();
+                        f(window, cx);
+                    }
                 })
+            })
         });
         // it fades in and rises 8 px into place, once (design/motion.md)
         super::base::Raised(

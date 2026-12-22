@@ -1,0 +1,901 @@
+gpui: clickable elements are in the accessibility tree and named by their text, covered ones are left out, and Android publishes the tree (accesskit 0.25)
+
+diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
+index c66b07ff00e4f7332e02752358a311123683365b..4063a23307c4c995896b53e55a02019c7d3268f1 100644
+--- a/crates/gpui/Cargo.toml
++++ b/crates/gpui/Cargo.toml
+@@ -68,7 +68,7 @@ hot-reload = [
+ path = "src/gpui.rs"
+ 
+ [dependencies]
+-accesskit.workspace = true
++accesskit = { version = "0.25.2", features = ["enumn"] }
+ anyhow.workspace = true
+ async-task.workspace = true
+ backtrace.workspace = true
+diff --git a/crates/gpui/src/element.rs b/crates/gpui/src/element.rs
+index e81be0c5482a07537ca3d12467581d2f87cc7abe..5e2316a2bf2b9bc722b2b3f821250e87abfdef4d 100644
+--- a/crates/gpui/src/element.rs
++++ b/crates/gpui/src/element.rs
+@@ -454,7 +454,12 @@ impl<E: Element> Drawable<E> {
+                             });
+                             self.element.write_a11y_info(&mut node);
+                             window.a11y.node_bounds.insert(node_id, bounds);
+-                            pushed_a11y_node = window.a11y.nodes.push(node_id, node);
++                            // delu: a11y-names
++                            pushed_a11y_node = if role == accesskit::Role::GenericContainer {
++                                window.a11y.nodes.push_provisional(node_id, node)
++                            } else {
++                                window.a11y.nodes.push(node_id, node)
++                            };
+                             #[cfg(debug_assertions)]
+                             if pushed_a11y_node {
+                                 let view = window
+@@ -511,6 +516,10 @@ impl<E: Element> Drawable<E> {
+                         self.element
+                             .a11y_synthetic_children(&mut prepaint, &mut builder);
+                     }
++                    // delu: a11y-names
++                    let on_screen = window.content_mask().bounds.contains(&bounds.center());
++                    let hitboxes = window.next_frame.hitboxes.len();
++                    window.a11y.nodes.mark_extent(hitboxes, on_screen);
+                     window.a11y.nodes.pop();
+                 }
+ 
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 9681101cdc72dec771ed1acfeed08c704cead7f4..f88511184e04b422dd368742c1a390ce4705d001 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -810,6 +810,14 @@ pub trait InteractiveElement: Sized {
+     /// Retrieve the interactivity state associated with this element
+     fn interactivity(&mut self) -> &mut Interactivity;
+ 
++    /// delu: a11y-names — the title of the setting or form row this element holds. A control in it
++    /// that shows no name of its own is called by it, and one that shows only its value (a menu's
++    /// trigger) by both: "Shortcuts, Standard".
++    fn a11y_field(mut self, title: impl Into<SharedString>) -> Self {
++        self.interactivity().aria.field = Some(title.into());
++        self
++    }
++
+     /// Assign this element to a group of elements that can be styled together
+     fn group(mut self, group: impl Into<SharedString>) -> Self {
+         self.interactivity().group = Some(group.into());
+@@ -1426,6 +1434,25 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+         self
+     }
+ 
++    /// delu: a11y-names — the name to use when no [`Self::aria_label`] is given, over the text
++    /// inside the element: a tooltip, which is how an icon-only control is named.
++    fn a11y_name_fallback(mut self, name: impl Into<SharedString>) -> Self {
++        self.interactivity().aria.name_fallback = Some(name.into());
++        self
++    }
++
++    /// delu: a11y-names — mark this element as a control that cannot be used now.
++    fn aria_disabled(mut self, disabled: bool) -> Self {
++        self.interactivity().aria.disabled = disabled;
++        self
++    }
++
++    /// delu: a11y-names — have changes to this element's name announced without it being focused.
++    fn aria_live(mut self, live: accesskit::Live) -> Self {
++        self.interactivity().aria.live = Some(live);
++        self
++    }
++
+     /// Set the accessible description for this element. Unlike the label (which
+     /// names the element), the description provides supplementary information
+     /// that assistive technology announces after the name, role, and value -
+@@ -2052,9 +2079,16 @@ impl Element for Div {
+     fn a11y_role(&self) -> Option<accesskit::Role> {
+         // Nodes with `GenericContainer` should never be reported to accesskit.
+         // Equivalent to an HTML div with no role.
+-        self.interactivity
+-            .override_role
+-            .filter(|role| *role != accesskit::Role::GenericContainer)
++        match self.interactivity.override_role {
++            Some(accesskit::Role::GenericContainer) => None,
++            Some(role) => Some(role),
++            // delu: a11y-names — a clickable element with no role gets a node, which becomes a
++            // button if it turns out to have a name (its label, its fallback or the text in it).
++            None => self
++                .interactivity
++                .is_clickable()
++                .then_some(accesskit::Role::GenericContainer),
++        }
+     }
+ 
+     fn write_a11y_info(&self, node: &mut accesskit::Node) {
+@@ -2260,6 +2294,11 @@ pub(crate) struct AriaProperties {
+     pub(crate) column_index: Option<usize>,
+     pub(crate) row_count: Option<usize>,
+     pub(crate) column_count: Option<usize>,
++    // delu: a11y-names
++    pub(crate) name_fallback: Option<SharedString>,
++    pub(crate) field: Option<SharedString>,
++    pub(crate) disabled: bool,
++    pub(crate) live: Option<accesskit::Live>,
+ }
+ 
+ /// The interactivity struct. Powers all of the general-purpose
+@@ -2576,9 +2615,18 @@ impl Interactivity {
+ 
+                             let scroll_offset =
+                                 self.clamp_scroll_position(bounds, &style, window, cx);
++                            // delu: a11y-names
++                            let outer = self
++                                .aria
++                                .field
++                                .as_ref()
++                                .map(|name| window.a11y.nodes.set_field(Some(name.clone())));
+                             let result = window.with_element_opacity(style.opacity, |window| {
+                                 f(&style, scroll_offset, hitbox, window, cx)
+                             });
++                            if let Some(outer) = outer {
++                                window.a11y.nodes.set_field(outer);
++                            }
+                             (result, element_state)
+                         },
+                     )
+@@ -3760,13 +3808,34 @@ impl Interactivity {
+         style
+     }
+ 
++    /// delu: a11y-names — whether a press on this element does something a screen reader should
++    /// offer. A mouse-down listener alone also marks drag areas and layers that swallow presses, so
++    /// those count only when they were given a name or look like a control: a hover style, or a
++    /// cursor on an element that blocks nothing.
++    fn is_clickable(&self) -> bool {
++        !self.click_listeners.is_empty()
++            || (!self.mouse_down_listeners.is_empty()
++                && (self.aria.label.is_some()
++                    || self.aria.name_fallback.is_some()
++                    || self.hover_style.is_some()
++                    || (self.base_style.mouse_cursor.is_some()
++                        && self.hitbox_behavior == HitboxBehavior::Normal)))
++    }
++
+     pub(crate) fn write_a11y_info(&self, node: &mut accesskit::Node) {
+         if let Some(id) = &self.aria.author_id {
+             node.set_author_id(id.to_string());
+         }
+-        if let Some(label) = &self.aria.label {
++        // delu: a11y-names
++        if let Some(label) = self.aria.label.as_ref().or(self.aria.name_fallback.as_ref()) {
+             node.set_label(label.to_string());
+         }
++        if self.aria.disabled {
++            node.set_disabled();
++        }
++        if let Some(live) = self.aria.live {
++            node.set_live(live);
++        }
+         if let Some(description) = &self.aria.description {
+             node.set_description(description.to_string());
+         }
+@@ -3824,7 +3893,9 @@ impl Interactivity {
+         if let Some(count) = self.aria.column_count {
+             node.set_column_count(count);
+         }
+-        if !self.click_listeners.is_empty() {
++        // delu: a11y-names — a press is a mouse down and up, so an element that answers the down
++        // alone (a toolbar button that must not take focus) is pressable too.
++        if !self.click_listeners.is_empty() || !self.mouse_down_listeners.is_empty() {
+             node.add_action(accesskit::Action::Click);
+         }
+         if self.tracked_focus_handle.is_some() || self.focusable {
+diff --git a/crates/gpui/src/elements/text.rs b/crates/gpui/src/elements/text.rs
+index 096e3040f22bd90ab5d5af3e1c762bbfa3e0984f..641588a40cc2a69eb00ca5a4fed7de753cbad148 100644
+--- a/crates/gpui/src/elements/text.rs
++++ b/crates/gpui/src/elements/text.rs
+@@ -273,9 +273,10 @@ impl Element for &'static str {
+         _inspector_id: Option<&InspectorElementId>,
+         bounds: Bounds<Pixels>,
+         text_layout: &mut Self::RequestLayoutState,
+-        _window: &mut Window,
++        window: &mut Window,
+         _cx: &mut App,
+     ) {
++        window.a11y_text(self); // delu: a11y-names
+         text_layout.prepaint(bounds, self)
+     }
+ 
+@@ -339,9 +340,10 @@ impl Element for SharedString {
+         _inspector_id: Option<&InspectorElementId>,
+         bounds: Bounds<Pixels>,
+         text_layout: &mut Self::RequestLayoutState,
+-        _window: &mut Window,
++        window: &mut Window,
+         _cx: &mut App,
+     ) {
++        window.a11y_text(self); // delu: a11y-names
+         text_layout.prepaint(bounds, self.as_ref())
+     }
+ 
+@@ -557,9 +559,10 @@ impl Element for StyledText {
+         _inspector_id: Option<&InspectorElementId>,
+         bounds: Bounds<Pixels>,
+         _: &mut Self::RequestLayoutState,
+-        _window: &mut Window,
++        window: &mut Window,
+         _cx: &mut App,
+     ) {
++        window.a11y_text(&self.text); // delu: a11y-names
+         self.layout.prepaint(bounds, &self.text)
+     }
+ 
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+index 966ea46bc9667f13a5743f8d6a71e317a3ffef3e..afe90dc58857e4179c4707ef55c018f1e7dc5150 100644
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -117,7 +117,7 @@ pub mod private {
+ #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_family = "wasm"))]
+ pub use queue::{PriorityQueueReceiver, PriorityQueueSender};
+ 
+-pub use accesskit::{Action as AccessibleAction, Orientation, Role, Toggled};
++pub use accesskit::{Action as AccessibleAction, Live, Orientation, Role, Toggled};
+ pub use action::*;
+ pub use anyhow::Result;
+ pub use app::*;
+diff --git a/crates/gpui/src/view.rs b/crates/gpui/src/view.rs
+index ac8a3dc1373ae3d2154889aa14e8bdd0e96f5e50..2548afa1ae80129491d3481401819d0a62b749ae 100644
+--- a/crates/gpui/src/view.rs
++++ b/crates/gpui/src/view.rs
+@@ -641,6 +641,9 @@ fn prepaint_view(
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
++                    // delu: a11y-names — a replayed view pushes no nodes, so it would drop out of
++                    // the accessibility tree for as long as it stays cached.
++                    && !window.a11y.is_active()
+                 {
+                     #[cfg(feature = "render-counts")]
+                     crate::render_counts::reuse(entity_id); // delu:
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index e2f647b887661b915c9a9561e6bb401c93c67ec3..3387fe6fdcb85e771f268bf9c8e5584d59430e91 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -2171,7 +2171,7 @@ impl Window {
+             }
+             let initial_tree = accesskit::TreeUpdate {
+                 nodes: vec![(ROOT_NODE_ID, initial_root_node)],
+-                tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
++                tree: Some(accesskit::TreeInfo::new(ROOT_NODE_ID)),
+                 tree_id: accesskit::TreeId::ROOT,
+                 focus: ROOT_NODE_ID,
+             };
+@@ -4918,7 +4918,7 @@ impl Window {
+                 tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
+             };
+             // clear the builder state regardless
+-            let tree_update = self.a11y.end_frame(frame_info);
++            let tree_update = self.a11y.end_frame(frame_info, &self.next_frame.hitboxes);
+ 
+             if should_send_a11y_update {
+                 log::debug!(
+@@ -9132,6 +9132,50 @@ impl Window {
+         self.a11y.is_active()
+     }
+ 
++    /// delu: a11y-names — text being drawn, for the name of the element it is drawn in. Elements
++    /// that draw their own text call this while prepainting; GPUI's text elements already do.
++    pub fn a11y_text(&mut self, text: &str) {
++        if self.a11y.is_active() {
++            self.a11y.nodes.add_text(text);
++        }
++    }
++
++    /// delu: a11y-names — for an element that only draws a switch, a checkbox or a radio: the
++    /// enclosing row that takes the press is told to a screen reader as that control, and as on or
++    /// off. Called while prepainting.
++    pub fn a11y_control(&mut self, role: accesskit::Role, state: accesskit::Toggled) {
++        if self.a11y.is_active() {
++            self.a11y.nodes.set_control(role, state);
++        }
++    }
++
++    /// delu: a11y-names — for tests: switches the accessibility tree on, as a screen reader does.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn activate_a11y_for_test(&mut self) {
++        self.a11y.activate_for_test();
++        self.refresh();
++    }
++
++    /// delu: a11y-names — for tests: the tree the last frame sent to the platform.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn a11y_tree_for_test(&self) -> Option<accesskit::TreeUpdate> {
++        self.a11y.last_update_for_test()
++    }
++
++    /// delu: a11y-names — for tests: a screen reader's press on a node.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn a11y_press_for_test(&mut self, node: accesskit::NodeId, cx: &mut App) {
++        self.handle_a11y_action(
++            accesskit::ActionRequest {
++                action: accesskit::Action::Click,
++                target_tree: accesskit::TreeId::ROOT,
++                target_node: node,
++                data: None,
++            },
++            cx,
++        );
++    }
++
+     /// Debug representation of the last frame's accessibility information.
+     pub fn debug_a11y_tree_json(&self) -> Option<String> {
+         self.a11y.debug_tree_json()
+diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
+index 882e661f1f94c4df14d8aee90b31371be5032cd6..7e3cb1bce2ea7942f1c69d8476c5a5f1e8067574 100644
+--- a/crates/gpui/src/window/a11y.rs
++++ b/crates/gpui/src/window/a11y.rs
+@@ -104,8 +104,8 @@ use crate::*;
+ 
+ pub(crate) mod debug;
+ 
+-use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
+-use accesskit::{Action, NodeId, TreeUpdate};
++use crate::{App, Bounds, FocusId, Hitbox, HitboxBehavior, Pixels, SharedString, Window};
++use accesskit::{Action, NodeId, Role, Toggled, TreeUpdate};
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use smallvec::SmallVec;
+ use std::hash::{Hash, Hasher};
+@@ -247,7 +247,13 @@ impl A11y {
+             // The focused element is properly exposed; reset the dedup so a
+             // later focus on a node-less element logs again.
+             self.last_focus_without_node = None;
+-            self.nodes.set_focus(node_id);
++            // delu: a11y-names — a node made up for a clickable element takes the focus only if
++            // it ends up with a name and nothing with a role of its own claims it.
++            if self.nodes.provisional.contains(&node_id) {
++                self.nodes.provisional_focus.get_or_insert(node_id);
++            } else {
++                self.nodes.set_focus(node_id);
++            }
+         } else {
+             // The element registered a focus handle and an id, but never got a
+             // node because it has no role.
+@@ -282,7 +288,12 @@ impl A11y {
+     }
+ 
+     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
+-    pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
++    pub(crate) fn end_frame(
++        &mut self,
++        frame: debug::FrameDebugInfo,
++        hitboxes: &[Hitbox],
++    ) -> TreeUpdate {
++        self.nodes.hide_unreachable(&self.node_bounds, hitboxes); // delu: a11y-names
+         let update = self.nodes.finalize();
+         self.debug.capture(
+             &update,
+@@ -296,11 +307,43 @@ impl A11y {
+         update
+     }
+ 
++    /// delu: a11y-names — switches the tree on, as a screen reader's first request does.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn activate_for_test(&self) {
++        self.active_flag.store(true, Ordering::SeqCst);
++    }
++
++    /// delu: a11y-names — the last tree sent.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn last_update_for_test(&self) -> Option<TreeUpdate> {
++        self.debug.last_update()
++    }
++
+     pub(crate) fn debug_tree_json(&self) -> Option<String> {
+         self.debug.to_json()
+     }
+ }
+ 
++/// delu: a11y-names — the roles whose name is the text inside them when none is given.
++fn named_by_content(role: Role) -> bool {
++    matches!(
++        role,
++        // A clickable element with no role of its own is pushed as a generic container.
++        Role::GenericContainer
++            | Role::Button
++            | Role::CheckBox
++            | Role::Link
++            | Role::ListBoxOption
++            | Role::MenuItem
++            | Role::MenuItemCheckBox
++            | Role::MenuItemRadio
++            | Role::RadioButton
++            | Role::Status
++            | Role::Switch
++            | Role::Tab
++    )
++}
++
+ /// Builder API for synthetic children. See the docs for
+ /// [`Element::a11y_synthetic_children`].
+ pub struct A11ySubtreeBuilder<'a> {
+@@ -377,6 +420,17 @@ pub(crate) struct A11yNodeBuilder {
+     /// `FxHashMap<NodeId, Node>` to remove the need for `seen_ids`
+     all_nodes: Vec<(NodeId, accesskit::Node)>,
+     seen_ids: FxHashSet<NodeId>,
++    /// delu: a11y-names — beside `nodes_stack`: the text drawn inside a node that takes its name
++    /// from its content, `None` for one that does not.
++    content: SmallVec<[Option<String>; 16]>,
++    /// delu: a11y-names — for each popped element: its place in `all_nodes`, how many hitboxes
++    /// existed when its subtree was done, and whether its centre was inside its content mask.
++    extents: Vec<(usize, usize, bool)>,
++    /// delu: a11y-names — nodes made up for clickable elements, and the first that had the focus.
++    provisional: FxHashSet<NodeId>,
++    provisional_focus: Option<NodeId>,
++    /// delu: a11y-names — the row title the nodes being pushed stand under.
++    field: Option<SharedString>,
+     /// The node that GPUI considers focused. Note that this may be different to
+     /// what is reported to accesskit - see [`Self::active_descendant`]
+     focus: Option<NodeId>,
+@@ -396,6 +450,11 @@ impl A11yNodeBuilder {
+             nodes_stack: SmallVec::new(),
+             all_nodes: Vec::new(),
+             seen_ids: FxHashSet::default(),
++            content: SmallVec::new(),
++            extents: Vec::new(),
++            provisional: FxHashSet::default(),
++            provisional_focus: None,
++            field: None,
+             focus: None,
+             active_descendant: None,
+             #[cfg(debug_assertions)]
+@@ -437,10 +496,117 @@ impl A11yNodeBuilder {
+             parent.push_child(id);
+         }
+         self.ids_stack.push(id);
++        self.content
++            .push((node.label().is_none() && named_by_content(node.role())).then(String::new));
+         self.nodes_stack.push(node);
+         true
+     }
+ 
++    /// delu: a11y-names — [`Self::push`] for a node GPUI made up for a clickable element: two
++    /// elements with one id were harmless before it had a node, so the second is just left out.
++    pub(crate) fn push_provisional(&mut self, id: NodeId, node: accesskit::Node) -> bool {
++        let pushed = !self.seen_ids.contains(&id) && self.push(id, node);
++        if pushed {
++            self.provisional.insert(id);
++        }
++        pushed
++    }
++
++    /// delu: a11y-names — adds drawn text to the name of the nearest node that takes its name from
++    /// its content.
++    pub(crate) fn add_text(&mut self, text: &str) {
++        let text = text.trim();
++        if text.is_empty() {
++            return;
++        }
++        for (node, content) in self.nodes_stack.iter().zip(&mut self.content).rev() {
++            // A text element's own node is no name of its own: its parent's is.
++            if node.role() == Role::Label {
++                continue;
++            }
++            if let Some(content) = content {
++                if !content.is_empty() {
++                    content.push(' ');
++                }
++                content.push_str(text);
++            }
++            return;
++        }
++    }
++
++    /// delu: a11y-names — sets the row title, and returns the one it replaces.
++    pub(crate) fn set_field(&mut self, field: Option<SharedString>) -> Option<SharedString> {
++        std::mem::replace(&mut self.field, field)
++    }
++
++    /// delu: a11y-names — makes the nearest node that can be a control an on/off one.
++    pub(crate) fn set_control(&mut self, role: Role, state: Toggled) {
++        if let Some(node) = self
++            .nodes_stack
++            .iter_mut()
++            .rev()
++            .find(|node| node.role() != Role::Label)
++            && named_by_content(node.role())
++        {
++            node.set_role(role);
++            node.set_toggled(state);
++        }
++    }
++
++    /// delu: a11y-names — gives a named, made-up node the focus nothing else claimed.
++    fn resolve_provisional_focus(&mut self) {
++        if let Some(id) = self.provisional_focus
++            && self.focus.is_none()
++            && self
++                .all_nodes
++                .iter()
++                .any(|(node_id, node)| *node_id == id && node.role() != Role::GenericContainer)
++        {
++            self.focus = Some(id);
++        }
++    }
++
++    /// delu: a11y-names — notes where the node about to be popped ends.
++    pub(crate) fn mark_extent(&mut self, hitboxes: usize, on_screen: bool) {
++        self.extents.push((self.all_nodes.len(), hitboxes, on_screen));
++    }
++
++    /// delu: a11y-names — takes out of the tree what a finger cannot reach: a node scrolled out of
++    /// its content mask, or with a blocking layer (a sheet, a drawer, a menu) painted over its
++    /// centre after it. An action is a press at that centre, so it would land on the layer. The
++    /// node's children stay and are judged on their own.
++    fn hide_unreachable(
++        &mut self,
++        bounds: &FxHashMap<NodeId, Bounds<Pixels>>,
++        hitboxes: &[Hitbox],
++    ) {
++        self.resolve_provisional_focus();
++        for &(index, end, on_screen) in &self.extents {
++            let Some((id, node)) = self.all_nodes.get_mut(index) else {
++                continue;
++            };
++            let covered = !on_screen
++                || bounds.get(id).is_some_and(|bounds| {
++                    let centre = bounds.center();
++                    hitboxes.get(end..).unwrap_or_default().iter().any(|above| {
++                        above.behavior != HitboxBehavior::Normal
++                            && above
++                                .bounds
++                                .intersect(&above.content_mask.bounds)
++                                .contains(&centre)
++                    })
++                });
++            if covered {
++                node.set_role(Role::GenericContainer);
++                node.clear_actions();
++                node.clear_live();
++                if self.focus == Some(*id) {
++                    self.focus = None;
++                }
++            }
++        }
++    }
++
+     /// Add a leaf node as a child of the current top-of-stack node, without
+     /// pushing it onto the stack. Semantically equivalent to a [`Self::push`]
+     /// followed by a [`Self::pop`].
+@@ -467,7 +633,19 @@ impl A11yNodeBuilder {
+     pub(crate) fn pop(&mut self) {
+         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
+ 
+-        if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
++        if let (Some(id), Some(mut node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
++            // delu: a11y-names
++            if let Some(Some(text)) = self.content.pop() {
++                match &self.field {
++                    Some(field) if text.is_empty() => node.set_label(field.to_string()),
++                    Some(field) => node.set_label(format!("{field}, {text}")),
++                    None if !text.is_empty() => node.set_label(text),
++                    None => {}
++                }
++            }
++            if node.role() == Role::GenericContainer && node.label().is_some() {
++                node.set_role(Role::Button);
++            }
+             self.all_nodes.push((id, node));
+         }
+     }
+@@ -478,6 +656,11 @@ impl A11yNodeBuilder {
+         self.ids_stack.clear();
+         self.nodes_stack.clear();
+         self.seen_ids.clear();
++        self.content.clear();
++        self.extents.clear();
++        self.provisional.clear();
++        self.provisional_focus = None;
++        self.field = None;
+         #[cfg(debug_assertions)]
+         self.node_info.clear();
+         let mut root_node = accesskit::Node::new(accesskit::Role::Window);
+@@ -486,6 +669,7 @@ impl A11yNodeBuilder {
+         }
+ 
+         self.ids_stack.push(ROOT_NODE_ID);
++        self.content.push(None);
+         self.nodes_stack.push(root_node);
+         self.focus = None;
+         self.active_descendant = None;
+@@ -580,7 +764,7 @@ impl A11yNodeBuilder {
+         let nodes = std::mem::take(&mut self.all_nodes);
+         let update = TreeUpdate {
+             nodes,
+-            tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
++            tree: Some(accesskit::TreeInfo::new(ROOT_NODE_ID)),
+             tree_id: accesskit::TreeId::ROOT,
+             focus,
+         };
+diff --git a/crates/gpui/src/window/a11y/debug.rs b/crates/gpui/src/window/a11y/debug.rs
+index e184c3f5536c2351f83327e6f119cd9432afe781..f403a4fed81eb3e9ab475df787d271e821aeb784 100644
+--- a/crates/gpui/src/window/a11y/debug.rs
++++ b/crates/gpui/src/window/a11y/debug.rs
+@@ -68,6 +68,12 @@ pub(crate) struct A11yDebug {
+ }
+ 
+ impl A11yDebug {
++    /// delu: a11y-names — the last tree sent, for tests.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn last_update(&self) -> Option<TreeUpdate> {
++        self.last_tree_update.clone()
++    }
++
+     pub(crate) fn capture(
+         &mut self,
+         update: &TreeUpdate,
+diff --git a/crates/gpui_platform_android/Cargo.toml b/crates/gpui_platform_android/Cargo.toml
+index c8c3b2272962c18d26ced988f6daef97b6b3aa2a..0fcd25ea7fb700508fd335e29f66137c13af247f 100644
+--- a/crates/gpui_platform_android/Cargo.toml
++++ b/crates/gpui_platform_android/Cargo.toml
+@@ -32,3 +32,7 @@ ndk = "0.9"
+ android-activity = { version = "0.6", features = ["game-activity"] }
+ # Matches the version android-activity uses, so the JNI types are shared.
+ jni = "0.22"
++# The accessibility tree, published to Android (TalkBack). The adapter's Java delegate is loaded
++# from the dex it embeds, so the app needs no class of its own for it.
++accesskit = "0.25.2"
++accesskit_android = { version = "0.10.0", features = ["embedded-dex"] }
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index bd0342b1eb16a7d28872237bbb935e1439da5f72..8e9609b1e1076c873a7368df3ae42130a329f3bc 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -2,6 +2,7 @@
+ // of the platform owns its own file, the `pub use` re-exports below collapse
+ // them under `crate::android::*` so the `Platform` impl in `platform.rs` can
+ // say `super::AndroidWindow` etc.
++mod a11y;
+ mod app;
+ mod back_dispatch;
+ #[cfg(feature = "trace-slices")]
+diff --git a/crates/gpui_platform_android/src/android/a11y.rs b/crates/gpui_platform_android/src/android/a11y.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..98351c9055ad41203cfe6e8c5b28ec515827f2fc
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/a11y.rs
+@@ -0,0 +1,135 @@
++//! delu: a11y-names — GPUI's accessibility tree, published to Android (TalkBack, UI Automator).
++//!
++//! AccessKit's Android adapter installs an accessibility delegate on GameActivity's surface view.
++//! Nothing is built until a service asks for a node; from then on GPUI sends one tree per frame.
++//! The adapter has no word for "accessibility was switched off", so each update asks Android
++//! first: when it is off, GPUI is told to stop building the tree and the adapter is replaced, so
++//! the next service starts from a fresh one. No frame is drawn for this, and nothing runs while
++//! the tree is off.
++
++use std::sync::Arc;
++
++use accesskit::{ActionHandler, ActionRequest, ActivationHandler, Rect, TreeUpdate};
++use accesskit_android::InjectingAdapter;
++use anyhow::{Context as _, Result};
++use gpui::A11yCallbacks;
++use jni::{
++    Env, jni_sig, jni_str,
++    objects::{Global, JObject},
++};
++use parking_lot::Mutex;
++
++/// GPUI's callbacks, shared by the adapter's handlers (called on the UI thread) and the window.
++type Callbacks = Arc<Mutex<A11yCallbacks>>;
++
++struct Activation(Callbacks);
++
++impl ActivationHandler for Activation {
++    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
++        (self.0.lock().activation)()
++    }
++}
++
++struct Actions(Callbacks);
++
++impl ActionHandler for Actions {
++    fn do_action(&mut self, request: ActionRequest) {
++        (self.0.lock().action)(request);
++    }
++}
++
++/// One window's tree on its way to Android.
++pub(crate) struct Accessibility {
++    callbacks: Callbacks,
++    /// The system's `AccessibilityManager`.
++    manager: Global<JObject<'static>>,
++    /// `None` only if installing a fresh adapter failed.
++    adapter: Option<InjectingAdapter>,
++}
++
++impl Accessibility {
++    pub(crate) fn new(callbacks: A11yCallbacks) -> Result<Self> {
++        let callbacks = Arc::new(Mutex::new(callbacks));
++        let app = super::android_app().context("no AndroidApp")?;
++        let (manager, adapter) = super::with_activity(&app, |env, activity| {
++            let name = env.new_string("accessibility")?;
++            let manager = env
++                .call_method(
++                    activity,
++                    jni_str!("getSystemService"),
++                    jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
++                    &[(&name).into()],
++                )?
++                .l()?;
++            let manager = env.new_global_ref(manager)?;
++            Ok((manager, inject(env, activity, &callbacks)?))
++        })?;
++        Ok(Self {
++            callbacks,
++            manager,
++            adapter: Some(adapter),
++        })
++    }
++
++    /// Publishes one frame's tree. `size` is the surface's, in device pixels.
++    pub(crate) fn update(&mut self, mut update: TreeUpdate, size: (f64, f64)) {
++        let app = super::android_app();
++        let enabled = app.as_ref().map(|app| {
++            super::with_activity(app, |env, _| {
++                Ok(env
++                    .call_method(&self.manager, jni_str!("isEnabled"), jni_sig!("()Z"), &[])?
++                    .z()?)
++            })
++        });
++        if let Some(Ok(false)) = enabled {
++            (self.callbacks.lock().deactivation)();
++            // The old delegate comes off the view before the new one goes on: both are posted to
++            // the UI thread in this order.
++            self.adapter = None;
++            match app.as_ref().map(|app| {
++                super::with_activity(app, |env, activity| inject(env, activity, &self.callbacks))
++            }) {
++                Some(Ok(adapter)) => self.adapter = Some(adapter),
++                Some(Err(error)) => log::warn!("accessibility unavailable: {error:#}"),
++                None => {}
++            }
++            return;
++        }
++        // Android calls a node with no size invisible, and readers then skip what is in it.
++        if let Some(root) = update.tree.as_ref().map(|tree| tree.root)
++            && let Some((_, node)) = update.nodes.iter_mut().find(|(id, _)| *id == root)
++        {
++            node.set_bounds(Rect {
++                x0: 0.0,
++                y0: 0.0,
++                x1: size.0,
++                y1: size.1,
++            });
++        }
++        if let Some(adapter) = self.adapter.as_mut() {
++            adapter.update_if_active(|| update);
++        }
++    }
++}
++
++/// Installs AccessKit's delegate on the surface view GameActivity draws into.
++fn inject<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++    callbacks: &Callbacks,
++) -> Result<InjectingAdapter> {
++    let view = env
++        .get_field(
++            activity,
++            jni_str!("mSurfaceView"),
++            jni_sig!("Lcom/google/androidgamesdk/GameActivity$InputEnabledSurfaceView;"),
++        )?
++        .l()?;
++    anyhow::ensure!(!view.is_null(), "GameActivity has no surface view");
++    Ok(InjectingAdapter::new(
++        env,
++        &view,
++        Activation(callbacks.clone()),
++        Actions(callbacks.clone()),
++    ))
++}
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index edef6c5ac852ba6205319c187b047a56c57c1b80..5af0518208a25e37bdaddd29de5e156c4759c4df 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -1034,6 +1034,13 @@ impl PlatformWindow for AndroidWindowHandle {
+     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
+         self.0.on_appearance_changed(callback)
+     }
++    // delu: a11y-names
++    fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
++        self.0.a11y_init(callbacks)
++    }
++    fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
++        self.0.a11y_tree_update(tree_update)
++    }
+     fn draw(&self, scene: &gpui::Scene) {
+         self.0.draw(scene)
+     }
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index c8f49b805e93e23fefc0f7db432547d04a3de8d1..ef18e501312102fb510f5ae222cc4eaf8f8cbd55 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -248,6 +248,8 @@ pub(crate) struct AndroidWindow {
+     frame_rate: Cell<super::display::FrameRate>,
+     /// What was last sent to the *current* surface; `None` after an attach so it is re-sent.
+     frame_rate_sent: Cell<Option<super::display::FrameRate>>,
++    /// delu: a11y-names
++    a11y: RefCell<Option<super::a11y::Accessibility>>,
+ }
+ 
+ impl AndroidWindow {
+@@ -310,6 +312,7 @@ impl AndroidWindow {
+             frame_demand: Arc::new(AtomicBool::new(false)),
+             frame_rate: Cell::new(super::display::FrameRate::Idle),
+             frame_rate_sent: Cell::new(None),
++            a11y: RefCell::new(None),
+             waker: super::android_app().map(|app| app.create_waker()),
+             touches: RefCell::new(super::input::TouchTracker::default()),
+         }
+@@ -1282,6 +1285,21 @@ impl PlatformWindow for AndroidWindow {
+         self.callbacks.borrow_mut().appearance_changed = Some(callback);
+     }
+ 
++    // delu: a11y-names
++    fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
++        match super::a11y::Accessibility::new(callbacks) {
++            Ok(a11y) => *self.a11y.borrow_mut() = Some(a11y),
++            Err(error) => log::warn!("accessibility unavailable: {error:#}"),
++        }
++    }
++
++    fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
++        let size = self.state.borrow().physical_size;
++        if let Some(a11y) = self.a11y.borrow_mut().as_mut() {
++            a11y.update(tree_update, (f64::from(size.width.0), f64::from(size.height.0)));
++        }
++    }
++
+     fn draw(&self, scene: &Scene) {
+         if !self.surface_alive.get() {
+             return;
+diff --git a/crates/gpui_platform_linux/Cargo.toml b/crates/gpui_platform_linux/Cargo.toml
+index 495d547aee9e17d84e405746b643acc738e67074..77b10eb70962c32435123f04eba42e03ed3da4be 100644
+--- a/crates/gpui_platform_linux/Cargo.toml
++++ b/crates/gpui_platform_linux/Cargo.toml
+@@ -56,8 +56,8 @@ screen-capture = [
+ 
+ 
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+-accesskit.workspace = true
+-accesskit_unix = { workspace = true, optional = true }
++accesskit = { version = "0.25.2", features = ["enumn"] }
++accesskit_unix = { version = "0.24.2", optional = true }
+ anyhow.workspace = true
+ bytemuck.workspace = true
+ futures.workspace = true
+diff --git a/crates/gpui_platform_macos/Cargo.toml b/crates/gpui_platform_macos/Cargo.toml
+index f69a6ec62d00af5a92048f51ce1631801644e5a8..06c583d2998441c8421df4eb63f4a219a9ebe3c0 100644
+--- a/crates/gpui_platform_macos/Cargo.toml
++++ b/crates/gpui_platform_macos/Cargo.toml
+@@ -26,8 +26,8 @@ screen-capture = ["gpui/screen-capture", "dep:objc2-core-media", "dep:objc2-scre
+ gpui.workspace = true
+ 
+ [target.'cfg(target_os = "macos")'.dependencies]
+-accesskit.workspace = true
+-accesskit_macos.workspace = true
++accesskit = { version = "0.25.2", features = ["enumn"] }
++accesskit_macos = "0.27.3"
+ anyhow.workspace = true
+ block2.workspace = true
+ core-foundation.workspace = true
+diff --git a/crates/gpui_platform_windows/Cargo.toml b/crates/gpui_platform_windows/Cargo.toml
+index b7e5233689b6e7a7c8269eccfb5f4397e6443056..bf0575f9c0e165e5e2534ac79f70bb7f3e985e34 100644
+--- a/crates/gpui_platform_windows/Cargo.toml
++++ b/crates/gpui_platform_windows/Cargo.toml
+@@ -23,8 +23,8 @@ screen-capture = ["gpui/screen-capture", "scap"]
+ 
+ 
+ [target.'cfg(target_os = "windows")'.dependencies]
+-accesskit.workspace = true
+-accesskit_windows.workspace = true
++accesskit = { version = "0.25.2", features = ["enumn"] }
++accesskit_windows = "0.35.3"
+ anyhow.workspace = true
+ dunce.workspace = true
+ futures.workspace = true

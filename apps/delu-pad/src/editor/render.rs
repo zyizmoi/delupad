@@ -619,6 +619,13 @@ pub(super) struct Env {
     pub row_shift: f32,
 }
 
+/// What a screen reader says where the note is, until it can read the note's words.
+fn spoken_note(title: &str) -> String {
+    let title = title.trim();
+    let name = if title.is_empty() { "Your note" } else { title };
+    format!("{name}. Delupad can't read notes aloud yet.")
+}
+
 fn text_placeholder() -> &'static str {
     crate::settings::tr("输入“/”快速插入内容", "Type / to insert content")
 }
@@ -3890,6 +3897,11 @@ impl Editor {
             .child(
                 div()
                     .id("editor-page")
+                    // What a screen reader is told of the note: one thing to press (which puts
+                    // the caret in it) until its words can be read. Not an edit box, which it
+                    // could not fill.
+                    .role(Role::Group)
+                    .aria_label(spoken_note(&self.core.doc.title.text))
                     .size_full()
                     // The note's own labels (list numbers, captions) keep the
                     // platform face; the menus over it follow 界面字体.

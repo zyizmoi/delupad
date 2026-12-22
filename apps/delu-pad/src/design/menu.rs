@@ -1671,6 +1671,16 @@ impl RenderOnce for MenuItem {
         let key = id.clone();
         let probe = lab.clone().and_then(crate::devtools::row_probe);
         under(base, |d| {
+            // what a screen reader is told (a switch row's role comes from the switch in it)
+            let d = d
+                .role(if checked.is_some() {
+                    Role::MenuItemCheckBox
+                } else {
+                    Role::MenuItem
+                })
+                .when_some(checked, |d, on| d.aria_toggled(on.into()))
+                .when(submenu, |d| d.aria_expanded(open))
+                .aria_disabled(off);
             d.relative()
                 .children(probe)
                 .flex_none()

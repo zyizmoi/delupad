@@ -454,7 +454,12 @@ impl<E: Element> Drawable<E> {
                             });
                             self.element.write_a11y_info(&mut node);
                             window.a11y.node_bounds.insert(node_id, bounds);
-                            pushed_a11y_node = window.a11y.nodes.push(node_id, node);
+                            // delu: a11y-names
+                            pushed_a11y_node = if role == accesskit::Role::GenericContainer {
+                                window.a11y.nodes.push_provisional(node_id, node)
+                            } else {
+                                window.a11y.nodes.push(node_id, node)
+                            };
                             #[cfg(debug_assertions)]
                             if pushed_a11y_node {
                                 let view = window
@@ -511,6 +516,10 @@ impl<E: Element> Drawable<E> {
                         self.element
                             .a11y_synthetic_children(&mut prepaint, &mut builder);
                     }
+                    // delu: a11y-names
+                    let on_screen = window.content_mask().bounds.contains(&bounds.center());
+                    let hitboxes = window.next_frame.hitboxes.len();
+                    window.a11y.nodes.mark_extent(hitboxes, on_screen);
                     window.a11y.nodes.pop();
                 }
 

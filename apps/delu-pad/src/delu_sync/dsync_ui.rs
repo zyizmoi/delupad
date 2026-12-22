@@ -1485,6 +1485,7 @@ impl Workspace {
                             .debug_selector(|| "delu-sync-close".into())
                             .sized(crate::design::ButtonSize::Sm)
                             .icon("x")
+                            .aria_label("Close")
                             .on_click(cx.listener(|w, _, _, cx| w.dsync_dismiss(cx))),
                     ),
             )

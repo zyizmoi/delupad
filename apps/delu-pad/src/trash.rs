@@ -459,6 +459,7 @@ impl Workspace {
             .child(
                 crate::ui::header_icon("trash-search", "search")
                     .has_popup()
+                    .aria_label("Search")
                     .tip_label(
                         crate::shortcuts::keys(crate::settings::text("搜索(⌘ + J)")).into(),
                         crate::ui::TipSide::Below,
@@ -597,6 +598,7 @@ impl Workspace {
             let more = Button::ghost(SharedString::from(slot.clone()))
                 .sized(ButtonSize::Xs)
                 .icon("ellipsis")
+                .aria_label(format!("More for {title}"))
                 .has_popup()
                 .selected(menu_open)
                 .relative()
@@ -924,6 +926,11 @@ impl Workspace {
             Button::ghost(id)
                 .sized(ButtonSize::Xs)
                 .icon(ic)
+                .aria_label(if ic == "minus" {
+                    "Fewer days"
+                } else {
+                    "More days"
+                })
                 .disabled(!on)
                 .on_click(set(n, false))
         };

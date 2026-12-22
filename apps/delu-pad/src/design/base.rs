@@ -36,6 +36,10 @@ macro_rules! element {
         }
         impl gpui::StatefulInteractiveElement for $t {}
         impl crate::ui::TipExt for $t {
+            fn named(mut self, name: &str) -> Self {
+                self.base = crate::ui::TipExt::named(self.base, name);
+                self
+            }
             fn tip_label(mut self, label: String, side: crate::ui::TipSide) -> Self {
                 self.base = self.base.tip_label(label, side);
                 self

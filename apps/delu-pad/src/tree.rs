@@ -810,16 +810,22 @@ impl Workspace {
                             .flex_none()
                             .rounded(px(5.))
                             .when(kids, |d| {
-                                d.hover(|s| s.bg(Theme::fill_hover_strong()))
-                                    .child(icon("tree-triangle", 10., Theme::icon_muted()).when(
-                                        open,
-                                        |s| {
-                                            s.with_transformation(Transformation::rotate(radians(
-                                                std::f32::consts::FRAC_PI_2,
-                                            )))
-                                        },
-                                    ))
-                                    .on_click(cx.listener(move |w, _, _, cx| {
+                                d.aria_label(format!(
+                                    "{} {}",
+                                    if open { "Fold" } else { "Unfold" },
+                                    display_title(&e.title)
+                                ))
+                                .hover(|s| s.bg(Theme::fill_hover_strong()))
+                                .child(icon("tree-triangle", 10., Theme::icon_muted()).when(
+                                    open,
+                                    |s| {
+                                        s.with_transformation(Transformation::rotate(radians(
+                                            std::f32::consts::FRAC_PI_2,
+                                        )))
+                                    },
+                                ))
+                                .on_click(cx.listener(
+                                    move |w, _, _, cx| {
                                         cx.stop_propagation();
                                         if let Some(d) = w.move_dlg.as_mut()
                                             && !d.expanded.remove(&toggle)
@@ -827,7 +833,8 @@ impl Workspace {
                                             d.expanded.insert(toggle.clone());
                                         }
                                         cx.notify();
-                                    }))
+                                    },
+                                ))
                             }),
                     )
                     .child(page_icon(e))

@@ -517,6 +517,7 @@ impl Workspace {
             let record = (slot.clone(), self.more_bounds.clone());
             let more = div()
                 .id(gpui::SharedString::from(format!("tr-more-{id}")))
+                .aria_label(format!("More for {label}"))
                 // tests find the button by it
                 .when(cfg!(test), |d| {
                     let name = format!("tr-more-{id}");
@@ -1109,6 +1110,11 @@ impl Workspace {
                         let fold_id = r.id.clone();
                         let lead = div()
                             .id(gpui::SharedString::from(format!("fold-{}", r.id)))
+                            .aria_label(format!(
+                                "{} {}",
+                                if r.open { "Fold" } else { "Unfold" },
+                                r.title
+                            ))
                             .when(cfg!(test), |d| d.debug_selector(|| "folder-fold".into()))
                             .flex()
                             .items_center()
@@ -1418,6 +1424,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lib-folder")
+                    .aria_label("New folder")
                     .debug_selector(|| "lib-folder".into())
                     .size(px(48.))
                     .flex_none()
@@ -1530,6 +1537,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lib-settings")
+                    .aria_label("Settings")
                     .size(px(48.))
                     .flex()
                     .items_center()
@@ -1698,6 +1706,7 @@ impl Workspace {
             .children(compact.then(|| {
                 div()
                     .id("sb-settings")
+                    .aria_label("Settings")
                     .debug_selector(|| "sb-settings".into())
                     .no_drag_on_linux()
                     .size(px(48.))
@@ -1816,6 +1825,7 @@ impl Workspace {
                 .child(
                     div()
                         .id("sb-settings")
+                        .aria_label("Settings")
                         .debug_selector(|| "sb-settings".into())
                         .size(px(48.))
                         .flex()
@@ -2553,6 +2563,7 @@ impl Workspace {
                     )
                     .child(
                         crate::ui::header_icon("doc-more", "dots")
+                            .aria_label("More")
                             .debug_selector(|| "doc-more".into())
                             .size(px(48.))
                             .relative()

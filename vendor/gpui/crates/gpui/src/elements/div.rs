@@ -810,6 +810,14 @@ pub trait InteractiveElement: Sized {
     /// Retrieve the interactivity state associated with this element
     fn interactivity(&mut self) -> &mut Interactivity;
 
+    /// delu: a11y-names — the title of the setting or form row this element holds. A control in it
+    /// that shows no name of its own is called by it, and one that shows only its value (a menu's
+    /// trigger) by both: "Shortcuts, Standard".
+    fn a11y_field(mut self, title: impl Into<SharedString>) -> Self {
+        self.interactivity().aria.field = Some(title.into());
+        self
+    }
+
     /// Assign this element to a group of elements that can be styled together
     fn group(mut self, group: impl Into<SharedString>) -> Self {
         self.interactivity().group = Some(group.into());
@@ -1423,6 +1431,25 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     /// Set the accessible label for this element.
     fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.interactivity().aria.label = Some(label.into());
+        self
+    }
+
+    /// delu: a11y-names — the name to use when no [`Self::aria_label`] is given, over the text
+    /// inside the element: a tooltip, which is how an icon-only control is named.
+    fn a11y_name_fallback(mut self, name: impl Into<SharedString>) -> Self {
+        self.interactivity().aria.name_fallback = Some(name.into());
+        self
+    }
+
+    /// delu: a11y-names — mark this element as a control that cannot be used now.
+    fn aria_disabled(mut self, disabled: bool) -> Self {
+        self.interactivity().aria.disabled = disabled;
+        self
+    }
+
+    /// delu: a11y-names — have changes to this element's name announced without it being focused.
+    fn aria_live(mut self, live: accesskit::Live) -> Self {
+        self.interactivity().aria.live = Some(live);
         self
     }
 
@@ -2052,9 +2079,16 @@ impl Element for Div {
     fn a11y_role(&self) -> Option<accesskit::Role> {
         // Nodes with `GenericContainer` should never be reported to accesskit.
         // Equivalent to an HTML div with no role.
-        self.interactivity
-            .override_role
-            .filter(|role| *role != accesskit::Role::GenericContainer)
+        match self.interactivity.override_role {
+            Some(accesskit::Role::GenericContainer) => None,
+            Some(role) => Some(role),
+            // delu: a11y-names — a clickable element with no role gets a node, which becomes a
+            // button if it turns out to have a name (its label, its fallback or the text in it).
+            None => self
+                .interactivity
+                .is_clickable()
+                .then_some(accesskit::Role::GenericContainer),
+        }
     }
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
@@ -2260,6 +2294,11 @@ pub(crate) struct AriaProperties {
     pub(crate) column_index: Option<usize>,
     pub(crate) row_count: Option<usize>,
     pub(crate) column_count: Option<usize>,
+    // delu: a11y-names
+    pub(crate) name_fallback: Option<SharedString>,
+    pub(crate) field: Option<SharedString>,
+    pub(crate) disabled: bool,
+    pub(crate) live: Option<accesskit::Live>,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -2576,9 +2615,18 @@ impl Interactivity {
 
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
+                            // delu: a11y-names
+                            let outer = self
+                                .aria
+                                .field
+                                .as_ref()
+                                .map(|name| window.a11y.nodes.set_field(Some(name.clone())));
                             let result = window.with_element_opacity(style.opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
+                            if let Some(outer) = outer {
+                                window.a11y.nodes.set_field(outer);
+                            }
                             (result, element_state)
                         },
                     )
@@ -3760,12 +3808,33 @@ impl Interactivity {
         style
     }
 
+    /// delu: a11y-names — whether a press on this element does something a screen reader should
+    /// offer. A mouse-down listener alone also marks drag areas and layers that swallow presses, so
+    /// those count only when they were given a name or look like a control: a hover style, or a
+    /// cursor on an element that blocks nothing.
+    fn is_clickable(&self) -> bool {
+        !self.click_listeners.is_empty()
+            || (!self.mouse_down_listeners.is_empty()
+                && (self.aria.label.is_some()
+                    || self.aria.name_fallback.is_some()
+                    || self.hover_style.is_some()
+                    || (self.base_style.mouse_cursor.is_some()
+                        && self.hitbox_behavior == HitboxBehavior::Normal)))
+    }
+
     pub(crate) fn write_a11y_info(&self, node: &mut accesskit::Node) {
         if let Some(id) = &self.aria.author_id {
             node.set_author_id(id.to_string());
         }
-        if let Some(label) = &self.aria.label {
+        // delu: a11y-names
+        if let Some(label) = self.aria.label.as_ref().or(self.aria.name_fallback.as_ref()) {
             node.set_label(label.to_string());
+        }
+        if self.aria.disabled {
+            node.set_disabled();
+        }
+        if let Some(live) = self.aria.live {
+            node.set_live(live);
         }
         if let Some(description) = &self.aria.description {
             node.set_description(description.to_string());
@@ -3824,7 +3893,9 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !self.click_listeners.is_empty() {
+        // delu: a11y-names — a press is a mouse down and up, so an element that answers the down
+        // alone (a toolbar button that must not take focus) is pressable too.
+        if !self.click_listeners.is_empty() || !self.mouse_down_listeners.is_empty() {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {

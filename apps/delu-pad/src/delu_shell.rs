@@ -3267,6 +3267,7 @@ impl Workspace {
             .when(self.current.is_some(), |d| {
                 d.child(
                     crate::ui::header_icon("doc-more", "dots")
+                        .aria_label("More")
                         .debug_selector(|| "doc-more".into())
                         .size(px(if touch { 44. } else { 28. }))
                         .relative()

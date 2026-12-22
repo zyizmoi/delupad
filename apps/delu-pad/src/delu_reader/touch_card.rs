@@ -751,6 +751,8 @@ impl MarginView {
                 ink(Token::Raised)
             })
             .debug_selector(|| "card-pin".into())
+            .aria_label("Pin")
+            .aria_selected(pinned)
             .child(icon("pin-tack", 20., ink(Token::Ink)))
             .on_click(act(Action::Pin, c.id.clone()));
         let (a, d, r) = (
@@ -1278,6 +1280,8 @@ impl MarginView {
                             let tid = l.id.clone();
                             div()
                                 .id(SharedString::from(format!("tab-{}", l.id)))
+                                .aria_label(format!("{} comment", crate::settings::text(s.label)))
+                                .aria_selected(on)
                                 .debug_selector(move || format!("tab-{tid}"))
                                 .flex_none()
                                 .w(px(44.))

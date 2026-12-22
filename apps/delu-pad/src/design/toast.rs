@@ -140,6 +140,16 @@ impl Toast {
         }
     }
 
+    /// [`Self::life`], longer for a message with a button when Android's accessibility settings ask
+    /// for more time to act.
+    fn shown_life(&self) -> f32 {
+        #[cfg(target_os = "android")]
+        if self.action.is_some() {
+            return crate::android::a11y::time_to_act(self.life());
+        }
+        self.life()
+    }
+
     /// The card. `close` closes it (the ✕, and after the action); `id` keeps its buttons apart.
     fn card(&self, id: u64, close: Option<Run>, window: &Window) -> Stateful<Div> {
         let g = geo();
@@ -160,8 +170,20 @@ impl Toast {
                 .min_w_0()
                 .child(clamped(&crate::settings::label(s), width, window))
         };
+        // a screen reader says the message as it arrives
+        let spoken = match &self.description {
+            Some(d) => format!(
+                "{}. {}",
+                crate::settings::label(&self.title),
+                crate::settings::label(d)
+            ),
+            None => crate::settings::label(&self.title),
+        };
         div()
             .id(("toast", id as usize))
+            .role(Role::Status)
+            .aria_label(spoken)
+            .aria_live(gpui::Live::Polite)
             .relative()
             .w(px(total))
             .flex()
@@ -235,6 +257,7 @@ impl Toast {
                 d.child(
                     div()
                         .id(("toast-close", id as usize))
+                        .aria_label("Close")
                         .absolute()
                         .top(px(-6.))
                         .left(px(-6.))
@@ -488,7 +511,7 @@ pub fn show(window: AnyWindowHandle, t: Toast, cx: &mut App) {
     let s = toaster.stacks.entry(window.window_id()).or_default();
     s.handle = Some(window);
     let mut clock = Clock {
-        life: t.life(),
+        life: t.shown_life(),
         ran: Duration::ZERO,
         since: None,
         closing: false,

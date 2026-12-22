@@ -3764,6 +3764,14 @@ pub(crate) fn shown_key_text(keyed: bool, hint: Option<&str>) -> Option<String> 
     keyed.then(|| hint.map_or_else(|| "Saved key".to_owned(), str::to_owned))
 }
 
+/// What a screen reader says for a saved key: what the screen shows, spelled out, and never more.
+fn spoken_key(shown: &str) -> String {
+    match shown.split_once('\u{2026}') {
+        Some((start, end)) => format!("Key saved, starts {start}, ends {end}"),
+        None => "Key saved".to_owned(),
+    }
+}
+
 /// What the automatic key check last said about one provider. The check is the
 /// lightest authenticated call the provider offers (the model list, no note text):
 /// it runs when a key is saved or a sign-in returns, and its answer is shown once,
@@ -7300,6 +7308,9 @@ impl Workspace {
                                         .child(div().flex_1().min_w_0().child(field.clone()))
                                 } else {
                                     input_face("reader-free-key")
+                                        .when_some(shown.as_deref(), |d, s| {
+                                            d.aria_label(spoken_key(s))
+                                        })
                                         .cursor_text()
                                         .child(glyph("delu-key", 16., ink(Token::Ink3)))
                                         .child(match shown {
@@ -7558,6 +7569,7 @@ impl Workspace {
             // touch width the face takes its own line instead (below).
             let keyed_face = shown.is_some();
             let face = input_face("reader-key")
+                .when_some(shown.as_deref(), |d, s| d.aria_label(spoken_key(s)))
                 .when(keyed_face && !td(), |d| d.flex_none())
                 .cursor_text()
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
@@ -8985,13 +8997,24 @@ impl Workspace {
             );
             if let Some(h) = &hint {
                 key_row = key_row
-                    .child(div().text_size(small).text_color(ink(Token::Ink3)).child({
+                    .child({
                         let key = shown_key_text(true, Some(h)).unwrap_or_default();
-                        match shown_address(&prefs.local_key_address) {
-                            "" => format!("Saved key \u{b7} {key}"),
-                            at => format!("Saved key \u{b7} {key} \u{b7} for {at}"),
-                        }
-                    }))
+                        let at = shown_address(&prefs.local_key_address);
+                        let (line, spoken) = match at {
+                            "" => (format!("Saved key \u{b7} {key}"), spoken_key(&key)),
+                            at => (
+                                format!("Saved key \u{b7} {key} \u{b7} for {at}"),
+                                format!("{}, for {at}", spoken_key(&key)),
+                            ),
+                        };
+                        div()
+                            .id("reader-local-key-hint")
+                            .role(gpui::Role::Label)
+                            .aria_value(spoken)
+                            .text_size(small)
+                            .text_color(ink(Token::Ink3))
+                            .child(line)
+                    })
                     .child(
                         button("reader-local-key-remove", "Remove key", 34.).on_click(cx.listener(
                             |w, _, _, cx| {

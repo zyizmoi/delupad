@@ -251,21 +251,27 @@ pub trait TipExt: Sized {
             Some(k) => format!("{text} ({k})"),
             None => text.to_string(),
         };
-        self.tip_label(label, TipSide::Below)
+        self.tip_label(label, TipSide::Below).named(&text)
     }
     /// Document controls: above, in the editor's shortcut format
     /// ("粗体 (⌘ + B)"), optionally with a "Markdown: …" second line.
     fn tip_above(self, text: &str, keys: Option<&str>) -> Self {
         self.tip_label(doc_tip(text, keys, None), TipSide::Above)
+            .named(crate::settings::text(text))
     }
     fn tip_md(self, text: &str, keys: Option<&str>, md: Option<&str>) -> Self {
         self.tip_label(doc_tip(text, keys, md), TipSide::Above)
+            .named(crate::settings::text(text))
     }
     /// Menu items: to the right.
     fn tip_right(self, text: &str, keys: Option<&str>) -> Self {
         self.tip_label(doc_tip(text, keys, None), TipSide::Right)
+            .named(crate::settings::text(text))
     }
     fn tip_label(self, label: String, side: TipSide) -> Self;
+    /// What a screen reader calls the control when it shows no text of its own: the tooltip
+    /// without its shortcut.
+    fn named(self, name: &str) -> Self;
 }
 
 /// Window chrome above the page's top line works like a native title bar: it drags the window and
@@ -704,6 +710,9 @@ pub fn doc_tip(text: &str, keys: Option<&str>, md: Option<&str>) -> String {
 }
 
 impl TipExt for Stateful<Div> {
+    fn named(self, name: &str) -> Self {
+        self.a11y_name_fallback(name.to_string())
+    }
     fn tip_label(self, label: String, side: TipSide) -> Self {
         let bounds = Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
         let record = bounds.clone();
@@ -713,33 +722,34 @@ impl TipExt for Stateful<Div> {
         // press and shows it again on the next move: `TIP_PRESSED` holds it back until the pointer
         // is out. The element is rebuilt every frame, so the press is kept by the trigger's bounds.
         let press = bounds.clone();
-        self.child(
-            canvas(
-                move |b, window, _| {
-                    record.set(Some(b));
-                    if TIP_PRESSED.get() == Some(b) && !b.contains(&window.mouse_position()) {
-                        TIP_PRESSED.set(None);
-                    }
-                },
-                |_, _, _, _| {},
+        self.named(&label)
+            .child(
+                canvas(
+                    move |b, window, _| {
+                        record.set(Some(b));
+                        if TIP_PRESSED.get() == Some(b) && !b.contains(&window.mouse_position()) {
+                            TIP_PRESSED.set(None);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             )
-            .absolute()
-            .inset_0(),
-        )
-        .capture_any_mouse_down(move |_, _, _| TIP_PRESSED.set(press.get()))
-        // shadcn's TooltipProvider: `delayDuration = 0`
-        .tooltip_show_delay(std::time::Duration::ZERO)
-        .tooltip(move |window, cx| {
-            let origin = window.mouse_position() + point(px(1.), px(1.));
-            let (label, anchor) = (label.clone(), bounds.get());
-            cx.new(|_| Tooltip {
-                label,
-                anchor,
-                origin,
-                side,
+            .capture_any_mouse_down(move |_, _, _| TIP_PRESSED.set(press.get()))
+            // shadcn's TooltipProvider: `delayDuration = 0`
+            .tooltip_show_delay(std::time::Duration::ZERO)
+            .tooltip(move |window, cx| {
+                let origin = window.mouse_position() + point(px(1.), px(1.));
+                let (label, anchor) = (label.clone(), bounds.get());
+                cx.new(|_| Tooltip {
+                    label,
+                    anchor,
+                    origin,
+                    side,
+                })
+                .into()
             })
-            .into()
-        })
     }
 }
 
@@ -1128,6 +1138,7 @@ impl Element for UiText {
         window: &mut Window,
         _: &mut App,
     ) -> UiTextPaint {
+        window.a11y_text(&self.text);
         let Some(full) = layout.full.borrow().clone() else {
             return UiTextPaint {
                 line: None,

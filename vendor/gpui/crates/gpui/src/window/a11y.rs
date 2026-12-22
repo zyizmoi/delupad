@@ -104,8 +104,8 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
-use accesskit::{Action, NodeId, TreeUpdate};
+use crate::{App, Bounds, FocusId, Hitbox, HitboxBehavior, Pixels, SharedString, Window};
+use accesskit::{Action, NodeId, Role, Toggled, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
@@ -247,7 +247,13 @@ impl A11y {
             // The focused element is properly exposed; reset the dedup so a
             // later focus on a node-less element logs again.
             self.last_focus_without_node = None;
-            self.nodes.set_focus(node_id);
+            // delu: a11y-names — a node made up for a clickable element takes the focus only if
+            // it ends up with a name and nothing with a role of its own claims it.
+            if self.nodes.provisional.contains(&node_id) {
+                self.nodes.provisional_focus.get_or_insert(node_id);
+            } else {
+                self.nodes.set_focus(node_id);
+            }
         } else {
             // The element registered a focus handle and an id, but never got a
             // node because it has no role.
@@ -282,7 +288,12 @@ impl A11y {
     }
 
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
-    pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
+    pub(crate) fn end_frame(
+        &mut self,
+        frame: debug::FrameDebugInfo,
+        hitboxes: &[Hitbox],
+    ) -> TreeUpdate {
+        self.nodes.hide_unreachable(&self.node_bounds, hitboxes); // delu: a11y-names
         let update = self.nodes.finalize();
         self.debug.capture(
             &update,
@@ -296,9 +307,41 @@ impl A11y {
         update
     }
 
+    /// delu: a11y-names — switches the tree on, as a screen reader's first request does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn activate_for_test(&self) {
+        self.active_flag.store(true, Ordering::SeqCst);
+    }
+
+    /// delu: a11y-names — the last tree sent.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn last_update_for_test(&self) -> Option<TreeUpdate> {
+        self.debug.last_update()
+    }
+
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
         self.debug.to_json()
     }
+}
+
+/// delu: a11y-names — the roles whose name is the text inside them when none is given.
+fn named_by_content(role: Role) -> bool {
+    matches!(
+        role,
+        // A clickable element with no role of its own is pushed as a generic container.
+        Role::GenericContainer
+            | Role::Button
+            | Role::CheckBox
+            | Role::Link
+            | Role::ListBoxOption
+            | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::RadioButton
+            | Role::Status
+            | Role::Switch
+            | Role::Tab
+    )
 }
 
 /// Builder API for synthetic children. See the docs for
@@ -377,6 +420,17 @@ pub(crate) struct A11yNodeBuilder {
     /// `FxHashMap<NodeId, Node>` to remove the need for `seen_ids`
     all_nodes: Vec<(NodeId, accesskit::Node)>,
     seen_ids: FxHashSet<NodeId>,
+    /// delu: a11y-names — beside `nodes_stack`: the text drawn inside a node that takes its name
+    /// from its content, `None` for one that does not.
+    content: SmallVec<[Option<String>; 16]>,
+    /// delu: a11y-names — for each popped element: its place in `all_nodes`, how many hitboxes
+    /// existed when its subtree was done, and whether its centre was inside its content mask.
+    extents: Vec<(usize, usize, bool)>,
+    /// delu: a11y-names — nodes made up for clickable elements, and the first that had the focus.
+    provisional: FxHashSet<NodeId>,
+    provisional_focus: Option<NodeId>,
+    /// delu: a11y-names — the row title the nodes being pushed stand under.
+    field: Option<SharedString>,
     /// The node that GPUI considers focused. Note that this may be different to
     /// what is reported to accesskit - see [`Self::active_descendant`]
     focus: Option<NodeId>,
@@ -396,6 +450,11 @@ impl A11yNodeBuilder {
             nodes_stack: SmallVec::new(),
             all_nodes: Vec::new(),
             seen_ids: FxHashSet::default(),
+            content: SmallVec::new(),
+            extents: Vec::new(),
+            provisional: FxHashSet::default(),
+            provisional_focus: None,
+            field: None,
             focus: None,
             active_descendant: None,
             #[cfg(debug_assertions)]
@@ -437,8 +496,115 @@ impl A11yNodeBuilder {
             parent.push_child(id);
         }
         self.ids_stack.push(id);
+        self.content
+            .push((node.label().is_none() && named_by_content(node.role())).then(String::new));
         self.nodes_stack.push(node);
         true
+    }
+
+    /// delu: a11y-names — [`Self::push`] for a node GPUI made up for a clickable element: two
+    /// elements with one id were harmless before it had a node, so the second is just left out.
+    pub(crate) fn push_provisional(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+        let pushed = !self.seen_ids.contains(&id) && self.push(id, node);
+        if pushed {
+            self.provisional.insert(id);
+        }
+        pushed
+    }
+
+    /// delu: a11y-names — adds drawn text to the name of the nearest node that takes its name from
+    /// its content.
+    pub(crate) fn add_text(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        for (node, content) in self.nodes_stack.iter().zip(&mut self.content).rev() {
+            // A text element's own node is no name of its own: its parent's is.
+            if node.role() == Role::Label {
+                continue;
+            }
+            if let Some(content) = content {
+                if !content.is_empty() {
+                    content.push(' ');
+                }
+                content.push_str(text);
+            }
+            return;
+        }
+    }
+
+    /// delu: a11y-names — sets the row title, and returns the one it replaces.
+    pub(crate) fn set_field(&mut self, field: Option<SharedString>) -> Option<SharedString> {
+        std::mem::replace(&mut self.field, field)
+    }
+
+    /// delu: a11y-names — makes the nearest node that can be a control an on/off one.
+    pub(crate) fn set_control(&mut self, role: Role, state: Toggled) {
+        if let Some(node) = self
+            .nodes_stack
+            .iter_mut()
+            .rev()
+            .find(|node| node.role() != Role::Label)
+            && named_by_content(node.role())
+        {
+            node.set_role(role);
+            node.set_toggled(state);
+        }
+    }
+
+    /// delu: a11y-names — gives a named, made-up node the focus nothing else claimed.
+    fn resolve_provisional_focus(&mut self) {
+        if let Some(id) = self.provisional_focus
+            && self.focus.is_none()
+            && self
+                .all_nodes
+                .iter()
+                .any(|(node_id, node)| *node_id == id && node.role() != Role::GenericContainer)
+        {
+            self.focus = Some(id);
+        }
+    }
+
+    /// delu: a11y-names — notes where the node about to be popped ends.
+    pub(crate) fn mark_extent(&mut self, hitboxes: usize, on_screen: bool) {
+        self.extents.push((self.all_nodes.len(), hitboxes, on_screen));
+    }
+
+    /// delu: a11y-names — takes out of the tree what a finger cannot reach: a node scrolled out of
+    /// its content mask, or with a blocking layer (a sheet, a drawer, a menu) painted over its
+    /// centre after it. An action is a press at that centre, so it would land on the layer. The
+    /// node's children stay and are judged on their own.
+    fn hide_unreachable(
+        &mut self,
+        bounds: &FxHashMap<NodeId, Bounds<Pixels>>,
+        hitboxes: &[Hitbox],
+    ) {
+        self.resolve_provisional_focus();
+        for &(index, end, on_screen) in &self.extents {
+            let Some((id, node)) = self.all_nodes.get_mut(index) else {
+                continue;
+            };
+            let covered = !on_screen
+                || bounds.get(id).is_some_and(|bounds| {
+                    let centre = bounds.center();
+                    hitboxes.get(end..).unwrap_or_default().iter().any(|above| {
+                        above.behavior != HitboxBehavior::Normal
+                            && above
+                                .bounds
+                                .intersect(&above.content_mask.bounds)
+                                .contains(&centre)
+                    })
+                });
+            if covered {
+                node.set_role(Role::GenericContainer);
+                node.clear_actions();
+                node.clear_live();
+                if self.focus == Some(*id) {
+                    self.focus = None;
+                }
+            }
+        }
     }
 
     /// Add a leaf node as a child of the current top-of-stack node, without
@@ -467,7 +633,19 @@ impl A11yNodeBuilder {
     pub(crate) fn pop(&mut self) {
         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
 
-        if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
+        if let (Some(id), Some(mut node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
+            // delu: a11y-names
+            if let Some(Some(text)) = self.content.pop() {
+                match &self.field {
+                    Some(field) if text.is_empty() => node.set_label(field.to_string()),
+                    Some(field) => node.set_label(format!("{field}, {text}")),
+                    None if !text.is_empty() => node.set_label(text),
+                    None => {}
+                }
+            }
+            if node.role() == Role::GenericContainer && node.label().is_some() {
+                node.set_role(Role::Button);
+            }
             self.all_nodes.push((id, node));
         }
     }
@@ -478,6 +656,11 @@ impl A11yNodeBuilder {
         self.ids_stack.clear();
         self.nodes_stack.clear();
         self.seen_ids.clear();
+        self.content.clear();
+        self.extents.clear();
+        self.provisional.clear();
+        self.provisional_focus = None;
+        self.field = None;
         #[cfg(debug_assertions)]
         self.node_info.clear();
         let mut root_node = accesskit::Node::new(accesskit::Role::Window);
@@ -486,6 +669,7 @@ impl A11yNodeBuilder {
         }
 
         self.ids_stack.push(ROOT_NODE_ID);
+        self.content.push(None);
         self.nodes_stack.push(root_node);
         self.focus = None;
         self.active_descendant = None;
@@ -580,7 +764,7 @@ impl A11yNodeBuilder {
         let nodes = std::mem::take(&mut self.all_nodes);
         let update = TreeUpdate {
             nodes,
-            tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
+            tree: Some(accesskit::TreeInfo::new(ROOT_NODE_ID)),
             tree_id: accesskit::TreeId::ROOT,
             focus,
         };
