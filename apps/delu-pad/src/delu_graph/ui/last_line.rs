@@ -18,6 +18,8 @@ use super::PanelFilter;
 use super::atoms::{btn, c, icon_btn};
 use crate::app::{View, Workspace};
 use crate::delu_ai_rows::{SimilarRow, comparing_on};
+use crate::delu_reader::state::Hold;
+use crate::delu_settings::Cadence;
 use crate::delu_sync::SimilarFiles;
 use crate::delu_sync::capability::MeaningSearch;
 use crate::delu_sync::link::Wait;
@@ -151,6 +153,24 @@ impl Workspace {
             AiFact::Off
         } else {
             AiFact::On
+        }
+    }
+
+    /// Whether Delu may compare notes now: an AI that can be asked, comparing switched on, and
+    /// the yes given. [`Self::gx_ai_fact`] counts an unanswered sheet as on, for the offers.
+    pub(crate) fn gx_delu_compares(&self) -> bool {
+        self.gx_ai_fact() == AiFact::On && !self.reader.consent_held && !self.reader.no_ai()
+    }
+
+    /// The line under an empty Tensions page: when Delu looks, or nothing where it will not.
+    pub(crate) fn gx_tensions_promise(&self) -> &'static str {
+        let paused = !matches!(self.reader.held, Hold::None | Hold::Window | Hold::Flow);
+        if !self.gx_delu_compares() || paused {
+            return "";
+        }
+        match crate::settings::prefs().reader.cadence {
+            Cadence::OnAsk => "Delu looks for them when you ask.",
+            Cadence::Paragraph | Cadence::FiveMinutes => "Delu looks for them while you write.",
         }
     }
 
