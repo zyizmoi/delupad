@@ -1220,3 +1220,49 @@ fn inline_formulas_sit_on_the_text_baseline(cx: &mut TestAppContext) {
     }
     crate::themes::set_doc_size("");
 }
+
+/// A formula in a line is laid out at the size of its words, in every kind of block and at every
+/// text size; a block formula keeps its own size and follows the text size setting.
+#[gpui::test]
+fn formulas_take_the_size_of_the_text_around_them(cx: &mut TestAppContext) {
+    let note = "# Parking\n\n## Part $x$ two\n\n### Part $x$ three\n\nBody $x$ words.\n\n- item $x$\n\n\
+                > quote $x$\n\n| cell $x$ | b |\n| --- | --- |\n| c | d |\n\n$x \\tag{1}$\n";
+    let (ws, cx) = open_with_text(cx, note);
+    let mut block = vec![];
+    for (step, height) in [(0, 1600.), (1, 1601.)] {
+        if step == 1 {
+            crate::themes::set_doc_size("large");
+        }
+        crate::editor::text::deco_probe::start();
+        draw(cx, &ws, (1440., height));
+        let probes = crate::editor::text::deco_probe::take();
+        let per_px: std::collections::BTreeMap<_, _> = probes
+            .iter()
+            .filter(|p| p.1 == "formula")
+            .map(|p| ((p.0, p.2.start), p.4))
+            .collect();
+        assert_eq!(per_px.len(), 6, "every formula was painted: {per_px:?}");
+        let body = per_px.values().next().copied().unwrap_or_default();
+        assert!(
+            per_px.values().all(|size| (size - body).abs() < 0.001),
+            "step {step}: each formula goes by its own words: {per_px:?}"
+        );
+        block.extend(
+            probes
+                .iter()
+                .rev()
+                .find(|p| p.1 == "block-formula")
+                .map(|p| p.4),
+        );
+    }
+    let setting = crate::themes::doc_len(18.) / 18.;
+    crate::themes::set_doc_size("");
+    assert!(setting > 1., "the setting grew the text: {setting}");
+    let [small, large] = block[..] else {
+        panic!("the block formula was painted each time: {block:?}");
+    };
+    assert!(
+        (large / small - setting).abs() < 0.01,
+        "{small} to {large} with the text at {setting}"
+    );
+}

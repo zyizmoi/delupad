@@ -2525,25 +2525,32 @@ pub(crate) mod deco_probe {
     }
 }
 
-/// Where an inline formula was painted and, for the same row, the baseline its words are
-/// painted on (the row's height, with the line height as the ink).
+/// Where a formula was painted. A block formula records its ascent; an inline one its ascent
+/// per px of its words and, for the same row, the baseline the words are painted on (the row's
+/// height, with the line height as the ink).
 #[cfg(test)]
-fn record_formula(block: BlockId, ix: usize, layout: &TextLayout, baseline: Point<Pixels>) {
-    let Some(r) = layout.row(layout.row_for(ix)) else {
+fn record_formula(
+    block: BlockId,
+    eq: &EqGeom,
+    layout: &TextLayout,
+    baseline: Point<Pixels>,
+    ascent: f32,
+    words: f32,
+) {
+    let at = eq.ix..eq.ix + 3;
+    let painted = Bounds::new(baseline, size(px(0.), px(0.)));
+    if eq.display {
+        return deco_probe::record(block, "block-formula", at, painted, ascent);
+    }
+    let Some(r) = layout.row(layout.row_for(eq.ix)) else {
         return;
     };
     let l = &layout.lines[r.hard].1.unwrapped_layout;
     let lh = layout.line_height;
     let text = layout.bounds.top() + r.y + r.base_dy + (lh - l.ascent - l.descent) / 2. + l.ascent;
-    let words = Bounds::new(point(baseline.x, text), size(px(0.), r.h));
-    deco_probe::record(
-        block,
-        "formula",
-        ix..ix + 3,
-        Bounds::new(baseline, size(px(0.), px(0.))),
-        0.,
-    );
-    deco_probe::record(block, "formula-text", ix..ix + 3, words, lh.into());
+    let row = Bounds::new(point(baseline.x, text), size(px(0.), r.h));
+    deco_probe::record(block, "formula", at.clone(), painted, ascent / words);
+    deco_probe::record(block, "formula-text", at, row, lh.into());
 }
 
 impl RichTextElement {
@@ -3971,14 +3978,14 @@ impl Element for RichTextElement {
             match &eq.geom.body {
                 EqBody::Math { math, at, tag_at } => {
                     #[cfg(test)]
-                    if !eq.geom.display {
-                        record_formula(
-                            self.id,
-                            eq.geom.ix,
-                            layout,
-                            point(o.x + px(at[0]), o.y + px(at[1])),
-                        );
-                    }
+                    record_formula(
+                        self.id,
+                        &eq.geom,
+                        layout,
+                        point(o.x + px(at[0]), o.y + px(at[1])),
+                        math.ascent,
+                        self.spec.size,
+                    );
                     math.paint(point(o.x + px(at[0]), o.y + px(at[1])), window, cx);
                     if let (Some(tag), Some(t)) = (&math.tag, tag_at) {
                         tag.paint(point(o.x + px(t[0]), o.y + px(t[1])), window, cx);
