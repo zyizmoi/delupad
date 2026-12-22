@@ -21,13 +21,13 @@ platforms/web/build.sh <directory>               # Production: web profile and w
 FAST=1 platforms/web/build.sh <directory>        # Debugging: release profile, skip wasm-opt
 ```
 
+Delu Sync is switched off in the web build (`apps/delu-pad/src/delu_sync/gate.rs`): Settings shows its rows as “Coming soon” and no sync runs, and the web build has no git sync either. What follows is build plumbing for when that gate opens.
+
 The page CSP (`connect-src` in `index.html`) names no Delu Sync origin and, in quick builds only, loopback. A browser build reaches a Delu Sync server at another address only when its origin is added at build time, space-separated, as plain `http(s)://host[:port]` origins:
 
 ```sh
 DELU_WEB_CONNECT_ORIGINS="https://sync.example.com" platforms/web/build.sh <directory>
 ```
-
-Settings › Sync › Delu Sync › Advanced says so plainly, so an unlisted own-server address never fails silently.
 
 The website (its own repository) does not embed or serve the app, and no web release is hosted today; the output directory is for a host the maintainer picks. Compressed transfers are about 7 MB of Wasm (Brotli) and 2 MB of fonts. The fonts are embedded in the Wasm (`assets/fonts/delu`) and registered with the text system before the first frame, so startup waits on no font request: the page preloads only the Wasm and the library bundle, and the dev server `scripts/web-serve.py` (started by `scripts/web-dev.sh`) marks every response no-cache (QA 56 E1) while the Wasm URL carries a content hash.
 ### No service worker

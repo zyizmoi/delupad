@@ -1034,7 +1034,7 @@ fn dsync_offscreen() {
     }
     if matches!(
         screen.as_str(),
-        "on" | "on-advanced" | "git-warning" | "removed"
+        "on" | "on-advanced" | "git-warning" | "removed" | "mass-paused"
     ) {
         ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, 17));
         cx.run_until_parked();
@@ -1066,6 +1066,16 @@ fn dsync_offscreen() {
     if screen == "no-server" {
         // Turn on pressed with the server field empty: the row's one-line stop.
         ws.update(&mut cx, |w, cx| w.dsync_turn_on_begin(cx));
+    }
+    if screen == "mass-paused" {
+        ws.update(&mut cx, |w, cx| {
+            let paused = crate::delu_sync::dsync::DeluFailure::MassDeletePaused(12);
+            w.sync.native.delu_mass_paused = Some(12);
+            w.sync.native.delu_failed = Some(paused.sentence("sync.example.com"));
+            w.sync.status =
+                crate::delu_sync::model::Status::Failed(paused.sentence("sync.example.com"));
+            cx.notify();
+        });
     }
     if screen == "removed" {
         ws.update(&mut cx, |w, cx| {

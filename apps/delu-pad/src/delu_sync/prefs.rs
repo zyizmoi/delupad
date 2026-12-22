@@ -113,6 +113,9 @@ pub(crate) struct SyncPrefs {
     pub(crate) delu_last_sync_secs: u64,
     /// The vault on the server is soft-deleting (7-day grace; mockup section 4b).
     pub(crate) delu_deleting: bool,
+    /// A join (1) or recovery (2) bound the vault and the person has not yet said yes to its
+    /// first sync (0: nothing waits). Kept so "Not now" asks again, after a restart too.
+    pub(crate) delu_consent_pending: u8,
 }
 
 impl Default for SyncPrefs {
@@ -146,6 +149,7 @@ impl SyncPrefs {
             delu_keep_external: false,
             delu_last_sync_secs: 0,
             delu_deleting: false,
+            delu_consent_pending: 0,
         }
     }
 }

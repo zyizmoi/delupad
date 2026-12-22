@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::strategy::{MergeStrategy, classify, conflict_copy_name};
+use crate::strategy::{MergeStrategy, classify, conflict_copy_name, is_own_file};
 use crate::{merge_annotation_logs, merge_format_files, merge_markdown};
 
 /// Which side of the three snapshots a text load belongs to.
@@ -221,6 +221,9 @@ pub fn plan_paths(
             continue;
         }
         match (strategy, texts) {
+            (MergeStrategy::LibraryMarker, Some((ours_s, theirs_s))) => {
+                plans.push(marker_plan(path, &ours_s, &theirs_s));
+            }
             (MergeStrategy::Markdown3Way, Some((ours_s, theirs_s))) => {
                 let base_s = loader.text(Side::Base, path).unwrap_or_default();
                 plans.push(markdown_plan(path, &base_s, &ours_s, &theirs_s, names));
@@ -234,7 +237,7 @@ pub fn plan_paths(
                     clash_spans: Vec::new(),
                 });
             }
-            (_, Some((ours_s, theirs_s))) => {
+            (_, Some((ours_s, theirs_s))) if !is_own_file(path) => {
                 let base_s = loader.text(Side::Base, path).unwrap_or_default();
                 plans.push(text_plan(path, &base_s, &ours_s, &theirs_s, names));
             }
@@ -254,6 +257,30 @@ pub fn plan_paths(
         }
     }
     Ok(plans)
+}
+
+/// The plan for a library marker both sides changed. It is read before every write, so it is
+/// one side's file whole, never both: the newer layout, else the synced copy.
+fn marker_plan(path: &str, ours_s: &str, theirs_s: &str) -> PathPlan {
+    let action = if library_format(ours_s) > library_format(theirs_s) {
+        PlannedAction::KeepOurs
+    } else {
+        PlannedAction::TakeTheirs
+    };
+    PathPlan {
+        path: path.to_owned(),
+        action,
+        conflict: None,
+        clash_spans: Vec::new(),
+    }
+}
+
+/// The layout version a library marker names (0 when it cannot be read).
+fn library_format(marker: &str) -> u64 {
+    serde_json::from_str::<serde_json::Value>(marker)
+        .ok()
+        .and_then(|value| value.get("format")?.as_u64())
+        .unwrap_or(0)
 }
 
 /// The plan for one Markdown path both sides changed: clean or clash-marked,

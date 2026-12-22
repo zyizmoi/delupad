@@ -11,8 +11,19 @@ pub enum MergeStrategy {
     JsonlUnion,
     /// `.delu/format.json`: keep the larger epoch ([`merge_format_files`](crate::merge_format_files)).
     EpochMax,
-    /// Anything else: keep both, the other side as a conflict copy.
+    /// `.delu/library/format.json`: one whole copy wins, the newer layout, else the synced one.
+    LibraryMarker,
+    /// Anything else: both sides are kept, as a clash pair in a text file and as a second
+    /// file for the rest, and for Delupad's own files under `.delu/`.
     ConflictCopy,
+}
+
+const LIBRARY_MARKER: &str = ".delu/library/format.json";
+
+/// Whether `path` is one of Delupad's own files, under a `.delu/` folder: a program reads
+/// them, so clash markers inside one would break it.
+pub(crate) fn is_own_file(path: &str) -> bool {
+    path.split(['/', '\\']).any(|part| part == ".delu")
 }
 
 fn file_name(path: &str) -> &str {
@@ -22,7 +33,8 @@ fn file_name(path: &str) -> &str {
 /// Picks the merge strategy for a vault-relative path.
 ///
 /// `.md` files merge three-way, `.jsonl` files under `.delu/annotations/` are unioned,
-/// `.delu/format.json` keeps the larger epoch, and everything else keeps both copies.
+/// `.delu/format.json` keeps the larger epoch, `.delu/library/format.json` is taken whole,
+/// and everything else keeps both copies.
 ///
 /// ```
 /// use delu_sync::{MergeStrategy, classify};
@@ -36,6 +48,9 @@ pub fn classify(path: &str) -> MergeStrategy {
     let name = file_name(&lower);
     if lower == delu_annot::FORMAT_PATH || lower.ends_with("/.delu/format.json") {
         return MergeStrategy::EpochMax;
+    }
+    if lower == LIBRARY_MARKER || lower.ends_with("/.delu/library/format.json") {
+        return MergeStrategy::LibraryMarker;
     }
     let ext = std::path::Path::new(name)
         .extension()
@@ -137,6 +152,10 @@ mod tests {
         assert_eq!(classify(".delu/format.json"), MergeStrategy::EpochMax);
         assert_eq!(classify("v/.delu\\format.json"), MergeStrategy::EpochMax);
         assert_eq!(classify("format.json"), MergeStrategy::ConflictCopy);
+        assert_eq!(
+            classify(".delu/library/format.json"),
+            MergeStrategy::LibraryMarker
+        );
     }
 
     #[test]

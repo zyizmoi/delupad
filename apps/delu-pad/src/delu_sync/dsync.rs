@@ -30,7 +30,7 @@ use delu_ports::{
     SecretStore, SyncStateStore, Vault, VaultPath,
 };
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
-use delu_sync::engine::{HistoryHook, RoundReport, SyncEngine};
+use delu_sync::engine::{HistoryHook, JoinPreview, NoopHistory, RoundReport, SyncEngine};
 #[cfg(any(target_family = "wasm", test))]
 use std::future::ready;
 
@@ -1119,9 +1119,10 @@ pub(crate) enum DeluFailure {
         /// Server-provided wait in seconds, when sent.
         retry_after_secs: Option<u64>,
     },
-    /// H2: the round paused on a mass delete (empty-looking folder). No
-    /// retry until the person restores or confirms the deletions.
-    MassDeletePaused,
+    /// H2: the round paused on a mass delete (empty-looking folder), with
+    /// the number of files it would have deleted. No retry until the person
+    /// restores or confirms the deletions.
+    MassDeletePaused(usize),
     /// Anything else, with a sentence safe to show.
     Other(String),
 }
@@ -1164,8 +1165,11 @@ impl DeluFailure {
             Self::RateLimited { .. } => {
                 "The server is busy. Wait a moment, then try again.".to_owned()
             }
-            Self::MassDeletePaused => {
-                "Delu Sync paused: this folder looks empty or mostly deleted".to_owned()
+            Self::MassDeletePaused(1) => {
+                "Delu Sync paused: 1 synced file is gone from this folder".to_owned()
+            }
+            Self::MassDeletePaused(gone) => {
+                format!("Delu Sync paused: {gone} synced files are gone from this folder")
             }
             Self::Other(why) => why.clone(),
         }
@@ -1229,7 +1233,7 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         EngineError::Rollback => DeluFailure::Other(
             "The server history no longer contains what this device last synced, so nothing was applied. Check the server, then sync again.".into(),
         ),
-        EngineError::MassDeletePaused { .. } => DeluFailure::MassDeletePaused,
+        EngineError::MassDeletePaused { deletes, .. } => DeluFailure::MassDeletePaused(*deletes),
         other => DeluFailure::Other(other.to_string()),
     }
 }
@@ -1251,7 +1255,7 @@ pub(crate) fn retry_edit_at(
         DeluFailure::Revoked
         | DeluFailure::VaultGone
         | DeluFailure::AlreadyActive
-        | DeluFailure::MassDeletePaused => (None, failures_before),
+        | DeluFailure::MassDeletePaused(_) => (None, failures_before),
         DeluFailure::RateLimited { retry_after_secs } => {
             let wait_ms = retry_after_secs
                 .map(|s| (s * 1000).min(60_000))
@@ -1275,6 +1279,7 @@ pub(crate) fn retry_edit_at(
 /// device keys, and other vaults' state are untouched.
 pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_enabled = false;
+    p.delu_consent_pending = 0;
     p.delu_deleting = false;
     p.delu_vault_id = String::new();
     p.delu_root = String::new();
@@ -1392,6 +1397,51 @@ pub(crate) async fn run_round(
         r.remote_deletes = trashed;
         r
     })
+}
+
+/// The notes this library shares with the synced copy, for the sheet that asks before a
+/// joined or recovered device's first round. Reads only.
+pub(crate) async fn join_preview(
+    ports: &Ports,
+    secrets: &(dyn SecretStore + Send + Sync),
+    state: &PlatformStateStore,
+    prefs: &prefs::SyncPrefs,
+    root: &Path,
+    vault_id: VaultId,
+) -> Result<JoinPreview, delu_sync::engine::EngineError> {
+    let mut rng = platform_random();
+    let config = client_config(prefs, None);
+    let mut client = Client::try_new(
+        ports.http.as_ref(),
+        secrets,
+        &ports.clock,
+        config.clone(),
+        &mut rng,
+    )?;
+    let session = client
+        .load_session(vault_id)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(delu_sync::engine::EngineError::BadState)?;
+    #[cfg(not(target_family = "wasm"))]
+    let vault = FsVault::open(root)
+        .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?;
+    #[cfg(target_family = "wasm")]
+    let vault = VfsVault::new(root.to_path_buf());
+    let mut engine = SyncEngine::new(
+        ports.http.as_ref(),
+        secrets,
+        &vault,
+        state,
+        &ports.clock,
+        &mut rng,
+        NoopHistory,
+        config,
+        session,
+        false,
+    );
+    engine.join_preview().await
 }
 
 /// H2 restore over the library at `root`: writes the base copies back over
@@ -2695,6 +2745,29 @@ mod flow_tests {
             futures::executor::block_on(client.collect_manual(&progress_b, &identity_b))
                 .expect("collect")
         };
+        // B already holds A's note; before its first round the app says so.
+        b.write("Plan.md", "# Plan\n\nFirst version.\n");
+        *h.now.lock().unwrap() = i64::try_from(crate::time::now_ms()).expect("now");
+        let ports = super::Ports {
+            http: Arc::new(FakeHttp {
+                server: h.http.server.clone(),
+            }),
+            clock: super::PlatformClock::default(),
+        };
+        let prefs = super::prefs::SyncPrefs {
+            delu_vault_origin: ORIGIN.into(),
+            ..Default::default()
+        };
+        let preview = futures::executor::block_on(super::join_preview(
+            &ports,
+            &b.secrets,
+            &b.state,
+            &prefs,
+            b.vault.root(),
+            vault_id,
+        ))
+        .expect("preview");
+        assert_eq!((preview.same, preview.differ), (1, 0));
         // B pulls A's note; edits it; A pulls B's edit.
         b.round(&h, &mut rng_b, session_b).expect("b first round");
         assert_eq!(

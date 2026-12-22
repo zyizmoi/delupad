@@ -1335,6 +1335,7 @@ impl Editor {
         self.created = row.created;
         self.info = row.info;
         self.markdown = row.markdown;
+        self.core.markdown_file = row.markdown;
         self.cat_pinned = !row.catalogue_closed;
         self.set_read_only(row.reading || follower_read_only, cx);
         cx.notify();
@@ -2906,10 +2907,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut ids = self.core.block_sel_ids();
-        if !ids.contains(&block) {
-            ids = vec![block];
-        }
+        let ids = self.core.select_for_menu(block);
         self.core.set_block_bg(&ids, bg);
         self.changed(window, cx);
     }
@@ -5810,7 +5808,7 @@ impl Editor {
             });
             self.slash_scroll.set_offset(Point::default());
         } else {
-            self.core.select_block(block);
+            self.core.select_for_menu(block);
             self.menu = Some(Menu::Block { block, sub: None });
         }
         cx.notify();
@@ -5830,29 +5828,24 @@ impl Editor {
         if !matches!(act, BlockAct::HeaderRow | BlockAct::HeaderCol) {
             self.menu = None;
         }
+        // The whole block selection when this handle is part of it.
+        let ids = self.core.select_for_menu(block);
         match act {
             BlockAct::Cut => {
-                self.core.select_block(block);
                 self.copy_selection(cx);
                 self.core.delete_selected_blocks();
             }
             BlockAct::Copy => {
-                self.core.select_block(block);
                 self.copy_selection(cx);
             }
-            BlockAct::Delete => {
-                self.core.select_block(block);
-                self.core.delete_selected_blocks();
-            }
+            BlockAct::Delete => self.core.delete_selected_blocks(),
             BlockAct::Indent => {
-                self.core.select_block(block);
                 self.core.indent();
             }
             BlockAct::Outdent => {
-                self.core.select_block(block);
                 self.core.outdent();
             }
-            BlockAct::Align(a) => self.core.set_align(&[block], a),
+            BlockAct::Align(a) => self.core.set_align(&ids, a),
             BlockAct::Turn(kind) => {
                 // The menu leaves it out for a block a Markdown table cell cannot keep; a
                 // shortcut or a stale menu does nothing.
@@ -5868,14 +5861,18 @@ impl Editor {
                 let children: Option<Vec<BlockId>> = self
                     .core
                     .block(block)
-                    .filter(|b| matches!(b.kind, BlockKind::Callout { .. }))
+                    .filter(|b| ids.len() == 1 && matches!(b.kind, BlockKind::Callout { .. }))
                     .map(|b| b.children.iter().map(|c| c.id).collect());
                 match children {
-                    Some(ids) if matches!(kind, BlockKind::Callout { .. }) => {
-                        self.core.unwrap_container(&ids)
+                    Some(inner) if matches!(kind, BlockKind::Callout { .. }) => {
+                        self.core.unwrap_container(&inner)
                     }
-                    Some(ids) => self.core.turn_into(&ids, kind),
-                    None => self.core.turn_into(&[block], kind),
+                    Some(inner) => self.core.turn_into(&inner, kind),
+                    None => {
+                        let turn: Vec<BlockId> =
+                            ids.into_iter().filter(|id| self.can_turn(*id)).collect();
+                        self.core.turn_into(&turn, kind);
+                    }
                 }
                 self.core.clear_block_sel();
                 // The caret lands in the block that was turned, not wherever it was before.
