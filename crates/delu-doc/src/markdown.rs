@@ -3028,9 +3028,10 @@ fn breaks_as_written(text: &str, was: &str) -> String {
         done = r.end;
         // From the end: the old break as far from it as this one is.
         let tail = (k + old.len()).checked_sub(new.len());
-        let same = if new.len() == old.len() {
-            Some(k)
-        } else if k < old.len() && line(text, &new, k) == line(was, &old, k) {
+        // By position when none came or went, else by the line's words before or after it.
+        let same = if new.len() == old.len()
+            || (k < old.len() && line(text, &new, k) == line(was, &old, k))
+        {
             Some(k)
         } else {
             tail.filter(|&j| line(text, &new, k + 1) == line(was, &old, j + 1))
@@ -5218,7 +5219,7 @@ mod tests {
                     .map(String::from)
                     .collect();
                 lines[line].push('Z');
-                d.blocks[0].text = RichText::plain(&lines.join("\n"));
+                d.blocks[0].text = RichText::plain(lines.join("\n"));
             })
         };
         assert_eq!(
