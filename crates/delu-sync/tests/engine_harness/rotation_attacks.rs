@@ -303,3 +303,27 @@ fn a_waiting_manifest_from_a_lost_key_is_never_stored() {
     assert_eq!(w.read(1, "stays.md"), "kept\n");
     assert_eq!(w.read(0, "new.md"), "carries on\n");
 }
+
+#[test]
+fn an_older_server_is_named_as_such() {
+    let mut w = World::new(1);
+    w.h.server.lock().unwrap().old_server = true;
+    w.write(0, "a.md", "kept\n");
+    let result = w.round(0);
+    assert!(
+        matches!(result, Err(EngineError::Client(ClientError::OldServer))),
+        "{result:?}"
+    );
+}
+
+/// An older server has no route for the removal either. Nothing is removed.
+#[test]
+fn a_removal_on_an_older_server_is_named_as_such() {
+    let mut w = World::new(2);
+    w.h.server.lock().unwrap().old_server = true;
+    let result = w.remove(0, 1);
+    assert!(
+        matches!(result, Err(EngineError::Client(ClientError::OldServer))),
+        "{result:?}"
+    );
+}

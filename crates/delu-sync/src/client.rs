@@ -47,6 +47,11 @@ use crate::rotation::{Follow, Keys};
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClientError {
+    /// The server has no key epochs: it is from before this app.
+    #[error(
+        "Your sync server is older than this app. Update the server to keep syncing. Your notes are unchanged."
+    )]
+    OldServer,
     /// The HTTP or secret-store transport failed.
     #[error(transparent)]
     Transport(#[from] PortError),

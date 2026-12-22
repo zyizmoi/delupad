@@ -324,7 +324,15 @@ impl<R: RandomSource + Send> Client<'_, R> {
         session: &VaultSession,
     ) -> Result<Vec<(KeyRecord, String)>, ClientError> {
         let path = format!("/v1/vaults/{}/epochs?since=0", session.vault_id);
-        let reply = self.get_json(&path, session).await?;
+        let reply = self
+            .get_json(&path, session)
+            .await
+            .map_err(|error| match error {
+                // The answer to a route the server does not have. A vault
+                // it does not have answers `vault_not_found`.
+                ClientError::Rejected { code, .. } if code == "not_found" => ClientError::OldServer,
+                other => other,
+            })?;
         let rows = reply["records"]
             .as_array()
             .ok_or(ClientError::BadResponse)?;

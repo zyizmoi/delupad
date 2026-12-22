@@ -1727,7 +1727,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
             // The key changed, or the server went back: follow it before
             // opening this page's rows.
-            let epoch = page["epoch"].as_u64().ok_or(EngineError::BadState)?;
+            let epoch = page["epoch"]
+                .as_u64()
+                .ok_or(EngineError::Client(ClientError::OldServer))?;
             if epoch != u64::from(self.session.epoch)
                 || page["record"].as_str() != self.session.record.as_deref()
             {

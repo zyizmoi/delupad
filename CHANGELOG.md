@@ -24,7 +24,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **Removing a device changes the key.** In Delu Sync (not yet switched on in
   released builds), everything saved after a removal uses a new key that the
   removed device never gets. A device that cannot be given the new key is
-  named before you press and removed with it, and can be added again.
+  named before you press and removed with it, and can be added again. An
+  app used with a sync server that is older than it says to update the
+  server.
 - **You see when syncing has stopped.** "Not syncing" appears in the status bar, or
   as a strip on a phone, when Delu Sync waits for you: a removed device, a full
   server, an older copy of the server and so on. Press it for the reason and what

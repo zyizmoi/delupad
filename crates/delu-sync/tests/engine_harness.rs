@@ -163,6 +163,13 @@ impl HttpClient for FakeHttp {
                         .into_bytes(),
                 });
             }
+            if old_server && path.contains("/epochs") {
+                return Ok(HttpResponse {
+                    status: 404,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"not_found","message":"Not found."}}"#.to_vec(),
+                });
+            }
             if guard.refuse_removals && method == "POST" && path.ends_with("/epochs") {
                 return Ok(HttpResponse {
                     status: 500,
