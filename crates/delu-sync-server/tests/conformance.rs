@@ -1558,7 +1558,7 @@ fn reads_are_limited_by_their_bytes_too_impl<S: TestServer>() {
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let blob = BlobId::from_bytes([81; 16]);
-    let sealed = h.seal_blob(blob, Kind::DataBlob, &[7; 100_000]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, &vec![7; 100_000]);
     assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
     h.config.limits.get_blob_bytes_per_min = u32::try_from(sealed.len() * 2).unwrap();
     for _ in 0..2 {

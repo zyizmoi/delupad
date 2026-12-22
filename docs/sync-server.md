@@ -217,4 +217,8 @@ The server does not start if the folder cannot be written, another server is usi
 
 If the disk fills up, the server refuses new changes and keeps nothing half written. The app says "Your sync server is full. Your changes are saved on this device and will sync when there is room." Free some space. The app tries again on its own, or press **Sync now**.
 
+If a device says syncing stopped because the server sent a change that can't be traced to one of your devices, and **Sync now** does not clear it, the copy on the server holds something none of your devices made. Ask whoever runs the server to restore it from a backup. If that is you and there is no good backup, press **Delete vault on server…**, turn Delu Sync on again and add your other devices. Your notes stay on each device. Removing a device still works while syncing is stopped, but does not clear the stop.
+
+A device you add reads every change there is, at most 6,000 a minute, so a long history takes a few minutes and the app says it is waiting.
+
 Restarting the server also resets its one-minute limit on callers who are not signed in.
