@@ -1333,6 +1333,7 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         EngineError::BadState => DeluFailure::DamagedState,
         EngineError::Rollback => DeluFailure::ServerWentBack,
         EngineError::NotListed => DeluFailure::Other("Sync once, then remove the device.".into()),
+        EngineError::RecoveryKeyDiffers { .. } => DeluFailure::Other(error.to_string()),
         EngineError::UnnamedDevices => DeluFailure::Other(
             "Another device turned up. Check the names here, then press Remove device again."
                 .into(),

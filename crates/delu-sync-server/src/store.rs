@@ -71,6 +71,10 @@ pub struct VaultRecord {
     pub slot: Vec<u8>,
     /// The enrolment public key derived from the vault key (public half only).
     pub enrol_pub: [u8; 32],
+    /// The recovery public key, as the creating device sent it: what a
+    /// device handed its copy by another compares against. `None` for a
+    /// vault made before it was sent.
+    pub recovery_pub: Option<[u8; 32]>,
     /// Lifecycle state.
     pub state: VaultState,
 }
@@ -807,6 +811,7 @@ mod tests {
             vault_id: VaultId::from_bytes([id; 16]),
             slot: vec![1, 2, 3],
             enrol_pub: [7; 32],
+            recovery_pub: Some([8; 32]),
             state: VaultState::Active,
         }
     }

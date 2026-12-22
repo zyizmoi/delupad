@@ -567,6 +567,7 @@ struct CreateVaultBody {
     x25519_pub: String,
     slot: String,
     enrol_pub: String,
+    recovery_pub: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -620,6 +621,7 @@ fn create_vault_inner<S: Store>(
     let ed_pub = decode32(&parsed.ed_pub)?;
     let x25519_pub = decode32(&parsed.x25519_pub)?;
     let enrol_pub = decode32(&parsed.enrol_pub)?;
+    let recovery_pub = decode32(&parsed.recovery_pub)?;
     let slot = b64_decode(&parsed.slot)?;
     if slot.is_empty() || slot.len() > MAX_SLOT_LEN {
         return Err(bad_request());
@@ -676,6 +678,7 @@ fn create_vault_inner<S: Store>(
         vault_id,
         slot,
         enrol_pub,
+        recovery_pub: Some(recovery_pub),
         state: VaultState::Active,
     };
     store.create_vault(record).map_err(|e| match e {
@@ -765,6 +768,7 @@ fn handle_inner<S: Store, R: RandomSource>(
             serde_json::json!({
                 "slot": b64_encode(&record.slot),
                 "enrol_pub": b64_encode(&record.enrol_pub),
+                "recovery_pub": record.recovery_pub.map(|key| b64_encode(&key)),
             }),
         ));
     }

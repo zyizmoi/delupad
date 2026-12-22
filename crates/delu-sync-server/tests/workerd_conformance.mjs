@@ -126,6 +126,7 @@ const createBody = Buffer.from(
     x25519_pub: b64url(creator.xPub),
     slot: b64url(randomBytes(104)),
     enrol_pub: b64url(randomBytes(32)),
+    recovery_pub: b64url(randomBytes(32)),
   }),
 );
 const vpath = (suffix) => `/v1/vaults/${vaultId}${suffix}`;
@@ -283,6 +284,7 @@ const recoveryCtx = {};
       x25519_pub: b64url(creator3.xPub),
       slot: b64url(randomBytes(104)),
       enrol_pub: b64url(recoveryKey.edPub),
+      recovery_pub: b64url(randomBytes(32)),
     }),
   );
   const h3 = creator3.signed("POST", "/v1/vaults", body3, {
@@ -304,6 +306,7 @@ const rateCtx = {};
       x25519_pub: b64url(creator2.xPub),
       slot: b64url(randomBytes(104)),
       enrol_pub: b64url(randomBytes(32)),
+      recovery_pub: b64url(randomBytes(32)),
     }),
   );
   const hc = creator2.signed("POST", "/v1/vaults", body2, {

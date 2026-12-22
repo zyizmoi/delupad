@@ -59,6 +59,9 @@ struct FakeServer {
     shown_records: Option<Vec<Vec<u8>>>,
     /// A server from before key records: its change feed names no key.
     old_server: bool,
+    /// The recovery public key a dishonest server says the vault was made
+    /// with.
+    shown_recovery: Option<[u8; 32]>,
     /// When set, requests go there over loopback instead: a real server
     /// over its data folder.
     real: Option<std::net::SocketAddr>,
@@ -145,6 +148,7 @@ impl HttpClient for FakeHttp {
             let mut guard = server.lock().unwrap();
             let shown = guard.shown_records.clone();
             let old_server = guard.old_server;
+            let shown_recovery = guard.shown_recovery;
             if method == "GET"
                 && path.contains("/epochs?")
                 && let Some(records) = &shown
@@ -212,6 +216,14 @@ impl HttpClient for FakeHttp {
                 rng,
             );
             let mut body = response.body;
+            if path.ends_with("/slot")
+                && let Some(lie) = shown_recovery
+                && let Ok(mut reply) = serde_json::from_slice::<serde_json::Value>(&body)
+                && let Some(fields) = reply.as_object_mut()
+            {
+                fields.insert("recovery_pub".into(), b64(&lie).into());
+                body = reply.to_string().into_bytes();
+            }
             if path.contains("/changes?")
                 && (shown.is_some() || old_server)
                 && let Ok(mut page) = serde_json::from_slice::<serde_json::Value>(&body)
@@ -260,6 +272,7 @@ impl Harness {
             refuse_manifests: None,
             refuse_removals: false,
             shown_records: None,
+            shown_recovery: None,
             old_server: false,
             real: None,
         }));

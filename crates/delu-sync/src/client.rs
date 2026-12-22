@@ -287,6 +287,11 @@ pub struct VaultSession {
     pub vault_key: VaultKey,
     /// The recovery public key: a removal wraps the new vault key to it.
     pub recovery_public: [u8; 32],
+    /// The fingerprint of the device that handed over
+    /// `recovery_public`; `None` when this device derived it from the
+    /// recovery key itself. A handed-over copy is checked against the
+    /// server's before a removal wraps a key to it.
+    pub recovery_from: Option<String>,
     /// The previous-key links of epochs 2 to `epoch`, which open what was
     /// sealed under older keys. A device just paired has none until its
     /// first round fetches them.
@@ -330,6 +335,8 @@ impl VaultSession {
 struct StoredKeys {
     wrap: String,
     recovery: String,
+    #[serde(default)]
+    recovery_from: Option<String>,
     links: Vec<String>,
     record: Option<String>,
 }
@@ -553,7 +560,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
     ) -> Result<HttpResponse, ClientError> {
         self.call(method, path, body, signer, creation_secret).await
     }
-    async fn call_json(
+    pub(crate) async fn call_json(
         &mut self,
         method: HttpMethod,
         path: &str,
@@ -582,6 +589,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             session.epoch,
             &session.vault_key,
             &session.recovery_public,
+            session.recovery_from.as_deref(),
             &session.links,
             session.record.as_deref(),
         )
@@ -617,6 +625,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         epoch: u16,
         vault_key: &VaultKey,
         recovery_public: &[u8; 32],
+        recovery_from: Option<&str>,
         links: &[KeyChainLink],
         record: Option<&str>,
     ) -> Result<(), ClientError> {
@@ -624,6 +633,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         let stored = StoredKeys {
             wrap: b64_encode(&wrapped),
             recovery: b64_encode(recovery_public),
+            recovery_from: recovery_from.map(str::to_owned),
             links: links.iter().map(|l| b64_encode(l.as_bytes())).collect(),
             record: record.map(str::to_owned),
         };
@@ -809,6 +819,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             identity,
             vault_key,
             recovery_public,
+            recovery_from: keys.recovery_from,
             links,
             record: keys.record,
         }))
@@ -899,6 +910,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             identity,
             vault_key,
             recovery_public: slot.recovery_public,
+            recovery_from: None,
             links: Vec::new(),
             record: None,
         };
@@ -955,6 +967,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             "x25519_pub": b64_encode(&identity.x_pub()),
             "slot": b64_encode(&prepared.slot.slot),
             "enrol_pub": b64_encode(&prepared.slot.enrol_public),
+            "recovery_pub": b64_encode(&prepared.session.recovery_public),
         })
         .to_string()
         .into_bytes();
@@ -1096,6 +1109,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             identity,
             vault_key,
             recovery_public: wrap_public_bytes(&recovery_secret),
+            recovery_from: None,
             links: Vec::new(),
             record: None,
         };
@@ -1260,7 +1274,8 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         {
             return Err(ClientError::Crypto(delu_crypt::Error::Authentication));
         }
-        let session = self.joined(progress.ctx.vault_id, identity, opened.payload);
+        let approver = b64_encode(&progress.invite.approver_fingerprint);
+        let session = self.joined(progress.ctx.vault_id, identity, approver, opened.payload);
         self.save_device(&session, session.head_manifest_id).await?;
         self.ack_wrap(progress.ctx, identity).await;
         Ok(session)
@@ -1271,6 +1286,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         &self,
         vault_id: VaultId,
         identity: &DeviceIdentity,
+        approver: String,
         payload: WrapPayload,
     ) -> VaultSession {
         VaultSession {
@@ -1281,6 +1297,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             identity: identity.cloned(),
             vault_key: payload.vault_key,
             recovery_public: payload.recovery_public,
+            recovery_from: Some(approver),
             links: Vec::new(),
             record: None,
         }
@@ -1615,7 +1632,8 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         {
             return Err(ClientError::Crypto(delu_crypt::Error::Authentication));
         }
-        let session = self.joined(progress.ctx.vault_id, identity, opened.payload);
+        let approver = device_fingerprint_text(&progress.hello.approver_ed_public);
+        let session = self.joined(progress.ctx.vault_id, identity, approver, opened.payload);
         self.save_device(&session, session.head_manifest_id).await?;
         self.ack_wrap(progress.ctx, identity).await;
         Ok(session)

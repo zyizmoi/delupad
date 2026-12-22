@@ -7,7 +7,7 @@
 //! sealed under the new one. Nothing is saved until the whole chain has opened.
 
 use delu_crypt::{
-    BlobId, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultKey, b64_encode,
+    BlobId, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultId, VaultKey, b64_encode,
     device_fingerprint_text, open_key_chain_link, parse_header, seal_key_record, sha256_hex,
 };
 use delu_ports::{HttpMethod, RandomSource};
@@ -249,6 +249,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
             keys.epoch,
             &keys.key,
             &session.recovery_public,
+            session.recovery_from.as_deref(),
             &keys.links,
             keys.record.as_deref(),
         )
@@ -316,6 +317,22 @@ impl<R: RandomSource + Send> Client<'_, R> {
             removed: remove,
             listed: Vec::new(),
         })
+    }
+
+    /// The server's copy of the recovery public key, as the device that made
+    /// the vault sent it.
+    pub(crate) async fn server_recovery_public(
+        &mut self,
+        vault_id: VaultId,
+    ) -> Result<Option<[u8; 32]>, ClientError> {
+        let path = format!("/v1/vaults/{vault_id}/slot");
+        let reply = self
+            .call_json(HttpMethod::Get, &path, b"", None, false)
+            .await?;
+        Ok(reply["recovery_pub"]
+            .as_str()
+            .and_then(|text| b64_decode(text).ok())
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok()))
     }
 
     /// The server's key records, oldest first, each with its hash.

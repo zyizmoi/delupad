@@ -136,6 +136,7 @@ fn create_body(client: &TestClient, vault_id: &str) -> Vec<u8> {
         "x25519_pub": b64url(&client.x_pub),
         "slot": b64url(&[7u8; 104]),
         "enrol_pub": b64url(&[3u8; 32]),
+        "recovery_pub": b64url(&[4u8; 32]),
     })
     .to_string()
     .into_bytes()

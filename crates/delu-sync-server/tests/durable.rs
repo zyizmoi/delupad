@@ -88,6 +88,7 @@ impl Device {
         body["vault_id"] = vault().to_string().into();
         body["slot"] = b64_encode(&[7; 104]).into();
         body["enrol_pub"] = b64_encode(&[3; 32]).into();
+        body["recovery_pub"] = b64_encode(&[4; 32]).into();
         let mut request = self.signed("POST", "/v1/vaults", body.to_string().as_bytes(), at);
         request.headers.push((
             "X-Delu-Creation-Secret".into(),
@@ -466,6 +467,7 @@ fn many_vaults_fit_under_a_small_open_file_limit() {
         body["vault_id"] = id.into();
         body["slot"] = b64_encode(&[7; 104]).into();
         body["enrol_pub"] = b64_encode(&[3; 32]).into();
+        body["recovery_pub"] = b64_encode(&[4; 32]).into();
         let mut request = owner.signed(
             "POST",
             "/v1/vaults",

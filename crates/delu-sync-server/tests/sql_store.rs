@@ -155,6 +155,7 @@ impl Harness {
             "x25519_pub": b64(&creator.x_pub),
             "slot": b64(&[7u8; 104]),
             "enrol_pub": b64(&enrol_pub),
+            "recovery_pub": b64(&[8u8; 32]),
         })
         .to_string()
         .into_bytes()
@@ -419,6 +420,7 @@ fn fresh_database_has_no_tables_until_creation() {
         "x25519_pub": b64(&a.x_pub),
         "slot": b64(&[7u8; 104]),
         "enrol_pub": b64(&enrol_pub),
+        "recovery_pub": b64(&[8u8; 32]),
     })
     .to_string()
     .into_bytes();
@@ -441,6 +443,7 @@ fn rate_window_reloads_persisted_count_after_instance_reset() {
             vault_id: vault,
             slot: vec![1, 2, 3],
             enrol_pub: [7; 32],
+            recovery_pub: None,
             state: VaultState::Active,
         })
         .expect("create vault");

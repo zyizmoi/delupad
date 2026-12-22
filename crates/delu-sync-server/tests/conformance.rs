@@ -375,6 +375,7 @@ impl<S: TestServer> Harness<S> {
             "x25519_pub": b64(&creator.x_pub),
             "slot": b64(&[7u8; 104]),
             "enrol_pub": b64(&enrol_pub),
+            "recovery_pub": b64(&[8u8; 32]),
         })
         .to_string()
         .into_bytes()
@@ -1206,6 +1207,7 @@ fn recovery_flow_slot_holder_enrols_nobody_impl<S: TestServer>() {
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     assert_eq!(resp.status, 200);
     assert_eq!(json(&resp)["slot"], b64(&[7u8; 104]));
+    assert_eq!(json(&resp)["recovery_pub"], b64(&[8u8; 32]));
     assert_eq!(h.peek(|s, v| s.devices(&v).len()), devices_before);
 
     // Challenge + enrolment signature from the vault key's enrolment key.

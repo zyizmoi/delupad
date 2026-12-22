@@ -130,6 +130,16 @@ pub enum EngineError {
     /// name them all.
     #[error("another device cannot be given the new key")]
     UnnamedDevices,
+    /// This device was handed its copy of the recovery public key by another,
+    /// and the server holds a different one. Nothing was removed: a new key
+    /// wrapped to the wrong copy could be opened by whoever made it.
+    #[error(
+        "Not removed: this device and your sync server disagree about your recovery key. Remove it from the device where you set up sync, or turn Delu Sync off here and add this device again with your recovery key. Check {added_by} too: it added this device."
+    )]
+    RecoveryKeyDiffers {
+        /// The device that handed over this device's copy, by name.
+        added_by: String,
+    },
     /// Fetched blob bytes do not hash to their manifest entry.
     #[error("blob content hash mismatch for {path}")]
     BlobHashMismatch {
@@ -2897,6 +2907,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         if all_named && !left.is_empty() {
             return Err(EngineError::UnnamedDevices);
         }
+        self.confirm_recovery_copy(&known).await?;
         let mut client = Client::try_new(
             self.http,
             self.secrets,
@@ -2908,6 +2919,24 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .post_key_record(&self.session, &recipients, &remove)
             .await?;
         Ok(Some(keys))
+    }
+
+    /// Refuses to wrap a new key to a recovery public key that only the
+    /// device which added this one vouches for.
+    async fn confirm_recovery_copy(&mut self, known: &[RosterEntry]) -> Result<(), EngineError> {
+        let Some(from) = self.session.recovery_from.clone() else {
+            return Ok(());
+        };
+        let vault_id = self.session.vault_id;
+        let held = self.client()?.server_recovery_public(vault_id).await?;
+        if held == Some(self.session.recovery_public) {
+            return Ok(());
+        }
+        let added_by = known
+            .iter()
+            .find(|r| r.fingerprint == from && !r.name.is_empty())
+            .map_or(from, |r| r.name.clone());
+        Err(EngineError::RecoveryKeyDiffers { added_by })
     }
 
     /// Devices this one knows were removed that the server lists again, as a

@@ -2,7 +2,7 @@
 //! restored server try, alone and together.
 
 use delu_crypt::b64_encode;
-use delu_ports::SecretStore;
+use delu_ports::{SecretStore, SecretValue};
 
 use super::*;
 
@@ -326,4 +326,72 @@ fn a_removal_on_an_older_server_is_named_as_such() {
         matches!(result, Err(EngineError::Client(ClientError::OldServer))),
         "{result:?}"
     );
+}
+
+impl World {
+    /// The recovery public key this device holds.
+    fn recovery_copy(&mut self, device: usize) -> [u8; 32] {
+        self.session(device).recovery_public
+    }
+
+    /// Rewrites the recovery public key a device holds: what a changed client
+    /// does to the copy it hands to the next device.
+    fn swap_recovery_copy(&mut self, device: usize, public: [u8; 32]) {
+        let key = format!("delu-sync/{}/vault-key", self.vault_id);
+        let secrets = &self.devices[device].secrets;
+        let stored = futures::executor::block_on(secrets.get(&key))
+            .expect("read")
+            .expect("stored");
+        let mut keys: serde_json::Value = serde_json::from_str(stored.expose()).unwrap();
+        keys["recovery"] = b64_encode(&public).into();
+        futures::executor::block_on(secrets.set(&key, SecretValue::new(keys.to_string())))
+            .expect("swapped");
+    }
+}
+
+/// The device that adds another hands over the recovery public key, and can
+/// hand over its own. A removal does not wrap the new key to it, and recovering
+/// with the recovery key is the way out.
+#[test]
+fn a_device_that_hands_over_its_own_recovery_key_gets_no_new_key() {
+    let mut w = World::new(1);
+    let honest = w.recovery_copy(0);
+    let planted = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from([3; 32]));
+    w.swap_recovery_copy(0, planted.to_bytes());
+    let new = w.add(0);
+    w.round(new).expect("joins");
+    let refused = w.remove(new, 0);
+    assert!(
+        matches!(&refused, Err(EngineError::RecoveryKeyDiffers { added_by }) if added_by == "Laptop"),
+        "{refused:?}"
+    );
+    assert_eq!(w.server_epoch(), 1, "nothing was removed");
+
+    let back = w.recover().expect("recovered");
+    assert_eq!(w.recovery_copy(back), honest);
+    w.round(back).expect("joins");
+    w.remove_as_shown(back, 0);
+    assert_eq!(w.server_epoch(), 2);
+}
+
+/// A server that lies about its copy stops a device that was handed its own,
+/// and nothing else: the device that made the vault, and one that recovered,
+/// read theirs off the recovery key.
+#[test]
+fn a_server_that_lies_about_the_recovery_key_does_not_block_a_removal_for_ever() {
+    let mut w = World::new(3);
+    w.h.server.lock().unwrap().shown_recovery = Some([5; 32]);
+    let refused = w.remove(1, 2);
+    assert!(
+        matches!(refused, Err(EngineError::RecoveryKeyDiffers { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(w.server_epoch(), 1, "nothing was removed");
+    let back = w.recover().expect("recovered");
+    w.round(back).expect("joins");
+    w.round(0).expect("hears of it");
+    w.remove_as_shown(back, 2);
+    assert_eq!(w.server_epoch(), 2);
+    w.round(0).expect("follows");
+    w.remove(0, 1).expect("the one that made the vault");
 }
