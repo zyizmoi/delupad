@@ -1077,3 +1077,105 @@ fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut Te
     motion::freeze(None);
     motion::set_test_level(None);
 }
+
+/// The phone toolbar's "+" opens the block menu wherever the caret is, and never takes a word
+/// with it: the word still being composed is kept, also in the title, and so is a selection.
+#[gpui::test]
+fn the_toolbar_plus_opens_the_menu_and_keeps_every_word(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection, TITLE};
+    use gpui::EntityInputHandler as _;
+    for (case, title, compose) in [
+        ("a composing word", false, true),
+        ("right after a word", false, false),
+        ("over a selection", false, false),
+        // last: it is the one that changes the title
+        ("in the title", true, true),
+    ] {
+        let (ws, cx) = open_with_text(cx, "still\n");
+        draw(cx, &ws, (390., 844.));
+        let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+        cx.update(|window, cx| window.focus(&ed.read(cx).focus.clone(), cx));
+        cx.update(|window, cx| {
+            ed.update(cx, |e, cx| {
+                let body = e.core.units()[1].id;
+                // the cases share one saved note: each starts from the same body
+                e.core.sel = Selection {
+                    anchor: Pos::new(body, 0),
+                    head: Pos::new(body, e.core.len_of(body)),
+                };
+                e.replace_text_in_range(None, "still", window, cx);
+                let block = if title { TITLE } else { body };
+                e.core.sel = Selection::caret(Pos::new(block, e.core.len_of(block)));
+                if !title {
+                    e.replace_text_in_range(None, " ", window, cx);
+                }
+                if compose {
+                    e.replace_and_mark_text_in_range(None, "walking", None, window, cx);
+                } else {
+                    e.replace_text_in_range(None, "walking", window, cx);
+                }
+                if case == "over a selection" {
+                    e.core.sel.anchor = Pos::new(body, 0);
+                }
+                e.touch_add_block(window, cx);
+            });
+        });
+        ed.read_with(cx, |e, _| {
+            let head = e.core.text_of(TITLE).expect("title").text.clone();
+            let body = e
+                .core
+                .text_of(e.core.units()[1].id)
+                .expect("body")
+                .text
+                .clone();
+            let want = if title {
+                ("Parkingwalking", "/still")
+            } else {
+                ("Parking", "still walking/")
+            };
+            assert_eq!((head.as_str(), body.as_str()), want, "{case}");
+            assert!(e.slash.is_some(), "{case}: the menu is open");
+        });
+    }
+}
+
+/// A selection handle dragged up over the date line stops at the start of the body; only the
+/// title's own letters take it into the title.
+#[gpui::test]
+fn a_handle_dragged_under_the_title_stops_at_the_body(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection, TITLE};
+    let (ws, cx) = open_with_text(cx, "# A long title here\n\nfirst words of the body\n");
+    draw(cx, &ws, (390., 844.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let body = ed.read_with(cx, |e, _| e.core.units()[1].id);
+    let title_end = caret_point(&ws, cx, TITLE, "A long title here".len());
+    let start = caret_point(&ws, cx, body, 0);
+    let title = ed.read_with(cx, |e, _| {
+        e.cache
+            .borrow()
+            .get(&TITLE)
+            .expect("the title was laid out")
+            .bounds
+    });
+    assert!(title.bottom() < start.y, "there is room under the title");
+    let mut drag = |p: gpui::Point<gpui::Pixels>| {
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection {
+                anchor: Pos::new(body, 6),
+                head: Pos::new(body, 11),
+            };
+            e.touch_drag_edge(true, p, cx);
+            e.touch_sel_drag_end(cx);
+            e.core.sel.head
+        })
+    };
+    let under = point(title_end.x - px(60.), title.bottom() + px(2.));
+    assert_eq!(drag(under), Pos::new(body, 0), "under the title");
+    let on = point(title_end.x - px(60.), title.center().y);
+    let head = drag(on);
+    assert_eq!(head.block, TITLE, "on the title");
+    assert!(
+        head.offset < "A long title here".len(),
+        "at the letter under it: {head:?}"
+    );
+}

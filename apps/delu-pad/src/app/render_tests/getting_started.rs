@@ -5441,3 +5441,31 @@ fn the_flows_model_menu_keeps_every_row_reachable_in_a_short_window(cx: &mut Tes
     );
     crate::design::motion::set_test_level(None);
 }
+
+/// A new note from the dock after the guide is closed takes the typing: the title has the
+/// caret and the phone is asked for its keyboard, which focus alone does not bring back.
+#[gpui::test]
+fn a_new_note_after_the_guide_takes_the_keyboard(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let size = (390., 844.);
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    ws.update_in(cx, |w, window, cx| w.gs_end(window, cx));
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    let _ = crate::editor::view::take_keyboard_requests();
+    click(cx, "phone-new-note");
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    let asked = crate::editor::view::take_keyboard_requests();
+    cx.simulate_input("Rent");
+    let title = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the new note");
+        ed.read(cx).core.doc.title.text.clone()
+    });
+    crate::design::motion::set_test_level(None);
+    assert_eq!(title, "Rent", "typing lands in the new note's title");
+    assert!(asked > 0, "the keyboard is asked for");
+}

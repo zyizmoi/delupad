@@ -1009,6 +1009,143 @@ fn leaving_the_app_resumes_each_notes_check_once(cx: &mut TestAppContext) {
     );
 }
 
+/// New note goes into the library picked in the sidebar, not beside a page of another library that
+/// is still on screen (a note or a folder page), and still beside the open page when the page is in
+/// the library in front.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn new_note_goes_into_the_library_picked_in_the_sidebar(cx: &mut TestAppContext) {
+    crate::test_state::fresh(cx);
+    let mk = |name: &str| {
+        let dir = std::env::temp_dir().join(format!("delu-picked-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("Sub")).expect("temp library");
+        super::track_test_dir(&dir);
+        std::fs::write(dir.join(format!("{name}.md")), "# Here\n\ntext\n").expect("note");
+        // its own name: the same path in two libraries reads as one id
+        std::fs::write(dir.join("Sub").join(format!("{name}Deep.md")), "# Deep\n").expect("note");
+        dir
+    };
+    let dir_x = mk("First");
+    let dir_y = mk("Second");
+    cx.update(|cx| {
+        crate::app::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>()
+            .add_folder(&dir_x)
+            .expect("first");
+        cx.global::<SharedStore>()
+            .add_folder(&dir_y)
+            .expect("second");
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    let tops: Vec<String> = ws.read_with(cx, |w, _| {
+        w.store.shown_tops().into_iter().map(|t| t.0).collect()
+    });
+    // x holds First.md, y is the other library (the listed order is not the order added).
+    let x = ws.read_with(cx, |w, _| {
+        let first = w.entries.iter().find(|e| e.meta.rel == "First.md");
+        first.map(|e| e.top.clone()).expect("First.md is listed")
+    });
+    let y = tops
+        .iter()
+        .find(|t| **t != x)
+        .cloned()
+        .expect("two libraries");
+    let new_note_top = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        let before = ws.read_with(cx, |w, _| w.current.clone());
+        ws.update_in(cx, |w, window, cx| w.new_doc(window, cx));
+        cx.run_until_parked();
+        ws.read_with(cx, |w, _| {
+            assert_ne!(w.current, before, "a note was made and opened");
+            let id = w.current.clone().expect("open");
+            w.store.top_of(&id).expect("in a library")
+        })
+    };
+    // an open may wait for the note on screen to be saved
+    let open_note = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str| {
+        ws.update_in(cx, |w, window, cx| w.open(id, window, cx));
+        for _ in 0..3 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+        }
+        ws.read_with(cx, |w, _| {
+            assert_eq!(w.current.as_deref(), Some(id), "the note is open");
+        });
+    };
+    let first = note_id(&ws, cx, "First.md");
+    let deep = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel.ends_with("Deep.md") && e.top == x)
+            .map(|e| e.id.clone())
+            .expect("the first library's note in a folder")
+    });
+    // A top-level note and a note in a folder of the first library, then the second picked.
+    for open in [&first, &deep] {
+        open_note(&ws, cx, open);
+        ws.update(cx, |w, cx| w.pick_library(&y, cx));
+        cx.run_until_parked();
+        assert_eq!(new_note_top(&ws, cx), y, "with {open} on screen");
+        // and back beside a page of the library in front
+        open_note(&ws, cx, open);
+        let (front, page, beside) = ws.read_with(cx, |w, _| {
+            (
+                w.store.active_top(),
+                w.store.top_of(open),
+                w.creation_parent(),
+            )
+        });
+        assert_eq!(
+            (front.as_deref(), page.as_deref()),
+            (Some(&*x), Some(&*x)),
+            "opening {open}"
+        );
+        assert_eq!(
+            new_note_top(&ws, cx),
+            x,
+            "beside the page in the library in front"
+        );
+        let made = ws.read_with(cx, |w, _| {
+            let id = w.current.clone().expect("open");
+            w.entries
+                .iter()
+                .find(|e| e.id == id)
+                .and_then(|e| e.meta.parent.clone())
+        });
+        // a library's own row is the top level
+        let folder_of = |p: Option<String>| p.filter(|p| !p.starts_with("top:"));
+        assert_eq!(folder_of(made), folder_of(beside));
+    }
+    // A folder page of the second library, opened while the first is in front, brings it forward:
+    // the note goes in that folder.
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.as_deref() == Some("Sub") && e.top == y)
+            .map(|e| e.id.clone())
+            .expect("the second library's folder")
+    });
+    ws.update(cx, |w, cx| w.pick_library(&x, cx));
+    ws.update_in(cx, |w, window, cx| w.open_folder(&folder, window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.creation_parent()),
+        Some(folder.clone())
+    );
+    assert_eq!(new_note_top(&ws, cx), y, "into the folder on screen");
+    // The same page with the first library picked afterwards: the note goes there.
+    ws.update_in(cx, |w, window, cx| w.open_folder(&folder, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.pick_library(&x, cx));
+    cx.run_until_parked();
+    assert_eq!(new_note_top(&ws, cx), x);
+}
+
 /// Two library folders both hold `Untitled.md` (a note's rel is its name inside its folder).
 /// Checking one and then opening the other while it runs must not send a check for the other.
 #[cfg(not(target_family = "wasm"))]
