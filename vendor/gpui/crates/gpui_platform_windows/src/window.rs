@@ -60,6 +60,8 @@ pub struct WindowsWindowState {
     pub frame_signal: Arc<PlatformFrameSignal>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
+    /// delu: false while a modal editor keeps the input method off (`set_ime_active`).
+    pub ime_allowed: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
     pub last_reported_modifiers: Cell<Option<Modifiers>>,
     pub last_reported_capslock: Cell<Option<Capslock>>,
@@ -114,7 +116,8 @@ pub(crate) struct WindowsWindowInner {
     pub(crate) main_receiver: PriorityQueueReceiver<RunnableVariant>,
     pub(crate) platform_window_handle: HWND,
     pub(crate) parent_hwnd: Option<HWND>,
-    windows_build_number: u32,
+    /// delu: crate-wide, because device-lost recovery in `events.rs` reapplies the blur.
+    pub(crate) windows_build_number: u32,
 }
 
 impl WindowsWindowState {
@@ -179,6 +182,7 @@ impl WindowsWindowState {
             frame_signal: Arc::new(PlatformFrameSignal::new()),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
+            ime_allowed: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
             last_reported_modifiers: Cell::new(last_reported_modifiers),
             last_reported_capslock: Cell::new(last_reported_capslock),
@@ -1097,25 +1101,8 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn set_ime_active(&self, active: bool) {
-        use windows::Win32::UI::Input::Ime::{CPS_CANCEL, HIMC, IACE_CHILDREN, IACE_DEFAULT, ImmAssociateContextEx, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR};
-        // delu: windows whose input method is off. Off, the window has no input context, so keys
-        // reach it as WM_KEYDOWN instead of VK_PROCESSKEY; on again, it gets the default one back.
-        thread_local! { static OFF: std::cell::RefCell<std::collections::HashSet<isize>> = Default::default(); }
-        let hwnd = self.0.hwnd;
-        let changed = OFF.with(|off| { let mut off = off.borrow_mut(); if active { off.remove(&(hwnd.0 as isize)) } else { off.insert(hwnd.0 as isize) } });
-        if !changed { return }
-        unsafe {
-            if active {
-                let _ = ImmAssociateContextEx(hwnd, HIMC::default(), IACE_DEFAULT);
-            } else {
-                let himc = ImmGetContext(hwnd);
-                if !himc.is_invalid() {
-                    let _ = ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
-                    let _ = ImmReleaseContext(hwnd, himc);
-                }
-                let _ = ImmAssociateContextEx(hwnd, HIMC::default(), IACE_CHILDREN);
-            }
-        }
+        // delu: read by `update_ime_enabled`, which runs once this frame is drawn.
+        self.state.ime_allowed.set(active);
     }
 
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
