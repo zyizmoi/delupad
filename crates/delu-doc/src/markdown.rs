@@ -3421,7 +3421,11 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             }
             // (an empty one has no Markdown: `$$` is words, or opens one that takes in what follows)
             Some(src) if src.trim().is_empty() => String::new(),
-            Some(src) => t.text[r].chars().map(|_| format!("${src}$")).collect(),
+            // (spaces at its ends would stop `$…$` being read as an equation)
+            Some(src) => t.text[r]
+                .chars()
+                .map(|_| format!("${}$", src.trim()))
+                .collect(),
             None => match &m.inline {
                 Some(Inline {
                     kind: InlineKind::Footnote(id),
@@ -5802,6 +5806,26 @@ mod tests {
             .unwrap();
         let back = parse_file(&write_file(&words, "", None), "", None);
         assert!(!crate::docxml::serialize(&back).contains("<latex"));
+    }
+
+    /// An equation is read back as one wherever it was saved: against Chinese text, and when its
+    /// source has spaces at its ends, which a `$…$` cannot keep and LaTeX does not need.
+    #[test]
+    fn a_saved_equation_is_read_back_as_one() {
+        for (xml, md) in [
+            ("<p>这是<latex>3^2</latex>标题</p>", "这是$3^2$标题\n"),
+            ("<p>a <latex> x + 1 </latex> b</p>", "a $x + 1$ b\n"),
+        ] {
+            let doc = crate::docxml::parse(&format!("<title></title>{xml}")).unwrap();
+            let written = write_file(&doc, "", None);
+            assert_eq!(written, md);
+            let back = parse_file(&written, "", None);
+            assert!(
+                crate::docxml::serialize(&back).contains("<latex>"),
+                "{written}"
+            );
+            assert_eq!(write_file(&back, "", None), written);
+        }
     }
 
     /// Found by the format fuzzer: a run written apart (spaces alone, a wiki link) after one that

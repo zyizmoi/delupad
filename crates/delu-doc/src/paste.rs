@@ -2101,12 +2101,10 @@ pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> 
     None
 }
 
+/// Whether an equation's `$` may stand against `c`: a line edge, a space, punctuation, or any
+/// character outside ASCII, as Chinese and Japanese put no space round a formula.
 pub(crate) fn math_boundary(c: Option<char>) -> bool {
-    c.is_none_or(|c| {
-        c.is_whitespace()
-            || c.is_ascii_punctuation()
-            || "，。；：！？、（）【】《》“”‘’".contains(c)
-    })
+    c.is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation() || !c.is_ascii())
 }
 
 pub fn markdown_equation_source(src: &str) -> String {
@@ -3057,6 +3055,18 @@ mod tests {
             "paid $5 for it, then $",
         ] {
             assert!(equations_in(money).is_empty(), "{money}");
+        }
+    }
+
+    /// Chinese and Japanese put no space round a formula, so their characters end one.
+    #[test]
+    fn an_equation_stands_beside_cjk_text() {
+        assert_eq!(equations_in("这是$3^2$标题"), ["3^2"]);
+        assert_eq!(equations_in("设$x$为正"), ["x"]);
+        assert_eq!(equations_in("式は$E=mc^2$です"), ["E=mc^2"]);
+        // Latin letters and digits still bind the dollar to the word, and prices stay prices.
+        for text in ["x$a$", "$a$x", "花了$5和$10", "价格$5，另一个$10"] {
+            assert!(equations_in(text).is_empty(), "{text}");
         }
     }
 
