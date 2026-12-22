@@ -321,6 +321,22 @@ fn make_link_sends_the_note_and_adds_only_the_id_line(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn pressing_make_again_while_it_is_being_made_makes_one_link(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    for _ in 0..2 {
+        rig.ws
+            .update_in(cx, |w, window, cx| w.open_share_panel(window, cx));
+        rig.ws.update(cx, |w, cx| {
+            w.share_make(cx);
+            w.close_share_panel(cx);
+        });
+    }
+    cx.run_until_parked();
+    let links = cx.update(|_, cx| sharing(cx).read(cx).book.links.len());
+    assert_eq!(links, 1);
+}
+
+#[gpui::test]
 fn a_save_goes_out_after_a_pause_and_at_most_every_thirty_seconds(cx: &mut TestAppContext) {
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);

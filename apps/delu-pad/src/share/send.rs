@@ -567,30 +567,29 @@ impl Workspace {
     /// Make link: the server takes this device's key, the note gets its id, and the first
     /// version goes up.
     pub(crate) fn share_make(&mut self, cx: &mut Context<Self>) {
-        let Some((entry, days)) = self
-            .share_panel
-            .as_ref()
-            .filter(|p| !p.making)
-            .map(|p| (p.entry.clone(), p.days))
+        let Some((entry, days)) = self.share_panel.as_ref().map(|p| (p.entry.clone(), p.days))
         else {
             return;
         };
-        if let Some(why) = self.share_why_not(&entry) {
-            return self.share_make_failed(why, cx);
-        }
         let sharing = sharing(cx);
+        if sharing.read(cx).making.contains(&entry) {
+            return;
+        }
+        if let Some(why) = self.share_why_not(&entry) {
+            return self.share_make_failed(&entry, why, cx);
+        }
         let ready = sharing.read(cx).owner().and_then(|(server, password, _)| {
             let key = sharing.read(cx).key_or_new()?;
             Ok((server, password, key))
         });
         let (server, password, key) = match ready {
             Ok(ready) => ready,
-            Err(e) => return self.share_make_failed(&e, cx),
+            Err(e) => return self.share_make_failed(&entry, &e, cx),
         };
         if let Some(panel) = self.share_panel.as_mut() {
-            panel.making = true;
             panel.error = None;
         }
+        sharing.update(cx, |s, _| s.making.insert(entry.clone()));
         cx.notify();
         let http = sharing.read(cx).http(&server);
         let (to, public) = (server.clone(), key.public());
@@ -606,18 +605,19 @@ impl Workspace {
             let let_in = let_in.await;
             let _ = this.update(cx, |w, cx| match let_in {
                 Ok(()) => w.share_first_send(entry, days, server, key, cx),
-                Err(refusal) => w.share_make_failed(words::refused(&refusal), cx),
+                Err(refusal) => w.share_make_failed(&entry, words::refused(&refusal), cx),
             });
         })
         .detach();
     }
 
-    fn share_make_failed(&mut self, why: &str, cx: &mut Context<Self>) {
-        if let Some(panel) = self.share_panel.as_mut() {
-            panel.making = false;
+    fn share_make_failed(&mut self, entry: &str, why: &str, cx: &mut Context<Self>) {
+        sharing(cx).update(cx, |s, _| s.making.remove(entry));
+        // Said on that note's panel only.
+        if let Some(panel) = self.share_panel.as_mut().filter(|p| p.entry == entry) {
             panel.error = Some(why.to_owned());
-            cx.notify();
         }
+        cx.notify();
     }
 
     /// The note id of `entry`, adding the `delu-id:` line the first time.
@@ -642,13 +642,14 @@ impl Workspace {
     ) {
         // Only what is on disk goes: the open note is saved first.
         if !self.flush(cx) {
-            return self.share_make_failed("Save the note first.", cx);
+            return self.share_make_failed(&entry, "Save the note first.", cx);
         }
         if let Some(why) = self.share_why_not(&entry) {
-            return self.share_make_failed(why, cx);
+            return self.share_make_failed(&entry, why, cx);
         }
         let Some(note) = self.share_note_id(&entry) else {
-            return self.share_make_failed("Delupad cannot add its id line to this file.", cx);
+            let why = "Delupad cannot add its id line to this file.";
+            return self.share_make_failed(&entry, why, cx);
         };
         let read = match self.share_find(&note) {
             Found::Two(a, b) => Err(Wait::TwoFiles(a, b)),
@@ -656,7 +657,7 @@ impl Workspace {
         };
         let read = match read {
             Ok(read) => read,
-            Err(wait) => return self.share_make_failed(&words::waiting(&wait), cx),
+            Err(wait) => return self.share_make_failed(&entry, &words::waiting(&wait), cx),
         };
         let stamp = read.stamp.clone();
         let sharing = sharing(cx);
@@ -684,7 +685,7 @@ impl Workspace {
             let (shared, built) = match made {
                 Ok(made) => made,
                 Err(why) => {
-                    let _ = this.update(cx, |w, cx| w.share_make_failed(&why, cx));
+                    let _ = this.update(cx, |w, cx| w.share_make_failed(&entry, &why, cx));
                     return;
                 }
             };
@@ -700,7 +701,7 @@ impl Workspace {
             let mut kept = Kept {
                 server: server.as_str().to_owned(),
                 shared,
-                file: entry,
+                file: entry.clone(),
                 agreed_unread: built.unread,
                 pending: false,
                 stopping: false,
@@ -728,11 +729,11 @@ impl Workspace {
                 }
             });
             let _ = this.update(cx, |w, cx| match failed {
-                Some(why) => w.share_make_failed(&format!("{why} No link was made."), cx),
+                Some(why) => {
+                    w.share_make_failed(&entry, &format!("{why} No link was made."), cx);
+                }
                 None => {
-                    if let Some(panel) = w.share_panel.as_mut() {
-                        panel.making = false;
-                    }
+                    sharing.update(cx, |s, _| s.making.remove(&entry));
                     // What was typed while it was going up.
                     w.share_listed(cx);
                     cx.notify();

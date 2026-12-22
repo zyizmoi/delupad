@@ -14,7 +14,6 @@ pub(crate) struct SharePanel {
     pub(crate) entry: String,
     /// How long a new link lasts; none, until stopped.
     pub(crate) days: Option<u32>,
-    pub(crate) making: bool,
     pub(crate) error: Option<String>,
     /// Why this note cannot have a link, as found when the panel opened.
     why_not: Option<&'static str>,
@@ -52,7 +51,6 @@ impl Workspace {
         self.share_panel = Some(SharePanel {
             entry: entry.clone(),
             days: None,
-            making: false,
             error: None,
             why_not: self.share_why_not(&entry),
             holds: None,
@@ -193,7 +191,7 @@ impl Workspace {
         if let Some(kept) = kept {
             let now = now_ms();
             let url = state.read(cx).url(&kept.shared.link);
-            let link = kept.shared.link.clone();
+            let note = kept.shared.note.clone();
             let ends = match kept.shared.expires_at {
                 Some(at) => format!("Ends {}.", words::day(at, now)),
                 None => "Lasts until you stop it.".to_owned(),
@@ -225,8 +223,15 @@ impl Workspace {
                             .label("Stop sharing")
                             .debug_name("share-stop")
                             .on_click(cx.listener(move |w, _, _, cx| {
-                                let link = link.clone();
-                                sharing(cx).update(cx, |s, cx| s.stop(&[link], cx));
+                                sharing(cx).update(cx, |s, cx| {
+                                    let links: Vec<String> = s
+                                        .book
+                                        .live()
+                                        .filter(|k| k.shared.note == note)
+                                        .map(|k| k.shared.link.clone())
+                                        .collect();
+                                    s.stop(&links, cx);
+                                });
                                 w.close_share_panel(cx);
                                 w.show_toast("Stopping the link", cx);
                             })),
@@ -250,6 +255,7 @@ impl Workspace {
         if let Some(why) = panel.why_not {
             return body.child(text(why)).into_any_element();
         }
+        let making = state.read(cx).making.contains(&panel.entry);
         let days = panel.days;
         let pictures = panel.holds.as_ref().map_or(0, |h| h.pictures);
         // Said before the press: what goes, then what stays.
@@ -315,12 +321,12 @@ impl Workspace {
             .child(
                 div().flex().justify_end().child(
                     Button::primary("share-make")
-                        .label(if panel.making {
+                        .label(if making {
                             "Making link\u{2026}"
                         } else {
                             "Make link"
                         })
-                        .disabled(panel.making)
+                        .disabled(making)
                         .debug_name("share-make")
                         .on_click(cx.listener(|w, _, _, cx| w.share_make(cx))),
                 ),

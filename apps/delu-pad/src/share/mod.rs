@@ -95,6 +95,9 @@ pub(crate) struct Sharing {
     /// The secret item as last read, so the keychain is asked once and not for every frame.
     read: RefCell<Option<Result<Stored, &'static str>>>,
     http: Option<Http>,
+    /// Notes (by entry) whose first link is on its way up: one press makes one link, however
+    /// often the panel is closed and opened meanwhile.
+    pub(crate) making: HashSet<String>,
     /// Links with a send on its way.
     busy: HashSet<String>,
     /// Links to send again once that one ends.
@@ -137,6 +140,7 @@ impl Sharing {
             secrets,
             read: RefCell::new(None),
             http: None,
+            making: HashSet::new(),
             busy: HashSet::new(),
             again: HashSet::new(),
             stopping_now: HashSet::new(),
