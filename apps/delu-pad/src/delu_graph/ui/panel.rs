@@ -1127,23 +1127,25 @@ impl Workspace {
                         })
                         .child(div().child(t.text.replace('\u{60}', "")))
                         .when_some(failed, |d, again| {
-                            d.child(div().ml_auto().child(btn("gx-retry", "Try again").on_click(
-                                cx.listener(move |w, _, window, cx| {
-                                    w.gx.toast = None;
-                                    w.gx_pick(&again.0, again.1, window, cx);
-                                }),
+                            d.child(div().ml_auto().child(keyed(
+                                btn("gx-retry", "Try again").on_click(cx.listener(
+                                    move |w, _, window, cx| {
+                                        w.gx.toast = None;
+                                        w.gx_pick(&again.0, again.1, window, cx);
+                                    },
+                                )),
                             )))
                         })
                         .when(undo, |d| {
                             d.child(
-                                div().ml_auto().child(
+                                div().ml_auto().child(keyed(
                                     btn("gx-undo", "Undo")
                                         .debug_selector(|| "gx-undo".into())
                                         .when(touch, |d| d.h(px(48.)))
                                         .on_click(
                                             cx.listener(|w, _, window, cx| w.gx_undo(window, cx)),
                                         ),
-                                ),
+                                )),
                             )
                         }),
                 )
@@ -1533,6 +1535,11 @@ impl Workspace {
                         .text_size(px(11.5))
                         .children(tags.iter().map(|(t, n)| {
                             div()
+                                .debug_selector(move || format!("gx-tag-{n}"))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .whitespace_nowrap()
                                 .px(px(7.))
                                 .py(px(2.))
                                 .rounded_full()
@@ -2173,7 +2180,7 @@ impl Workspace {
                 w.gx_focus_panel(true, window, cx);
             });
         }
-        let counts = self.gx_panel_counts(&me, cx);
+        let counts = self.gx_counts_under(self.gx.mask, &me, cx);
         let count = counts.all;
         // on a phone the column is a sheet over the foot of the note (design/mockup-ideas.html, frame phone-connections),
         // and so it is wherever a column would eat into the measure (B2-12): the panel shrinks
@@ -2188,7 +2195,8 @@ impl Workspace {
             // An empty filter says what is empty there, never that nothing exists anywhere.
             // A set from the Graph's row that is no chip's can hide what the note has.
             let chip = PanelFilter::of_mask(self.gx.mask);
-            let (head, line) = match chip.or((count == 0).then_some(PanelFilter::All)) {
+            let has_none = count == 0 && self.gx_panel_counts(&me, cx).all == 0;
+            let (head, line) = match chip.or(has_none.then_some(PanelFilter::All)) {
                 Some(PanelFilter::Tensions) => (
                     "No tensions in this note",
                     "When another note disagrees with this one, it shows here.",
@@ -2198,7 +2206,7 @@ impl Workspace {
                     "Passages near this paragraph, similar notes, agreements, same question, expands on and shared tags appear here.",
                 ),
                 Some(PanelFilter::Links) => ("No links yet", "Type @ or [[ to link to a note."),
-                None if count > 0 => (
+                None if !has_none => (
                     "Nothing to show",
                     "Show all brings this note's connections back.",
                 ),

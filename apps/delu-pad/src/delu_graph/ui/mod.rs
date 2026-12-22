@@ -1266,21 +1266,40 @@ impl Workspace {
     /// side panel read, so every count on screen is the same count. Each item has one home
     /// ([note_cards::Group]), so All is the sum of the other three.
     pub(crate) fn gx_panel_counts(&self, me: &str, cx: &gpui::App) -> PanelCounts {
+        self.gx_counts_under(ALL_ON, me, cx)
+    }
+
+    /// The counts while the line types in `shown` are the ones drawn. Under a chip's own set each
+    /// chip counts what pressing it lists; a set from the Graph's row that is no chip's has no chip
+    /// on, so each counts what of its group is listed now.
+    pub(crate) fn gx_counts_under(&self, shown: u16, me: &str, cx: &gpui::App) -> PanelCounts {
+        let custom = PanelFilter::of_mask(shown).is_none();
         let listed = self.gx_listed(me, cx);
         let near = self.gx_near_hits(me, cx).len();
         let tags = self.gx_shared_tags(me, cx).len();
         let cites = self.gx_cites(me, cx).len();
         let in_chip = |f: PanelFilter| {
-            let mask = f.mask();
+            let (mask, only) = if custom {
+                (shown, f.group())
+            } else {
+                (f.mask(), None)
+            };
             let of = |bits: u16, n: usize| if scene::line_shown(bits, mask) { n } else { 0 };
             let similar_of = |kind: Filter| Filter::Similar.bit() | kind.bit();
+            let extras = if only.is_none_or(|g| g == note_cards::Group::Similar) {
+                of(Filter::Similar.bit(), near)
+                    + of(similar_of(Filter::Cites), cites)
+                    + of(similar_of(Filter::Tags), tags)
+            } else {
+                0
+            };
             listed
                 .iter()
-                .filter(|(group, card)| note_cards::shows(*group, card, mask))
+                .filter(|(group, card)| {
+                    only.is_none_or(|g| g == *group) && note_cards::shows(*group, card, mask)
+                })
                 .count()
-                + of(Filter::Similar.bit(), near)
-                + of(similar_of(Filter::Cites), cites)
-                + of(similar_of(Filter::Tags), tags)
+                + extras
         };
         PanelCounts {
             all: in_chip(PanelFilter::All),
@@ -1329,8 +1348,8 @@ impl Workspace {
         if crate::design::focus::typing(window) {
             return false;
         }
-        // ↩ on a focused button is that button's, not the page's.
-        if key == "enter" && crate::design::focus::on_button(window) {
+        // ↩ and space on a focused button are that button's, not the page's.
+        if matches!(key, "enter" | "space") && crate::design::focus::on_button(window) {
             return false;
         }
         if self.gx.loose_open
@@ -1359,7 +1378,7 @@ impl Workspace {
                     cx.notify();
                     return true;
                 }
-                "enter" if n > 0 => {
+                "enter" | "space" if n > 0 => {
                     let path = rows
                         .as_ref()
                         .and_then(|r| r.get(self.gx.table_row))
@@ -1540,7 +1559,6 @@ impl Workspace {
         self.gx_select(Some(path), cx);
     }
 
-    /// Cmd+Shift+C.
     /// Shows the Connections of the open note: the panel beside it, or the Graph centred on it when no note is open.
     pub(crate) fn gx_show_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.current.is_some() {
@@ -1559,7 +1577,7 @@ impl Workspace {
         self.gx.panel_enter = self.gx.note_connections;
     }
 
-    /// The note's chip and ⌘⇧C toggle its panel, from any view, whenever a note is open;
+    /// The note's chip toggles its panel, from any view, whenever a note is open;
     /// with no note open the same command opens the Graph the panel leads to.
     /// Opening takes the soft keyboard down (the sheet needs the room) and
     /// re-arms the live query, so a readiness that landed while the sheet was

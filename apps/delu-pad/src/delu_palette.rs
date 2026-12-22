@@ -310,9 +310,9 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         title: "Connections of this note",
         sub: None,
         icon: "dl-graph",
-        keys: &["\u{2318}", "\u{21e7}", "C"],
+        keys: &[],
         act: Act::Connections,
-        action: Some("workspace::ToggleConnections"),
+        action: None,
     },
     Cmd {
         title: "Loose notes",

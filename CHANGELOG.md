@@ -32,6 +32,25 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- Every button on the Graph can be reached with Tab, in the order you see them, and
+  pressed with Return or Space. The arrow keys move between Links and Table, and
+  between the side card's depths. Loose notes and the Table's rows are one Tab stop
+  each. The sidebar button, Back, Forward and Close can be reached on every screen.
+- Where the window is narrow, the Graph's scope button cuts a long folder or tag name
+  with "…", and the status line no longer pushes "Show all" off the screen.
+- With some line types switched off in the Graph, the counts in Connections match
+  what is listed.
+- Shared tags in Connections stay on one line each.
+- ⌘⇧C is Copy as Markdown only. It no longer also opens Connections, which you open
+  with its button or from the command palette.
+- A formula typed right against a number, a letter, a date or another formula is
+  still a formula when the note is opened again. The file keeps an empty
+  `<span></span>` between them, which other Markdown apps show as nothing.
+- A `$$` formula closed right after its last line no longer loses that line.
+- A formula with a `$` of its own, inline code that runs over a line break, and
+  a web address right before a `[[link]]` or a space that ends a line read back
+  as you typed them.
+- Editing the line under one that ends in a backslash no longer joins the two.
 - **Dragged text moves once.** A drag across paragraphs could leave an indented
   paragraph behind and add a second copy of it; moving a selection with ⌘⌥↑ or
   ⌘⌥↓ could copy what a folded item hides. A drag that moves nothing now changes
