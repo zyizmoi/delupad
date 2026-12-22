@@ -1248,8 +1248,9 @@ pub struct Workspace {
     widen_from: Option<f32>,
     /// The layout last frame: a drawer or the phone's note sheet does not survive a change of it.
     pub(crate) layout_seen: crate::delu_mobile::Layout,
-    /// The keyboard's height last frame (iOS): when it grows, the caret is scrolled back into view.
-    keyboard_inset: f32,
+    /// The window's height above the on-screen keyboard last frame: when that shrinks (the
+    /// keyboard opening or growing, the screen turning under it), the caret is scrolled back into view.
+    room_above_keyboard: f32,
     /// Narrowing the window hid the sidebar (not the user): widening it until
     /// the sidebar fits shows it again.
     pub(crate) sidebar_auto_hidden: bool,
@@ -2046,7 +2047,7 @@ impl Workspace {
             reminders_wake: None,
             widen_from: None,
             layout_seen: crate::delu_mobile::Layout::Docked,
-            keyboard_inset: 0.,
+            room_above_keyboard: f32::MAX,
             sidebar_auto_hidden: false,
             for_files: false,
             sidebar_drag: false,
@@ -5902,11 +5903,13 @@ impl Workspace {
         // iOS: the status bar, the home indicator and the keyboard cover the window's
         // edges (zero elsewhere). The window shrinks above the keyboard; the sidebar
         // and the note's contents keep clear of the bars while the note's page runs
-        // under them. A taller keyboard scrolls the caret back above it.
+        // under them. Less room above the keyboard scrolls the caret back into it.
         let mobile_env = crate::delu_mobile::env(cx);
         let (inset_top, inset_bottom) = (mobile_env.safe.top, mobile_env.safe.bottom);
         let keyboard = mobile_env.keyboard;
-        if keyboard > self.keyboard_inset + 0.5
+        let room = f32::from(vs.height) - keyboard;
+        if keyboard > 0.
+            && room < self.room_above_keyboard - 0.5
             && let Some(ed) = &self.editor
         {
             ed.update(cx, |e, cx| {
@@ -5914,7 +5917,7 @@ impl Workspace {
                 cx.notify();
             });
         }
-        self.keyboard_inset = keyboard;
+        self.room_above_keyboard = room;
         if self.widen_from.is_some_and(|w| (w - vw).abs() > 0.5) {
             self.widen_from = None;
         }
@@ -6316,18 +6319,34 @@ impl Workspace {
         // Title travels: advance or cancel the copy before the editor element is
         // built, so this frame's header paint already hides the travelling prefix.
         let travel_overlay = self.title_travel_step(window, cx);
+        // Typing on a phone on its side: the title bar and status strip give way, and the page
+        // ends where the keyboard toolbar starts, so the caret is revealed above it.
+        let typing_short = !drawer_up && mobile_env.typing_in_short_window();
+        let toolbar_room = if typing_short
+            && self.editor.as_ref().is_some_and(|e| {
+                mobile_env
+                    .input
+                    .keyboard_toolbar(e.read(cx).touch_typing(window))
+            }) {
+            crate::delu_mobile::toolbar::HEIGHT
+        } else {
+            0.
+        };
         // the cached regions are made before the elements that borrow `self` for the bars' fades
-        let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
-            .then(|| self.cached_top_bar(layout, cx));
+        let mut top_cached =
+            (self.view == View::Doc && !self.focus_mode.on() && !compact && !typing_short)
+                .then(|| self.cached_top_bar(layout, cx));
         let mut status_cached =
-            (self.view == View::Doc && !compact && !self.focus_mode.on()).then(|| {
-                let under = if touch {
-                    crate::delu_mobile::insets::under_page()
-                } else {
-                    0.
-                };
-                self.cached_status_bar(under, cx)
-            });
+            (self.view == View::Doc && !compact && !self.focus_mode.on() && !typing_short).then(
+                || {
+                    let under = if touch {
+                        crate::delu_mobile::insets::under_page()
+                    } else {
+                        0.
+                    };
+                    self.cached_status_bar(under, cx)
+                },
+            );
         let main = match self.view {
             View::Doc => div()
                 .flex_1()
@@ -6335,7 +6354,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child({
+                .children((!typing_short).then(|| {
                     // entering focus mode: the desktop bar does not vanish, it fades out as the focus strip
                     // fades in (design/motion.md, "Focus mode")
                     let out = crate::design::motion::presence(
@@ -6370,7 +6389,7 @@ impl Workspace {
                             },
                         ))
                         .children(ghost)
-                })
+                }))
                 .children(self.note_banner(window, cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
@@ -6452,7 +6471,9 @@ impl Workspace {
                             .children(self.render_shortcuts(cx)),
                     )
                 })
-                .child(if compact {
+                .child(if typing_short {
+                    div().flex_none().h(px(toolbar_room)).into_any_element()
+                } else if compact {
                     // The drawer is a layer over this page: the dock stays out of it, and out of
                     // the frame that follows the keyboard away.
                     if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() && !drawer_up

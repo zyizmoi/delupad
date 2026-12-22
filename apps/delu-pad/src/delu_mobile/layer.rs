@@ -1222,8 +1222,7 @@ impl Render for TouchLayer {
         }
 
         // The keyboard toolbar, on the bottom of what is visible, and the note being written above it.
-        let editing =
-            self.ed.read(cx).touch_caret_in_text() && self.ed.read(cx).focus.is_focused(window);
+        let editing = self.ed.read(cx).touch_typing(window);
         // the toolbar rides on the on-screen keyboard: with none up (a hardware keyboard, a desktop browser) there is nothing to sit on
         let kbd = env.input.soft_keyboard();
         // "Hide keyboard" keeps it away until the keyboard is shown again, which is the next tap

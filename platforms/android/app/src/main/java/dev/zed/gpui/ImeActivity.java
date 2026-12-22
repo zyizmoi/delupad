@@ -36,6 +36,8 @@ import android.view.inputmethod.TextAttribute;
 import com.google.androidgamesdk.GameActivity;
 import com.google.androidgamesdk.gametextinput.Settings;
 
+import java.io.IOException;
+
 public abstract class ImeActivity extends GameActivity {
     // The calls, as `gpui_platform_android::android::ime_queue` reads them.
     private static final int COMMIT = 0;
@@ -69,6 +71,17 @@ public abstract class ImeActivity extends GameActivity {
         if (view != null) {
             view.update(seq, field, text, anchor, head, composingStart, composingEnd, secret);
         }
+    }
+
+    /**
+     * One emoji glyph drawn by Android, for the renderer (delu 0190). Called from native code.
+     * Before Android 12 the system's emoji are bitmaps the renderer draws itself.
+     */
+    public int[] drawEmoji(String fontPath, int glyph, float size) throws IOException {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return new int[4];
+        }
+        return EmojiPainter.draw(fontPath, glyph, size);
     }
 
     private static boolean isPassword(int inputType) {

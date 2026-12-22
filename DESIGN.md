@@ -610,6 +610,7 @@ Two independent things decide the layout ([design-notes §11](design/design-note
 | Wide | 1324 and up | 3 | Pinned 248 | 340 column | Margin card |
 
 A window shorter than 500 px keeps its width class but hides the dock and status strip.
+While an on-screen keyboard is up in such a window, the title bar hides too and returns when the keyboard closes, so the whole line being typed stays in view.
 
 **Maintainer's change (6 Dec 2026).** The code now uses two thresholds, 600 and 1000, and three
 classes: the phone, a window where the sidebar overlays the page, and a window where it docks.
