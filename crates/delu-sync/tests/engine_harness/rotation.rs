@@ -161,14 +161,20 @@ impl World {
         self.h.server.lock().unwrap().store.epoch(&self.vault_id)
     }
 
-    /// How many manifests a device keeps after trimming.
-    fn stored_manifests(&self, device: usize) -> usize {
+    /// What a device saved of its syncing.
+    fn saved_state(&self, device: usize) -> serde_json::Value {
         let key = format!("state/{}", self.vault_id);
         let saved = futures::executor::block_on(self.devices[device].state.get(&key))
             .expect("state reads")
             .expect("state saved");
-        let state: serde_json::Value = serde_json::from_slice(&saved).expect("state parses");
-        state["manifest_ids"].as_array().map_or(0, Vec::len)
+        serde_json::from_slice(&saved).expect("state parses")
+    }
+
+    /// How many manifests a device keeps after trimming.
+    fn stored_manifests(&self, device: usize) -> usize {
+        self.saved_state(device)["manifest_ids"]
+            .as_array()
+            .map_or(0, Vec::len)
     }
 
     /// The feed number of the newest blob.

@@ -218,7 +218,7 @@ A reader checks each signature as the bytes arrive, and counts a manifest when:
 2. its signer has been removed, and one of the changes the removing record names is this manifest or builds on it; else
 3. it was never removed, and the manifest is sealed under the newest key, or no record has been read.
 
-A snapshot is judged once more: a device that had not heard of a removal writes it from all it holds, what the removed device did afterwards included, deletions too. So a snapshot sealed before a removal does not count once it builds on a change that removal refuses. The deltas under it still count, and its writer sends its own work again when it hears.
+A snapshot is judged once more: a device that had not heard of a removal writes it from all it holds, what the removed device did afterwards included, deletions too. So a snapshot sealed before a removal does not count once it builds on a change that removal refuses. A snapshot only restates its parent: what a round changes always goes out as a delta first, so the deltas under a refused snapshot still count and say everything its writer did. A device that learns of a removal reads the whole feed again, once, since it may have trimmed the refused change away from under a snapshot it would otherwise go on counting.
 
 A removed device never had the newest key, so 3 lets nothing of its through, and 1 and 2 let through what an honest device wrote at any time. A manifest that does not count keeps its place in the graph and says nothing. Writer clocks are never read. The last changes named are the removed device's own, not the graph's heads: an honest device that had not heard may have built on something the removed device wrote after the removal, and a head would then vouch for it.
 

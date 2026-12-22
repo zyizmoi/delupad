@@ -76,6 +76,13 @@ impl World {
             .any(|p| p == path)
     }
 
+    /// Changes a device has folded since the last summary.
+    fn since_snapshot(&self, device: usize) -> u64 {
+        self.saved_state(device)["since_snapshot"]
+            .as_u64()
+            .expect("a count")
+    }
+
     /// How many manifests a device has a copy of.
     fn stored_copies(&self, device: usize) -> usize {
         let state = &self.devices[device].state;
@@ -407,6 +414,85 @@ fn what_a_removed_device_sent_survives_trimmed_history() {
     for device in [added, recovered, 2] {
         w.round(device).expect("reads");
         assert_eq!(w.read(device, "long.md"), "edit 109\n", "{device}");
+    }
+}
+
+/// The device in the dark writes a summary on top of the removed device's
+/// deletion and trims the history under it, the deletion included. It then
+/// hears before anyone else has written, so nothing it pulls leads it back
+/// there.
+#[test]
+fn a_summary_trimmed_away_before_the_news_deletes_nothing() {
+    let mut w = World::new(4);
+    w.write(0, "gone.md", "to be deleted\n");
+    w.write(0, "stays.md", "stays\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        remove(&w.devices[1].vault, "gone.md");
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+        for n in 0..230 {
+            w.write(2, "long.md", &format!("edit {n}\n"));
+            w.round(2).expect("sends");
+        }
+    });
+    w.inject(&rows);
+    assert!(w.stored_manifests(2) < 100, "trimmed");
+    for device in [2, 0, 3] {
+        w.round(device).expect("hears");
+    }
+    let added = w.add(0);
+    w.settle(&[2, 0, 3, added]).expect("settles");
+    for device in [0, 2, 3, added] {
+        assert!(w.has(device, "gone.md"), "device {device}");
+        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
+        assert_eq!(w.read(device, "long.md"), "edit 229\n", "{device}");
+    }
+}
+
+/// An honest device that has not heard deletes a note and takes a line out in
+/// the very round that writes its summary. The summary is not taken, what the
+/// device did in that round still is.
+#[test]
+fn what_is_taken_out_in_the_round_of_a_summary_stays_out() {
+    let mut w = World::new(4);
+    w.write(0, "gone.md", "to be deleted\n");
+    w.write(0, "cut.md", "# Plan\n\nfirst part\n\nsecond part\n");
+    w.write(0, "theirs.md", "start\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(1, "theirs.md", "start\nfrom the removed one\n");
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+        for n in 0..120 {
+            if w.since_snapshot(2) >= 100 {
+                break;
+            }
+            w.write(2, "long.md", &format!("edit {n}\n"));
+            w.round(2).expect("sends");
+        }
+        remove(&w.devices[2].vault, "gone.md");
+        w.write(2, "cut.md", "# Plan\n\nfirst part\n");
+        w.round(2).expect("sends with a summary");
+        assert_eq!(w.since_snapshot(2), 0, "no summary");
+    });
+    w.inject(&rows);
+    w.settle(&[0, 2, 3]).expect("settles");
+    for device in [0, 2, 3] {
+        assert!(!w.has(device, "gone.md"), "device {device}");
+        assert_eq!(
+            w.read(device, "cut.md"),
+            "# Plan\n\nfirst part\n",
+            "{device}"
+        );
     }
 }
 

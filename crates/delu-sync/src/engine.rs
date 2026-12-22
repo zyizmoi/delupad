@@ -291,6 +291,9 @@ pub struct SyncState {
     /// took.
     #[serde(default)]
     pub refused: BTreeSet<String>,
+    /// Removed devices this device has read the whole history against.
+    #[serde(default)]
+    pub judged: BTreeSet<[u8; 16]>,
 }
 
 impl Default for SyncState {
@@ -308,6 +311,7 @@ impl Default for SyncState {
             local_index: BTreeMap::new(),
             last_scan_ms: 0,
             refused: BTreeSet::new(),
+            judged: BTreeSet::new(),
         }
     }
 }
@@ -3471,14 +3475,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let cursor0 = state.cursor.clone();
         // Read again: a resend above may have moved it.
         let seen = self.load_seen().await?;
-        let Pulled {
-            mut graph,
-            cursor: mut last_good_cursor,
-            mut stopped,
-            new_rows,
-            sealed_acked,
-            last,
-        } = self
+        let mut pulled = self
             .pull_feed(
                 &mut state,
                 &cursor0,
@@ -3486,6 +3483,30 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 seen.as_ref(),
             )
             .await?;
+        // A removal news to this device: what it trimmed away may hold changes
+        // that no longer count, under a summary that must then not count either
+        // (§7.2). Read the whole history again, once.
+        let removals: BTreeSet<[u8; 16]> = self.session.trust.removals.keys().copied().collect();
+        if cursor0 != "0" && !removals.is_subset(&state.judged) {
+            let new_rows = pulled.new_rows;
+            pulled = self
+                .pull_feed(
+                    &mut state,
+                    "0",
+                    journal.sealed_manifest.as_deref(),
+                    seen.as_ref(),
+                )
+                .await?;
+            pulled.new_rows = new_rows;
+        }
+        let Pulled {
+            mut graph,
+            cursor: mut last_good_cursor,
+            mut stopped,
+            new_rows,
+            sealed_acked,
+            last,
+        } = pulled;
         self.raise_seen(last).await?;
         report.pulled = new_rows;
         report.stopped_unknown_version = stopped;
@@ -3616,6 +3637,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             return Err(EngineError::Rollback);
         }
         keep_as_own(&mut state, &held_ids, &graph)?;
+        // Cut short, not all of the history was read.
+        if !stopped {
+            state.judged = removals;
+        }
         old_snapshot.clone_from(&state.snapshot);
         let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
         report.conflicts.extend(remote.conflicts.iter().cloned());
@@ -4571,72 +4596,88 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         deleted: &[String],
         force_snapshot: bool,
     ) -> Result<(BlobId, Vec<RosterEntry>, usize), EngineError> {
-        let blob_id = BlobId::generate(self.rng)?;
-        let fingerprint = device_fingerprint_text(&self.session.identity.ed_pub());
         // Stall mitigation (design A): a merged fork whose prune
         // stalled publishes its merge as a snapshot, which dominates
         // every stored node and lets the next prune resume.
         let snapshot_needed = folded.since_snapshot >= SNAPSHOT_AFTER_DELTAS || force_snapshot;
-        let parent_hashes: BTreeMap<String, String> = folded
+        let fingerprint = device_fingerprint_text(&self.session.identity.ed_pub());
+        let mut parents = folded.heads.clone();
+        let mut parent_hashes: BTreeMap<String, String> = folded
             .heads
             .iter()
             .filter_map(|id| Some((id.clone(), hex_encode(&graph.get(id)?.hash))))
             .collect();
-        let (sealed, roster, since) = if snapshot_needed {
+        // What this round says goes out as a delta, always: a summary only
+        // restates its parent. One written before its device heard of a
+        // removal is not taken (§7.2), and nothing is lost or undone with it.
+        let says_something = !changed.is_empty() || !deleted.is_empty() || parents.len() > 1;
+        let mut published = None;
+        if says_something || !snapshot_needed {
+            let delta = DeltaManifest {
+                v: crate::manifest::MANIFEST_VERSION,
+                parents: parents.clone(),
+                parent_hashes: parent_hashes.clone(),
+                key_epoch: self.session.epoch,
+                at: self.clock.now_ms(),
+                device: fingerprint.clone(),
+                device_name: self.config.device_name.clone(),
+                upserts: changed.clone(),
+                deletes: deleted.to_vec(),
+                extra: folded.extra.clone(),
+            };
+            let (blob_id, hash) = self
+                .put_manifest(journal, Kind::Manifest, &delta.encode())
+                .await?;
+            parent_hashes = BTreeMap::from([(blob_id.to_string(), hex_encode(&hash))]);
+            parents = vec![blob_id.to_string()];
+            published = Some((blob_id, remote_roster.to_vec(), folded.since_snapshot + 1));
+        }
+        if snapshot_needed {
             // Roster changes ride engine snapshots (RC8). Only the engine
             // writes snapshots after creation.
-            let roster = listed;
             let snapshot = SnapshotManifest {
                 v: crate::manifest::MANIFEST_VERSION,
                 key_epoch: self.session.epoch,
                 at: self.clock.now_ms(),
                 device: fingerprint,
                 device_name: self.config.device_name.clone(),
-                parents: folded.heads.clone(),
+                parents,
                 parent_hashes,
                 files: new_snapshot.clone(),
-                roster: roster.clone(),
+                roster: listed.clone(),
                 extra: folded.extra.clone(),
             };
             let encoded = snapshot.encode();
             if encoded.len() > 16 * 1024 * 1024 {
                 return Err(EngineError::BadState);
             }
-            let sealed = delu_crypt::seal(
-                self.rng,
-                self.session.vault_key.as_bytes(),
-                Kind::SnapshotManifest,
-                self.session.epoch,
-                self.session.vault_id,
-                blob_id,
-                &encoded,
-            )?;
-            (sealed, roster, 0)
-        } else {
-            let delta = DeltaManifest {
-                v: crate::manifest::MANIFEST_VERSION,
-                parents: folded.heads.clone(),
-                parent_hashes,
-                key_epoch: self.session.epoch,
-                at: self.clock.now_ms(),
-                device: fingerprint,
-                device_name: self.config.device_name.clone(),
-                upserts: changed.clone(),
-                deletes: deleted.to_vec(),
-                extra: folded.extra.clone(),
-            };
-            let sealed = delu_crypt::seal(
-                self.rng,
-                self.session.vault_key.as_bytes(),
-                Kind::Manifest,
-                self.session.epoch,
-                self.session.vault_id,
-                blob_id,
-                &delta.encode(),
-            )?;
-            (sealed, remote_roster.to_vec(), folded.since_snapshot + 1)
-        };
-        let (sealed, _) = sign_change(
+            let (blob_id, _) = self
+                .put_manifest(journal, Kind::SnapshotManifest, &encoded)
+                .await?;
+            published = Some((blob_id, listed, 0));
+        }
+        published.ok_or(EngineError::BadState)
+    }
+
+    /// Seals, signs and sends one manifest. Returns its id and the hash a
+    /// later one names it by.
+    async fn put_manifest(
+        &mut self,
+        journal: &mut UploadJournal,
+        kind: Kind,
+        encoded: &[u8],
+    ) -> Result<(BlobId, [u8; 32]), EngineError> {
+        let blob_id = BlobId::generate(self.rng)?;
+        let sealed = delu_crypt::seal(
+            self.rng,
+            self.session.vault_key.as_bytes(),
+            kind,
+            self.session.epoch,
+            self.session.vault_id,
+            blob_id,
+            encoded,
+        )?;
+        let (sealed, hash) = sign_change(
             &self.session.identity.signing,
             self.session.vault_id,
             blob_id,
@@ -4657,6 +4698,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // the sealed bytes (ExistsSame) and replays the uploads.
         journal.sealed_manifest = None;
         journal.uploads.clear();
-        Ok((blob_id, roster, since))
+        Ok((blob_id, hash))
     }
 }
