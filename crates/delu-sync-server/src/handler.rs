@@ -511,8 +511,13 @@ fn authenticate<S: Store>(
     )
     .map_err(|_| bad_signature())?;
     verify_request(&record.ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
-    // A device being removed reads on, and writes nothing.
+    // A device being removed reads on and writes nothing, but for a removal of
+    // its own: any device may remove any other, and one that got in first,
+    // with a removal made to be refused, would otherwise hold the rest and
+    // never be removed itself.
+    let removal = req.method == "POST" && req.path.ends_with("/epochs");
     if req.method != "GET"
+        && !removal
         && store
             .held_until(&vault_id, &fingerprint)
             .is_some_and(|until| until > now_ms)
@@ -1373,6 +1378,17 @@ fn start_epoch<S: Store>(
     store
         .add_key_record(&vault_id, parsed.epoch, record)
         .map_err(|_| internal())?;
+    // Those that stay are let go: a device just removed may have held them.
+    for device in store.devices(&vault_id) {
+        if store
+            .held_until(&vault_id, &device.fingerprint)
+            .is_some_and(|until| until > now_ms)
+        {
+            store
+                .hold_device(&vault_id, &device.fingerprint, now_ms)
+                .map_err(|_| internal())?;
+        }
+    }
     Ok(Response::json(
         201,
         serde_json::json!({ "epoch": parsed.epoch }),

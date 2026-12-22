@@ -807,6 +807,36 @@ fn a_removal_made_from_a_stale_view_is_refused_impl<S: TestServer>() {
     assert_eq!(ask(&mut h, &everyone_else, seq), (201, String::new()));
 }
 
+fn a_held_device_can_still_remove_a_device_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    h.create_open(&mut a);
+    enrol(&mut h, &mut a, &b);
+    let path = h.vpath("/epochs");
+    let [first, second] = [&a, &b].map(|d| device_fingerprint_text(&d.ed_pub));
+    // The second device gets in first with a removal of the first that the
+    // server has to refuse, which holds the first.
+    let body = epoch_request(2, std::slice::from_ref(&first), &[], 0, &[2; 40]);
+    let req = b.signed_at("POST", &path, &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "devices_changed")
+    );
+    // Held, the first still removes the second: otherwise the second could
+    // hold it every ten minutes and never be removed.
+    let body = epoch_request(2, &[second], &[first], 0, &[2; 40]);
+    let req = a.signed_at("POST", &path, &body, h.now_ms);
+    assert_eq!(h.call(&req).status, 201);
+    // And it writes again at once: what it sends is looked at, and here turned
+    // down only for being sealed with the key before.
+    let blob = BlobId::from_bytes([72; 16]);
+    let sealed = h.seal_blob(blob, Kind::Manifest, b"after");
+    let resp = h.put(&mut a, blob, &sealed);
+    assert_eq!(error_code(&resp), "stale_epoch");
+}
+
 fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
@@ -1952,6 +1982,7 @@ conformance! {
     revoke_then_reads_and_writes_stop: revoke_then_reads_and_writes_stop_impl,
     a_new_epoch_removes_and_refuses_old_keys: a_new_epoch_removes_and_refuses_old_keys_impl,
     a_removal_made_from_a_stale_view_is_refused: a_removal_made_from_a_stale_view_is_refused_impl,
+    a_held_device_can_still_remove_a_device: a_held_device_can_still_remove_a_device_impl,
     key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices: key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl,
     wrong_scope_device_is_refused: wrong_scope_device_is_refused_impl,
     pairing_happy_path_forged_wrap_and_wrong_secret: pairing_happy_path_forged_wrap_and_wrong_secret_impl,
