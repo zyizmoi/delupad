@@ -12,6 +12,9 @@
 //! * `__delu.act(id, action, body?)` with `action` one of `accept`, `dismiss`, `pin`, `undo`,
 //!   `select`, `reply` (needs `body`), `fewer` or `keep`. Returns "ok" or an error message.
 //! * `__delu.open(title)` opens a note by title.
+//! * `__delu.text()` returns the open note's title and block texts as JSON; `__delu.textRects(quote)`
+//!   the rectangles the last frame painted for `quote`; `__delu.unsaved()` says whether a write is
+//!   still due. All three only read (tests/e2e).
 //! * `__delu.bounds(selector)` returns the rectangle an element with that debug selector painted in
 //!   the last rendered frame (the frame the next click's hit test uses), as JSON, or `""`.
 //! * `__delu.hit(x, y)` returns the debug selectors under a point in that frame's hit test, nearest
@@ -214,6 +217,65 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     });
     set("drag", drag.as_ref().clone());
     drag.forget();
+    // text(): the open note as the model holds it, `{"title", "blocks"}`, so a test reads what
+    // real keys and drags left (tests/e2e).
+    let text = Closure::<dyn Fn() -> String>::new(|| {
+        with_ws(|w, cx| {
+            let doc = &w.editor.as_ref()?.read(cx).core.doc;
+            let mut blocks = Vec::new();
+            doc.for_each_block(|b| blocks.push(b.text.text.clone()));
+            Some(serde_json::json!({"title": doc.title.text, "blocks": blocks}).to_string())
+        })
+        .flatten()
+        .unwrap_or_else(|| "{}".into())
+    });
+    set("text", text.as_ref().clone());
+    text.forget();
+    // textRects(quote): where the last frame painted the first `quote` in the note's body, one
+    // rectangle a row, so a test can aim a real pointer at words the canvas draws.
+    let text_rects = Closure::<dyn Fn(JsValue) -> String>::new(|quote: JsValue| {
+        let quote = quote.as_string().unwrap_or_default();
+        with_ws(|w, cx| {
+            let editor = w.editor.as_ref()?.read(cx);
+            let mut found = None;
+            editor.core.doc.for_each_block(|b| {
+                if found.is_none()
+                    && let Some(at) = b.text.text.find(&quote)
+                {
+                    found = Some((b.id, at));
+                }
+            });
+            let (id, at) = found?;
+            let rects: Vec<_> = editor
+                .cache
+                .borrow()
+                .get(&id)?
+                .rects_for(at..at + quote.len())
+                .into_iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "x": f32::from(r.origin.x),
+                        "y": f32::from(r.origin.y),
+                        "w": f32::from(r.size.width),
+                        "h": f32::from(r.size.height),
+                    })
+                })
+                .collect();
+            Some(serde_json::Value::from(rects).to_string())
+        })
+        .flatten()
+        .unwrap_or_else(|| "[]".into())
+    });
+    set("textRects", text_rects.as_ref().clone());
+    text_rects.forget();
+    // unsaved(): whether the open note or the browser's storage still has a write to make, so a
+    // test reloads only once the words are kept.
+    let unsaved = Closure::<dyn Fn() -> bool>::new(|| {
+        with_ws(|w, _| w.unsaved || w.autosave.is_some()).unwrap_or(true)
+            || crate::web::storage::pending()
+    });
+    set("unsaved", unsaved.as_ref().clone());
+    unsaved.forget();
     let lp = Closure::<dyn Fn(f64, f64) -> bool>::new(|x: f64, y: f64| {
         let Some((_, cx)) = HANDLE.with(|h| h.borrow().clone()) else {
             return false;
