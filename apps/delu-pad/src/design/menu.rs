@@ -1692,10 +1692,9 @@ impl RenderOnce for MenuItem {
                 .when_some(checked, |d, on| d.aria_toggled(on.into()))
                 .when(submenu, |d| d.aria_expanded(open))
                 .aria_disabled(off)
-                // the key hint is not part of the name: it would be spelled out
-                .when_some(lab.clone().filter(|_| shortcut.is_some()), |d, name| {
-                    d.aria_label(name)
-                });
+                // the row is called by its own words: not by a tooltip's sentence, and not by a
+                // key hint, which would be spelled out
+                .when_some(lab.clone(), |d, name| d.aria_label(name));
             d.relative()
                 .children(probe)
                 .flex_none()

@@ -140,6 +140,13 @@ fn an_open_menu_is_all_there_is_to_reach(cx: &mut TestAppContext) {
     assert!(!has(&tree, "More"), "{tree:#?}");
     // the key hint is not spelled out as part of the name
     assert_eq!(find(&tree, "Find and replace").role, Role::MenuItem);
+    // a row with a tooltip is still called by its own words
+    press(cx, "View");
+    for _ in 0..3 {
+        draw(cx, &ws, PHONE);
+    }
+    let tree = said(cx);
+    assert_eq!(find(&tree, "Focus").role, Role::MenuItem);
 }
 
 #[gpui::test]
