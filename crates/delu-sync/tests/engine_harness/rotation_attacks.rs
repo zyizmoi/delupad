@@ -83,3 +83,40 @@ fn a_new_device_believes_only_signed_removals() {
         "an unsigned removal was noted"
     );
 }
+
+/// The server is restored from before the removal, so it lets the removed
+/// device in again, and that device posts a removal of its own first.
+#[test]
+fn after_a_restore_a_removed_device_cannot_hand_out_a_key() {
+    let mut w = World::new(3);
+    let backup = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    w.h.restore(&backup);
+    w.remove(1, 2).expect("an honest server takes it");
+    let theirs = w.session(1).vault_key;
+    let before = w.changes();
+    w.write(0, "a.md", "not for the phone\n");
+    assert!(matches!(w.round(0), Err(EngineError::Rollback)));
+    assert!(w.merge(0).is_err(), "a removed device's key was accepted");
+    assert_ne!(w.session(0).vault_key, theirs);
+    assert!(w.round(0).is_err());
+    assert_eq!(w.changes(), before, "nothing was sent");
+}
+
+/// The same, signing with a name nobody here has heard of.
+#[test]
+fn after_a_restore_a_removed_device_cannot_sign_under_a_new_name() {
+    let mut w = World::new(3);
+    let backup = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    w.h.restore(&backup);
+    let second = w.add(1);
+    w.round(1).expect("publishes the list");
+    w.round(second).expect("joins");
+    w.remove(second, 2).expect("an honest server takes it");
+    let theirs = w.session(second).vault_key;
+    w.write(0, "a.md", "not for the phone\n");
+    assert!(matches!(w.round(0), Err(EngineError::Rollback)));
+    assert!(w.merge(0).is_err(), "its second identity was believed");
+    assert_ne!(w.session(0).vault_key, theirs);
+}

@@ -144,6 +144,14 @@ impl<R: RandomSource + Send> Client<'_, R> {
 
         let mut listed = Vec::new();
         let mut removed: Vec<String> = Vec::new();
+        // A removed device never hands out a key again, even when a server
+        // that went back has lost the record that says so.
+        let barred: Vec<String> = self
+            .removed_devices(vault_id)
+            .await?
+            .into_iter()
+            .map(|device| device.fingerprint)
+            .collect();
         if server_epoch > 1 {
             let lists = self.sealed_lists(session, follow.since).await?;
             if lists.iter().any(|list| list.epoch > server_epoch) {
@@ -167,13 +175,18 @@ impl<R: RandomSource + Send> Client<'_, R> {
             }
             for epoch in 2..=server_epoch {
                 let (record, _) = record_at(&records, epoch).ok_or(ClientError::BadResponse)?;
+                // The lists a server that went back shows now can name anyone,
+                // so carrying on from it takes a key only from a device this
+                // one knew before.
+                let shown = (!follow.rewind || epoch <= common).then_some(&listed);
                 let trusted: Vec<[u8; 32]> = follow
                     .known
                     .iter()
                     .chain(&session.roster)
-                    .chain(&listed)
+                    .chain(shown.into_iter().flatten())
                     .filter_map(signer_of)
                     .filter(|(fingerprint, _)| !removed.contains(fingerprint))
+                    .filter(|(fingerprint, _)| epoch <= common || !barred.contains(fingerprint))
                     .map(|(_, ed)| ed)
                     // Recovering, this device is new: it has signed nothing,
                     // so its own entry vouches for no record.
