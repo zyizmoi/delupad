@@ -48,7 +48,6 @@ actions!(
         ToggleSidebar,
         RevealInSidebar,
         ShowGraph,
-        ToggleConnections,
         FocusSearch,
         FindInDoc,
         ReplaceInDoc,
@@ -333,7 +332,6 @@ pub fn bind_keys(cx: &mut App) {
             Some("EditorCode"),
         ),
         KeyBinding::new("cmd-shift-g", ShowGraph, None),
-        KeyBinding::new("cmd-shift-c", ToggleConnections, Some("Workspace")),
         KeyBinding::new("cmd-f", FindInDoc, None),
         KeyBinding::new("cmd-shift-h", ReplaceInDoc, None),
         KeyBinding::new("cmd-q", Quit, None),
@@ -7213,10 +7211,6 @@ impl Workspace {
                 } else {
                     w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
                 }
-                cx.stop_propagation();
-            }))
-            .on_action(cx.listener(|w, _: &ToggleConnections, window, cx| {
-                w.gx_toggle_panel_by_key(window, cx);
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|w, _: &FocusSearch, window, cx| {

@@ -276,7 +276,7 @@ impl core::fmt::Debug for ServerConfig {
     }
 }
 
-const CLOCK_WINDOW_MS: i64 = 5 * 60 * 1000;
+pub(crate) const CLOCK_WINDOW_MS: i64 = 5 * 60 * 1000;
 const PAIRING_TTL_MS: i64 = 10 * 60 * 1000;
 const CHALLENGE_TTL_MS: i64 = 10 * 60 * 1000;
 const DELETE_GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -294,7 +294,7 @@ const MAX_CHANGES_PAGE: usize = 500;
 const MAX_OPEN_PAIRINGS: usize = 16;
 
 #[derive(Debug, Clone)]
-struct ApiError {
+pub(crate) struct ApiError {
     status: u16,
     code: &'static str,
     message: &'static str,
@@ -329,7 +329,7 @@ impl ApiError {
     }
 }
 
-type ApiResult<T> = Result<T, ApiError>;
+pub(crate) type ApiResult<T> = Result<T, ApiError>;
 
 fn bad_request() -> ApiError {
     ApiError::new(400, "bad_request", "The request was not understood.")
@@ -376,7 +376,7 @@ fn decode32(text: &str) -> ApiResult<[u8; 32]> {
     Ok(out)
 }
 
-fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -428,16 +428,16 @@ struct Authed {
 /// fingerprint text + bytes, timestamp, nonce text + bytes, signature.
 /// Any malformed or missing header is `401 bad_signature` — callers must
 /// not learn which part failed.
-struct SignedHeaders<'a> {
-    fingerprint_text: &'a str,
+pub(crate) struct SignedHeaders<'a> {
+    pub(crate) fingerprint_text: &'a str,
     fingerprint: [u8; 16],
-    timestamp: i64,
+    pub(crate) timestamp: i64,
     nonce_text: String,
-    nonce: [u8; 16],
-    signature: [u8; 64],
+    pub(crate) nonce: [u8; 16],
+    pub(crate) signature: [u8; 64],
 }
 
-fn parse_signed_headers(req: &Request) -> ApiResult<SignedHeaders<'_>> {
+pub(crate) fn parse_signed_headers(req: &Request) -> ApiResult<SignedHeaders<'_>> {
     let fingerprint_text = req.header("X-Delu-Device").ok_or_else(bad_signature)?;
     let fingerprint = parse_fingerprint_text(fingerprint_text).map_err(|_| bad_signature())?;
     let timestamp: i64 = req

@@ -1,0 +1,12 @@
+{
+  "name": "delupad-e2e",
+  "private": true,
+  "description": "Trial: end-to-end tests of the web build. Not part of the Rust build.",
+  "scripts": {
+    "browsers": "playwright install --no-shell --no-remove chromium",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

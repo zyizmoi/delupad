@@ -9,7 +9,7 @@ use super::{
     open_in_subfolder_root, open_with_note, sweep_widths,
 };
 use crate::app::View;
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px};
 
 /// Make an empty top-level folder through the app's own create path, cancel its
 /// rename, and land on its page (as in empty_states.rs).
@@ -881,6 +881,9 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
     let scopes = [
         crate::delu_graph::ui::scope::Scope::All,
         crate::delu_graph::ui::scope::Scope::EditedWithin { days: 30 },
+        crate::delu_graph::ui::scope::Scope::Folder(
+            "Everything I have ever written about parking, streets and the city".into(),
+        ),
     ];
     let controls = [
         "graph-close",
@@ -929,6 +932,55 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
                     assert_bar_controls_fit(cx, w, &controls, "graph bar");
                     bar_form(cx, &controls)
                 });
+            }
+        }
+    }
+}
+
+/// The scope button holds its name or cuts it with "…": the name stays clear of the arrow and
+/// the arrow inside the button, at every width, sidebar away and shown. In Tensions the way back
+/// keeps its place, however short the bar.
+#[gpui::test]
+fn the_scope_button_fits_or_cuts_its_name(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::Mode;
+    use crate::delu_graph::ui::scope::Scope;
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_auto_hidden = false;
+        w.gx_open(Mode::Graph, cx);
+        cx.notify();
+    });
+    let long = "Everything I have ever written about parking, streets and the city";
+    for scope in [Scope::All, Scope::Folder(long.into())] {
+        for mode in [Mode::Graph, Mode::Tensions] {
+            for open in [false, true] {
+                ws.update(cx, |w, cx| {
+                    w.sidebar_open = open;
+                    w.gx.scope.scope = scope.clone();
+                    w.gx_set_mode(mode, cx);
+                    cx.notify();
+                });
+                for width in (600..=1600).step_by(20) {
+                    let width = width as f32;
+                    draw(cx, &ws, (width, 800.));
+                    draw(cx, &ws, (width, 800.));
+                    let at = format!("{scope:?} {mode:?} {width}, sidebar open: {open}");
+                    let mut of = |id: &'static str| {
+                        cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}, {at}"))
+                    };
+                    let (button, name) = (of("gx-scope"), of("gx-scope-label"));
+                    let (arrow, close) = (of("gx-scope-chevron"), of("graph-close"));
+                    assert!(name.size.width > px(0.), "some name, {at}: {name:?}");
+                    assert!(name.right() <= arrow.left(), "clear of the arrow, {at}");
+                    assert!(arrow.right() <= button.right(), "the arrow is in, {at}");
+                    assert!(button.size.width <= px(280.), "{at}: {button:?}");
+                    assert!(close.right() <= px(width), "{at}: {close:?}");
+                    if mode == Mode::Tensions && cx.debug_bounds("gx-crumb-graph").is_some() {
+                        let back = cx.debug_bounds("gx-crumb-graph").expect("drawn");
+                        assert!(back.right() <= button.left(), "the way back, {at}");
+                        assert!(back.size.width > px(30.), "whole, {at}: {back:?}");
+                    }
+                }
             }
         }
     }

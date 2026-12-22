@@ -4497,7 +4497,7 @@ fn scroll_focused_into_view(scroll: &ScrollHandle, window: &mut Window, cx: &mut
         return;
     };
     if let Some(b) = crate::design::focus::bounds_of(&focused) {
-        scroll_into_view(scroll, b);
+        crate::design::focus::scroll_into_view(scroll, b);
     }
 }
 
@@ -4525,32 +4525,10 @@ pub(crate) fn reveal_field_above_keyboard(
     let scroll = scroll.clone();
     window.on_next_frame(move |window, _| {
         if let Some(b) = crate::design::focus::field_bounds_of(&focused) {
-            scroll_into_view(&scroll, b.dilate(px(FIELD_MARGIN)));
+            crate::design::focus::scroll_into_view(&scroll, b.dilate(px(FIELD_MARGIN)));
             window.refresh();
         }
     });
-}
-
-/// Scrolls the least amount that shows `b` whole (or its top, when it is taller than the view).
-fn scroll_into_view(scroll: &ScrollHandle, b: gpui::Bounds<Pixels>) {
-    let vp = scroll.bounds();
-    if f32::from(vp.size.height) <= 0. {
-        return;
-    }
-    let off = scroll.offset();
-    let mut y = f32::from(off.y);
-    if b.size.height > vp.size.height {
-        y += f32::from(vp.top() - b.top());
-    } else if b.bottom() > vp.bottom() {
-        y -= f32::from(b.bottom() - vp.bottom());
-    } else if b.top() < vp.top() {
-        y += f32::from(vp.top() - b.top());
-    }
-    let max = f32::from(scroll.max_offset().y).max(0.);
-    y = y.clamp(-max, 0.);
-    if (y - f32::from(off.y)).abs() > 0.5 {
-        scroll.set_offset(point(px(0.), px(y)));
-    }
 }
 
 /// "$1.00" for a limit in cents.
@@ -5926,7 +5904,7 @@ impl Workspace {
             // the page still scrolls by hand afterwards.
             window.on_next_frame(move |w, cx| {
                 w.focus(&h, cx);
-                scroll_into_view(&scroll, leaves_at.get());
+                crate::design::focus::scroll_into_view(&scroll, leaves_at.get());
                 w.refresh();
             });
         }
