@@ -358,9 +358,12 @@ impl PreviewFrame {
     }
 
     /// Whether a stable byte edge is the run's own seam: the deletion point and the two sides
-    /// of the space the source seam joined. Both sides of that space are home.
+    /// of the space the source seam joined. Both sides of that space are home. A run at the end
+    /// of its paragraph takes the space before it along, so its cut is the end of the text.
     fn home_edge(&self, stable: usize) -> bool {
-        let seam = self.real_to_stable(self.run.start);
+        let seam = self
+            .real_to_stable(self.run.start)
+            .min(self.stable.text.len());
         let b = self.stable.text.as_bytes();
         let space = if b.get(seam) == Some(&b' ') {
             Some(seam)

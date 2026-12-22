@@ -34,6 +34,7 @@ struct Aim {
     /// The column ↑ ↓ keep, and the caret's line on screen.
     at: Point<Pixels>,
     step: Pixels,
+    /// The page's top in the frame `at` was read from.
     from: ListOffset,
 }
 
@@ -151,7 +152,7 @@ impl Editor {
         m.aim = Some(Aim {
             at: point(self.goal_x.unwrap_or(caret.left()), y),
             step,
-            from: self.page.logical_scroll_top(),
+            from: self.page.drawn_top(),
         });
         self.page_move = Some(m);
         self.hold_the_page();
@@ -177,11 +178,17 @@ impl Editor {
             }
             return;
         };
+        if self.page.stepping() {
+            // Pressed again after this frame was laid out: land once that page is too.
+            self.page_move = Some(m);
+            cx.notify();
+            return;
+        }
         if m.pages == 0 {
             return;
         }
         let down = m.pages > 0;
-        let moved = self.page.distance(aim.from, self.page.logical_scroll_top());
+        let moved = self.page.distance(aim.from, self.page.drawn_top());
         let at = point(aim.at.x, aim.at.y + aim.step * m.pages as f32 - moved);
         let Some((to, at_row_end)) = self.page_target(at, down, moved.abs() < px(1.)) else {
             return;
