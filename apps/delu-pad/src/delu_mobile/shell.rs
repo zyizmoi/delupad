@@ -2534,6 +2534,12 @@ impl Workspace {
                             crate::design::focus::focusable(
                                 div()
                                     .id("phone-count")
+                                    // a face and a number: neither says what it opens
+                                    .aria_label(match count {
+                                        0 => "Comments".to_owned(),
+                                        1 => "1 comment".to_owned(),
+                                        n => format!("{n} comments"),
+                                    })
                                     .when(cfg!(test), |d| d.debug_selector(|| "phone-count".into()))
                                     .no_drag()
                                     .overflow_hidden()

@@ -43,7 +43,7 @@ index e81be0c5482a07537ca3d12467581d2f87cc7abe..5e2316a2bf2b9bc722b2b3f821250e87
                  }
  
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 9681101cdc72dec771ed1acfeed08c704cead7f4..f88511184e04b422dd368742c1a390ce4705d001 100644
+index 9681101cdc72dec771ed1acfeed08c704cead7f4..3577f586f05624127b9c928566fc66056e7bbd1d 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
 @@ -810,6 +810,14 @@ pub trait InteractiveElement: Sized {
@@ -144,15 +144,15 @@ index 9681101cdc72dec771ed1acfeed08c704cead7f4..f88511184e04b422dd368742c1a390ce
  
 +    /// delu: a11y-names — whether a press on this element does something a screen reader should
 +    /// offer. A mouse-down listener alone also marks drag areas and layers that swallow presses, so
-+    /// those count only when they were given a name or look like a control: a hover style, or a
-+    /// cursor on an element that blocks nothing.
++    /// those count only when they were given a name or look like a control: a hover style, or the
++    /// pointing hand on an element that blocks nothing (a resize cursor marks a drag handle).
 +    fn is_clickable(&self) -> bool {
 +        !self.click_listeners.is_empty()
 +            || (!self.mouse_down_listeners.is_empty()
 +                && (self.aria.label.is_some()
 +                    || self.aria.name_fallback.is_some()
 +                    || self.hover_style.is_some()
-+                    || (self.base_style.mouse_cursor.is_some()
++                    || (self.base_style.mouse_cursor == Some(crate::CursorStyle::PointingHand)
 +                        && self.hitbox_behavior == HitboxBehavior::Normal)))
 +    }
 +

@@ -2,10 +2,10 @@
 //! of reach, and nothing of a key or a note's words is in the tree.
 
 use super::ai_page::press_add_key;
-use super::{draw, open_with_note};
+use super::{caret_point, draw, open_with_note, open_with_text, text_block};
 use crate::app::{View, Workspace};
 use crate::settings::Page;
-use gpui::{AccessibleAction, Entity, Role, TestAppContext, Toggled, VisualTestContext};
+use gpui::{AccessibleAction, Entity, Role, TestAppContext, Toggled, VisualTestContext, point, px};
 
 const PHONE: (f32, f32) = (390., 844.);
 const DESK: (f32, f32) = (1280., 800.);
@@ -196,6 +196,38 @@ fn the_drawers_controls_are_named_and_the_page_behind_is_out_of_reach(cx: &mut T
     assert_all_named(&tree);
     assert!(find(&tree, "Settings").pressable);
     assert!(!has(&tree, NOTE), "the note is under the drawer");
+}
+
+#[gpui::test]
+fn the_selection_bars_glyphs_are_named(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nalpha beta gamma delta\n");
+    draw(cx, &ws, PHONE);
+    let (block, _) = text_block(&ws, cx);
+    let at = caret_point(&ws, cx, block, 2) + point(px(2.), px(6.));
+    let touch = |phase| gpui::TouchEvent {
+        id: gpui::TouchId(6),
+        phase,
+        position: at,
+        predicted_position: None,
+        force: None,
+    };
+    cx.simulate_event(touch(gpui::TouchPhase::Started));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, PHONE);
+    cx.simulate_event(touch(gpui::TouchPhase::Ended));
+    draw(cx, &ws, PHONE);
+    listen(cx, &ws, PHONE);
+    let shown = cx.debug_bounds("selection-bar");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    assert!(shown.is_some(), "the bar is up");
+    let tree = said(cx);
+    assert_all_named(&tree);
+    for name in ["Highlight", "Copy"] {
+        assert_eq!(find(&tree, name).role, Role::Button, "{name}");
+    }
 }
 
 #[gpui::test]

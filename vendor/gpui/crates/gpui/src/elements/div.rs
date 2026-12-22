@@ -3810,15 +3810,15 @@ impl Interactivity {
 
     /// delu: a11y-names — whether a press on this element does something a screen reader should
     /// offer. A mouse-down listener alone also marks drag areas and layers that swallow presses, so
-    /// those count only when they were given a name or look like a control: a hover style, or a
-    /// cursor on an element that blocks nothing.
+    /// those count only when they were given a name or look like a control: a hover style, or the
+    /// pointing hand on an element that blocks nothing (a resize cursor marks a drag handle).
     fn is_clickable(&self) -> bool {
         !self.click_listeners.is_empty()
             || (!self.mouse_down_listeners.is_empty()
                 && (self.aria.label.is_some()
                     || self.aria.name_fallback.is_some()
                     || self.hover_style.is_some()
-                    || (self.base_style.mouse_cursor.is_some()
+                    || (self.base_style.mouse_cursor == Some(crate::CursorStyle::PointingHand)
                         && self.hitbox_behavior == HitboxBehavior::Normal)))
     }
 
