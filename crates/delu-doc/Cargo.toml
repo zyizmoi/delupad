@@ -40,6 +40,8 @@ sha1_smol.workspace = true# Front matter: a Markdown file's whole title is kept 
 sha2.workspace = true
 delu-md.workspace = true
 delu-annot.workspace = true
+# What a copy or export leaves behind is found in the CommonMark parse (`leaving`).
+pulldown-cmark.workspace = true
 
 # file_ids: a file's NTFS index (GetFileInformationByHandle), what an inode is elsewhere.
 [target.'cfg(windows)'.dependencies]
@@ -50,6 +52,7 @@ uuid = { workspace = true, features = ["js"] }
 js-sys = "0.3"
 
 [dev-dependencies]
+proptest = { workspace = true }
 # Its own test builds (unit, integration, bench) skip the drive flush: see `test-no-flush` above.
 delu-doc = { path = ".", features = ["test-no-flush"] }
 delu-sync = { workspace = true }

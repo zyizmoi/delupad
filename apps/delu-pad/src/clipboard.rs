@@ -15,6 +15,53 @@ pub struct FakeClipboard {
 
 pub static FAKE_CLIPBOARD: std::sync::Mutex<Option<FakeClipboard>> = std::sync::Mutex::new(None);
 
+/// The last Copy as Markdown that left pictures behind: its text, and its blocks (DocxXML) for a
+/// paste back here. One copy, held in memory only, so no path of this device reaches the system
+/// clipboard (which on the web and Android carries text alone).
+struct Remembered {
+    text: String,
+    xml: String,
+}
+
+impl gpui::Global for Remembered {}
+
+/// Holds `blocks` as what the copy `text` stands for.
+pub(crate) fn remember(text: &str, blocks: Vec<delu_doc::model::Block>, cx: &mut gpui::App) {
+    let doc = delu_doc::model::Document {
+        blocks,
+        ..Default::default()
+    };
+    cx.set_global(Remembered {
+        text: text.replace("\r\n", "\n"),
+        xml: delu_doc::docxml::serialize(&doc),
+    });
+}
+
+/// Something else was copied.
+pub(crate) fn forget(cx: &mut gpui::App) {
+    if cx.has_global::<Remembered>() {
+        cx.remove_global::<Remembered>();
+    }
+}
+
+/// The remembered blocks, when the clipboard's `text` is still the copy they were made with;
+/// any other text drops them.
+pub(crate) fn recall(text: &str, cx: &mut gpui::App) -> Option<String> {
+    if cx.try_global::<Remembered>()?.text != text.replace("\r\n", "\n") {
+        forget(cx);
+        return None;
+    }
+    Some(cx.global::<Remembered>().xml.clone())
+}
+
+/// What a person reads after Copy as Markdown that left pictures behind.
+pub(crate) fn pictures_stay() -> &'static str {
+    crate::settings::tr(
+        "已复制为 Markdown。图片只能粘贴到 Delupad 里。",
+        "Copied as Markdown. Pictures paste only in Delupad.",
+    )
+}
+
 /// The HTML other apps copied beside the text, `item` as read from the
 /// clipboard. macOS: the `public.html` flavor of the general pasteboard
 /// (gpui reads only plain text and images there).

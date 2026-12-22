@@ -216,7 +216,7 @@ mod voice;
 #[cfg(target_family = "wasm")]
 mod web;
 
-use delu_doc::{docxml, lang, markdown, model, palette, paste, store, time};
+use delu_doc::{docxml, lang, leaving, markdown, model, palette, paste, store, time};
 
 use gpui::*;
 

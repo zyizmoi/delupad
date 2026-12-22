@@ -571,11 +571,16 @@ impl Session {
                 if let Ok(store) = self.lib(&it.top) {
                     store.snapshot_at(&to);
                 }
-                let missing = match &own {
-                    Some(out) => delu_doc::markdown::write_export(out, &to, &root),
-                    None => delu_doc::markdown::export_to(&doc, &to, &subs, all, &root),
+                let (missing, pictures) = match &own {
+                    Some(out) => delu_doc::markdown::write_export(out, &to, &root)
+                        .map(|missing| (missing, out.pictures)),
+                    None => delu_doc::markdown::export_to(&doc, &to, &subs, all, &root)
+                        .map(|out| (out.missing, out.pictures)),
                 }
                 .map_err(io)?;
+                if pictures > 0 {
+                    v["pictures_left_out"] = json!(pictures);
+                }
                 v["format"] = json!("md");
                 v["all"] = json!(all);
                 v["missing"] = json!(missing);

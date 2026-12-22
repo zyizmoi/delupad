@@ -9,7 +9,7 @@ use super::{
     select_words, shape_of, text_block, text_blocks, utf16,
 };
 use crate::app::{View, Workspace};
-use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext, point, px, size};
 
 /// The handle menu of one of several selected blocks acts on all of them; the menu of a block
 /// outside the selection takes that block alone.
@@ -132,6 +132,121 @@ fn a_number_typed_on_a_markdown_heading_stays_text(cx: &mut TestAppContext) {
         );
         assert_eq!(b.text.text, "1. Plan");
     });
+}
+
+/// What the open note's file holds.
+fn note_file(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("a note is open");
+        let text = w.store.with(Some(&id), |s| Ok(s.markdown_text(&id)));
+        text.ok().flatten().expect("a Markdown note")
+    })
+}
+
+/// `---`, keys and `---` typed at the top of a Markdown note are its front matter: out of the
+/// page, above the body in the file, and back as typed after one Undo.
+#[gpui::test]
+fn front_matter_typed_at_the_top_is_saved_as_properties(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            window.focus(&gpui::Focusable::focus_handle(e, cx), cx);
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    for (i, line) in ["---", "title: Front matter test", "tags: qa", "---"]
+        .into_iter()
+        .enumerate()
+    {
+        cx.simulate_input(line);
+        if i == 1 || i == 2 {
+            cx.simulate_keystrokes("enter");
+        }
+        draw(cx, &ws, (1440., 900.));
+    }
+    cx.simulate_input("A paragraph.");
+    draw(cx, &ws, (1440., 900.));
+    save_now(&ws, cx);
+    let file = note_file(&ws, cx);
+    assert!(
+        file.starts_with("---\ntitle: Front matter test\ntags: qa\n---\n"),
+        "{file:?}"
+    );
+    assert!(file.trim_end().ends_with("A paragraph."), "{file:?}");
+    ed.read_with(cx, |e, _| {
+        assert_eq!(e.core.doc.blocks.len(), 1, "gone from the page");
+    });
+    // The typing undone, then the step that took the lines out.
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.core.undo();
+            e.core.undo();
+            e.changed(window, cx);
+        })
+    });
+    draw(cx, &ws, (1440., 900.));
+    save_now(&ws, cx);
+    let file = note_file(&ws, cx);
+    assert!(
+        file.contains("tags: qa") && !file.starts_with("---\ntitle"),
+        "back in the page: {file:?}"
+    );
+}
+
+/// Copy as Markdown leaves a picture's words, never its path; pasted back here, the picture.
+#[gpui::test]
+fn copy_as_markdown_brings_the_picture_back_here_only(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "before\n\n![My cat](.assets/cat.png)\n\nafter\n");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let assets = crate::store::Store::assets_dir();
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(assets.join("cat.png"), b"png").unwrap();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.copy_as_markdown(cx));
+        window.focus(&ed.read(cx).focus_handle(cx), cx);
+    });
+    cx.run_until_parked();
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|c| c.text())
+        .unwrap_or_default();
+    assert!(copied.contains("My cat"), "{copied:?}");
+    assert!(
+        !copied.contains(".assets") && !copied.contains("cat.png"),
+        "{copied:?}"
+    );
+    let pictures = |cx: &mut VisualTestContext| {
+        ed.read_with(cx, |e, _| {
+            let mut n = 0;
+            e.core
+                .doc
+                .for_each_block(|b| n += usize::from(matches!(b.kind, BlockKind::Image { .. })));
+            n
+        })
+    };
+    let paste_at_end = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ed.update(cx, |e, cx| {
+                let last = e.core.doc.blocks.last().unwrap().id;
+                e.core.caret_to_end_of(last);
+                e.changed(window, cx);
+            });
+        });
+        draw(cx, &ws, (1440., 900.));
+        cx.simulate_keystrokes("secondary-v");
+        draw(cx, &ws, (1440., 900.));
+    };
+    let had = pictures(cx);
+    paste_at_end(cx);
+    assert_eq!(pictures(cx), had + 1, "the picture came back");
+    // Gone from disk since: the caption and nothing else.
+    std::fs::remove_file(assets.join("cat.png")).unwrap();
+    paste_at_end(cx);
+    assert_eq!(pictures(cx), had + 1);
 }
 
 /// Past the save delay, then a flush: what the file holds is what the app would keep.

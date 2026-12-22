@@ -473,6 +473,27 @@ pub struct TrashEntry {
 /// The 回收站 is emptied after 30 days.
 pub const TRASH_DAYS: u64 = 30;
 
+/// The front matter to write where `typed` applies to what the file holds (`front`), Delupad's
+/// `delu-id:` kept; None: the file keeps its own (it says so already, or another writer's is there).
+fn typed_front(front: &str, typed: &crate::model::TypedFront, crlf: bool) -> Option<String> {
+    let unix = front.replace("\r\n", "\n");
+    let own = ["delu-id", "delu-title"]
+        .iter()
+        .fold(unix.clone(), |f, key| delu_md::frontmatter_remove(&f, key));
+    let (own, now) = (own.trim_end(), typed.now.trim_end());
+    if own == now || !(own.is_empty() || own == typed.was.trim_end()) {
+        return None;
+    }
+    let mut new = typed.now.clone();
+    if let delu_md::KeyValue::Scalar(id) = delu_md::frontmatter_key(&unix, "delu-id") {
+        if new.is_empty() {
+            new = "---\n---\n".into();
+        }
+        new = delu_md::frontmatter_set(&new, "delu-id", &id);
+    }
+    Some(if crlf { new.replace('\n', "\r\n") } else { new })
+}
+
 /// Where the pictures and files of a Markdown note are written for, when it leaves as text
 /// (`Store::export_markdown`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -481,8 +502,6 @@ pub enum Leaves<'a> {
     Same,
     /// 所有内容: copied beside `dir/<stem>.md`, into `<stem>.assets/`.
     Beside { dir: &'a Path, stem: &'a str },
-    /// Absolute paths, nothing copied (复制为 Markdown).
-    Absolute,
 }
 
 #[derive(Clone, Debug)]
@@ -4325,6 +4344,11 @@ impl Store {
     ) -> (String, Vec<(PathBuf, String)>, Option<String>) {
         let layout = delu_md::locate(layout.unwrap_or(""));
         let front = crate::markdown::front_matter_without_bom(&layout);
+        let typed = doc
+            .front
+            .as_ref()
+            .and_then(|f| typed_front(front, f, layout.body().contains("\r\n")));
+        let front = typed.as_deref().unwrap_or(front);
         // The title is the file's name, shortened and cleaned up to be one (120 bytes, no `:`):
         // what the name cannot hold stays in the front matter, so a reload loses none of it.
         let front = match self.index.get(id) {
@@ -4343,12 +4367,10 @@ impl Store {
         let base = match to {
             Leaves::Same => self.base(id),
             Leaves::Beside { dir, .. } => Some(dir.to_path_buf()),
-            Leaves::Absolute => None,
         };
         let name = match to {
             Leaves::Same => base.is_some().then(|| self.markdown_title(id)),
             Leaves::Beside { stem, .. } => Some((*stem).to_string()),
-            Leaves::Absolute => None,
         };
         let copied = self.copied.borrow();
         let wiki = original
@@ -4391,7 +4413,6 @@ impl Store {
                 name: name.as_deref(),
                 copied: copied.get(id).filter(|_| matches!(to, Leaves::Same)),
                 original,
-                absolute: matches!(to, Leaves::Absolute),
                 wiki: wiki.as_ref().map(|(d, v)| (d.as_path(), Some(v.as_path()))),
                 dir,
                 mentions,
@@ -4413,9 +4434,10 @@ impl Store {
     }
 
     /// Markdown note `id` leaving the library as text: its own file `disk`, byte for byte, but
-    /// for the pictures and files `to` moves (their addresses are all that changes, as in an
-    /// import) and Delupad's own `delu-id:` line, which belongs to the library. `doc` is the note
-    /// as edited when it is not what `disk` says (None: the note as it is on disk).
+    /// for the pictures and files `to` moves (their addresses change, as in an import), what does
+    /// not go with it (`leaving`) and Delupad's own `delu-id:` line, which belongs to the
+    /// library. `doc` is the note as edited when it is not what `disk` says (None: the note as it
+    /// is on disk).
     pub fn export_markdown(
         &self,
         id: &str,
@@ -4444,11 +4466,20 @@ impl Store {
                 (text, files)
             }
         };
+        let text = delu_md::frontmatter_remove(&text, "delu-id");
+        let left = crate::leaving::leaving(&text, &|p| match to {
+            Leaves::Same => false,
+            // Copied there with the text, or already there (exported into the library itself).
+            Leaves::Beside { dir, stem } => {
+                p.starts_with(&format!("{stem}.assets/")) || dir.join(p).fs_is_file()
+            }
+        });
         Ok(crate::markdown::Export {
-            text: delu_md::frontmatter_remove(&text, "delu-id"),
+            text: left.text,
             files,
             missing: 0,
             refusal: None,
+            pictures: left.pictures,
         })
     }
 
@@ -7354,6 +7385,17 @@ impl Store {
         // double-BOM note has no front matter.
         let layout = delu_md::locate(&text);
         crate::markdown::front_matter_without_bom(&layout).to_string()
+    }
+
+    /// Whether Markdown note `id`'s file holds front matter a person wrote (more than Delupad's
+    /// own keys).
+    pub fn has_front_matter(&self, id: &str) -> bool {
+        let front = self.front_matter_of(id).replace("\r\n", "\n");
+        !["delu-id", "delu-title"]
+            .iter()
+            .fold(front, |f, key| delu_md::frontmatter_remove(&f, key))
+            .trim()
+            .is_empty()
     }
 
     /// Sets (or, with `None`, removes) a Markdown note's `delu-id:` — the
@@ -10398,7 +10440,6 @@ mod tests {
                     dir: &dir,
                     stem: name,
                 },
-                Leaves::Absolute,
             ] {
                 let out = s.export_markdown(&id, &disk, None, to).unwrap();
                 assert_eq!(out.text, *src, "{name}: {to:?} is not the note's own text");
@@ -10420,9 +10461,13 @@ mod tests {
         let doc = crate::markdown::parse_file(src, "Pic", None);
         let id = s.create_markdown(&doc, src).unwrap();
         let disk = s.markdown_text(&id).unwrap();
-        // Text only: the file as it is.
+        // Text only: the picture that stays behind leaves its caption; the web one stays.
         let out = s.export_markdown(&id, &disk, None, Leaves::Same).unwrap();
-        assert_eq!(out.text, src);
+        assert_eq!(
+            out.text,
+            src.replace("![diagram](.assets/1a2b3c4d-diagram.png)", "diagram")
+        );
+        assert_eq!(out.pictures, 1);
         // Everything: the picture copied, its address the only change.
         let dir = lib.0.join("out");
         let to = Leaves::Beside {
@@ -10441,16 +10486,6 @@ mod tests {
                 "Pic.assets/diagram.png".to_string()
             )]
         );
-        // Copied as Markdown: the address is absolute, nothing copied.
-        let out = s
-            .export_markdown(&id, &disk, None, Leaves::Absolute)
-            .unwrap();
-        let abs = assets.join("1a2b3c4d-diagram.png");
-        assert_eq!(
-            out.text,
-            src.replace(".assets/1a2b3c4d-diagram.png", &abs.to_string_lossy())
-        );
-        assert!(out.files.is_empty());
         // The id Delupad wrote is not the person's text; what they wrote around it stays.
         let with_id = "---\ndelu-id: 5b0c\ntags: [a]\n---\nOne\nTwo\n";
         let out = s.export_markdown(&id, with_id, None, Leaves::Same).unwrap();
@@ -10458,6 +10493,75 @@ mod tests {
         let only_id = "---\ndelu-id: 5b0c\n---\nOne\nTwo\n";
         let out = s.export_markdown(&id, only_id, None, Leaves::Same).unwrap();
         assert_eq!(out.text, "One\nTwo\n");
+    }
+
+    /// Front matter typed into the page is written above the body, and Undo takes it out again;
+    /// another writer's front matter is never replaced.
+    #[test]
+    fn typed_front_matter_is_kept_over_a_reload() {
+        let lib = Lib::new("typed-front");
+        let mut s = lib.open();
+        let doc = crate::markdown::parse_file("A paragraph.\n", "N", None);
+        let id = s.create_markdown(&doc, "A paragraph.\n").unwrap();
+        let mut doc = s.load(&id).unwrap();
+        let front = "---\ntitle: N\ntags: qa\n---\n";
+        doc.front = Some(crate::model::TypedFront {
+            was: String::new(),
+            now: front.into(),
+        });
+        s.save(&id, &doc).unwrap();
+        let disk = s.markdown_text(&id).unwrap();
+        assert!(
+            disk.starts_with("---\n") && disk.contains("tags: qa\n"),
+            "{disk}"
+        );
+        assert!(disk.ends_with("A paragraph.\n"), "{disk}");
+        // Reloaded: not in the page, still in the file, and a save changes nothing.
+        let mut s = lib.open();
+        s.list();
+        let again = s.load(&id).unwrap();
+        assert_eq!(again.blocks.len(), 1);
+        s.save(&id, &again).unwrap();
+        assert_eq!(s.markdown_text(&id).unwrap(), disk);
+        // Undone: the block is the page's again, and out of the file.
+        doc.front = Some(crate::model::TypedFront {
+            was: front.into(),
+            now: String::new(),
+        });
+        s.save(&id, &doc).unwrap();
+        let undone = s.markdown_text(&id).unwrap();
+        assert!(!undone.contains("tags"), "{undone}");
+        // Another writer's front matter stays.
+        let theirs = "---\nauthor: me\n---\nA paragraph.\n";
+        crate::vfs::write(s.file_path(&id).unwrap(), theirs).unwrap();
+        let mut held = s.load(&id).unwrap();
+        held.front = Some(crate::model::TypedFront {
+            was: String::new(),
+            now: front.into(),
+        });
+        s.save(&id, &held).unwrap();
+        assert_eq!(s.markdown_text(&id).unwrap(), theirs);
+    }
+
+    /// Markdown that leaves the library holds no `&nbsp;` and names no file of this library that
+    /// does not go with it: a picture leaves its caption, an attached file its name, a web link
+    /// stays. Every other byte is the note's.
+    #[test]
+    fn markdown_that_leaves_holds_no_library_path_and_no_nbsp() {
+        let lib = Lib::new("export-leaving");
+        let mut s = lib.open();
+        let assets = Store::assets_in(&lib.0);
+        crate::vfs::create_dir_all(&assets).unwrap();
+        crate::vfs::write(assets.join("1a2b3c4d-cat.png"), b"png").unwrap();
+        let src = "one\r\n\r\n&nbsp;\r\n\r\ntwo\r\n\r\n![My cat](.assets/1a2b3c4d-cat.png)\r\n\r\n[report.pdf](.assets/report.pdf) and [a note](Other.md)\r\n\r\n![web](https://example.com/a.png)\r\n";
+        let doc = crate::markdown::parse_file(src, "Cat", None);
+        let id = s.create_markdown(&doc, src).unwrap();
+        let disk = s.markdown_text(&id).unwrap();
+        let out = s.export_markdown(&id, &disk, None, Leaves::Same).unwrap();
+        assert_eq!(
+            out.text,
+            "one\r\n\r\n\r\n\r\ntwo\r\n\r\nMy cat\r\n\r\nreport.pdf and [a note](Other.md)\r\n\r\n![web](https://example.com/a.png)\r\n"
+        );
     }
 
     /// L6: following a local file's title never replaces a file that took the

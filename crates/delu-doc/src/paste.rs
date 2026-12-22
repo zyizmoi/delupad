@@ -1621,13 +1621,16 @@ fn md_blocks(
                     }
                 },
             };
+            // The item's words go on to the lines set in under it that a hard break carries on.
+            let own: Vec<&str> = std::iter::once(text).chain(sub.iter().copied()).collect();
+            let (words, taken) = paragraph(&own, off.file);
             out.push(
-                Block::new(kind, md_inline(text.trim())).with_children(md_blocks(
-                    &sub,
-                    off,
-                    None,
-                    depth + 1,
-                )),
+                // (spaces at its ends are none of it; a break there is)
+                Block::new(
+                    kind,
+                    md_inline(words.trim_matches(|c: char| c.is_whitespace() && c != '\n')),
+                )
+                .with_children(md_blocks(&sub[taken - 1..], off, None, depth + 1)),
             );
             last_list = true;
             i = j;
@@ -1746,35 +1749,38 @@ fn md_blocks(
             continue;
         }
         // Leading spaces stay literal; so do a file's tabs (a paste's runs of them are one space).
-        // A file's backslash at the end of a line breaks it from the next: no character of it.
-        // (top level only: in a quote or a list the whole block is rewritten, breaks and all)
-        let line = before_hard_break(lines, i)
-            .filter(|_| off.file && depth == 0)
-            .unwrap_or_else(|| line.trim_end());
+        let (words, taken) = paragraph(&lines[i..], off.file);
         out.push(Block::new(
             BlockKind::Text,
-            md_inline(&if off.file {
-                line.to_string()
-            } else {
-                tabs(line)
-            }),
+            md_inline(&if off.file { words } else { tabs(&words) }),
         ));
-        i += 1;
+        i += taken;
     }
     out
 }
 
-/// `lines[i]` without the backslash that breaks it from the next line of its paragraph
-/// (CommonMark's hard line break), when it ends in one. At a paragraph's end it is a character,
-/// as is an escaped one (`\\\\`).
-pub(crate) fn before_hard_break<'a>(lines: &[&'a str], i: usize) -> Option<&'a str> {
-    let line = lines.get(i)?.trim_end();
-    let slashes = line.len() - line.trim_end_matches('\\').len();
-    let words = line.strip_suffix('\\')?.trim_end();
-    (slashes % 2 == 1
-        && !words.trim().is_empty()
-        && lines.get(i + 1).is_some_and(|n| continues_paragraph(n)))
-    .then_some(words)
+/// The words of the paragraph `lines` starts with, and how many lines they are: a line that ends
+/// in a backslash carries on to the next one (CommonMark's hard line break). At a paragraph's end
+/// the backslash is a character, as is an escaped one (`\\\\`); in a paste, one after a space too (a
+/// command's line continuation).
+fn paragraph(lines: &[&str], file: bool) -> (String, usize) {
+    let mut words = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        let line = line.trim_end();
+        let slashes = line.len() - line.trim_end_matches('\\').len();
+        let broken = line.strip_suffix('\\').filter(|head| {
+            slashes % 2 == 1
+                && (file || !head.ends_with(char::is_whitespace))
+                && lines.get(i + 1).is_some_and(|n| continues_paragraph(n))
+        });
+        let Some(head) = broken else {
+            words.push_str(line);
+            return (words, i + 1);
+        };
+        words.push_str(head.trim_end());
+        words.push('\n');
+    }
+    (words, lines.len())
 }
 
 /// Whether `line` carries on the paragraph above it: words, not indented, that start no block.
@@ -1790,7 +1796,9 @@ pub(crate) fn continues_paragraph(line: &str) -> bool {
         || fence(body).is_some()
         || quote_line(body).is_some()
         || list_item(body).is_some()
-        || todo_prefix(body).is_some())
+        || todo_prefix(body).is_some()
+        || image_line(body).is_some()
+        || html_image_line(body).is_some())
 }
 
 /// `![alt](src "title")` filling the whole line: its alt and src.

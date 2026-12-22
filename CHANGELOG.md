@@ -12,6 +12,15 @@ Delu Sync is still switched off in beta and web builds; the sync entries change 
 
 ### Changed
 
+- **Shift+Return is saved as a plain Markdown line break** (a backslash at the
+  end of the line) instead of `<br>`, so other apps read it the same way. Lines
+  that end in one open as one paragraph. Older files open as before.
+- **Markdown you copy or download holds nothing other apps cannot use.** Empty
+  paragraphs are blank lines, not `&nbsp;`. Text-only downloads and Copy as
+  Markdown keep a picture's caption as words and leave out the link to it;
+  Delupad says when it did. Pasting the copy back into Delupad brings the picture.
+- **Front matter typed at the top of a note is kept as properties.** Type
+  `---`, your `key: value` lines and `---`; Undo takes it back.
 - **Delu Sync asks before it sends deletions that would empty a library.** It now
   pauses whenever every synced file is gone from a folder, even a single note,
   and when more than half of them (at least 3) are gone. It says how many, and
@@ -23,6 +32,8 @@ Delu Sync is still switched off in beta and web builds; the sync entries change 
 
 ### Fixed
 
+- Copy as Markdown no longer writes where the library sits on your device into
+  the text.
 - A formula saved next to Chinese or Japanese text, or with spaces inside its
   dollar signs, opens as a formula again.
 - The block menu opened on one of several selected blocks acts on all of them.

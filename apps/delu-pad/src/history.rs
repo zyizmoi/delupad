@@ -478,6 +478,7 @@ fn scrub_union(
     }
     Some((
         delu_doc::model::Document {
+            front: None,
             title: new.title.clone(),
             icon: new.icon.clone(),
             cover: new.cover.clone(),

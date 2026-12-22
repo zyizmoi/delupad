@@ -3313,7 +3313,18 @@ impl Workspace {
                         this.duplicate_doc(&id, window, cx);
                     }
                 }
-                EditorEvent::CopyNote => this.copy_note_markdown(cx),
+                EditorEvent::CopyNote => this.copy_note_markdown(false, cx),
+                EditorEvent::DividerTyped => {
+                    // A note with front matter of its own keeps it: these lines are words.
+                    if let (Some(id), Some(ed)) = (this.current.clone(), this.editor.clone())
+                        && this
+                            .store
+                            .with(Some(&id), |s| Ok(!s.has_front_matter(&id)))
+                            .unwrap_or(false)
+                    {
+                        ed.update(cx, |e, cx| e.keep_front_matter(window, cx));
+                    }
+                }
                 EditorEvent::Catalogue(pinned) => {
                     if let Some(id) = this.current.clone() {
                         if let Some(e) = this.entries.edit().iter_mut().find(|e| e.id == id) {

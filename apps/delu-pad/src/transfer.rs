@@ -693,14 +693,11 @@ fn leaving(
         return store.export_markdown(id, disk, None, to);
     }
     let assets = beside.map(|(_, name)| format!("{name}.assets"));
-    Ok(crate::markdown::export(
+    Ok(crate::markdown::export_leaving(
         doc,
-        &crate::markdown::Options {
-            sub_pages: subs,
-            assets: assets.as_deref(),
-            library_dir: Some(root),
-            ..Default::default()
-        },
+        subs,
+        assets.as_deref(),
+        root,
     ))
 }
 
@@ -916,6 +913,7 @@ impl Workspace {
                     }
                 })
                 .unwrap_or_else(|e| Err(e.context("the window closed")));
+            let pictures = out.as_ref().map_or(0, |out| out.pictures);
             let saved = bg
                 .spawn(async move { write_markdown(out, &root, &stem, place) })
                 .await;
@@ -928,6 +926,16 @@ impl Workspace {
                         cx,
                     )
                 }
+                Ok((0, name)) if pictures > 0 => w.show_toast_kind(
+                    ToastKind::Success,
+                    &crate::localized_count!(
+                        pictures,
+                        "已保存「{name}」，未包含 {pictures} 张图片",
+                        "Saved “{name}” without {pictures} picture",
+                        "Saved “{name}” without {pictures} pictures"
+                    ),
+                    cx,
+                ),
                 Ok((0, name)) => {
                     w.show_toast_kind(ToastKind::Success, &crate::save::saved(&name), cx)
                 }
