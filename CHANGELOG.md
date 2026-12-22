@@ -8,7 +8,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
-Delu Sync is still switched off in beta and web builds; the sync entries change the builds where it is on.
+### Added
+
+- **A model on your own computer.** Settings → Delu AI and Getting started offer
+  Ollama, LM Studio, llama.cpp and other apps running on this computer (Mac and
+  Linux). No key is needed, and Delupad looks for them only after you choose that
+  row. Models that Ollama runs online are not offered and never sent to.
 
 ### Added
 
@@ -16,6 +21,9 @@ Delu Sync is still switched off in beta and web builds; the sync entries change 
   keeps every library over a restart. [How to run it](docs/sync-server.md).
 
 ### Changed
+
+Delu Sync is still switched off in beta and web builds; the sync entries change
+the builds where it is on.
 
 - **Delu Sync asks before it sends deletions that would empty a library.** It now
   pauses whenever every synced file is gone from a folder, even a single note,
@@ -28,9 +36,14 @@ Delu Sync is still switched off in beta and web builds; the sync entries change 
 
 ### Fixed
 
+- Settings → General → Getting started → Open now shows the tour before you have
+  any notes.
+- Formulas show `<`, `>` and `&` again. They were left out, so `$a < b$` was
+  drawn as "a b".
 - A formula saved next to Chinese or Japanese text, or with spaces inside its
   dollar signs, opens as a formula again.
-- The block menu opened on one of several selected blocks acts on all of them.
+- The block menu opened on one of several selected blocks acts on all of them,
+  also when you selected them by dragging over their text.
 - A picture whose path has spaces, written in angle brackets, now shows.
 - Pasting no longer turns ordinary text into a code block because of one word
   of code or a stray line of backticks.

@@ -2681,6 +2681,7 @@ fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
                     context_length: None,
                     chat: None,
                 }],
+                online: Vec::new(),
             }),
         );
     });
@@ -2814,6 +2815,7 @@ fn missing_model_reads_not_found_and_is_never_replaced(cx: &mut TestAppContext) 
                     context_length: None,
                     chat: None,
                 }],
+                online: Vec::new(),
             }),
         );
     });
@@ -3011,7 +3013,6 @@ fn removing_keys_follows_what_is_in_use(cx: &mut TestAppContext) {
 #[gpui::test]
 fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAppContext) {
     use crate::delu_settings::{KeyCheck, Provider};
-    crate::delu_settings::clear_local_ai_override_for_test();
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
     ready_remote(&ws, cx);
@@ -3052,6 +3053,7 @@ fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAp
         "OpenAI",
         "Anthropic",
         "OpenCode Zen",
+        "On this computer",
         "OpenCode Go",
     ] {
         click_and_draw(cx, &ws, name, (1440., 1200.));
@@ -3061,11 +3063,6 @@ fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAp
             "looking at {name} switched nothing"
         );
     }
-    // No local row in beta.3 (switch off).
-    assert!(
-        cx.debug_bounds("On this computer").is_none(),
-        "beta.3 has no local row"
-    );
     assert!(
         cx.debug_bounds("Delu uses Anthropic with Claude Sonnet 5.5")
             .is_some(),
@@ -3350,6 +3347,7 @@ fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
                     context_length: None,
                     chat: None,
                 }],
+                online: Vec::new(),
             }),
         );
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");

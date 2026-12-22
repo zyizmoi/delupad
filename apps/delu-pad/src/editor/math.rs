@@ -489,6 +489,14 @@ fn parse(html: &str) -> Option<El> {
                 let s = t.xml10_content().into_owned();
                 stack.last_mut()?.kids.push(N::Text(s));
             }
+            // quick-xml 0.38+ reports `&lt;` and `&#x41;` as their own events, not inside Text.
+            Event::GeneralRef(r) => {
+                let s = match r.resolve_char_ref().ok()? {
+                    Some(c) => c.to_string(),
+                    None => quick_xml::escape::resolve_predefined_entity(&r)?.to_owned(),
+                };
+                stack.last_mut()?.kids.push(N::Text(s));
+            }
             Event::Eof => break,
             _ => {}
         }
@@ -1556,6 +1564,25 @@ mod tests {
         assert!(root.find("katex-html").is_some());
         assert!(root.find("frac-line").is_some());
         assert!(render_html("\\frac{a", false).is_none());
+    }
+
+    /// KaTeX writes these as entities; a comparison drawn without its sign says something else.
+    #[test]
+    fn signs_written_as_entities_are_drawn() {
+        fn text(el: &super::El, out: &mut String) {
+            for k in &el.kids {
+                match k {
+                    super::N::Text(t) => out.push_str(t),
+                    super::N::El(e) => text(e, out),
+                }
+            }
+        }
+        for (src, sign) in [("a < b", '<'), ("a > b", '>'), ("a \\& b", '&')] {
+            let root = parse(&render_html(src, false).unwrap()).unwrap();
+            let mut drawn = String::new();
+            text(root.find("katex-html").unwrap(), &mut drawn);
+            assert!(drawn.contains(sign), "{src}: {drawn}");
+        }
     }
 
     /// A fraction's bar (0.04em, half a pixel once snapped) is drawn whole device pixels thick
