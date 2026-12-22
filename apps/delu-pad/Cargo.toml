@@ -117,7 +117,8 @@ semver.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 uuid.workspace = true
-image = { version = "0.25", default-features = false, features = ["png", "tiff"] }
+# The codecs a page's pictures are read and cut with (src/page_picture.rs); GPUI builds them all.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 raw-window-handle = "0.6"
 rustc-hash.workspace = true
 web-time.workspace = true
@@ -231,6 +232,7 @@ rand.workspace = true
 # Tests only: the offline stand-in client behind the test bridges. A dev-dependency, so no app
 # build (default, beta, release web, Android) enables it; `cargo xtask guard no-mock` proves it.
 delu-ai = { workspace = true, features = ["mock"] }
+proptest.workspace = true
 
 # editor::text::tests drives the macOS text system directly.
 # A bare repository stands in for the remote in the sync tests.

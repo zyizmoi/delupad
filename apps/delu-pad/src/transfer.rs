@@ -2260,7 +2260,7 @@ impl Workspace {
         assert!(!html.contains("PRIVATE-MUST-NOT-EXPORT"));
         assert!(!html.contains("UFJJVkFURS1NVVNULU5PVC1FWFBPUlQ="));
         assert!(!html.contains(&*outside.to_string_lossy()));
-        let id = self.store.create_from(&doc).unwrap();
+        let id = self.store.create_copy(&doc, false).unwrap();
         self.entries.set(self.store.list());
         self.open(&id, window, cx);
         self.export_md = Some(ExportMd { id, all: true });

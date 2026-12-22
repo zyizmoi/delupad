@@ -1771,6 +1771,8 @@ impl Workspace {
                     cx.notify();
                 }
             }),
+            // GNOME's `button-layout` arrived or changed: the caption buttons move with it.
+            cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
             // What had the keys is gone (a menu closed under them): back to whoever had them before it,
             // else the nearest thing around it, else the window's own keys (`sidebar_keys`).
             cx.on_focus_lost(window, |this, window, cx| {
@@ -1803,7 +1805,7 @@ impl Workspace {
             cx.observe_window_appearance(window, |this, window, cx| {
                 // The compositor answers the decoration request after the window opens (xdg-decoration
                 // and wm_capabilities both land here): draw again with the buttons it allows.
-                if crate::ui::sync_caption_buttons(window) {
+                if crate::ui::sync_caption_buttons(window, cx) {
                     cx.notify();
                 }
                 if crate::settings::sync_dark(cx) {
@@ -1933,32 +1935,7 @@ impl Workspace {
         ];
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            if cx.try_global::<DataRemoved>().is_none() {
-                crate::quick_note::persist(cx);
-            }
-            this.update(cx, |w, cx| {
-                w.cancel_shortcut_recording(cx);
-                w.flush_view_state(cx);
-                // A close this window already agreed to (⌘Q, ⌘W, the menu):
-                // its note was saved at that press and nothing has been
-                // edited or typed since, so this check must not re-decide
-                // it. (The VM report: the first ⌘Q saved the half-typed
-                // comment, this second check cancelled the quit, and only
-                // a second press quit.)
-                if w.close_agreed_at == Some(w.edits) && !w.unsaved && w.reader.editing.is_none() {
-                    w.drop_blank_quick_note(cx);
-                    return true;
-                }
-                let saved = w.save_for_close(cx, |w, window, cx| {
-                    w.drop_blank_quick_note(cx);
-                    window.remove_window()
-                });
-                if saved {
-                    w.drop_blank_quick_note(cx);
-                }
-                saved
-            })
-            .unwrap_or(true)
+            this.update(cx, |w, cx| w.may_close(cx)).unwrap_or(true)
         });
         if !quick {
             Self::sync_start(cx);
@@ -2374,16 +2351,16 @@ impl Workspace {
     ) {
         // A note opened before its listing came back (a folder just added opens its first note
         // at once, and the listing is off the main thread) found no row to bind: the rows are
-        // here now, so the open note is bound to its row as it is for any open.
-        let unlisted = self
-            .current
-            .as_ref()
-            .is_some_and(|id| !self.entries.iter().any(|e| &e.id == id));
+        // here now, so the open note is bound to its row as it is for any open. Another path may
+        // have listed it in the meantime, so the reader is asked too, not only the rows.
+        let unbound = self.current.as_ref().is_some_and(|id| {
+            !self.entries.iter().any(|e| &e.id == id) || self.reader.doc.as_ref() != Some(id)
+        });
         self.entries.set(entries);
         self.sort();
         self.refresh_refusals(cx);
         self.load_page_view();
-        if unlisted {
+        if unbound {
             self.bind_listed_row(window, cx);
         }
         self.load_cover = matches!(self.view, View::Default | View::Folder);
@@ -3496,6 +3473,35 @@ impl Workspace {
             cx,
         );
         self.quick_made = self.current.clone().map(|id| (id, title));
+    }
+
+    /// The window is asked to close, by the system or by the app's own close button: saves first.
+    /// False keeps the window, which closes by itself once the save question is answered.
+    pub(crate) fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if cx.try_global::<DataRemoved>().is_none() {
+            crate::quick_note::persist(cx);
+        }
+        self.cancel_shortcut_recording(cx);
+        self.flush_view_state(cx);
+        // A close this window already agreed to (⌘Q, ⌘W, the menu): its note was saved at that
+        // press and nothing has been edited or typed since, so this check must not re-decide it.
+        // (The VM report: the first ⌘Q saved the half-typed comment, this second check cancelled
+        // the quit, and only a second press quit.)
+        if self.close_agreed_at == Some(self.edits)
+            && !self.unsaved
+            && self.reader.editing.is_none()
+        {
+            self.drop_blank_quick_note(cx);
+            return true;
+        }
+        let saved = self.save_for_close(cx, |w, window, cx| {
+            w.drop_blank_quick_note(cx);
+            window.remove_window()
+        });
+        if saved {
+            self.drop_blank_quick_note(cx);
+        }
+        saved
     }
 
     /// ⌘W: the window goes once its note is saved (an empty 快速笔记 to the 回收站 first).
@@ -5284,7 +5290,11 @@ impl Workspace {
             doc.title.text,
             crate::settings::tr("（恢复副本）", " (recovered copy)")
         ));
-        match self.store.create_from(&doc) {
+        let from_markdown = self
+            .current
+            .as_ref()
+            .is_some_and(|id| self.store.is_markdown(id));
+        match self.store.create_copy(&doc, from_markdown) {
             Ok(_) => {
                 self.entries.set(self.store.list());
                 self.sort();
@@ -5411,7 +5421,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _root = crate::devtools::root_timer();
         // The caption buttons, before any bar measures the room they leave at the header's right.
-        crate::ui::sync_caption_buttons(window);
+        crate::ui::sync_caption_buttons(window, cx);
         // where the dock's Check me painted is this frame's business: a hidden dock must not keep
         // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
         // when the dock draws)
@@ -6336,6 +6346,7 @@ impl Workspace {
                 .children(self.render_history_banner(window, cx))
                 .children(self.consent_banner(cx))
                 .children(self.skip_notice(cx))
+                .children(self.old_format_line(cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
                     // sidebar's room while the pane keeps the width it had; layout stays put until the
@@ -7201,7 +7212,7 @@ impl Workspace {
             .children(drawer)
             .children(resize)
             // 专注模式: the caption buttons come and go with the top strip
-            .children(crate::ui::window_controls(window).and_then(|c| {
+            .children(crate::ui::window_controls(window).filter_map(|c| {
                 if !self.focus_mode.on() {
                     Some(c)
                 } else {
@@ -7277,7 +7288,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
         cx.spawn(async move |cx| {
             let mut windows = vec![];
             for name in ["A", "B", "C"] {
-                let id = store.create_from(&doc(name)).unwrap();
+                let id = store.create_copy(&doc(name), false).unwrap();
                 let open_id = id.clone();
                 let opened = cx.update(|cx| {
                     cx.open_window(

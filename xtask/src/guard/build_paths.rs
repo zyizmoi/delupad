@@ -25,8 +25,9 @@
 //! bundle, a Sparkle `.delta`, xz, zstd, bzip2, squashfs on its own: scan the unpacked contents instead) are all
 //! failures, never a pass. A file that exits 0 was really read and is clean.
 //!
-//! The only allowlist is [`UPSTREAM_ALLOWED`]: exact strings that a prebuilt upstream file carries and
-//! we cannot rebuild. Each entry needs its reason there. It is empty today.
+//! The only allowlists are [`UPSTREAM_ALLOWED`], exact matched strings that a prebuilt upstream file carries and
+//! we cannot rebuild (empty today), and [`UPSTREAM_ADDRESSES`], upstream text whose last segment only reads like
+//! a builder path. Each entry needs its reason there.
 
 use crate::util::{self, Report};
 use anyhow::{Context, Result, bail};
@@ -39,6 +40,14 @@ use std::process::Command;
 /// Exact matched strings that are let through, with the upstream file that carries each. Nothing
 /// outside this list is ever skipped. Empty: every path found so far is ours to remap.
 const UPSTREAM_ALLOWED: &[&str] = &[];
+
+/// Upstream text that ends like a builder's home folder: a build container runs as root, so HOME is
+/// `/root`, and the next string in the binary completes the match. A match is let through only when it is the
+/// last segment of exactly this text, never a path that starts after it.
+const UPSTREAM_ADDRESSES: &[&str] = &[
+    // The accessibility bus's root object (accesskit_unix, atspi-proxies): in every Linux build of the app.
+    "/org/a11y/atspi/accessible/root",
+];
 
 /// Archives inside archives are opened this deep, no further (a deeper one is a failure).
 const MAX_DEPTH: usize = 4;
@@ -121,21 +130,41 @@ impl Scanner {
         step: usize,
         align: usize,
     ) -> Vec<Hit> {
-        self.re
-            .find_iter(view)
-            .filter_map(|m| {
-                let text = String::from_utf8_lossy(m.as_bytes()).into_owned();
-                if self.allowed.iter().any(|a| a == &text) {
-                    return None;
-                }
-                Some(Hit {
+        let mut hits = Vec::new();
+        let mut at = 0;
+        while let Some(m) = self.re.find_at(view, at) {
+            if ends_an_upstream_address(view, m.start(), m.end()) {
+                // Not past the whole match: the byte after the name may be the first of a real path.
+                at = m.start() + 1;
+                continue;
+            }
+            at = m.end();
+            let text = String::from_utf8_lossy(m.as_bytes()).into_owned();
+            if !self.allowed.contains(&text) {
+                hits.push(Hit {
                     encoding,
                     offset: m.start() * step + align,
                     text,
-                })
-            })
-            .collect()
+                });
+            }
+        }
+        hits
     }
+}
+
+/// Whether the match at `start..end` is nothing but the last segment of an [`UPSTREAM_ADDRESSES`] entry, with
+/// the one byte that ends it.
+fn ends_an_upstream_address(view: &[u8], start: usize, end: usize) -> bool {
+    UPSTREAM_ADDRESSES.iter().any(|address| {
+        let Some(from) = address.rfind('/').and_then(|last| start.checked_sub(last)) else {
+            return false;
+        };
+        let to = from + address.len();
+        view.get(from..to) == Some(address.as_bytes())
+            && (end == to || end == to + 1)
+            // A hidden folder after it (`.cargo`, `.rustup`) reads as a path under HOME: report it.
+            && !view.get(to..).is_some_and(|rest| rest.starts_with(b"/."))
+    })
 }
 
 /// The ASCII text of a UTF-16 stream read at `align` (0 or 1): one byte per unit, the unit's low
@@ -820,6 +849,53 @@ mod tests {
         );
     }
 
+    /// A Linux build container runs as root: HOME is `/root`, and the accessibility bus's root object,
+    /// a string every Linux binary holds, ends in that word before the next string starts.
+    #[test]
+    fn the_accessibility_root_address_is_not_the_root_home() {
+        let needles = ["/root", "/root/.cargo", "/root/"].map(String::from);
+        let s = Scanner::new(&needles, &[]).unwrap();
+        let both = |text: &str| {
+            let mut all = vec![text.as_bytes().to_vec()];
+            for big_endian in [false, true] {
+                let wide = utf16(text, big_endian);
+                all.push([&[0u8][..], &wide].concat());
+                all.push(wide);
+            }
+            all
+        };
+        let address = "/org/a11y/atspi/accessible/root";
+        for next in [
+            "",
+            "/next",
+            "/",
+            "\0",
+            ",x",
+            " /org/a11y/atspi/accessible/root/",
+        ] {
+            for data in both(&format!("x {address}{next}")) {
+                assert_eq!(s.scan(&data), [], "{next:?}");
+            }
+        }
+        for text in [
+            // A builder path straight after the address, sharing no byte with it.
+            format!("{address}/root/.cargo/registry/src/x.rs"),
+            format!("{address}{address}/root/work"),
+            // A hidden folder after it reads as a path under HOME.
+            format!("{address}/.cargo/registry/src/x.rs"),
+            // Only that exact address is let through.
+            "/org/a11y/atspi/accessible/root2 /root/x".into(),
+            "/org/a11y/atspi/other/root/x".into(),
+            "org/a11y/atspi/accessible/root/x".into(),
+            "/accessible/root/x".into(),
+            "/root/x".into(),
+        ] {
+            for data in both(&text) {
+                assert_ne!(s.scan(&data), [], "{text}");
+            }
+        }
+    }
+
     #[test]
     fn any_persons_home_folder_fails_even_when_it_is_not_the_builder() {
         let s = scanner();
@@ -1088,16 +1164,17 @@ mod tests {
             fs::create_dir_all(&src).unwrap();
             fs::write(src.join("app"), body).unwrap();
             let image = dir.join(format!("{name}.dmg"));
+            // Not `hdiutil create -srcfolder`: that mounts a volume to copy into, which macOS can refuse
+            // and which takes up to a minute on a busy machine. This writes the image directly.
             let made = Command::new("hdiutil")
-                .args(["create", "-fs", "HFS+", "-volname", "bp"])
-                .arg("-srcfolder")
-                .arg(&src)
+                .args(["makehybrid", "-hfs", "-hfs-volume-name", "bp", "-o"])
                 .arg(&image)
+                .arg(&src)
                 .output()
                 .unwrap();
             assert!(
                 made.status.success(),
-                "hdiutil create failed: {}",
+                "hdiutil makehybrid failed: {}",
                 String::from_utf8_lossy(&made.stderr)
             );
             assert_eq!(failures(&[image]), usize::from(bad), "{name}");

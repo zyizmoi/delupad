@@ -1796,6 +1796,7 @@ dependencies = [
  "openssl-sys",
  "pele-rs",
  "png 0.18.1",
+ "proptest",
  "quick-xml 0.42.0",
  "rand 0.9.5",
  "raw-window-handle",

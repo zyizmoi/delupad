@@ -399,7 +399,10 @@ impl Store {
             // A Markdown file copies as Markdown, into the library even from a 本机文件.
             let front = self.front_matter_of(id);
             self.create_markdown_in(&doc, &front, parent)?
+        } else if copies.is_empty() {
+            self.create_copy(&doc, false, parent)?
         } else {
+            // A folder's copy keeps its pages' format: the links between them name their files.
             self.create_from_in(&doc, parent)?
         };
         if !m.width.is_standard() {

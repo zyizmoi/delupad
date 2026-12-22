@@ -28,12 +28,19 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.
 - Getting started → **Open** works in a library that has folders but no notes.
+- A PDF or printout no longer holds the cut-away part of a cropped picture, or a
+  photo's location and camera details.
 - The close button on the first Getting started screen is no longer hidden under
   the sample page.
 - Linux without a keyring, and on the web: a key kept only until you quit is no
   longer shown as saved after a restart or a reload.
 - Linux: a keyring that starts while Delupad is open is used, unless a key is
   already being kept until you quit.
+- Linux: the window buttons follow the system's button layout: which ones show,
+  on which side and in what order (stock GNOME shows only close). Full screen
+  shows none.
+- Linux: the window's close button closes the window from Settings, the Graph
+  and Trash too, instead of only going back.
 
 ### Changed
 
@@ -67,6 +74,23 @@ the builds where it is on.
 
 ### Fixed
 
+- **Android: swiping back from the screen's edge no longer slides the sidebar
+  in.** Only what Back is about to close moves with your finger.
+- **Check me always answers.** On a page Delu cannot read, it now says why in
+  one line instead of doing nothing.
+- A note opened while its folder was still loading could stay without Delu.
+- **New note in a folder's menu gets Delu.** The folder's "…" menu (and a
+  folder card's +) made a note in the old format, which Delu never reads. It
+  makes a Markdown note now.
+- On a phone, New note from a folder's menu closes the sidebar, so you see
+  the new note.
+- A note already in the old format says so, with a **Convert to Markdown**
+  button in the note. Nothing changes until you press it.
+- Child notes, copies and rescued text are Markdown too. An old-format note
+  keeps its format only where Markdown would drop something of it.
+- A new note named like a deleted or renamed one keeps Delu.
+- One oddly named file no longer turns Delu off for the whole library.
+- When a note cannot be created, the app says so, on a phone too.
 - **Android and iOS: buttons keep clear of the bottom gesture bar.** The dock, the
   sidebar's foot, sheets, Getting started, the history panel and menus now stand
   above it, with three-button navigation too.
