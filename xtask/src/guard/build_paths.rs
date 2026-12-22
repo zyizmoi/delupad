@@ -1164,16 +1164,17 @@ mod tests {
             fs::create_dir_all(&src).unwrap();
             fs::write(src.join("app"), body).unwrap();
             let image = dir.join(format!("{name}.dmg"));
+            // Not `hdiutil create -srcfolder`: that mounts a volume to copy into, which macOS can refuse
+            // and which takes up to a minute on a busy machine. This writes the image directly.
             let made = Command::new("hdiutil")
-                .args(["create", "-fs", "HFS+", "-volname", "bp"])
-                .arg("-srcfolder")
-                .arg(&src)
+                .args(["makehybrid", "-hfs", "-hfs-volume-name", "bp", "-o"])
                 .arg(&image)
+                .arg(&src)
                 .output()
                 .unwrap();
             assert!(
                 made.status.success(),
-                "hdiutil create failed: {}",
+                "hdiutil makehybrid failed: {}",
                 String::from_utf8_lossy(&made.stderr)
             );
             assert_eq!(failures(&[image]), usize::from(bad), "{name}");

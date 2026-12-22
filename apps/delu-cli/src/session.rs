@@ -2211,7 +2211,8 @@ impl Session {
                     let d = &self.docs[i];
                     let store = lib_in(&mut self.tops, &top)?;
                     let id = match (d.kind, &child_of) {
-                        (_, Some(p)) => store.create_child(p, &d.doc),
+                        // Subpages of a Delupad page follow it.
+                        (_, Some(p)) => store.create_child(p, &d.doc, false),
                         ("md", _) => store.create_markdown_in(&d.doc, "", parent.as_deref()),
                         _ => store.create_from_in(&d.doc, parent.as_deref()),
                     }

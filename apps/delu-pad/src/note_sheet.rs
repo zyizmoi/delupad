@@ -316,6 +316,7 @@ fn sheet_body(sheet: &NoteSheet, compact: bool, cx: &mut Context<Workspace>) -> 
     };
     div()
         .id("note-sheet-list")
+        .debug_selector(|| "note-sheet-list".into())
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -703,7 +704,6 @@ fn compact_sheet(
 ) -> AnyElement {
     let vh = f32::from(window.viewport_size().height);
     let vw = f32::from(window.viewport_size().width);
-    let safe_b = crate::delu_mobile::env(cx).safe.bottom;
     let inner = div()
         .id("note-sheet")
         .debug_selector(|| "note-sheet".into())
@@ -754,7 +754,11 @@ fn compact_sheet(
         )
         .child(tab_bar(tab, cx))
         .child(body)
-        .child(div().flex_none().h(px(safe_b + 12.)));
+        .child(
+            div()
+                .flex_none()
+                .h(px(crate::delu_mobile::insets::foot(12.))),
+        );
     let scrim = div()
         .id("note-sheet-mask")
         .debug_selector(|| "note-sheet-mask".into())

@@ -1342,64 +1342,57 @@ impl Workspace {
     /// the terms above without the palette, plus the Connections sheet wherever it is
     /// drawn as a sheet and the Graph's Find field while it holds the caret.
     fn back_layer_open(&self, window: &Window, cx: &App) -> bool {
-        let sheet = self.view == crate::app::View::Doc
-            && self.gx.note_connections
-            && self.reader.path.is_some()
-            && self.gx_panel_is_sheet(window);
-        self.layer_open(false) || sheet || self.gx_find_focused(window, cx)
+        self.layer_open(false)
+            || self.connections_sheet_up(window)
+            || self.gx_find_focused(window, cx)
     }
 
-    /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw): exactly
-    /// one layer per call, in the order Esc spends them.
-    pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.guide.is_some() {
+    /// The top transient layer, in the order Esc spends them: what one Back closes, and the
+    /// only thing that may follow a predictive Back gesture.
+    fn back_layer(&self, window: &Window, cx: &Context<Self>) -> Option<BackLayer> {
+        let on_note = self.view == crate::app::View::Doc;
+        Some(if self.guide.is_some() {
             // the guide (priority 6): Back closes it before the dialogs and menus under it
-            self.guide = None;
+            BackLayer::Guide
         } else if self.confirm.is_some() {
-            self.dismiss_confirm(cx);
+            BackLayer::Confirm
         } else if self.export_md.is_some() || self.import_apps.is_some() {
-            self.export_md = None;
-            self.import_apps = None;
-            self.after_save = None;
+            BackLayer::Transfer
         } else if self.move_dlg.is_some() {
-            self.move_dlg = None;
-        } else if self.close_shell_menus(cx) {
+            BackLayer::MoveDialog
+        } else if self.shell.lib_open || self.gx.scope.open {
             // the library and Graph scope menus sit over the drawer and the page alike
-        } else if std::mem::take(&mut self.gx.more.open) {
+            BackLayer::ShellMenu
+        } else if self.gx.more.open {
             // as does the Graph's own menu
+            BackLayer::GraphMenu
         } else if self.nav_menu.is_some() {
-            self.nav_menu = None;
+            BackLayer::NavMenu
         } else if self.search_open {
-            self.close_search(window, cx);
-        } else if self.doc_menu && self.doc_sub_back(cx) {
-            // Back on a phone's drilled-in submenu steps back one level first
+            BackLayer::Search
         } else if self.doc_menu {
-            self.doc_menu = false;
-            self.doc_sub = None;
+            BackLayer::DocMenu
         } else if self.doc_sheet.is_some() {
-            self.close_note_sheet(cx);
+            BackLayer::NoteSheet
         } else if self.outline_sheet {
-            self.outline_sheet = false;
-            self.outline_refocus = true;
-        } else if self.shortcuts && self.view == crate::app::View::Doc {
-            self.shortcuts = false;
+            BackLayer::Outline
+        } else if self.shortcuts && on_note {
+            BackLayer::Shortcuts
         } else if self.gs_shown(cx, cx.entity_id()) {
-            // The getting-started card: one Back closes it, without writing `seen`
-            // (only an explicit finish, Skip or close does that; `gs_end_back`).
-            self.gs_end_back(cx);
+            BackLayer::GettingStarted
         } else if self.mobile.drawer {
-            self.mobile.drawer = false;
-        } else if self.close_connections_sheet(window, cx) {
-            // the Connections sheet is the top layer over a phone note; Esc closes it first too
-            // (QA 52 F4)
-        } else if self.view == crate::app::View::Doc && self.reader.sheet_alone {
-            self.reader_close_detached_sheet(window, cx);
-        } else if self.view == crate::app::View::Doc && self.reader.selected.is_some() {
-            self.reader_select(None, window, cx);
+            BackLayer::Drawer
+        } else if self.connections_sheet_up(window) {
+            // the Connections sheet is the top layer over a phone note (QA 52 F4)
+            BackLayer::Connections
+        } else if on_note && self.reader.sheet_alone {
+            BackLayer::DetachedSheet
+        } else if on_note && self.reader.selected.is_some() {
+            BackLayer::Card
         } else if self.focus_mode.on() {
             // Focus mode is the bottom layer over a note: Back exits it on the note, as
             // Esc does (finding 7), once everything above it has closed.
-            self.leave_focus(window, cx);
+            BackLayer::Focus
         } else if self.view == crate::app::View::Graph
             && (self.gx.peek.is_some()
                 || self.gx.path.is_some()
@@ -1408,12 +1401,103 @@ impl Workspace {
                 || self.gx.picked
                 || self.gx_find_focused(window, cx))
         {
+            BackLayer::Graph
+        } else {
+            return None;
+        })
+    }
+
+    /// The predictive Back gesture's progress for `layer`: `None` unless that layer is the
+    /// one the gesture will close, so nothing else moves under the finger.
+    pub(crate) fn back_follow(
+        &self,
+        layer: BackLayer,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<f32> {
+        #[cfg(test)]
+        let progress = self.mobile.test_back_progress;
+        #[cfg(not(test))]
+        let progress = window.back_progress();
+        progress.filter(|_| self.back_layer(window, cx) == Some(layer))
+    }
+
+    /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw): exactly
+    /// one layer per call.
+    pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(layer) = self.back_layer(window, cx) else {
+            return;
+        };
+        match layer {
+            BackLayer::Guide => self.guide = None,
+            BackLayer::Confirm => self.dismiss_confirm(cx),
+            BackLayer::Transfer => {
+                self.export_md = None;
+                self.import_apps = None;
+                self.after_save = None;
+            }
+            BackLayer::MoveDialog => self.move_dlg = None,
+            BackLayer::ShellMenu => {
+                self.close_shell_menus(cx);
+            }
+            BackLayer::GraphMenu => self.gx.more.open = false,
+            BackLayer::NavMenu => self.nav_menu = None,
+            BackLayer::Search => self.close_search(window, cx),
+            // Back on a phone's drilled-in submenu steps back one level first
+            BackLayer::DocMenu => {
+                if !self.doc_sub_back(cx) {
+                    self.doc_menu = false;
+                    self.doc_sub = None;
+                }
+            }
+            BackLayer::NoteSheet => self.close_note_sheet(cx),
+            BackLayer::Outline => {
+                self.outline_sheet = false;
+                self.outline_refocus = true;
+            }
+            BackLayer::Shortcuts => self.shortcuts = false,
+            // One Back closes it, without writing `seen` (only an explicit finish, Skip or
+            // close does that; `gs_end_back`).
+            BackLayer::GettingStarted => self.gs_end_back(cx),
+            BackLayer::Drawer => self.mobile.drawer = false,
+            BackLayer::Connections => {
+                self.close_connections_sheet(window, cx);
+            }
+            BackLayer::DetachedSheet => self.reader_close_detached_sheet(window, cx),
+            BackLayer::Card => self.reader_select(None, window, cx),
+            BackLayer::Focus => self.leave_focus(window, cx),
             // one step of the Graph's Esc ladder (find, compare, loose, card/path),
             // never straight out of the Graph (finding 3)
-            self.gx_escape(window, cx);
+            BackLayer::Graph => {
+                self.gx_escape(window, cx);
+            }
         }
         cx.notify();
     }
+}
+
+/// One transient layer over the page, as [`Workspace::nav_close_layer`] spends them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BackLayer {
+    Guide,
+    Confirm,
+    Transfer,
+    MoveDialog,
+    ShellMenu,
+    GraphMenu,
+    NavMenu,
+    Search,
+    DocMenu,
+    NoteSheet,
+    Outline,
+    Shortcuts,
+    GettingStarted,
+    Drawer,
+    Connections,
+    DetachedSheet,
+    Card,
+    Focus,
+    Graph,
 }
 
 /// The note's Connections sheet is a layer only over a phone note: it belongs to that surface and
@@ -1844,12 +1928,10 @@ impl Workspace {
     /// What `back_step` sees now. The Connections sheet is a layer wherever it is a sheet, which
     /// `nav_layer_open` cannot see without the window.
     pub(crate) fn android_back_step(&self, window: &Window, cx: &App) -> BackStep {
-        let sheet = self.view == crate::app::View::Doc
-            && self.gx.note_connections
-            && self.reader.path.is_some()
-            && self.gx_panel_is_sheet(window);
         back_step(
-            self.nav_layer_open() || sheet || self.gx_find_focused(window, cx),
+            self.nav_layer_open()
+                || self.connections_sheet_up(window)
+                || self.gx_find_focused(window, cx),
             self.settings_page_open(cx),
             self.nav_can_go_back(),
             self.view == crate::app::View::Doc,
