@@ -43,11 +43,11 @@ pub(crate) fn pulse(elapsed: Duration) -> Option<Pulse> {
 pub(super) fn build(
     w: &mut Workspace,
     window: &mut Window,
-    cx: &mut Context<Workspace>,
+    _: &mut Context<Workspace>,
 ) -> AnyElement {
     let touch = crate::delu_mobile::touch_targets();
     let safe = if touch {
-        crate::delu_mobile::env(cx).safe.bottom
+        crate::delu_mobile::insets::under_page()
     } else {
         0.
     };

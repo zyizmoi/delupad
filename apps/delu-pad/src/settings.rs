@@ -1630,6 +1630,11 @@ const COLUMN_W: f32 = 620.;
 /// (motion-v2 step 3).
 pub(crate) const NAV_W: f32 = 216.;
 
+/// The section list's painted width: [`NAV_W`] and the cutout or side bar it reaches under.
+pub(crate) fn nav_w() -> f32 {
+    NAV_W + crate::delu_mobile::insets::safe().left
+}
+
 /// Between two groups (DESIGN.md, Settings rows).
 pub(crate) const SECTION_GAP: f32 = 26.;
 
@@ -3026,7 +3031,7 @@ impl Workspace {
                         let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
                         anchored().anchor(corner).position(pos)
                     }
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                     .child(menu),
                 )
                 .with_priority(2)
@@ -3158,7 +3163,7 @@ impl Workspace {
                         anchored()
                             .anchor(corner)
                             .position(pos)
-                            .snap_to_window_with_margin(px(8.))
+                            .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                             .child(menu.fit(crate::design::room(pos, corner))),
                     )
                     .with_priority(2)
@@ -3443,7 +3448,7 @@ impl Workspace {
                         let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
                         anchored().anchor(corner).position(pos)
                     }
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                     .child(popup),
                 )
                 .with_priority(2)

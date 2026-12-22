@@ -1053,7 +1053,7 @@ impl Workspace {
         // The same bottom inset the strip takes: a phone's toast stays above the home indicator.
         let touch = crate::delu_mobile::touch_targets();
         let safe_bottom = if touch {
-            crate::delu_mobile::env(cx).safe.bottom
+            crate::delu_mobile::insets::under_page()
         } else {
             0.
         };

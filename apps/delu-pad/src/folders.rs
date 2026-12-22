@@ -389,7 +389,7 @@ impl Workspace {
                 anchored()
                     .anchor(corner)
                     .position(pos)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                     .child(menu),
             )
             .with_priority(3),
@@ -993,7 +993,7 @@ impl Workspace {
                 anchored()
                     .anchor(m.corner)
                     .position(pos)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                     .child(
                         crate::design::Popover::new("folder-row-menu")
                             .menu()
@@ -1245,7 +1245,7 @@ impl Workspace {
                     anchored()
                         .anchor(corner)
                         .position(pos)
-                        .snap_to_window_with_margin(px(8.))
+                        .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                         .child(menu),
                 )
                 .with_priority(3)

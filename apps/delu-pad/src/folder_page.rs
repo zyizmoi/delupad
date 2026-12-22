@@ -1917,7 +1917,7 @@ impl Workspace {
                 .overflow_y_scroll()
                 .track_scroll(&list_scroll.0.borrow().base_handle)
                 .px(px(24.))
-                .pb(px(24.))
+                .pb(px(crate::delu_mobile::insets::page_foot(24.)))
                 .child(self.folder_empty_block(folder, window, cx))
                 .into_any_element()
         } else {
@@ -2065,7 +2065,7 @@ impl Workspace {
             )
             .flex_1()
             .min_h_0()
-            .pb(px(24.))
+            .pb(px(crate::delu_mobile::insets::page_foot(24.)))
             .track_scroll(list_scroll)
             .into_any_element()
         };
@@ -2175,7 +2175,7 @@ impl Workspace {
         .flex_1()
         .min_h_0()
         .pt(px(16.))
-        .pb(px(32.))
+        .pb(px(crate::delu_mobile::insets::page_foot(32.)))
         .track_scroll(grid_scroll);
         let scroll = grid_scroll.0.borrow().base_handle.clone();
         div()
@@ -2421,7 +2421,7 @@ impl Workspace {
                 anchored()
                     .anchor(corner)
                     .position(pos)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                     .child(menu.fit(crate::design::room(pos, corner))),
             )
             .with_priority(2)

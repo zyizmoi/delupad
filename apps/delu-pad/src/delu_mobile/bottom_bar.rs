@@ -210,14 +210,13 @@ pub(crate) struct BottomBarActions {
     pub(crate) review: bool,
 }
 
-/// The bar. `safe_bottom` the bottom inset.
+/// The bar.
 pub(crate) fn phone_bottom_bar(
     count: usize,
     reading: Option<usize>,
     word: &str,
     detached: usize,
     pill_focus: Option<&gpui::FocusHandle>,
-    safe_bottom: f32,
     width: f32,
     check_dy: f32,
     check_pressed: bool,
@@ -246,7 +245,7 @@ pub(crate) fn phone_bottom_bar(
         .gap(px(8.))
         .px(px(bar_pad(width)))
         .pt(px(8.))
-        .pb(px((safe_bottom - 2.).max(8.)))
+        .pb(px(super::insets::page_foot(8.)))
         .bg(delu::color(Token::Paper))
         .border_t_1()
         .border_color(delu::color(Token::Rule))
