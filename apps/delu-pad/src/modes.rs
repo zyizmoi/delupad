@@ -93,6 +93,7 @@ const VIM: &[Option<(&str, &str, &str)>] = &[
     Some(("上一个 / 下一个标题", "Previous / next heading", "[h / ]h")),
     Some(("上一段 / 下一段", "Previous / next paragraph", "{ / }")),
     Some(("向下 / 向上半页", "Half a page down / up", "⌃D / ⌃U")),
+    Some(("向下 / 向上一页", "A page down / up", "⌃F / ⌃B")),
     Some((
         "在行内找字符",
         "Find a character in the line",
@@ -330,6 +331,9 @@ impl Workspace {
     }
 
     pub fn set_mode(&mut self, reading: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         cx.notify();
         let Some(id) = self.current.clone() else {
             return;
@@ -367,7 +371,10 @@ impl Workspace {
         );
     }
 
-    pub fn set_info_row(&mut self, info: crate::store::InfoRow) {
+    pub fn set_info_row(&mut self, info: crate::store::InfoRow, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some(id) = self.current.clone() else {
             return;
         };
@@ -437,7 +444,7 @@ impl Workspace {
                         .when(crate::settings::vim(), |d| d.child(crate::design::Separator::new().my(px(16.))).child(section(crate::settings::tr("Vim 编辑模式", "Vim mode"))).children(vim_rows()))
                         .when(crate::settings::code_keys(), |d| d.child(crate::design::Separator::new().my(px(16.))).child(section(crate::settings::tr("代码编辑器", "Code editor"))).children(code_rows()))
                         // the shared scrollbar, down to the window's corner (the rows keep 16 from the side: room enough)
-                        .child(crate::design::scroll::bar_corners("shortcuts-body", &crate::design::scroll::handle("shortcuts-body"), 0., crate::design::scroll::WINDOW_R)),
+                        .child(crate::design::scroll::bar_corners("shortcuts-body", &crate::design::scroll::handle("shortcuts-body"), 0., crate::design::scroll::window_r())),
                 )
                 .into_any_element(),
         )

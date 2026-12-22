@@ -3451,3 +3451,101 @@ fn windowed_long_block_paints_its_last_rows(cx: &mut TestAppContext) {
         "the last line's glyphs paint (max painted byte index {max_painted}, text {last_byte} bytes)"
     );
 }
+
+/// ↑ ↓ keep the column they started from only until the text changes: after Backspace they used
+/// to jump back to it.
+#[gpui::test]
+fn an_edit_ends_the_column_up_and_down_keep(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    let line = "alpha bravo charlie delta echo foxtrot";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{line}\n\n{line}\n"));
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (first, second) = (blocks[0].0, blocks[1].0);
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(first, 29));
+            window.focus(&e.focus_handle(cx), cx);
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    // → ends any column, so ↓ takes it from offset 30.
+    cx.simulate_keystrokes("right down");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(ed.read_with(cx, |e, _| e.core.sel.head.block), second);
+    for _ in 0..15 {
+        cx.simulate_keystrokes("backspace");
+    }
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("up");
+    draw(cx, &ws, (1440., 900.));
+    let head = ed.read_with(cx, |e, _| e.core.sel.head);
+    assert_eq!(head.block, first);
+    assert!(head.offset <= 17, "the caret's own column: {}", head.offset);
+}
+
+/// A word picked by a finger ends the column too, as a mouse click does.
+#[gpui::test]
+fn a_finger_s_selection_ends_the_column_up_and_down_keep(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    let line = "alpha bravo charlie delta echo foxtrot";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{line}\n\n{line}\n"));
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (first, second) = (blocks[0].0, blocks[1].0);
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(first, 29));
+            window.focus(&e.focus_handle(cx), cx);
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    // → ends any column; ↓ then ↑ keeps offset 30's.
+    cx.simulate_keystrokes("right down up");
+    draw(cx, &ws, (1440., 900.));
+    let at = caret_point(&ws, cx, first, 7) + point(px(1.), px(6.));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            assert!(e.touch_select_word_at(at, window, cx), "a word");
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("down");
+    draw(cx, &ws, (1440., 900.));
+    let head = ed.read_with(cx, |e, _| e.core.sel.head);
+    assert_eq!(head.block, second);
+    assert!(head.offset <= 14, "the word's column: {}", head.offset);
+}
+
+/// Closing find leaves its hit selected and no table cells painted over it.
+#[gpui::test]
+fn closing_find_drops_the_selected_table_cells(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\n| a | b |\n| --- | --- |\n| one | two |\n\nneedle\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            let cell = e
+                .core
+                .units()
+                .iter()
+                .find_map(|u| e.core.cell_edge_sel(u.id, true))
+                .expect("a table cell");
+            e.core.select_cells(cell);
+            e.open_find(false, window, cx);
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("needle");
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| ed.update(cx, |e, cx| e.close_find(window, cx)));
+    ed.read_with(cx, |e, _| {
+        assert_eq!(e.core.selected_text(), "needle");
+        assert!(e.core.cell_sel.is_none());
+    });
+}

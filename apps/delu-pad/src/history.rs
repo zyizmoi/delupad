@@ -1733,6 +1733,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         use crate::editor::view::ClashChoice;
         if matches!(choice, ClashChoice::Review) {
             return self.open_clash_review(ordinal, window, cx);
@@ -1844,6 +1847,9 @@ impl Workspace {
     /// A note changed on disk writes nothing and re-lines the picks up
     /// against the new text.
     pub fn save_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some(mut pick) = self.history.as_mut().and_then(|h| h.pick.take()) else {
             return;
         };
@@ -2065,6 +2071,9 @@ impl Workspace {
 
     /// 保存当前版本: bypasses the interval; identical text still adds nothing.
     pub fn save_version_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if !self.flush(cx) {
             return;
         }
@@ -2142,6 +2151,9 @@ impl Workspace {
     }
 
     pub fn restore_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some((id, name)) = self
             .history
             .as_ref()
@@ -2223,6 +2235,9 @@ impl Workspace {
     }
 
     pub fn version_as_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some((id, name)) = self
             .history
             .as_ref()
@@ -2267,6 +2282,9 @@ impl Workspace {
     }
 
     pub fn delete_selected_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some((id, name)) = self
             .history
             .as_ref()
@@ -2342,6 +2360,9 @@ impl Workspace {
         let Some(r) = self.version_rename.take() else {
             return;
         };
+        if save && self.tab_refuses(cx) {
+            return;
+        }
         let Some(h) = self.history.as_ref() else {
             return;
         };
@@ -2394,8 +2415,8 @@ impl Workspace {
             if !pick.preview {
                 return None;
             }
-            let compact_pre =
-                f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+            let compact_pre = f32::from(crate::window_frame::content(window).size.width)
+                < crate::delu_mobile::size_class::PHONE_MAX;
             return Some(
                 div()
                     .id("history-banner")
@@ -2465,16 +2486,18 @@ impl Workspace {
             })
             .label(crate::settings::tr("显示改动", "Show changes"))
             .into_any_element();
-        let compact =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        let compact = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         let sidebar = if self.sidebar_open {
             self.sidebar_w(window)
         } else {
             0.
         };
         // the bar's own width, between the sidebar and the drawer, less its padding
-        let room =
-            f32::from(window.viewport_size().width) - sidebar - drawer_reserve(h.drawer_open) - 32.;
+        let room = f32::from(crate::window_frame::content(window).size.width)
+            - sidebar
+            - drawer_reserve(h.drawer_open)
+            - 32.;
         let short = compact || room < FULL_BUTTONS_W;
         let back_now = Button::outline("history-back")
             .sized(ButtonSize::Tool)
@@ -2928,7 +2951,7 @@ impl Workspace {
                 "history-list",
                 &h.list_scroll,
                 0.,
-                crate::design::scroll::WINDOW_R,
+                crate::design::scroll::window_r(),
             ))
             .into_any_element()
         };
@@ -2972,7 +2995,8 @@ impl Workspace {
         // banner's top is the safe-area inset plus the phone top bar, not
         // HEADER_H (the desktop bar): 51.8 + 48 on an Android phone, measured.
         let top = if self.preview.is_some()
-            && f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX
+            && f32::from(crate::window_frame::content(window).size.width)
+                < crate::delu_mobile::size_class::PHONE_MAX
         {
             crate::shell::chrome::bar_h() + compact_banner_h(h.shows_track()) + 8.
         } else {

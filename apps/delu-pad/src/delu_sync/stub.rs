@@ -163,7 +163,6 @@ impl Workspace {
         })
         .detach();
         super::web::note_workspace(cx.weak_entity(), cx.to_async());
-        crate::web::storage::note_workspace(cx.weak_entity(), cx.to_async());
         // Seed the "creation secret saved" mirror from the wrapped store, so
         // the creation-secret check after a reload reads the same answer as
         // desktop's keychain cache.

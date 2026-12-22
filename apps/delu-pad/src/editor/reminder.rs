@@ -646,7 +646,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let rect = self.probed(Probe::Button(at_))?;
-        let vh = f32::from(window.viewport_size().height);
+        let vh = f32::from(crate::window_frame::content(window).bottom());
         // Padding 5 + the 40 card and its border + 10.
         let up = f32::from(rect.bottom()) + 5. + 42. + 10. > vh;
         let el = div()
@@ -967,7 +967,7 @@ impl Editor {
             + 10.
             + if timed { SELECT_H } else { 0. }
             + if notify { SELECT_H } else { 0. };
-        let vh = f32::from(window.viewport_size().height);
+        let vh = f32::from(crate::window_frame::content(window).bottom());
         let view_top = f32::from(self.page.viewport_bounds().top());
         let below = vh - f32::from(rect.bottom());
         let above = f32::from(rect.top()) - view_top;
@@ -1049,7 +1049,7 @@ impl Editor {
         }
         let w = f32::from(a.size.width).max(166.);
         let h = (n as f32 * ITEM_H + LIST_PAD).min(LIST_H);
-        let vh = f32::from(window.viewport_size().height);
+        let vh = f32::from(crate::window_frame::content(window).bottom());
         let below = f32::from(a.bottom()) + 4.;
         let y = if below + h > vh - 8. {
             f32::from(a.top()) - 4. - h

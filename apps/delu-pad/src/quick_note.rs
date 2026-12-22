@@ -106,7 +106,9 @@ impl crate::app::Workspace {
         if self.frame != Frame::Main {
             return None;
         }
-        let s = window.window_bounds().get_bounds().size;
+        let s = crate::window_frame::restore_bounds(window)
+            .get_bounds()
+            .size;
         // In 专注模式 or too narrow, the sidebar is only away for now: as it will be again.
         let open = self
             .focus_mode
@@ -226,7 +228,7 @@ pub fn open_document(document: Option<String>, opener: Option<Opener>, cx: &mut 
         crate::devtools::parked(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_background: crate::theme::window_background(),
+                window_background: crate::window_frame::window_background(),
                 app_id: Some(crate::APP_ID.into()),
                 window_decorations: crate::ui::requested_decorations(),
                 titlebar: Some(TitlebarOptions {
@@ -486,7 +488,7 @@ pub fn remember(window: &Window, frame: Frame, cx: &mut App) {
     if frame == Frame::Document {
         return;
     }
-    if let WindowBounds::Windowed(bounds) = window.window_bounds() {
+    if let WindowBounds::Windowed(bounds) = crate::window_frame::restore_bounds(window) {
         // The display's UUID: a `DisplayId` is only meaningful inside one
         // run, so it cannot be the thing we write down.
         let display = if frame == Frame::Main {

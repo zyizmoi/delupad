@@ -1143,6 +1143,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if let [dir] = paths
             && dir.fs_is_dir()
         {
@@ -1731,6 +1734,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.store.file_task_busy() || self.file_history.busy {
             return;
         }
@@ -1851,6 +1857,9 @@ impl Workspace {
     /// The whole welcome set or the tour alone, written off the window's thread on its own
     /// store as `import_folder_then` does, then taken in and opened.
     fn import_notes(&mut self, notes: WelcomeNotes, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.store.file_task_busy() || self.file_history.busy {
             return;
         }

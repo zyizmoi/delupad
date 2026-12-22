@@ -19,6 +19,7 @@ use crate::editor_ui::{ROW_RADIUS, TipExt, ToastKind, icon};
 use crate::model::*;
 use crate::store::Store;
 use crate::store::image_path;
+use crate::window_frame::RoundWindow as _;
 use delu_doc::vfs::PathExt as _;
 use futures::StreamExt as _;
 use gpui::{prelude::FluentBuilder, *};
@@ -2413,7 +2414,7 @@ impl Editor {
         });
         let ix = ids.iter().position(|i| *i == id).unwrap_or(0);
         let now = crate::clock::now();
-        let vp = window.viewport_size();
+        let vp = crate::window_frame::content(window).size;
         self.img.lightbox = Some(Lightbox {
             ids,
             ix,
@@ -2741,7 +2742,7 @@ impl Editor {
             self.img.chrome_task = None;
             return;
         }
-        let vp = window.viewport_size();
+        let vp = crate::window_frame::content(window).size;
         let vp = (f32::from(vp.width), f32::from(vp.height));
         if lb.vp != vp {
             lb.vp = vp;
@@ -3043,6 +3044,7 @@ impl Editor {
             .w(px(vw))
             .h(px(vh))
             .bg(theme::rgbaf(0, 0, 0, 0.8))
+            .round_window()
             .opacity(fade)
             .child(super::text::covers_caret(&self.caret_sink))
             .on_action(cx.listener(|e, _: &LbClose, window, cx| e.close_lightbox(window, cx)))
@@ -3154,7 +3156,7 @@ impl Editor {
             deferred(
                 anchored()
                     .position_mode(AnchoredPositionMode::Window)
-                    .position(point(px(0.), px(0.)))
+                    .position(crate::window_frame::content(window).origin)
                     .child(layer),
             )
             .with_priority(10)

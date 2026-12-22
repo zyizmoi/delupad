@@ -17,6 +17,7 @@
 //! (dots, Skip, Back, primary) does not move. Leaving is `--dur-exit` on `--ease-in`. At Motion
 //! Off every surface is at its end state and asks for no frame.
 
+use crate::window_frame::RoundWindow as _;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::cell::Cell;
@@ -2245,8 +2246,8 @@ impl Workspace {
             36.
         };
         let (vw, vh) = (
-            f32::from(window.viewport_size().width),
-            f32::from(window.viewport_size().height),
+            f32::from(crate::window_frame::content(window).size.width),
+            f32::from(crate::window_frame::content(window).size.height),
         );
         let step = self.getting_started.step;
         // The intro carries no header, no footer row and no number: its Begin sits in the
@@ -2546,6 +2547,7 @@ impl Workspace {
             .border_color(c(Token::Rule2))
             .when(compact, |d| {
                 d.rounded_t(px(22.))
+                    .round_window_bottom()
                     .border_b_0()
                     .shadow(crate::delu_palette::pop_shadow())
             })
@@ -2751,6 +2753,7 @@ impl Workspace {
             .absolute()
             .inset_0()
             .bg(crate::delu_palette::scrim_color())
+            .round_window()
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -2811,10 +2814,10 @@ impl Workspace {
         // shrinks there, see gs_meet_del).
         let short_head = compact
             && SCREENS[step].id == ScreenId::Looks
-            && f32::from(window.viewport_size().height) <= 650.;
+            && f32::from(crate::window_frame::content(window).size.height) <= 650.;
         let low_head = !compact
             && SCREENS[step].id == ScreenId::Delu
-            && f32::from(window.viewport_size().height) <= 800.;
+            && f32::from(crate::window_frame::content(window).size.height) <= 800.;
         let eyebrow = div()
             .when(live, |d| d.debug_selector(|| "gs-eyebrow".into()))
             .font_family(crate::theme::MONO_FONT)
@@ -3707,7 +3710,7 @@ impl Workspace {
         // where they can: at 900x700 every row is in view at rest, and on
         // a short phone (360x640, item 30) the sample card's own actions
         // stay in view too.
-        let low = f32::from(window.viewport_size().height) <= 800.;
+        let low = f32::from(crate::window_frame::content(window).size.height) <= 800.;
         let line_size = px(if compact || low { 15. } else { 16. });
         let line1 = div()
             .text_size(line_size)
@@ -4358,7 +4361,7 @@ impl Workspace {
         // Short phone heights (360×640) compact this screen's tiles, gaps and copy
         // spacing so every Page tile label shows without scrolling (beta.2 QA F3);
         // taller phones and desktop keep the sizes above untouched.
-        let short = compact && f32::from(window.viewport_size().height) <= 650.;
+        let short = compact && f32::from(crate::window_frame::content(window).size.height) <= 650.;
         let line = div()
             .text_size(px(if compact { 15. } else { 16. }))
             .line_height(px(22.))

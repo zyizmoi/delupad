@@ -219,20 +219,6 @@ struct State {
     disk_times: HashMap<String, f64>,
 }
 
-// The running workspace, for putting its editor read-only when this tab
-// loses the library lock (M3). Set once at web start, beside the sync
-// lifecycle's own registration.
-thread_local! {
-    static WORKSPACE: std::cell::RefCell<
-        Option<(gpui::WeakEntity<crate::app::Workspace>, gpui::AsyncApp)>,
-    > = const { std::cell::RefCell::new(None) };
-}
-
-/// Remembers the workspace for [`apply_tab_read_only`].
-pub(crate) fn note_workspace(weak: gpui::WeakEntity<crate::app::Workspace>, app: gpui::AsyncApp) {
-    WORKSPACE.with(|w| *w.borrow_mut() = Some((weak, app)));
-}
-
 /// Whether this tab leads the saver (M3): the lock decision is in and won.
 /// Delu Sync rounds run only here, never in a follower tab.
 pub(crate) fn is_leader() -> bool {
@@ -244,21 +230,39 @@ pub(crate) fn tab_read_only() -> bool {
     state(|s| s.decided && !s.leader)
 }
 
-/// Whether this tab may take over when the leader goes away (M3): a clean
-/// buffer only. Dirty edits are the person's to copy first; the hand-off
-/// notice says so and the lock passes to the next tab in line.
-fn tab_can_lead() -> bool {
-    !vfs::has_changes() && state(|s| s.held.is_empty())
+/// Whether this follower tab holds a note or folder the person changed, which a reload would
+/// lose. The app's own files, written while it shows the library, do not count.
+fn typed_here() -> bool {
+    let root = state(|s| s.root.clone());
+    let changes = vfs::take_changes();
+    let typed = changes
+        .iter()
+        .any(|c| policy::person_words(c.path(), &root));
+    vfs::requeue_changes(changes.iter().map(|c| c.path().to_path_buf()));
+    typed
 }
 
-/// Puts the registered workspace's open editor read-only (M3 follower).
-fn apply_tab_read_only() {
-    WORKSPACE.with(|w| {
-        if let Some((weak, app)) = w.borrow().as_ref() {
-            let mut app = app.clone();
-            let _ = weak.update(&mut app, |ws, cx| ws.apply_tab_read_only(cx));
+/// A second tab (M3) saves nothing and queues for the lock. The Web Locks API grants a waiting
+/// request once the holder releases the lock, which closing or reloading its tab does
+/// (https://www.w3.org/TR/web-locks/#termination-of-locks). A crashed tab's locks go too, which
+/// the specification says less firmly: tests/e2e/flows/second-tab.spec.ts checks it. This tab
+/// then reloads, which reads what the other one saved.
+fn follow() {
+    // All that is journalled now the app wrote itself while loading: the person has not had the
+    // app yet. Left there, it would read as their own unsaved words.
+    let _ = vfs::take_changes();
+    notice(crate::app::READ_ONLY_TAB);
+    let can_take = Closure::<dyn FnMut() -> bool>::new(|| {
+        let typed = typed_here();
+        if typed {
+            notice(
+                "The other tab closed. This tab has unsaved edits that were never saved: copy them now, then reload this tab to take over.",
+            );
         }
+        !typed
     });
+    queue_library_leadership(can_take.as_ref().unchecked_ref());
+    can_take.forget();
 }
 
 thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); static STARTED: Cell<bool> = const { Cell::new(false) }; }
@@ -645,55 +649,38 @@ pub(crate) fn save_all_later() {
     wasm_bindgen_futures::spawn_local(save_all());
 }
 
-/// Starts the saver: asks the browser to keep the storage (once), saves changes after edits
-/// pause for [`DEBOUNCE_MS`], and saves at once when the page is hidden or closing.
-pub(crate) fn start() {
+/// Takes the library's Web Lock, then starts the saver: asks the browser to keep the storage
+/// (once), saves changes after edits pause for [`DEBOUNCE_MS`], and saves at once when the page
+/// is hidden or closing.
+pub(crate) async fn start() {
     if !state(|s| s.enabled) || STARTED.replace(true) {
         return;
     }
     wasm_bindgen_futures::spawn_local(async {
         let _ = request_persist().await;
     });
-    // M3 (data-safety audit): one tab leads the saver for this origin's
-    // library. A second tab cannot take the Web Lock: it runs read-only
-    // (saving disabled here, its edits kept only in its memory) and says
-    // so with the usual notice, instead of last-write-wins with the
-    // leader tab over the same OPFS tree.
-    wasm_bindgen_futures::spawn_local(async {
-        let leader = claim_library_lock()
-            .await
-            .map(|v| v.as_bool().unwrap_or(true))
-            .unwrap_or(true);
-        state(|s| {
-            s.leader = leader;
-            s.decided = true;
-            if !leader {
-                s.enabled = false;
-            }
-        });
+    // M3 (data-safety audit): one tab leads the saver for this origin's library, instead of
+    // last-write-wins over the same OPFS tree. Decided before the app runs, so a second tab is
+    // read-only from its first frame.
+    let leader = claim_library_lock()
+        .await
+        .map(|v| v.as_bool().unwrap_or(true))
+        .unwrap_or(true);
+    state(|s| {
+        s.leader = leader;
+        s.decided = true;
         if !leader {
-            notice(
-                "This library is open in another tab. This tab is read-only: edits here are not saved.",
-            );
-            // Truly read-only here, and queued to lead (by reload) when
-            // the leader tab goes away and this tab is clean.
-            apply_tab_read_only();
-            let can_take = Closure::<dyn FnMut() -> bool>::new(|| {
-                if tab_can_lead() {
-                    true
-                } else {
-                    notice(
-                        "The other tab closed. This tab has unsaved edits that were never saved: copy them now, then reload this tab to take over.",
-                    );
-                    false
-                }
-            });
-            queue_library_leadership(can_take.as_ref().unchecked_ref());
-            can_take.forget();
+            s.enabled = false;
         }
     });
+    if !leader {
+        follow();
+    }
     let cb = Closure::<dyn FnMut()>::new(|| wasm_bindgen_futures::spawn_local(flush()));
     let unsaved = Closure::<dyn FnMut() -> bool>::new(|| {
+        if tab_read_only() {
+            return typed_here();
+        }
         !policy::may_reload(
             vfs::has_changes() || state(|s| s.flushing),
             state(|s| s.held.len()),
@@ -705,6 +692,9 @@ pub(crate) fn start() {
     );
     cb.forget();
     unsaved.forget();
+    if !leader {
+        return;
+    }
     wasm_bindgen_futures::spawn_local(async {
         let (mut seen, mut changed_at) = (vfs::journal_generation(), now());
         loop {
@@ -928,6 +918,10 @@ pub(crate) fn actions() -> Vec<Action> {
 
 /// Runs a storage command in the background; problems show as a notice.
 pub(crate) fn run(action: Action) {
+    // Where the library is kept is the leading tab's to change.
+    if tab_read_only() {
+        return notice(crate::app::READ_ONLY_TAB);
+    }
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(e) = run_inner(action).await {
             log::warn!("{action:?}: {e}");

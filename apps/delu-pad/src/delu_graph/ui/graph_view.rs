@@ -2,6 +2,7 @@
 //! status strip. The canvas draws only while something is changing (a drag, a settle, a path being
 //! drawn): no idle animation loop and no recurring timer (CONSTITUTION articles 2 and 4).
 
+use crate::window_frame::RoundWindow as _;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -2930,6 +2931,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper))
+            .round_page()
             .child(top)
             .child(crate::design::motion::slide_x(slide, second))
             .child(crate::design::motion::slide_x(

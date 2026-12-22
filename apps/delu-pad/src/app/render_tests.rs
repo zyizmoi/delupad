@@ -84,6 +84,8 @@ mod one_yes;
 
 mod overlap_marks;
 
+mod paging;
+
 mod palette;
 
 #[cfg(feature = "perf-hud")]
@@ -115,6 +117,7 @@ mod surfaces;
 mod title_bar;
 mod title_travel;
 mod window_controls;
+mod window_frame;
 
 use super::{OpenSettings, SaveStatus, View, Workspace};
 use crate::delu_graph::ui::Mode;

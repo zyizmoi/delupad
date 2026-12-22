@@ -1,5 +1,6 @@
 //! The desktop top bar region.
 
+use crate::window_frame::RoundWindow as _;
 #[allow(
     unused_imports,
     reason = "the selector trait is used in test builds only"
@@ -33,6 +34,7 @@ pub(super) fn build(
         .flex_col()
         .overflow_hidden()
         .bg(crate::editor_theme::Theme::bg_body())
+        .round_page_top()
         .debug_selector(|| "region-top-bar".into())
         .child(bar)
         .into_any_element()

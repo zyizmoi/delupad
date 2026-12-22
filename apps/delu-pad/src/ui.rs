@@ -150,17 +150,17 @@ impl Render for Tooltip {
             .fold(px(0.), |a, b| a.max(b));
         let w = text_w + px(2. * g.tip_px);
         let h = px(TIP_PAD + TIP_LINE * lines.len() as f32);
-        let vp = window.viewport_size();
+        let vp = crate::window_frame::content(window);
         let gap = px(TIP_GAP);
         let s = px(TIP_ARROW);
         // (bubble origin, arrow base centre, arrow direction)
         let (x, y, arrow): (Pixels, Pixels, Box<dyn Fn(&mut PathBuilder)>) = if self.side
             == TipSide::Right
-            && (anchor.right() + gap + w <= vp.width || anchor.left() - gap - w < px(0.))
+            && (anchor.right() + gap + w <= vp.right() || anchor.left() - gap - w < vp.left())
         {
             let x = anchor.right() + gap;
             let cy = anchor.center().y;
-            let y = (cy - h / 2.).min(vp.height - h).max(px(0.));
+            let y = (cy - h / 2.).min(vp.bottom() - h).max(vp.top());
             let tip_y = cy.max(y + px(10.)).min(y + h - px(10.));
             (
                 x,
@@ -175,7 +175,7 @@ impl Render for Tooltip {
         } else if self.side == TipSide::Right {
             let x = anchor.left() - gap - w;
             let cy = anchor.center().y;
-            let y = (cy - h / 2.).min(vp.height - h).max(px(0.));
+            let y = (cy - h / 2.).min(vp.bottom() - h).max(vp.top());
             let tip_y = cy.max(y + px(10.)).min(y + h - px(10.));
             let bx = x + w;
             (
@@ -190,9 +190,9 @@ impl Render for Tooltip {
             )
         } else {
             let cx = anchor.center().x;
-            let x = (cx - w / 2.).min(vp.width - w).max(px(0.));
-            let fits_below = anchor.bottom() + gap + h <= vp.height;
-            let fits_above = anchor.top() - gap - h >= px(0.);
+            let x = (cx - w / 2.).min(vp.right() - w).max(vp.left());
+            let fits_below = anchor.bottom() + gap + h <= vp.bottom();
+            let fits_above = anchor.top() - gap - h >= vp.top();
             let below = if self.side == TipSide::Above {
                 !fits_above
             } else {
@@ -272,6 +272,9 @@ pub trait TipExt: Sized {
 /// takes the title bar's double click. Controls on it opt out with `no_drag`, so only its empty
 /// parts do either.
 ///
+/// A second press of a double click counts for the bar only if the first one was on the bar too: a
+/// first press that opened a page must not zoom the window with its second.
+///
 /// Windows has its caption area. The Mac acts on the press, and the system's setting says what a
 /// double press does. Linux follows Zed
 /// (`zed:crates/platform_title_bar/src/platform_title_bar.rs`, `render`): the move starts once the
@@ -286,10 +289,12 @@ pub trait TitleBarExt: InteractiveElement + Sized {
         if linux_title_bar() {
             return linux_title_bar_presses(self.window_control_area(WindowControlArea::Drag));
         }
-        self.on_mouse_down(MouseButton::Left, |ev, window, _| match ev.click_count {
-            1 => title_bar_act(window, TitleBarAct::Move),
-            2 => title_bar_act(window, TitleBarAct::DoubleClick),
-            _ => {}
+        first_press_on_bar(self).on_mouse_down(MouseButton::Left, |ev, window, _| {
+            match ev.click_count {
+                1 => title_bar_act(window, TitleBarAct::Move),
+                2 if FIRST_PRESS_ON_BAR.get() => title_bar_act(window, TitleBarAct::DoubleClick),
+                _ => {}
+            }
         })
     }
     fn no_drag(self) -> Self {
@@ -317,11 +322,32 @@ thread_local! {
     /// Linux: the bar holds a left press that has neither moved (a window move) nor lifted (a
     /// click). One for every strip, as there is one pointer.
     static TITLE_BAR_PRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the click sequence's first press was on a bar's own ground.
+    static FIRST_PRESS_ON_BAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Records whether a click sequence starts on `bar`. Any first press clears the record on its way
+/// down (the capture pass, before any handler), and only one that reaches the bar sets it: a
+/// control that keeps its press leaves it cleared.
+fn first_press_on_bar<E: InteractiveElement>(bar: E) -> E {
+    let clear = |ev: &MouseDownEvent| {
+        if ev.click_count <= 1 {
+            FIRST_PRESS_ON_BAR.set(false);
+        }
+    };
+    bar.capture_any_mouse_down(move |ev, _, _| clear(ev))
+        .on_mouse_down_out(move |ev, _, _| clear(ev))
+        .on_mouse_down(MouseButton::Left, |ev, _, _| {
+            if ev.click_count == 1 {
+                FIRST_PRESS_ON_BAR.set(true);
+            }
+        })
 }
 
 /// The Linux title bar's presses, as Zed's (see [`TitleBarExt`]).
 fn linux_title_bar_presses<E: InteractiveElement>(bar: E) -> E {
-    bar.on_mouse_down_out(|_, _, _| TITLE_BAR_PRESS.set(false))
+    first_press_on_bar(bar)
+        .on_mouse_down_out(|_, _, _| TITLE_BAR_PRESS.set(false))
         .on_mouse_down(MouseButton::Left, |_, _, _| TITLE_BAR_PRESS.set(true))
         .on_mouse_move(|ev, window, _| {
             // A move with the button up ends a press whose release landed elsewhere.
@@ -332,6 +358,7 @@ fn linux_title_bar_presses<E: InteractiveElement>(bar: E) -> E {
         .on_mouse_up(MouseButton::Left, |ev, window, _| {
             if TITLE_BAR_PRESS.replace(false)
                 && ev.click_count == 2
+                && FIRST_PRESS_ON_BAR.get()
                 && linux_maximizes(window.window_controls(), window.is_resizable())
             {
                 title_bar_act(window, TitleBarAct::Maximize);

@@ -311,6 +311,9 @@ impl Workspace {
 
     /// 从侧栏移除: the top-level folder leaves the sidebar; its folder stays as it is.
     pub(crate) fn remove_folder(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let retry = key.to_string();
         if !self.leave_folder(key, cx, move |w, window, cx| {
             w.remove_folder(&retry, window, cx)
@@ -389,6 +392,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let (k, n) = (key.to_string(), name.to_string());
         if !self.save_before(cx, move |w, window, cx| {
             w.rename_folder_top(&k, &n, window, cx)
