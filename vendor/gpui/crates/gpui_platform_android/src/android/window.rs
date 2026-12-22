@@ -52,7 +52,7 @@ impl PlatformAtlas for NoopAtlas {
     }
 }
 use super::ime_edit::{
-    AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, PushReason, utf16_len,
+    AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, PushReason, text_as_ime, utf16_len,
 };
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use ndk::native_window::NativeWindow;
@@ -222,6 +222,9 @@ struct WindowState {
     /// The IME descriptor the focused text region asked for, applied by
     /// [`AndroidWindow::reconcile_keyboard`].
     pending_editor_info: Option<(android_activity::input::InputType, android_activity::input::TextInputAction)>,
+    /// The focused field reads as dots ([`TextInputConfiguration::secret`]): the IME's text
+    /// stands for it wherever the two are compared (`ime_edit::text_as_ime`).
+    secret_input: bool,
     /// Y in window-space (logical pixels) of the focused input's cursor /
     /// selection bottom edge, captured the last time `update_ime_position`
     /// fired (driven by `Window::invalidate_character_coordinates`). Read
@@ -361,6 +364,7 @@ impl AndroidWindow {
                 back_progress: None,
                 visibility: WindowVisibility::Hidden,
                 pending_editor_info: None,
+                secret_input: false,
             }),
             callbacks: RefCell::new(WindowCallbacks::default()),
             gpu_context,
@@ -646,6 +650,18 @@ impl AndroidWindow {
                     self.dispatch_text_event(state);
                 }
             }
+            super::input::Translated::EditorAction => {
+                for event in super::input::enter_press() {
+                    if defer {
+                        self.state
+                            .borrow_mut()
+                            .deferred_inputs
+                            .push_back(DeferredInput::Input(event));
+                    } else {
+                        self.dispatch_input(event);
+                    }
+                }
+            }
             super::input::Translated::None => {}
         }
         true
@@ -801,11 +817,14 @@ impl AndroidWindow {
         };
         let editor_text: String = if needs_editor && handler_present {
             let mut adjusted = None;
-            handler
+            let read = handler
                 .as_mut()
                 .expect("handler present when needs_editor")
                 .text_for_range(0..usize::MAX, &mut adjusted)
-                .unwrap_or_default()
+                .unwrap_or_default();
+            let state_borrow = self.state.borrow();
+            let baseline = state_borrow.ime_dispatch.baseline().map(|b| b.text.as_str());
+            text_as_ime(read, baseline, state_borrow.secret_input)
         } else {
             String::new()
         };
@@ -854,18 +873,19 @@ impl AndroidWindow {
         match action {
             ImeAction::Drop | ImeAction::SetBaseline => {
                 if !handler_present {
-                    // A selection-only echo (delta zero) carries no text to lose. A real edit in this
-                    // gap would be dropped, so it must not become the baseline for the next delivery.
-                    let delta = self
+                    // The keyboard ending a composition as it hides changes no text. A real edit in
+                    // this gap would be dropped, so it must not become the baseline either.
+                    let typed = self
                         .state
                         .borrow()
                         .ime_dispatch
                         .baseline()
-                        .map_or(0, |last| utf16_len(&state.text).abs_diff(utf16_len(&last.text)));
-                    log::debug!(
-                        "dispatch_text_event: no input handler bound; utf16 delta {delta} (zero is a selection echo)"
-                    );
-                    log::warn!("dispatch_text_event: no input handler bound — text dropped");
+                        .is_some_and(|last| last.text != state.text);
+                    if typed {
+                        log::warn!("dispatch_text_event: no input handler bound — text dropped");
+                    } else {
+                        log::debug!("dispatch_text_event: no input handler bound; nothing typed");
+                    }
                 }
                 self.state.borrow_mut().input_handler = handler;
             }
@@ -913,9 +933,14 @@ impl AndroidWindow {
                 // Key/motion inputs cannot interleave here: they queue while
                 // `text_dispatch_depth > 0` (see WindowState).
                 let mut adjusted = None;
-                let text = handler_ref
+                let read = handler_ref
                     .text_for_range(0..usize::MAX, &mut adjusted)
                     .unwrap_or_default();
+                let text = text_as_ime(
+                    read,
+                    Some(&snapshot.text),
+                    self.state.borrow().secret_input,
+                );
                 let selection = handler_ref
                     .selected_text_range(true)
                     .map(|s| s.range)
@@ -1184,8 +1209,13 @@ impl AndroidWindow {
         let handler_ref = handler.as_mut()?;
         let selection = handler_ref.selected_text_range(true).map(|s| s.range).unwrap_or(0..0);
         let mut adjusted: Option<Range<usize>> = None;
-        let text = handler_ref.text_for_range(0..usize::MAX, &mut adjusted).unwrap_or_default();
+        let read = handler_ref.text_for_range(0..usize::MAX, &mut adjusted).unwrap_or_default();
         self.state.borrow_mut().input_handler = handler;
+        let text = {
+            let state = self.state.borrow();
+            let baseline = state.ime_dispatch.baseline().map(|b| b.text.as_str());
+            text_as_ime(read, baseline, state.secret_input)
+        };
         let utf16_total = utf16_len(&text);
         Some(TextInputState {
             text,
@@ -1299,7 +1329,13 @@ impl AndroidWindow {
     pub(crate) fn set_text_input_configuration_inner(&self, configuration: &TextInputConfiguration) {
         use android_activity::input::{InputType, TextInputAction};
         use gpui::{Autocapitalize, TextInputAction as Action};
-        let mut input_type = InputType::TYPE_CLASS_TEXT | InputType::TYPE_TEXT_FLAG_MULTI_LINE;
+        let mut input_type = InputType::TYPE_CLASS_TEXT;
+        // A field with an action of its own is one line: a multi-line type makes the keyboard
+        // send a bare newline instead of the action, which such a field drops.
+        // <https://developer.android.com/develop/ui/views/touch-and-input/keyboard-input/style>
+        if matches!(configuration.input_action, Action::Unspecified | Action::Enter) {
+            input_type |= InputType::TYPE_TEXT_FLAG_MULTI_LINE;
+        }
         if configuration.autocorrect {
             input_type |= InputType::TYPE_TEXT_FLAG_AUTO_CORRECT;
         }
@@ -1321,7 +1357,9 @@ impl AndroidWindow {
             Action::Send => TextInputAction::Send,
             _ => TextInputAction::None,
         };
-        self.state.borrow_mut().pending_editor_info = Some((input_type, action));
+        let mut state = self.state.borrow_mut();
+        state.pending_editor_info = Some((input_type, action));
+        state.secret_input = configuration.secret;
     }
 }
 

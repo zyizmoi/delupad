@@ -138,11 +138,11 @@ fn similar_fact(row: SimilarRow) -> SimilarFact {
     }
 }
 
-/// Whether a model of the person's own can be run here (not on a phone).
+/// Whether a model of the person's own can be run here: where the local row is offered (not
+/// the web build or Android), and not on a phone-sized window.
 pub(crate) fn own_model() -> bool {
-    crate::delu_settings::local_ai_on()
-        && !(cfg!(target_os = "android")
-            || crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact)
+    crate::delu_settings::Provider::OnThisComputer.available()
+        && crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Compact
 }
 
 impl Workspace {

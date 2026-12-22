@@ -429,6 +429,7 @@ impl Editor {
         ) {
             return;
         }
+        self.core.select_text_blocks(id);
         let multi = self.core.block_sel_ids();
         let (ids, sel) = if multi.len() > 1 && multi.contains(&id) {
             (multi, self.core.block_sel)

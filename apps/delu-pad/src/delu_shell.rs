@@ -2166,6 +2166,15 @@ impl Workspace {
             }))
     }
 
+    /// A library picked from the sidebar's menu: it is the one in front from here on.
+    pub(crate) fn pick_library(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.shell.lib_open = false;
+        if self.store.set_active_top(key) {
+            cx.defer(crate::settings::top_switched);
+        }
+        cx.notify();
+    }
+
     /// The library menu under the library name: the libraries (top-level folders) with the one in front
     /// checked, then Add folder and Settings.
     fn library_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2209,11 +2218,7 @@ impl Workspace {
                         .label(label)
                         .checked(on)
                         .on_click(cx.listener(move |w, _, _, cx| {
-                            w.shell.lib_open = false;
-                            if w.store.set_active_top(&key) {
-                                cx.defer(crate::settings::top_switched);
-                            }
-                            cx.notify();
+                            w.pick_library(&key, cx);
                         })),
                 );
             }

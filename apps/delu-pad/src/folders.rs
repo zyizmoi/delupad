@@ -76,6 +76,9 @@ impl Workspace {
                         let f = ed.read(cx).focus.clone();
                         window.focus(&f, cx);
                     }
+                    // The press that made the note means to type in it: a keyboard put away
+                    // earlier stays down when a note is only focused.
+                    crate::editor::view::ask_for_keyboard(window);
                     // A new note starts in its empty title (audit #53): the name
                     // is what the writer types first, and the title is not a block.
                     ed.update(cx, |e, cx| {
@@ -133,8 +136,11 @@ impl Workspace {
         )
     }
 
+    /// Where a new note goes: beside what is on screen, as long as that is in the library in
+    /// front. One picked in the sidebar since (the page left on screen is another's) takes the
+    /// note at its own top level.
     pub(crate) fn creation_parent(&self) -> Option<String> {
-        if self.view == View::Folder {
+        let beside = if self.view == View::Folder {
             self.folder_current.clone()
         }
         // Beside the open page; beside its folder when it is the folder's 正文 (#357).
@@ -146,7 +152,8 @@ impl Workspace {
                 .and_then(|e| e.meta.parent.clone())
         } else {
             None
-        }
+        };
+        beside.filter(|p| self.store.top_of(p) == self.store.active_top())
     }
 
     pub(crate) fn open_folder(
@@ -202,6 +209,10 @@ impl Workspace {
         }
         if self.folder_current.as_deref() != Some(id) {
             self.reset_folder_scroll();
+        }
+        // A folder page of another library brings that library to the front, as its notes do.
+        if self.store.set_active(id) {
+            cx.defer(crate::settings::top_switched);
         }
         // Shown again: what was opened in it sorts by its latest visit; the folder itself holds its place.
         crate::folder_page::release_visits(Some(id));

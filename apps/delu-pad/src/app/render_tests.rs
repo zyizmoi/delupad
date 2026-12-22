@@ -1682,9 +1682,17 @@ fn fake_bridge_http(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> (std::sync::Arc<delu_ai::MockLlm>, delu_ports::ReplayHttp) {
+    fake_bridge_http_with(ws, cx, std::sync::Arc::new(delu_ai::MockLlm::new()))
+}
+
+/// [`fake_bridge_http`] over a mock with answers of the test's own.
+fn fake_bridge_http_with(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    mock: std::sync::Arc<delu_ai::MockLlm>,
+) -> (std::sync::Arc<delu_ai::MockLlm>, delu_ports::ReplayHttp) {
     use std::sync::Arc;
 
-    let mock = Arc::new(delu_ai::MockLlm::new());
     let http = delu_ports::ReplayHttp::new();
     let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
     let client = crate::delu_egress::Egress::with_fake_llm_http(shared, http.clone(), true);

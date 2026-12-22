@@ -4,7 +4,7 @@
 //! motion contract (no frames at Off, none idle after arrival).
 
 use super::{
-    consent_open, draw, fake_bridge_http, open_files_prepared, open_with_note, plain_frame,
+    consent_open, draw, fake_bridge_http, open, open_files_prepared, open_with_note, plain_frame,
     ready_remote,
 };
 use crate::app::Workspace;
@@ -2644,6 +2644,45 @@ fn settings_gs_open_button_fires(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Settings › General › Open (Getting started) before any library exists (a beta first run):
+/// the tour opens as the first run does, with its folder screen, and opening it creates
+/// nothing.
+#[gpui::test]
+fn settings_gs_open_before_a_library_exists_opens_the_tour(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    // A test build is a debug build, which ships the demo; the beta gate is forced here.
+    crate::buildinfo::set_ships_demo_for_test(Some(false));
+    let (ws, cx) = open(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::General, cx)
+    });
+    draw(cx, &ws, (1360., 1000.));
+    draw(cx, &ws, (1360., 1000.));
+    click(cx, "getting-started");
+    draw(cx, &ws, (1360., 1000.));
+    assert!(
+        cx.debug_bounds("gs-card").is_some(),
+        "the tour is on screen"
+    );
+    let (step, awaiting, libraries) = ws.read_with(cx, |w, _| {
+        (
+            w.getting_started.step,
+            w.getting_started.awaiting_create,
+            w.store.shown_tops().len(),
+        )
+    });
+    assert_eq!((step, awaiting, libraries), (0, true, 0));
+    click(cx, "gs-next");
+    draw(cx, &ws, (1360., 1000.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        1,
+        "Begin goes to Where your notes live, not past it"
+    );
+    crate::buildinfo::set_ships_demo_for_test(None);
+    crate::design::motion::set_test_level(None);
+}
+
 /// Page 1's close button keeps its 48dp ring on touch: the card's scroll surface is
 /// painted after the button and takes no clicks, so it must not suppress the button's
 /// expanded hit area above its painted box (Android phone, precise centre always worked).
@@ -2883,10 +2922,6 @@ fn meet_del_looking_at_every_row_never_switches(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 1500.));
     assert!(
-        cx.debug_bounds("On this computer").is_none(),
-        "beta.3 Meet Delu has no local row"
-    );
-    assert!(
         cx.debug_bounds("ChatGPT").is_some(),
         "the rows are drawn (nothing connected in use)"
     );
@@ -2896,6 +2931,7 @@ fn meet_del_looking_at_every_row_never_switches(cx: &mut TestAppContext) {
         "Anthropic",
         "OpenCode Zen",
         "OpenCode Go",
+        "On this computer",
     ] {
         click(cx, name);
         draw(cx, &ws, (1440., 1500.));
@@ -3477,14 +3513,11 @@ impl delu_ports::HttpClient for FakeLocal {
 }
 
 pub(crate) fn set_fake_local(cx: &mut VisualTestContext, fake: &FakeLocal) {
-    // A fake local server asks for local AI (off in this build).
-    crate::delu_settings::set_local_ai_on_for_test(true);
     let http: crate::delu_egress::HttpArc = std::sync::Arc::new(fake.clone());
     cx.update(|_, app| {
         crate::delu_settings::set_local_http_for_test(app, Some(http));
     });
-    // The local row joins the page only now that the switch is on: paint
-    // one frame so its bounds are the ones a following click reads.
+    // Paint one frame so the bounds a following click reads are current.
     let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
     cx.run_until_parked();
 }
@@ -3493,112 +3526,54 @@ fn probe_snapshot(cx: &mut VisualTestContext) -> (crate::delu_settings::LocalPro
     cx.update(|_, app| crate::delu_settings::local_probe_snapshot(app))
 }
 
-/// Local AI off (the suite default, on from 0.3.0): no "On this computer"
-/// row on either page, no request to a local port from start through
-/// Check me, and a saved local choice counts as nothing connected while
-/// staying saved.
+/// Both surfaces list the local row, and no local port is asked until the person looks at
+/// it: not at start, not by opening Settings or the tour with nothing connected.
 #[gpui::test]
-fn local_ai_off_hides_rows_sends_nothing_and_keeps_the_saved_choice(cx: &mut TestAppContext) {
+fn no_local_port_is_asked_until_the_local_row_is_looked_at(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1280., 800.));
-    // A saved local choice from a development build.
-    ws.update(cx, |w, cx| {
-        w.set_pref(
-            |p| {
-                p.reader.consent_once = true;
-                p.reader.kinds = [true; 5];
-                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
-                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
-                p.reader.model = "fake-model-0:latest".to_owned();
-            },
-            cx,
-        );
-    });
-    // As main writes it: none of the local servers work adds a key to the file.
-    let saved_file =
-        || serde_json::to_string(&crate::settings::prefs().reader).expect("serializes");
-    let before = saved_file();
-    assert!(!before.contains("local_app"), "{before}");
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx);
     });
     draw(cx, &ws, (1280., 800.));
-    // A counting fake transport, installed without switching local AI on
-    // (after the settings page exists, so the install lands).
     let fake = FakeLocal::new(true, false, 0);
-    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(fake.clone());
-    cx.update(|_, app| {
-        crate::delu_settings::set_local_http_for_test(app, Some(http));
-    });
+    set_fake_local(cx, &fake);
     for _ in 0..5 {
+        draw(cx, &ws, (1280., 1400.));
         cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
     }
     assert!(
-        cx.debug_bounds("On this computer").is_none(),
-        "no local row in Settings while off"
+        cx.debug_bounds("On this computer").is_some(),
+        "Settings lists the local row"
     );
     assert_eq!(
         fake.requests(),
         0,
-        "no probe to a local port at Settings open"
+        "Settings, nothing connected: nothing asked"
     );
 
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    for _ in 0..10 {
-        cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
-    }
-    assert_eq!(
-        fake.requests(),
-        0,
-        "no request to a local port from Check me"
-    );
-    let (in_use, kept, effective) = ws.read_with(cx, |w, _| {
-        let prefs = crate::settings::prefs().reader;
-        (
-            w.reader.choice.as_ref().map(|c| c.provider),
-            prefs.provider,
-            crate::delu_settings::effective_provider(&prefs),
-        )
-    });
-    assert_eq!(
-        in_use,
-        Some(crate::delu_settings::Provider::NotConnected),
-        "the choice in use is nothing connected"
-    );
-    assert_eq!(
-        kept,
-        crate::delu_settings::Provider::OnThisComputer,
-        "the saved choice is neither used nor deleted"
-    );
-    assert_eq!(
-        effective,
-        crate::delu_settings::Provider::NotConnected,
-        "while off it counts as nothing connected"
-    );
-
-    // Meet Delu shows no local row either.
     open_flow(&ws, cx, 5);
-    draw(cx, &ws, (1280., 800.));
+    draw(cx, &ws, (1280., 1400.));
+    draw(cx, &ws, (1280., 1400.));
     assert!(
-        cx.debug_bounds("On this computer").is_none(),
-        "no local row on Meet Delu while off"
+        cx.debug_bounds("On this computer").is_some(),
+        "the tour lists the local row"
     );
-    assert_eq!(fake.requests(), 0, "the tour sent nothing local either");
     assert_eq!(
-        saved_file(),
-        before,
-        "the saved choice is written as it was read"
+        fake.requests(),
+        0,
+        "the tour, nothing picked: nothing asked"
     );
+
+    click(cx, "On this computer");
+    draw(cx, &ws, (1280., 1400.));
+    cx.run_until_parked();
+    assert!(fake.requests() > 0, "looking at the row asks");
 }
 
-/// The same saved local choice works again once local AI is switched on:
-/// the probe finds its model and Check me runs in that state.
+/// A saved local choice is the one in use once its server answers with the saved model.
 #[gpui::test]
-fn a_saved_local_choice_works_again_when_local_ai_turns_on(cx: &mut TestAppContext) {
+fn a_saved_local_choice_is_in_use_once_its_server_answers(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1280., 800.));
     ws.update(cx, |w, cx| {
@@ -3606,10 +3581,7 @@ fn a_saved_local_choice_works_again_when_local_ai_turns_on(cx: &mut TestAppConte
     });
     draw(cx, &ws, (1280., 800.));
     let fake = FakeLocal::new(true, false, 0);
-    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(fake.clone());
-    cx.update(|_, app| {
-        crate::delu_settings::set_local_http_for_test(app, Some(http));
-    });
+    set_fake_local(cx, &fake);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -3622,27 +3594,15 @@ fn a_saved_local_choice_works_again_when_local_ai_turns_on(cx: &mut TestAppConte
             cx,
         );
     });
-    // Off: the press refuses and asks nothing.
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    for _ in 0..10 {
-        cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
-    }
-    assert_eq!(fake.hits(), 0, "off: nothing asked");
-
-    // On: the probe finds the saved model and the press runs.
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
     for _ in 0..10 {
         cx.run_until_parked();
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(100));
     }
-    assert!(fake.hits() > 0, "on: the server was asked");
-    // Syncing the client recomputes the refusal from the answered list:
-    // with the saved model found, none stands (asserted without pressing,
-    // so no real run starts in this harness).
+    assert!(fake.hits() > 0, "the server was asked");
+    // Syncing the client recomputes the refusal from the answered list: with the saved model
+    // found, none stands (asserted without pressing, so no real run starts in this harness).
     ws.update(cx, |w, cx| w.reader_sync_client(cx));
     let (in_use, refused) = ws.read_with(cx, |w, _| {
         (
@@ -3653,9 +3613,59 @@ fn a_saved_local_choice_works_again_when_local_ai_turns_on(cx: &mut TestAppConte
     assert_eq!(
         in_use,
         Some(crate::delu_settings::Provider::OnThisComputer),
-        "on: the saved choice is the one in use again"
+        "the saved choice is the one in use"
     );
-    assert_eq!(refused, None, "on: no refusal stands for the found model");
+    assert_eq!(refused, None, "no refusal stands for the found model");
+}
+
+/// Saves an Ollama choice with no model picked, as an earlier launch could leave it.
+fn save_a_server_with_no_model(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = String::new();
+            },
+            cx,
+        );
+    });
+}
+
+/// The launch request for such a server comes before any Settings page has been opened: it
+/// used to bring the app down there (its answer had nowhere to go).
+#[gpui::test]
+fn a_saved_server_with_no_model_is_asked_before_settings_was_ever_opened(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1280., 800.));
+    save_a_server_with_no_model(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_evaluate(cx));
+    cx.run_until_parked();
+}
+
+/// A saved server with no model picked is asked for its list once a launch: not again by
+/// every later sync of the reader, though it still offers nothing.
+#[gpui::test]
+fn a_saved_server_with_no_model_is_asked_once_a_launch(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1280., 800.));
+    // The state the fake transport is kept in; no local row is looked at.
+    ws.update(cx, |_, cx| {
+        crate::delu_settings::seed_test_live_models(
+            cx,
+            crate::delu_settings::Provider::OpenAi,
+            &[],
+        );
+    });
+    let fake = FakeLocal::new(true, false, 0).with_models(0);
+    set_fake_local(cx, &fake);
+    save_a_server_with_no_model(&ws, cx);
+    for _ in 0..5 {
+        ws.update(cx, |w, cx| w.reader_evaluate(cx));
+        cx.run_until_parked();
+    }
+    assert_eq!(fake.hits(), 1, "one look, however often the reader syncs");
 }
 
 /// First run, fake Ollama up: picking On this computer on Meet Delu starts
@@ -4307,8 +4317,6 @@ fn step5_low_window_sample_leaves_short_scroll_at_900x700(cx: &mut TestAppContex
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     reset_connect_pick(&ws, cx);
-    // beta.3 ships no local row: this fit check is the shipping page.
-    crate::delu_settings::clear_local_ai_override_for_test();
     open_flow(&ws, cx, 5);
     draw(cx, &ws, (900., 700.));
     draw(cx, &ws, (900., 700.));
@@ -4379,6 +4387,7 @@ fn step5_found_local_row_comes_first(cx: &mut TestAppContext) {
                     context_length: None,
                     chat: None,
                 }],
+                online: Vec::new(),
             }),
         );
     });
@@ -5440,4 +5449,32 @@ fn the_flows_model_menu_keeps_every_row_reachable_in_a_short_window(cx: &mut Tes
         "the last of forty models was reached and picked"
     );
     crate::design::motion::set_test_level(None);
+}
+
+/// A new note from the dock after the guide is closed takes the typing: the title has the
+/// caret and the phone is asked for its keyboard, which focus alone does not bring back.
+#[gpui::test]
+fn a_new_note_after_the_guide_takes_the_keyboard(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let size = (390., 844.);
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    ws.update_in(cx, |w, window, cx| w.gs_end(window, cx));
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    let _ = crate::editor::view::take_keyboard_requests();
+    click(cx, "phone-new-note");
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    let asked = crate::editor::view::take_keyboard_requests();
+    cx.simulate_input("Rent");
+    let title = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the new note");
+        ed.read(cx).core.doc.title.text.clone()
+    });
+    crate::design::motion::set_test_level(None);
+    assert_eq!(title, "Rent", "typing lands in the new note's title");
+    assert!(asked > 0, "the keyboard is asked for");
 }

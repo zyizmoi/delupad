@@ -70,7 +70,7 @@ pub(crate) fn network_message(msg: String) -> String {
 
 pub(crate) fn map(e: &ProviderError) -> LlmError {
     match e {
-        ProviderError::InvalidAuthentication(_) => LlmError::Auth,
+        ProviderError::InvalidAuthentication(_) => LlmError::KeyRefused,
         ProviderError::ProviderResponse(r) => {
             let status = r.status.map_or(0, |s| s.as_u16());
             let body = r.body.to_lowercase();
@@ -121,7 +121,7 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
                 return LlmError::ReasoningRefused;
             }
             match status {
-                401 | 403 => LlmError::Auth,
+                401 | 403 => LlmError::KeyRefused,
                 429 => LlmError::RateLimited {
                     retry_after_ms: retry_after_ms(r.headers.as_ref()),
                 },
@@ -419,8 +419,8 @@ mod tests {
 
     #[test]
     fn status_classes_map_like_the_js_harness() {
-        assert_eq!(map(&resp(401, "no", None)), LlmError::Auth);
-        assert_eq!(map(&resp(403, "no", None)), LlmError::Auth);
+        assert_eq!(map(&resp(401, "no", None)), LlmError::KeyRefused);
+        assert_eq!(map(&resp(403, "no", None)), LlmError::KeyRefused);
         assert_eq!(
             map(&resp(503, "busy", None)),
             LlmError::Unavailable { status: 503 }
@@ -545,7 +545,7 @@ mod tests {
             map(&resp(429, "insufficient_quota: check billing", None)),
             LlmError::QuotaExceeded(_)
         ));
-        assert_eq!(map(&resp(401, "billing page", None)), LlmError::Auth);
+        assert_eq!(map(&resp(401, "billing page", None)), LlmError::KeyRefused);
     }
 
     /// A 400 or 403 that merely names the model is not a withdrawn model: a
@@ -652,11 +652,11 @@ mod tests {
         // A wrong key (401), a bare 403 and a busy 503 are not a model refusal.
         assert_eq!(
             map_model(&resp(401, "bad key", None), &oc, m),
-            LlmError::Auth
+            LlmError::KeyRefused
         );
         assert_eq!(
             map_model(&resp(403, "bad key", None), &oc, m),
-            LlmError::Auth
+            LlmError::KeyRefused
         );
         assert_eq!(
             map_model(&resp(503, "busy", None), &oc, m),
@@ -669,7 +669,7 @@ mod tests {
                 &oc,
                 m
             ),
-            LlmError::Auth
+            LlmError::KeyRefused
         );
         // On Go the same 403 naming the model as unavailable is the gone
         // kind (below), not the generic auth error.

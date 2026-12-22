@@ -11,6 +11,149 @@ use super::{
 use crate::app::{View, Workspace};
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 
+/// The handle menu of one of several selected blocks acts on all of them; the menu of a block
+/// outside the selection takes that block alone.
+#[gpui::test]
+fn the_block_menu_acts_on_every_selected_block(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    use crate::editor::view::BlockAct;
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "- one\n- two\n- three\n\nafter\n");
+    draw(cx, &ws, (1440., 900.));
+    let (ed, ids) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let ids: Vec<_> = ed.read(cx).core.doc.blocks.iter().map(|b| b.id).collect();
+        (ed, ids)
+    });
+    let (one, two, three, after) = (ids[0], ids[1], ids[2], ids[3]);
+    let open_menu = |cx: &mut VisualTestContext, on| {
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(after, 0));
+            e.core.select_blocks(one, three);
+            e.open_block_menu(on, false, cx);
+        });
+    };
+    let selected = |cx: &mut VisualTestContext| ed.read_with(cx, |e, _| e.core.block_sel_ids());
+
+    open_menu(cx, two);
+    assert_eq!(selected(cx), [one, two, three], "the selection stays");
+    open_menu(cx, after);
+    assert_eq!(selected(cx), [after], "another block's menu takes it alone");
+
+    // Text selected from one block into another counts as those blocks, whichever way it was
+    // dragged; an end at the start of a block takes none of it.
+    let text_menu = |cx: &mut VisualTestContext, anchor, head, on| {
+        ed.update(cx, |e, cx| {
+            e.core.clear_block_sel();
+            e.core.sel = Selection { anchor, head };
+            e.open_block_menu(on, false, cx);
+        });
+    };
+    text_menu(cx, Pos::new(one, 1), Pos::new(three, 2), two);
+    assert_eq!(selected(cx), [one, two, three], "text over three blocks");
+    text_menu(cx, Pos::new(three, 0), Pos::new(one, 1), two);
+    assert_eq!(selected(cx), [one, two], "none of the third is selected");
+    text_menu(cx, Pos::new(one, 1), Pos::new(two, 2), after);
+    assert_eq!(
+        selected(cx),
+        [after],
+        "a block outside the text takes itself"
+    );
+
+    open_menu(cx, two);
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.block_menu_action(
+                two,
+                BlockAct::Turn(BlockKind::Todo { done: false }),
+                window,
+                cx,
+            )
+        })
+    });
+    let kinds = |cx: &mut VisualTestContext| {
+        ed.read_with(cx, |e, _| {
+            e.core
+                .doc
+                .blocks
+                .iter()
+                .map(|b| matches!(b.kind, BlockKind::Todo { .. }))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        kinds(cx)[..4],
+        [true, true, true, false],
+        "all three turned"
+    );
+
+    open_menu(cx, two);
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.block_menu_action(two, BlockAct::Copy, window, cx)
+        })
+    });
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|c| c.text())
+        .unwrap_or_default();
+    for word in ["one", "two", "three"] {
+        assert!(copied.contains(word), "{copied}");
+    }
+
+    open_menu(cx, two);
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.block_menu_action(two, BlockAct::Delete, window, cx)
+        })
+    });
+    ed.read_with(cx, |e, _| {
+        let left: Vec<_> = e
+            .core
+            .doc
+            .blocks
+            .iter()
+            .map(|b| b.text.text.clone())
+            .collect();
+        assert_eq!(left, ["after"], "all three deleted");
+    });
+}
+
+/// A Markdown file cannot keep heading numbers, so "1. " typed on its heading stays text.
+#[gpui::test]
+fn a_number_typed_on_a_markdown_heading_stays_text(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "## Plan\n");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            let heading = e.core.doc.blocks[0].id;
+            e.core.sel = Selection::caret(Pos::new(heading, 0));
+            window.focus(&gpui::Focusable::focus_handle(e, cx), cx);
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("1. ");
+    draw(cx, &ws, (1440., 900.));
+    ed.read_with(cx, |e, _| {
+        let b = &e.core.doc.blocks[0];
+        assert!(
+            matches!(
+                b.kind,
+                BlockKind::Heading {
+                    level: 2,
+                    seq_auto: false
+                }
+            ),
+            "{:?}",
+            b.kind
+        );
+        assert_eq!(b.text.text, "1. Plan");
+    });
+}
+
 /// Past the save delay, then a flush: what the file holds is what the app would keep.
 fn save_now(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     cx.executor().advance_clock(crate::app::SAVE_DELAY * 2);

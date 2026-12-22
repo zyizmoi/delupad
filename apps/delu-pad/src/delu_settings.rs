@@ -571,9 +571,6 @@ impl Provider {
     /// the web build and Android cannot reach a server on this computer).
     #[must_use]
     pub fn available(self) -> bool {
-        if self.is_local() && !local_ai_on() {
-            return false;
-        }
         match self.caps().runs {
             Where::Everywhere => true,
             Where::DesktopAndAndroid => !cfg!(target_family = "wasm"),
@@ -604,14 +601,11 @@ impl Provider {
             Provider::OpenCodeGo,
             Provider::OnThisComputer,
         ];
-        SHOWN
-            .into_iter()
-            .filter(|p| p.available() && (*p != Provider::OnThisComputer || local_ai_on()))
-            .chain(
-                Provider::ALL
-                    .into_iter()
-                    .filter(move |p| dev && p.available() && p.is_dev_proxy()),
-            )
+        SHOWN.into_iter().filter(|p| p.available()).chain(
+            Provider::ALL
+                .into_iter()
+                .filter(move |p| dev && p.available() && p.is_dev_proxy()),
+        )
     }
 
     /// The extra row for a saved provider the list hides: a library saved on a hidden
@@ -627,7 +621,6 @@ impl Provider {
         if p == Provider::NotConnected
             || listed.contains(&p)
             || !p.available()
-            || (p == Provider::OnThisComputer && !local_ai_on())
             || (dev_only && !dev_options(prefs))
         {
             None
@@ -1281,6 +1274,10 @@ pub struct ReaderPrefs {
     /// saved `model` to the provider in use (`migrate_model_picks`).
     #[serde(default)]
     pub model_picks: Vec<(String, String)>,
+    /// Secret names of saved keys their provider refused, kept so the row still says so after
+    /// a restart. A new or removed key, or an answer from the provider, takes a name out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_keys: Vec<String>,
     /// Who was in use when Delu stopped (provider and model display names),
     /// beside the stopped line above, so the message names them after a
     /// restart too. Empty in files from before this field.
@@ -1327,6 +1324,7 @@ impl Default for ReaderPrefs {
             gate_refused_until_ms: None,
             gate_refused_stamp: String::new(),
             model_picks: Vec::new(),
+            refused_keys: Vec::new(),
             stopped_provider: String::new(),
             stopped_model: String::new(),
         }
@@ -1434,7 +1432,22 @@ impl ReaderPrefs {
                     self.key_hints.push((name.to_owned(), hint));
                 }
             }
-            None => self.key_hints.retain(|(n, _)| n != name),
+            None => {
+                self.key_hints.retain(|(n, _)| n != name);
+                self.refused_keys.retain(|n| n != name);
+            }
+        }
+    }
+
+    /// Whether `p`'s provider refused the saved key.
+    pub fn key_refused(&self, p: Provider) -> bool {
+        self.refused_keys.iter().any(|n| n == p.secret_key())
+    }
+
+    fn set_key_refused(&mut self, p: Provider, refused: bool) {
+        self.refused_keys.retain(|n| n != p.secret_key());
+        if refused {
+            self.refused_keys.push(p.secret_key().to_owned());
         }
     }
 
@@ -1674,13 +1687,10 @@ impl ReaderPrefs {
     }
 
     /// The old rows had one fixed address each, so a saved one there is a leftover from a
-    /// custom server and must not be where their model is now asked. While local AI is off
-    /// nothing reads it, and the file is left as main leaves it.
+    /// custom server and must not be where their model is now asked.
     fn forget_old_row_address(&mut self) {
-        if local_ai_on() {
-            self.local_address.clear();
-            self.local_app = None;
-        }
+        self.local_address.clear();
+        self.local_app = None;
     }
 
     /// Load-time migration (ux-simplify slice 13): any per-provider answer in an old file
@@ -1718,7 +1728,7 @@ pub(crate) fn relations_consent_stale(
 }
 
 /// The hold: a remote provider is ready to send (it has a key or a sign-in) and the once-ever
-/// consent answer is still missing. Nothing leaves the device until it is given.
+/// consent answer is still missing. Delupad sends nothing until it is given.
 #[must_use]
 pub(crate) fn consent_held(
     prefs: &ReaderPrefs,
@@ -1727,8 +1737,7 @@ pub(crate) fn consent_held(
     // the provider the reader really runs on: a dev-only pick without the dev options is no provider
     let p = effective_provider(prefs);
     if p.is_local() {
-        // Its own sheet, which says nothing leaves this computer (local AI builds only:
-        // otherwise a saved local choice counts as not connected).
+        // Its own sheet, which names the app Delupad sends to.
         return !prefs.is_confirmed();
     }
     p.is_remote()
@@ -1873,6 +1882,14 @@ pub(crate) fn use_secret_store_for_test(
     cx.set_global(SharedSecrets(store));
 }
 
+/// Drops what this session learned of the keys, as a restart does.
+#[cfg(test)]
+pub(crate) fn forget_key_checks_for_test(cx: &mut App) {
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().key_checks.clear();
+    }
+}
+
 /// A key in that store, for the tests that need a provider ready to send.
 #[cfg(test)]
 pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
@@ -1888,9 +1905,6 @@ pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
 /// listening under test, so the answer is planted, not awaited).
 #[cfg(test)]
 pub(crate) fn seed_local_probe(cx: &mut App, found: Option<delu_llm::DiscoveredLocalServer>) {
-    // Seeding probe state is asking for local AI: switch it on (the
-    // shipping switch is off in this build).
-    set_local_ai_on_for_test(true);
     if !cx.has_global::<ReaderUi>() {
         return;
     }
@@ -1921,7 +1935,6 @@ pub(crate) fn seed_local_probe(cx: &mut App, found: Option<delu_llm::DiscoveredL
 /// Seeds the probing state for render tests (a probe is on its way).
 #[cfg(test)]
 pub(crate) fn seed_local_probing(cx: &mut App) {
-    set_local_ai_on_for_test(true);
     if !cx.has_global::<ReaderUi>() {
         return;
     }
@@ -1938,7 +1951,7 @@ pub(crate) fn seed_local_probing(cx: &mut App) {
 /// [`Workspace::spawn_local_probe`] with the returned generation. Manual
 /// retries ([`Workspace::reader_probe_local_now`]) ignore this due check.
 pub(crate) fn begin_local_probe_if_due(cx: &mut App) -> Option<u64> {
-    if !local_ai_on() || !cx.has_global::<ReaderUi>() {
+    if !cx.has_global::<ReaderUi>() {
         return None;
     }
     let prefs = crate::settings::prefs().reader;
@@ -2756,10 +2769,7 @@ fn proxy_note() -> String {
 pub(crate) fn effective_provider(prefs: &ReaderPrefs) -> Provider {
     let p = prefs.provider;
     let dev_listed = !p.is_dev_proxy() || Provider::listed(dev_options(prefs)).any(|q| q == p);
-    // beta.3 ships no local AI: a saved local choice counts as not
-    // connected while the switch is off (the code stays for 0.3.0).
-    let local_ok = p != Provider::OnThisComputer || local_ai_on();
-    effective_from(p, p.available(), dev_listed && local_ok)
+    effective_from(p, p.available(), dev_listed)
 }
 
 /// The provider whose detail the Settings page shows: the row being looked
@@ -2905,7 +2915,7 @@ pub(crate) fn status_state(cx: &App, prefs: &ReaderPrefs, in_use: Option<Provide
         }
         return StatusState::Fine;
     }
-    match ui.key_checks.get(&u) {
+    match key_check_of(ui, prefs, u).as_ref() {
         Some(KeyCheck::Refused) => StatusState::Refused,
         Some(KeyCheck::NoNetwork) => StatusState::Offline,
         _ => {
@@ -2921,7 +2931,7 @@ pub(crate) fn status_state(cx: &App, prefs: &ReaderPrefs, in_use: Option<Provide
 }
 
 /// The last probe's found server, for sentence naming.
-fn local_found_for(cx: &App, p: Provider) -> Option<delu_llm::DiscoveredLocalServer> {
+pub(crate) fn local_found_for(cx: &App, p: Provider) -> Option<delu_llm::DiscoveredLocalServer> {
     if p != Provider::OnThisComputer || !cx.has_global::<ReaderUi>() {
         return None;
     }
@@ -3278,6 +3288,18 @@ pub(crate) fn local_status_line(
             };
             (line, true)
         }
+        (Some(f), _) if !f.online.is_empty() => {
+            // Why none is offered: what it lists would leave this computer.
+            let app = if f.kind == delu_llm::LocalServerKind::Custom {
+                "That app"
+            } else {
+                local_server_label(f.kind)
+            };
+            let line = format!(
+                "{app}\u{2019}s chat models run online. Add one that runs on this computer."
+            );
+            (line, false)
+        }
         (Some(f), _) => {
             let label = local_server_label(f.kind);
             let line = if f.kind == delu_llm::LocalServerKind::Custom {
@@ -3418,6 +3440,12 @@ pub(crate) fn model_size_label(bytes: u64) -> String {
     } else {
         format!("{bytes} bytes")
     }
+}
+
+/// The privacy line for a model on this computer. It claims only what Delupad controls: the
+/// app it talks to may pass text on (docs/architecture/network.md).
+pub(crate) fn local_privacy_line(app: &str) -> String {
+    format!("Delupad talks only to {app} on this computer.")
 }
 
 /// The line under the model picker for a local row: what a local model does not do,
@@ -3751,38 +3779,6 @@ pub(crate) struct PressRecheck {
 /// longest first: a press waiting longer than this starts anew.
 pub(crate) const PRESS_RECHECK_LIMIT_MS: u64 = 3_000;
 
-/// Local AI ships complete but switched off for 0.2.0-beta.3 (on from 0.3.0):
-/// no "On this computer" row anywhere, no probe or request to a local port,
-/// and a saved local choice counts as nothing connected (kept saved, unused,
-/// working again once this flips). Tests override per test (below).
-pub(crate) const LOCAL_AI_ON: bool = false;
-
-#[cfg(test)]
-thread_local! {
-    static LOCAL_AI_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-}
-
-/// Whether local AI is on in this build (see [`LOCAL_AI_ON`]).
-pub(crate) fn local_ai_on() -> bool {
-    #[cfg(test)]
-    if let Some(on) = LOCAL_AI_OVERRIDE.with(|o| o.get()) {
-        return on;
-    }
-    LOCAL_AI_ON
-}
-
-/// Tests only: switch local AI for this test thread (no env, no feature).
-#[cfg(test)]
-pub(crate) fn set_local_ai_on_for_test(on: bool) {
-    LOCAL_AI_OVERRIDE.with(|o| o.set(Some(on)));
-}
-
-/// Tests only: forget any override (the suite default is the constant: off).
-#[cfg(test)]
-pub(crate) fn clear_local_ai_override_for_test() {
-    LOCAL_AI_OVERRIDE.with(|o| o.set(None));
-}
-
 /// A dropped waiting press redraws its own window (its header derived its
 /// busy word from the press, so losing the press loses the word there).
 /// Deferred: the drop can happen inside the owner window's own update.
@@ -3850,6 +3846,8 @@ pub(crate) struct ReaderUi {
     local_probe: LocalProbe,
     /// Bumped per probe start; a slower earlier answer never overwrites a newer probe.
     pub(crate) local_probe_gen: u64,
+    /// Whether this launch has made its one request to a saved server with no model picked.
+    local_asked: bool,
     /// What the last probe found, for the row and the detail (session-only; the saved
     /// kind and address live in the preferences once picked or typed).
     local_found: Option<delu_llm::DiscoveredLocalServer>,
@@ -4193,6 +4191,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         wrong_service: std::collections::HashMap::new(),
         store_failed: false,
         key_error: None,
+        local_asked: false,
         local_probe: LocalProbe::Idle,
         local_probe_gen: 0,
         local_found: None,
@@ -4358,16 +4357,50 @@ impl Workspace {
 /// box (a `focus::control` or roving member) is scrolled into view, the
 /// least amount that shows it whole (Getting started's rule).
 fn scroll_focused_into_view(scroll: &ScrollHandle, window: &mut Window, cx: &mut App) {
+    let Some(focused) = window.focused(cx) else {
+        return;
+    };
+    if let Some(b) = crate::design::focus::bounds_of(&focused) {
+        scroll_into_view(scroll, b);
+    }
+}
+
+/// The space kept around a field brought above the on-screen keyboard: its card's padding.
+const FIELD_MARGIN: f32 = 16.;
+
+/// Brings the focused text field above the on-screen keyboard. Once, when the field takes the
+/// focus or the keyboard changes height, so the page still scrolls by hand afterwards.
+pub(crate) fn reveal_field_above_keyboard(
+    last: &std::cell::RefCell<Option<(gpui::FocusHandle, u32)>>,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let keyboard = crate::delu_mobile::env(cx).keyboard;
+    let Some(focused) = window.focused(cx).filter(|_| keyboard > 0.) else {
+        last.replace(None);
+        return;
+    };
+    let now = Some((focused.clone(), keyboard.to_bits()));
+    if last.replace(now.clone()) == now {
+        return;
+    }
+    // The page's and the field's boxes are this frame's only once it has been drawn.
+    let scroll = scroll.clone();
+    window.on_next_frame(move |window, _| {
+        if let Some(b) = crate::design::focus::field_bounds_of(&focused) {
+            scroll_into_view(&scroll, b.dilate(px(FIELD_MARGIN)));
+            window.refresh();
+        }
+    });
+}
+
+/// Scrolls the least amount that shows `b` whole (or its top, when it is taller than the view).
+fn scroll_into_view(scroll: &ScrollHandle, b: gpui::Bounds<Pixels>) {
     let vp = scroll.bounds();
     if f32::from(vp.size.height) <= 0. {
         return;
     }
-    let Some(focused) = window.focused(cx) else {
-        return;
-    };
-    let Some(b) = crate::design::focus::bounds_of(&focused) else {
-        return;
-    };
     let off = scroll.offset();
     let mut y = f32::from(off.y);
     if b.size.height > vp.size.height {
@@ -4748,6 +4781,15 @@ enum RowRight {
     TryAgain,
 }
 
+/// What is known of `p`'s key: this session's check, or else the refusal on record (from a
+/// run, or from a check before a restart).
+fn key_check_of(ui: &ReaderUi, prefs: &ReaderPrefs, p: Provider) -> Option<KeyCheck> {
+    ui.key_checks
+        .get(&p)
+        .cloned()
+        .or_else(|| prefs.key_refused(p).then_some(KeyCheck::Refused))
+}
+
 /// A provider tile's descriptor (under its name) and right side: the
 /// beta.3 copy. Connected means ready to use, never "in use" — the
 /// right side says In use only for the one provider in use. `shown` is
@@ -4804,7 +4846,11 @@ fn provider_tile_copy(
         Provider::OnThisComputer => match found {
             Some(f) if f.models.is_empty() => {
                 let label = f.kind.app_name().unwrap_or("your own server");
-                format!("{label} \u{b7} no models")
+                if f.online.is_empty() {
+                    format!("{label} \u{b7} no models")
+                } else {
+                    format!("{label} \u{b7} online models only")
+                }
             }
             Some(f) => {
                 let label = f.kind.app_name().unwrap_or("your own server");
@@ -5739,6 +5785,7 @@ impl Workspace {
         // A Tab stop below the fold scrolls the page just enough to show it
         // whole, so its ring is never off-screen.
         scroll_focused_into_view(&reader_scroll, window, cx);
+        reveal_field_above_keyboard(&self.revealed_field, &reader_scroll, window, cx);
         let check = div()
             .flex()
             .flex_col()
@@ -5996,7 +6043,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let check = if cx.has_global::<ReaderUi>() {
-            cx.global::<ReaderUi>().key_checks.get(&q).cloned()
+            key_check_of(cx.global::<ReaderUi>(), prefs, q)
         } else {
             None
         };
@@ -6687,7 +6734,7 @@ impl Workspace {
             (
                 ui.secrets.clone(),
                 ui.editing,
-                ui.key_checks.get(&p).cloned(),
+                key_check_of(ui, &crate::settings::prefs().reader, p),
                 ui.wrong_service.get(&p).copied(),
                 ui.store_failed,
                 ui.removing,
@@ -6813,7 +6860,7 @@ impl Workspace {
                 Some(KeyCheck::Unreachable) => (Some(KEY_UNREACHABLE_LINE.into()), false, true),
                 Some(KeyCheck::Failed) => (Some("Could not check this key.".into()), false, true),
                 None if p.is_local() => (
-                    Some("Your writing stays on this computer.".into()),
+                    Some(local_privacy_line(&sentence_provider_name(p, prefs, None))),
                     true,
                     false,
                 ),
@@ -7766,6 +7813,7 @@ impl Workspace {
         // Any key replacement ends the Undo offer (review round 2).
         self.end_switch_offer(cx);
         clear_opencode_unavailable(self, cx);
+        self.reader_set_key_refused(p, false, cx);
         // The store took the key and told the key state: the hint reaches the record.
         self.reader_settle_saved_keys(cx);
         // With nothing in use a saved key comes into use at once, on the record alone: "is AI
@@ -7801,6 +7849,36 @@ impl Workspace {
         }
         self.reader_start_key_check(p, cx);
         cx.notify();
+    }
+
+    /// The provider answered a run with the saved key, or refused it: `asked` is who the run
+    /// went to, which counts only while it is still the one in use.
+    pub(crate) fn reader_note_key_answer(
+        &mut self,
+        asked: &delu_ai::ProviderKind,
+        refused: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let prefs = crate::settings::prefs().reader;
+        let p = prefs.provider;
+        if p.caps().auth == Auth::ApiKey && p.kind_in(&prefs).as_ref() == Some(asked) {
+            self.reader_set_key_refused(p, refused, cx);
+        }
+    }
+
+    fn reader_set_key_refused(&mut self, p: Provider, refused: bool, cx: &mut Context<Self>) {
+        // the newest answer is the one that counts, over this session's key check too
+        if cx.has_global::<ReaderUi>() {
+            let checks = &mut cx.global_mut::<ReaderUi>().key_checks;
+            if refused {
+                checks.insert(p, KeyCheck::Refused);
+            } else if checks.get(&p) == Some(&KeyCheck::Refused) {
+                checks.remove(&p);
+            }
+        }
+        if crate::settings::prefs().reader.key_refused(p) != refused {
+            self.set_pref(|prefs| prefs.reader.set_key_refused(p, refused), cx);
+        }
     }
 
     /// Runs the one shared key check for `provider`: the lightest authenticated
@@ -7954,6 +8032,13 @@ impl Workspace {
                         }
                     }
                 };
+                match &result {
+                    Ok(_) => w.reader_set_key_refused(provider, false, cx),
+                    Err(delu_llm::KeyCheckError::Refused) => {
+                        w.reader_set_key_refused(provider, true, cx);
+                    }
+                    Err(_) => {}
+                }
                 // Accepted (Works) only: a deliberate "Connect and use" while another
                 // provider is in use switches now. Any other answer (refused, failed,
                 // offline) clears the pending switch: it must not fire on a later
@@ -8009,9 +8094,6 @@ impl Workspace {
     /// [`Self::spawn_local_probe`], or with `saved_only` a look at the saved server alone:
     /// the other ports are asked only while the person is looking at the setting.
     fn spawn_local_look(&mut self, generation: u64, saved_only: bool, cx: &mut Context<Self>) {
-        if !local_ai_on() {
-            return;
-        }
         // A saved address is asked too, with its own key, so it is found where it is.
         let saved = {
             let prefs = crate::settings::prefs().reader;
@@ -8078,8 +8160,7 @@ impl Workspace {
     /// A Check me's one look at the saved server, when the saved model was not on its
     /// list. `again` starts anew even while a look is out.
     pub(crate) fn reader_probe_saved_server(&mut self, again: bool, cx: &mut Context<Self>) {
-        if !local_ai_on()
-            || !cx.has_global::<ReaderUi>()
+        if !cx.has_global::<ReaderUi>()
             || (!again && cx.global::<ReaderUi>().local_probe == LocalProbe::Probing)
         {
             return;
@@ -8092,7 +8173,7 @@ impl Workspace {
     /// Begins and spawns discovery in one step (button, picker, and Getting
     /// started paths: the flow's AI screen calls this when it enters).
     pub(crate) fn reader_probe_local_now(&mut self, cx: &mut Context<Self>) {
-        if !local_ai_on() || !cx.has_global::<ReaderUi>() {
+        if !cx.has_global::<ReaderUi>() {
             return;
         }
         if cx.global::<ReaderUi>().local_probe == LocalProbe::Probing {
@@ -8112,15 +8193,6 @@ impl Workspace {
         servers: Vec<delu_llm::DiscoveredLocalServer>,
         cx: &mut Context<Self>,
     ) {
-        if !local_ai_on() {
-            // Switched off while out: the look changes nothing, and a press
-            // waiting on it is dropped here, never left Some.
-            let dropped = cx.global_mut::<ReaderUi>().press_recheck.take();
-            if let Some(p) = dropped {
-                notify_press_dropped(p, cx);
-            }
-            return;
-        }
         // Stale look: it ends here. A press waiting on this very look is
         // dropped with it (its window redrawn), never left Some.
         let stale_dropped = {
@@ -8229,9 +8301,6 @@ impl Workspace {
     /// the typed address at once, then (in the probe) verify it resolves here and that a
     /// server answers there. Only then is it saved, with its models.
     pub(crate) fn reader_use_local_address(&mut self, cx: &mut Context<Self>) {
-        if !local_ai_on() {
-            return;
-        }
         let field = cx.global::<ReaderUi>().local_field.clone();
         let text = field.read(cx).text.trim().to_owned();
         let refuse = |w: &mut Self, cx: &mut Context<Self>, why: String| {
@@ -8449,9 +8518,6 @@ impl Workspace {
     /// The person picked one of the listed servers: it is saved with its address, with
     /// its default model when the saved one is not there.
     pub(crate) fn reader_choose_local(&mut self, index: usize, cx: &mut Context<Self>) {
-        if !local_ai_on() {
-            return;
-        }
         let Some(found) = cx.global::<ReaderUi>().local_servers.get(index).cloned() else {
             return;
         };
@@ -8488,7 +8554,7 @@ impl Workspace {
     }
 
     /// The "On this computer" detail: what the probe found (or that nothing answered),
-    /// the nothing-leaves fact, another server's address with its optional key.
+    /// the privacy line, another server's address with its optional key.
     fn local_server_field(
         &self,
         prefs: &ReaderPrefs,
@@ -8602,7 +8668,12 @@ impl Workspace {
                 .text_size(small)
                 .line_height(px(if t { 19. } else { 18. }))
                 .text_color(ink(Token::Ink2))
-                .child("Runs on this computer"),
+                .child(local_privacy_line(
+                    found
+                        .as_ref()
+                        .and_then(|f| f.kind.app_name())
+                        .unwrap_or("an app"),
+                )),
         );
         // Try again belongs to the states with nothing to show: still looking is
         // excluded above, and a server with models needs no nudge (opening the model
@@ -8789,15 +8860,27 @@ impl Workspace {
         self.reader_fetch_models(Provider::OnThisComputer, false, cx);
     }
 
+    /// A server saved with no model picked is asked what it has, once a launch: the one
+    /// request made to it before the person asks for anything (docs/architecture/network.md).
+    /// No retry: opening its row asks again.
+    pub(crate) fn reader_ask_saved_server(&mut self, cx: &mut Context<Self>) {
+        // At launch no Settings page has made the state the answer is kept in.
+        ensure_ui(cx);
+        if !std::mem::replace(&mut cx.global_mut::<ReaderUi>().local_asked, true) {
+            self.reader_fetch_local_models(cx);
+        }
+    }
+
     /// Fetches the provider's live model list once per session, when the picker opens
     /// (F16): one GET to the picked provider with the saved key, no note text. Failure
     /// leaves the bundled snapshot standing. `asked` is true when the person opened the picker
     /// or the address: only then may the saved key be read for it.
     fn reader_fetch_models(&mut self, provider: Provider, asked: bool, cx: &mut Context<Self>) {
-        if provider.is_dev_proxy() || (provider.is_local() && !local_ai_on()) {
+        if provider.is_dev_proxy() {
             return;
         }
         if provider.is_local() {
+            ensure_ui(cx);
             // A server on this computer: probe what it offers (ids, sizes, contexts)
             // through the no-proxy transport. With no saved kind yet this is discovery.
             let prefs = crate::settings::prefs().reader;
@@ -11269,8 +11352,6 @@ mod tests {
 
     #[test]
     fn capabilities_name_what_a_browser_cannot_do() {
-        // Local AI is part of the connect choices (off in this build).
-        set_local_ai_on_for_test(true);
         assert_eq!(Provider::ChatGpt.caps().auth, Auth::SignIn);
         assert_eq!(Provider::ChatGpt.caps().runs, Where::DesktopAndAndroid);
         assert!(Provider::OpenCodeGo.caps().opt_in.is_some());
@@ -11769,38 +11850,14 @@ mod tests {
         assert_eq!(right, RowRight::Replace);
     }
 
-    /// Local AI off (0.2.0-beta.3): the local row leaves the list and a
-    /// saved local choice counts as nothing connected, kept saved. On
-    /// (from 0.3.0) both return, untouched.
+    /// Local AI is part of every build that can reach a loopback server: the row is listed
+    /// where the platform runs it, and a saved local choice is the provider in use.
     #[test]
-    fn local_ai_off_by_default_hides_and_unconnects_a_saved_local_choice() {
-        clear_local_ai_override_for_test();
-        assert!(!LOCAL_AI_ON && !local_ai_on(), "the shipped default is off");
-        assert!(
-            !Provider::listed(true).any(|p| p.is_local()),
-            "no local row anywhere while off"
-        );
+    fn local_row_is_listed_and_a_saved_local_choice_is_in_use() {
+        assert!(Provider::listed(false).any(|p| p == Provider::OnThisComputer));
         let mut prefs = ReaderPrefs::default();
         prefs.provider = Provider::OnThisComputer;
-        assert_eq!(
-            effective_provider(&prefs),
-            Provider::NotConnected,
-            "a saved local choice counts as nothing connected"
-        );
-        assert_eq!(
-            prefs.provider,
-            Provider::OnThisComputer,
-            "kept saved, neither used nor deleted"
-        );
-        assert!(
-            Provider::saved_hidden_row(&prefs, &Provider::listed(true).collect::<Vec<_>>())
-                .is_none(),
-            "and no extra row for it either"
-        );
-        set_local_ai_on_for_test(true);
-        assert!(Provider::listed(false).any(|p| p == Provider::OnThisComputer));
         assert_eq!(effective_provider(&prefs), Provider::OnThisComputer);
-        clear_local_ai_override_for_test();
     }
 
     /// Spec §9.1: the user-facing list is the connect choices in easiest-first
@@ -11808,8 +11865,6 @@ mod tests {
     /// pass); dev rows stay dev-gated.
     #[test]
     fn shown_rows_are_the_connect_choices() {
-        // Local AI is part of the connect choices (off in this build).
-        set_local_ai_on_for_test(true);
         let listed: Vec<Provider> = Provider::listed(false).collect();
         if cfg!(target_family = "wasm") {
             assert_eq!(listed, [Provider::OpenAi, Provider::Anthropic]);
@@ -12003,7 +12058,6 @@ mod tests {
     /// Spec §9.2/§5: a saved hidden provider keeps running and shows its extra row.
     #[test]
     fn hidden_provider_code_still_runs() {
-        set_local_ai_on_for_test(true);
         for hidden in [Provider::Google, Provider::Ollama, Provider::OpenRouter] {
             let prefs = ReaderPrefs {
                 provider: hidden,
@@ -12453,9 +12507,8 @@ mod tests {
         );
     }
 
-    /// Starting on this computer never asks (nothing leaves), and switching to a cloud
-    /// provider afterwards still asks: the sheet is about text leaving the device, and
-    /// consent was never given for that.
+    /// Settings never holds a model on this computer, and switching to a cloud provider
+    /// afterwards still asks: consent was never given for sends to the internet.
     #[test]
     fn starting_local_then_cloud_still_asks_consent() {
         let local = ReaderPrefs {
@@ -12502,16 +12555,11 @@ mod tests {
         let mut p = ReaderPrefs::default();
         assert!(!p.migrate_local_server(), "nothing to move");
 
-        // A leftover address: with local AI off the file is left as main leaves it, and with
-        // it on the old row's model is not asked for at that address.
+        // A leftover address: the old row's model is not asked for at that address.
         let old = r#"{"provider":"ollama","local_address":"http://127.0.0.1:8080/v1"}"#;
-        for (on, want) in [(false, "http://127.0.0.1:8080/v1"), (true, "")] {
-            set_local_ai_on_for_test(on);
-            let mut p: ReaderPrefs = serde_json::from_str(old).unwrap();
-            assert!(p.migrate_local_server());
-            assert_eq!(p.local_address, want, "local AI on: {on}");
-        }
-        clear_local_ai_override_for_test();
+        let mut p: ReaderPrefs = serde_json::from_str(old).unwrap();
+        assert!(p.migrate_local_server());
+        assert_eq!(p.local_address, "");
     }
 
     #[test]
@@ -12865,6 +12913,7 @@ mod tests {
             kind,
             root: "http://127.0.0.1:11434".into(),
             models: models.into_iter().map(info).collect(),
+            online: Vec::new(),
         };
         let mut prefs = ReaderPrefs::default();
         prefs.provider = Provider::OnThisComputer;
@@ -12879,6 +12928,21 @@ mod tests {
             local_status_line(Some(&none), LocalProbe::Idle, &prefs, false),
             (
                 "Ollama has no model that can chat yet. Add one in Ollama.".into(),
+                false
+            )
+        );
+        // A server with only online models says why none is offered.
+        let online = delu_llm::DiscoveredLocalServer {
+            kind: delu_llm::LocalServerKind::Ollama,
+            root: delu_llm::OLLAMA_ROOT.into(),
+            models: Vec::new(),
+            online: vec!["gpt-oss:120b-cloud".into()],
+        };
+        assert_eq!(
+            local_status_line(Some(&online), LocalProbe::Found, &prefs, false),
+            (
+                "Ollama\u{2019}s chat models run online. Add one that runs on this computer."
+                    .into(),
                 false
             )
         );
@@ -12923,6 +12987,7 @@ mod tests {
             kind: delu_llm::LocalServerKind::Custom,
             root: "http://127.0.0.1:8080/v1".into(),
             models: vec![info("m")],
+            online: Vec::new(),
         };
         assert_eq!(
             local_status_line(Some(&custom), LocalProbe::Idle, &prefs, false),

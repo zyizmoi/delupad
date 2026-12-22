@@ -951,3 +951,106 @@ fn the_skipped_folders_say_delu_never_reads_them_by_itself(cx: &mut TestAppConte
     all(cx, &[SHORT]);
     none(cx, &[FULL]);
 }
+
+/// Scrolls OpenCode Go's Add key to `at` points down the screen and presses it.
+fn press_add_key(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32), at: f32) {
+    // its terms box stands before the field until accepted
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.opencode_terms = true, cx)
+    });
+    draw(cx, ws, size);
+    let button = "reader-right-OpenCodeGo";
+    let scroll = crate::design::scroll::handle("reader-page");
+    let now = cx.debug_bounds(button).expect("Add key").center().y;
+    scroll.set_offset(gpui::point(
+        gpui::px(0.),
+        scroll.offset().y + gpui::px(at) - now,
+    ));
+    draw(cx, ws, size);
+    let b = cx.debug_bounds(button).expect("Add key");
+    assert!(b.bottom() < gpui::px(size.1), "on screen: {b:?}");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, ws, size);
+    draw(cx, ws, size);
+}
+
+/// Add key on the last provider of a phone's page: the field comes up above the on-screen
+/// keyboard, so the key being typed is in view; scrolling by hand afterwards is left alone.
+#[gpui::test]
+fn the_key_field_scrolls_above_the_keyboard(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_with_note(cx);
+    let (size, keyboard) = ((390., 844.), 320.);
+    show(&ws, cx, size);
+    let scroll = crate::design::scroll::handle("reader-page");
+    press_add_key(&ws, cx, size, 640.);
+    assert!(
+        cx.update(|window, cx| window
+            .focused(cx)
+            .is_some_and(|h| { crate::design::focus::field_bounds_of(&h).is_some() })),
+        "Add key puts the keys in its field"
+    );
+    crate::delu_mobile::set_keyboard(keyboard);
+    for _ in 0..4 {
+        draw(cx, &ws, size);
+    }
+    let field = cx.update(|window, cx| {
+        window
+            .focused(cx)
+            .and_then(|h| crate::design::focus::field_bounds_of(&h))
+    });
+    let moved = scroll.offset();
+    scroll.set_offset(gpui::point(gpui::px(0.), moved.y + gpui::px(60.)));
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    let by_hand = scroll.offset().y;
+    crate::delu_mobile::set_keyboard(0.);
+    let field = field.expect("the key field has the keys");
+    assert!(
+        field.bottom() <= gpui::px(size.1 - keyboard),
+        "above the keyboard: {field:?}"
+    );
+    assert_eq!(by_hand, moved.y + gpui::px(60.), "no snapping back");
+}
+
+/// Enter in the key field of the first provider set up on a phone connects it. The consent sheet
+/// alone says what changed: no toast rides over its title, and the key field is let go.
+#[gpui::test]
+fn enter_in_the_key_field_connects_and_only_the_sheet_speaks(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_with_note(cx);
+    let size = (390., 844.);
+    show(&ws, cx, size);
+    press_add_key(&ws, cx, size, 400.);
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    cx.simulate_input("sk-test-0000000000001234");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..4 {
+        draw(cx, &ws, size);
+    }
+    let id = ws.entity_id();
+    let open = cx.update(|_, app| crate::delu_consent::is_open(app, id));
+    let provider = crate::settings::prefs().reader.provider;
+    let toasts = cx.update(|_, app| crate::design::toast::titles(app));
+    let typing = cx.update(|window, cx| {
+        window
+            .focused(cx)
+            .and_then(|h| crate::design::focus::field_bounds_of(&h))
+    });
+    crate::delu_mobile::set_keyboard(0.);
+    assert_eq!(
+        provider,
+        Provider::OpenCodeGo,
+        "Enter saved the key and connected"
+    );
+    assert!(open, "the sheet asks");
+    assert_eq!(
+        toasts,
+        Vec::<String>::new(),
+        "nothing over the sheet's title"
+    );
+    assert_eq!(typing, None, "the key field is let go");
+}

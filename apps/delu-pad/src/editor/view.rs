@@ -66,6 +66,15 @@ thread_local! {
     static KBD_REQUESTS: Cell<u32> = const { Cell::new(0) };
 }
 
+/// A gesture that means to type in the page asks for the on-screen keyboard: one put away by
+/// the system Back, or by the keyboard toolbar, comes back only when asked for. Desktop
+/// backends make it a no-op.
+pub(crate) fn ask_for_keyboard(window: &Window) {
+    window.request_virtual_keyboard();
+    #[cfg(test)]
+    KBD_REQUESTS.with(|n| n.set(n.get() + 1));
+}
+
 /// Tests: virtual-keyboard requests since the last call.
 #[cfg(test)]
 pub(crate) fn take_keyboard_requests() -> u32 {
@@ -1326,6 +1335,7 @@ impl Editor {
         self.created = row.created;
         self.info = row.info;
         self.markdown = row.markdown;
+        self.core.markdown_file = row.markdown;
         self.cat_pinned = !row.catalogue_closed;
         self.set_read_only(row.reading || follower_read_only, cx);
         cx.notify();
@@ -2213,15 +2223,27 @@ impl Editor {
         let text = &self.core.text_of(h.block).unwrap().text;
         let before = &text[..trigger];
         if before.is_empty() || before.ends_with(char::is_whitespace) {
-            self.slash = Some(Slash {
-                block: h.block,
-                trigger,
-                start: h.offset,
-                selected: 0,
-                pick: false,
-            });
-            self.slash_scroll.set_offset(Point::default());
+            self.open_slash(trigger_len);
         }
+    }
+
+    /// The menu for the "/" just before the caret, whatever stands before it.
+    pub(super) fn open_slash(&mut self, trigger_len: usize) {
+        let h = self.core.sel.head;
+        let Some(trigger) = h.offset.checked_sub(trigger_len) else {
+            return;
+        };
+        if h.block == TITLE || !self.core.kind_of(h.block).is_some_and(|k| k.has_text()) {
+            return;
+        }
+        self.slash = Some(Slash {
+            block: h.block,
+            trigger,
+            start: h.offset,
+            selected: 0,
+            pick: false,
+        });
+        self.slash_scroll.set_offset(Point::default());
     }
 
     /// A keystroke for the open list that holds the keys (the "+" panel, a clash's choices):
@@ -2885,10 +2907,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut ids = self.core.block_sel_ids();
-        if !ids.contains(&block) {
-            ids = vec![block];
-        }
+        let ids = self.core.select_for_menu(block);
         self.core.set_block_bg(&ids, bg);
         self.changed(window, cx);
     }
@@ -3701,7 +3720,7 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_enter(&mut self, _: &k::Enter, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_enter(&mut self, _: &k::Enter, window: &mut Window, cx: &mut Context<Self>) {
         self.pointer_hidden = true;
         if !self.guard(window, cx) || self.list_menu_key(ListKey::Enter, window, cx) {
             return;
@@ -5089,9 +5108,7 @@ impl Editor {
         // the keyboard toolbar, leaves the editor focused without an IME, and repainting alone
         // must not reopen it (`gpui::EntityInputHandler`). Android needs the request inside the
         // gesture; desktop backends make it a no-op.
-        window.request_virtual_keyboard();
-        #[cfg(test)]
-        KBD_REQUESTS.with(|n| n.set(n.get() + 1));
+        ask_for_keyboard(window);
         // A press inside a commented phrase opens its card only on a
         // release without movement (see `margin_press`): remembered here,
         // emitted in `end_drag`.
@@ -5791,7 +5808,7 @@ impl Editor {
             });
             self.slash_scroll.set_offset(Point::default());
         } else {
-            self.core.select_block(block);
+            self.core.select_for_menu(block);
             self.menu = Some(Menu::Block { block, sub: None });
         }
         cx.notify();
@@ -5811,29 +5828,24 @@ impl Editor {
         if !matches!(act, BlockAct::HeaderRow | BlockAct::HeaderCol) {
             self.menu = None;
         }
+        // The whole block selection when this handle is part of it.
+        let ids = self.core.select_for_menu(block);
         match act {
             BlockAct::Cut => {
-                self.core.select_block(block);
                 self.copy_selection(cx);
                 self.core.delete_selected_blocks();
             }
             BlockAct::Copy => {
-                self.core.select_block(block);
                 self.copy_selection(cx);
             }
-            BlockAct::Delete => {
-                self.core.select_block(block);
-                self.core.delete_selected_blocks();
-            }
+            BlockAct::Delete => self.core.delete_selected_blocks(),
             BlockAct::Indent => {
-                self.core.select_block(block);
                 self.core.indent();
             }
             BlockAct::Outdent => {
-                self.core.select_block(block);
                 self.core.outdent();
             }
-            BlockAct::Align(a) => self.core.set_align(&[block], a),
+            BlockAct::Align(a) => self.core.set_align(&ids, a),
             BlockAct::Turn(kind) => {
                 // The menu leaves it out for a block a Markdown table cell cannot keep; a
                 // shortcut or a stale menu does nothing.
@@ -5849,14 +5861,18 @@ impl Editor {
                 let children: Option<Vec<BlockId>> = self
                     .core
                     .block(block)
-                    .filter(|b| matches!(b.kind, BlockKind::Callout { .. }))
+                    .filter(|b| ids.len() == 1 && matches!(b.kind, BlockKind::Callout { .. }))
                     .map(|b| b.children.iter().map(|c| c.id).collect());
                 match children {
-                    Some(ids) if matches!(kind, BlockKind::Callout { .. }) => {
-                        self.core.unwrap_container(&ids)
+                    Some(inner) if matches!(kind, BlockKind::Callout { .. }) => {
+                        self.core.unwrap_container(&inner)
                     }
-                    Some(ids) => self.core.turn_into(&ids, kind),
-                    None => self.core.turn_into(&[block], kind),
+                    Some(inner) => self.core.turn_into(&inner, kind),
+                    None => {
+                        let turn: Vec<BlockId> =
+                            ids.into_iter().filter(|id| self.can_turn(*id)).collect();
+                        self.core.turn_into(&turn, kind);
+                    }
                 }
                 self.core.clear_block_sel();
                 // The caret lands in the block that was turned, not wherever it was before.

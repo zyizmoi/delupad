@@ -884,7 +884,7 @@ async fn error_bodies_map_without_panic_or_retry_storm() {
         Err(LlmError::Unavailable { status: 503 }),
         "queue-full busy is unavailable, retryable"
     );
-    assert_eq!(run("badkey").await, Err(LlmError::Auth));
+    assert_eq!(run("badkey").await, Err(LlmError::KeyRefused));
     assert_eq!(
         run("gone").await,
         Err(LlmError::ModelGone {
@@ -1745,4 +1745,74 @@ async fn discovery_reports_every_server_that_answers() {
     lm.stop();
     llama.stop();
     stranger.stop();
+}
+
+// ---------------------------------------------------------------- online models
+
+/// An Ollama that serves models running on ollama.com through this computer, as its own
+/// list marks them (`remote_host`, `remote_model` in `server/model_list.go`).
+async fn ollama_with_online_models(local: bool) -> Fake {
+    start(move |req: &Seen| {
+        let online = r#"{"name":"mine:latest","size":384,"remote_model":"gpt-oss:120b","remote_host":"https://ollama.com:443"},{"name":"kimi-k2.5:cloud","size":0}"#;
+        if req.first_line.starts_with("GET /api/tags") {
+            let mine = if local {
+                r#"{"name":"qwen3:4b","size":2500000000},"#
+            } else {
+                ""
+            };
+            Resp::Json(200, "application/json", format!(r#"{{"models":[{mine}{online}]}}"#))
+        } else if req.first_line.starts_with("POST /api/show") {
+            let remote = if req.body.contains("mine:latest") {
+                r#","remote_model":"gpt-oss:120b","remote_host":"https://ollama.com:443""#
+            } else {
+                ""
+            };
+            Resp::Json(
+                200,
+                "application/json",
+                format!(r#"{{"capabilities":["completion"]{remote}}}"#),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+async fn models_that_run_online_are_never_listed_as_models_of_this_computer() {
+    for local in [true, false] {
+        let fake = ollama_with_online_models(local).await;
+        let found = probe(&fake.root, LocalServerKind::Ollama, 2_000)
+            .await
+            .expect("found");
+        let ids: Vec<&str> = found.models.iter().map(|m| m.id.as_str()).collect();
+        let want: &[&str] = if local { &["qwen3:4b"] } else { &[] };
+        assert_eq!(ids, want, "local model present: {local}");
+        fake.stop();
+    }
+}
+
+#[tokio::test]
+async fn a_send_to_a_model_that_runs_online_is_refused_with_nothing_sent() {
+    // Marked by the server (a name that says nothing), and named as a cloud model.
+    for model in ["mine:latest", "kimi-k2.5:cloud"] {
+        let fake = ollama_with_online_models(true).await;
+        let c = client(ProviderKind::Ollama, Some(fake.root.clone()), model);
+        c.complete(shaped(ProviderKind::Ollama, model))
+            .await
+            .expect_err("refused");
+        let mut sink = |_: StreamEvent| {};
+        c.complete_stream(shaped(ProviderKind::Ollama, model), &mut sink)
+            .await
+            .expect_err("refused when streamed too");
+        assert!(
+            fake.seen()
+                .iter()
+                .all(|s| !s.first_line.starts_with("POST /api/chat") && !s.body.contains("rules")),
+            "{model}: no prompt left for the server: {:?}",
+            fake.seen()
+        );
+        fake.stop();
+    }
 }

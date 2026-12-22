@@ -8,6 +8,29 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Added
+
+- **A model on your own computer.** Settings → Delu AI and Getting started offer
+  Ollama, LM Studio, llama.cpp and other apps running on this computer (Mac and
+  Linux). No key is needed, and Delupad looks for them only after you choose that
+  row. Models that Ollama runs online are not offered and never sent to.
+- **A Delu Sync server you can run yourself.** One program and one folder, which
+  keeps every library over a restart. [How to run it](docs/sync-server.md).
+
+### Changed
+
+Delu Sync is still switched off in beta and web builds; the sync entries change
+the builds where it is on.
+
+- **Delu Sync asks before it sends deletions that would empty a library.** It now
+  pauses whenever every synced file is gone from a folder, even a single note,
+  and when more than half of them (at least 3) are gone. It says how many, and
+  nothing is deleted anywhere until you answer. A renamed folder is not asked
+  about.
+- **A device that joins or recovers says what its first sync will do.** Before
+  anything is changed it counts the notes that are also in the synced copy and
+  how many differ. After "Not now", turning sync on shows the same sheet again.
+
 ### Fixed
 
 - **Android: swiping back from the screen's edge no longer slides the sidebar
@@ -25,6 +48,42 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - A new note named like a deleted or renamed one keeps Delu.
 - One oddly named file no longer turns Delu off for the whole library.
 - When a note cannot be created, the app says so, on a phone too.
+- **Phone: the keyboard toolbar's + no longer eats the word you are typing.** It
+  put a "/" in place of a word the keyboard was still finishing. Right after a
+  word it left a "/" and showed no menu; it now always opens the block menu.
+- **A new note takes the keyboard**, also after you have closed the keyboard or
+  just left the guide.
+- **Phone: dragging a selection up stops at the start of the text** instead of
+  jumping to the end of the title.
+- **Android: key fields keep every letter.** Fast typing or pasting into a hidden
+  field lost about half of it. The keyboard's Enter now does what the button does.
+- **Phone: the field you type in scrolls above the keyboard** in Settings.
+- **A key the provider refuses says so**, on the status line and in Settings, and
+  stays marked as refused after a restart instead of Connected.
+- New note goes into the library picked in the sidebar, not the folder of the
+  page still on screen from another library.
+- Settings → General → Getting started → Open now shows the tour before you have
+  any notes.
+- Formulas show `<`, `>` and `&` again. They were left out, so `$a < b$` was
+  drawn as "a b".
+- A formula saved next to Chinese or Japanese text, or with spaces inside its
+  dollar signs, opens as a formula again.
+- The block menu opened on one of several selected blocks acts on all of them,
+  also when you selected them by dragging over their text.
+- A picture whose path has spaces, written in angle brackets, now shows.
+- Pasting no longer turns ordinary text into a code block because of one word
+  of code or a stray line of backticks.
+- In a Markdown note, typing "1. " on a heading keeps the text instead of
+  showing numbering the file cannot save.
+- A backslash at the end of a line in a Markdown file is read as a line break,
+  not shown, and stays in the file when you edit the line.
+- A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
+  is a formula when you type it, paste it or open a file. Amounts such as
+  `$5 and $10` stay as text.
+- Delu Sync: a synced folder that disappears while Delupad is open is an error,
+  not an empty library.
+- Sync: joining with a library already in the folder no longer mangles the file
+  that describes it, which stopped every later save.
 
 ## [0.2.0-beta.5] - 2026-12-21
 

@@ -751,6 +751,9 @@ pub struct Core {
     /// Backspace at the start of the body merges the first paragraph into the
     /// title and moves the caret there (设置 › 退格键回到标题).
     pub backspace_to_title: bool,
+    /// The note is a Markdown file, which cannot keep heading numbers: a number typed on a
+    /// heading stays text.
+    pub markdown_file: bool,
     /// Where the caret last typed between a `$` / `$$` pair (#69): the pair
     /// becomes an equation once the caret leaves it (`equation_on_leave`).
     typed_in_equation: Option<Pos>,
@@ -1004,6 +1007,7 @@ impl Core {
             path_misses: Cell::new((0, 1)),
             notice: None,
             backspace_to_title: false,
+            markdown_file: false,
             split_seam: None,
             typed_in_equation: None,
             group: EditGroup(None),
@@ -7324,6 +7328,39 @@ impl Core {
         self.cell_sel = None;
     }
 
+    /// Turns a text selection that runs over several blocks, `id` among them, into a selection of
+    /// those blocks: what the handle of `id` drags and its menu acts on.
+    pub fn select_text_blocks(&mut self, id: BlockId) {
+        let (from, to) = self.ordered();
+        if self.block_sel.is_some() || from.block == to.block {
+            return;
+        }
+        // An end at the very start of a block has none of it selected.
+        let order = self.block_order(true);
+        let last = match order.iter().position(|b| *b == to.block) {
+            Some(i) if i > 0 && to.offset == 0 => order[i - 1],
+            _ => to.block,
+        };
+        self.select_blocks(from.block, last);
+        if !self.block_sel_ids().contains(&id) {
+            self.block_sel = None;
+        }
+    }
+
+    /// The blocks the handle menu of `id` acts on: the block selection (or the blocks a text
+    /// selection runs over) when `id` is in it or under one of it, else `id` alone. They become
+    /// the block selection.
+    pub fn select_for_menu(&mut self, id: BlockId) -> Vec<BlockId> {
+        self.select_text_blocks(id);
+        let selected = self.block_sel_ids();
+        let mut up = std::iter::successors(Some(id), |i| self.parent_of(*i).map(|b| b.id));
+        if up.any(|i| selected.contains(&i)) {
+            return selected;
+        }
+        self.select_block(id);
+        self.block_sel_ids()
+    }
+
     /// Block selection from `anchor` to `head` in the visible order (a marquee dragged from the
     /// page's margin, Feishu's 框选); either one missing or the title leaves things as they are.
     pub fn select_blocks(&mut self, anchor: BlockId, head: BlockId) {
@@ -7994,7 +8031,7 @@ impl Core {
             let n: u32 = num.parse().ok()?;
             // On a heading, "1. " switches on heading auto-numbering instead.
             if let BlockKind::Heading { level, .. } = cur {
-                return Some(BlockKind::Heading {
+                return (!self.markdown_file).then_some(BlockKind::Heading {
                     level: *level,
                     seq_auto: true,
                 });
@@ -9025,10 +9062,7 @@ pub fn looks_like_math(src: &str) -> bool {
 /// (`$5 and $`), on boundaries, not in code or around an inline object.
 fn equation_between(t: &RichText, open: usize, close: usize, delim: &str) -> Option<String> {
     let inner = &t.text[open + delim.len()..close];
-    let money = delim == "$"
-        && inner.starts_with(|c: char| c.is_ascii_digit())
-        && !crate::paste::is_numeric_math(inner);
-    if money
+    if (delim == "$" && crate::paste::is_money(inner))
         || inner.trim().is_empty()
         || inner.starts_with('$')
         || inner.ends_with('$')
@@ -10663,6 +10697,10 @@ mod tests {
             ("x$a$", None),
             ("$ $", None),
             ("价格：$5", None),
+            ("$2$", Some("2")),
+            ("x $0 < p < 2$", Some("0 < p < 2")),
+            ("pay $5 and $10", None),
+            ("pay $20 + $30", None),
             ("QPS：$1000 / 30 = 33$", Some("1000 / 30 = 33")),
             ("外推：$1 \\\\times 2 = 2$", Some("1 \\times 2 = 2")),
         ] {
@@ -11272,6 +11310,17 @@ mod tests {
                 seq_auto: true
             })
         ));
+    }
+
+    /// A `.md` note cannot keep heading numbers: the typed number stays text.
+    #[test]
+    fn a_number_on_a_markdown_files_heading_stays_text() {
+        let mut c = doc("<title>T</title><h2></h2>");
+        c.markdown_file = true;
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "1. ");
+        assert_eq!(xml(&c), "<title>T</title>\n<h2>1. </h2>\n");
     }
 
     #[test]
