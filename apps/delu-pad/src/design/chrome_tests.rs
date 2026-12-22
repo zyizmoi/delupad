@@ -135,17 +135,22 @@ fn surfaces_of(view: View) -> &'static [&'static str] {
 }
 
 fn hosts() -> impl Iterator<Item = Host> {
+    // macOS; the web, Windows, Android and most of Linux; Linux with one and three buttons on the left.
     [false, true].into_iter().flat_map(|fullscreen| {
-        [true, false]
+        [(true, 0), (false, 0), (false, 1), (false, 3)]
             .into_iter()
-            .map(move |mac| Host { mac, fullscreen })
+            .map(move |(mac, left_buttons)| Host {
+                mac,
+                fullscreen,
+                left_buttons,
+            })
     })
 }
 
 #[test]
 fn no_surface_starts_under_the_lights() {
     for host in hosts() {
-        let Some((lx, ly, lw, lh)) = host.lights_rect() else {
+        let Some((lx, ly, lw, lh)) = host.controls_rect() else {
             continue;
         };
         for layout in LAYOUTS {
@@ -162,7 +167,7 @@ fn no_surface_starts_under_the_lights() {
                     let clear = x >= lx + lw || y >= ly + lh;
                     assert!(
                         clear,
-                        "{} starts at ({x}, {y}) under the lights ({lx}, {ly}, {lw}x{lh}): {host:?} {layout:?} open={open}",
+                        "{} starts at ({x}, {y}) under the window controls ({lx}, {ly}, {lw}x{lh}): {host:?} {layout:?} open={open}",
                         s.name
                     );
                 }
@@ -176,8 +181,9 @@ fn the_lights_fit_the_reserved_room() {
     let h = Host {
         mac: true,
         fullscreen: false,
+        left_buttons: 0,
     };
-    let (lx, ly, lw, lh) = h.lights_rect().expect("lights on macOS");
+    let (lx, ly, lw, lh) = h.controls_rect().expect("lights on macOS");
     assert!(
         (ly * 2. + lh - TITLE_BAR_HEIGHT).abs() < f32::EPSILON,
         "centred on the row"
@@ -191,10 +197,14 @@ fn the_lights_fit_the_reserved_room() {
 #[test]
 fn fullscreen_web_and_android_reserve_nothing() {
     for (mac, fullscreen) in [(true, true), (false, false), (false, true)] {
-        let h = Host { mac, fullscreen };
+        let h = Host {
+            mac,
+            fullscreen,
+            left_buttons: 0,
+        };
         assert_eq!(h.top_clear(), 0., "{h:?}");
         assert_eq!(h.bar_clear(false), 0., "{h:?}");
-        assert!(h.lights_rect().is_none(), "{h:?}");
+        assert!(h.controls_rect().is_none(), "{h:?}");
         assert!(
             (h.row_lead() - super::chrome::MARGIN).abs() < f32::EPSILON || h.mac,
             "no dots on the web: {h:?}"
