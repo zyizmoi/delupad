@@ -21,6 +21,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- Wide and Full width now widen the page in a window too narrow for them beside the
+  comments: the comments fold to marks in the margin and open under their paragraph.
+- In a narrower window the space beside the text gives way before the text does.
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.

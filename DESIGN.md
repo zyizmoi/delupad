@@ -619,6 +619,8 @@ table below. Type and target sizes come from the input mode, not the width, as Â
 notes already asked: a mouse has one type at 820, 1100 and 1440, and a finger has one type at
 820 and 1180. The table's tablet and desktop sizes are therefore unchanged per device; only
 the width-driven jump between them is gone.
+With a mouse, a Wide or Full page takes the column's room (comments fold to the gutter) unless the text beside the column would still be wider than the theme's Default.
+Only settings and window width decide this, never whether a comment exists, so the text does not move when one is added.
 
 **What changes at each size**
 

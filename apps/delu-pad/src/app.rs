@@ -6272,6 +6272,11 @@ impl Workspace {
             pane_w,
             // the panel draws only over the note it reads; without one it takes no room
             self.view == View::Doc && self.gx.note_connections && self.reader.path.is_some(),
+            // a finger screen keeps the column whatever the page width (design-notes 11.2)
+            self.editor
+                .as_ref()
+                .filter(|_| self.view == View::Doc && !crate::delu_mobile::touch_density())
+                .and_then(|e| e.read(cx).wider_than_default()),
         );
         // A viewport change can be one frame behind in the editor (its cached view may lay out
         // from the width its prepaint reported before the resize): ask for the frame after it,

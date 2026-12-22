@@ -12,7 +12,7 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::layout::{Want, stack_around};
-use super::state::{COLUMN_GAP, Card, CommentsTrouble, UndoList, ago, say};
+use super::state::{Card, CommentsTrouble, UndoList, ago, say};
 
 /// The margin column's width this frame (340 on the desktop, 280 to 340 when the window is narrower).
 fn margin_w() -> f32 {
@@ -383,7 +383,7 @@ impl Render for MarginView {
                 + if calm {
                     super::state::DELU_GAP
                 } else {
-                    COLUMN_GAP
+                    crate::delu_mobile::metrics::column_gap()
                 }
                 + f32::from(cards_x);
             // While the column glides (a 1440 to 1280 step, the landing) the card column is
@@ -1221,6 +1221,7 @@ fn lh_mid() -> f32 {
 
 /// The 2 px leader from the text to the open note.
 fn leader(c: &Card, y: f32) -> Div {
+    let gap = crate::delu_mobile::metrics::column_gap();
     let line = if c.is_own() {
         ink(Token::HlEdge)
     } else {
@@ -1229,8 +1230,8 @@ fn leader(c: &Card, y: f32) -> Div {
     div()
         .absolute()
         .top(px(y))
-        .left(px(-(COLUMN_GAP - 10.)))
-        .w(px(COLUMN_GAP - 10.))
+        .left(px(-(gap - 10.)))
+        .w(px(gap - 10.))
         .h(px(2.))
         .bg(line)
 }
@@ -1245,7 +1246,8 @@ fn drift_arc(
     line: f32,
 ) -> (Point<Pixels>, Point<Pixels>) {
     let anchor_y = block.map_or(slot_top, |b| f32::from(b.top()) - oy + line);
-    let dx = -((COLUMN_GAP - 4.).min(crate::design::motion::DRIFT_REACH));
+    let dx =
+        -((crate::delu_mobile::metrics::column_gap() - 4.).min(crate::design::motion::DRIFT_REACH));
     let dy = (anchor_y - 10. - slot_top).clamp(
         -crate::design::motion::DRIFT_REACH,
         crate::design::motion::DRIFT_REACH,
@@ -2564,7 +2566,8 @@ mod tests {
     /// sentence's line is where it leaves from.
     #[test]
     fn the_drift_leaves_from_the_sentence_not_over_the_prose() {
-        use super::{COLUMN_GAP, drift_arc};
+        use super::drift_arc;
+        use crate::delu_reader::state::COLUMN_GAP;
         use crate::design::motion::DRIFT_REACH;
         use gpui::{Bounds, point, px, size};
         let block = Bounds::new(point(px(0.), px(400.)), size(px(620.), px(20.)));
