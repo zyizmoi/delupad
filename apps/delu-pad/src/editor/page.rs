@@ -62,6 +62,8 @@ struct PageInner {
     measured: usize,
     /// The row at the page's top and the offset into it; `None` is the page's top.
     top: Option<ListOffset>,
+    /// The page's top in the frame last laid out: a reveal moves `top` after its frame.
+    drawn: Option<ListOffset>,
     /// A remeasure's offset, applied once its row is measured.
     pending: Option<Pending>,
     /// The next prepaint opens the page at its top if the whole note fits ([`PageState::reopen_at`]).
@@ -129,6 +131,11 @@ impl PageState {
     /// The row at the page's top and the offset into it.
     pub fn logical_scroll_top(&self) -> ListOffset {
         self.0.borrow().top.unwrap_or_default()
+    }
+
+    /// The top the rows on screen were laid out at, which their positions go with.
+    pub fn drawn_top(&self) -> ListOffset {
+        self.0.borrow().drawn.unwrap_or_default()
     }
 
     /// The page's scroll offset in pixels: the rows above the top, and the offset into it.
@@ -213,6 +220,11 @@ impl PageState {
     /// that frame add up.
     pub fn step(&self, distance: Pixels) {
         self.0.borrow_mut().step += distance;
+    }
+
+    /// Whether a [`PageState::step`] waits for the next prepaint.
+    pub fn stepping(&self) -> bool {
+        self.0.borrow().step != px(0.)
     }
 
     /// The pixels from `from` to `to`, over rows measured since [`PageState::step`].
@@ -1040,6 +1052,7 @@ impl PageInner {
 
     fn end(&mut self, top: ListOffset, bounds: Bounds<Pixels>) {
         self.top = Some(top);
+        self.drawn = Some(top);
         self.viewport = bounds;
         self.pending = None;
     }
