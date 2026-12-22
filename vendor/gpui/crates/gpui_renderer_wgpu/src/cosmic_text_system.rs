@@ -23,6 +23,27 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
 
+// delu: swash draws COLR version 1 (the emoji font of Android 13 and later)
+// as nothing, so a platform with its own renderer for it takes those glyphs.
+/// Draws a colour glyph the built-in rasterizer cannot, given the face's
+/// PostScript name, the glyph and the size in device pixels.
+pub type ColorGlyphPainter =
+    Arc<dyn Fn(&str, GlyphId, f32) -> Option<ColorGlyphImage> + Send + Sync>;
+
+/// One glyph drawn by a [`ColorGlyphPainter`].
+pub struct ColorGlyphImage {
+    /// Pixels from the pen to the left edge.
+    pub left: i32,
+    /// Pixels from the baseline to the top edge, down being positive.
+    pub top: i32,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height` RGBA pixels, not premultiplied.
+    pub rgba: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct FontKey {
     family: SharedString,
@@ -59,6 +80,7 @@ struct CosmicTextSystemState {
     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
     system_font_fallback: String,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
+    color_glyph_painter: Option<ColorGlyphPainter>,
 }
 
 struct LoadedFont {
@@ -141,6 +163,7 @@ impl CosmicTextSystem {
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
+            color_glyph_painter: None,
         }))
     }
 
@@ -160,7 +183,15 @@ impl CosmicTextSystem {
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
+            color_glyph_painter: None,
         }))
+    }
+}
+
+impl CosmicTextSystem {
+    /// Sets who draws the colour glyphs that come out empty here.
+    pub fn set_color_glyph_painter(&self, painter: ColorGlyphPainter) {
+        self.0.write().color_glyph_painter = Some(painter);
     }
 }
 
@@ -607,7 +638,38 @@ impl CosmicTextSystemState {
         }
 
         let glyph_id: u16 = params.glyph_id.0.try_into()?;
-        Ok(renderer.render(&mut scaler, glyph_id))
+        let image = renderer.render(&mut scaler, glyph_id);
+        let empty = image
+            .as_ref()
+            .is_none_or(|image| image.placement.width == 0 || image.placement.height == 0);
+        if params.is_emoji
+            && empty
+            && let Some(painted) = self.paint_color_glyph(params, pixel_size * params.scale_factor)
+        {
+            return Ok(Some(painted));
+        }
+        Ok(image)
+    }
+
+    fn paint_color_glyph(
+        &self,
+        params: &RenderGlyphParams,
+        size: f32,
+    ) -> Option<swash::scale::image::Image> {
+        let painter = self.color_glyph_painter.as_ref()?;
+        let id = self.loaded_font(params.font_id).font.id();
+        let face = self.font_system.db().face(id)?;
+        let glyph = painter(&face.post_script_name, params.glyph_id, size)?;
+        let mut image = swash::scale::image::Image::new();
+        image.content = swash::scale::image::Content::Color;
+        image.placement = swash::zeno::Placement {
+            left: glyph.left,
+            top: -glyph.top,
+            width: glyph.width,
+            height: glyph.height,
+        };
+        image.data = glyph.rgba;
+        Some(image)
     }
 
     /// This is used when cosmic_text has chosen a fallback font instead of using the requested
@@ -1341,6 +1403,58 @@ mod tests {
         assert!(!bounds(1)?.is_zero());
         assert!(bounds(3)?.is_zero());
 
+        Ok(())
+    }
+
+    #[test]
+    fn a_colour_glyph_that_comes_out_empty_is_drawn_by_the_painter() -> Result<()> {
+        let platform_text_system = CosmicTextSystem::new_without_system_fonts("GpuiTestColor");
+        platform_text_system.add_fonts(vec![Cow::Borrowed(include_bytes!(
+            "../../gpui/test_fonts/GpuiTestColor.ttf"
+        ))])?;
+        let font_id = platform_text_system.font_id(&gpui::font("GpuiTestColor"))?;
+        let asked = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        platform_text_system.set_color_glyph_painter(Arc::new(move |face, glyph, size| {
+            log.lock().push((face.to_string(), glyph.0, size));
+            Some(ColorGlyphImage {
+                left: 1,
+                top: -20,
+                width: 2,
+                height: 1,
+                rgba: vec![10, 20, 30, 255, 40, 50, 60, 128],
+            })
+        }));
+        let params = |glyph_id| RenderGlyphParams {
+            font_id,
+            glyph_id: GlyphId(glyph_id),
+            font_size: gpui::px(16.0),
+            subpixel_variant: Default::default(),
+            scale_factor: 2.0,
+            is_emoji: true,
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+
+        // Glyph 1 has ink the rasterizer can draw: the painter is not asked.
+        assert!(
+            !platform_text_system
+                .glyph_raster_bounds(&params(1))?
+                .is_zero()
+        );
+        assert!(asked.lock().is_empty());
+
+        // Glyph 3 comes out empty, as every COLR version 1 glyph does.
+        let bounds = platform_text_system.glyph_raster_bounds(&params(3))?;
+        assert_eq!(bounds.origin, point(DevicePixels(1), DevicePixels(-20)));
+        assert_eq!(bounds.size, size(DevicePixels(2), DevicePixels(1)));
+        let (_, pixels) = platform_text_system.rasterize_glyph(&params(3), bounds)?;
+        assert_eq!(pixels, [30, 20, 10, 255, 60, 50, 40, 128]);
+        assert_eq!(asked.lock().len(), 1, "one draw per glyph");
+        assert_eq!(
+            asked.lock()[0],
+            ("GpuiTestColor-Regular".to_string(), 3, 32.0)
+        );
         Ok(())
     }
 

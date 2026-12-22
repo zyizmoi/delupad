@@ -12,7 +12,7 @@
 //! while the system has a face for it.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::PlatformTextSystem;
 
@@ -28,9 +28,13 @@ const SYSTEM_FONT_ALLOWLIST: &[&str] = &[
     "DroidSansMono.ttf",
 ];
 
-/// The colour emoji face, loaded on first need (patch 0148): at over 20 MB resident it was the
-/// largest single font byte-range at startup, paid by every launch including emoji-free ones.
+/// The colour emoji face, loaded on first need (patch 0148): paid by no launch without emoji.
+/// Android 13 and later ship it as COLR version 1, which only the platform draws (`emoji.rs`);
+/// it is 3 MB there, and a bitmap font of about 10 MB before.
 const EMOJI_FONT: &str = "NotoColorEmoji.ttf";
+
+/// The country flags, a file of their own (11 MB) since Android 12L, loaded on the first flag.
+const FLAG_FONT: &str = "NotoColorEmojiFlags.ttf";
 
 /// Family file stems whose regular faces cover Chinese, Japanese and Korean. Android ships the
 /// collections as `.ttc` (`NotoSansCJK-Regular.ttc`); phones with a per-locale build ship
@@ -143,7 +147,17 @@ pub(super) fn is_emoji_char(ch: char) -> bool {
         '\u{1F000}'..='\u{1FAFF}'
         | '\u{2600}'..='\u{27BF}'
         | '\u{2300}'..='\u{23FF}'
-        | '\u{2B00}'..='\u{2BFF}')
+        | '\u{2B00}'..='\u{2BFF}'
+        | '\u{25FD}'..='\u{25FE}'
+        // The emoji form of any character (▶️), and the box of a keycap (1️⃣).
+        | '\u{FE0F}'
+        | '\u{20E3}')
+}
+
+/// Whether a line has a country flag: a pair of regional indicators.
+pub(super) fn is_flag_text(text: &str) -> bool {
+    text.chars()
+        .any(|ch| matches!(ch, '\u{1F1E6}'..='\u{1F1FF}'))
 }
 
 /// Whether a line (or any text) contains a character that wants the colour emoji face.
@@ -154,13 +168,35 @@ pub(super) fn is_emoji_text(text: &str) -> bool {
 /// Load the system's colour emoji face, the first time a line needs it. Returns how many files
 /// were read (0 when the system has no such face; emoji then show tofu as before).
 pub(super) fn load_emoji_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) -> usize {
-    let (bytes, count) = read_font_files(|name| name == EMOJI_FONT);
+    load_named(text_system, EMOJI_FONT, "Android emoji")
+}
+
+/// Load the system's flag face, the first time a line has a flag. A system that keeps its flags
+/// in the emoji face has none.
+pub(super) fn load_flag_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) -> usize {
+    load_named(text_system, FLAG_FONT, "Android flag")
+}
+
+fn load_named(text_system: &gpui_renderer_wgpu::CosmicTextSystem, file: &str, what: &str) -> usize {
+    let (bytes, count) = read_font_files(|name| name == file);
     if bytes.is_empty() {
-        log::info!("No Android colour emoji font found; emoji have no colour face");
+        log::info!("No {what} font found");
         return 0;
     }
-    register(text_system, bytes, count, "Android emoji");
+    register(text_system, bytes, count, what);
     count
+}
+
+/// The file behind an emoji face, for the platform to draw from: the same file the glyph ids
+/// were shaped with. Android names these two files after their PostScript names.
+pub(super) fn emoji_font_path(postscript_name: &str) -> Option<PathBuf> {
+    let file = [EMOJI_FONT, FLAG_FONT]
+        .into_iter()
+        .find(|file| file.strip_suffix(".ttf") == Some(postscript_name))?;
+    FONT_DIRS
+        .iter()
+        .map(|dir| Path::new(dir).join(file))
+        .find(|path| path.is_file())
 }
 
 /// Read the font files under [`FONT_DIRS`] whose file name `select` accepts.
@@ -216,8 +252,22 @@ fn register(
 mod tests {
     use super::{
         is_cjk_char, is_cjk_serif_font, is_cjk_system_font, is_cjk_text, is_emoji_char,
-        is_emoji_text,
+        is_emoji_text, is_flag_text,
     };
+
+    #[test]
+    fn a_keycap_or_an_emoji_form_alone_loads_the_emoji_face() {
+        for text in ["1\u{FE0F}\u{20E3}", "\u{25B6}\u{FE0F}", "\u{25FD}"] {
+            assert!(is_emoji_text(text), "{text} should load the emoji face");
+        }
+        assert!(!is_emoji_text("1 plain digit"));
+    }
+
+    #[test]
+    fn only_a_flag_loads_the_flag_face() {
+        assert!(is_flag_text("from \u{1F1F8}\u{1F1EC}"));
+        assert!(!is_flag_text("a face \u{1F600} and a star \u{2B50}"));
+    }
 
     #[test]
     fn the_cjk_allowlist_takes_the_regular_collections_and_not_the_weights() {
