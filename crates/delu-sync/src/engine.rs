@@ -134,7 +134,7 @@ pub enum EngineError {
     /// and the server holds a different one. Nothing was removed: a new key
     /// wrapped to the wrong copy could be opened by whoever made it.
     #[error(
-        "Not removed: this device and your sync server disagree about your recovery key. Remove it from the device where you set up sync, or turn Delu Sync off here and add this device again with your recovery key. Check {added_by} too: it added this device."
+        "Not removed: this device and your sync server disagree about your recovery key. Remove it from the device where you set up sync, or press Turn off here, then Recover\u{2026} with your recovery key. Check {added_by} too: it added this device."
     )]
     RecoveryKeyDiffers {
         /// The device that handed over this device's copy, by name.

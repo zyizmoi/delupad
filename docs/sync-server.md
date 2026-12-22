@@ -78,11 +78,22 @@ In a build where Delu Sync is on, open Settings, then Sync:
 
 ## Remove a device
 
-In Settings, under Sync, press **Remove…** next to the device. From then on it cannot sync, and it cannot read anything saved after that: your other devices move to a new key that it never gets. It keeps what it already has.
+In Settings, under Sync, press **Remove…** next to the device. From then on it cannot sync: your other devices move to a new key that it never gets, and what they save with that key it cannot read. It keeps what it already has. A device that cannot be given the new key, such as one you have only just added, is named before you press and removed with it. Add it again afterwards. Then look down the list: a device you no longer trust could have added another before you removed it.
 
 **Turn off** is different. It stops syncing on one device, and that device stays on your list.
 
-One case removing does not cover. Say you have lost every device and come back with only your recovery key. If the server is dishonest, and a device you removed is helping it, it can show you your library as it was before you removed that device, followed by changes that device made. Your recovery key alone cannot tell the difference. If you do not trust the server, check what came back before you carry on from it.
+### What removing cannot do
+
+These all need your server to be dishonest, or to have gone back to a backup. A server you run yourself and trust does none of the first three.
+
+- **Keep the news from a device.** A device that has not yet heard of the removal still saves with the old key, which the removed device has. A dishonest server can keep it that way, showing one device something different from another. Once a device has heard, it never goes back to the old key without you pressing **Merge and sync**.
+- **Pass on the removed device's changes.** A dishonest server working with that device can hand your devices notes it wrote after you removed it, sealed with the old key. They arrive as ordinary changes.
+- **Fool a recovery.** If you have lost every device and come back with only your recovery key, the same pair can show you your library as it was before the removal, followed by changes that device made. The recovery key alone cannot tell the difference.
+- **Undo the removal by going back.** A server restored from a backup made before the removal lets the removed device in again, and devices that never heard of the removal go on using the old key. On a device that did hear of it, press **Merge and sync**: it removes the device again. So sync that device soon after a restore. If no device you still have heard of the removal, remove it again yourself.
+
+A device you add is given the recovery key's public half by the device that adds it, and checks it against your server's copy before it removes anything. If both lie, a removal made from that device can hand the new key to them. Removing from the device where you set up sync does not depend on either.
+
+If you do not trust your server, check what came back before you carry on, and set up sync again with a new library on a server you do trust.
 
 ## Settings for the server
 
