@@ -1,0 +1,132 @@
+Windows compiles again, after three of our patches that were only built elsewhere (delu: 0024, 0045, 0091).
+
+gpui_renderer_d3d11: render_to_image is outside tests since 0045, so image and the D3D11 readback imports are no longer behind test-support. Zed keeps its readback behind headless-renderer; Delupad wants it in every build.
+gpui_platform_windows: events.rs reapplies the blur after a lost device (0024) with the window build number, now pub(crate).
+gpui_platform_windows: the input method switch (0091) named a field that does not exist, and passed IACE_CHILDREN, which reaches child windows only, so it would have done nothing. It now sets a flag that update_ime_enabled joins with the text field answer, which detaches the context with flags 0 as upstream does (standalone GPUI crates/gpui_platform_windows/src/window/events.rs), discarding the composition. Never run on Windows.
+
+diff --git a/crates/gpui_platform_windows/src/events.rs b/crates/gpui_platform_windows/src/events.rs
+index 93e95e896daca3fe28de22a46fe105ef6a52bd9d..257bd7cc787127452840d4ba44f5c7c248f721bd 100644
+--- a/crates/gpui_platform_windows/src/events.rs
++++ b/crates/gpui_platform_windows/src/events.rs
+@@ -696,9 +696,13 @@ impl WindowsWindowInner {
+     }
+ 
+     fn update_ime_enabled(&self, handle: HWND) {
+-        let ime_enabled = self
+-            .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
+-            .unwrap_or(false);
++        // delu: a modal editor's switch (`set_ime_active`) joins the text field's own answer here,
++        // so that one never undoes the other. Off, keys arrive as WM_KEYDOWN, not VK_PROCESSKEY.
++        let allowed = self.state.ime_allowed.get();
++        let ime_enabled = allowed
++            && self
++                .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
++                .unwrap_or(false);
+         if ime_enabled == self.state.ime_enabled.get() {
+             return;
+         }
+@@ -714,7 +718,10 @@ impl WindowsWindowInner {
+                 if GetFocus() == handle
+                     && let Some(ctx) = ImeContext::get(handle)
+                 {
+-                    ImmNotifyIME(*ctx, NI_COMPOSITIONSTR, CPS_COMPLETE, 0)
++                    // delu: the modal editor's switch discards what was being composed, as
++                    // macOS does; leaving a text field commits it.
++                    let action = if allowed { CPS_COMPLETE } else { CPS_CANCEL };
++                    ImmNotifyIME(*ctx, NI_COMPOSITIONSTR, action, 0)
+                         .ok()
+                         .log_err();
+                 }
+diff --git a/crates/gpui_platform_windows/src/window.rs b/crates/gpui_platform_windows/src/window.rs
+index 6b800bc9b838fb8cd3d234a6174f46a22c1e520d..e56efc791eaab5c9b0d954d464d81a5898088791 100644
+--- a/crates/gpui_platform_windows/src/window.rs
++++ b/crates/gpui_platform_windows/src/window.rs
+@@ -60,6 +60,8 @@ pub struct WindowsWindowState {
+     pub frame_signal: Arc<PlatformFrameSignal>,
+     pub input_handler: Cell<Option<PlatformInputHandler>>,
+     pub ime_enabled: Cell<bool>,
++    /// delu: false while a modal editor keeps the input method off (`set_ime_active`).
++    pub ime_allowed: Cell<bool>,
+     pub pending_surrogate: Cell<Option<u16>>,
+     pub last_reported_modifiers: Cell<Option<Modifiers>>,
+     pub last_reported_capslock: Cell<Option<Capslock>>,
+@@ -114,7 +116,8 @@ pub(crate) struct WindowsWindowInner {
+     pub(crate) main_receiver: PriorityQueueReceiver<RunnableVariant>,
+     pub(crate) platform_window_handle: HWND,
+     pub(crate) parent_hwnd: Option<HWND>,
+-    windows_build_number: u32,
++    /// delu: crate-wide, because device-lost recovery in `events.rs` reapplies the blur.
++    pub(crate) windows_build_number: u32,
+ }
+ 
+ impl WindowsWindowState {
+@@ -179,6 +182,7 @@ impl WindowsWindowState {
+             frame_signal: Arc::new(PlatformFrameSignal::new()),
+             input_handler: Cell::new(input_handler),
+             ime_enabled: Cell::new(true),
++            ime_allowed: Cell::new(true),
+             pending_surrogate: Cell::new(pending_surrogate),
+             last_reported_modifiers: Cell::new(last_reported_modifiers),
+             last_reported_capslock: Cell::new(last_reported_capslock),
+@@ -1097,25 +1101,8 @@ impl PlatformWindow for WindowsWindow {
+     }
+ 
+     fn set_ime_active(&self, active: bool) {
+-        use windows::Win32::UI::Input::Ime::{CPS_CANCEL, HIMC, IACE_CHILDREN, IACE_DEFAULT, ImmAssociateContextEx, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR};
+-        // delu: windows whose input method is off. Off, the window has no input context, so keys
+-        // reach it as WM_KEYDOWN instead of VK_PROCESSKEY; on again, it gets the default one back.
+-        thread_local! { static OFF: std::cell::RefCell<std::collections::HashSet<isize>> = Default::default(); }
+-        let hwnd = self.0.hwnd;
+-        let changed = OFF.with(|off| { let mut off = off.borrow_mut(); if active { off.remove(&(hwnd.0 as isize)) } else { off.insert(hwnd.0 as isize) } });
+-        if !changed { return }
+-        unsafe {
+-            if active {
+-                let _ = ImmAssociateContextEx(hwnd, HIMC::default(), IACE_DEFAULT);
+-            } else {
+-                let himc = ImmGetContext(hwnd);
+-                if !himc.is_invalid() {
+-                    let _ = ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+-                    let _ = ImmReleaseContext(hwnd, himc);
+-                }
+-                let _ = ImmAssociateContextEx(hwnd, HIMC::default(), IACE_CHILDREN);
+-            }
+-        }
++        // delu: read by `update_ime_enabled`, which runs once this frame is drawn.
++        self.state.ime_allowed.set(active);
+     }
+ 
+     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
+diff --git a/crates/gpui_renderer_d3d11/Cargo.toml b/crates/gpui_renderer_d3d11/Cargo.toml
+index 6588b77dd49fa35739eaa81a38abd32cd926600d..9d62351cd99f23fc3da80b1da0be59c45f557774 100644
+--- a/crates/gpui_renderer_d3d11/Cargo.toml
++++ b/crates/gpui_renderer_d3d11/Cargo.toml
+@@ -15,14 +15,14 @@ path = "src/gpui_renderer_d3d11.rs"
+ doctest = false
+ 
+ [features]
+-test-support = ["gpui/test-support", "dep:image"]
++test-support = ["gpui/test-support"]
+ 
+ [target.'cfg(target_os = "windows")'.dependencies]
+ anyhow.workspace = true
+ etagere.workspace = true
+ gpui.workspace = true
+ gpui_util.workspace = true
+-image = { workspace = true, optional = true }
++image.workspace = true
+ itertools.workspace = true
+ log.workspace = true
+ parking_lot.workspace = true
+diff --git a/crates/gpui_renderer_d3d11/src/directx_renderer.rs b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
+index 3928b363baadaecc56ddfebafbc94f5b3abc9647..faa2823984ab778876929d8cae21c9e72df7caf0 100644
+--- a/crates/gpui_renderer_d3d11/src/directx_renderer.rs
++++ b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
+@@ -14,7 +14,7 @@ use gpui::{
+     Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
+ };
+ use gpui_util::ResultExt;
+-#[cfg(feature = "test-support")]
++// delu: ungated with `render_to_image`, which needs them in every build.
+ use windows::Win32::Graphics::Direct3D11::{
+     D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_USAGE_STAGING,
+ };

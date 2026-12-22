@@ -68,6 +68,7 @@ enum Item {
     Connections,
     Note,
     Move,
+    Share,
     Download,
     Delete,
     Rule,
@@ -80,17 +81,12 @@ fn items_with(outline: bool) -> Vec<Item> {
     if outline {
         list.push(Outline);
     }
-    list.extend([
-        Rule,
-        Find,
-        Connections,
-        Note,
-        Move,
-        Rule,
-        Download,
-        Rule,
-        Delete,
-    ]);
+    list.extend([Rule, Find, Connections, Note, Move]);
+    // The web build makes no share links.
+    if cfg!(not(target_family = "wasm")) {
+        list.push(Share);
+    }
+    list.extend([Rule, Download, Rule, Delete]);
     list
 }
 
@@ -1053,6 +1049,11 @@ impl Workspace {
                         }
                     }))
                     .into_any_element(),
+                    Item::Share => menu_item("dm-share", "link-chain", "Share link…", false, false)
+                        .debug_selector(|| "dm-share".into())
+                        .on_hover(hover_sub(None))
+                        .on_click(cx.listener(|w, _, window, cx| w.open_share_panel(window, cx)))
+                        .into_any_element(),
                     Item::Delete => menu_item(
                         "dm-delete",
                         "bin",
@@ -1398,7 +1399,7 @@ mod tests {
     /// and the palette). Move is in the menu so a phone (no sidebar row menu) can
     /// reach it (sanity P10).
     #[test]
-    fn the_menu_is_seven_rows_with_move() {
+    fn the_menu_is_eight_rows_with_move_and_share() {
         let rows = |outline: bool| -> Vec<Item> {
             items_with(outline)
                 .into_iter()
@@ -1413,6 +1414,7 @@ mod tests {
                 Item::Connections,
                 Item::Note,
                 Item::Move,
+                Item::Share,
                 Item::Download,
                 Item::Delete
             ]
@@ -1426,6 +1428,7 @@ mod tests {
                 Item::Connections,
                 Item::Note,
                 Item::Move,
+                Item::Share,
                 Item::Download,
                 Item::Delete
             ]
