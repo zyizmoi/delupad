@@ -596,6 +596,13 @@ pub(crate) fn local_http() -> HttpArc {
     }
 }
 
+/// The transport for the person's own share server. `loopback`: an http server on this
+/// computer, which no proxy may carry.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn share_http(loopback: bool) -> HttpArc {
+    if loopback { local_http() } else { lazy_http() }
+}
+
 /// The web debug probe (`__delu.ai`): one rig call with fixed text, through the one egress module.
 #[cfg(all(target_family = "wasm", feature = "debug-api"))]
 pub(crate) async fn probe(provider: &str, base_url: &str, key: &str) -> String {

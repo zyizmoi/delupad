@@ -821,6 +821,22 @@ impl SharedStore {
     pub fn load_for_edit(&self, id: &str, shared: bool) -> Result<Document> {
         self.on_res(id, |s| s.load_for_edit(id, shared))
     }
+    /// [`delu_doc::store::Store::load_with_text`] in `id`'s folder.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn load_with_text(&self, id: &str) -> Result<(String, Document)> {
+        self.on_res(id, |s| s.load_with_text(id))
+    }
+    /// Whether the 回收站 of any open top-level folder holds the note with note id `note`.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn note_in_trash(&self, note: &str) -> bool {
+        self.0
+            .borrow()
+            .tops
+            .folders
+            .iter()
+            .filter_map(|r| r.store.as_ref())
+            .any(|s| s.note_in_trash(note))
+    }
     pub fn markdown_load(&self, id: &str) -> Option<crate::store::MarkdownLoad> {
         self.on(id, |s| s.markdown_load(id)).flatten()
     }

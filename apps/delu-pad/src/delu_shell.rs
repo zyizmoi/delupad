@@ -2546,6 +2546,12 @@ impl Workspace {
         };
         let links_base = if has_links { 33. } else { 0. };
         let more_w = if self.current.is_some() { target } else { 0. };
+        // A shared note says so beside its menu; it never folds.
+        let shared = self
+            .current
+            .clone()
+            .is_some_and(|id| self.share_marked(&id, cx));
+        let mark_w = if shared { target } else { 0. };
         let pen_w = if show_new { bh } else { 0. };
         let palette_icon = if show_palette { bh } else { 0. };
         let mic_base = if reader && voice_on { mic_icon } else { 0. };
@@ -2559,7 +2565,8 @@ impl Workspace {
             + mic_base
             + if reader { check_w } else { 0. }
             + pen_w
-            + more_w;
+            + more_w
+            + mark_w;
         let group_children = 2 + usize::from(arrows_on);
         let row_children = 2 // the group and the spacer
             + usize::from(show_toggle)
@@ -2569,6 +2576,7 @@ impl Workspace {
             + usize::from(mic_base > 0.)
             + usize::from(reader)
             + usize::from(show_new)
+            + usize::from(shared)
             + usize::from(self.current.is_some());
         // The held words are a state of the app, not a foldable status (privacy-ux
         // §3.3): they are part of the fixed side, so they never go.
@@ -3225,6 +3233,9 @@ impl Workspace {
                     self.new_note_compact("tb-new-note", bh, cx)
                 }
             }))
+            .when(shared, |d| {
+                d.child(share_mark(if touch { 44. } else { 28. }, cx))
+            })
             .when(self.current.is_some(), |d| {
                 d.child(
                     crate::ui::header_icon("doc-more", "dots")
@@ -3551,6 +3562,14 @@ impl crate::editor::view::Editor {
         }
         Some(col.into_any_element())
     }
+}
+
+/// The header's mark of a note that has a link; it opens the Share panel.
+pub(crate) fn share_mark(size: f32, cx: &mut Context<Workspace>) -> crate::design::Button {
+    crate::ui::header_icon("share-mark", "link-chain")
+        .debug_selector(|| "share-mark".into())
+        .size(px(size))
+        .on_click(cx.listener(|w, _, window, cx| w.open_share_panel(window, cx)))
 }
 
 #[cfg(test)]
