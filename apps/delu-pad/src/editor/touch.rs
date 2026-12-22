@@ -359,6 +359,11 @@ impl Editor {
                 .is_some_and(|k| k.has_text())
     }
 
+    /// Whether the keyboard is typing into this note: the caret in its text, its focus.
+    pub(crate) fn touch_typing(&self, window: &Window) -> bool {
+        self.touch_caret_in_text() && self.focus.is_focused(window)
+    }
+
     /// The selected ranges per block, in document order (a selection across paragraphs gives one each).
     pub(crate) fn touch_block_ranges(&self) -> Vec<(BlockId, Range<usize>)> {
         let us = self.core.units();

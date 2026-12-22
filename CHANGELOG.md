@@ -24,6 +24,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.
+- **Android: emoji show.** On Android 13 and later they were empty space, and country
+  flags did not show.
+- **A phone on its side: you see what you type.** While the on-screen keyboard is up,
+  the title bar hides; it comes back when the keyboard closes.
 
 ### Added
 
