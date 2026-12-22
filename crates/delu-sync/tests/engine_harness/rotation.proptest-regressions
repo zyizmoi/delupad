@@ -6,3 +6,5 @@
 # everyone who runs the test benefits from these saved cases.
 cc d6926b4387740390ba1d34aa2d70d60bdb1a956f66582e4a12ef8e1625654de4 # shrinks to steps = [Add(0), Restore, Remove { by: 2, gone: 0, lost_reply: false }]
 cc 20e295bf39e42d78a44eae41e420f053aef89618c330ba2f34cdd5552b4f5965 # shrinks to steps = [Remove { by: 0, gone: 2, lost_reply: false }, Restore, Add(1), Remove { by: 3, gone: 1, lost_reply: false }]
+cc aaf96b25506be5e3ee43fc72d75f91be7b7f15963c24ea1b1d1d7e95a5d641a1 # shrinks to steps = [Write(1), Round(1), Round(1), Restore, Add(2), Remove { by: 3, gone: 2, lost_reply: false }]
+cc f541ec362aa89bb8b48704dfeb10527533aa0c86f6ee8f998b67475902ca1114 # shrinks to steps = [Write(0), Write(4), Write(2), CutRound(1), Add(2), Backup, CutRound(3), Round(1), Remove { by: 4, gone: 1, lost_reply: false }]

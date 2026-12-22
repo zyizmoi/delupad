@@ -2990,15 +2990,18 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     async fn count_shared(&mut self) -> Result<JoinPreview, EngineError> {
-        let mut state = self.load_state().await?;
-        let cursor = state.cursor.clone();
+        let state = self.load_state().await?;
         let seen = self.load_seen().await?;
-        let mut graph = self
-            .pull_feed(&mut state, &cursor, None, seen.as_ref())
-            .await?
-            .graph;
-        let folded = fold(&graph)?;
-        let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
+        // The whole feed: what an earlier stay kept need not join up with
+        // what is read after being added again.
+        let mut scratch = SyncState {
+            roster: state.roster.clone(),
+            ..SyncState::default()
+        };
+        let Pulled { graph, .. } = self
+            .pull_feed(&mut scratch, "0", None, seen.as_ref())
+            .await?;
+        let remote = fold(&graph)?.files;
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
@@ -3007,7 +3010,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let is_note = crate::strategy::classify(path)
                 == crate::strategy::MergeStrategy::Markdown3Way
                 && !crate::strategy::is_own_file(path);
-            let Some(theirs) = remote.files.get(path).filter(|_| is_note) else {
+            let Some(theirs) = remote.get(path).filter(|_| is_note) else {
                 continue;
             };
             if theirs.h == file.hash {

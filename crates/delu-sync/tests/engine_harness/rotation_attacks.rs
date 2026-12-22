@@ -512,3 +512,30 @@ fn a_server_that_went_back_and_changed_the_key_is_named_as_gone_back() {
     w.round(new).expect("reads");
     assert!(w.files_text(new).contains("sent after the backup"));
 }
+
+/// What a device kept from before need not join up with what it reads after
+/// being added again: the question before its first round still has an answer.
+#[test]
+fn a_device_added_again_can_count_what_it_shares() {
+    let mut w = World::new(3);
+    for device in [0, 1, 2] {
+        let text = format!("{}\nentry{device}\n", w.read(device, "shared.md"));
+        w.write(device, "shared.md", &text);
+    }
+    w.h.arm_manifest_failure();
+    let _ = w.round(1);
+    w.h.disarm_manifest_failure();
+    w.round(2).expect("approver");
+    let new = w.add(2);
+    w.round(new).expect("joins");
+    w.round(new).expect("again");
+    w.round(1).expect("resends");
+    // The new device has published no list, so it goes with the removal.
+    w.try_remove(0, 1).expect("removed");
+    for device in [0, 2] {
+        w.round(device).expect("follows");
+    }
+    assert!(is_revoked(&w.round(new)));
+    w.add_again(new, &[0]);
+    w.round(new).expect("syncs");
+}
