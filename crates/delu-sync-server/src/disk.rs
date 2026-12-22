@@ -520,13 +520,23 @@ pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
     if let Some(parent) = parent {
         create_private_dir(parent)?;
     }
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(path)?;
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        fs::DirBuilder::new().mode(0o700).create(path)?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(path)?;
     parent.map_or(Ok(()), sync_dir)
 }
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "the Unix signature; no mode to set here"
+    )
+)]
 fn set_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -539,6 +549,13 @@ fn set_private_dir(path: &Path) -> io::Result<()> {
 }
 
 /// Makes a folder's new and renamed entries durable (Unix only).
+#[cfg_attr(
+    not(unix),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "the Unix signature; nothing to flush here"
+    )
+)]
 fn sync_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     File::open(path)?.sync_all()?;
