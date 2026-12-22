@@ -193,7 +193,7 @@ impl Workspace {
             let as_of = kept
                 .shared
                 .sent_at
-                .map(|at| format!("Readers see your edits from {}.", words::moment(at, now)));
+                .map(|at| format!("Readers see the note as of {}.", words::moment(at, now)));
             let waiting = kept.wait.as_ref().map(words::waiting);
             return body
                 .child(match url {
