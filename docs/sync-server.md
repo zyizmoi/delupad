@@ -80,6 +80,8 @@ In a build where Delu Sync is on, open Settings, then Sync:
 
 In Settings, under Sync, press **Remove…** next to the device. From then on it cannot sync: your other devices move to a new key that it never gets, and what they save with that key it cannot read. It keeps what it already has. A device that cannot be given the new key, such as one you have only just added, is named before you press and removed with it. Add it again afterwards. Then look down the list: a device you no longer trust could have added another before you removed it.
 
+If your recovery key is saved on the device you remove, removing is not enough: the recovery key can add it again. Delete the synced copy and turn sync on again to get a new one.
+
 **Turn off** is different. It stops syncing on one device, and that device stays on your list.
 
 ### What removing cannot do
