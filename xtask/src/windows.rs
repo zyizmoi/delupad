@@ -2,7 +2,8 @@
 //! without MSVC or the Windows SDK. A check links nothing, so the dependencies that only compile C
 //! (ring, libz-sys, libssh2-sys, libgit2-sys) have their build scripts overridden
 //! (doc.rust-lang.org/cargo/reference/build-scripts.html#overriding-build-scripts); the resource
-//! files are compiled with `llvm-rc`. It does not compile the HLSL shaders (`fxc.exe` runs only on
+//! files are compiled with `llvm-rc`. SQLite (libsqlite3-sys, in the tests' sync server) also writes
+//! its Rust bindings, so it is told to link a library instead of compiling its own. It does not compile the HLSL shaders (`fxc.exe` runs only on
 //! Windows), link, or run anything.
 
 use crate::util::{self, cargo};
@@ -35,7 +36,9 @@ pub fn run(args: &[String]) -> Result<()> {
             .args(targets)
             .args(&overrides)
             .args(["--", "-D", "warnings"])
-            .env("RC", &rc);
+            .env("RC", &rc)
+            .env("LIBSQLITE3_SYS_USE_PKG_CONFIG", "1")
+            .env("SQLITE3_LIB_DIR", "not-linked");
         util::run(&mut cmd)?;
     }
     Ok(())
