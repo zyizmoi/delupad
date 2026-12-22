@@ -861,7 +861,8 @@ fn note_page_offscreen() {
 /// Delu Sync native-frame captures for side-by-side mockup comparisons
 /// (review M4: evidence from the real native screens, not the web preview).
 /// macOS only, inert unless `DSYNC_SHOT` names a PNG. Env: `DSYNC_SCREEN`
-/// (off, off-advanced, no-server, on, on-advanced, git-warning, removed, consent, recovery,
+/// (off, off-advanced, no-server, on, on-advanced, git-warning, removed, went-back,
+/// went-back-removed, unknown-device, server-full, consent, recovery,
 /// add, approve, join, join-waiting, join-done, consent-join, recover,
 /// recover-working, recover-done, consent-recover, remove, delete),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
@@ -1034,7 +1035,14 @@ fn dsync_offscreen() {
     }
     if matches!(
         screen.as_str(),
-        "on" | "on-advanced" | "git-warning" | "removed" | "mass-paused"
+        "on" | "on-advanced"
+            | "git-warning"
+            | "removed"
+            | "mass-paused"
+            | "went-back"
+            | "went-back-removed"
+            | "unknown-device"
+            | "server-full"
     ) {
         ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, 17));
         cx.run_until_parked();
@@ -1081,6 +1089,36 @@ fn dsync_offscreen() {
         ws.update(&mut cx, |w, cx| {
             w.sync.native.delu_removed = true;
             w.sync.native.delu_failed = Some("This device was removed from Delu Sync.".into());
+            cx.notify();
+        });
+    }
+    if matches!(
+        screen.as_str(),
+        "went-back" | "went-back-removed" | "unknown-device" | "server-full"
+    ) {
+        use crate::delu_sync::dsync::DeluFailure;
+        let why = match screen.as_str() {
+            "unknown-device" => DeluFailure::UnknownDevice,
+            "server-full" => DeluFailure::ServerFull,
+            _ => DeluFailure::ServerWentBack,
+        };
+        ws.update(&mut cx, |w, cx| {
+            let n = &mut w.sync.native;
+            n.delu_stopped = why != DeluFailure::ServerFull;
+            n.delu_unknown_device = why == DeluFailure::UnknownDevice;
+            n.delu_went_back = (why == DeluFailure::ServerWentBack).then(|| {
+                if screen == "went-back-removed" {
+                    vec![delu_sync::client::RemovedDevice {
+                        fingerprint: "abc".into(),
+                        name: "Pixel 9".into(),
+                    }]
+                } else {
+                    Vec::new()
+                }
+            });
+            n.delu_failed = Some(why.sentence("sync.example.com"));
+            w.sync.status =
+                crate::delu_sync::model::Status::Failed(why.sentence("sync.example.com"));
             cx.notify();
         });
     }

@@ -190,6 +190,11 @@ pub(crate) struct Native {
     /// newer than this build understands. No rounds (and no signed requests)
     /// run while set (M2).
     pub(crate) delu_stopped: bool,
+    /// Stopped because the server went back in time: the removed devices it
+    /// lists again. The Settings block offers Merge and sync.
+    pub(crate) delu_went_back: Option<Vec<delu_sync::client::RemovedDevice>>,
+    /// Stopped because the server has no record of this device.
+    pub(crate) delu_unknown_device: bool,
     /// Consecutive failed rounds, for the retry backoff (reset on success).
     pub(crate) delu_failures: u32,
     /// H2: the last round paused on a mass delete (empty-looking folder),

@@ -153,6 +153,29 @@ pub(crate) fn outcome_sentence(
     parts.join(" ")
 }
 
+/// Under "Syncing stopped" when the server went back in time, before the
+/// press that carries on from it.
+pub(crate) const MERGE_EXPLAINED: &str = "Nothing gets deleted. Notes changed in two places keep both versions, and deleted notes may come back. If you did not restore the server, check it first.";
+
+/// What that screen says about devices this one removed: a restore from
+/// before the removal lets them back in. `back` holds the names of those the
+/// server lists again.
+pub(crate) fn removed_back_sentence(back: &[&str]) -> String {
+    let name = |n: &&str| if n.is_empty() { "A device" } else { n }.to_owned();
+    match back.split_last() {
+        None => "A device you removed may be back.".to_owned(),
+        Some((one, [])) => format!(
+            "{} was removed and is back. Remove it again first, or it can read what this device sends.",
+            name(one)
+        ),
+        Some((last, head)) => format!(
+            "{} and {} were removed and are back. Remove them again first, or they can read what this device sends.",
+            head.iter().map(name).collect::<Vec<_>>().join(", "),
+            name(last)
+        ),
+    }
+}
+
 /// What the consent sheet says about the notes a joining device shares with the synced copy,
 /// before its first sync. None when there are none.
 pub(crate) fn join_preview_sentence(same: usize, differ: usize) -> Option<String> {
@@ -210,6 +233,22 @@ mod tests {
         assert_eq!(
             join_preview_sentence(2, 0).unwrap(),
             "2 notes here are also in the synced copy. They are the same and stay as they are."
+        );
+    }
+
+    #[test]
+    fn removed_devices_that_are_back_are_named() {
+        assert_eq!(
+            removed_back_sentence(&[]),
+            "A device you removed may be back."
+        );
+        assert_eq!(
+            removed_back_sentence(&["Pixel"]),
+            "Pixel was removed and is back. Remove it again first, or it can read what this device sends."
+        );
+        assert_eq!(
+            removed_back_sentence(&["Pixel", "", "Studio"]),
+            "Pixel, A device and Studio were removed and are back. Remove them again first, or they can read what this device sends."
         );
     }
 
