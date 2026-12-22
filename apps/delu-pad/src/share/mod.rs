@@ -339,11 +339,22 @@ impl Sharing {
 
     /// Asks again for every stop the server has not answered.
     pub(crate) fn retry_stops(&mut self, cx: &mut Context<Self>) {
+        self.ask_stops(false, cx);
+    }
+
+    /// The server just answered, so its waiting stops go now. Stops for another server wait
+    /// until the app comes back: nothing says it answers.
+    pub(crate) fn retry_stops_here(&mut self, cx: &mut Context<Self>) {
+        self.ask_stops(true, cx);
+    }
+
+    fn ask_stops(&mut self, here: bool, cx: &mut Context<Self>) {
         let waiting: Vec<(String, String)> = self
             .book
             .links
             .iter()
             .filter(|k| k.stopping && !self.stopping_now.contains(&k.shared.link))
+            .filter(|k| !here || self.book.server.as_deref() == Some(k.server.as_str()))
             .map(|k| (k.shared.link.clone(), k.server.clone()))
             .collect();
         // No key is read while nothing waits.
@@ -465,8 +476,6 @@ impl Sharing {
                         s.book.server = Some(address.as_str().to_owned());
                         s.settings = SettingsState::default();
                         s.adopt(listed, &stored, &HashSet::new(), cx);
-                        // A stop that waited for this server goes now.
-                        s.retry_stops(cx);
                     }
                     Err(e) => s.fail(e, cx),
                 }
@@ -549,6 +558,7 @@ impl Sharing {
                 .collect(),
         );
         self.changed(cx);
+        self.retry_stops_here(cx);
     }
 
     /// Stops every link of the server, here and made elsewhere. The task says whether the server

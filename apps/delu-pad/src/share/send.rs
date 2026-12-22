@@ -212,6 +212,7 @@ impl Sharing {
         let Some(kept) = self.book.get_mut(link).filter(|k| !k.stopping) else {
             return;
         };
+        let answered = result.is_ok();
         if matches!(result, Err(Refusal::Stopped)) {
             self.book.forget(link);
         } else {
@@ -223,6 +224,9 @@ impl Sharing {
             };
         }
         self.changed(cx);
+        if answered {
+            self.retry_stops_here(cx);
+        }
     }
 }
 
@@ -808,6 +812,8 @@ impl Workspace {
                 s.changed(cx);
                 if stopping {
                     s.retry_stops(cx);
+                } else {
+                    s.retry_stops_here(cx);
                 }
             });
             let _ = this.update(cx, |w, cx| match failed {

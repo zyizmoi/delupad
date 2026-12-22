@@ -16,7 +16,7 @@ use delu_sync_server::http_axum::{AxumState, router};
 use delu_sync_server::share::{ReaderFiles, ShareLimits, ShareStore, Sharing as ServerSharing};
 use delu_sync_server::{CreationGate, Limits, ServerConfig};
 use futures::channel::oneshot;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 
 use super::{open_files, track_test_dir};
 use crate::app::{Confirm, Workspace};
@@ -1054,10 +1054,74 @@ fn a_stop_left_for_a_removed_server_says_how_to_finish_it(cx: &mut TestAppContex
         "{sheet}"
     );
     rig.wire.cut.store(false, Ordering::SeqCst);
+    // Another server answering says nothing about the removed one: it is not asked.
+    let other = origin.replace("127.0.0.1", "localhost");
+    rig.wire.take();
+    cx.update(|_, cx| {
+        sharing(cx).update(cx, |s, cx| s.set_server(&other, PASSWORD.to_owned(), cx));
+    });
+    wait(cx, 3);
+    let sent = rig.wire.take();
+    assert!(!sent.iter().any(|r| r.starts_with("Delete ")), "{sent:?}");
     cx.update(|_, cx| {
         sharing(cx).update(cx, |s, cx| s.set_server(&origin, PASSWORD.to_owned(), cx));
     });
     wait(cx, 3);
     assert_eq!(read(&url), None);
     assert_eq!(link(cx), None);
+}
+
+/// Once the server answers anything, a stop that waits for it goes: the person need not leave
+/// the app and come back.
+#[gpui::test]
+fn a_waiting_stop_goes_once_the_server_answers(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let stop_offline = |cx: &mut VisualTestContext| {
+        rig.wire.cut.store(true, Ordering::SeqCst);
+        let made = link(cx).expect("kept").shared.link;
+        cx.update(|_, cx| sharing(cx).update(cx, |s, cx| s.stop(&[made], cx)));
+        cx.run_until_parked();
+        rig.wire.cut.store(false, Ordering::SeqCst);
+    };
+    // Settings › Sharing asks the server for its list.
+    let url = rig.make(cx);
+    stop_offline(cx);
+    cx.update(|_, cx| sharing(cx).update(cx, |s, cx| s.refresh_list(cx)));
+    wait(cx, 3);
+    assert_eq!(read(&url), None);
+    assert_eq!(link(cx), None);
+    // Make link reaches it.
+    let url = rig.make(cx);
+    stop_offline(cx);
+    rig.press_make(cx);
+    wait(cx, 3);
+    assert_eq!(read(&url), None);
+    assert_eq!(rig.server_links(), 1);
+}
+
+/// The sheet that asks about live links has three buttons with long labels: all of them stay on
+/// the card, also in the smallest window.
+#[gpui::test]
+fn the_remove_server_buttons_stay_on_the_card(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    for side in [1200., 480.] {
+        cx.simulate_resize(size(px(side), px(side)));
+        rig.ws.update(cx, |w, cx| {
+            w.confirm = Some(Confirm::RemoveShareServer {
+                live: 12,
+                unreachable: false,
+                asked: Vec::new(),
+            });
+            cx.notify();
+        });
+        wait(cx, 1);
+        let card = cx.debug_bounds("dialog-card").expect("card");
+        for name in ["confirm-cancel", "confirm-leave-links", "confirm-ok"] {
+            let button = cx.debug_bounds(name).expect(name);
+            assert!(
+                button.left() >= card.left() && button.right() <= card.right(),
+                "{name} at {side}: {button:?} leaves {card:?}"
+            );
+        }
+    }
 }

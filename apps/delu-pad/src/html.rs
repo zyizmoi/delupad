@@ -84,6 +84,8 @@ body { max-width: 720px; margin: 0 auto; padding: 40px 24px 64px; font-family: -
 .scroll { overflow-x: auto; margin: 16px 0; }
 .scroll table { max-width: none; margin: 0; }
 .mathb { overflow-x: auto; }
+/* Code scrolls sideways as in the app: a printed page has to break its lines, a screen does not. */
+pre { white-space: pre; word-break: normal; overflow-x: auto; }
 footer { margin-top: 64px; font-size: 13px; line-height: 20px; color: #737477; text-align: center; }
 @media (max-width: 600px) {
   body { padding: 20px 16px 48px; }
@@ -1095,6 +1097,22 @@ mod tests {
             },
             RichText::default(),
         )
+    }
+
+    /// Code on a narrow screen scrolls; breaking it anywhere split words in two. The printed
+    /// page still breaks, since it cannot scroll.
+    #[test]
+    fn a_shared_page_scrolls_code_and_a_printed_one_breaks_it() {
+        let scrolls = "pre { white-space: pre; word-break: normal; overflow-x: auto; }";
+        assert!(shared(Vec::new()).page.html.contains(scrolls));
+        let printed = to_html(
+            &Document {
+                title: RichText::plain("T"),
+                ..Document::default()
+            },
+            &Options { sub_pages: &[] },
+        );
+        assert!(!printed.contains(scrolls));
     }
 
     #[test]

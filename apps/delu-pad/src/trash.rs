@@ -1550,6 +1550,10 @@ impl Workspace {
                 | Confirm::CommentSaveFailed
                 | Confirm::Migrate(_)
                 | Confirm::RemoveData(_)
+                | Confirm::RemoveShareServer {
+                    unreachable: false,
+                    ..
+                }
         );
         // The focus goes to the button ↩ answers (`autofocus`): 取消 on one that deletes or empties (Radix's
         // AlertDialog focuses Cancel), so a stray ↩ never throws anything away; the action on the others.
@@ -1583,11 +1587,13 @@ impl Workspace {
             .title(title)
             .description(body)
             .footer(
+                // Buttons that do not fit the card (long labels, a small window) take a second row.
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
+                    .justify_end()
                     .gap(px(8.))
-                    .child(div().flex_1())
                     .child(
                         Button::outline("confirm-cancel")
                             .debug_name("confirm-cancel")
