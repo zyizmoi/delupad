@@ -184,6 +184,7 @@ Check two things as well:
 
 - **A device you removed after the backup was made is back.** A device that knows of the removal names it, and **Merge and sync** removes it again with a new key before anything is sent. A device that knows of no removal points you at the device list.
 - **A device you added after the backup was made is unknown to the server.** It says so. Press **Add this device again**.
+- **A device added after the restore has changed the key**, for instance by removing another. An older device cannot tell it from a removed device under a new name, so **Merge and sync** takes nothing and says "Syncing stopped: the sync key was changed by a device this one doesn't know." If you added that device, press **Add this device again** and get the code from it. What you wrote on the older device is kept and sent. If you added no device, do not add this one again: someone else may be using your server.
 
 If you did not restore the server, find out why it went back before you press anything.
 

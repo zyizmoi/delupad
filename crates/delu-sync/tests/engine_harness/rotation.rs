@@ -610,7 +610,9 @@ fn left_behind(error: &EngineError) -> bool {
         EngineError::Client(ClientError::Rejected { code, .. }) => {
             code == "revoked" || code == "bad_signature"
         }
-        EngineError::Client(ClientError::Crypto(delu_crypt::Error::NotWrapped)) => true,
+        EngineError::Client(
+            ClientError::Crypto(delu_crypt::Error::NotWrapped) | ClientError::UnfamiliarSigner,
+        ) => true,
         _ => false,
     }
 }

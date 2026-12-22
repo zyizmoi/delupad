@@ -52,6 +52,11 @@ pub enum ClientError {
         "Your sync server is older than this app. Update the server to keep syncing. Your notes are unchanged."
     )]
     OldServer,
+    /// Carrying on from a server that went back, the newer key is signed by a
+    /// device only that server's lists name: one added since, or a removed one
+    /// under a new name. Nothing is taken either way.
+    #[error("the new key comes from a device this one has never seen")]
+    UnfamiliarSigner,
     /// The HTTP or secret-store transport failed.
     #[error(transparent)]
     Transport(#[from] PortError),

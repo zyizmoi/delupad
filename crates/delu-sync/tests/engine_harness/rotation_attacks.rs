@@ -440,3 +440,49 @@ fn a_removed_device_added_back_syncs_again() {
     assert_eq!(w.read(0, "offline.md"), "written while removed\n");
     assert_eq!(w.read(1, "old.md"), "from before\n");
 }
+
+/// The server is restored, and a device added since changes the key. An older
+/// device cannot tell it from a removed one under a new name, takes nothing,
+/// and is told which way leads on. What was written there since the stop is
+/// still there, and is sent once it is added again.
+#[test]
+fn a_key_from_a_device_added_after_a_restore_is_named_as_one_never_seen() {
+    let mut w = World::new(3);
+    w.write(0, "shared.md", "one\nthe line\nthree\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("settle");
+    }
+    let backup = w.h.backup();
+    w.remove(0, 2).expect("removed");
+    w.h.restore(&backup);
+    let new = w.add(1);
+    w.round(new).expect("joins");
+    w.remove_as_shown(new, 1);
+    w.write(new, "shared.md", "one\nfrom the new device\nthree\n");
+    w.round(new).expect("sends");
+    assert!(matches!(w.round(0), Err(EngineError::Rollback)));
+    let refused = w.merge(0);
+    assert!(
+        matches!(
+            refused,
+            Err(EngineError::Client(ClientError::UnfamiliarSigner))
+        ),
+        "{refused:?}"
+    );
+    w.write(0, "shared.md", "one\nfrom the old device\nthree\n");
+    w.write(0, "offline.md", "written while stopped\n");
+    w.add_again(0, &[new]);
+    for device in [0, new, 0] {
+        w.round(device).expect("syncs");
+    }
+    for device in [0, new] {
+        let text = w.files_text(device);
+        for line in [
+            "from the old device",
+            "from the new device",
+            "written while stopped",
+        ] {
+            assert!(text.contains(line), "{device} lost {line}: {text}");
+        }
+    }
+}

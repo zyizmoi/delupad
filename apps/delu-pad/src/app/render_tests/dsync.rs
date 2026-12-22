@@ -1181,6 +1181,7 @@ mod restored_server {
                 DeluFailure::Unreachable,
                 DeluFailure::UncheckedKey,
                 DeluFailure::LeftOut,
+                DeluFailure::NewSigner,
             ] {
                 set_stop(Some(why.clone()), &app.root);
                 app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
@@ -1232,6 +1233,7 @@ mod restored_server {
             DeluFailure::ServerFull,
             DeluFailure::UncheckedKey,
             DeluFailure::LeftOut,
+            DeluFailure::NewSigner,
         ]
         .into_iter()
         .flat_map(|why| {
@@ -1259,7 +1261,7 @@ mod restored_server {
             let add_again = app.cx.debug_bounds("delu-add-again");
             assert_eq!(
                 add_again.is_some(),
-                why == DeluFailure::LeftOut,
+                matches!(why, DeluFailure::LeftOut | DeluFailure::NewSigner),
                 "{why:?}, {sign}"
             );
             if let Some(button) = add_again {

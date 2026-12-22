@@ -193,7 +193,23 @@ impl<R: RandomSource + Send> Client<'_, R> {
                     .filter(|ed| follow.recovery.is_none() || *ed != session.identity.ed_pub())
                     .collect();
                 if epoch > common {
-                    key = record.open(vault_id, epoch, &trusted, &key, reader, secret)?;
+                    key = match record.open(vault_id, epoch, &trusted, &key, reader, secret) {
+                        Ok(key) => key,
+                        Err(delu_crypt::Error::BadSignature) if follow.rewind => {
+                            let named: Vec<[u8; 32]> = listed
+                                .iter()
+                                .filter_map(signer_of)
+                                .filter(|(fp, _)| !removed.contains(fp) && !barred.contains(fp))
+                                .map(|(_, ed)| ed)
+                                .collect();
+                            return Err(if record.signed_by(vault_id, &named) {
+                                ClientError::UnfamiliarSigner
+                            } else {
+                                delu_crypt::Error::BadSignature.into()
+                            });
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
                     links.push(record.link().clone());
                     keys.push(key.clone());
                     for list in lists.iter().filter(|list| list.epoch == epoch) {

@@ -1139,6 +1139,9 @@ pub(crate) enum DeluFailure {
     /// Another device changed the sync key without this one. Only adding
     /// this device again gets it the new key.
     LeftOut,
+    /// Merge and sync met a key from a device this one has never seen
+    /// (§7.2): adding this device again from it is the way on.
+    NewSigner,
     /// Another device asked the server to delete the vault (410
     /// `vault_deleting`); it can still be cancelled within the grace.
     VaultDeleting,
@@ -1168,7 +1171,8 @@ impl DeluFailure {
             | Self::DamagedState
             | Self::UpdateNeeded
             | Self::UncheckedKey
-            | Self::LeftOut => true,
+            | Self::LeftOut
+            | Self::NewSigner => true,
             Self::Gated
             | Self::WrongRecoveryKey
             | Self::WrongCode
@@ -1239,6 +1243,10 @@ impl DeluFailure {
                 "This server sent a key that Delupad could not check, so syncing stopped. Your notes are unchanged. Check the server address, or ask whoever runs the server."
                     .to_owned()
             }
+            Self::NewSigner => {
+                "Syncing stopped: the sync key was changed by a device this one doesn't know. Your notes are unchanged. If you added a device after restoring the server, use that device to add this one again. If you didn't, don't add it: someone else may be using your server."
+                    .to_owned()
+            }
             Self::LeftOut => {
                 "This device was left out when the sync key changed, so syncing stopped here. Your notes are unchanged."
                     .to_owned()
@@ -1307,6 +1315,7 @@ pub(crate) fn failure_of_client(
         ClientError::Pending => DeluFailure::Expired,
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
+        ClientError::UnfamiliarSigner => DeluFailure::NewSigner,
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -1379,6 +1388,7 @@ pub(crate) fn retry_edit_at(
         | DeluFailure::UnknownDevice
         | DeluFailure::UncheckedKey
         | DeluFailure::LeftOut
+        | DeluFailure::NewSigner
         | DeluFailure::UpdateNeeded
         | DeluFailure::MassDeletePaused(_) => (None, failures_before),
         DeluFailure::RateLimited { retry_after_secs } => {
@@ -3216,11 +3226,18 @@ mod flow_tests {
             DeluFailure::UncheckedKey
         );
         assert_eq!(crypto(delu_crypt::Error::NotWrapped), DeluFailure::LeftOut);
+        assert_eq!(
+            failure_of_engine(&delu_sync::engine::EngineError::Client(
+                delu_sync::client::ClientError::UnfamiliarSigner,
+            )),
+            DeluFailure::NewSigner
+        );
         for stop in [
             DeluFailure::UnknownDevice,
             DeluFailure::ServerWentBack,
             DeluFailure::UncheckedKey,
             DeluFailure::LeftOut,
+            DeluFailure::NewSigner,
         ] {
             assert_eq!(super::retry_edit_at(&stop, 0, now).0, None);
         }
@@ -4336,6 +4353,7 @@ mod flow_tests {
             identity: session_a.identity.cloned(),
             vault_key: session_a.vault_key.clone(),
             recovery_public: session_a.recovery_public,
+            recovery_from: session_a.recovery_from.clone(),
             links: session_a.links.clone(),
             record: session_a.record.clone(),
         };

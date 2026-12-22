@@ -500,7 +500,11 @@ impl Workspace {
                     busy || p.delu_paused,
                     cx,
                 ),
-                Some(why @ (DeluFailure::UnknownDevice | DeluFailure::LeftOut)) => {
+                Some(
+                    why @ (DeluFailure::UnknownDevice
+                    | DeluFailure::LeftOut
+                    | DeluFailure::NewSigner),
+                ) => {
                     let again = crate::settings::button("delu-add-again", "Add this device again")
                         .debug_name("delu-add-again")
                         .on_click(cx.listener(|w, _, _, cx| {
@@ -2585,6 +2589,7 @@ impl Workspace {
                         | DeluFailure::UnknownDevice
                         | DeluFailure::UncheckedKey
                         | DeluFailure::LeftOut
+                        | DeluFailure::NewSigner
                 ) {
                     n.delu_stopped = true;
                 }
