@@ -16,6 +16,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - A picture whose path has spaces, written in angle brackets, now shows.
 - Pasting no longer turns ordinary text into a code block because of one word
   of code or a stray line of backticks.
+- In a Markdown note, typing "1. " on a heading keeps the text instead of
+  showing numbering the file cannot save.
 - A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
   is a formula when you type it, paste it or open a file. Amounts such as
   `$5 and $10` stay as text.

@@ -1326,6 +1326,7 @@ impl Editor {
         self.created = row.created;
         self.info = row.info;
         self.markdown = row.markdown;
+        self.core.markdown_file = row.markdown;
         self.cat_pinned = !row.catalogue_closed;
         self.set_read_only(row.reading || follower_read_only, cx);
         cx.notify();

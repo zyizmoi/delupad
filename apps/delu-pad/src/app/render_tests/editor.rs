@@ -99,6 +99,41 @@ fn the_block_menu_acts_on_every_selected_block(cx: &mut TestAppContext) {
     });
 }
 
+/// A Markdown file cannot keep heading numbers, so "1. " typed on its heading stays text.
+#[gpui::test]
+fn a_number_typed_on_a_markdown_heading_stays_text(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "## Plan\n");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            let heading = e.core.doc.blocks[0].id;
+            e.core.sel = Selection::caret(Pos::new(heading, 0));
+            window.focus(&gpui::Focusable::focus_handle(e, cx), cx);
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("1. ");
+    draw(cx, &ws, (1440., 900.));
+    ed.read_with(cx, |e, _| {
+        let b = &e.core.doc.blocks[0];
+        assert!(
+            matches!(
+                b.kind,
+                BlockKind::Heading {
+                    level: 2,
+                    seq_auto: false
+                }
+            ),
+            "{:?}",
+            b.kind
+        );
+        assert_eq!(b.text.text, "1. Plan");
+    });
+}
+
 /// Past the save delay, then a flush: what the file holds is what the app would keep.
 fn save_now(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     cx.executor().advance_clock(crate::app::SAVE_DELAY * 2);

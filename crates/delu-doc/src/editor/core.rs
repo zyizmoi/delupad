@@ -751,6 +751,9 @@ pub struct Core {
     /// Backspace at the start of the body merges the first paragraph into the
     /// title and moves the caret there (设置 › 退格键回到标题).
     pub backspace_to_title: bool,
+    /// The note is a Markdown file, which cannot keep heading numbers: a number typed on a
+    /// heading stays text.
+    pub markdown_file: bool,
     /// Where the caret last typed between a `$` / `$$` pair (#69): the pair
     /// becomes an equation once the caret leaves it (`equation_on_leave`).
     typed_in_equation: Option<Pos>,
@@ -1004,6 +1007,7 @@ impl Core {
             path_misses: Cell::new((0, 1)),
             notice: None,
             backspace_to_title: false,
+            markdown_file: false,
             split_seam: None,
             typed_in_equation: None,
             group: EditGroup(None),
@@ -8006,7 +8010,7 @@ impl Core {
             let n: u32 = num.parse().ok()?;
             // On a heading, "1. " switches on heading auto-numbering instead.
             if let BlockKind::Heading { level, .. } = cur {
-                return Some(BlockKind::Heading {
+                return (!self.markdown_file).then_some(BlockKind::Heading {
                     level: *level,
                     seq_auto: true,
                 });
@@ -11285,6 +11289,17 @@ mod tests {
                 seq_auto: true
             })
         ));
+    }
+
+    /// A `.md` note cannot keep heading numbers: the typed number stays text.
+    #[test]
+    fn a_number_on_a_markdown_files_heading_stays_text() {
+        let mut c = doc("<title>T</title><h2></h2>");
+        c.markdown_file = true;
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "1. ");
+        assert_eq!(xml(&c), "<title>T</title>\n<h2>1. </h2>\n");
     }
 
     #[test]
