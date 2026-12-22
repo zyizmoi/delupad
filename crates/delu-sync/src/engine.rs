@@ -37,11 +37,20 @@ use crate::planner::{
     TextLoader, plan_paths,
 };
 
-/// The empty-scan mass-delete guard pauses a round only when the
-/// base holds more synced paths than this (D2, sync-removed-notes
-/// §2.6): below the floor, deleting everything is a legitimate user
-/// action and proceeds (a one-note library stays deletable).
-pub const MASS_DELETE_FLOOR: usize = 8;
+/// The fewest deletes that pause a round for being most of the library
+/// (more than half of the synced files). Deleting every synced file
+/// pauses whatever the count.
+const MOST_DELETES_FLOOR: usize = 3;
+
+/// The notes a joining device holds under the same name as the synced
+/// copy, counted before its first round ([`SyncEngine::join_preview`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct JoinPreview {
+    /// Notes with the same text on both sides: they stay as they are.
+    pub same: usize,
+    /// Notes that differ: the round keeps both versions inside the note.
+    pub differ: usize,
+}
 
 /// Why a sync round failed.
 #[derive(Debug, thiserror::Error)]
@@ -78,18 +87,16 @@ pub enum EngineError {
     /// Stored engine state is malformed.
     #[error("sync state is malformed")]
     BadState,
-    /// The empty-scan mass-delete guard refused the round before
-    /// applying anything (sync-removed-notes §2.6, D2): the local
-    /// scan found no synced files while the base holds more than
-    /// [`MASS_DELETE_FLOOR`] — almost certainly a wiped or
-    /// unmounted library, not a user deleting everything. Nothing
-    /// was applied; confirm the delete (or fix the mount), allow it
-    /// with `set_allow_mass_delete(true)`, and round again.
-    #[error("refusing to sync an empty library over {base} synced files (mass delete paused)")]
+    /// The mass-delete guard refused the round before anything was
+    /// applied or sent: it would delete every synced file, or most of
+    /// them, on the other devices, as a wiped or unmounted library
+    /// would. Confirm the delete (or put the files back), allow it with
+    /// `set_allow_mass_delete(true)`, and round again.
+    #[error("refusing to delete {deletes} of {base} synced files (mass delete paused)")]
     MassDeletePaused {
-        /// Synced paths the empty scan would delete.
+        /// Synced files the round would delete on the other devices.
         deletes: usize,
-        /// Synced paths in the base manifest.
+        /// Synced files in the base manifest.
         base: usize,
     },
 }
@@ -509,6 +516,62 @@ pub fn is_synced(path: &str) -> bool {
     true
 }
 
+/// The files this round would delete on the other devices: synced
+/// files gone from this folder and unchanged elsewhere (an edit there
+/// beats the delete, §4). A file whose bytes now sit under a new name
+/// was renamed or moved, not deleted.
+fn outgoing_deletes<'a>(
+    base: &'a BTreeMap<String, ManifestEntry>,
+    local: &BTreeMap<String, LocalFile>,
+    theirs: &BTreeMap<String, ManifestEntry>,
+) -> Vec<&'a str> {
+    let mut moved: HashMap<&str, usize> = HashMap::new();
+    for (path, file) in local {
+        if !base.contains_key(path) {
+            *moved.entry(file.hash.as_str()).or_default() += 1;
+        }
+    }
+    base.iter()
+        .filter(|(path, entry)| {
+            !local.contains_key(*path) && theirs.get(*path).is_some_and(|t| t.h == entry.h)
+        })
+        .filter(|(_, entry)| match moved.get_mut(entry.h.as_str()) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                false
+            }
+            _ => true,
+        })
+        .map(|(path, _)| path.as_str())
+        .collect()
+}
+
+/// Whether `path` is one the person sees in the folder: a note or a file
+/// of theirs, not one in a hidden folder (`.delu/`, `.assets/`).
+fn is_shown(path: &str) -> bool {
+    !path.split('/').any(|part| part.starts_with('.'))
+}
+
+/// The deletes and the synced files they are counted against, when this
+/// round would delete all or most of them. The shown files are judged on
+/// their own first: a file manager that removes every note leaves the
+/// hidden folders, which must not make up for the notes.
+fn mass_delete(
+    outgoing: &[&str],
+    base: &BTreeMap<String, ManifestEntry>,
+    local: &BTreeMap<String, LocalFile>,
+) -> Option<(usize, usize)> {
+    let counted: [fn(&str) -> bool; 2] = [is_shown, |_| true];
+    counted.into_iter().find_map(|counts| {
+        let gone = outgoing.iter().filter(|path| counts(path)).count();
+        let synced = base.keys().filter(|path| counts(path)).count();
+        let none_left = !local.keys().any(|path| counts(path));
+        let every = gone > 0 && (gone == synced || none_left);
+        let most = gone >= MOST_DELETES_FLOOR && gone * 2 > synced;
+        (every || most).then_some((gone, synced))
+    })
+}
+
 fn state_key(vault: delu_crypt::VaultId) -> String {
     format!("state/{vault}")
 }
@@ -622,9 +685,8 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         }
     }
 
-    /// Allow the next rounds to sync an empty local scan over a base
-    /// larger than [`MASS_DELETE_FLOOR`] (the user confirmed the
-    /// mass delete, §2.6).
+    /// Allow the next rounds to delete every synced file, or most of
+    /// them, on the other devices (the person confirmed the deletes).
     pub fn set_allow_mass_delete(&mut self, allow: bool) {
         self.allow_mass_delete = allow;
     }
@@ -2164,6 +2226,42 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         Ok(restored)
     }
 
+    /// Counts the notes this folder shares with the synced copy, for the
+    /// screen that asks before the first round. It only reads: no file in
+    /// the folder changes and nothing is uploaded.
+    ///
+    /// # Errors
+    /// [`EngineError`] on transport, graph, manifest, crypto or vault failure.
+    pub async fn join_preview(&mut self) -> Result<JoinPreview, EngineError> {
+        let mut state = self.load_state().await?;
+        let cursor = state.cursor.clone();
+        let (mut graph, ..) = self.pull_feed(&mut state, &cursor, None).await?;
+        let folded = fold(&graph)?;
+        let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
+        let (local, ..) = self
+            .scan_local(&state.local_index, state.last_scan_ms)
+            .await?;
+        let mut preview = JoinPreview::default();
+        for (path, file) in &local {
+            let is_note = crate::strategy::classify(path)
+                == crate::strategy::MergeStrategy::Markdown3Way
+                && !crate::strategy::is_own_file(path);
+            let Some(theirs) = remote.files.get(path).filter(|_| is_note) else {
+                continue;
+            };
+            if theirs.h == file.hash {
+                preview.same += 1;
+            } else if state
+                .snapshot
+                .get(path)
+                .is_none_or(|base| base.h != file.hash && base.h != theirs.h)
+            {
+                preview.differ += 1;
+            }
+        }
+        Ok(preview)
+    }
+
     /// One sync round: resend pending, pull, merge, apply, pull commit,
     /// push, push commit (§7.4 round transaction revision).
     ///
@@ -2477,16 +2575,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let (local, new_index, scan1_ms) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
-        // Mass-delete guard (§2.6, D2): an empty local scan over a
-        // base larger than the floor pauses before anything is
-        // applied — a wiped or unmounted library must not sync as
-        // "delete everything". The post-round Trash pass therefore
-        // sees no diff for a paused round and does nothing.
-        if !self.allow_mass_delete && local.is_empty() && state.snapshot.len() > MASS_DELETE_FLOOR {
-            return Err(EngineError::MassDeletePaused {
-                deletes: state.snapshot.len(),
-                base: state.snapshot.len(),
-            });
+        // Mass-delete guard: a wiped or unmounted library must not sync
+        // as "delete everything". It pauses before anything is applied
+        // or sent, so the post-round Trash pass sees no diff either.
+        let outgoing = outgoing_deletes(&state.snapshot, &local, &remote.files);
+        if !self.allow_mass_delete
+            && let Some((deletes, base)) = mass_delete(&outgoing, &state.snapshot, &local)
+        {
+            return Err(EngineError::MassDeletePaused { deletes, base });
         }
         // Planner inputs are hash-only; texts load on demand for paths
         // both sides changed, through the loader map filled below.
