@@ -118,6 +118,7 @@ fn rig<'a>(cx: &'a mut TestAppContext, files: &[(&str, &str)]) -> (Rig, &'a mut 
         .iter()
         .map(|(n, t)| ((*n).to_owned(), (*t).to_owned()))
         .collect();
+    let names_first = files[0].0.clone();
     let (ws, cx) = open_files(cx, &files);
     let data = std::env::temp_dir().join(format!("delu-share-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&data).expect("server folder");
@@ -156,11 +157,19 @@ fn rig<'a>(cx: &'a mut TestAppContext, files: &[(&str, &str)]) -> (Rig, &'a mut 
         cut: AtomicBool::new(false),
         sent: Mutex::default(),
     });
-    let library = ws.read_with(cx, |w, _| {
-        let id = w.current.clone().expect("a note is open");
-        let file = w.store.file_path(&id).expect("its file");
+    // The first of `files` is the open note, whichever the library lists first.
+    let first = format!("{}.md", names_first);
+    let library = ws.update_in(cx, |w, window, cx| {
+        let (id, file) = w
+            .entries
+            .iter()
+            .filter_map(|e| Some((e.id.clone(), w.store.file_path(&e.id)?)))
+            .find(|(_, file)| file.ends_with(&first))
+            .expect("listed");
+        w.open(&id, window, cx);
         file.parent().expect("the library").to_path_buf()
     });
+    cx.run_until_parked();
     let through = wire.clone();
     cx.update(|_, cx| {
         sharing(cx).update(cx, |s, cx| {
@@ -426,6 +435,12 @@ fn two_files_with_one_id_send_nothing_and_are_named(cx: &mut TestAppContext) {
     let url = rig.make(cx);
     let text = rig.text("Parking.md") + "\nOnly in the copy.\n";
     std::fs::write(rig.file("Parking copy.md"), text).expect("copy");
+    // The next change of either is what would go out.
+    std::fs::write(
+        rig.file("Parking.md"),
+        rig.text("Parking.md") + "\nEdited since.\n",
+    )
+    .expect("edited");
     rig.changed_outside(cx);
     let Some(Wait::TwoFiles(a, b)) = link(cx).and_then(|k| k.wait) else {
         panic!("{:?}", link(cx));
@@ -433,7 +448,7 @@ fn two_files_with_one_id_send_nothing_and_are_named(cx: &mut TestAppContext) {
     let mut names = [a, b];
     names.sort();
     assert_eq!(names, ["Parking copy.md", "Parking.md"]);
-    assert!(!shows(&url, "Only in the copy"));
+    assert!(!shows(&url, "Only in the copy") && !shows(&url, "Edited since"));
 }
 
 #[gpui::test]
@@ -451,7 +466,7 @@ fn a_note_trashed_elsewhere_stops_its_link(cx: &mut TestAppContext) {
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     // As sync leaves a note that another device deleted.
-    let trash = rig.file(".delu/trash");
+    let trash = rig.file(".delu/library/trash");
     std::fs::create_dir_all(&trash).expect("trash");
     std::fs::rename(rig.file("Parking.md"), trash.join("Parking.md")).expect("trashed");
     rig.changed_outside(cx);
@@ -477,6 +492,21 @@ fn deleting_a_linked_note_asks_first_and_stops_the_link(cx: &mut TestAppContext)
     assert!(!rig.file("Parking.md").exists());
     assert_eq!(read(&url), None);
     assert_eq!(link(cx), None);
+}
+
+#[gpui::test]
+fn deleting_a_copy_of_a_linked_note_keeps_its_link(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
+    let url = rig.make(cx);
+    std::fs::write(rig.file("Parking copy.md"), rig.text("Parking.md")).expect("copy");
+    rig.changed_outside(cx);
+    let copy = rig.id_of(cx, "Parking copy.md");
+    rig.ws.update(cx, |w, cx| w.ask_delete(&copy, cx));
+    assert!(rig.ws.read_with(cx, |w, _| w.confirm.is_none()));
+    wait(cx, 3);
+    assert!(!rig.file("Parking copy.md").exists());
+    assert!(shows(&url, "parking quota"));
+    assert!(link(cx).is_some_and(|k| !k.stopping));
 }
 
 #[gpui::test]
