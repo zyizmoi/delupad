@@ -27,5 +27,12 @@ futures = { workspace = true, features = ["executor"] }
 proptest.workspace = true
 dhat = { version = "0.3", default-features = false }
 
+# The restore test runs the self-host server over a real data folder.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+axum = { version = "0.8" }
+delu-sync-server = { workspace = true, features = ["axum"] }
+tempfile.workspace = true
+tokio = { version = "1", features = ["net", "rt-multi-thread"] }
+
 [lints]
 workspace = true

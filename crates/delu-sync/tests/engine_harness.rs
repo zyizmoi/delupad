@@ -22,6 +22,12 @@ fn b64(bytes: &[u8]) -> String {
     delu_crypt::b64_encode(bytes)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "engine_harness/real_server.rs"]
+mod real_server;
+#[path = "engine_harness/server_restore.rs"]
+mod server_restore;
+
 struct FakeClock {
     now: Arc<Mutex<i64>>,
 }
@@ -38,6 +44,15 @@ struct FakeServer {
     now: Arc<Mutex<i64>>,
     rng: LcgRandom,
     fail_manifest_put: Arc<AtomicBool>,
+    /// A server with no room left refuses every PUT with 507.
+    full: Arc<AtomicBool>,
+    /// Every request that reached the server.
+    requests: usize,
+    /// Manifest PUTs are answered with this status and code instead.
+    refuse_manifests: Option<(u16, &'static str)>,
+    /// When set, requests go there over loopback instead: a real server
+    /// over its data folder.
+    real: Option<std::net::SocketAddr>,
 }
 
 /// Deterministic xorshift RNG for tests (a cycling byte sequence repeats
@@ -71,6 +86,13 @@ impl HttpClient for FakeHttp {
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
         let server = self.server.clone();
         Box::pin(async move {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let real = server.lock().unwrap().real;
+                if let Some(addr) = real {
+                    return real_server::send(addr, &request);
+                }
+            }
             // Fault injection for the kill-resume test: fail the first
             // manifest PUT once, as if the process died mid-publish.
             {
@@ -86,6 +108,15 @@ impl HttpClient for FakeHttp {
                         body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
                     });
                 }
+            }
+            if request.method == HttpMethod::Put
+                && server.lock().unwrap().full.load(Ordering::SeqCst)
+            {
+                return Ok(HttpResponse {
+                    status: 507,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"storage_full","message":"full"}}"#.to_vec(),
+                });
             }
             let path = request
                 .url
@@ -106,9 +137,23 @@ impl HttpClient for FakeHttp {
                 config,
                 now,
                 rng,
+                requests,
+                refuse_manifests,
                 ..
             } = &mut *guard;
+            *requests += 1;
             let now = *now.lock().unwrap();
+            let refusal = refuse_manifests.filter(|_| {
+                method == "PUT"
+                    && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3)
+            });
+            if let Some((status, code)) = refusal {
+                return Ok(HttpResponse {
+                    status,
+                    headers: vec![],
+                    body: format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#).into_bytes(),
+                });
+            }
             let response = handle(
                 store,
                 config,
@@ -150,6 +195,10 @@ impl Harness {
             now: now.clone(),
             rng: LcgRandom::new(99),
             fail_manifest_put: Arc::new(AtomicBool::new(false)),
+            full: Arc::new(AtomicBool::new(false)),
+            requests: 0,
+            refuse_manifests: None,
+            real: None,
         }));
         Self {
             http: FakeHttp {
@@ -186,6 +235,42 @@ impl Harness {
             .unwrap()
             .fail_manifest_put
             .store(true, Ordering::SeqCst);
+    }
+
+    /// A copy of everything the server holds, as a backup of its folder is.
+    fn backup(&self) -> MemoryStore {
+        self.server.lock().unwrap().store.clone()
+    }
+
+    /// Puts an older copy back: the server has gone back in time.
+    fn restore(&self, backup: &MemoryStore) {
+        self.server.lock().unwrap().store = backup.clone();
+    }
+
+    fn set_full(&self, full: bool) {
+        self.server
+            .lock()
+            .unwrap()
+            .full
+            .store(full, Ordering::SeqCst);
+    }
+
+    fn refuse_manifests(&self, answer: Option<(u16, &'static str)>) {
+        self.server.lock().unwrap().refuse_manifests = answer;
+    }
+
+    fn requests(&self) -> usize {
+        self.server.lock().unwrap().requests
+    }
+
+    /// Moves the clock on, so a long run of rounds stays under the
+    /// server's per-minute limits.
+    fn wait_a_minute(&self) {
+        *self.clock.now.lock().unwrap() += 60_001;
+    }
+
+    fn changes(&self, vault_id: &VaultId) -> usize {
+        self.server.lock().unwrap().store.change_count(vault_id)
     }
 
     fn stored_blob(&self, vault_id: &VaultId, blob: &BlobId) -> Vec<u8> {

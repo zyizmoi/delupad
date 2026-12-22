@@ -378,7 +378,7 @@ type ReplayLog = HashMap<(VaultId, [u8; 16]), Vec<(String, i64)>>;
 
 /// [`Store`] over plain maps. This is the conformance-suite store and the
 /// shape the SQL adapters mirror; it is never the shipped hosting backend.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct MemoryStore {
     vaults: HashMap<VaultId, VaultRecord>,
     devices: HashMap<(VaultId, [u8; 16]), DeviceRecord>,
