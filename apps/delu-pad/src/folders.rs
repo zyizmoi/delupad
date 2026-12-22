@@ -60,28 +60,8 @@ impl Workspace {
             title: crate::model::RichText::plain(title),
             ..Default::default()
         };
-        let made = if parent.is_some() {
-            // In a folder: written into that folder's top-level folder at once.
-            if markdown {
-                self.store.create_markdown_in(&doc, "", parent.as_deref())
-            } else {
-                self.store.create_from_in(&doc, parent.as_deref())
-            }
-        } else if markdown {
-            self.store.create_markdown(&doc, "").and_then(|id| {
-                if let Some(p) = &parent {
-                    self.store.set_parent(&id, Some(p))?;
-                }
-                Ok(id)
-            })
-        } else {
-            self.store.create_from(&doc).and_then(|id| {
-                if let Some(p) = &parent {
-                    self.store.set_parent(&id, Some(p))?;
-                }
-                Ok(id)
-            })
-        };
+        // In a folder it is written into that folder's top-level folder at once.
+        let made = self.store.create_markdown_in(&doc, "", parent.as_deref());
         match made {
             Ok(id) => {
                 self.search_open = false;
@@ -106,13 +86,7 @@ impl Workspace {
                     });
                 }
             }
-            Err(e) => {
-                self.status = crate::app::SaveStatus::Failed(crate::localized_format!(
-                    "新建失败：{}",
-                    "Could not create note: {}",
-                    crate::settings::diagnostic(&e.to_string())
-                ))
-            }
+            Err(e) => self.create_failed(&e, cx),
         }
         self.set_pref(
             |p| p.last_new = if markdown { "markdown" } else { "doc" }.into(),
@@ -130,6 +104,17 @@ impl Workspace {
             ),
         );
         cx.notify();
+    }
+
+    /// Says why no note was made: in the status bar, and in a toast, the only one a phone has.
+    pub(crate) fn create_failed(&mut self, e: &anyhow::Error, cx: &mut Context<Self>) {
+        let said = crate::localized_format!(
+            "新建失败：{}",
+            "Could not create note: {}",
+            crate::settings::diagnostic(&e.to_string())
+        );
+        self.show_toast_kind(crate::ui::ToastKind::Error, &said, cx);
+        self.status = crate::app::SaveStatus::Failed(said);
     }
 
     /// The 快捷新建 type for a document made under `parent`: Markdown in a

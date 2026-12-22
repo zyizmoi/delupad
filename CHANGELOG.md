@@ -15,6 +15,16 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **Check me always answers.** On a page Delu cannot read, it now says why in
   one line instead of doing nothing.
 - A note opened while its folder was still loading could stay without Delu.
+- **New note in a folder's menu gets Delu.** The folder's "…" menu (and a
+  folder card's +) made a note in the old format, which Delu never reads. It
+  makes a Markdown note now.
+- A note already in the old format says so, with a **Convert to Markdown**
+  button in the note. Nothing changes until you press it.
+- Child notes, copies and rescued text are Markdown too. An old-format note
+  keeps its format only where Markdown would drop something of it.
+- A new note named like a deleted or renamed one keeps Delu.
+- One oddly named file no longer turns Delu off for the whole library.
+- When a note cannot be created, the app says so, on a phone too.
 
 ## [0.2.0-beta.5] - 2026-12-21
 

@@ -337,13 +337,98 @@ impl Workspace {
             ),
             Some(e) if !e.meta.markdown => (
                 "the open note is not Markdown",
-                "Delu reads Markdown notes only.",
+                if self.can_become_markdown(&e.id) {
+                    "Delu can\u{2019}t read this older note. Convert it to Markdown first."
+                } else {
+                    "Delu reads Markdown notes only."
+                },
             ),
             Some(_) => (
                 "the open note was never bound",
                 "Delu could not open this note. Open it again to try.",
             ),
         }
+    }
+
+    /// Whether note `id` is one 转换为 Markdown takes: a document, and not a folder's own page.
+    fn can_become_markdown(&self, id: &str) -> bool {
+        self.row_of(id) == id
+            && self
+                .entries
+                .iter()
+                .any(|e| e.id == id && e.meta.kind.is_doc() && !e.meta.local())
+    }
+
+    /// Where Delu's controls would be, a note still in the old format says why they are not,
+    /// and converts when the person presses the button: never by itself.
+    pub(crate) fn old_format_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::app::View;
+        use crate::delu_graph::ui::atoms::c;
+        use crate::delu_theme::Token;
+        use gpui::{
+            FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
+            StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+        };
+        if self.view != View::Doc || self.history.is_some() || self.focus_mode.on() {
+            return None;
+        }
+        let id = self.current.clone()?;
+        let e = self.entries.iter().find(|e| e.id == id)?;
+        if e.meta.markdown || e.meta.local() || !e.meta.kind.is_doc() {
+            return None;
+        }
+        let phone = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        let convert = self.can_become_markdown(&id);
+        let line = div()
+            .id("old-note-line")
+            .debug_selector(|| "old-note-line".into())
+            .flex_none()
+            .min_h(px(if phone { 56. } else { 36. }))
+            .px(px(if phone { 14. } else { 20. }))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .bg(c(Token::Paper2))
+            .border_b_1()
+            .border_color(c(Token::Rule))
+            .font_family(crate::theme::ui_family())
+            .text_size(px(if phone { 13.5 } else { 12.5 }))
+            .line_height(px(17.5))
+            .text_color(c(Token::Ink2))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child("Delu can\u{2019}t read this older note."),
+            )
+            .when(convert, |d| {
+                d.child(crate::design::focus::focusable(
+                    div()
+                        .id("old-note-convert")
+                        .debug_selector(|| "old-note-convert".into())
+                        .role(Role::Button)
+                        .aria_label("Convert to Markdown")
+                        .flex_none()
+                        .h(px(if phone { 44. } else { 24. }))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(c(Token::Rule2))
+                        .bg(c(Token::Raised))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight(650.))
+                        .text_color(c(Token::Ink))
+                        .cursor_pointer()
+                        .child("Convert to Markdown")
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.ask_convert(&id, true, window, cx)
+                        })),
+                    6.,
+                ))
+            });
+        Some(line.into_any_element())
     }
 
     /// Check me on a page Delu does not have: said, never a press that does nothing.
@@ -2263,13 +2348,21 @@ impl Workspace {
         if self.reader.doc.is_none() || self.reader.doc != self.current {
             return false;
         }
-        if let Some(b) = self.reader.bridge.as_mut()
-            && b.rename(&old, path).is_ok()
-        {
+        // Only the open note is listed under `path`, so what the mirror still holds there is of a
+        // note since deleted or renamed away, and makes way.
+        let listed_elsewhere = self
+            .entries
+            .iter()
+            .any(|e| Some(&e.id) != self.current.as_ref() && reader_path(e) == path);
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return false;
+        };
+        let moved = b.rename(&old, path).is_ok()
+            || (!listed_elsewhere && b.release_path(path).is_ok() && b.rename(&old, path).is_ok());
+        if moved {
             self.reader.path = Some(path.to_owned());
-            return true;
         }
-        false
+        moved
     }
 
     fn reader_caret_text(&self, cx: &gpui::App) -> Option<String> {

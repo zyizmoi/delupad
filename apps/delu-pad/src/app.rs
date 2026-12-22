@@ -5269,7 +5269,11 @@ impl Workspace {
             doc.title.text,
             crate::settings::tr("（恢复副本）", " (recovered copy)")
         ));
-        match self.store.create_from(&doc) {
+        let from_markdown = self
+            .current
+            .as_ref()
+            .is_some_and(|id| self.store.is_markdown(id));
+        match self.store.create_copy(&doc, from_markdown) {
             Ok(_) => {
                 self.entries.set(self.store.list());
                 self.sort();
@@ -6314,6 +6318,7 @@ impl Workspace {
                 .children(self.render_history_banner(window, cx))
                 .children(self.consent_banner(cx))
                 .children(self.skip_notice(cx))
+                .children(self.old_format_line(cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
                     // sidebar's room while the pane keeps the width it had; layout stays put until the
