@@ -139,6 +139,7 @@ mod search;
 mod selftest;
 mod tree_keys;
 mod typewriter;
+mod window_frame;
 mod zoom;
 #[cfg(target_family = "wasm")]
 mod selftest {
@@ -293,7 +294,7 @@ pub(crate) fn main_window_options(
         // window has to be opened on it: anywhere else that number means
         // somewhere on another screen (#253).
         display_id,
-        window_background: crate::theme::window_background(),
+        window_background: window_frame::window_background(),
         app_id: Some(crate::APP_ID.into()),
         window_decorations: ui::requested_decorations(),
         titlebar: Some(TitlebarOptions {

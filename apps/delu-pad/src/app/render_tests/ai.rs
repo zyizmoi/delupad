@@ -11217,6 +11217,18 @@ fn under_the_banner_the_phones_sheet_never_repeats_it(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// The permission banner's × is a Tab stop, as its Review is, and ↩ on it hides the banner.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn tab_reaches_the_banners_close(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    held_with_banner(&ws, cx, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| window.focus(&w.focus.clone(), cx));
+    super::graph::tab_to(cx, &ws, "consent-banner-hide");
+    super::graph::activate(cx, &ws, "enter");
+    assert!(cx.debug_bounds("consent-banner").is_none());
+}
+
 /// The bar says "needs your permission", and "permission" beside the lock on a
 /// narrow (touch or overlay) bar. The words never fold and are never cut.
 #[cfg(not(target_family = "wasm"))]

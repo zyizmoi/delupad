@@ -9,6 +9,7 @@
 //! Android; the phone's camera prompt is shown and typed entry always works
 //! beside it (no camera plumbing exists in GPUI yet — see the slice report).
 
+use crate::window_frame::RoundWindow as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -1031,8 +1032,8 @@ impl Workspace {
             return None;
         }
         let spec = self.dsync_sheet(cx)?;
-        let compact =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        let compact = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         if compact {
             return Some(self.dsync_compact_sheet(spec, window, cx));
         }
@@ -1096,8 +1097,8 @@ impl Workspace {
             env!("CARGO_PKG_VERSION")
         );
         let backup_path = format!("format-backups/before-format-{from}-{asked_ms}");
-        let compact =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        let compact = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         if compact {
             return Some(self.epoch_prompt_sheet(from, env!("CARGO_PKG_VERSION"), window, cx));
         }
@@ -1186,8 +1187,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let vh = f32::from(window.viewport_size().height);
-        let vw = f32::from(window.viewport_size().width);
+        let vh = f32::from(crate::window_frame::content(window).size.height);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         // Frame 2's shorter words: no path, no sidecar list (the desktop box
         // keeps both). Key phrases bold, as the mockup's `.lede2 b`.
         let from_words = format!("format version {from}");
@@ -1204,6 +1205,7 @@ impl Workspace {
             .border_t_1()
             .border_color(crate::design::color::border())
             .rounded_t(px(crate::delu_mobile::sheet::RADIUS))
+            .round_window_bottom()
             .shadow(crate::design::shadow::popover())
             .overflow_hidden()
             .occlude()
@@ -1295,6 +1297,7 @@ impl Workspace {
             .inset_0()
             .occlude()
             .bg(crate::design::color::overlay())
+            .round_window()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|w, _, _, cx| w.epoch_prompt_not_now(cx)),
@@ -1306,7 +1309,7 @@ impl Workspace {
             .child(
                 deferred(
                     anchored()
-                        .position(point(px(0.), px(vh)))
+                        .position(crate::window_frame::at(window, 0., vh))
                         .anchor(Anchor::BottomLeft)
                         .child(inner),
                 )
@@ -1422,8 +1425,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let vh = f32::from(window.viewport_size().height);
-        let vw = f32::from(window.viewport_size().width);
+        let vh = f32::from(crate::window_frame::content(window).size.height);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         let mut body_col = div()
             .id("delu-sync-sheet-body")
             .flex_1()
@@ -1452,6 +1455,7 @@ impl Workspace {
             .border_t_1()
             .border_color(crate::design::color::border())
             .rounded_t(px(crate::delu_mobile::sheet::RADIUS))
+            .round_window_bottom()
             .shadow(crate::design::shadow::popover())
             .overflow_hidden()
             .occlude()
@@ -1503,6 +1507,7 @@ impl Workspace {
             .inset_0()
             .occlude()
             .bg(crate::design::color::overlay())
+            .round_window()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|w, _, _, cx| w.dsync_dismiss(cx)),
@@ -1514,7 +1519,7 @@ impl Workspace {
             .child(
                 deferred(
                     anchored()
-                        .position(point(px(0.), px(vh)))
+                        .position(crate::window_frame::at(window, 0., vh))
                         .anchor(Anchor::BottomLeft)
                         .child(inner),
                 )

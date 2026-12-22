@@ -5,6 +5,7 @@
 
 use crate::design::focus::HoldsFocus as _;
 use crate::nav_history::BackLayer;
+use crate::window_frame::RoundWindow as _;
 use delu_graph::{EdgeType, Endpoint, Hop, NoteKey};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -330,6 +331,19 @@ pub(crate) fn folder_of(path: &str) -> String {
     path.rsplit_once('/')
         .map(|(d, _)| d.rsplit('/').next().unwrap_or(d).to_owned())
         .unwrap_or_default()
+}
+
+/// What this device's own pass over the library is called, wherever it shows. It is no AI's
+/// reading: nothing is sent.
+pub(crate) const INDEXING: &str = "Indexing your notes on this device";
+
+/// [`INDEXING`] with how far it is, once there is a total to count to.
+pub(crate) fn indexing_words(done: usize, total: usize) -> String {
+    if total > 0 {
+        format!("{INDEXING} \u{b7} {done}/{total}")
+    } else {
+        INDEXING.to_owned()
+    }
 }
 
 /// The foot's words as they are read aloud: without the counts, so a download or an indexing
@@ -2288,7 +2302,11 @@ impl Workspace {
                     .border_l_1()
                     .border_color(c(Token::Rule))
             })
-            .when(sheet, |d| d.h_full())
+            .when(sheet, |d| d.h_full().round_window_bottom())
+            // focus mode has no status bar under the column: it reaches the window's corner
+            .when(!sheet && self.focus_mode.on(), |d| {
+                d.round_window_at([false, false, false, true])
+            })
             .child(
                 div()
                     .flex_none()
@@ -2375,7 +2393,7 @@ impl Workspace {
         let back_top = if sheet && crate::design::motion::animating() {
             self.back_follow(BackLayer::Connections, window, cx)
                 .map(|p| {
-                    let vh = f32::from(window.viewport_size().height);
+                    let vh = f32::from(crate::window_frame::content(window).size.height);
                     vh * (1. - 0.62) + crate::delu_mobile::sheet::back_dy(p, vh * 0.62)
                 })
         } else {
@@ -2417,7 +2435,7 @@ impl Workspace {
     /// or where even the minimum panel would take room from the text measure (B2-12).
     pub(crate) fn gx_panel_is_sheet(&self, window: &Window) -> bool {
         let layout = crate::delu_mobile::metrics::current();
-        let vw = f32::from(window.viewport_size().width);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         let pane_w =
             crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
         layout == crate::delu_mobile::Layout::Compact || pane_w - PANEL_MIN_W < PANEL_MIN_CONTENT
@@ -2435,7 +2453,7 @@ impl Workspace {
     /// The Graph side panel's width: the same dragged width, clamped to the Graph's pane.
     pub(crate) fn gx_side_w(&self, window: &Window) -> f32 {
         let layout = crate::delu_mobile::metrics::current();
-        let vw = f32::from(window.viewport_size().width);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         let pane =
             crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
         self.gx_panel_w(pane)
@@ -2570,16 +2588,8 @@ impl Workspace {
             (line, false, None)
         } else {
             match st.phase {
-                Phase::Building { done, total } => (
-                    if total > 0 {
-                        format!("Indexing your notes on this device \u{b7} {done}/{total}")
-                    } else {
-                        "Indexing your notes on this device".to_owned()
-                    },
-                    true,
-                    None,
-                ),
-                Phase::Loading => ("Reading your notes on this device".to_owned(), true, None),
+                Phase::Building { done, total } => (indexing_words(done, total), true, None),
+                Phase::Loading => (INDEXING.to_owned(), true, None),
                 Phase::Off => ("No library index yet".to_owned(), false, None),
                 Phase::Ready if !ai_on => up_to_date(),
                 Phase::Ready if st.held == crate::delu_reader::state::say::PERMISSION => (
@@ -2814,8 +2824,8 @@ impl Workspace {
                 }
             },
             |ws, x, window, cx| {
-                let vw = f32::from(window.viewport_size().width);
-                ws.connections_width = (vw - x).clamp(PANEL_MIN_W, PANEL_MAX_W);
+                let right = f32::from(crate::window_frame::content(window).right());
+                ws.connections_width = (right - x).clamp(PANEL_MIN_W, PANEL_MAX_W);
                 cx.notify();
             },
             |ws, cx| {
@@ -3475,5 +3485,22 @@ mod plain_evidence_tests {
             plain_evidence("| Name | Buses |\n|---|---|\n| ours | yes |"),
             "Name Buses ours yes"
         );
+    }
+}
+
+#[cfg(test)]
+mod indexing_words_tests {
+    use super::{INDEXING, indexing_words, said_status};
+
+    /// The device's own pass is named as indexing, never as reading, and is read aloud once
+    /// without its counts.
+    #[test]
+    fn the_local_pass_is_called_indexing() {
+        assert_eq!(indexing_words(0, 0), "Indexing your notes on this device");
+        assert_eq!(
+            indexing_words(140, 412),
+            "Indexing your notes on this device \u{b7} 140/412"
+        );
+        assert_eq!(said_status(&indexing_words(140, 412)), INDEXING);
     }
 }

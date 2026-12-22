@@ -331,7 +331,7 @@ pub(crate) fn phone_back(
     label: String,
     cx: &mut gpui::Context<Workspace>,
 ) -> impl gpui::IntoElement {
-    div()
+    let back = div()
         .id("phone-back")
         .debug_selector(|| "phone-back".into())
         .no_drag()
@@ -349,7 +349,8 @@ pub(crate) fn phone_back(
         .tip(&label, None)
         .on_click(cx.listener(|w, _, window, cx| {
             w.go(crate::nav_history::Dir::Back, window, cx);
-        }))
+        }));
+    crate::design::focus::focusable(back, 10.)
 }
 
 /// The close at the bar's right end: one size and one component on every screen (DESIGN.md 10b).

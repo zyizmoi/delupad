@@ -1974,6 +1974,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An edit ends the column ↑ ↓ were keeping. Read before the unfold below, which dirties
+        // the note on a mere move.
+        if self.core.dirty {
+            self.goal_x = None;
+        }
         self.core.clamp_caret_out_of_tokens();
         if let Some((ordinal, first)) = self.clash_open_request.take() {
             self.toggle_clash_menu(ordinal, first, cx);
@@ -2090,10 +2095,7 @@ impl Editor {
     }
 
     pub(super) fn set_caret(&mut self, p: Pos, extend: bool) {
-        self.end_text_landing();
-        self.core.clear_extras();
-        self.core.cell_sel = None;
-        self.caret_row_end = None;
+        self.leave_caret();
         // Moving into a clash pair opens its label menu instead of placing
         // the caret inside (atomic pairs, round-2 owner decision).
         if !extend {
@@ -2114,12 +2116,40 @@ impl Editor {
         } else {
             self.core.sel = Selection::caret(p);
         }
-        self.core.pending_marks = None;
-        self.core.break_coalescing();
         self.marked = None;
         if extend {
             self.toolbar_hidden = false;
         }
+    }
+
+    /// [`Self::set_caret`] for a position that may be the end of a wrapped row, where the caret
+    /// stays on that row.
+    pub(super) fn set_caret_at(&mut self, p: Pos, at_row_end: bool, extend: bool) {
+        self.set_caret(p, extend);
+        self.caret_row_end = at_row_end.then_some((p.block, p.offset));
+    }
+
+    /// Selects `s`, a word or a paragraph: the caret goes to its start, then stretches.
+    pub(super) fn select(&mut self, s: Selection) {
+        self.set_caret(s.anchor, false);
+        // A conflict passage takes the press for its menu and leaves the selection alone.
+        if self.clash_open_request.is_none() {
+            // All of `s`: set_caret may have stepped its start out of a conflict passage.
+            self.core.sel = s;
+        }
+    }
+
+    /// What a new caret or selection leaves behind: a landing drop, the other carets, a cell or
+    /// block selection, marks waiting for a letter and the typing undo step.
+    fn leave_caret(&mut self) {
+        self.end_text_landing();
+        self.core.clear_extras();
+        self.core.clear_block_sel();
+        self.core.cell_sel = None;
+        self.caret_row_end = None;
+        self.goal_x = None;
+        self.core.pending_marks = None;
+        self.core.break_coalescing();
     }
 
     /// Whether `p` sits strictly inside a clash pair.
@@ -3100,6 +3130,7 @@ impl Editor {
     // ---- caret movement
 
     fn move_h(&mut self, right: bool, word: bool, extend: bool) {
+        self.goal_x = None;
         let s = self.core.sel;
         // In a line that reads right to left the arrows follow the reading
         // direction: → goes back towards the line's start, on its right.
@@ -3134,12 +3165,10 @@ impl Editor {
                 .get(&h.block)
                 .is_some_and(|l| l.starts_row(h.offset));
             if !word && right && at_row_end {
-                return self.set_caret(Pos::new(h.block, h.offset), extend);
+                return self.set_caret(h, extend);
             }
             if !word && !right && starts_row && !at_row_end && h.offset > 0 {
-                self.set_caret(Pos::new(h.block, h.offset), extend);
-                self.caret_row_end = Some((h.block, h.offset));
-                return;
+                return self.set_caret_at(h, true, extend);
             }
             if right && h.offset < text.len() {
                 let o = if word {
@@ -3213,8 +3242,7 @@ impl Editor {
             if let Some(t) = target {
                 let (o, at_row_end) = l.caret_in_row(t, goal);
                 drop(cache);
-                self.set_caret(Pos::new(h.block, o), extend);
-                self.caret_row_end = at_row_end.then_some((h.block, o));
+                self.set_caret_at(Pos::new(h.block, o), at_row_end, extend);
                 self.goal_x = Some(goal);
                 return;
             }
@@ -3228,6 +3256,8 @@ impl Editor {
                 return;
             }
             let len = self.core.len_of(h.block);
+            // The block's edge is on the way, not a new place: the column stays.
+            let kept = self.goal_x;
             // At the edge of a block Shift+↑/↓ goes to the block edge first, then into block selection.
             if us[i].text && !down && h.offset > 0 {
                 self.set_caret(Pos::new(h.block, 0), true);
@@ -3236,6 +3266,7 @@ impl Editor {
             } else {
                 self.core.extend_into_blocks(down);
             }
+            self.goal_x = kept;
             return;
         }
         // In a 表格, ↑/↓ out of a cell keep its column instead of the reading order.
@@ -3259,7 +3290,6 @@ impl Editor {
                 drop(cache);
                 let id = self.core.trailing_line();
                 self.set_caret(Pos::new(id, 0), false);
-                self.goal_x = None;
                 return;
             }
             None if down => Pos::new(h.block, self.core.len_of(h.block)),
@@ -3298,301 +3328,70 @@ impl Editor {
                 }
             }
         };
-        self.set_caret(Pos::new(h.block, o), extend);
-        self.caret_row_end = at_row_end.then_some((h.block, o));
+        self.set_caret_at(Pos::new(h.block, o), at_row_end, extend);
     }
 
-    // ---- action handlers
+    // ---- caret keys
 
-    fn on_move_left(&mut self, _: &k::MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
+    /// The one way into a caret key (arrows, words, lines and the note's ends, each with ⇧): the
+    /// editor holds the keys, an open menu takes the key first, the press is the note's and the
+    /// page follows the caret. `text_only` keys do nothing while whole blocks are selected.
+    fn caret_key(
+        &mut self,
+        key: ListKey,
+        text_only: bool,
+        go: fn(&mut Self),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.guard(window, cx) || (text_only && self.core.in_block_mode()) {
             return;
         }
-        if self.list_menu_key(ListKey::Left, window, cx) {
+        if self.list_menu_key(key, window, cx) {
             // The menu/list took this arrow: it may repeat as a step there.
             crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
             return;
         }
         crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        if self.core.in_block_mode() {
-            self.core.block_sel_horizontal(false);
-        } else {
-            self.goal_x = None;
-            self.move_h(false, false, false);
-        }
+        go(self);
         self.changed(window, cx);
     }
 
-    fn on_move_right(&mut self, _: &k::MoveRight, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        if self.list_menu_key(ListKey::Right, window, cx) {
-            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
-            return;
-        }
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        if self.core.in_block_mode() {
-            self.core.block_sel_horizontal(true);
-        } else {
-            self.goal_x = None;
-            self.move_h(true, false, false);
-        }
-        self.changed(window, cx);
-    }
-
-    fn on_move_up(&mut self, _: &k::MoveUp, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        if self.list_menu_key(ListKey::Up, window, cx) {
-            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
-            return;
-        }
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        if self.core.in_block_mode() {
-            self.core.block_sel_move(false, false);
-        } else {
-            self.move_v(false, false);
-        }
-        self.changed(window, cx);
-    }
-
-    fn on_move_down(&mut self, _: &k::MoveDown, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        if self.list_menu_key(ListKey::Down, window, cx) {
-            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
-            return;
-        }
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        if self.core.in_block_mode() {
-            self.core.block_sel_move(true, false);
-        } else {
-            self.move_v(true, false);
-        }
-        self.changed(window, cx);
-    }
-
-    fn on_select_left(&mut self, _: &k::SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
+    /// ← → (with ⇧): by character, or between blocks while blocks are selected.
+    fn arrow_h(&mut self, right: bool, extend: bool) {
         if !self.core.in_block_mode() {
-            self.goal_x = None;
-            self.move_h(false, false, true);
+            self.move_h(right, false, extend);
+        } else if !extend {
+            self.core.block_sel_horizontal(right);
         }
-        self.changed(window, cx);
     }
 
-    fn on_select_right(&mut self, _: &k::SelectRight, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        if !self.core.in_block_mode() {
-            self.goal_x = None;
-            self.move_h(true, false, true);
-        }
-        self.changed(window, cx);
-    }
-
-    fn on_select_up(&mut self, _: &k::SelectUp, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
+    /// ↑ ↓ (with ⇧): by row, or by block while blocks are selected.
+    fn arrow_v(&mut self, down: bool, extend: bool) {
         if self.core.in_block_mode() {
-            self.core.block_sel_move(false, true);
+            self.core.block_sel_move(down, extend);
         } else {
-            self.move_v(false, true);
+            self.move_v(down, extend);
         }
-        self.changed(window, cx);
     }
 
-    fn on_select_down(&mut self, _: &k::SelectDown, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        if self.core.in_block_mode() {
-            self.core.block_sel_move(true, true);
+    /// ⌘↑ ⌘↓: the title's start, or the note's end.
+    fn note_edge(&mut self, end: bool) {
+        self.core.clear_block_sel();
+        let to = if end {
+            self.core
+                .units()
+                .last()
+                .map(|u| Pos::new(u.id, self.core.len_of(u.id)))
         } else {
-            self.move_v(true, true);
+            Some(Pos::new(TITLE, 0))
+        };
+        if let Some(p) = to {
+            self.set_caret(p, false);
         }
-        self.changed(window, cx);
     }
 
-    fn on_word_left(&mut self, _: &k::WordLeft, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.core.in_block_mode() {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.goal_x = None;
-        self.move_h(false, true, false);
-        self.changed(window, cx);
-    }
-
-    fn on_word_right(&mut self, _: &k::WordRight, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.core.in_block_mode() {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.goal_x = None;
-        self.move_h(true, true, false);
-        self.changed(window, cx);
-    }
-
-    fn on_select_word_left(
-        &mut self,
-        _: &k::SelectWordLeft,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.guard(window, cx) || self.core.in_block_mode() {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.goal_x = None;
-        self.move_h(false, true, true);
-        self.changed(window, cx);
-    }
-
-    fn on_select_word_right(
-        &mut self,
-        _: &k::SelectWordRight,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.guard(window, cx) || self.core.in_block_mode() {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.goal_x = None;
-        self.move_h(true, true, true);
-        self.changed(window, cx);
-    }
-
-    fn on_line_start(&mut self, _: &k::LineStart, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.core.in_block_mode() {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.goal_x = None;
-        self.line_edge(false, false);
-        self.changed(window, cx);
-    }
-
-    fn on_line_end(&mut self, _: &k::LineEnd, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.core.in_block_mode() {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.goal_x = None;
-        self.line_edge(true, false);
-        self.changed(window, cx);
-    }
-
-    fn on_select_line_start(
-        &mut self,
-        _: &k::SelectLineStart,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.guard(window, cx) || self.core.in_block_mode() {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.goal_x = None;
-        self.line_edge(false, true);
-        self.changed(window, cx);
-    }
-
-    fn on_select_line_end(
-        &mut self,
-        _: &k::SelectLineEnd,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.guard(window, cx) || self.core.in_block_mode() {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.goal_x = None;
-        self.line_edge(true, true);
-        self.changed(window, cx);
-    }
-
-    fn on_doc_start(&mut self, _: &k::DocStart, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.core.clear_block_sel();
-        self.goal_x = None;
-        self.set_caret(Pos::new(TITLE, 0), false);
-        self.changed(window, cx);
-    }
-
-    fn on_doc_end(&mut self, _: &k::DocEnd, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.core.clear_block_sel();
-        self.goal_x = None;
-        if let Some(u) = self.core.units().last() {
-            let len = self.core.len_of(u.id);
-            self.set_caret(Pos::new(u.id, len), false);
-        }
-        self.changed(window, cx);
-    }
-
-    fn on_select_to_doc_start(
-        &mut self,
-        _: &k::SelectToDocStart,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.core.block_sel_to_edge(false);
-        self.changed(window, cx);
-    }
-
-    fn on_select_to_doc_end(
-        &mut self,
-        _: &k::SelectToDocEnd,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.guard(window, cx) {
-            return;
-        }
-        self.list_menu_key(ListKey::CloseAndPass, window, cx);
-        crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
-        self.core.block_sel_to_edge(true);
-        self.changed(window, cx);
-    }
+    // ---- action handlers
 
     fn on_backspace(&mut self, _: &k::Backspace, window: &mut Window, cx: &mut Context<Self>) {
         self.pointer_hidden = true;
@@ -4924,114 +4723,154 @@ impl Editor {
 
     /// Attach every editor action to the root element.
     pub fn register_actions(&self, d: Div, cx: &mut Context<Self>) -> Div {
-        d.on_action(guard(cx, Self::on_move_left))
-            .on_action(guard(cx, Self::on_move_right))
-            .on_action(guard(cx, Self::on_move_up))
-            .on_action(guard(cx, Self::on_move_down))
-            .on_action(guard(cx, Self::on_select_left))
-            .on_action(guard(cx, Self::on_select_right))
-            .on_action(guard(cx, Self::on_select_up))
-            .on_action(guard(cx, Self::on_select_down))
-            .on_action(guard(cx, Self::on_word_left))
-            .on_action(guard(cx, Self::on_word_right))
-            .on_action(guard(cx, Self::on_select_word_left))
-            .on_action(guard(cx, Self::on_select_word_right))
-            .on_action(guard(cx, Self::on_line_start))
-            .on_action(guard(cx, Self::on_line_end))
-            .on_action(guard(cx, Self::on_select_line_start))
-            .on_action(guard(cx, Self::on_select_line_end))
-            .on_action(guard(cx, Self::on_doc_start))
-            .on_action(guard(cx, Self::on_doc_end))
-            .on_action(guard(cx, Self::on_select_to_doc_start))
-            .on_action(guard(cx, Self::on_select_to_doc_end))
-            .on_action(guard(cx, |e, _: &k::VimCtrlR, w, cx| {
-                e.vim_ctrl('r', w, cx)
-            }))
-            .on_action(guard(cx, |e, _: &k::VimCtrlD, w, cx| {
-                e.vim_ctrl('d', w, cx)
-            }))
-            .on_action(guard(cx, |e, _: &k::VimCtrlU, w, cx| {
-                e.vim_ctrl('u', w, cx)
-            }))
-            .on_action(guard(cx, |e, _: &k::VimCtrlO, w, cx| {
-                e.vim_ctrl('o', w, cx)
-            }))
-            .on_action(guard(cx, |e, _: &k::VimCtrlI, w, cx| {
-                e.vim_ctrl('i', w, cx)
-            }))
-            .on_action(guard(cx, Self::on_backspace))
-            .on_action(guard(cx, Self::on_delete))
-            .on_action(guard(cx, Self::on_delete_word_back))
-            .on_action(guard(cx, Self::on_delete_word_forward))
-            .on_action(guard(cx, Self::on_delete_to_line_start))
-            .on_action(guard(cx, Self::on_enter))
-            .on_action(guard(cx, Self::on_soft_break))
-            .on_action(guard(cx, Self::on_toggle_todo))
-            .on_action(guard(cx, Self::on_tab))
-            .on_action(guard(cx, Self::on_shift_tab))
-            .on_action(guard(cx, Self::on_escape))
-            .on_action(guard(cx, Self::on_select_all))
-            .on_action(guard(cx, Self::on_copy))
-            .on_action(guard(cx, Self::on_copy_markdown))
-            .on_action(guard(cx, Self::on_cut))
-            .on_action(guard(cx, Self::on_paste))
-            .on_action(guard(cx, Self::on_paste_plain))
-            .on_action(guard(cx, Self::on_undo))
-            .on_action(guard(cx, Self::on_redo))
-            .on_action(guard(cx, Self::on_save))
-            .on_action(guard(cx, Self::on_bold))
-            .on_action(guard(cx, Self::on_italic))
-            .on_action(guard(cx, Self::on_underline))
-            .on_action(guard(cx, Self::on_strike))
-            .on_action(guard(cx, Self::on_inline_code))
-            .on_action(guard(cx, Self::on_link))
-            .on_action(guard(cx, Self::on_apply_last_color))
-            .on_action(guard(cx, Self::on_insert_reminder))
-            .on_action(guard(cx, Self::on_turn_text))
-            .on_action(guard(cx, Self::on_turn_h1))
-            .on_action(guard(cx, Self::on_turn_h2))
-            .on_action(guard(cx, Self::on_turn_h3))
-            .on_action(guard(cx, Self::on_turn_h4))
-            .on_action(guard(cx, Self::on_turn_h5))
-            .on_action(guard(cx, Self::on_turn_h6))
-            .on_action(guard(cx, Self::on_turn_h7))
-            .on_action(guard(cx, Self::on_turn_h8))
-            .on_action(guard(cx, Self::on_turn_h9))
-            .on_action(guard(cx, Self::on_turn_ordered))
-            .on_action(guard(cx, Self::on_turn_bullet))
-            .on_action(guard(cx, Self::on_turn_todo))
-            .on_action(guard(cx, Self::on_turn_into))
-            .on_action(guard(cx, Self::on_turn_code))
-            .on_action(guard(cx, Self::on_turn_quote))
-            .on_action(guard(cx, Self::on_insert_divider))
-            .on_action(guard(cx, Self::on_insert_table))
-            .on_action(guard(cx, Self::on_align_left))
-            .on_action(guard(cx, Self::on_align_center))
-            .on_action(guard(cx, Self::on_align_right))
-            .on_action(guard(cx, Self::on_move_block_up))
-            .on_action(guard(cx, Self::on_move_block_down))
-            .on_action(guard(cx, Self::on_move_selection_up))
-            .on_action(guard(cx, Self::on_move_selection_down))
-            .on_action(guard(cx, Self::on_move_lines_up))
-            .on_action(guard(cx, Self::on_move_lines_down))
-            .on_action(guard(cx, Self::on_duplicate_lines_up))
-            .on_action(guard(cx, Self::on_duplicate_lines_down))
-            .on_action(guard(cx, Self::on_delete_line))
-            .on_action(guard(cx, Self::on_insert_line_below))
-            .on_action(guard(cx, Self::on_insert_line_above))
-            .on_action(guard(cx, Self::on_select_line))
-            .on_action(guard(cx, Self::on_join_lines))
-            .on_action(guard(cx, Self::on_indent_lines))
-            .on_action(guard(cx, Self::on_outdent_lines))
-            .on_action(guard(cx, Self::on_toggle_case))
-            .on_action(guard(cx, Self::on_select_next_occurrence))
-            .on_action(guard(cx, Self::on_select_all_occurrences))
-            .on_action(guard(cx, Self::on_skip_occurrence))
-            .on_action(guard(cx, Self::on_undo_selection))
-            .on_action(guard(cx, Self::on_add_caret_above))
-            .on_action(guard(cx, Self::on_add_caret_below))
-            .on_action(guard(cx, Self::on_expand_selection))
-            .on_action(guard(cx, Self::on_shrink_selection))
+        // The caret keys an open menu only closes for.
+        const PASS: ListKey = ListKey::CloseAndPass;
+        d.on_action(caret::<k::MoveLeft>(cx, ListKey::Left, false, |e| {
+            e.arrow_h(false, false)
+        }))
+        .on_action(caret::<k::MoveRight>(cx, ListKey::Right, false, |e| {
+            e.arrow_h(true, false)
+        }))
+        .on_action(caret::<k::MoveUp>(cx, ListKey::Up, false, |e| {
+            e.arrow_v(false, false)
+        }))
+        .on_action(caret::<k::MoveDown>(cx, ListKey::Down, false, |e| {
+            e.arrow_v(true, false)
+        }))
+        .on_action(caret::<k::SelectLeft>(cx, PASS, false, |e| {
+            e.arrow_h(false, true)
+        }))
+        .on_action(caret::<k::SelectRight>(cx, PASS, false, |e| {
+            e.arrow_h(true, true)
+        }))
+        .on_action(caret::<k::SelectUp>(cx, PASS, false, |e| {
+            e.arrow_v(false, true)
+        }))
+        .on_action(caret::<k::SelectDown>(cx, PASS, false, |e| {
+            e.arrow_v(true, true)
+        }))
+        .on_action(caret::<k::WordLeft>(cx, PASS, true, |e| {
+            e.move_h(false, true, false)
+        }))
+        .on_action(caret::<k::WordRight>(cx, PASS, true, |e| {
+            e.move_h(true, true, false)
+        }))
+        .on_action(caret::<k::SelectWordLeft>(cx, PASS, true, |e| {
+            e.move_h(false, true, true)
+        }))
+        .on_action(caret::<k::SelectWordRight>(cx, PASS, true, |e| {
+            e.move_h(true, true, true)
+        }))
+        .on_action(caret::<k::LineStart>(cx, PASS, true, |e| {
+            e.line_edge(false, false)
+        }))
+        .on_action(caret::<k::LineEnd>(cx, PASS, true, |e| {
+            e.line_edge(true, false)
+        }))
+        .on_action(caret::<k::SelectLineStart>(cx, PASS, true, |e| {
+            e.line_edge(false, true)
+        }))
+        .on_action(caret::<k::SelectLineEnd>(cx, PASS, true, |e| {
+            e.line_edge(true, true)
+        }))
+        .on_action(caret::<k::DocStart>(cx, PASS, false, |e| {
+            e.note_edge(false)
+        }))
+        .on_action(caret::<k::DocEnd>(cx, PASS, false, |e| e.note_edge(true)))
+        .on_action(caret::<k::SelectToDocStart>(cx, PASS, false, |e| {
+            e.core.block_sel_to_edge(false)
+        }))
+        .on_action(caret::<k::SelectToDocEnd>(cx, PASS, false, |e| {
+            e.core.block_sel_to_edge(true)
+        }))
+        .on_action(guard(cx, |e, _: &k::VimCtrlR, w, cx| {
+            e.vim_ctrl('r', w, cx)
+        }))
+        .on_action(guard(cx, |e, _: &k::VimCtrlD, w, cx| {
+            e.vim_ctrl('d', w, cx)
+        }))
+        .on_action(guard(cx, |e, _: &k::VimCtrlU, w, cx| {
+            e.vim_ctrl('u', w, cx)
+        }))
+        .on_action(guard(cx, |e, _: &k::VimCtrlO, w, cx| {
+            e.vim_ctrl('o', w, cx)
+        }))
+        .on_action(guard(cx, |e, _: &k::VimCtrlI, w, cx| {
+            e.vim_ctrl('i', w, cx)
+        }))
+        .on_action(guard(cx, Self::on_backspace))
+        .on_action(guard(cx, Self::on_delete))
+        .on_action(guard(cx, Self::on_delete_word_back))
+        .on_action(guard(cx, Self::on_delete_word_forward))
+        .on_action(guard(cx, Self::on_delete_to_line_start))
+        .on_action(guard(cx, Self::on_enter))
+        .on_action(guard(cx, Self::on_soft_break))
+        .on_action(guard(cx, Self::on_toggle_todo))
+        .on_action(guard(cx, Self::on_tab))
+        .on_action(guard(cx, Self::on_shift_tab))
+        .on_action(guard(cx, Self::on_escape))
+        .on_action(guard(cx, Self::on_select_all))
+        .on_action(guard(cx, Self::on_copy))
+        .on_action(guard(cx, Self::on_copy_markdown))
+        .on_action(guard(cx, Self::on_cut))
+        .on_action(guard(cx, Self::on_paste))
+        .on_action(guard(cx, Self::on_paste_plain))
+        .on_action(guard(cx, Self::on_undo))
+        .on_action(guard(cx, Self::on_redo))
+        .on_action(guard(cx, Self::on_save))
+        .on_action(guard(cx, Self::on_bold))
+        .on_action(guard(cx, Self::on_italic))
+        .on_action(guard(cx, Self::on_underline))
+        .on_action(guard(cx, Self::on_strike))
+        .on_action(guard(cx, Self::on_inline_code))
+        .on_action(guard(cx, Self::on_link))
+        .on_action(guard(cx, Self::on_apply_last_color))
+        .on_action(guard(cx, Self::on_insert_reminder))
+        .on_action(guard(cx, Self::on_turn_text))
+        .on_action(guard(cx, Self::on_turn_h1))
+        .on_action(guard(cx, Self::on_turn_h2))
+        .on_action(guard(cx, Self::on_turn_h3))
+        .on_action(guard(cx, Self::on_turn_h4))
+        .on_action(guard(cx, Self::on_turn_h5))
+        .on_action(guard(cx, Self::on_turn_h6))
+        .on_action(guard(cx, Self::on_turn_h7))
+        .on_action(guard(cx, Self::on_turn_h8))
+        .on_action(guard(cx, Self::on_turn_h9))
+        .on_action(guard(cx, Self::on_turn_ordered))
+        .on_action(guard(cx, Self::on_turn_bullet))
+        .on_action(guard(cx, Self::on_turn_todo))
+        .on_action(guard(cx, Self::on_turn_into))
+        .on_action(guard(cx, Self::on_turn_code))
+        .on_action(guard(cx, Self::on_turn_quote))
+        .on_action(guard(cx, Self::on_insert_divider))
+        .on_action(guard(cx, Self::on_insert_table))
+        .on_action(guard(cx, Self::on_align_left))
+        .on_action(guard(cx, Self::on_align_center))
+        .on_action(guard(cx, Self::on_align_right))
+        .on_action(guard(cx, Self::on_move_block_up))
+        .on_action(guard(cx, Self::on_move_block_down))
+        .on_action(guard(cx, Self::on_move_selection_up))
+        .on_action(guard(cx, Self::on_move_selection_down))
+        .on_action(guard(cx, Self::on_move_lines_up))
+        .on_action(guard(cx, Self::on_move_lines_down))
+        .on_action(guard(cx, Self::on_duplicate_lines_up))
+        .on_action(guard(cx, Self::on_duplicate_lines_down))
+        .on_action(guard(cx, Self::on_delete_line))
+        .on_action(guard(cx, Self::on_insert_line_below))
+        .on_action(guard(cx, Self::on_insert_line_above))
+        .on_action(guard(cx, Self::on_select_line))
+        .on_action(guard(cx, Self::on_join_lines))
+        .on_action(guard(cx, Self::on_indent_lines))
+        .on_action(guard(cx, Self::on_outdent_lines))
+        .on_action(guard(cx, Self::on_toggle_case))
+        .on_action(guard(cx, Self::on_select_next_occurrence))
+        .on_action(guard(cx, Self::on_select_all_occurrences))
+        .on_action(guard(cx, Self::on_skip_occurrence))
+        .on_action(guard(cx, Self::on_undo_selection))
+        .on_action(guard(cx, Self::on_add_caret_above))
+        .on_action(guard(cx, Self::on_add_caret_below))
+        .on_action(guard(cx, Self::on_expand_selection))
+        .on_action(guard(cx, Self::on_shrink_selection))
     }
 
     // ---- mouse
@@ -5260,22 +5099,20 @@ impl Editor {
             self.arm_text_drag(pos, ev.position, window, cx);
             return cx.notify();
         }
-        self.core.clear_block_sel();
-        self.goal_x = None;
         if ev.modifiers.shift {
-            self.set_caret(pos, true);
+            self.set_caret_at(pos, at_row_end, true);
             self.cell_drag_to(ev.position, cx);
         } else if ev.click_count == 2 {
-            let word = self.word_around(pos, at_row_end, ev.position);
-            self.set_caret(word.anchor, false);
-            self.core.sel.head = word.head;
+            self.select(self.word_around(pos, at_row_end, ev.position));
         } else if ev.click_count >= 3 {
-            let paragraph = self.paragraph_around(pos.block);
-            self.set_caret(paragraph.anchor, false);
-            self.core.sel.head = paragraph.head;
+            self.select(self.paragraph_around(pos.block));
         } else {
-            self.set_caret(pos, false);
-            self.caret_row_end = at_row_end.then_some((pos.block, pos.offset));
+            self.set_caret_at(pos, at_row_end, false);
+        }
+        // A conflict passage took the press for its menu: the release must not select into it.
+        if self.clash_open_request.is_some() {
+            self.selecting = None;
+            return cx.notify();
         }
         // A click out of a `$x$` typed delimiters first makes it an equation.
         if self.core.equation_on_leave() {
@@ -5366,9 +5203,7 @@ impl Editor {
         }
         let in_sel = self.core.selection_holds(pos);
         if !in_sel {
-            self.core.clear_block_sel();
-            self.set_caret(pos, false);
-            self.caret_row_end = at_row_end.then_some((pos.block, pos.offset));
+            self.set_caret_at(pos, at_row_end, false);
             self.restart_blink(window, cx);
         }
         let kind = if in_sel {
@@ -5399,7 +5234,7 @@ impl Editor {
                 if self.text_drag.is_some() {
                     return;
                 }
-                let Some((pos, _)) = self.pos_at(ev.position) else {
+                let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
                     return;
                 };
                 // A long press on already selected text lifts it for a move.
@@ -5419,22 +5254,13 @@ impl Editor {
                     return;
                 }
                 self.touch_lift = false;
-                let text = self
-                    .core
-                    .text_of(pos.block)
-                    .map(|t| t.text.clone())
-                    .unwrap_or_default();
-                if text.is_empty() {
+                if self.core.text_of(pos.block).is_none_or(|t| t.is_empty()) {
                     return;
                 }
                 window.focus(&self.focus, cx);
-                self.core.clear_block_sel();
-                self.goal_x = None;
                 self.slash = None;
                 self.marked = None;
-                let r = self.word_under_pointer(&text, pos, ev.position);
-                self.set_caret(Pos::new(pos.block, r.start), false);
-                self.core.sel.head = Pos::new(pos.block, r.end);
+                self.select(self.word_around(pos, at_row_end, ev.position));
                 self.toolbar_hidden = false;
                 self.long_press = true;
                 self.sel_drag = None;
@@ -5489,7 +5315,7 @@ impl Editor {
     }
 
     /// The word under a pointer at `p` near `pos`, from its start to its end.
-    fn word_around(&self, pos: Pos, at_row_end: bool, p: Point<Pixels>) -> Selection {
+    pub(super) fn word_around(&self, pos: Pos, at_row_end: bool, p: Point<Pixels>) -> Selection {
         let text = self.core.text_of(pos.block).map_or("", |t| t.text.as_str());
         let r = if at_row_end {
             word_ending_row_at(text, pos.offset.min(text.len()))
@@ -5635,7 +5461,7 @@ impl Editor {
     fn autoscroll_edges(&self, window: &Window, cx: &Context<Self>) -> (Pixels, Pixels) {
         let v = self.page.viewport_bounds();
         let env = crate::delu_mobile::env(cx);
-        let win_h = f32::from(window.viewport_size().height);
+        let win_h = f32::from(crate::window_frame::content(window).bottom());
         let bottom = f32::from(v.bottom()).min(win_h - env.keyboard.max(env.safe.bottom));
         let top = f32::from(v.top()).max(env.safe.top);
         (px(top), px(bottom))
@@ -5871,7 +5697,6 @@ impl Editor {
         }
         self.menu = None;
         self.slash = None;
-        self.core.clear_block_sel();
         let id = self.core.trailing_line();
         self.set_caret(Pos::new(id, 0), false);
         cx.stop_propagation();
@@ -6176,7 +6001,6 @@ impl Editor {
             self.chipify_wiki();
         }
         self.toolbar_hidden = true;
-        self.goal_x = None;
         self.changed(window, cx);
     }
 
@@ -6390,17 +6214,11 @@ impl EntityInputHandler for Editor {
             return;
         }
         let block = self.core.sel.head.block;
-        self.end_text_landing();
-        self.core.clear_extras();
-        self.core.cell_sel = None;
-        self.caret_row_end = None;
+        self.leave_caret();
         self.core.sel = Selection {
             anchor: Pos::new(block, anchor),
             head: Pos::new(block, head),
         };
-        self.core.pending_marks = None;
-        self.core.break_coalescing();
-        self.goal_x = None;
         self.toolbar_hidden = anchor == head;
         self.changed(window, cx);
     }
@@ -6456,7 +6274,6 @@ impl EntityInputHandler for Editor {
             self.note_typographic(kind, window, cx);
         }
         self.toolbar_hidden = true;
-        self.goal_x = None;
         self.changed(window, cx);
     }
 
@@ -6781,6 +6598,18 @@ fn keeps_carets(name: &str) -> bool {
 /// it (`app::PressGuard`).
 fn claim_held(window: &Window, cx: &mut App) {
     crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
+}
+
+/// Binds a caret key to its move through [`Editor::caret_key`].
+fn caret<A: Action>(
+    cx: &mut Context<Editor>,
+    key: ListKey,
+    text_only: bool,
+    go: fn(&mut Editor),
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    guard(cx, move |e, _: &A, w, cx| {
+        e.caret_key(key, text_only, go, w, cx)
+    })
 }
 
 /// An editor action handler that stands aside while 倒计时设置 holds the

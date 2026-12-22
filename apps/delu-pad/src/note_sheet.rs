@@ -13,6 +13,7 @@ use crate::app::Workspace;
 use crate::design::{Segment, Segmented};
 use crate::docinfo::{DocInfo, char_count, doc_text, format_size, properties, word_count};
 use crate::ui::{format_date, format_relative, format_time};
+use crate::window_frame::RoundWindow as _;
 use gpui::{prelude::FluentBuilder, *};
 
 /// Which tab of the Note sheet is showing.
@@ -180,8 +181,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let sheet = self.doc_sheet.clone()?;
-        let compact =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        let compact = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         let body = sheet_body(&sheet, compact, cx);
         if compact {
             return Some(compact_sheet(sheet.tab, body, window, cx));
@@ -737,8 +738,8 @@ pub(crate) fn bottom_sheet(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let vh = f32::from(window.viewport_size().height);
-    let vw = f32::from(window.viewport_size().width);
+    let vh = f32::from(crate::window_frame::content(window).size.height);
+    let vw = f32::from(crate::window_frame::content(window).size.width);
     let inner = div()
         .id(ids.sheet)
         .debug_selector(move || ids.sheet.into())
@@ -752,6 +753,7 @@ pub(crate) fn bottom_sheet(
         .border_t_1()
         .border_color(crate::design::color::border())
         .rounded_t(px(crate::delu_mobile::sheet::RADIUS))
+        .round_window_bottom()
         .shadow(crate::design::shadow::popover())
         .overflow_hidden()
         .occlude()
@@ -796,6 +798,7 @@ pub(crate) fn bottom_sheet(
         .inset_0()
         .occlude()
         .bg(crate::design::color::overlay())
+        .round_window()
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |w, _, _, cx| on_close(w, cx)),
@@ -807,7 +810,7 @@ pub(crate) fn bottom_sheet(
         .child(
             deferred(
                 anchored()
-                    .position(point(px(0.), px(vh)))
+                    .position(crate::window_frame::at(window, 0., vh))
                     .anchor(Anchor::BottomLeft)
                     .child(inner),
             )

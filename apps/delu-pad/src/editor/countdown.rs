@@ -16,6 +16,7 @@ use crate::editor_theme::{self as theme, Theme, craft};
 use crate::editor_ui::{TipExt, ToastKind, icon};
 use crate::input::{TextField, TextFieldEvent};
 use crate::model::{Block, BlockId, BlockKind, COUNTDOWN_COLORS, Countdown};
+use crate::window_frame::RoundWindow as _;
 use gpui::{prelude::FluentBuilder, *};
 use std::{
     cell::{Cell, RefCell},
@@ -805,13 +806,13 @@ impl Editor {
         let Some(d) = &self.cd.dialog else {
             return vec![];
         };
-        let vp = window.viewport_size();
+        let vp = crate::window_frame::content(window);
         let mut out = vec![self.cd_dialog(d, vp, cx)];
         out.extend(d.drop.and_then(|drop| self.cd_dropdown(d, drop, vp, cx)));
         out
     }
 
-    fn cd_dialog(&self, d: &Dialog, vp: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+    fn cd_dialog(&self, d: &Dialog, vp: Bounds<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let by_date = d.by_date;
         let bounds = &self.cd.bounds;
         // The two choices as option cards: hairline, the accent rim when chosen.
@@ -1049,12 +1050,13 @@ impl Editor {
             .key_context("CountdownDialog")
             .holds(&self.cd.focus)
             .occlude()
-            .w(vp.width)
-            .h(vp.height)
+            .w(vp.size.width)
+            .h(vp.size.height)
             .flex()
             .items_center()
             .justify_center()
             .bg(color::overlay())
+            .round_window()
             .on_key_down(cx.listener(|e, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
                     cx.stop_propagation();
@@ -1069,7 +1071,7 @@ impl Editor {
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)
-                .position(point(px(0.), px(0.)))
+                .position(vp.origin)
                 .child(layer),
         )
         .with_priority(10)
@@ -1080,7 +1082,7 @@ impl Editor {
         &self,
         d: &Dialog,
         drop: Drop,
-        vp: Size<Pixels>,
+        vp: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let anchor_key = match drop {
@@ -1151,10 +1153,10 @@ impl Editor {
             Drop::Date => (self.cd_calendar(d, cx).into_any_element(), 278., 316.),
         };
         let x = f32::from(a.left())
-            .min(f32::from(vp.width) - w - 8.)
-            .max(8.);
+            .min(f32::from(vp.right()) - w - 8.)
+            .max(f32::from(vp.left()) + 8.);
         let below = f32::from(a.bottom()) + 4.;
-        let y = if below + h > f32::from(vp.height) - 8. {
+        let y = if below + h > f32::from(vp.bottom()) - 8. {
             f32::from(a.top()) - 4. - h
         } else {
             below

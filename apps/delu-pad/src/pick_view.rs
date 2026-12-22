@@ -396,8 +396,8 @@ impl Workspace {
         let ink = Theme::text();
         let ink3 = Theme::text_caption();
         let well = crate::delu_theme::color(crate::delu_theme::Token::Well);
-        let compact =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        let compact = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         let raised = crate::delu_theme::color(crate::delu_theme::Token::Raised);
         let rule = Theme::line_divider();
 

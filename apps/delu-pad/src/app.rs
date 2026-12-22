@@ -11,6 +11,7 @@ use crate::shared_store::SharedStore;
 use crate::store::Entry;
 use crate::theme::{self, Theme};
 use crate::ui::ToastKind;
+use crate::window_frame::RoundWindow as _;
 #[cfg(not(target_family = "wasm"))]
 use futures::StreamExt as _;
 use gpui::{prelude::FluentBuilder, *};
@@ -1260,8 +1261,9 @@ pub struct Workspace {
     widen_from: Option<f32>,
     /// The layout last frame: a drawer or the phone's note sheet does not survive a change of it.
     pub(crate) layout_seen: crate::delu_mobile::Layout,
-    /// The keyboard's height last frame (iOS): when it grows, the caret is scrolled back into view.
-    keyboard_inset: f32,
+    /// The window's height above the on-screen keyboard last frame: when that shrinks (the
+    /// keyboard opening or growing, the screen turning under it), the caret is scrolled back into view.
+    room_above_keyboard: f32,
     /// Narrowing the window hid the sidebar (not the user): widening it until
     /// the sidebar fits shows it again.
     pub(crate) sidebar_auto_hidden: bool,
@@ -1546,7 +1548,7 @@ impl Workspace {
                 // not change on the toggle's frame, only as the room lands (with the page)
                 crate::delu_mobile::pane_width(
                     layout,
-                    f32::from(window.viewport_size().width),
+                    f32::from(crate::window_frame::content(window).size.width),
                     self.sidebar_progress.shown(),
                     self.sidebar_w(window),
                 ),
@@ -2061,7 +2063,7 @@ impl Workspace {
             reminders_wake: None,
             widen_from: None,
             layout_seen: crate::delu_mobile::Layout::Docked,
-            keyboard_inset: 0.,
+            room_above_keyboard: f32::MAX,
             sidebar_auto_hidden: false,
             for_files: false,
             sidebar_drag: false,
@@ -5483,7 +5485,9 @@ impl Render for Workspace {
         // callback is enabled exactly while Back has in-app work and the IME is down.
         #[cfg(target_os = "android")]
         self.sync_android_back_enabled(window, cx);
-        crate::hot::call(|| self.render_root(window, cx).into_any_element())
+        crate::window_frame::frame(window, |window| {
+            crate::hot::call(|| self.render_root(window, cx).into_any_element())
+        })
     }
 }
 
@@ -5938,15 +5942,17 @@ impl Workspace {
         // narrowing the window below that (half-screen snapping) hides the
         // sidebar instead of being refused. The window's own minimum is DOC_MIN_W.
         let vs = window.viewport_size();
-        let vw = f32::from(vs.width);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         // iOS: the status bar, the home indicator and the keyboard cover the window's
         // edges (zero elsewhere). The window shrinks above the keyboard; the sidebar
         // and the note's contents keep clear of the bars while the note's page runs
-        // under them. A taller keyboard scrolls the caret back above it.
+        // under them. Less room above the keyboard scrolls the caret back into it.
         let mobile_env = crate::delu_mobile::env(cx);
         let (inset_top, inset_bottom) = (mobile_env.safe.top, mobile_env.safe.bottom);
         let keyboard = mobile_env.keyboard;
-        if keyboard > self.keyboard_inset + 0.5
+        let room = f32::from(vs.height) - keyboard;
+        if keyboard > 0.
+            && room < self.room_above_keyboard - 0.5
             && let Some(ed) = &self.editor
         {
             ed.update(cx, |e, cx| {
@@ -5954,7 +5960,7 @@ impl Workspace {
                 cx.notify();
             });
         }
-        self.keyboard_inset = keyboard;
+        self.room_above_keyboard = room;
         if self.widen_from.is_some_and(|w| (w - vw).abs() > 0.5) {
             self.widen_from = None;
         }
@@ -5967,7 +5973,10 @@ impl Workspace {
             let need = DOC_MIN_W + self.sidebar_w(window);
             if self.sidebar_open && vw < need - 0.5 {
                 if !self.sidebar_was_open {
-                    window.resize(size(px(need), vs.height));
+                    window.resize(size(
+                        crate::window_frame::outer_width(window, need),
+                        vs.height,
+                    ));
                     self.widen_from = Some(vw);
                 } else if self.widen_from.is_none() {
                     self.sidebar_open = false;
@@ -6173,6 +6182,8 @@ impl Workspace {
                 (None, None)
             }
         };
+        // with no column beside it, the page reaches the window's left corners
+        crate::window_frame::set_page_at_left(sidebar_flow.is_none());
         // Closing, the page spans the window under the panel, inset by the room so its content
         // keeps the layout it had; the paper is what the panel uncovers. At rest, and while the
         // room opens, the page is laid out for the room it has.
@@ -6358,18 +6369,34 @@ impl Workspace {
         // Title travels: advance or cancel the copy before the editor element is
         // built, so this frame's header paint already hides the travelling prefix.
         let travel_overlay = self.title_travel_step(window, cx);
+        // Typing on a phone on its side: the title bar and status strip give way, and the page
+        // ends where the keyboard toolbar starts, so the caret is revealed above it.
+        let typing_short = !drawer_up && mobile_env.typing_in_short_window();
+        let toolbar_room = if typing_short
+            && self.editor.as_ref().is_some_and(|e| {
+                mobile_env
+                    .input
+                    .keyboard_toolbar(e.read(cx).touch_typing(window))
+            }) {
+            crate::delu_mobile::toolbar::HEIGHT
+        } else {
+            0.
+        };
         // the cached regions are made before the elements that borrow `self` for the bars' fades
-        let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
-            .then(|| self.cached_top_bar(layout, cx));
+        let mut top_cached =
+            (self.view == View::Doc && !self.focus_mode.on() && !compact && !typing_short)
+                .then(|| self.cached_top_bar(layout, cx));
         let mut status_cached =
-            (self.view == View::Doc && !compact && !self.focus_mode.on()).then(|| {
-                let under = if touch {
-                    crate::delu_mobile::insets::under_page()
-                } else {
-                    0.
-                };
-                self.cached_status_bar(under, cx)
-            });
+            (self.view == View::Doc && !compact && !self.focus_mode.on() && !typing_short).then(
+                || {
+                    let under = if touch {
+                        crate::delu_mobile::insets::under_page()
+                    } else {
+                        0.
+                    };
+                    self.cached_status_bar(under, cx)
+                },
+            );
         let main = match self.view {
             View::Doc => div()
                 .flex_1()
@@ -6377,7 +6404,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child({
+                .children((!typing_short).then(|| {
                     // entering focus mode: the desktop bar does not vanish, it fades out as the focus strip
                     // fades in (design/motion.md, "Focus mode")
                     let out = crate::design::motion::presence(
@@ -6412,7 +6439,7 @@ impl Workspace {
                             },
                         ))
                         .children(ghost)
-                })
+                }))
                 .children(self.note_banner(window, cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
@@ -6494,7 +6521,9 @@ impl Workspace {
                             .children(self.render_shortcuts(cx)),
                     )
                 })
-                .child(if compact {
+                .child(if typing_short {
+                    div().flex_none().h(px(toolbar_room)).into_any_element()
+                } else if compact {
                     // The drawer is a layer over this page: the dock stays out of it, and out of
                     // the frame that follows the keyboard away.
                     if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() && !drawer_up
@@ -6603,6 +6632,7 @@ impl Workspace {
             .pr(px(mobile_env.safe.right))
             .flex()
             .bg(page)
+            .round_page()
             .shadow(crate::design::shadow::plane())
             .child(main)
             // A click on the page, the keys on the sidebar and nothing in the page taking them itself (its
@@ -6691,6 +6721,7 @@ impl Workspace {
             .pb(px(keyboard_pad))
             .flex()
             .bg(Theme::window())
+            .round_window()
             .font_family(theme::ui_family())
             .text_color(Theme::text())
             // Window keys act on the window they were pressed in, not on

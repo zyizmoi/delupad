@@ -111,8 +111,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let panel = self.share_panel.clone()?;
-        let compact =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        let compact = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         let body = self.share_body(&panel, compact, cx);
         if compact {
             return Some(bottom_sheet(

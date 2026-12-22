@@ -20,6 +20,7 @@ use crate::settings::tr;
 use crate::store::Store;
 use crate::store::{Entry, ListProgress};
 use crate::theme::{self, Theme};
+use crate::window_frame::RoundWindow as _;
 use gpui::*;
 use std::sync::{Arc, atomic::Ordering};
 use std::time::Duration;
@@ -392,6 +393,7 @@ pub fn note_layer(
         .inset_0()
         .opacity(cover)
         .bg(color::background())
+        .round_window()
         .occlude()
         .child(
             div()

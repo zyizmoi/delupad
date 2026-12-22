@@ -3280,7 +3280,9 @@ impl Editor {
             }
             return;
         };
-        let margin = px(40.);
+        // Less on a page too short to hold it either side of the line, which would push the
+        // line out of sight (a phone on its side with the keyboard up).
+        let margin = px(40.).min(((view.size.height - t.size.height) / 2.).max(px(0.)));
         // phone: the slash menu is a list docked above the keyboard; the caret line stays above it
         let dock = px(self.phone_slash_dock());
         // 打字机模式: a caret (not a selection, nor a word being composed) keeps
@@ -3974,8 +3976,8 @@ impl Render for Editor {
             })
             .map(|(id, _)| *id);
         self.caption_editing = (!self.read_only).then_some(editing).flatten();
-        self.phone =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        self.phone = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         self.refresh_clash_pairs();
         if let Some((ordinal, first)) = self.clash_open_request.take() {
             self.toggle_clash_menu(ordinal, first, cx);
