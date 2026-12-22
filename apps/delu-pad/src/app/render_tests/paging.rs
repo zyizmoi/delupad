@@ -111,6 +111,8 @@ impl<'a> Note<'a> {
 #[gpui::test]
 fn page_down_moves_the_caret_a_page_in_the_same_column_and_back(cx: &mut TestAppContext) {
     let mut n = Note::open(cx, &paragraphs(200));
+    // Typewriter mode would bring the caret's line to the middle after the page.
+    crate::settings::set_typewriter(false);
     n.place(1, 10);
     let (y, start) = (n.caret_y(), n.head());
 
@@ -272,6 +274,7 @@ fn a_code_block_taller_than_the_page_is_paged_through(cx: &mut TestAppContext) {
         cx,
         &format!("# Code\n\nbefore\n\n```\n{code}```\n\nafter\n"),
     );
+    crate::settings::set_typewriter(false);
     let block = n.blocks[1];
     // the start of its third line: every line is 9 bytes with its break
     n.place(1, 18);
