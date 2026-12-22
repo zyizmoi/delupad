@@ -545,7 +545,7 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                         );
                     }
                 }
-                "pre" if code_lang(n).is_some() || find(n, "code").is_some() => {
+                "pre" if code_lang(n).is_some() || all_in_code(n) => {
                     flush(para, ctx, out);
                     out.push(code(n));
                 }
@@ -790,6 +790,27 @@ fn raw_text(n: &Handle, out: &mut String) {
             }
         }
     }
+}
+
+/// Whether a `<pre>` has `<code>` and all its text is in it.
+fn all_in_code(pre: &Handle) -> bool {
+    fn walk(n: &Handle, code: &mut bool, outside: &mut bool) {
+        match &n.data {
+            NodeData::Text { contents } => *outside |= !contents.borrow().trim().is_empty(),
+            _ => match tag(n).as_deref() {
+                Some("code") => *code = true,
+                Some(t) if SKIP.contains(&t) => {}
+                _ => {
+                    for c in n.children.borrow().iter() {
+                        walk(c, code, outside);
+                    }
+                }
+            },
+        }
+    }
+    let (mut code, mut outside) = (false, false);
+    walk(pre, &mut code, &mut outside);
+    code && !outside
 }
 
 fn code(pre: &Handle) -> Block {
@@ -1428,6 +1449,8 @@ fn md_blocks(
     let mut i = 0;
     // Ordered items continue the previous item's numbering.
     let mut last_list = false;
+    // The shortest backtick and tilde fences found with no closing line below.
+    let mut unclosed = [usize::MAX; 2];
     // Each pass adds at most one block: (blocks, line) when the pass began.
     let mut mark = (0, 0);
     loop {
@@ -1482,21 +1505,30 @@ fn md_blocks(
             last_list = false;
             continue;
         }
-        // Fenced code (closed or running to the end).
-        if let Some((fc, n, info)) = fence(line).filter(|_| !off.code_divider) {
-            let mut code = vec![];
-            let mut j = i + 1;
-            while j < lines.len() {
-                if let Some((c2, n2, rest)) = fence(lines[j])
-                    && c2 == fc
-                    && n2 >= n
-                    && rest.is_empty()
-                {
-                    break;
+        // Fenced code: to its closing line, or in a file to the end (CommonMark). Pasted text
+        // needs the closing line: a stray fence there is words.
+        if let Some((fc, n, info)) = fence(line).filter(|_| !off.code_divider)
+            && let Some(j) = {
+                let tried = &mut unclosed[usize::from(fc == '~')];
+                let close = (n < *tried)
+                    .then(|| {
+                        lines[i + 1..].iter().position(|l| {
+                            fence(l).is_some_and(|(c2, n2, rest)| {
+                                c2 == fc && n2 >= n && rest.is_empty()
+                            })
+                        })
+                    })
+                    .flatten();
+                // (no later line closes a longer fence either: not looked for again)
+                if close.is_none() {
+                    *tried = (*tried).min(n);
                 }
-                code.push(dedent(lines[j], ind));
-                j += 1;
+                close
+                    .map(|k| i + 1 + k)
+                    .or_else(|| off.file.then_some(lines.len()))
             }
+        {
+            let code: Vec<&str> = lines[i + 1..j].iter().map(|l| dedent(l, ind)).collect();
             // A file's fence keeps its label as written when it names no language we know
             // (`dataview`, `query`, a plugin's): guessing one would rewrite it on the next save.
             let word = info.split_whitespace().next().unwrap_or("");
@@ -3153,6 +3185,56 @@ mod tests {
         ] {
             assert_eq!(src(line), None, "{line}");
         }
+    }
+
+    /// A pasted `<pre>` is a code block when the page says so: a language, or all its text in
+    /// `<code>`. One word of code in preformatted text leaves it text.
+    #[test]
+    fn a_pasted_pre_is_code_only_when_plainly_code() {
+        let code = |html: &str| xml(html).contains("<pre");
+        assert!(code("<pre><code>let x = 1;</code></pre>"));
+        assert!(code(
+            "<pre>\n <code><span>let</span> x;</code>\n<code>y();</code>\n</pre>"
+        ));
+        assert!(code(
+            "<pre class=\"language-sh\">make <code>all</code></pre>"
+        ));
+        let prose = "<pre>Run <code>make</code> first,\nthen wait.</pre>";
+        assert!(!code(prose), "{}", xml(prose));
+        assert!(xml(prose).contains("Run make first,"), "{}", xml(prose));
+    }
+
+    /// Pasted text needs the closing line of a fence; a file's fence with none runs to its end
+    /// (CommonMark).
+    #[test]
+    fn a_pasted_fence_needs_its_closing_line() {
+        use crate::model::BlockKind;
+        let kinds = |text: &str, file: bool| {
+            let off = super::Off {
+                file,
+                ..Default::default()
+            };
+            super::markdown_to_blocks(text, off)
+                .into_iter()
+                .map(|b| (matches!(b.kind, BlockKind::Code { .. }), b.text.text))
+                .collect::<Vec<_>>()
+        };
+        let stray = "see\n```\n# not code\nmore";
+        assert!(kinds(stray, false).iter().all(|(code, _)| !code));
+        assert_eq!(kinds(stray, false)[1].1, "```");
+        assert_eq!(
+            kinds(stray, false).len(),
+            4,
+            "the lines after it are read as usual"
+        );
+        assert_eq!(
+            kinds(stray, true)[1],
+            (true, "# not code\nmore".to_string())
+        );
+        assert_eq!(
+            kinds("```sh\nmake\n```", false),
+            [(true, "make".to_string())]
+        );
     }
 
     #[test]

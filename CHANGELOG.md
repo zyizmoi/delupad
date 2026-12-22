@@ -14,6 +14,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   dollar signs, opens as a formula again.
 - The block menu opened on one of several selected blocks acts on all of them.
 - A picture whose path has spaces, written in angle brackets, now shows.
+- Pasting no longer turns ordinary text into a code block because of one word
+  of code or a stray line of backticks.
 - A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
   is a formula when you type it, paste it or open a file. Amounts such as
   `$5 and $10` stay as text.
