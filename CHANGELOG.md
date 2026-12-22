@@ -10,6 +10,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **Read-only share links, server side.** A sync server built with
+  `crates/delu-sync-server/scripts/build.sh` can keep them. The app cannot make
+  links yet.
+
 - **Whole words in Chinese and Japanese.** A double-click or a long press takes the
   whole word instead of one character, and dragging on takes whole words. Option or
   Ctrl with the arrows, deleting a word and Vim's word keys stop at the same places.
