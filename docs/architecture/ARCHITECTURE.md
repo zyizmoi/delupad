@@ -21,6 +21,7 @@ The crates listed in `workspace.metadata.delu.core` in the root `Cargo.toml` mus
 | `delu-graph` | The idea graph: typed relations, similarity, areas, layout and read-only AI tools |
 | `delu-embed` | Local text embeddings: a static embedder, an int8 flat index, a lazy loader |
 | `delu-sync`, `delu-crypt`, `delu-sync-server`, `delu-git` | Merge rules, Delu Sync cryptography and server core, built-in git sync (native only) |
+| `delu-share`, `delu-share-reader` | Read-only share links: the link and the locked page; the lock code of the reader page, for browsers |
 | `delu-voice` | Voice capture core; built but off in every build |
 | `delu-evals`, `delu-dev-proxy` | The eval harness; a localhost proxy for web dev builds that adds the dev key |
 

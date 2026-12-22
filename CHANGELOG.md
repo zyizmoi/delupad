@@ -10,6 +10,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **Read-only share links, server side.** A sync server built with
+  `crates/delu-sync-server/scripts/build.sh` can keep them. The app cannot make
+  links yet.
+
 - **Whole words in Chinese and Japanese.** A double-click or a long press takes the
   whole word instead of one character, and dragging on takes whole words. Option or
   Ctrl with the arrows, deleting a word and Vim's word keys stop at the same places.
@@ -36,6 +40,16 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   a web address right before a `[[link]]` or a space that ends a line read back
   as you typed them.
 - Editing the line under one that ends in a backslash no longer joins the two.
+- **Dragged text moves once.** A drag across paragraphs could leave an indented
+  paragraph behind and add a second copy of it; moving a selection with ⌘⌥↑ or
+  ⌘⌥↓ could copy what a folded item hides. A drag that moves nothing now changes
+  nothing, no empty column or new empty line is left, and Korean words keep the
+  space between them. A selection that takes in a table or a folded item does not
+  move. A paragraph dragged whole keeps its block link and alignment, and words
+  dropped into a folded section open it.
+- **A fold goes with its item, once.** Cut, or paste over a selection, that takes
+  a folded item whole now takes its hidden lines with it: they used to come back
+  twice. A table nested under an item is no longer copied a second time.
 - A line break in front of a block id (`^abc` at the end of a line) is no longer
   lost when the note is saved, and nor is a tab there.
 - A comment whose quoted words run across a Shift+Return break no longer reads
@@ -79,8 +93,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Settings → General no longer has **Quick new (⌘N)**: every new note is Markdown,
   so it did nothing.
 - Getting started → **Open** works in a library that has folders but no notes.
-- A PDF or printout no longer holds the cut-away part of a cropped picture, or a
-  photo's location and camera details.
+- A PDF or printout no longer holds the cut-away part of a cropped picture, a
+  photo's location and camera details, or an SVG drawing that names files on your
+  computer.
 - The close button on the first Getting started screen is no longer hidden under
   the sample page.
 - Linux without a keyring, and on the web: a key kept only until you quit is no

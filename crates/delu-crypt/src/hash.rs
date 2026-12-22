@@ -9,6 +9,7 @@ use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::error::Error;
+use crate::ids::BlobId;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -79,6 +80,26 @@ impl FromStr for ContentHash {
 #[must_use]
 pub fn content_hash(data: &[u8]) -> ContentHash {
     ContentHash(sha256(&[data]))
+}
+
+/// The id of a share piece: the first 16 bytes of HMAC-SHA256 of its content under the link's
+/// reading key. The same content keeps the same id, so an unchanged picture is not sent again,
+/// and a server without the key cannot tell which picture it holds.
+///
+/// ```
+/// let id = delu_crypt::share_piece_id(&[7u8; 32], b"picture")?;
+/// assert_eq!(id, delu_crypt::share_piece_id(&[7u8; 32], b"picture")?);
+/// assert_ne!(id, delu_crypt::share_piece_id(&[8u8; 32], b"picture")?);
+/// # Ok::<(), delu_crypt::Error>(())
+/// ```
+///
+/// # Errors
+/// [`Error::Kdf`] if the keyed hash cannot be set up.
+pub fn share_piece_id(key: &[u8; 32], data: &[u8]) -> Result<BlobId, Error> {
+    let digest = hmac32(key, &[b"delu-share-piece-v1\0", data])?;
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    Ok(BlobId::from_bytes(id))
 }
 
 /// Lowercase hex encoding, two characters per byte.
