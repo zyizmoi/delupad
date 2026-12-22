@@ -1028,6 +1028,8 @@ fn dsync_offscreen() {
         match screen.as_str() {
             "sign" => {}
             "sign-library" => w.show_view(crate::app::View::Default, cx),
+            // As the sign's press does, so the row that says why is in view.
+            _ if stop.is_some() => w.dsync_show_why(cx),
             _ => w.open_settings(crate::settings::Page::General, cx),
         }
         cx.notify();
