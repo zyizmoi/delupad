@@ -1152,9 +1152,13 @@ impl Workspace {
                     .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
                     6.,
                 ))
-                .child(
+                .child(crate::design::focus::focusable(
                     div()
                         .id("consent-banner-hide")
+                        .debug_selector(|| "consent-banner-hide".into())
+                        .role(Role::Button)
+                        .aria_label("Hide this line")
+                        .relative()
                         .flex_none()
                         .size(px(if phone { 44. } else { 24. }))
                         .flex()
@@ -1173,7 +1177,8 @@ impl Workspace {
                             }
                             cx.notify();
                         })),
-                )
+                    6.,
+                ))
                 .into_any_element(),
         )
     }

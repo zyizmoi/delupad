@@ -415,13 +415,13 @@ impl Workspace {
             );
         }
         if total == 0 {
-            // a graph still being read has not looked yet: say so instead of claiming there are none
-            let reading = !matches!(
+            // a graph still being indexed is not looked over: say so instead of claiming there are none
+            let indexing = !matches!(
                 self.graph.read(cx).status().phase,
                 crate::delu_graph::model::Phase::Ready
             );
-            let (title, line) = if reading {
-                ("Reading your notes\u{2026}", String::new())
+            let (title, line) = if indexing {
+                (super::panel::INDEXING, String::new())
             } else {
                 // cut to one note: say what the rest of the library has
                 let all = self.gx_tensions_of(None, cx).len();
@@ -431,10 +431,7 @@ impl Workspace {
                         format!("0 tensions in this note (of {all} in all notes)."),
                     )
                 } else {
-                    (
-                        "No tensions here",
-                        "Delu looks for them while you write.".to_owned(),
-                    )
+                    ("No tensions here", self.gx_tensions_promise().to_owned())
                 }
             };
             col = col.child(div().flex().justify_center().pt(px(48.)).child(

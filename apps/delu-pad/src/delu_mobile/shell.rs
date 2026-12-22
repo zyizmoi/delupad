@@ -1415,7 +1415,7 @@ impl Workspace {
                     .text_color(c(Token::Ink2))
                     .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
             }))
-            .child(
+            .child(crate::design::focus::focusable(
                 div()
                     .id("lib-folder")
                     .debug_selector(|| "lib-folder".into())
@@ -1431,8 +1431,9 @@ impl Workspace {
                     .cursor_pointer()
                     .child(icon("folder-plus", 20., c(Token::Ink)))
                     .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx))),
-            )
-            .child(
+                24.,
+            ))
+            .child(crate::design::focus::focusable(
                 div()
                     .id("lib-new")
                     .debug_selector(|| "lib-new".into())
@@ -1457,7 +1458,8 @@ impl Workspace {
                         w.mobile.notify_layer(cx);
                         w.new_note_from_button(ev.click_count(), window, cx)
                     })),
-            )
+                24.,
+            ))
             .into_any_element()
     }
     /// The phone's library screen (design/mockup-mobile.html, frame phone-library): the home screen of the app.
@@ -1527,9 +1529,10 @@ impl Workspace {
                     .flex_none()
                     .child(self.voice_mic_button(true, cx)),
             )
-            .child(
+            .child(crate::design::focus::focusable(
                 div()
                     .id("lib-settings")
+                    .debug_selector(|| "lib-settings".into())
                     .size(px(48.))
                     .flex()
                     .items_center()
@@ -1538,7 +1541,8 @@ impl Workspace {
                     .cursor_pointer()
                     .child(icon("sliders", 20., c(Token::Ink2)))
                     .on_click(cx.listener(|w, _, _, cx| w.show_view(View::Settings, cx))),
-            );
+                10.,
+            ));
         let search = div()
             .id("lib-search")
             .debug_selector(|| "lib-search".into())
@@ -1696,21 +1700,24 @@ impl Workspace {
                 ),
             )
             .children(compact.then(|| {
-                div()
-                    .id("sb-settings")
-                    .debug_selector(|| "sb-settings".into())
-                    .no_drag_on_linux()
-                    .size(px(48.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(icon("sliders", 20., c(Token::Ink2)))
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.mobile.drawer = false;
-                        w.mobile.notify_layer(cx);
-                        w.show_view(View::Settings, cx)
-                    }))
+                crate::design::focus::focusable(
+                    div()
+                        .id("sb-settings")
+                        .debug_selector(|| "sb-settings".into())
+                        .no_drag_on_linux()
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(icon("sliders", 20., c(Token::Ink2)))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.mobile.drawer = false;
+                            w.mobile.notify_layer(cx);
+                            w.show_view(View::Settings, cx)
+                        })),
+                    10.,
+                )
             }));
         let search = div()
             .id("sb-search")
@@ -1813,7 +1820,7 @@ impl Workspace {
                         .text_color(c(Token::Ink2))
                         .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
                 }))
-                .child(
+                .child(crate::design::focus::focusable(
                     div()
                         .id("sb-settings")
                         .debug_selector(|| "sb-settings".into())
@@ -1828,7 +1835,8 @@ impl Workspace {
                             w.mobile.notify_layer(cx);
                             w.show_view(View::Settings, cx)
                         })),
-                )
+                    10.,
+                ))
                 .into_any_element()
         };
         let _ = window;
@@ -2423,74 +2431,88 @@ impl Workspace {
                         // One look with the count pill beside it (owner, 2026-12-16): the
                         // 48 px box is the hit area, and the paint is a 36 px paper pill,
                         // never a filled circle touching the bar's edges.
-                        div()
-                            .id("phone-conn")
-                            .debug_selector(|| "phone-conn".into())
-                            .no_drag()
-                            .w(px(48.))
-                            .h(px(48.))
-                            .flex_none()
-                            .mr(px(6.))
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(ink)
-                            .when(links_live, |d| d.cursor_pointer())
-                            .tip(
-                                &crate::delu_shell::connections_name(0, self.gx_live_dot()),
-                                None,
-                            )
-                            .child(
-                                div()
-                                    .relative()
-                                    .when(cfg!(test), |d| {
-                                        d.debug_selector(|| "phone-conn-paint".into())
-                                    })
-                                    .h(px(36.))
-                                    .flex_none()
-                                    .px(px(12.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .when(links_live, |d| {
-                                        d.bg(if self.gx.note_connections {
-                                            c(Token::Rule2)
-                                        } else {
-                                            c(Token::Paper3)
-                                        })
-                                    })
-                                    .child(icon(
-                                        "dl-graph",
-                                        18.,
-                                        if links_live { ink } else { c(Token::Ink4) },
-                                    ))
-                                    .when(self.gx_live_dot(), |d| {
-                                        // Slice D: the silent signal — a 6 px ink dot, no
-                                        // badge, fully inside the pill's rounded corner.
-                                        d.child(
-                                            div()
-                                                .when(cfg!(test), |d| {
-                                                    d.debug_selector(|| {
-                                                        "phone-conn-live-dot".into()
-                                                    })
-                                                })
-                                                .absolute()
-                                                .top(px(6.))
-                                                .right(px(6.))
-                                                .w(px(6.))
-                                                .h(px(6.))
-                                                .rounded_full()
-                                                .bg(ink),
-                                        )
-                                    }),
-                            )
-                            .when(links_live, |d| {
-                                d.on_click(
-                                    cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)),
+                        crate::design::focus::focusable(
+                            div()
+                                .id("phone-conn")
+                                .debug_selector(|| "phone-conn".into())
+                                .no_drag()
+                                // the ring lies inside the 48 px box: outside it, the bar's
+                                // edge would cut it
+                                .overflow_hidden()
+                                .w(px(48.))
+                                .h(px(48.))
+                                .flex_none()
+                                .mr(px(6.))
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(ink)
+                                .when(links_live, |d| d.cursor_pointer())
+                                .tip(
+                                    &crate::delu_shell::connections_name(0, self.gx_live_dot()),
+                                    None,
                                 )
-                            })
+                                .child(
+                                    div()
+                                        .relative()
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "phone-conn-paint".into())
+                                        })
+                                        .h(px(36.))
+                                        .flex_none()
+                                        .px(px(12.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_full()
+                                        .when(links_live, |d| {
+                                            d.bg(if self.gx.note_connections {
+                                                c(Token::Rule2)
+                                            } else {
+                                                c(Token::Paper3)
+                                            })
+                                        })
+                                        .child(icon(
+                                            "dl-graph",
+                                            18.,
+                                            if links_live { ink } else { c(Token::Ink4) },
+                                        ))
+                                        .when(self.gx_live_dot(), |d| {
+                                            // Slice D: the silent signal — a 6 px ink dot, no
+                                            // badge, fully inside the pill's rounded corner.
+                                            d.child(
+                                                div()
+                                                    .when(cfg!(test), |d| {
+                                                        d.debug_selector(|| {
+                                                            "phone-conn-live-dot".into()
+                                                        })
+                                                    })
+                                                    .absolute()
+                                                    .top(px(6.))
+                                                    .right(px(6.))
+                                                    .w(px(6.))
+                                                    .h(px(6.))
+                                                    .rounded_full()
+                                                    .bg(ink),
+                                            )
+                                        }),
+                                )
+                                .when(links_live, |d| {
+                                    // by key, the keys go into what it opens, as on the desktop's pill
+                                    d.on_click(cx.listener(
+                                        |w, ev: &gpui::ClickEvent, window, cx| {
+                                            if matches!(ev, gpui::ClickEvent::Keyboard(_)) {
+                                                w.gx_toggle_panel_by_key(window, cx)
+                                            } else {
+                                                w.gx_toggle_panel(window, cx)
+                                            }
+                                        },
+                                    ))
+                                }),
+                            24.,
+                        )
+                        .disabled(!links_live)
                     })
                     .children(
                         (self.current.is_some()
@@ -2499,56 +2521,58 @@ impl Workspace {
                         .then(|| {
                             // The pill keeps its 36 px look; the wrapper carries the
                             // 48 px hit area (owner, 12 Dec 2026, Material/HIG minimum).
-                            div()
-                                .id("phone-count")
-                                .when(cfg!(test), |d| d.debug_selector(|| "phone-count".into()))
-                                .no_drag()
-                                .h(px(48.))
-                                .min_w(px(48.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .child(
-                                    div()
-                                        .when(cfg!(test), |d| {
-                                            d.debug_selector(|| "phone-count-paint".into())
-                                        })
-                                        .h(px(36.))
-                                        .flex_none()
-                                        .px(px(12.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .rounded_full()
-                                        .bg(c(Token::Paper3))
-                                        .font_weight(FontWeight(650.))
-                                        .text_size(px(14.))
-                                        .text_color(ink)
-                                        .child(icon(
-                                            crate::delu_face::mark(self.reader.troubled()),
-                                            18.,
-                                            ink,
-                                        ))
-                                        // No number at zero (PO follow-up 3): the face alone stands.
-                                        .when(count > 0, |d| {
-                                            d.child(
-                                                div()
-                                                    .when(cfg!(test), |d| {
-                                                        d.debug_selector(|| {
-                                                            "phone-count-label".into()
+                            crate::design::focus::focusable(
+                                div()
+                                    .id("phone-count")
+                                    .when(cfg!(test), |d| d.debug_selector(|| "phone-count".into()))
+                                    .no_drag()
+                                    .overflow_hidden()
+                                    .h(px(48.))
+                                    .min_w(px(48.))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .child(
+                                        div()
+                                            .when(cfg!(test), |d| {
+                                                d.debug_selector(|| "phone-count-paint".into())
+                                            })
+                                            .h(px(36.))
+                                            .flex_none()
+                                            .px(px(12.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .rounded_full()
+                                            .bg(c(Token::Paper3))
+                                            .font_weight(FontWeight(650.))
+                                            .text_size(px(14.))
+                                            .text_color(ink)
+                                            .child(icon(
+                                                crate::delu_face::mark(self.reader.troubled()),
+                                                18.,
+                                                ink,
+                                            ))
+                                            // No number at zero (PO follow-up 3): the face alone stands.
+                                            .when(count > 0, |d| {
+                                                d.child(
+                                                    div()
+                                                        .when(cfg!(test), |d| {
+                                                            d.debug_selector(|| {
+                                                                "phone-count-label".into()
+                                                            })
                                                         })
-                                                    })
-                                                    .child(count.to_string()),
-                                            )
-                                        }),
-                                )
-                                .on_click(
-                                    cx.listener(|w, _, window, cx| {
+                                                        .child(count.to_string()),
+                                                )
+                                            }),
+                                    )
+                                    .on_click(cx.listener(|w, _, window, cx| {
                                         w.reader_toggle_notes(window, cx)
-                                    }),
-                                )
+                                    })),
+                                24.,
+                            )
                         }),
                     )
                     .child(

@@ -5658,10 +5658,8 @@ impl Workspace {
                     .child(look_again)
                     .into_any_element()
             }
-            StatusState::Offline => {
-                row_text("You're offline. Delu checks again when you're back.").into_any_element()
-            }
-            StatusState::Fine if held => div()
+            // Offline too: with no yes yet, coming back online checks nothing.
+            StatusState::Fine | StatusState::Offline if held => div()
                 .flex()
                 .items_center()
                 .flex_wrap()
@@ -5676,6 +5674,9 @@ impl Workspace {
                     .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
                 )
                 .into_any_element(),
+            StatusState::Offline => {
+                row_text("You're offline. Delu checks again when you're back.").into_any_element()
+            }
             StatusState::Fine if u.is_local() => {
                 // A named address on another machine is never called "on
                 // this computer": it gets the cloud line with its own name.
@@ -5856,7 +5857,9 @@ impl Workspace {
         };
         let stopped = self.spent_to_the_limit(in_use_p);
         let nothing = prefs.daily_cap_cents == 0;
-        let notice = stopped.then(|| self.stopped_notice(nothing, cx));
+        // The notice speaks of reading again and of Check me: neither happens with questions off.
+        // The line under "When Delu checks" still says comparing is paused.
+        let notice = (stopped && prefs.questions_enabled).then(|| self.stopped_notice(nothing, cx));
         let rows_group = self.ai_rows(&shape, cx);
         // Why the choice of when cannot be changed right now. It serves both AI rows, so
         // either one being on keeps it usable.
@@ -10050,10 +10053,13 @@ impl Workspace {
             .child(crate::delu_ai_page::group_head("When Delu checks"))
             .child(div().when(off, |d| d.opacity(0.5)).child(seg))
             .child({
-                let line = why.unwrap_or(
+                // Check me reads nothing with questions switched off, so it is not promised.
+                let line = why.unwrap_or(if prefs.questions_enabled {
                     "One choice for questions and for agreeing or disagreeing notes. \
-                     Check me always works.",
-                );
+                     Check me always works."
+                } else {
+                    "One choice for questions and for agreeing or disagreeing notes."
+                });
                 div()
                     .debug_selector(move || line.to_owned())
                     .text_size(px(12.))

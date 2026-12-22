@@ -172,6 +172,60 @@ fn case(cx: &mut TestAppContext, ai: Ai, similar_on: bool, want: &[&str]) {
     }
 }
 
+/// The empty Tensions page says when Delu looks only where it will: an AI, the yes given,
+/// comparing on. The first-open card asks the same question before it says Delu finds them.
+#[gpui::test]
+fn the_empty_tensions_page_promises_only_what_delu_will_do(cx: &mut TestAppContext) {
+    const WRITING: &str = "Delu looks for them while you write.";
+    let _device = device(true, true);
+    let (ws, cx) = library(cx, false);
+    let says = |cx: &mut VisualTestContext| {
+        settle(cx, &ws, WIDE);
+        ws.update(cx, |w, _| (w.gx_tensions_promise(), w.gx_delu_compares()))
+    };
+    assert_eq!(says(cx), ("", false), "no AI");
+    connect(&ws, cx);
+    assert_eq!(says(cx), (WRITING, true), "allowed and on");
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::OnAsk, cx);
+    });
+    assert_eq!(
+        says(cx),
+        ("Delu looks for them when you ask.", true),
+        "only when asked"
+    );
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::Paragraph, cx);
+    });
+    for way in [Off::CompareSwitch, Off::AgreeRow, Off::NotNow] {
+        switch_off(cx, &ws, way);
+        assert_eq!(says(cx), ("", false), "{way:?}");
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.tensions_row = true;
+                    p.graph.set_ai_relations(true);
+                },
+                cx,
+            );
+        });
+        connect(&ws, cx);
+    }
+    // set up, and the sheet neither answered nor declined
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = false;
+                p.reader.consent_version = 0;
+                p.reader.consent_declined = false;
+            },
+            cx,
+        );
+    });
+    assert_eq!(says(cx), ("", false), "no yes yet");
+    assert!(ws.read_with(cx, |w, _| w.reader.consent_held));
+}
+
 #[gpui::test]
 fn no_ai_and_no_similar_notes_offers_similar_notes(cx: &mut TestAppContext) {
     case(cx, Ai::None, false, &["cx-line-similar"]);
