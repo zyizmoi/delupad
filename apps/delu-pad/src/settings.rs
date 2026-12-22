@@ -410,21 +410,6 @@ pub fn browser_at(i: usize) -> String {
         .unwrap_or_default()
         .to_string()
 }
-/// Whether ⌘N should make a Markdown file: the preferred 快捷新建 type; when
-/// none is fixed, Markdown in a folder where it is at home (an Obsidian vault,
-/// mostly `.md` files), else the last type created from the 新建 menu.
-pub fn quick_new_markdown_in(markdown_folder: bool) -> bool {
-    quick_new_markdown(&prefs(), markdown_folder)
-}
-
-fn quick_new_markdown(p: &Preferences, markdown_folder: bool) -> bool {
-    match p.new_default.as_str() {
-        "markdown" => true,
-        "doc" => false,
-        _ => markdown_folder || p.last_new == "markdown",
-    }
-}
-
 /// The preferences schema this build writes. Bump it when an existing default changes, and add
 /// the matching step to [`migrate_prefs`]; a new key needs no bump (a missing key takes the
 /// current default). Every save writes the value.
@@ -493,10 +478,6 @@ pub struct Preferences {
     /// either way (the Motion level gates it in `title_travel::eligible`).
     #[serde(default)]
     pub title_travel: String,
-    /// 快捷新建 (⌘N) 的默认类型: "doc", "markdown", or empty to repeat the last one.
-    pub new_default: String,
-    /// The type last created from the 新建 menu: "doc" or "markdown" (empty before any).
-    pub last_new: String,
     /// 网页搜索 engine: "baidu", "bing", "duckduckgo"; empty is Google.
     pub search_engine: String,
     /// 启动时打开: true shows the default folder's page; false returns to the
@@ -635,8 +616,6 @@ impl Default for Preferences {
             paper: String::new(),
             dark_style: String::new(),
             title_travel: String::new(),
-            new_default: String::new(),
-            last_new: String::new(),
             search_engine: String::new(),
             start_folder: false,
             browser: String::new(),
@@ -4482,7 +4461,6 @@ impl Workspace {
 
     fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
-        let new_key = crate::shortcuts::hint("workspace::NewDoc", "⌘N");
         // 打开链接: which browser a clicked link (and 网页搜索) opens in. The
         // list is what this Mac has, so the row is only there when there is a
         // choice to make.
@@ -4526,12 +4504,6 @@ impl Workspace {
                 row(tr("启动时打开", "On launch"), None,
                     segmented("pref-start", &[tr("上次文档", "Last note"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
                         |w, i, cx| w.set_pref(|p| p.start_folder = i == 1, cx), cx)).into_any_element(),
-                // The key as bound (Ctrl+N off macOS, or the user's own), in every language's text.
-                row(tr("快捷新建默认类型", "Quick new (⌘N)").replace("⌘N", new_key), Some(tr("「记住上次」沿用你上次从新建菜单选的类型。", "Last used repeats your last pick from the New menu.").into()), {
-                    let sel = match p.new_default.as_str() { "doc" => 1, "markdown" => 2, _ => 0 };
-                    self.select("quick-new", vec![tr("记住上次", "Last used"), tr("文档", "Note"), "Markdown"], sel,
-                        |w, i, cx| w.set_pref(|p| p.new_default = ["", "doc", "markdown"][i].into(), cx), cx)
-                }).into_any_element(),
                 row(tr("开始使用", "Getting started"), desc(tr("再看一遍简短介绍。", "See the short introduction again.")),
                     button("getting-started", tr("打开", "Open")).debug_name("getting-started").on_click(cx.listener(|w, _, window, cx| w.gs_reopen(window, cx)))).into_any_element(),
             ]))
@@ -7215,32 +7187,19 @@ mod tests {
 mod prefs_tests {
     use super::Preferences;
 
-    /// 快捷新建默认类型 decides what ⌘N and a folder's right-click 新建文档 make, after a restart too.
+    /// The quick new choice is gone: a value an older build saved is read past, not written back.
     #[test]
-    fn quick_new_type_survives_a_restart() {
-        let saved: Preferences =
-            serde_json::from_str("{\"new_default\":\"markdown\",\"last_new\":\"doc\"}").unwrap();
-        let back: Preferences =
-            serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    fn an_old_quick_new_choice_is_ignored() {
+        let p: Preferences = serde_json::from_str(
+            r#"{"new_default":"doc","last_new":"doc","search_engine":"bing"}"#,
+        )
+        .expect("an old file loads");
+        assert_eq!(p.search_engine, "bing");
+        let saved = serde_json::to_string(&p).expect("preferences serialize");
         assert!(
-            super::quick_new_markdown(&back, false),
-            "a fixed Markdown default wins over the last one made"
+            !saved.contains("new_default") && !saved.contains("last_new"),
+            "{saved}"
         );
-        let doc: Preferences = serde_json::from_str("{\"new_default\":\"doc\"}").unwrap();
-        assert!(
-            !super::quick_new_markdown(&doc, true),
-            "a fixed 文档 default holds even in a Markdown folder"
-        );
-        let last: Preferences = serde_json::from_str("{\"last_new\":\"markdown\"}").unwrap();
-        assert!(
-            super::quick_new_markdown(&last, false),
-            "no fixed type: the last one made"
-        );
-        assert!(
-            super::quick_new_markdown(&Preferences::default(), true),
-            "no fixed type: Markdown in a Markdown folder"
-        );
-        assert!(!super::quick_new_markdown(&Preferences::default(), false));
     }
 
     /// #510: preferences from before the sidebar was remembered open it; a hidden one is read back.
