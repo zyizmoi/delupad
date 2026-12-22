@@ -3033,6 +3033,7 @@ impl Workspace {
                 let cluster = div()
                     .id("reader-status")
                     .debug_selector(|| "reader-status".into())
+                    .no_drag_on_linux()
                     .relative()
                     .role(Role::Button)
                     // The state and the count in one name: on screen a state

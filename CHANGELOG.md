@@ -34,6 +34,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   longer shown as saved after a restart or a reload.
 - Linux: a keyring that starts while Delupad is open is used, unless a key is
   already being kept until you quit.
+- Linux: the title bar behaves like other apps': a double-click maximises and
+  restores the window, a right-click opens the system's window menu, and a click
+  no longer starts to move the window, only a drag does.
 - Linux: the window buttons follow the system's button layout: which ones show,
   on which side and in what order (stock GNOME shows only close). Full screen
   shows none.
