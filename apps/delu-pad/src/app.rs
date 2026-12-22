@@ -11,6 +11,7 @@ use crate::shared_store::SharedStore;
 use crate::store::Entry;
 use crate::theme::{self, Theme};
 use crate::ui::ToastKind;
+use crate::window_frame::RoundWindow as _;
 #[cfg(not(target_family = "wasm"))]
 use futures::StreamExt as _;
 use gpui::{prelude::FluentBuilder, *};
@@ -1530,7 +1531,7 @@ impl Workspace {
                 // not change on the toggle's frame, only as the room lands (with the page)
                 crate::delu_mobile::pane_width(
                     layout,
-                    f32::from(window.viewport_size().width),
+                    f32::from(crate::window_frame::content(window).size.width),
                     self.sidebar_progress.shown(),
                     self.sidebar_w(window),
                 ),
@@ -5432,7 +5433,9 @@ impl Render for Workspace {
         // callback is enabled exactly while Back has in-app work and the IME is down.
         #[cfg(target_os = "android")]
         self.sync_android_back_enabled(window, cx);
-        crate::hot::call(|| self.render_root(window, cx).into_any_element())
+        crate::window_frame::frame(window, |window| {
+            crate::hot::call(|| self.render_root(window, cx).into_any_element())
+        })
     }
 }
 
@@ -5886,7 +5889,7 @@ impl Workspace {
         // narrowing the window below that (half-screen snapping) hides the
         // sidebar instead of being refused. The window's own minimum is DOC_MIN_W.
         let vs = window.viewport_size();
-        let vw = f32::from(vs.width);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         // iOS: the status bar, the home indicator and the keyboard cover the window's
         // edges (zero elsewhere). The window shrinks above the keyboard; the sidebar
         // and the note's contents keep clear of the bars while the note's page runs
@@ -5915,7 +5918,10 @@ impl Workspace {
             let need = DOC_MIN_W + self.sidebar_w(window);
             if self.sidebar_open && vw < need - 0.5 {
                 if !self.sidebar_was_open {
-                    window.resize(size(px(need), vs.height));
+                    window.resize(size(
+                        crate::window_frame::outer_width(window, need),
+                        vs.height,
+                    ));
                     self.widen_from = Some(vw);
                 } else if self.widen_from.is_none() {
                     self.sidebar_open = false;
@@ -6121,6 +6127,8 @@ impl Workspace {
                 (None, None)
             }
         };
+        // with no column beside it, the page reaches the window's left corners
+        crate::window_frame::set_page_at_left(sidebar_flow.is_none());
         // Closing, the page spans the window under the panel, inset by the room so its content
         // keeps the layout it had; the paper is what the panel uncovers. At rest, and while the
         // room opens, the page is laid out for the room it has.
@@ -6549,6 +6557,7 @@ impl Workspace {
             .pr(px(mobile_env.safe.right))
             .flex()
             .bg(page)
+            .round_page()
             .shadow(crate::design::shadow::plane())
             .child(main)
             // A click on the page, the keys on the sidebar and nothing in the page taking them itself (its
@@ -6630,6 +6639,7 @@ impl Workspace {
             .pb(px(keyboard_pad))
             .flex()
             .bg(Theme::window())
+            .round_window()
             .font_family(theme::ui_family())
             .text_color(Theme::text())
             // Window keys act on the window they were pressed in, not on

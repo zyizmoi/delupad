@@ -305,7 +305,9 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
     }
     let mut env = *cx.global::<Env>();
     let vp = window.viewport_size();
-    env.size = (f32::from(vp.width), f32::from(vp.height));
+    // the room the app has: the window less its own frame, where it draws one
+    let content = crate::window_frame::content(window).size;
+    env.size = (f32::from(content.width), f32::from(content.height));
     env.layout = env.tracker.update(env.size.0);
     metrics::set_current(env.layout);
     let ins = window.insets();
@@ -328,7 +330,7 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
         left: real.left.max(o.left),
     });
     let vv = window.visual_viewport_bounds();
-    let below = env.size.1 - f32::from(vv.origin.y + vv.size.height);
+    let below = f32::from(vp.height) - f32::from(vv.origin.y + vv.size.height);
     // `?kbd=<px>` (the page shell) stands in for an on-screen keyboard that a desktop browser does not raise
     // A render test stands in for one too: the test window has no IME inset.
     #[cfg(test)]

@@ -11,6 +11,7 @@
 //! The layer follows the voice card's pattern: a `focus::Scope` holds the keyboard while it is
 //! open, a flat scrim takes the click, and the card is deferred over the window (Zed's dialog).
 
+use crate::window_frame::RoundWindow as _;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -589,14 +590,15 @@ impl Workspace {
             520.
         };
         let (vw, vh) = (
-            f32::from(window.viewport_size().width),
-            f32::from(window.viewport_size().height),
+            f32::from(crate::window_frame::content(window).size.width),
+            f32::from(crate::window_frame::content(window).size.height),
         );
         let scrim = div()
             .id("consent-scrim")
             .absolute()
             .inset_0()
             .bg(crate::delu_palette::scrim_color())
+            .round_window()
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -611,6 +613,7 @@ impl Workspace {
             .border_color(c(Token::Rule2))
             .when(phone, |d| {
                 d.rounded_t(px(22.))
+                    .round_window_bottom()
                     .border_b_0()
                     .shadow(crate::delu_palette::pop_shadow())
             })

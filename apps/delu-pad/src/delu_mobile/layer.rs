@@ -772,10 +772,10 @@ impl Render for TouchLayer {
         let this = cx.entity();
         let vis: Bounds<Pixels> = window.fully_visible_bounds();
         let (vw, _) = env.size;
-        let mut root = div()
-            .absolute()
-            .inset_0()
-            .font_family(crate::theme::UI_FONT);
+        // Everything here is placed in the window's coordinates (the page's measured bounds).
+        let content = crate::window_frame::content(window);
+        let mut root =
+            crate::window_frame::window_space(div(), window).font_family(crate::theme::UI_FONT);
 
         // Listeners: long press, handle drags (finger and mouse). They claim only what is theirs.
         // A lifted run hides both handles and bar: the tinted carried range is the selection
@@ -1036,7 +1036,8 @@ impl Render for TouchLayer {
         // on the missing side and pins inside (place_bar's neither-side-fits path).
         if let (Some(g), Some(k)) = (geo, knobs) {
             let vp = self.ed.read(cx).page.viewport_bounds();
-            let view_bottom = f32::from(vp.bottom()).min(env.size.1 - env.keyboard);
+            let view_bottom =
+                f32::from(vp.bottom()).min(f32::from(content.top()) + env.size.1 - env.keyboard);
             let caret = delu::color(Token::Caret);
             let handle =
                 |c: (f32, f32), stem_x: f32, stem_top: f32, stem_h: f32, id: &'static str| {
@@ -1182,7 +1183,8 @@ impl Render for TouchLayer {
                     self.paste_at = None;
                 } else if let Some((c, lh)) = caret {
                     let vp = self.ed.read(cx).page.viewport_bounds();
-                    let view_bottom = f32::from(vp.bottom()).min(env.size.1 - env.keyboard);
+                    let view_bottom = f32::from(vp.bottom())
+                        .min(f32::from(content.top()) + env.size.1 - env.keyboard);
                     let slots = selection::caret_slots();
                     let (w, tight) = selection::fit(&slots, vw);
                     let (col_left, col_right) = self.ed.read(cx).text_column();
@@ -1235,7 +1237,8 @@ impl Render for TouchLayer {
         self.kbd = kbd;
         let show_tb = !self.dismissed && env.input.keyboard_toolbar(editing) && kbd;
         // `?kbd=` stands in for a keyboard the browser does not raise: ride on it as well
-        let bottom_y = f32::from(vis.bottom()).min(env.size.1 - env.keyboard);
+        let bottom_y =
+            f32::from(vis.bottom()).min(f32::from(content.top()) + env.size.1 - env.keyboard);
         if show_tb {
             let t = this.clone();
             let mode = ToolbarMode::Full;
@@ -1251,8 +1254,8 @@ impl Render for TouchLayer {
             root = root.child(
                 div()
                     .absolute()
-                    .left_0()
-                    .w_full()
+                    .left(content.left())
+                    .w(content.size.width)
                     .top(px(toolbar::top_for(bottom_y)))
                     .child(toolbar::toolbar(
                         mode,

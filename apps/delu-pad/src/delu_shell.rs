@@ -5,6 +5,7 @@ use crate::app::{RowMenu, View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::store::Entry;
 use crate::ui::{TipExt, TitleBarExt, icon};
+use crate::window_frame::RoundWindow as _;
 use gpui::{prelude::FluentBuilder, *};
 use std::collections::HashMap;
 
@@ -1823,6 +1824,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
+            .round_window_left()
             // the library pad leans towards the pointer while it moves in the sidebar, then settles
             // back; mouse moves only, so a touch never leans it (GPU UI ideas D2)
             .on_mouse_move(cx.listener(|_, ev: &MouseMoveEvent, _, cx| {
@@ -3060,7 +3062,8 @@ impl Workspace {
                 let cluster = div()
                     .id("reader-status")
                     .debug_selector(|| "reader-status".into())
-                    .no_drag_on_linux()
+                    // Its click opens a page with a bar of its own: never the bar's press.
+                    .no_drag()
                     .relative()
                     .role(Role::Button)
                     // The state and the count in one name: on screen a state

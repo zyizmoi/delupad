@@ -4,6 +4,7 @@
 //! 48 px controls, 8 px above and the safe area below. While the reader works the pill says
 //! "reading ¶6"; there is no animation at rest.
 
+use crate::window_frame::RoundWindow as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -247,6 +248,7 @@ pub(crate) fn phone_bottom_bar(
         .pt(px(8.))
         .pb(px(super::insets::page_foot(8.)))
         .bg(delu::color(Token::Paper))
+        .round_page_bottom()
         .border_t_1()
         .border_color(delu::color(Token::Rule))
         .font_family(crate::theme::UI_FONT)

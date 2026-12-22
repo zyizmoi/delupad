@@ -49,6 +49,12 @@ fn client_frame(cx: &mut VisualTestContext) {
     );
 }
 
+/// The point `spot` of the content, in the window's coordinates: inside the app's frame where it
+/// draws one.
+fn inside(cx: &mut VisualTestContext, spot: (f32, f32)) -> Point<Pixels> {
+    cx.update(|window, _| crate::window_frame::at(window, spot.0, spot.1))
+}
+
 fn press(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
     cx.simulate_event(MouseDownEvent {
         position,
@@ -208,14 +214,14 @@ fn a_right_click_opens_the_window_menu_where_the_app_draws_the_frame(cx: &mut Te
     client_frame(cx);
     draw(cx, &ws, SIZE);
     for spot in [SIDEBAR_STRIP, PAGE_STRIP] {
-        let p = at(spot);
+        let p = inside(cx, spot);
         assert_eq!(right_click(cx, p), [TitleBarAct::Menu(p)], "{spot:?}");
     }
     // the caption buttons' strip lies over the header's: its empty part asks once
     ui::set_caption_buttons_for_test(Some(ui::ALL_CAPTION_BUTTONS));
     draw(cx, &ws, SIZE);
     let strip = cx.debug_bounds("window-controls").expect("the strip");
-    let p = point(strip.left() + px(3.), px(4.));
+    let p = point(strip.left() + px(3.), strip.top() + px(4.));
     assert_eq!(right_click(cx, p), [TitleBarAct::Menu(p)], "over the strip");
 }
 
@@ -276,7 +282,8 @@ fn focus_modes_top_strip_is_a_title_bar(cx: &mut TestAppContext) {
         draw(cx, &ws, SIZE);
     }
     assert!(cx.debug_bounds("focus-bar").is_some(), "focus mode's strip");
-    behaves_as_a_title_bar(cx, at((300., 4.)));
+    let p = inside(cx, (300., 4.));
+    behaves_as_a_title_bar(cx, p);
     keeps_its_presses(cx, &ws, SIZE, "focus-exit", |cx| {
         ws.update(cx, |w, cx| w.enter_focus(cx))
     });
@@ -291,7 +298,8 @@ fn the_quick_note_windows_top_strip_is_a_title_bar(cx: &mut TestAppContext) {
         app.add_window_view(|window, cx| Workspace::new_document_window(None, None, window, cx));
     client_frame(cx);
     draw(cx, &quick, (640., 800.));
-    behaves_as_a_title_bar(cx, at((300., 2.)));
+    let p = inside(cx, (300., 2.));
+    behaves_as_a_title_bar(cx, p);
 }
 
 /// The Mac's rules are as before: the move on the press, the system's double click, no menu.
@@ -301,7 +309,7 @@ fn the_other_platforms_bar_is_unchanged(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     client_frame(cx);
     draw(cx, &ws, SIZE);
-    let p = at(PAGE_STRIP);
+    let p = inside(cx, PAGE_STRIP);
     hover(cx, p);
     acts();
     press(cx, p, 1);
@@ -311,6 +319,39 @@ fn the_other_platforms_bar_is_unchanged(cx: &mut TestAppContext) {
     assert_eq!(acts(), [TitleBarAct::DoubleClick]);
     release(cx, p, 2);
     assert_eq!(right_click(cx, p), []);
+}
+
+/// A double click whose first press was not the bar's own is no double click of the bar: the mark's
+/// first press opens Settings, and its second must not zoom the window from the new page's bar.
+#[gpui::test]
+fn a_second_press_counts_for_the_bar_only_after_a_first_one_on_it(cx: &mut TestAppContext) {
+    let _rules = Rules::linux(true);
+    let (ws, cx) = open_with_note(cx);
+    for linux in [true, false] {
+        ui::set_linux_title_bar_for_test(Some(linux));
+        open_page(&ws, cx, "note", true);
+        draw(cx, &ws, SIZE);
+        let p = cx.debug_bounds("reader-status").expect("the mark").center();
+        hover(cx, p);
+        acts();
+        press(cx, p, 1);
+        release(cx, p, 1);
+        draw(cx, &ws, SIZE);
+        ws.update(cx, |w, _| {
+            assert_eq!(w.view, View::Settings, "linux: {linux}")
+        });
+        press(cx, p, 2);
+        release(cx, p, 2);
+        assert_eq!(acts(), [], "linux: {linux}");
+        // the same spot is the new page's bar: a double click of its own zooms
+        let zoom = double_click(cx, p);
+        let expected: &[TitleBarAct] = if linux {
+            &[TitleBarAct::Maximize]
+        } else {
+            &[TitleBarAct::Move, TitleBarAct::DoubleClick]
+        };
+        assert_eq!(zoom, expected, "linux: {linux}");
+    }
 }
 
 #[test]

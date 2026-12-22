@@ -17,6 +17,7 @@
 //! key.
 
 use crate::design::focus::HoldsFocus as _;
+use crate::window_frame::RoundWindow as _;
 use delu_annot::Kind;
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
 use gpui::prelude::FluentBuilder;
@@ -5147,6 +5148,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(ink(Token::Paper2))
+            .round_window_left()
             .border_r_1()
             .border_color(ink(Token::Rule))
             .pl(px(8. + delu_mobile::insets::safe().left))
@@ -5489,6 +5491,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(theme::Theme::bg_body())
+            .round_page()
             .font_family(theme::UI_FONT)
             // tests: the phone's list of pages, not one page
             .when(cfg!(test), |d| {
@@ -5760,7 +5763,8 @@ impl Workspace {
         let held = settings_consent_held(&prefs);
         let layout = delu_mobile::metrics::current();
         let narrow_medium = layout == Layout::Overlay
-            && f32::from(window.viewport_size().width) < delu_mobile::TWO_COLUMN_MIN;
+            && f32::from(crate::window_frame::content(window).size.width)
+                < delu_mobile::TWO_COLUMN_MIN;
         let compact = layout == Layout::Compact || narrow_medium;
         let t = td();
         let heading = div()
@@ -5859,7 +5863,7 @@ impl Workspace {
         let shape = crate::delu_ai_page::PageShape {
             ai: in_use_p.is_some(),
             compact,
-            narrow: f32::from(window.viewport_size().width) < 900.,
+            narrow: f32::from(crate::window_frame::content(window).size.width) < 900.,
             providers: sentence_focus_handle(window, cx),
         };
         let stopped = self.spent_to_the_limit(in_use_p);
@@ -5952,7 +5956,7 @@ impl Workspace {
                 "reader-page",
                 &reader_scroll,
                 0.,
-                crate::design::scroll::WINDOW_R,
+                crate::design::scroll::window_r(),
             ))
             .font_family(theme::UI_FONT)
             .text_color(ink(Token::Ink))
@@ -9706,8 +9710,9 @@ impl Workspace {
             }
             // Row padding either side, the gap, and the tick's 16pt slot.
             let row_extras = geo.menu_pad * 2. + geo.menu_row_px * 2. + geo.menu_gap + 16.;
-            let avail =
-                (f32::from(window.viewport_size().width) - 2. * crate::design::menu::EDGE).max(0.);
+            let avail = (f32::from(crate::window_frame::content(window).size.width)
+                - 2. * crate::design::menu::EDGE)
+                .max(0.);
             let wrap_labels = widest + row_extras > avail;
             let mut menu = Popover::new("reader-model-menu")
                 .menu()

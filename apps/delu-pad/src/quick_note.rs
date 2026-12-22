@@ -226,7 +226,7 @@ pub fn open_document(document: Option<String>, opener: Option<Opener>, cx: &mut 
         crate::devtools::parked(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_background: crate::theme::window_background(),
+                window_background: crate::window_frame::window_background(),
                 app_id: Some(crate::APP_ID.into()),
                 window_decorations: crate::ui::requested_decorations(),
                 titlebar: Some(TitlebarOptions {

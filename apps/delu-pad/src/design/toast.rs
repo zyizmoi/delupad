@@ -149,7 +149,8 @@ impl Toast {
             ToastTone::Info => "info",
         };
         // the card never wider than the window it floats over (UI audit F16)
-        let total = WIDTH.min((f32::from(window.viewport_size().width) - 24.).max(200.));
+        let total =
+            WIDTH.min((f32::from(crate::window_frame::content(window).size.width) - 24.).max(200.));
         // the text's column: the card less its padding, the mark and the action's button
         let action_w = self.action.as_ref().map_or(0., |(name, _)| {
             line_w(&crate::settings::label(name), g.text_xs, window) + 16. + 6.
@@ -751,7 +752,7 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 front.card(fid, Some(closer(fid)), window).opacity(fop),
             ))
     };
-    let vw = window.viewport_size().width;
+    let vw = crate::window_frame::content(window).size.width;
     // The card's bounds take the tap while it is up (QA3: a late tap at the Moved
     // toast reached Check me behind it): a press on the card stops here, so nothing
     // beneath is clicked; the action and close buttons still run (they stop too).
@@ -793,12 +794,15 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let (anchor, pos) = if super::focus::layer_open(window) {
         (
             Anchor::TopLeft,
-            point(px(0.), px(TOP + crate::delu_mobile::insets::safe().top)),
+            crate::window_frame::at(window, 0., TOP + crate::delu_mobile::insets::safe().top),
         )
     } else {
         (
             Anchor::BottomLeft,
-            point(px(0.), window.viewport_size().height - px(phone_bottom)),
+            point(
+                crate::window_frame::content(window).left(),
+                crate::window_frame::content(window).bottom() - px(phone_bottom),
+            ),
         )
     };
     Some(

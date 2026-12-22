@@ -3936,8 +3936,8 @@ impl Render for Editor {
             })
             .map(|(id, _)| *id);
         self.caption_editing = (!self.read_only).then_some(editing).flatten();
-        self.phone =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        self.phone = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         self.refresh_clash_pairs();
         if let Some((ordinal, first)) = self.clash_open_request.take() {
             self.toggle_clash_menu(ordinal, first, cx);

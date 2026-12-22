@@ -49,7 +49,7 @@ pub fn hang(b: Bounds<Pixels>, align: Align, menu_h: Option<f32>) -> (Point<Pixe
     };
     let edges = insets::margin(EDGE);
     let below = f32::from(vh - b.bottom() - edges.bottom) - SIDE_OFFSET;
-    let above = f32::from(b.top() - edges.top) - SIDE_OFFSET;
+    let above = f32::from(b.top() - viewport_top() - edges.top) - SIDE_OFFSET;
     let up = match menu_h {
         Some(h) => h > below && (h <= above || above > below),
         None => below < 160. && above > below,
@@ -118,7 +118,7 @@ pub fn room(pos: Point<Pixels>, corner: Anchor) -> f32 {
     let edges = insets::margin(EDGE);
     match corner {
         Anchor::BottomLeft | Anchor::BottomRight | Anchor::BottomCenter => {
-            f32::from(pos.y - edges.top)
+            f32::from(pos.y - viewport_top() - edges.top)
         }
         _ => f32::from(vh - pos.y - edges.bottom),
     }
@@ -129,11 +129,16 @@ thread_local! {
     /// The window's height, as last laid out (`set_viewport`): `hang` and `room` are asked where no
     /// window is at hand (a click handler, a state change).
     static VIEWPORT: Cell<f32> = const { Cell::new(f32::MAX) };
+    /// Where the content starts: below the app's own frame, where it draws one.
+    static VIEWPORT_TOP: Cell<f32> = const { Cell::new(0.) };
 }
 /// Notes the window's size for `hang`, `room` and `room_w`: the window's root calls it as it renders.
 pub fn set_viewport(window: &Window) {
-    VIEWPORT.with(|v| v.set(f32::from(window.viewport_size().height)));
-    VIEWPORT_W.with(|v| v.set(f32::from(window.viewport_size().width)));
+    // where the content ends (a menu's room is measured to it), and how wide it is
+    let content = crate::window_frame::content(window);
+    VIEWPORT.with(|v| v.set(f32::from(content.bottom())));
+    VIEWPORT_TOP.with(|v| v.set(f32::from(content.top())));
+    VIEWPORT_W.with(|v| v.set(f32::from(content.size.width)));
 }
 /// The widest a menu may be: the window's width less `EDGE` on each side.
 pub fn room_w() -> f32 {
@@ -142,6 +147,9 @@ pub fn room_w() -> f32 {
 }
 fn viewport() -> Pixels {
     px(VIEWPORT.with(|v| v.get()))
+}
+fn viewport_top() -> Pixels {
+    px(VIEWPORT_TOP.with(|v| v.get()))
 }
 /// A capped menu still shows a row or two.
 const ROW_H_MIN: f32 = 64.;

@@ -10,6 +10,7 @@ use crate::design::{
     Separator, Switch, menu,
 };
 use crate::input::{TextField, TextFieldEvent};
+use crate::window_frame::RoundWindow as _;
 use crate::{
     app::{View, Workspace},
     theme::{self, Theme},
@@ -3373,7 +3374,8 @@ impl Workspace {
             // design's width), and the popover hung from the field's right edge ran off the window
             // and clipped its samples (QA 58). Keep it inside the window's margins; `hang` and
             // `snap_to_window_with_margin` then have room to place it.
-            let width = (f32::from(window.viewport_size().width) - 2. * crate::design::menu::EDGE)
+            let width = (f32::from(crate::window_frame::content(window).size.width)
+                - 2. * crate::design::menu::EDGE)
                 .min(460.);
             let popup = Popover::new("font-menu")
                 .flex()
@@ -4295,7 +4297,7 @@ impl Workspace {
                     "settings-content",
                     &self.settings_scroll,
                     0.,
-                    crate::design::scroll::WINDOW_R,
+                    crate::design::scroll::window_r(),
                 ))
                 .child(
                     div()
@@ -4372,6 +4374,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(Theme::bg_body())
+            .round_page()
             .text_color(Theme::text())
             .font_family(theme::ui_family())
             .child(self.settings_bar(window, cx))

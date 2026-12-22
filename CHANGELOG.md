@@ -32,6 +32,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Linux: the window resizes.** Where Delupad draws its own window frame (GNOME,
+  and X11), drag any edge or corner. The window now has rounded corners and a
+  shadow there; a tiled side, and a maximised or full-screen window, stay flat.
+- A double-click on the Delu mark no longer maximises or zooms the window after
+  opening Settings.
 - Every button on the Graph can be reached with Tab, in the order you see them, and
   pressed with Return or Space. The arrow keys move between Links and Table, and
   between the side card's depths. Loose notes and the Table's rows are one Tab stop
