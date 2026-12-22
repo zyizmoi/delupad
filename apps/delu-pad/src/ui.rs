@@ -328,41 +328,37 @@ fn title_bar_act(_: &mut Window, act: TitleBarAct) {
     TITLE_BAR_ACTS.with(|a| a.borrow_mut().push(act));
 }
 
-/// Which caption buttons (minimise, maximise, close) the app draws itself. [`caption_buttons_for`]
-/// is the one owner of the answer; the strip, the header's right inset and the focus bar read
-/// it from [`caption_buttons`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CaptionButtons {
-    pub minimize: bool,
-    pub maximize: bool,
-    pub close: bool,
+/// Which caption buttons (minimise, maximise, close) the app draws itself, on which side and in
+/// what order. [`caption_buttons_for`] is the one owner of the answer; the strips, the header's
+/// insets and the focus bar read it from [`caption_buttons`].
+pub(crate) use gpui::WindowButtonLayout as CaptionButtons;
+
+/// The compositor or the system draws the frame: the app draws nothing.
+pub(crate) const NO_CAPTION_BUTTONS: CaptionButtons = CaptionButtons {
+    left: [None; MAX_BUTTONS_PER_SIDE],
+    right: [None; MAX_BUTTONS_PER_SIDE],
+};
+/// All three at the right: Windows' native caption areas, and Linux when the system names no layout.
+pub(crate) const ALL_CAPTION_BUTTONS: CaptionButtons = CaptionButtons {
+    left: [None; MAX_BUTTONS_PER_SIDE],
+    right: [
+        Some(WindowButton::Minimize),
+        Some(WindowButton::Maximize),
+        Some(WindowButton::Close),
+    ],
+};
+
+/// How many buttons one side draws.
+pub(crate) fn caption_count(side: &[Option<WindowButton>]) -> usize {
+    side.iter().flatten().count()
 }
 
-impl CaptionButtons {
-    /// The compositor or the system draws the frame: the app draws nothing.
-    pub(crate) const NONE: Self = Self {
-        minimize: false,
-        maximize: false,
-        close: false,
-    };
-    /// All three (Windows keeps its native caption areas).
-    pub(crate) const ALL: Self = Self {
-        minimize: true,
-        maximize: true,
-        close: true,
-    };
-
-    fn count(self) -> usize {
-        usize::from(self.minimize) + usize::from(self.maximize) + usize::from(self.close)
-    }
-
-    /// The room the strip takes at the header's right edge: its divider and a slot per button;
-    /// none when no button is drawn.
-    pub(crate) fn width(self) -> f32 {
-        match self.count() {
-            0 => 0.,
-            n => CAPTION_DIVIDER_W + CAPTION_SLOT_W * n as f32,
-        }
+/// The room a strip of `count` buttons takes at the header's edge: its divider and a slot per
+/// button; none when no button is drawn.
+pub(crate) fn caption_strip_width(count: usize) -> f32 {
+    match count {
+        0 => 0.,
+        n => CAPTION_DIVIDER_W + CAPTION_SLOT_W * n as f32,
     }
 }
 
@@ -371,22 +367,34 @@ const CAPTION_SLOT_W: f32 = crate::app::HEADER_ACTIONS_H + 14.;
 /// The divider before the buttons: 12 px, the hairline, 12 px.
 const CAPTION_DIVIDER_W: f32 = 25.;
 
-/// Which buttons to draw on Linux, from what the platform reports (Zed's title bar does the
-/// same with the same two values): a compositor that draws the frame (`Decorations::Server`)
-/// gets none; when the app draws the frame, it draws only what the compositor says it handles
-/// (`xdg_toplevel.wm_capabilities`: minimise, maximise), and always close, which no capability
-/// list withholds. Fullscreen and the window menu have no button of ours.
+/// Which buttons to draw on Linux, from what the platform reports (Zed's title bar reads the same
+/// values: `crates/platform_title_bar/src/platform_title_bar.rs`, `effective_button_layout` and
+/// `render`). None when the compositor draws the frame (`Decorations::Server`) or the window is full
+/// screen. Else the side, set and order of the system's `button-layout` (GNOME's default is close
+/// alone), less what the compositor says it cannot do (`xdg_toplevel.wm_capabilities`: minimise,
+/// maximise; no capability list withholds close).
 pub(crate) fn linux_caption_buttons(
     decorations: Decorations,
     controls: WindowControls,
+    fullscreen: bool,
+    layout: Option<CaptionButtons>,
 ) -> CaptionButtons {
-    match decorations {
-        Decorations::Server => CaptionButtons::NONE,
-        Decorations::Client { .. } => CaptionButtons {
-            minimize: controls.minimize,
-            maximize: controls.maximize,
-            close: true,
-        },
+    if matches!(decorations, Decorations::Server) || fullscreen {
+        return NO_CAPTION_BUTTONS;
+    }
+    let layout = layout.unwrap_or(ALL_CAPTION_BUTTONS);
+    let handled = |side: [Option<WindowButton>; MAX_BUTTONS_PER_SIDE]| {
+        side.map(|button| {
+            button.filter(|button| match button {
+                WindowButton::Minimize => controls.minimize,
+                WindowButton::Maximize => controls.maximize,
+                WindowButton::Close => true,
+            })
+        })
+    };
+    CaptionButtons {
+        left: handled(layout.left),
+        right: handled(layout.right),
     }
 }
 
@@ -411,26 +419,31 @@ pub(crate) fn requested_decorations() -> Option<WindowDecorations> {
 }
 
 /// The one decision, for this window.
-fn caption_buttons_for(window: &Window) -> CaptionButtons {
+fn caption_buttons_for(window: &Window, cx: &App) -> CaptionButtons {
     #[cfg(test)]
     if let Some(forced) = TEST_CAPTION_BUTTONS.with(std::cell::Cell::get) {
         return forced;
     }
     if cfg!(target_os = "windows") {
-        CaptionButtons::ALL
+        ALL_CAPTION_BUTTONS
     } else if cfg!(target_os = "linux") {
-        linux_caption_buttons(window.window_decorations(), window.window_controls())
+        linux_caption_buttons(
+            window.window_decorations(),
+            window.window_controls(),
+            window.is_fullscreen(),
+            cx.button_layout(),
+        )
     } else {
-        CaptionButtons::NONE
+        NO_CAPTION_BUTTONS
     }
 }
 
 thread_local! {
     static CAPTION_BUTTONS: std::cell::Cell<CaptionButtons> = const {
         std::cell::Cell::new(if cfg!(target_os = "windows") {
-            CaptionButtons::ALL
+            ALL_CAPTION_BUTTONS
         } else {
-            CaptionButtons::NONE
+            NO_CAPTION_BUTTONS
         })
     };
 }
@@ -446,11 +459,11 @@ pub(crate) fn set_caption_buttons_for_test(buttons: Option<CaptionButtons>) {
     TEST_CAPTION_BUTTONS.with(|b| b.set(buttons));
 }
 
-/// Reads the platform for this window at the start of a frame, before any bar measures its
-/// right inset. True when the answer changed (the compositor's reply to the decoration request
+/// Reads the platform for this window at the start of a frame, before any bar measures the room
+/// it leaves. True when the answer changed (the compositor's reply to the decoration request
 /// arrives after the window opens), so the caller draws again.
-pub(crate) fn sync_caption_buttons(window: &Window) -> bool {
-    let now = caption_buttons_for(window);
+pub(crate) fn sync_caption_buttons(window: &Window, cx: &App) -> bool {
+    let now = caption_buttons_for(window, cx);
     CAPTION_BUTTONS.with(|c| c.replace(now)) != now
 }
 
@@ -459,10 +472,10 @@ pub(crate) fn caption_buttons() -> CaptionButtons {
     CAPTION_BUTTONS.with(std::cell::Cell::get)
 }
 
-/// The header's right padding: clear of the caption buttons, or the small edge gap when none
-/// are drawn.
+/// The header's right padding: clear of the caption buttons there, or the small edge gap when
+/// none are drawn. (The left side's room is `design::chrome`'s.)
 pub(crate) fn header_right_inset() -> f32 {
-    let strip = caption_buttons().width();
+    let strip = caption_strip_width(caption_count(&caption_buttons().right));
     if strip > 0. {
         strip
     } else {
@@ -470,13 +483,20 @@ pub(crate) fn header_right_inset() -> f32 {
     }
 }
 
-/// The window's own caption strip, or none when no button is drawn.
-pub(crate) fn window_controls(window: &Window) -> Option<Div> {
-    caption_strip(caption_buttons(), window.is_maximized())
+/// The window's own caption strips, one for each side that draws a button.
+pub(crate) fn window_controls(window: &Window) -> impl Iterator<Item = Div> + use<> {
+    let CaptionButtons { left, right } = caption_buttons();
+    let maximized = window.is_maximized();
+    [
+        caption_strip(&left, true, maximized),
+        caption_strip(&right, false, maximized),
+    ]
+    .into_iter()
+    .flatten()
 }
 
-fn caption_strip(buttons: CaptionButtons, maximized: bool) -> Option<Div> {
-    if buttons.count() == 0 {
+fn caption_strip(side: &[Option<WindowButton>], left: bool, maximized: bool) -> Option<Div> {
+    if caption_count(side) == 0 {
         return None;
     }
     // The header's ghost buttons' ink and fills (`ui::header_icon`), so the caption buttons match
@@ -497,14 +517,20 @@ fn caption_strip(buttons: CaptionButtons, maximized: bool) -> Option<Div> {
             .justify_center()
             .cursor_default()
             .occlude()
-            .when(cfg!(target_os = "linux"), |d| d.no_drag())
             .when(cfg!(target_os = "windows"), |d| d.window_control_area(area))
-            .when(cfg!(target_os = "linux"), |d| {
-                d.on_click(move |_, window, cx| match area {
+            // Linux, the one other platform that draws them (and any host's tests).
+            .when(!cfg!(target_os = "windows"), |d| {
+                d.no_drag().on_click(move |_, window, cx| match area {
                     WindowControlArea::Min => window.minimize_window(),
                     WindowControlArea::Max => window.zoom_window(),
+                    // The window closes, whatever view it shows: not ⌘W, which leaves
+                    // Settings, the Graph or Trash first.
                     WindowControlArea::Close => {
-                        window.dispatch_action(Box::new(crate::app::CloseWindow), cx)
+                        if let Some(Some(root)) = window.root::<crate::app::Workspace>()
+                            && root.update(cx, |w, cx| w.may_close(cx))
+                        {
+                            window.remove_window();
+                        }
                     }
                     WindowControlArea::Drag => {}
                 })
@@ -513,52 +539,58 @@ fn caption_strip(buttons: CaptionButtons, maximized: bool) -> Option<Div> {
             .active(move |s| s.bg(pressed))
             .tip(label, None)
     };
+    let buttons = side.iter().flatten().map(|b| match b {
+        WindowButton::Minimize => button(
+            "window-minimize",
+            WindowControlArea::Min,
+            crate::settings::tr("最小化", "Minimize"),
+        )
+        .child(icon("minus", 18., ink)),
+        WindowButton::Maximize => button(
+            "window-maximize",
+            WindowControlArea::Max,
+            if maximized {
+                crate::settings::tr("还原", "Restore")
+            } else {
+                crate::settings::tr("最大化", "Maximize")
+            },
+        )
+        .child(icon(if maximized { "copy" } else { "expand" }, 18., ink)),
+        WindowButton::Close => button(
+            "window-close",
+            WindowControlArea::Close,
+            crate::settings::tr("关闭", "Close"),
+        )
+        .child(icon("x", 18., ink)),
+    });
+    // The hairline between the buttons and the header's own, on the strip's inner side.
+    let divider = || {
+        div()
+            .mx(px(12.))
+            .w(px(1.))
+            .h(px(18.))
+            .bg(Theme::line_divider())
+    };
     // Native hit-test areas preserve Snap Layouts and the normal WM_CLOSE save guard.
     Some(
         div()
-            .debug_selector(|| "window-controls".into())
+            .debug_selector(move || {
+                if left {
+                    "window-controls-left".into()
+                } else {
+                    "window-controls".into()
+                }
+            })
             .absolute()
             .top_0()
-            .right_0()
+            .map(|d| if left { d.left_0() } else { d.right_0() })
             .h(px(crate::app::HEADER_H))
             .flex()
             .items_center()
             .title_bar()
-            .child(
-                div()
-                    .mx(px(12.))
-                    .w(px(1.))
-                    .h(px(18.))
-                    .bg(Theme::line_divider()),
-            )
-            .children(buttons.minimize.then(|| {
-                button(
-                    "window-minimize",
-                    WindowControlArea::Min,
-                    crate::settings::tr("最小化", "Minimize"),
-                )
-                .child(icon("minus", 18., ink))
-            }))
-            .children(buttons.maximize.then(|| {
-                button(
-                    "window-maximize",
-                    WindowControlArea::Max,
-                    if maximized {
-                        crate::settings::tr("还原", "Restore")
-                    } else {
-                        crate::settings::tr("最大化", "Maximize")
-                    },
-                )
-                .child(icon(if maximized { "copy" } else { "expand" }, 18., ink))
-            }))
-            .children(buttons.close.then(|| {
-                button(
-                    "window-close",
-                    WindowControlArea::Close,
-                    crate::settings::tr("关闭", "Close"),
-                )
-                .child(icon("x", 18., ink))
-            })),
+            .when(!left, |d| d.child(divider()))
+            .children(buttons)
+            .when(left, |d| d.child(divider())),
     )
 }
 
@@ -1311,96 +1343,146 @@ mod tests {
 mod caption_button_tests {
     // No `super::*`: it brings gpui's `test` attribute, which shadows the built-in one.
     use super::{
-        CAPTION_BUTTONS, CaptionButtons, caption_strip, header_right_inset, linux_caption_buttons,
+        ALL_CAPTION_BUTTONS as ALL, CAPTION_BUTTONS, CaptionButtons, NO_CAPTION_BUTTONS as NONE,
+        caption_strip, caption_strip_width, header_right_inset, linux_caption_buttons,
     };
-    use gpui::{Decorations, Tiling, WindowControls};
+    use gpui::{Decorations, Tiling, WindowButton, WindowControls};
 
+    const CLIENT: Decorations = Decorations::Client {
+        tiling: Tiling {
+            top: false,
+            left: false,
+            right: false,
+            bottom: false,
+        },
+    };
     const EVERY_CONTROL: WindowControls = WindowControls {
         fullscreen: true,
         maximize: true,
         minimize: true,
         window_menu: true,
     };
+    const MIN: Option<WindowButton> = Some(WindowButton::Minimize);
+    const MAX: Option<WindowButton> = Some(WindowButton::Maximize);
+    const CLOSE: Option<WindowButton> = Some(WindowButton::Close);
 
-    fn controls(minimize: bool, maximize: bool) -> WindowControls {
-        WindowControls {
-            fullscreen: true,
-            maximize,
-            minimize,
-            window_menu: true,
-        }
+    fn drawn(buttons: CaptionButtons) -> [Vec<WindowButton>; 2] {
+        [buttons.left, buttons.right].map(|side| side.into_iter().flatten().collect())
     }
 
     /// A tiling or KDE-style compositor draws the frame: nothing of ours, whatever it advertises.
     #[test]
     fn a_compositor_that_decorates_gets_no_buttons() {
+        for layout in [None, Some(ALL)] {
+            assert_eq!(
+                linux_caption_buttons(Decorations::Server, EVERY_CONTROL, false, layout),
+                NONE
+            );
+        }
+    }
+
+    #[test]
+    fn full_screen_has_no_buttons() {
         assert_eq!(
-            linux_caption_buttons(Decorations::Server, EVERY_CONTROL),
-            CaptionButtons::NONE
-        );
-        assert_eq!(
-            linux_caption_buttons(Decorations::Server, controls(false, false)),
-            CaptionButtons::NONE
+            linux_caption_buttons(CLIENT, EVERY_CONTROL, true, Some(ALL)),
+            NONE
         );
     }
 
-    /// When the app draws the frame, it draws exactly the actions the compositor advertises
-    /// (and close, which is not an advertised capability).
+    /// The side, set and order of the system's button layout (GNOME's `button-layout`).
     #[test]
-    fn a_client_frame_draws_exactly_the_advertised_actions() {
-        let client = Decorations::Client {
-            tiling: Tiling::default(),
-        };
+    fn the_buttons_follow_the_systems_layout() {
+        for (left, right) in [
+            // GNOME's default, `appmenu:close`.
+            ([None; 3], [CLOSE, None, None]),
+            // macOS-like, `close,minimize,maximize:`.
+            ([CLOSE, MIN, MAX], [None; 3]),
+            ([CLOSE, None, None], [MIN, MAX, None]),
+            ([None; 3], [MAX, MIN, CLOSE]),
+            // Asked for none, or for no close button: the system's choice.
+            ([None; 3], [None; 3]),
+            ([None; 3], [MIN, None, None]),
+        ] {
+            let layout = CaptionButtons { left, right };
+            assert_eq!(
+                drawn(linux_caption_buttons(
+                    CLIENT,
+                    EVERY_CONTROL,
+                    false,
+                    Some(layout)
+                )),
+                drawn(layout)
+            );
+        }
+        assert_eq!(
+            linux_caption_buttons(CLIENT, EVERY_CONTROL, false, None),
+            ALL
+        );
+    }
+
+    /// Of the layout's buttons only what the compositor says it handles (and close, which is not
+    /// an advertised capability).
+    #[test]
+    fn a_button_the_compositor_cannot_do_is_not_drawn() {
         for minimize in [false, true] {
             for maximize in [false, true] {
+                let controls = WindowControls {
+                    minimize,
+                    maximize,
+                    fullscreen: false,
+                    window_menu: false,
+                };
+                let layout = CaptionButtons {
+                    left: [MIN, None, None],
+                    right: [MAX, CLOSE, None],
+                };
+                let want = [
+                    minimize
+                        .then_some(WindowButton::Minimize)
+                        .into_iter()
+                        .collect(),
+                    maximize
+                        .then_some(WindowButton::Maximize)
+                        .into_iter()
+                        .chain([WindowButton::Close])
+                        .collect::<Vec<_>>(),
+                ];
                 assert_eq!(
-                    linux_caption_buttons(client, controls(minimize, maximize)),
-                    CaptionButtons {
-                        minimize,
-                        maximize,
-                        close: true
-                    },
+                    drawn(linux_caption_buttons(CLIENT, controls, false, Some(layout))),
+                    want,
                     "minimize {minimize}, maximize {maximize}"
                 );
             }
         }
-        // Fullscreen and the window menu have no button of ours.
-        let no_extras = WindowControls {
-            fullscreen: false,
-            window_menu: false,
-            ..EVERY_CONTROL
-        };
-        assert_eq!(
-            linux_caption_buttons(client, no_extras),
-            CaptionButtons::ALL
-        );
     }
 
     /// The strip's room is its divider and one slot a button: three keep the old 163 px, none
     /// take nothing and the header falls back to its small edge gap.
     #[test]
     fn the_strips_room_follows_its_buttons() {
-        assert_eq!(CaptionButtons::ALL.width(), 163.);
-        assert_eq!(CaptionButtons::NONE.width(), 0.);
-        let close_only = CaptionButtons {
-            close: true,
-            ..CaptionButtons::NONE
-        };
-        assert_eq!(close_only.width(), 25. + 46.);
-        let none = CAPTION_BUTTONS.with(|c| c.replace(CaptionButtons::NONE));
-        assert_eq!(
-            header_right_inset(),
-            (crate::app::HEADER_H - crate::app::HEADER_ACTIONS_H) / 2.
-        );
-        CAPTION_BUTTONS.with(|c| c.set(CaptionButtons::ALL));
+        assert_eq!(caption_strip_width(3), 163.);
+        assert_eq!(caption_strip_width(1), 25. + 46.);
+        assert_eq!(caption_strip_width(0), 0.);
+        let before = CAPTION_BUTTONS.with(|c| c.replace(NONE));
+        let gap = (crate::app::HEADER_H - crate::app::HEADER_ACTIONS_H) / 2.;
+        assert_eq!(header_right_inset(), gap);
+        // Buttons on the left take no room at the right.
+        CAPTION_BUTTONS.with(|c| {
+            c.set(CaptionButtons {
+                left: ALL.right,
+                right: [None; 3],
+            });
+        });
+        assert_eq!(header_right_inset(), gap);
+        CAPTION_BUTTONS.with(|c| c.set(ALL));
         assert_eq!(header_right_inset(), 163.);
-        CAPTION_BUTTONS.with(|c| c.set(none));
+        CAPTION_BUTTONS.with(|c| c.set(before));
     }
 
     /// No button drawn is no strip at all, not an empty one.
     #[test]
     fn no_buttons_is_no_strip() {
-        assert!(caption_strip(CaptionButtons::NONE, false).is_none());
-        assert!(caption_strip(CaptionButtons::ALL, false).is_some());
+        assert!(caption_strip(&NONE.right, false, false).is_none());
+        assert!(caption_strip(&ALL.right, false, false).is_some());
     }
 }
