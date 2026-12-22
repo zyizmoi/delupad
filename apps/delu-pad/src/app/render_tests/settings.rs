@@ -2732,22 +2732,7 @@ fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
             .is_some(),
         "the nothing-sends line is drawn"
     );
-    cx.update(|_, app| {
-        crate::delu_settings::seed_local_probe(
-            app,
-            Some(delu_llm::DiscoveredLocalServer {
-                kind: delu_llm::LocalServerKind::Ollama,
-                root: delu_llm::OLLAMA_ROOT.into(),
-                models: vec![delu_llm::LocalModelInfo {
-                    id: "qwen3:4b".into(),
-                    size_bytes: None,
-                    context_length: None,
-                    chat: None,
-                }],
-                online: Vec::new(),
-            }),
-        );
-    });
+    cx.update(|_, app| found_ollama(app));
     draw(cx, &ws, (1440., 1200.));
     assert!(
         cx.debug_bounds("Ollama is ready on this computer.")
@@ -4452,6 +4437,24 @@ fn without_a_keyring_each_key_entry_says_it_is_kept_until_quit(cx: &mut TestAppC
     );
 }
 
+/// Ollama answers on this computer with one model.
+fn found_ollama(app: &mut gpui::App) {
+    crate::delu_settings::seed_local_probe(
+        app,
+        Some(delu_llm::DiscoveredLocalServer {
+            kind: delu_llm::LocalServerKind::Ollama,
+            root: delu_llm::OLLAMA_ROOT.into(),
+            models: vec![delu_llm::LocalModelInfo {
+                id: "qwen3:4b".into(),
+                size_bytes: None,
+                context_length: None,
+                chat: None,
+            }],
+            online: Vec::new(),
+        }),
+    );
+}
+
 #[gpui::test]
 fn a_local_model_without_permission_offers_review(cx: &mut TestAppContext) {
     use crate::delu_settings::{LocalKind, Provider};
@@ -4573,6 +4576,9 @@ fn a_local_model_with_permission_can_take_it_back(cx: &mut TestAppContext) {
         );
     });
     draw(cx, &ws, AT);
+    cx.update(|_, app| found_ollama(app));
+    ws.update(cx, |_, cx| cx.notify());
+    draw(cx, &ws, AT);
     let more = cx.debug_bounds("reader-advanced").expect("the More row");
     cx.simulate_click(more.center(), gpui::Modifiers::none());
     draw(cx, &ws, AT);
@@ -4592,6 +4598,10 @@ fn a_local_model_with_permission_can_take_it_back(cx: &mut TestAppContext) {
     cx.simulate_click(tension.center(), gpui::Modifiers::none());
     draw(cx, &ws, AT);
     assert_eq!(crate::settings::prefs().reader.kinds, kinds);
+    assert!(
+        cx.debug_bounds("reader-status-review").is_none(),
+        "nothing to review while permission stands"
+    );
     let forget = cx
         .debug_bounds("privacy-forget")
         .expect("Take back permission");
