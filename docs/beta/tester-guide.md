@@ -8,7 +8,7 @@ Your build stamp looks like `0.2.0-beta.3+20261217T0600Z`: the version, then the
 
 - Test with a **copy** of a notes folder, or a fresh folder. Keep your original backed up until you trust the build.
 - A new install suggests a `Documents/Delupad/notes` folder. On a Mac that is inside the app's own space (`~/Library/Containers/app.delu.pad/Data/Documents/Delupad/notes`), not the Documents folder you see in Finder. The first screen lets you **Choose another place…** or **Use a folder I already have…**.
-- On a Mac or on Linux, use the one-line installer below. For Android, use the file the person running the beta sent you.
+- On a Mac or on Linux, use the one-line installer below. For Android, download the `.apk` from the [GitHub releases page](https://github.com/zyizmoi/delupad/releases).
 
 ## Install on macOS or Linux (one line, recommended)
 
@@ -31,7 +31,7 @@ To install a particular release instead of the latest, set `DELU_BETA_TAG` to it
 There is no in-app updater, so updating means installing the new build over the old one. Quit Delupad first.
 
 - **Mac and Linux:** run the one-line installer again.
-- **Android:** open the new `.apk` and install it over the old app. If Android refuses, ask the person who sent it **before** you uninstall anything, because uninstalling deletes the notes kept inside the app.
+- **Android:** download the new `.apk` from the GitHub releases page and install it over the old app. If Android refuses, [open an issue](https://github.com/zyizmoi/delupad/issues) and wait for an answer **before** you uninstall anything, because uninstalling deletes the notes kept inside the app.
 
 Then check the stamp in **Settings → About**.
 
@@ -67,7 +67,7 @@ If it cannot mount (no FUSE), extract it and run the extracted app:
 
 You need Android 8 or newer on a 64-bit ARM processor.
 
-1. Save the `.apk` on the device and open it.
+1. On the device, download the `.apk` from the [GitHub releases page](https://github.com/zyizmoi/delupad/releases) and open it.
 2. Android asks you to allow installs from the app you opened it with. Allow it, go back and choose **Install**. Play Protect may also ask you to confirm.
 3. Open Delupad.
 

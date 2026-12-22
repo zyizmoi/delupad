@@ -8,8 +8,21 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+## [0.2.0-beta.5] - 2026-12-21
+
+*This build replaces `0.2.0-beta.4` (its stamp in Settings → About should read `0.2.0-beta.5` followed by the build time; please include it in every bug report).*
+
 ### Fixed
 
+- **Android: exporting a note works.** Export opens the phone's save screen and
+  writes the file you choose. Before, nothing was saved.
+- **Android: notes and pictures come in from the phone.** Import a file and
+  Insert picture open the phone's file picker, and take several files at once.
+  Your text is kept exactly as it was in the file.
+- **Android: text follows the phone's font size setting.**
+- Android no longer shows Open file and Import folder, which cannot work there.
+- A provider's name in Settings no longer breaks in the middle of a word when
+  text is large.
 - **Mac: Download as › Markdown saves to Downloads and Desktop.** It used to show
   "Export failed. Please try again." and save nothing. The Mac lets Delupad write
   only the one file you pick in the save panel, and the export also made a
@@ -33,6 +46,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   between Copy and Copy all and replaces the selection. Android shows a notice
   whenever an app reads the clipboard, so Delupad only asks whether there is
   something and reads it when you tap Paste.
+- **Settings at the largest phone text size: the Download switch fits.** In
+  Settings › Connections and graph, the switch beside "Download (30 MB, once)"
+  moved off the right edge. It now goes under the button when the two do not
+  fit side by side.
 - **Exporting a Markdown note keeps its text.** Download as › Markdown, Copy as
   Markdown and `delu export` give the note's own text, byte for byte: line
   breaks, bullet marks, numbering, spacing, line endings, byte order mark and

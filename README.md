@@ -41,7 +41,7 @@ curl -fsSL https://delupad.app/install.sh | sh
 |---|---|---|
 | macOS (Apple silicon, Intel) | The installer above, or a `.dmg` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
 | Linux (x86_64, aarch64) | The installer above, or an AppImage or `.tar.gz` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
-| Android | Build it from source with `just apk` | No public download yet |
+| Android 8 or newer (64-bit ARM) | The `.apk` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
 | Web | Build it from source with `just web` | Experimental |
 
 The web build is experimental and mainly for local development. AI features in the web build need a small proxy running on your computer that adds your API key, so the key never reaches the page ([setup](CONTRIBUTING.md#live-ai-in-development)). Windows and iOS have no build yet.
