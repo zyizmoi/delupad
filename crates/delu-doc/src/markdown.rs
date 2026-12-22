@@ -3,6 +3,7 @@
 
 use crate::model::*;
 use crate::vfs::{KindExt as _, PathExt as _};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// 导出 Markdown 设置.
@@ -41,6 +42,8 @@ pub struct Options<'a> {
     /// Writing the file itself (not a copy to paste): what a reader would
     /// lose stays (`BLANK` for an empty paragraph, `hold_end`).
     pub file: bool,
+    /// A line break in a paragraph or item as `<br>`, not a backslash (`write_mirror`).
+    pub br: bool,
     /// A library file's `@` mentions: the link from the file to the page or
     /// folder of that id (#471: written as the title alone they came back as
     /// plain text); None, or no answer, keeps the title alone.
@@ -168,6 +171,8 @@ pub struct Export {
     /// refuse (`Some` message says so) rather than write it over the file.
     /// `None` for every other export, which is a fresh text by definition.
     pub refusal: Option<String>,
+    /// Pictures a text that leaves the library names no more (`leaving`).
+    pub pictures: usize,
 }
 
 #[cfg(test)]
@@ -202,6 +207,7 @@ pub fn export(doc: &Document, opts: &Options) -> Export {
         files: w.files,
         missing: w.missing,
         refusal: None,
+        pictures: 0,
     }
 }
 
@@ -224,30 +230,49 @@ fn not_front_matter(text: String) -> String {
 
 /// 下载为 → Markdown, written out: the text to `path`; with `all` (所有内容) the pictures and
 /// files of `library` it uses go into `<name>.assets/`
-/// beside it. How many of those could not be copied (each loses only itself).
+/// beside it. Returns what was written, `missing` counting the files that could not be copied
+/// (each loses only itself).
 pub fn export_to(
     doc: &Document,
     path: &Path,
     sub_pages: &[String],
     all: bool,
     library: &Path,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<Export> {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("doc")
         .to_string();
     let assets = format!("{stem}.assets");
-    let out = export(
+    let mut out = export_leaving(doc, sub_pages, all.then_some(assets.as_str()), library);
+    out.missing = write_export(&out, path, library)?;
+    Ok(out)
+}
+
+/// A page as the Markdown that leaves the library; `assets`: the folder beside it that its
+/// pictures and files are copied into (None: text alone).
+pub fn export_leaving(
+    doc: &Document,
+    sub_pages: &[String],
+    assets: Option<&str>,
+    library: &Path,
+) -> Export {
+    let mut out = export(
         doc,
         &Options {
             sub_pages,
-            assets: all.then_some(assets.as_str()),
+            assets,
             library_dir: Some(library),
             ..Default::default()
         },
     );
-    write_export(&out, path, library)
+    let carried = assets.map(|a| format!("{a}/"));
+    let left = crate::leaving::leaving(&out.text, &|p| {
+        carried.as_deref().is_some_and(|c| p.starts_with(c))
+    });
+    (out.text, out.pictures) = (left.text, left.pictures);
+    out
 }
 
 /// `out` written to `path`, its `files` copied from `library` beside it. How many of
@@ -504,7 +529,18 @@ impl Writer<'_> {
                 })
             }
         }
-        let text = inline(&one_line, &mut |k| self.object_link(k));
+        // A paragraph's and an item's line breaks are written as hard ones, below. (Not where the
+        // note's own words hold the NUL that marks them.)
+        let breaks = matches!(
+            b.kind,
+            BlockKind::Text
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. }
+        );
+        let hard = breaks && !self.opts.br && !one_line.text.contains('\0');
+        let br = if hard { BREAK } else { "<br>" };
+        let text = inline(&one_line, br, &mut |k| self.object_link(k));
         let text = if !self.opts.file {
             text
         } else if b.kind == BlockKind::Text && b.text.is_empty() {
@@ -557,16 +593,11 @@ impl Writer<'_> {
             _ => text,
         };
         // A paragraph or item whose words open like another block would read back as that block.
-        let text = if matches!(
-            b.kind,
-            BlockKind::Text
-                | BlockKind::Bullet
-                | BlockKind::Ordered { .. }
-                | BlockKind::Todo { .. }
-        ) {
-            hold_start(text)
-        } else {
-            text
+        let text = match &b.kind {
+            _ if !breaks => text,
+            _ if !hard => hold_start(text),
+            BlockKind::Text => hard_breaks(hold_start(text), ""),
+            _ => hard_breaks(hold_start(text), "    "),
         };
         // Blocks that carry a trailing ` ^id` on their own line (paragraphs, headings, list
         // items): the suffix goes on that line, before any nested children, so a minted id
@@ -650,7 +681,10 @@ impl Writer<'_> {
                             .as_ref()
                             .map_or(String::new(), |id| format!(" ^{id}"));
                         (
-                            format!(" {}{id}", inline(&t, &mut |k| self.object_link(k)).trim()),
+                            format!(
+                                " {}{id}",
+                                inline(&t, "<br>", &mut |k| self.object_link(k)).trim()
+                            ),
                             rest,
                         )
                     }
@@ -756,7 +790,12 @@ impl Writer<'_> {
                         self.image(src, dir).replace(' ', "%20")
                     )
                 }
-                None => String::new(),
+                // (a picture left behind: `leaving` keeps its words and counts it)
+                None => format!(
+                    "![{}]({})",
+                    escape(caption.as_deref().unwrap_or_default()),
+                    link_target(src)
+                ),
             },
             BlockKind::Table(t) => table(t, self.opts.file, &mut |k| self.object_link(k)),
             // BRIEF §4.1: `> [!columns]` holding `> > [!column]` per column; ratios have no file form.
@@ -805,7 +844,7 @@ impl Writer<'_> {
                             ..Default::default()
                         },
                     );
-                    inline(&t, &mut |_| None)
+                    inline(&t, "<br>", &mut |_| None)
                 }
                 (text, _) => escape(&text).replace('\n', "<br>"),
             },
@@ -1563,29 +1602,6 @@ pub fn obsidian_setting(vault: &Path, key: &str) -> Option<serde_json::Value> {
     app.get(key).cloned()
 }
 
-/// Whether a new document in `dir` is best a Markdown file: the folder is in
-/// an Obsidian vault, or its own files are more Markdown than DocxXML.
-pub fn markdown_by_default(dir: &Path) -> bool {
-    if dir.ancestors().any(|d| d.join(".obsidian").fs_is_dir()) {
-        return true;
-    }
-    let (mut md, mut xml) = (0, 0);
-    for e in crate::vfs::read_dir(dir).into_iter().flatten().flatten() {
-        match e
-            .path()
-            .extension()
-            .and_then(|x| x.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("md") => md += 1,
-            Some("xml") => xml += 1,
-            _ => {}
-        }
-    }
-    md > xml
-}
-
 static EMBED_RE: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(r"!\[\[([^\[\]\r\n]+)\]\]").unwrap());
 
@@ -2008,6 +2024,7 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
         icon: None,
         cover: None,
         blocks,
+        front: None,
     }
 }
 
@@ -2263,6 +2280,17 @@ pub fn write_file(doc: &Document, front: &str, base: Option<&Path>) -> String {
     .text
 }
 
+/// The page as the text comments anchor to: `write_file`, but a line break is `<br>`, as the
+/// anchors saved by earlier builds have it.
+pub fn write_mirror(doc: &Document, front: &str) -> String {
+    let opts = Options {
+        in_place: true,
+        br: true,
+        ..Default::default()
+    };
+    write_file_with(doc, front, &opts).text
+}
+
 /// `write_file` with the copies to make beside a 本机文件 (`Export::files`,
 /// relative to the file's folder).
 pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
@@ -2291,6 +2319,7 @@ pub(crate) fn write_file_with_layout(
         dir: opts.dir,
         mentions: opts.mentions,
         attach: opts.attach,
+        br: opts.br,
         ..Default::default()
     };
     let mut w = Writer {
@@ -2402,13 +2431,7 @@ pub(crate) fn write_file_with_layout(
         files: w.files,
         missing: 0,
         refusal,
-    }
-}
-
-/// Takes the line-break backslash off the line of `out` that ends at `end`.
-fn drop_break(out: &mut String, end: usize) {
-    if let Some(i) = out[..end].rfind('\\') {
-        out.remove(i);
+        pictures: 0,
     }
 }
 
@@ -2634,11 +2657,6 @@ fn preserve(
     };
     let mut out = String::new();
     let mut last_eol = default_eol;
-    // Whether the file's block `k` is a line it broke from the next with a backslash.
-    let broken =
-        |k: usize| old[k].2 && crate::paste::before_hard_break(&lines, old[k].1.1 - 1).is_some();
-    // Whether the last piece written was the file's own lines.
-    let mut kept = false;
     for (j, p) in pieces.iter().enumerate() {
         let m = matched[j];
         // A changed paragraph after a paragraph, where the file's are tight:
@@ -2661,7 +2679,6 @@ fn preserve(
         };
         let written_eol = at[j].map_or(last_eol, eol_before);
         let sep_written = sep.replace('\n', written_eol);
-        let sep_at = out.len();
         match (j, at[j]) {
             (0, Some(0)) => {
                 for i in 0..old[0].1.0 {
@@ -2702,26 +2719,6 @@ fn preserve(
             }
             _ => out.push_str(&sep_written),
         }
-        // A backslash break belongs between a line and the paragraph after it: written again
-        // where a rewritten one stands there, dropped where none follows.
-        let verbatim = m.is_some() && !is_fresh(j);
-        if let Some(prev) = at[..j].iter().rev().find_map(|a| *a) {
-            let has = kept && at[j - 1].is_some_and(broken);
-            let want = broken(prev)
-                && at[j].is_none_or(|k| k == prev + 1)
-                && pieces[j - 1].para
-                && p.para
-                && crate::paste::continues_paragraph(&p.text)
-                && matches!(&out[sep_at..], "\n" | "\r\n");
-            // (between two of the file's lines left as they were, it is theirs)
-            let theirs = kept && verbatim && at[j] == at[j - 1].map(|k| k + 1);
-            match (has, want) {
-                (false, true) if !theirs => out.insert(sep_at, '\\'),
-                (true, false) if !theirs => drop_break(&mut out, sep_at),
-                _ => {}
-            }
-        }
-        kept = verbatim;
         match m {
             Some(k) if !is_fresh(j) => {
                 out.push_str(&text_of(old[k].1));
@@ -2759,10 +2756,6 @@ fn preserve(
             }
             None => out.push_str(&p.text.replace('\n', written_eol)),
         }
-    }
-    if kept && at.last().copied().flatten().is_some_and(broken) {
-        let end = out.len();
-        drop_break(&mut out, end);
     }
     // The file's own ending when its last block is still last.
     match (at.last().copied().flatten(), old.last()) {
@@ -2819,6 +2812,9 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
         }
     };
     let was_t = was.trim_start();
+    // Each line break stays as the file spelled it (before the lines are paired below).
+    let next = breaks_as_written(&out, was);
+    try_it(&mut out, next);
     // Each item's marker, line by line where the lines pair up: `*` or `+`,
     // the number and `)` of `1)`, `[X]`.
     let (new_lines, was_lines): (Vec<&str>, Vec<&str>) =
@@ -2861,6 +2857,22 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
         // guard; a marker change that alters meaning loses there and the
         // next attempt writes the canonical marker (audit F1).
         out = next;
+    }
+    // Two spaces at a line's end: a line break to other apps, though this reader drops them.
+    if was.lines().any(|l| l.ends_with("  ")) && out.lines().count() == was.lines().count() {
+        let next = out
+            .lines()
+            .zip(was.lines())
+            .map(|(l, w)| {
+                let spaces = &w[w.trim_end_matches(' ').len()..];
+                match spaces.len() >= 2 && !l.ends_with([' ', '\\']) {
+                    true => format!("{l}{spaces}"),
+                    false => l.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        try_it(&mut out, next);
     }
     // A quote or callout whose lines went on without `>` blank lines between them.
     let blank_quote = |l: &str| !l.is_empty() && l.trim_end().chars().all(|c| c == '>' || c == ' ');
@@ -2947,6 +2959,68 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
         }
         try_it(&mut out, next);
     }
+    out
+}
+
+/// The line breaks of a block as written, in order: each one's range and whether it is a
+/// backslash (with the next line's indentation and quote markers) rather than a `<br>`.
+fn line_breaks(s: &str) -> Vec<(Range<usize>, bool)> {
+    static BREAKS: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)<br[ \t]*/?>|\\\r?\n[ \t>]*").unwrap());
+    BREAKS
+        .find_iter(s)
+        .filter_map(|m| {
+            let backslash = m.as_str().starts_with('\\');
+            let before = &s[..m.start()];
+            let slashes = before.len() - before.trim_end_matches('\\').len();
+            // (an escaped `\\` or `\<br>` is words)
+            slashes.is_multiple_of(2).then(|| (m.range(), backslash))
+        })
+        .collect()
+}
+
+/// `text` with each line break spelled as `was` has it: a break between the same lines, or, where
+/// the block has as many as before, the one in the same place.
+fn breaks_as_written(text: &str, was: &str) -> String {
+    let (new, old) = (line_breaks(text), line_breaks(was));
+    let form = |k: usize| &was[old[k].0.clone()];
+    if old.is_empty() {
+        return text.to_string();
+    }
+    // One spelling throughout: a line added to the block takes it too.
+    let one = old.iter().all(|(_, backslash)| !backslash);
+    let line = |s: &'_ str, at: &[(Range<usize>, bool)], k: usize| -> String {
+        let start = k.checked_sub(1).map_or(0, |j| at[j].0.end);
+        let end = at.get(k).map_or(s.len(), |b| b.0.start);
+        // (the block's marker is not the line's words)
+        s[start..end]
+            .trim_start_matches([' ', '\t', '>', '-', '*', '+'])
+            .trim_end()
+            .to_string()
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (k, (r, _)) in new.iter().enumerate() {
+        out.push_str(&text[done..r.start]);
+        done = r.end;
+        // From the end: the old break as far from it as this one is.
+        let tail = (k + old.len()).checked_sub(new.len());
+        // By position when none came or went, else by the line's words before or after it.
+        let same = if new.len() == old.len()
+            || (k < old.len() && line(text, &new, k) == line(was, &old, k))
+        {
+            Some(k)
+        } else {
+            tail.filter(|&j| line(text, &new, k + 1) == line(was, &old, j + 1))
+        };
+        match same.or(one.then_some(0)).map(form) {
+            // A `<br>` takes the next line up: its indentation and quote markers go.
+            Some(s) if !s.starts_with('\\') => out.push_str(s),
+            // A backslash keeps the next line's indentation as written now.
+            _ => out.push_str(&text[r.clone()]),
+        }
+    }
+    out.push_str(&text[done..]);
     out
 }
 
@@ -3220,7 +3294,7 @@ fn table(t: &Table, file: bool, files: &mut impl FnMut(&InlineKind) -> Option<St
         for b in c
             .blocks
             .iter()
-            .filter(|b| !inline(&b.text, files).is_empty())
+            .filter(|b| !inline(&b.text, "<br>", files).is_empty())
         {
             if !text.is_empty() {
                 text.push("\n", Marks::default())
@@ -3228,7 +3302,7 @@ fn table(t: &Table, file: bool, files: &mut impl FnMut(&InlineKind) -> Option<St
             text.append(&b.text);
         }
         // A reader drops the spaces around a cell's words: a file holds them (`&#32;`).
-        let s = inline(&text, files).replace('|', "\\|");
+        let s = inline(&text, "<br>", files).replace('|', "\\|");
         if file {
             hold_end(hold_lead(s, true))
         } else {
@@ -3344,7 +3418,7 @@ fn hold_lead(s: String, all: bool) -> String {
 /// `s` (a block's text as written) with what would open another block at
 /// its start escaped: `# `, `> `, `- `, `+ `, `1. `, `1) `, `---`; after spaces too, which a
 /// file keeps at a paragraph's start but are no indentation to a reader.
-fn hold_start(s: String) -> String {
+pub(crate) fn hold_start(s: String) -> String {
     // (no-break spaces too: a reader trims a line of them)
     let lead = s.len() - s.trim_start().len();
     if lead > 0 {
@@ -3373,7 +3447,7 @@ fn hold_start(s: String) -> String {
     }
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     escape_in(s, 0..s.len())
 }
 
@@ -3442,7 +3516,8 @@ struct Md {
     math: bool,
 }
 
-fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -> String {
+/// `br`: what a line break in the words is written as.
+fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<String>) -> String {
     // Merge runs that only differ in marks Markdown can't express (colors).
     let mut runs: Vec<(Md, String)> = vec![];
     let mut display_math = false;
@@ -3724,7 +3799,55 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
     if display_math {
         return out.replace("$$<br>", "$$\n").replace("<br>$$", "\n$$");
     }
-    out.replace('\n', "<br>")
+    out.replace('\n', br)
+}
+
+/// A line break in a block still to be written as a hard one (`hard_breaks`).
+const BREAK: &str = "\0";
+
+/// A block's line breaks as CommonMark's hard ones, a backslash ending the line, the lines
+/// after the first set in by `indent`. Where the next line could not carry the paragraph on (a
+/// break that ends the block), `<br>` stands.
+fn hard_breaks(text: String, indent: &str) -> String {
+    if !text.contains(BREAK) {
+        return text;
+    }
+    let lines: Vec<String> = text
+        .split(BREAK)
+        .enumerate()
+        .map(|(i, line)| match i {
+            0 => line.to_string(),
+            _ => held_line(line),
+        })
+        .collect();
+    // From the end: whether a line can end in a backslash depends on the one after it as written.
+    let mut lines = lines.into_iter().rev();
+    let mut out = lines.next().unwrap_or_default();
+    for line in lines {
+        out = if crate::paste::continues_paragraph(out.lines().next().unwrap_or_default()) {
+            // (a reader trims the spaces before the backslash)
+            format!("{}\\\n{indent}{out}", hold_end(line))
+        } else {
+            format!("{line}<br>{out}")
+        };
+    }
+    out
+}
+
+/// A line after a hard break: nothing it opens with may start a block of its own.
+fn held_line(line: &str) -> String {
+    let line = hold_start(hold_lead(line.to_string(), true));
+    // (`===` under words is a heading to other readers; `|` could start a table; `[^1]:` a
+    // footnote's definition)
+    let footnote = line
+        .strip_prefix("[^")
+        .and_then(|rest| rest.split_once(']'))
+        .is_some_and(|(label, after)| !label.is_empty() && after.starts_with(':'));
+    if line.starts_with('=') || line.starts_with('|') || footnote {
+        format!("\\{line}")
+    } else {
+        line
+    }
 }
 
 /// An address `out` ends with, from `from` on (a bare link's, or one in words, which reads back
@@ -3823,6 +3946,7 @@ fn round_trips(b: &Block) -> bool {
         icon: None,
         cover: None,
         blocks: vec![b.clone()],
+        front: None,
     };
     // an image's `href` (a link) and `src` (a file) read back alike
     let xml = |d: &Document| crate::docxml::serialize(d).replace(" href=", " src=");
@@ -4024,7 +4148,7 @@ mod tests {
         let md = write_file(&doc(&page), "", None);
         assert_eq!(
             md,
-            "&nbsp;\n\na\n\n&nbsp;\n\n&nbsp;\n\n&nbsp;\n\n  &#32;\n\n   lead\n\nmid   space  &#32;\n\n&#160;\n\n&#9;\n\nx<br>y\n\nx<br><br>y\n\nx   <br>y\n\n\\&nbsp;\n\n\\&#32; and \\&#x20;\n\n\\<br>\n\nz\n"
+            "&nbsp;\n\na\n\n&nbsp;\n\n&nbsp;\n\n&nbsp;\n\n  &#32;\n\n   lead\n\nmid   space  &#32;\n\n&#160;\n\n&#9;\n\nx\\\ny\n\nx\\\n\\\ny\n\nx  &#32;\\\ny\n\n\\&nbsp;\n\n\\&#32; and \\&#x20;\n\n\\<br>\n\nz\n"
         );
         assert_eq!(texts(&parse_file(&md, "t", None)), page);
         // Written again (kept lines and all) it is the same file.
@@ -4174,6 +4298,7 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for b in blocks {
             let d = Document {
+                front: None,
                 title: RichText::plain("t"),
                 icon: None,
                 cover: None,
@@ -4967,6 +5092,32 @@ mod tests {
         out
     }
 
+    /// Shift+Return is CommonMark's hard line break in the file, and reads back as one paragraph.
+    #[test]
+    fn a_line_break_in_a_paragraph_is_a_backslash() {
+        let doc = |text: &str| Document {
+            blocks: vec![Block::text(text)],
+            ..Default::default()
+        };
+        for text in [
+            "a\nb",
+            "a\n\nb",
+            "\nb",
+            "a \nb",
+            "a\n- not a list",
+            "C:\\\nx",
+        ] {
+            let md = write_file(&doc(text), "", None);
+            assert!(!md.contains("<br>"), "{text:?} -> {md:?}");
+            for md in [md.clone(), md.replace('\n', "\r\n")] {
+                let back = parse_file(&md, "t", None);
+                let got: Vec<_> = back.blocks.iter().map(|b| b.text.text.as_str()).collect();
+                assert_eq!(got, [text], "{md:?}");
+            }
+        }
+        assert_eq!(write_file(&doc("a\nb"), "", None), "a\\\nb\n");
+    }
+
     /// A file's backslash at the end of a line is its line break (CommonMark): not a character
     /// of the line, kept in the file when the lines round it are rewritten.
     #[test]
@@ -4979,52 +5130,160 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let src = "one\\\ntwo \\\nthree\n";
-        assert_eq!(texts(src), ["one", "two", "three"]);
+        assert_eq!(texts(src), ["one\ntwo\nthree"]);
         // With nothing after it in the paragraph, or escaped, it is a character.
         assert_eq!(texts("C:\\\n\nend\\\n"), ["C:\\", "end\\"]);
         assert_eq!(texts("a\\\\\nb\n"), ["a\\", "b"]);
         assert_eq!(texts("a\\\n- b\n")[0], "a\\");
         assert_eq!(preserved(src, |_| {}), src);
-        let type_z = |at: &'static [usize]| {
+        let type_z = |after: &'static [&'static str]| {
             move |d: &mut Document| {
-                for &i in at {
-                    let end = d.blocks[i].text.len();
-                    d.blocks[i].text.replace(end..end, &RichText::plain("Z"));
+                for word in after {
+                    let at = d.blocks[0].text.text.find(word).unwrap() + word.len();
+                    let at = d.blocks[0].text.text[..at].chars().count();
+                    d.blocks[0].text.replace(at..at, &RichText::plain("Z"));
                 }
             }
         };
         let src = "one\\\ntwo\\\nthree\n";
-        assert_eq!(preserved(src, type_z(&[0])), "oneZ\\\ntwo\\\nthree\n");
-        assert_eq!(preserved(src, type_z(&[1])), "one\\\ntwoZ\\\nthree\n");
-        assert_eq!(preserved(src, type_z(&[2])), "one\\\ntwo\\\nthreeZ\n");
+        assert_eq!(preserved(src, type_z(&["one"])), "oneZ\\\ntwo\\\nthree\n");
+        assert_eq!(preserved(src, type_z(&["two"])), "one\\\ntwoZ\\\nthree\n");
+        assert_eq!(preserved(src, type_z(&["three"])), "one\\\ntwo\\\nthreeZ\n");
         assert_eq!(
-            preserved(src, type_z(&[0, 1, 2])),
+            preserved(src, type_z(&["one", "two", "three"])),
             "oneZ\\\ntwoZ\\\nthreeZ\n"
         );
         let crlf = "one\\\r\ntwo\r\n";
-        assert_eq!(preserved(crlf, type_z(&[0, 1])), "oneZ\\\r\ntwoZ\r\n");
-        // A line split in two: both halves stay broken, as they are shown.
-        let out = preserved("one\\\ntwo\n", |d| {
-            d.blocks[0].text = RichText::plain("on");
-            d.blocks.insert(1, Block::text("e"));
+        assert_eq!(texts(crlf), ["one\ntwo"]);
+        assert_eq!(
+            preserved(crlf, type_z(&["one", "two"])),
+            "oneZ\\\r\ntwoZ\r\n"
+        );
+        // A paragraph put after it is its own.
+        let out = preserved("one\\\ntwo\n", |d| d.blocks.push(Block::text("new")));
+        assert_eq!(out, "one\\\ntwo\n\nnew\n");
+        // In a list item and a quote too.
+        let src = "- one\\\n    two\n\n> a\\\n> b\n";
+        assert_eq!(texts(src)[0], "one\ntwo");
+        assert_eq!(preserved(src, |_| {}), src);
+        // An old file's `<br>` reads the same, and stays until its paragraph is edited.
+        assert_eq!(texts("one<br>two\n"), ["one\ntwo"]);
+        assert_eq!(
+            preserved("one<br>two\n\nx\n", |d| {
+                d.blocks[1].text = RichText::plain("y")
+            }),
+            "one<br>two\n\ny\n"
+        );
+    }
+
+    /// The note's own NUL is a character, not a line break.
+    #[test]
+    fn a_nul_is_no_line_break() {
+        let src = "a\0b c\n";
+        let out = preserved(src, |d| d.blocks[0].text = RichText::plain("a\0b d"));
+        assert_eq!(out, "a\0b d\n");
+        let out = preserved("a\0b<br>c\n", |d| {
+            d.blocks[0].text = RichText::plain("a\0b\nd")
         });
-        assert_eq!(out, "on\\\ne\\\ntwo\n");
-        // A line put between them is broken from both.
-        let out = preserved("one\\\ntwo\n", |d| d.blocks.insert(1, Block::text("new")));
-        assert_eq!(out, "one\\\nnew\\\ntwo\n");
-        // A heading after it: no paragraph to break from.
-        let out = preserved("one\\\ntwo\n", |d| {
-            d.blocks[1].kind = BlockKind::Heading {
-                level: 2,
-                seq_auto: false,
+        assert_eq!(out, "a\0b<br>d\n");
+    }
+
+    /// Editing a paragraph leaves each other line break spelled as the file has it.
+    #[test]
+    fn an_edit_keeps_the_other_breaks_as_written() {
+        let edit = |src: &str, line: usize| {
+            preserved(src, |d| {
+                let mut lines: Vec<String> = d.blocks[0]
+                    .text
+                    .text
+                    .split('\n')
+                    .map(String::from)
+                    .collect();
+                lines[line].push('Z');
+                d.blocks[0].text = RichText::plain(lines.join("\n"));
+            })
+        };
+        assert_eq!(
+            edit("line one<br>line two<br>line three\n", 0),
+            "line oneZ<br>line two<br>line three\n"
+        );
+        assert_eq!(
+            edit("same words here<br>x\\\nsame words here\\\nend\n", 3),
+            "same words here<br>x\\\nsame words here\\\nendZ\n"
+        );
+        assert_eq!(
+            edit("one<BR>two<br/>three<br />four\n", 3),
+            "one<BR>two<br/>three<br />fourZ\n"
+        );
+        // A line added to a paragraph written one way is broken the same way.
+        let out = preserved("a<br>b\n", |d| {
+            d.blocks[0].text = RichText::plain("a\nb\nc")
+        });
+        assert_eq!(out, "a<br>b<br>c\n");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn a_changed_line_leaves_every_break_alone(
+            lines in proptest::collection::vec("(a|bb|same words here)( (a|bb))?", 2..6),
+            forms in proptest::collection::vec(proptest::sample::select(vec!["<br>", "<br/>", "\\\n"]), 5),
+            pick in 0usize..6,
+        ) {
+            let join = |lines: &[String]| {
+                let mut s = lines[0].clone();
+                for (i, l) in lines.iter().enumerate().skip(1) {
+                    s.push_str(forms[i - 1]);
+                    s.push_str(l);
+                }
+                s + "\n"
             };
-        });
-        assert_eq!(out, "one\n## two\n");
-        // Nothing left after it: the break goes too, and the lines above keep their syntax.
-        let out = preserved("__a__\n\none\\\ntwo\n", |d| {
-            d.blocks.remove(2);
-        });
-        assert_eq!(out, "__a__\n\none\n");
+            let mut changed = lines.clone();
+            changed[pick % lines.len()].push('Z');
+            let text = changed.join("\n");
+            let out = preserved(&join(&lines), |d| d.blocks[0].text = RichText::plain(&text));
+            proptest::prop_assert_eq!(out, join(&changed));
+        }
+    }
+
+    /// Words after a line break that open like a footnote's definition stay words.
+    #[test]
+    fn a_footnote_opening_after_a_break_stays_words() {
+        let md = write_file(
+            &Document {
+                blocks: vec![Block::text("a\n[^1]: x")],
+                ..Default::default()
+            },
+            "",
+            None,
+        );
+        let back = parse_file(&md, "t", None);
+        assert_eq!(back.blocks[0].text.text, "a\n[^1]: x", "{md:?}");
+        // A link whose words open "^" is no footnote: it stays a link.
+        let src = "a\\\n[^](mailto:a@b.c)\n";
+        assert_eq!(write_file(&parse_file(src, "t", None), "", None), src);
+    }
+
+    /// Two spaces at a line's end are a line break to other apps: an edit of the line keeps them.
+    #[test]
+    fn an_edit_keeps_a_two_space_break() {
+        let edit = |src: &str| preserved(src, |d| d.blocks[0].text = RichText::plain("A"));
+        assert_eq!(edit("a  \nb\n"), "A  \nb\n");
+        assert_eq!(edit("a  \r\nb\r\n"), "A  \r\nb\r\n");
+        assert_eq!(edit("- a  \n  b\n").lines().next(), Some("- A  "));
+    }
+
+    /// The text comments anchor to keeps a line break as `<br>`: what beta 5 anchored to.
+    #[test]
+    fn the_mirror_spells_a_line_break_as_br() {
+        for md in [
+            "Rent is the bill.<br>Nobody checks.\n",
+            "- one<br>two\n",
+            "> one<br>two\n",
+        ] {
+            assert_eq!(write_mirror(&parse_file(md, "t", None), ""), md);
+        }
+        let new = parse_file("one\\\ntwo\n", "t", None);
+        assert_eq!(write_mirror(&new, ""), "one<br>two\n");
     }
 
     /// An `<img>` line is a picture like `![](…)`: relative paths resolve
@@ -7234,31 +7493,6 @@ mod tests {
             "![|200](../a/x.png)"
         );
         let _ = crate::vfs::remove_dir_all(&v);
-    }
-
-    #[test]
-    fn new_documents_are_markdown_where_markdown_lives() {
-        let t = crate::vfs::temp_dir().join(format!("fdl-md-default-{}", uuid::Uuid::new_v4()));
-        for d in ["vault/.obsidian", "vault/sub", "mixed", "docs", "empty"] {
-            crate::vfs::create_dir_all(t.join(d)).unwrap();
-        }
-        for f in [
-            "mixed/a.md",
-            "mixed/b.md",
-            "mixed/c.xml",
-            "docs/a.xml",
-            "docs/b.md",
-            "docs/c.xml",
-        ] {
-            crate::vfs::write(t.join(f), "x").unwrap();
-        }
-        assert!(
-            markdown_by_default(&t.join("vault"))
-                && markdown_by_default(&t.join("vault/sub"))
-                && markdown_by_default(&t.join("mixed"))
-        );
-        assert!(!markdown_by_default(&t.join("docs")) && !markdown_by_default(&t.join("empty")));
-        let _ = crate::vfs::remove_dir_all(&t);
     }
 
     #[test]

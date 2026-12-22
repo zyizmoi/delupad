@@ -123,6 +123,7 @@ mod note_sheet;
 mod on_top;
 mod outline_sheet;
 mod page_keys;
+mod page_picture;
 mod pick_view;
 mod picked;
 mod plural;
@@ -216,7 +217,7 @@ mod voice;
 #[cfg(target_family = "wasm")]
 mod web;
 
-use delu_doc::{docxml, lang, markdown, model, palette, paste, store, time};
+use delu_doc::{docxml, lang, leaving, markdown, model, palette, paste, store, time};
 
 use gpui::*;
 

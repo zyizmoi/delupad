@@ -778,7 +778,11 @@ impl WebWindowInner {
 
             if let Some(result) = result {
                 if !result.propagate {
-                    event.prevent_default();
+                    // delu: the browser's paste keys keep their default: cancelled, no `paste`
+                    // event fires, the only way the page is handed the clipboard without asking.
+                    if !is_paste_keys(&event, &modifiers) {
+                        event.prevent_default();
+                    }
                     this.schedule_ime_mirror_sync();
                     return;
                 }
@@ -1099,6 +1103,15 @@ impl WebWindowInner {
                 .get_data("text/plain")
                 .ok()
                 .filter(|text| !text.is_empty());
+            // delu: the formatted flavour beside the text
+            let text = text.map(|text| {
+                let mut string = ClipboardString::new(text);
+                string.html = clipboard_data
+                    .get_data("text/html")
+                    .ok()
+                    .filter(|html| !html.is_empty());
+                string
+            });
 
             // File handles must be collected synchronously: the browser
             // clears `clipboardData`'s item list once this handler returns,
@@ -1128,7 +1141,9 @@ impl WebWindowInner {
             if image_files.is_empty() {
                 if let Some(text) = text {
                     this.with_input_handler(|handler| {
-                        handler.paste(ClipboardItem::new_string(text));
+                        handler.paste(ClipboardItem {
+                            entries: vec![ClipboardEntry::String(text)],
+                        });
                     });
                 }
                 return;
@@ -1138,7 +1153,7 @@ impl WebWindowInner {
             wasm_bindgen_futures::spawn_local(async move {
                 let mut entries = Vec::new();
                 if let Some(text) = text {
-                    entries.push(ClipboardEntry::String(ClipboardString::new(text)));
+                    entries.push(ClipboardEntry::String(text));
                 }
                 for (format, file) in image_files {
                     match crate::platform::read_blob_bytes(&file).await {
@@ -1410,6 +1425,15 @@ fn is_modifier_only_key(key: &str) -> bool {
 /// or accented characters), so only Command and Control disqualify. Elsewhere,
 /// plain Alt is a shortcut modifier, but AltGr is reported by browsers as
 /// control+alt and `event.key()` then carries the composed character.
+/// delu: ⌘V or Ctrl+V (with or without Shift), and Shift+Insert.
+fn is_paste_keys(event: &web_sys::KeyboardEvent, modifiers: &Modifiers) -> bool {
+    let key = dom_key_to_gpui_key(event);
+    if key == "insert" {
+        return modifiers.shift && !modifiers.control && !modifiers.platform && !modifiers.alt;
+    }
+    key == "v" && (modifiers.control != modifiers.platform) && !modifiers.alt
+}
+
 fn keystroke_inserts_text(modifiers: &Modifiers, is_mac: bool) -> bool {
     if is_mac {
         !modifiers.platform && !modifiers.control

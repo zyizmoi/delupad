@@ -114,6 +114,8 @@ pub(crate) struct SyncUi {
     pub(crate) devices: Vec<super::dsync::ServerDevice>,
     /// Where the "Devices" row was last drawn, for the link that goes to it.
     pub(crate) devices_row: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// The sign was pressed: the next draw of the stop row scrolls to it.
+    pub(crate) seek_stop: std::rc::Rc<std::cell::Cell<bool>>,
     pub(crate) delu_error: Option<String>,
     pub(crate) busy: bool,
     pub(crate) poll_gen: u64,
@@ -319,6 +321,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         prepared: None,
         devices: Vec::new(),
         devices_row: std::rc::Rc::default(),
+        seek_stop: std::rc::Rc::default(),
         delu_error: None,
         busy: false,
         poll_gen: 0,

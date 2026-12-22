@@ -12,6 +12,7 @@ use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 
 // Where a word ends is `words`'s to say; this is the name the editor and the app call it by.
+use super::words::is_cj_writing;
 pub use super::words::{next_word, prev_word, word_at, word_holding, word_under};
 use web_time::Instant;
 
@@ -3085,18 +3086,29 @@ impl Core {
         };
         self.delete_selection_inner();
         let mut mapped = mapped;
-        // A word edge after the source is an offset in the pre-delete text:
-        // the source join can add or remove one byte before it. Rebase only
-        // targets at or after the source; a target before it keeps its byte
-        // (QA 71 X1, QA 75 N34).
-        let source_shift = self.join_seam(s.block, s.offset, op.source_seam);
+        // The blanks around the source, before its join closes them up.
+        let (from, till) = self.text_of(s.block).map_or((s.offset, s.offset), |t| {
+            let (left, right) = t.text.split_at(s.offset.min(t.len()));
+            let after = right.len() - right.trim_start_matches(' ').len();
+            (left.trim_end_matches(' ').len(), left.len() + after)
+        });
+        // A target is an offset in that text. One before the blanks keeps its
+        // byte, one after them shifts with what the join added or removed
+        // (QA 71 X1, QA 75 N34), and one among them stays among what is left.
+        let source_shift = self.join_seam(s.block, s.offset, op.source_seam, true);
         if mapped.block == s.block
-            && mapped.offset >= s.offset
+            && mapped.offset > from
             && let Some(t) = self.text_of(s.block)
         {
             let text = t.text.as_str();
             let len = text.len();
-            let mut off = (mapped.offset as isize + source_shift).clamp(0, len as isize) as usize;
+            let shifted = if mapped.offset >= till {
+                mapped.offset as isize + source_shift
+            } else {
+                let left = ((till - from) as isize + source_shift).max(0);
+                from as isize + left.min((mapped.offset - from) as isize)
+            };
+            let mut off = shifted.clamp(0, len as isize) as usize;
             while off > 0 && !text.is_char_boundary(off) {
                 off -= 1;
             }
@@ -3127,7 +3139,7 @@ impl Core {
         let (mut start, mut end) = self.paste_blocks_now(blocks)?;
         // The destination joins are decided by the characters actually
         // adjacent to the run after the paste.
-        let shift = self.join_seam(start.block, start.offset, dest_seam);
+        let shift = self.join_seam(start.block, start.offset, dest_seam, false);
         if shift != 0 {
             // A removed or added space moves the run's offsets too: rebasing
             // only an added space cuts the following word (QA 73 X1).
@@ -3154,7 +3166,7 @@ impl Core {
                 end.offset = rebase(end.offset);
             }
         }
-        let trail = self.join_seam(end.block, end.offset, dest_seam);
+        let trail = self.join_seam(end.block, end.offset, dest_seam, false);
         if trail < 0 && end.offset > 0 {
             end.offset -= 1;
         }
@@ -3590,8 +3602,8 @@ impl Core {
             }
             self.remove_lift(id);
         }
-        let _ = self.join_seam(op.s.block, op.s.offset, op.source_seam);
-        let shift = self.join_seam(op.e.block, 0, op.source_seam);
+        let _ = self.join_seam(op.s.block, op.s.offset, op.source_seam, true);
+        let shift = self.join_seam(op.e.block, 0, op.source_seam, true);
         if shift < 0 && op.mapped.block == op.e.block {
             op.mapped.offset = op.mapped.offset.saturating_sub((-shift) as usize);
         }
@@ -3730,11 +3742,15 @@ impl Core {
 
     /// Normalize the seam at `at` in `id`: the neighbours get exactly one
     /// space when words meet (none at a block edge, before closing
-    /// punctuation, after opening punctuation or between CJK), and no doubled
+    /// punctuation, after opening punctuation or between Korean), and no doubled
     /// or edge spaces otherwise. Preview and drop both reach this through
     /// [`Self::apply_move`] / [`Self::commit_move_op`], so a run that carried
     /// a space cannot leave a second one behind.
-    fn join_seam(&mut self, id: BlockId, at: usize, seam: Seam) -> isize {
+    ///
+    /// Beside Chinese or Japanese writing no space is invented and one that was
+    /// there stays. `taken` marks the seam a run was taken from: the pair of
+    /// spaces around an English word goes with it there.
+    fn join_seam(&mut self, id: BlockId, at: usize, seam: Seam, taken: bool) -> isize {
         let Some(t) = self.text_of(id).map(|t| t.text.clone()) else {
             return 0;
         };
@@ -3746,12 +3762,22 @@ impl Core {
         let right = &t[at..];
         let before_spaces = left.len() - left.trim_end_matches(' ').len();
         let after_spaces = right.len() - right.trim_start_matches(' ').len();
+        let spaces = before_spaces + after_spaces;
         let want = left[..left.len() - before_spaces]
             .chars()
             .next_back()
             .zip(right[after_spaces..].chars().next())
-            .is_some_and(|(b, a)| seam_space(b, a));
-        let spaces = before_spaces + after_spaces;
+            .is_some_and(|(b, a)| {
+                let (cj_b, cj_a) = (is_cj_writing(b), is_cj_writing(a));
+                if !cj_b && !cj_a {
+                    return seam_space(b, a);
+                }
+                let around = before_spaces > 0 && after_spaces > 0;
+                spaces > 0
+                    && !b.is_whitespace()
+                    && !a.is_whitespace()
+                    && !(taken && around && cj_b && cj_a)
+            });
         if (want && spaces == 1) || (!want && spaces == 0) {
             return 0;
         }
@@ -8125,6 +8151,88 @@ impl Core {
         true
     }
 
+    /// `---`, `key: value` lines and `---` typed at the top of the page: taken out of it as the
+    /// note's front matter, with one Undo step that brings them back. To be asked just after
+    /// `markdown_divider` made the closing one, and only for a note with no front matter yet.
+    pub fn take_front_matter(&mut self) -> bool {
+        let Some((end, now)) = self.typed_front_matter() else {
+            return false;
+        };
+        let was = self.doc.front.take().map_or_else(String::new, |f| f.was);
+        // Every step before this one holds the lines in the page: none in the file.
+        let undone = TypedFront {
+            was: now.clone(),
+            now: String::new(),
+        };
+        for step in &mut self.undo {
+            std::sync::Arc::make_mut(step).doc.front = Some(undone.clone());
+        }
+        self.doc.front = Some(undone);
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        self.doc.blocks.drain(..=end);
+        self.doc.front = Some(TypedFront { was, now });
+        self.sel = Selection::caret(Pos::new(self.doc.blocks[0].id, 0));
+        true
+    }
+
+    /// The index of the divider the caret sits under and the front matter the page opens with,
+    /// when every line between the first block's divider and that one reads as YAML.
+    fn typed_front_matter(&self) -> Option<(usize, String)> {
+        // One front matter to a note.
+        if self.doc.front.as_ref().is_some_and(|f| !f.now.is_empty()) {
+            return None;
+        }
+        let blocks = &self.doc.blocks;
+        let caret = blocks.iter().position(|b| b.id == self.sel.head.block)?;
+        let end = caret.checked_sub(1)?;
+        let divider = |b: &Block| b.kind == BlockKind::Divider && b.children.is_empty();
+        if end < 2 || !divider(&blocks[0]) || !divider(&blocks[end]) {
+            return None;
+        }
+        // Words as typed: no styles, no objects, no links but an address shown as itself.
+        let plain = |b: &Block| {
+            b.children.is_empty()
+                && b.text.spans().all(|(r, m)| {
+                    m.link.as_deref().is_none_or(|l| l == &b.text.text[r])
+                        && Marks {
+                            link: None,
+                            ..m.clone()
+                        } == Marks::default()
+                })
+        };
+        let key_line = |line: &str| {
+            let (key, value) = line.split_once(':')?;
+            // (a key starts with a small letter: `Note: this matters` is a sentence)
+            let key_ok = key.starts_with(|c: char| c.is_ascii_lowercase())
+                && key
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+            (key_ok && (value.is_empty() || value.starts_with(' ')))
+                .then(|| value.trim().is_empty())
+        };
+        let mut lines = vec![];
+        // Whether a list item may come next: under a key with no value of its own.
+        let mut open = false;
+        for b in &blocks[1..end] {
+            match &b.kind {
+                BlockKind::Text if b.text.is_empty() && b.children.is_empty() => {}
+                BlockKind::Text if plain(b) => {
+                    for line in b.text.text.split('\n') {
+                        let line = line.trim_end();
+                        open = key_line(line)?;
+                        lines.push(line.to_string());
+                    }
+                }
+                BlockKind::Bullet if open && plain(b) && !b.text.text.contains('\n') => {
+                    lines.push(format!("  - {}", b.text.text.trim()));
+                }
+                _ => return None,
+            }
+        }
+        (!lines.is_empty()).then(|| (end, format!("---\n{}\n---\n", lines.join("\n"))))
+    }
+
     /// A URL followed by a typed space becomes a link (`http(s)://…`, `www.…`).
     pub fn autolink(&mut self) -> bool {
         let p = self.sel.head;
@@ -8958,6 +9066,47 @@ fn take_leading_spaces(t: RichText) -> (RichText, String) {
     } else {
         (t.slice(n..t.len()), " ".repeat(n))
     }
+}
+
+/// Where dragged text can be dropped in `t`, in order: both ends, both sides of a blank and, in
+/// Chinese and Japanese, between any two words and beside a mark. Never inside a link or inline
+/// code; a formula or a picture is one character, so it has no inside.
+///
+/// ```
+/// use delu_doc::editor::core::drop_points;
+/// use delu_doc::model::RichText;
+///
+/// assert_eq!(drop_points(&RichText::plain("to be")), [0, 2, 3, 5]);
+/// // 我|喜欢|写作|。
+/// assert_eq!(drop_points(&RichText::plain("我喜欢写作。")), [0, 3, 9, 15, 18]);
+/// ```
+#[must_use]
+pub fn drop_points(t: &RichText) -> Vec<usize> {
+    let s = t.text.as_str();
+    let mut points = vec![0, s.len()];
+    for (i, c) in s.char_indices().filter(|(_, c)| c.is_whitespace()) {
+        points.extend([i, i + c.len_utf8()]);
+    }
+    points.extend(super::words::joints(s));
+    points.sort_unstable();
+    points.dedup();
+    let spans: Vec<(Range<usize>, &Marks)> = t.spans().collect();
+    points.retain(|&i| {
+        // The run holding the character after `i`, and the one holding the character before.
+        let next = spans.partition_point(|(r, _)| r.end <= i);
+        let Some((r, after)) = spans.get(next) else {
+            return true;
+        };
+        let before = if r.start < i {
+            Some(after)
+        } else {
+            next.checked_sub(1).and_then(|k| spans.get(k)).map(|s| &s.1)
+        };
+        !before.is_some_and(|before| {
+            before.code && after.code || before.link.is_some() && before.link == after.link
+        })
+    });
+    points
 }
 
 /// Whether a seam between two non-space characters takes one space. This is
@@ -10976,6 +11125,61 @@ mod tests {
         }
     }
 
+    /// `---`, `key: value` lines and `---` typed at the top of a note are its front matter.
+    #[test]
+    fn front_matter_typed_at_the_top_is_kept() {
+        let mut c = doc("<title>T</title><p></p>");
+        let first = c.doc.blocks[0].id;
+        c.sel = Selection::caret(Pos::new(first, 0));
+        typed(&mut c, "---");
+        typed(&mut c, "title: Front matter test");
+        c.enter();
+        typed(&mut c, "tags: qa");
+        c.enter();
+        typed(&mut c, "---");
+        let typed_blocks = c.doc.blocks.clone();
+        assert!(c.take_front_matter());
+        let front = "---\ntitle: Front matter test\ntags: qa\n---\n";
+        let kept = c.doc.front.clone().unwrap();
+        assert_eq!((kept.was.as_str(), kept.now.as_str()), ("", front));
+        assert_eq!(c.doc.blocks.len(), 1);
+        assert_eq!(c.sel, Selection::caret(Pos::new(c.doc.blocks[0].id, 0)));
+        // One Undo: exactly what was typed, and nothing for the file.
+        c.undo();
+        assert_eq!(c.doc.blocks, typed_blocks);
+        let back = c.doc.front.clone().unwrap();
+        assert_eq!((back.was.as_str(), back.now.as_str()), (front, ""));
+        c.redo();
+        assert_eq!(c.doc.front.clone().unwrap().now, front);
+    }
+
+    /// A divider, ordinary words and another divider are what they look like.
+    #[test]
+    fn a_thematic_break_and_words_are_not_front_matter() {
+        for lines in [
+            &["Some words."][..],
+            &["title: x", "and then words"],
+            &["no space:here"],
+            &["two words: x"],
+            &["Note: this matters"],
+            &["tags: qa", "Then: we left"],
+            &["注意: 这很重要"],
+            &["2026: the year"],
+            &[""],
+        ] {
+            let mut c = doc("<title>T</title><p></p>");
+            c.sel = Selection::caret(Pos::new(c.doc.blocks[0].id, 0));
+            typed(&mut c, "---");
+            for line in lines {
+                typed(&mut c, line);
+                c.enter();
+            }
+            typed(&mut c, "---");
+            assert!(!c.take_front_matter(), "{lines:?}");
+            assert_eq!(c.doc.front, None);
+        }
+    }
+
     /// Typing as the app does it, with smart punctuation (W5).
     fn typed_smart(c: &mut Core, s: &str) {
         for ch in s.chars() {
@@ -11890,6 +12094,254 @@ mod tests {
                 Pos::new(*inner, to),
             );
         }
+    }
+
+    /// Chinese and Japanese: a move never invents a space, never loses one that stood beside
+    /// English or digits, and takes the pair around an English word with it.
+    #[test]
+    fn a_move_keeps_the_spaces_at_chinese_and_japanese_edges() {
+        let mut wrong = vec![];
+        // (the paragraph, the run, the text before the drop point, the result)
+        for (text, run, before, want) in [
+            // The space before English stays.
+            ("拍。用 iPhone", "拍", "拍。用 ", "。用 拍iPhone"),
+            ("拍。用 iPhone", "拍", "拍。用", "。用拍 iPhone"),
+            ("很。love you", "很", "很。love ", "。love 很you"),
+            // No space beside a full-width mark.
+            (
+                "用iPhone拍照。",
+                "iPhone",
+                "用iPhone拍照。",
+                "用拍照。iPhone",
+            ),
+            ("很好，iPhone。用", "用", "很好，", "很好，用iPhone。"),
+            ("好，拍照", "拍照", "", "拍照好，"),
+            // The one space left beside English is kept.
+            (
+                "中 拍照 iPhone。好",
+                "拍照",
+                "中 拍照 iPhone。好",
+                "中 iPhone。好拍照",
+            ),
+            ("我 喜欢 写作。", "喜欢 ", "我 喜欢 写作", "我 写作喜欢 。"),
+            // The pair around an English word goes with it.
+            (
+                "用 iPhone 拍照。好",
+                "iPhone",
+                "用 iPhone 拍照。好",
+                "用拍照。好iPhone",
+            ),
+        ] {
+            let mut c = doc(&format!("<title>t</title><p>{text}</p>"));
+            let a = id(&c, 1);
+            let at = text.find(run).expect("the run");
+            let source = (Pos::new(a, at), Pos::new(a, at + run.len()));
+            let moved = c.move_range(source, Pos::new(a, before.len()));
+            let got = c.text_of(a).unwrap().text.clone();
+            if moved.is_none() || got != want {
+                wrong.push(format!("{text}: {run} after {before:?}: {got}, not {want}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_drop_is_never_inside_a_link_code_or_a_character() {
+        let mut t = RichText::default();
+        let link = Marks {
+            link: Some("https://a".into()),
+            ..Default::default()
+        };
+        let code = Marks {
+            code: true,
+            ..Default::default()
+        };
+        t.push("看", Marks::default());
+        t.push("北京大学 主页", link);
+        t.push("和", Marks::default());
+        t.push("写作工具", code);
+        // A formula or picture is one character, and か with a separate ゙ is one too.
+        t.push("\u{fffc}の か\u{3099}", Marks::default());
+        let text = t.text.clone();
+        let points: Vec<&str> = drop_points(&t).iter().map(|&i| &text[i..]).collect();
+        let at = |s: &str| points.contains(&&text[text.find(s).unwrap()..]);
+        for edge in ["北京", "和", "写作", "\u{fffc}", "の", "か"] {
+            assert!(at(edge), "before {edge}: {points:?}");
+        }
+        for inside in ["大学", " 主页", "主页", "工具", "\u{3099}"] {
+            assert!(!at(inside), "before {inside}: {points:?}");
+        }
+    }
+
+    /// Words, marks and objects of mixed text; some in a link or in code.
+    fn mixed() -> impl proptest::strategy::Strategy<Value = RichText> {
+        use proptest::prelude::*;
+        let words = prop::sample::select(vec![
+            "我",
+            "喜欢",
+            "写作",
+            "今天",
+            "東京",
+            "に",
+            "コーヒー",
+            "か\u{3099}",
+            "。",
+            "，",
+            "「",
+            "」",
+            "iPhone",
+            "word",
+            "3.5",
+            " ",
+            " ",
+            "  ",
+            ".",
+            ",",
+            "(",
+            "\u{fffc}",
+            "😀",
+            "한글",
+            "é",
+        ]);
+        prop::collection::vec((words, 0..8u8), 1..16).prop_map(|pieces| {
+            let mut t = RichText::default();
+            for (piece, mark) in pieces {
+                let marks = Marks {
+                    code: mark == 1,
+                    link: (mark == 2).then(|| "https://a".into()),
+                    bold: mark == 3,
+                    ..Default::default()
+                };
+                t.push(piece, marks);
+            }
+            t
+        })
+    }
+
+    /// The unbroken stretches of `t` that are a link or code.
+    fn stretches(t: &RichText) -> (usize, usize) {
+        let count = |on: fn(&Marks) -> bool| {
+            let mut was = false;
+            t.spans()
+                .filter(|(_, m)| {
+                    let starts = on(m) && !was;
+                    was = on(m);
+                    starts
+                })
+                .count()
+        };
+        (count(|m| m.code), count(|m| m.link.is_some()))
+    }
+
+    proptest::proptest! {
+        /// A dragged run dropped anywhere it can go, in its paragraph or another: the
+        /// characters only move. Spaces are the one thing that changes, and a space is never
+        /// made beside Chinese or Japanese writing.
+        #[test]
+        fn a_drop_only_moves_the_characters(
+            a in mixed(),
+            b in mixed(),
+            picks in proptest::array::uniform3(proptest::prelude::any::<proptest::sample::Index>()),
+            across: bool,
+        ) {
+            use proptest::prelude::*;
+            let edges: Vec<usize> = a
+                .text
+                .grapheme_indices(true)
+                .map(|(i, _)| i)
+                .chain([a.len()])
+                .collect();
+            let (x, y) = (*picks[0].get(&edges), *picks[1].get(&edges));
+            let (s, e) = (x.min(y), x.max(y));
+            prop_assume!(s < e);
+            let target = if across { &b } else { &a };
+            let to = *picks[2].get(&drop_points(target));
+            let blocks = vec![
+                Block::new(BlockKind::Text, a.clone()),
+                Block::new(BlockKind::Text, b.clone()),
+            ];
+            let mut c = Core::new(Document { blocks, ..Default::default() });
+            let (ida, idb) = (id(&c, 1), id(&c, 2));
+            let dest = Pos::new(if across { idb } else { ida }, to);
+            prop_assume!(c.move_range((Pos::new(ida, s), Pos::new(ida, e)), dest).is_some());
+
+            let solid = |s: &str| s.replace(' ', "");
+            let run = &a.text[s..e];
+            let got = c.text_of(if across { idb } else { ida }).unwrap().clone();
+            let want = if across {
+                format!("{}{run}{}", &b.text[..to], &b.text[to..])
+            } else if to < s {
+                format!("{}{run}{}{}", &a.text[..to], &a.text[to..s], &a.text[e..])
+            } else {
+                format!("{}{}{run}{}", &a.text[..s], &a.text[e..to], &a.text[to..])
+            };
+            prop_assert_eq!(solid(&got.text), solid(&want));
+            if across {
+                let rest = c.text_of(ida).map_or_else(String::new, |t| t.text.clone());
+                prop_assert_eq!(solid(&rest), solid(&format!("{}{}", &a.text[..s], &a.text[e..])));
+            }
+
+            let spaceless = !a.text.contains(' ') && !b.text.contains(' ');
+            if spaceless {
+                for (i, _) in got.text.match_indices(' ') {
+                    let beside = [got.text[..i].chars().next_back(), got.text[i + 1..].chars().next()];
+                    prop_assert!(!beside.into_iter().flatten().any(is_cj_writing), "{}", got.text);
+                }
+            }
+
+            // A run that cuts no link or code leaves them whole wherever it lands.
+            let whole = |at: usize| drop_points_would_keep(&a, at);
+            if whole(s) && whole(e) {
+                let was = if across {
+                    let (x, y) = (stretches(&a), stretches(&b));
+                    (x.0 + y.0, x.1 + y.1)
+                } else {
+                    stretches(&a)
+                };
+                let now = c.doc.blocks.iter().map(|b| stretches(&b.text));
+                let now = now.fold((0, 0), |n, s| (n.0 + s.0, n.1 + s.1));
+                let untouched = if across { (0, 0) } else { stretches(&b) };
+                prop_assert!(now.0 <= was.0 + untouched.0 && now.1 <= was.1 + untouched.1,
+                    "{was:?} then {now:?}: {:?} from {s}..{e} to {to}", a.text);
+            }
+        }
+    }
+
+    /// Whether a cut at `at` goes through no link or code of `t`.
+    fn drop_points_would_keep(t: &RichText, at: usize) -> bool {
+        let before = t.spans().find(|(r, _)| r.start < at && at <= r.end);
+        let after = t.spans().find(|(r, _)| r.start <= at && at < r.end);
+        !before.zip(after).is_some_and(|((_, x), (_, y))| {
+            x.code && y.code || x.link.is_some() && x.link == y.link
+        })
+    }
+
+    /// A drop between two blanks that the move is about to close up still lands there: no
+    /// panic in Chinese, and no word cut in two.
+    #[test]
+    fn a_drop_between_two_blanks_cuts_nothing() {
+        let mut wrong = vec![];
+        for (text, run, at, want) in [
+            ("我  に", "に", "我 ", "我に"),
+            ("ab  cd", "cd", "ab ", "ab cd"),
+            ("abc X   def", "X", "abc X ", "abc X def"),
+            ("abc X   def", "X", "abc X  ", "abc X def"),
+            ("abc   X def", "X", "abc ", "abc X def"),
+            ("abc   X def", "X", "abc  ", "abc X def"),
+        ] {
+            let mut c = doc(&format!("<p>{text}</p>"));
+            let a = id(&c, 1);
+            let s = text.find(run).unwrap();
+            let source = (Pos::new(a, s), Pos::new(a, s + run.len()));
+            let _ = c.move_range(source, Pos::new(a, at.len()));
+            let got = &c.text_of(a).unwrap().text;
+            if got != want {
+                wrong.push(format!(
+                    "{run} to {at:?} in {text:?}: {got:?}, not {want:?}"
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

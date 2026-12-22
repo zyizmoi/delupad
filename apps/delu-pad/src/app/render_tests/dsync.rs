@@ -5,6 +5,7 @@
 
 use super::{FrameClocks, draw, open_files, open_page, plain_frame};
 use crate::app::Workspace;
+use crate::delu_sync::dsync::DeluFailure;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 /// The sync prefs cache is process-global, so these tests (which set and
@@ -63,6 +64,17 @@ fn delu_prefs(on: bool, root: &std::path::Path) {
         p.delu_keep_both = false;
         p.delu_deleting = false;
         p.delu_server_own = String::new();
+        p.delu_stop = None;
+    });
+}
+
+/// Saves what waits for the person, as a round would.
+fn set_stop(why: Option<crate::delu_sync::dsync::DeluFailure>, root: &std::path::Path) {
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_stop = why.map(|why| crate::delu_sync::dsync::DeluStop {
+            why,
+            root: root.to_string_lossy().into_owned(),
+        });
     });
 }
 
@@ -372,10 +384,8 @@ fn section8_git_warning_and_removed(cx: &mut TestAppContext) {
     open_page(&ws, cx, "settings", false);
     draw(cx, &ws, (1100., 820.));
     budget(cx, &ws, "section 8 git warning");
-    ws.update(cx, |w: &mut Workspace, cx| {
-        w.sync.native.delu_removed = true;
-        cx.notify();
-    });
+    set_stop(Some(DeluFailure::Revoked), &root);
+    ws.update(cx, |_, cx| cx.notify());
     draw(cx, &ws, (1100., 820.));
     budget(cx, &ws, "section 8 removed panel");
     draw(cx, &ws, (390., 844.));
@@ -398,15 +408,18 @@ fn restored_server_stops_draw(cx: &mut TestAppContext) {
         fingerprint: "abc".into(),
         name: "Pixel 9".into(),
     };
-    for (label, went_back, unknown) in [
-        ("went back", Some(Vec::new()), false),
-        ("removed device back", Some(vec![back]), false),
-        ("unknown device", None, true),
+    for (label, why, returned) in [
+        ("went back", DeluFailure::ServerWentBack, Vec::new()),
+        (
+            "removed device back",
+            DeluFailure::ServerWentBack,
+            vec![back],
+        ),
+        ("unknown device", DeluFailure::UnknownDevice, Vec::new()),
     ] {
+        set_stop(Some(why), &root);
         ws.update(cx, |w: &mut Workspace, cx| {
-            w.sync.native.delu_stopped = true;
-            w.sync.native.delu_went_back = went_back.clone();
-            w.sync.native.delu_unknown_device = unknown;
+            w.sync.native.delu_returned = returned.clone();
             cx.notify();
         });
         draw(cx, &ws, (1100., 820.));
@@ -415,10 +428,9 @@ fn restored_server_stops_draw(cx: &mut TestAppContext) {
         budget(cx, &ws, label);
     }
     // "Check the device list" brings the Devices row up the page.
+    set_stop(Some(DeluFailure::ServerWentBack), &root);
     ws.update(cx, |w: &mut Workspace, cx| {
-        w.sync.native.delu_stopped = true;
-        w.sync.native.delu_went_back = Some(Vec::new());
-        w.sync.native.delu_unknown_device = false;
+        w.sync.native.delu_returned.clear();
         cx.notify();
     });
     draw(cx, &ws, (1100., 820.));
@@ -589,15 +601,18 @@ mod restored_server {
     use delu_ports::{MemorySecretStore, MemorySyncStateStore, MemoryVault, SequenceRandomSource};
     use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
     use delu_sync::engine::{NoopHistory, SyncEngine};
-    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig};
+    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store as _};
     use futures::executor::block_on;
     use gpui::{TestAppContext, VisualTestContext, px};
 
-    use super::{delu_prefs, serial_guard};
+    use super::{delu_prefs, serial_guard, set_stop};
+    use crate::app::View;
     use crate::app::Workspace;
     use crate::app::render_tests::{draw, open_files, open_page};
     use crate::delu_sync::dsync::test_server::{FakeHttp, FakeServer, ORIGIN};
-    use crate::delu_sync::dsync::{PlatformClock, Ports, platform_random, remove_devices};
+    use crate::delu_sync::dsync::{
+        DeluFailure, PlatformClock, Ports, delete_vault, platform_random, remove_devices,
+    };
     use crate::delu_sync::model::Status;
     use crate::delu_sync::ui::SyncUi;
 
@@ -690,7 +705,11 @@ mod restored_server {
 
     impl App<'_> {
         fn open(cx: &mut TestAppContext) -> App<'_> {
-            let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+            App::open_with(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())])
+        }
+
+        fn open_with<'a>(cx: &'a mut TestAppContext, files: &[(String, String)]) -> App<'a> {
+            let (ws, cx) = open_files(cx, files);
             cx.run_until_parked();
             let root = ws
                 .read_with(cx, |w, _| w.sync_library_root())
@@ -848,9 +867,8 @@ mod restored_server {
         app.restore(backup);
         app.sync();
         let back = |app: &mut App<'_>| {
-            app.ws.read_with(app.cx, |w, _| {
-                w.sync.native.delu_went_back.clone().expect("stopped")
-            })
+            app.ws
+                .read_with(app.cx, |w, _| w.sync.native.delu_returned.clone())
         };
         assert_eq!(back(&mut app).len(), 1, "the phone is back");
         // Nothing is sent while the removal is still under way.
@@ -991,5 +1009,355 @@ mod restored_server {
             app.sync();
             app.assert_synced();
         }
+    }
+
+    /// The sign as drawn on the open note: the status bar's words, or a
+    /// phone's strip.
+    fn sign_drawn(app: &mut App<'_>) -> bool {
+        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        draw(app.cx, &app.ws, (1100., 820.));
+        app.cx.debug_bounds("sync-sign").is_some()
+    }
+
+    fn stop(app: &App<'_>) -> Option<DeluFailure> {
+        app.ws.read_with(&*app.cx, |w, _| w.dsync_stop())
+    }
+
+    /// A passing problem shows no sign; a full server does, keeps it through a
+    /// passing refusal, and loses it once the change is sent.
+    #[gpui::test]
+    fn only_what_needs_the_person_shows_the_sign(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.write("Other.md", "a note to delete\n");
+        app.sync();
+        app.assert_synced();
+        assert!(!sign_drawn(&mut app));
+        let refuse = |app: &App<'_>, with| {
+            app.http.server.lock().unwrap().refuse_manifests = with;
+        };
+        refuse(&app, Some((429, "rate_limited")));
+        std::fs::remove_file(app.root.join("Other.md")).expect("delete");
+        app.sync();
+        assert_eq!(stop(&app), None, "the server is only busy");
+        assert!(!sign_drawn(&mut app));
+        refuse(&app, Some((507, "storage_full")));
+        app.sync();
+        assert_eq!(stop(&app), Some(DeluFailure::ServerFull));
+        assert!(sign_drawn(&mut app));
+        refuse(&app, Some((429, "rate_limited")));
+        app.sync();
+        assert!(sign_drawn(&mut app), "a busy server may still be full");
+        refuse(&app, None);
+        app.sync();
+        app.assert_synced();
+        assert_eq!(stop(&app), None);
+        assert!(!sign_drawn(&mut app));
+    }
+
+    /// Deleted from another device: its own sentence, then gone; the sign and
+    /// the Settings row stay through a restart, until the person turns it off.
+    #[gpui::test]
+    fn a_deleted_vault_is_told_until_the_person_answers(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        let ports = Ports {
+            http: Arc::new(app.http.clone()),
+            clock: PlatformClock::default(),
+        };
+        block_on(delete_vault(
+            &ports,
+            &session.identity,
+            &config("Laptop"),
+            session.vault_id,
+        ))
+        .expect("delete");
+        app.sync();
+        assert_eq!(stop(&app), Some(DeluFailure::VaultDeleting));
+        assert_eq!(
+            app.status(),
+            Status::Failed(DeluFailure::VaultDeleting.sentence("sync.example.com"))
+        );
+        app.http
+            .server
+            .lock()
+            .unwrap()
+            .store
+            .purge_vault(&session.vault_id);
+        app.sync();
+        assert_eq!(stop(&app), Some(DeluFailure::VaultGone));
+        assert!(!crate::delu_sync::prefs::get().delu_enabled);
+        assert!(sign_drawn(&mut app));
+        // A quit and a relaunch: nothing of the round is left in memory.
+        crate::delu_sync::prefs::forget_for_test();
+        app.ws.update(app.cx, |w, _| {
+            w.sync.native.delu_failed = None;
+            w.sync.native.delu_stopped = false;
+        });
+        assert!(sign_drawn(&mut app));
+        app.ws.update(app.cx, |w, cx| {
+            w.open_settings(crate::settings::Page::General, cx)
+        });
+        app.press("delu-gone-off");
+        assert_eq!(stop(&app), None);
+        assert!(!sign_drawn(&mut app));
+    }
+
+    #[gpui::test]
+    fn sync_the_person_turned_off_or_paused_shows_no_sign(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        app.bind(VaultId::from_bytes([9; 16]));
+        set_stop(Some(DeluFailure::Revoked), &app.root);
+        assert!(sign_drawn(&mut app));
+        let pause = |on| {
+            let _ = crate::delu_sync::prefs::update(|p| p.delu_paused = on);
+        };
+        pause(true);
+        assert!(!sign_drawn(&mut app));
+        pause(false);
+        assert!(sign_drawn(&mut app));
+        app.ws.update(app.cx, |w, cx| {
+            w.open_settings(crate::settings::Page::General, cx)
+        });
+        app.press("delu-removed-off");
+        assert_eq!(stop(&app), None);
+        assert!(!sign_drawn(&mut app));
+    }
+
+    /// Every stop, in both looks: words in the status bar on a desktop, the
+    /// strip over the note and the library on a phone, never over the text.
+    #[gpui::test]
+    fn every_stop_shows_on_desktop_and_phone_in_light_and_dark(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        app.bind(VaultId::from_bytes([9; 16]));
+        for look in ["light", "dark"] {
+            app.ws.update(app.cx, |w, cx| {
+                w.set_pref(|p| p.appearance = look.into(), cx)
+            });
+            for why in [
+                DeluFailure::Revoked,
+                DeluFailure::ServerWentBack,
+                DeluFailure::UnknownDevice,
+                DeluFailure::VaultGone,
+                DeluFailure::VaultDeleting,
+                DeluFailure::MassDeletePaused(12),
+                DeluFailure::ServerFull,
+                DeluFailure::ClockSkew,
+                DeluFailure::UpdateNeeded,
+                DeluFailure::DamagedState,
+                DeluFailure::Unreachable,
+            ] {
+                set_stop(Some(why.clone()), &app.root);
+                app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+                draw(app.cx, &app.ws, (1100., 820.));
+                assert!(app.cx.debug_bounds("sync-sign").is_some(), "{why:?}");
+                assert!(app.cx.debug_bounds("sync-strip").is_none(), "{why:?}");
+                draw(app.cx, &app.ws, (390., 844.));
+                let strip = app
+                    .cx
+                    .debug_bounds("sync-strip")
+                    .unwrap_or_else(|| panic!("{why:?}: no strip over the note"));
+                let text = app.cx.debug_bounds("page-text").expect("page text");
+                assert!(strip.bottom() <= text.top(), "{why:?}: over the text");
+                app.ws
+                    .update(app.cx, |w, cx| w.show_view(View::Default, cx));
+                draw(app.cx, &app.ws, (390., 844.));
+                assert!(app.cx.debug_bounds("sync-strip").is_some(), "{why:?}");
+                // And Settings draws its row for it.
+                app.ws.update(app.cx, |w, cx| {
+                    w.open_settings(crate::settings::Page::General, cx)
+                });
+                for size in [(1100., 820.), (390., 844.)] {
+                    draw(app.cx, &app.ws, size);
+                    assert!(
+                        why == DeluFailure::VaultGone
+                            || app.cx.debug_bounds("sync-stop-row").is_some(),
+                        "{why:?}: no row in Settings"
+                    );
+                }
+            }
+        }
+        app.ws.update(app.cx, |w, cx| {
+            w.set_pref(|p| p.appearance = "system".into(), cx)
+        });
+        set_stop(None, &app.root);
+        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        draw(app.cx, &app.ws, (390., 844.));
+        assert!(app.cx.debug_bounds("sync-strip").is_none());
+    }
+
+    #[gpui::test]
+    fn pressing_the_sign_opens_the_row_that_says_why(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        app.bind(VaultId::from_bytes([9; 16]));
+        set_stop(Some(DeluFailure::ServerFull), &app.root);
+        for (size, sign) in [
+            ((1100., 820.), "sync-sign"),
+            ((390., 844.), "sync-strip-why"),
+        ] {
+            app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+            draw(app.cx, &app.ws, size);
+            let at = app.cx.debug_bounds(sign).expect("the sign").center();
+            app.cx.simulate_click(at, gpui::Modifiers::none());
+            app.cx.run_until_parked();
+            draw(app.cx, &app.ws, size);
+            assert!(
+                app.ws.read_with(app.cx, |w, _| w.view == View::Settings),
+                "{sign}"
+            );
+            let row = app.cx.debug_bounds("sync-stop-row").expect("the row");
+            assert!(
+                row.top() >= px(0.) && row.bottom() <= px(size.1),
+                "{sign}: the row is at {row:?}"
+            );
+        }
+    }
+
+    /// One banner at a time: the history bar, then the sign, a note in the old
+    /// format, the permission to read and the skipped folders.
+    #[gpui::test]
+    fn one_banner_at_a_time(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let old = delu_doc::docxml::serialize(&delu_doc::model::Document {
+            title: delu_doc::model::RichText::plain("rant"),
+            blocks: vec![delu_doc::model::Block::text("Cities should ban cars.")],
+            ..Default::default()
+        });
+        let mut app = App::open_with(
+            cx,
+            &[
+                ("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned()),
+                ("rant.xml".to_owned(), old),
+            ],
+        );
+        app.bind(VaultId::from_bytes([9; 16]));
+        set_stop(Some(DeluFailure::ServerFull), &app.root);
+        let open = |app: &mut App<'_>, rel: &str| {
+            app.cx.update(|window, cx| {
+                app.ws.update(cx, |w, cx| {
+                    let id = w
+                        .entries
+                        .iter()
+                        .find(|e| e.meta.rel == rel)
+                        .map(|e| e.id.clone())
+                        .expect("listed");
+                    w.open(&id, window, cx);
+                    w.show_view(View::Doc, cx);
+                })
+            });
+            app.cx.run_until_parked();
+        };
+        let held = |app: &mut App<'_>| {
+            app.ws.update(app.cx, |w, cx| {
+                w.reader.consent_held = true;
+                cx.notify();
+            });
+            draw(app.cx, &app.ws, (390., 844.));
+        };
+        let shown = |app: &mut App<'_>| {
+            [
+                "history-banner",
+                "sync-strip",
+                "old-note-line",
+                "consent-banner",
+                "skip-notice",
+            ]
+            .into_iter()
+            .filter(|name| app.cx.debug_bounds(name).is_some())
+            .collect::<Vec<_>>()
+        };
+        open(&mut app, "rant.xml");
+        held(&mut app);
+        assert_eq!(shown(&mut app), ["sync-strip"]);
+        set_stop(None, &app.root);
+        held(&mut app);
+        assert_eq!(shown(&mut app), ["old-note-line"]);
+        set_stop(Some(DeluFailure::ServerFull), &app.root);
+        open(&mut app, "Plan.md");
+        held(&mut app);
+        assert_eq!(shown(&mut app), ["sync-strip"]);
+        let id = app
+            .ws
+            .read_with(app.cx, |w, _| w.current.clone().expect("a note is open"));
+        app.ws.update(app.cx, |w, _| {
+            w.store.save_version_now(&id).expect("a version");
+        });
+        app.cx.update(|window, cx| {
+            app.ws.update(cx, |w, cx| {
+                let version = w.store.versions(&id)[0].name.clone();
+                w.open_history(&id, window, cx);
+                w.preview_version(&version, window, cx);
+            })
+        });
+        app.cx.run_until_parked();
+        held(&mut app);
+        assert_eq!(shown(&mut app), ["history-banner"]);
+        app.ws.update(app.cx, |w, cx| w.close_history(cx));
+        set_stop(None, &app.root);
+        held(&mut app);
+        assert_eq!(shown(&mut app), ["consent-banner"]);
+    }
+
+    /// The strip does not push the text down under the person's typing.
+    #[gpui::test]
+    fn the_phone_strip_waits_for_typing_to_pause(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        app.bind(VaultId::from_bytes([9; 16]));
+        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        draw(app.cx, &app.ws, (390., 844.));
+        let text = app.cx.debug_bounds("page-text").expect("page text");
+        app.cx
+            .simulate_click(text.center(), gpui::Modifiers::none());
+        app.cx.run_until_parked();
+        app.cx.simulate_input("x");
+        set_stop(Some(DeluFailure::ServerFull), &app.root);
+        app.ws.update(app.cx, |_, cx| cx.notify());
+        app.cx.run_until_parked();
+        draw(app.cx, &app.ws, (390., 844.));
+        assert!(app.cx.debug_bounds("sync-strip").is_none(), "mid-word");
+        let pause = std::time::Duration::from_secs(2);
+        crate::clock::advance(pause);
+        app.cx.executor().advance_clock(pause);
+        app.cx.run_until_parked();
+        draw(app.cx, &app.ws, (390., 844.));
+        assert!(app.cx.debug_bounds("sync-strip").is_some());
+    }
+
+    /// A server out of reach is the person's to look at only after a week with
+    /// nothing synced and a note changed since.
+    #[gpui::test]
+    fn a_server_out_of_reach_shows_after_a_week(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        app.bind(VaultId::from_bytes([9; 16]));
+        // Last synced `days` ago; the notes were last changed `changed` days ago.
+        let out_of_reach = |app: &mut App<'_>, days: u64, changed: u64| {
+            let ago = |d: u64| crate::clock::unix_ms() / 1000 - d * 86_400;
+            let _ = crate::delu_sync::prefs::update(|p| {
+                p.delu_last_sync_secs = ago(days);
+                p.delu_stop = None;
+            });
+            let modified = ago(changed);
+            app.ws.update(app.cx, |w, cx| {
+                for e in w.entries.edit() {
+                    e.meta.modified = modified;
+                }
+                w.dsync_after_failed_round(&DeluFailure::Unreachable, cx);
+            });
+            stop(app)
+        };
+        assert_eq!(out_of_reach(&mut app, 6, 1), None);
+        assert_eq!(out_of_reach(&mut app, 8, 9), None, "nothing new to send");
+        assert_eq!(out_of_reach(&mut app, 8, 1), Some(DeluFailure::Unreachable));
     }
 }

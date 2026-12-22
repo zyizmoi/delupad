@@ -1123,7 +1123,7 @@ pub struct Workspace {
     /// Where the theme dropdown's button was drawn last frame.
     pub theme_anchor: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's language dropdown while open: the highlighted language.
-    /// 通用's other dropdowns (快捷新建, 网页搜索, 打开链接): the open one, and
+    /// 通用's other dropdowns (网页搜索, 打开链接): the open one, and
     /// where each button was drawn last frame.
     pub pref_menu: Option<crate::settings::PrefMenu>,
     pub pref_anchors:
@@ -1771,6 +1771,8 @@ impl Workspace {
                     cx.notify();
                 }
             }),
+            // GNOME's `button-layout` arrived or changed: the caption buttons move with it.
+            cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
             // What had the keys is gone (a menu closed under them): back to whoever had them before it,
             // else the nearest thing around it, else the window's own keys (`sidebar_keys`).
             cx.on_focus_lost(window, |this, window, cx| {
@@ -1803,7 +1805,7 @@ impl Workspace {
             cx.observe_window_appearance(window, |this, window, cx| {
                 // The compositor answers the decoration request after the window opens (xdg-decoration
                 // and wm_capabilities both land here): draw again with the buttons it allows.
-                if crate::ui::sync_caption_buttons(window) {
+                if crate::ui::sync_caption_buttons(window, cx) {
                     cx.notify();
                 }
                 if crate::settings::sync_dark(cx) {
@@ -1818,6 +1820,9 @@ impl Workspace {
                     crate::settings::paper_refresh(cx);
                     // Another window may have typed, sent or thrown away a reply meanwhile.
                     this.reader_keep_drafts(cx);
+                    // The phone's sync strip may come or go on return.
+                    this.sync.native.delu_strip.returned();
+                    cx.notify();
                     if let Some(id) = &this.current {
                         crate::quick_note::used(id, cx);
                     }
@@ -1933,32 +1938,7 @@ impl Workspace {
         ];
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            if cx.try_global::<DataRemoved>().is_none() {
-                crate::quick_note::persist(cx);
-            }
-            this.update(cx, |w, cx| {
-                w.cancel_shortcut_recording(cx);
-                w.flush_view_state(cx);
-                // A close this window already agreed to (⌘Q, ⌘W, the menu):
-                // its note was saved at that press and nothing has been
-                // edited or typed since, so this check must not re-decide
-                // it. (The VM report: the first ⌘Q saved the half-typed
-                // comment, this second check cancelled the quit, and only
-                // a second press quit.)
-                if w.close_agreed_at == Some(w.edits) && !w.unsaved && w.reader.editing.is_none() {
-                    w.drop_blank_quick_note(cx);
-                    return true;
-                }
-                let saved = w.save_for_close(cx, |w, window, cx| {
-                    w.drop_blank_quick_note(cx);
-                    window.remove_window()
-                });
-                if saved {
-                    w.drop_blank_quick_note(cx);
-                }
-                saved
-            })
-            .unwrap_or(true)
+            this.update(cx, |w, cx| w.may_close(cx)).unwrap_or(true)
         });
         if !quick {
             Self::sync_start(cx);
@@ -3201,6 +3181,7 @@ impl Workspace {
                         .clone()
                         .is_some_and(|ed| ed.update(cx, |e, cx| e.reject_read_only_edit(cx)));
                     if !rejected {
+                        this.sync.native.delu_strip.typed(crate::clock::unix_ms());
                         if let Some(moved) = this
                             .editor
                             .clone()
@@ -3317,7 +3298,18 @@ impl Workspace {
                         this.duplicate_doc(&id, window, cx);
                     }
                 }
-                EditorEvent::CopyNote => this.copy_note_markdown(cx),
+                EditorEvent::CopyNote => this.copy_note_markdown(false, cx),
+                EditorEvent::DividerTyped => {
+                    // A note with front matter of its own keeps it: these lines are words.
+                    if let (Some(id), Some(ed)) = (this.current.clone(), this.editor.clone())
+                        && this
+                            .store
+                            .with(Some(&id), |s| Ok(!s.has_front_matter(&id)))
+                            .unwrap_or(false)
+                    {
+                        ed.update(cx, |e, cx| e.keep_front_matter(window, cx));
+                    }
+                }
                 EditorEvent::Catalogue(pinned) => {
                     if let Some(id) = this.current.clone() {
                         if let Some(e) = this.entries.edit().iter_mut().find(|e| e.id == id) {
@@ -3393,11 +3385,10 @@ impl Workspace {
         true
     }
 
-    /// ⌘N / the 文件 menu: create the 快捷新建 type (a fixed one, or the last
-    /// one made from the 新建 menu) in the current place.
+    /// ⌘N / the 文件 menu: a new note in the current place.
     pub fn new_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let parent = self.creation_parent();
-        self.create_doc(self.quick_markdown(parent.as_deref()), parent, window, cx);
+        self.create_doc(parent, window, cx);
     }
 
     /// One press makes one note (review round 1, F1): every New note button form
@@ -3477,14 +3468,37 @@ impl Workspace {
                 })
         };
         let title = crate::time::expand_date(p.quick_note_name.trim(), now);
-        self.create_titled(
-            self.quick_markdown(parent.as_deref()),
-            parent,
-            title.clone(),
-            window,
-            cx,
-        );
+        self.create_titled(parent, title.clone(), window, cx);
         self.quick_made = self.current.clone().map(|id| (id, title));
+    }
+
+    /// The window is asked to close, by the system or by the app's own close button: saves first.
+    /// False keeps the window, which closes by itself once the save question is answered.
+    pub(crate) fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if cx.try_global::<DataRemoved>().is_none() {
+            crate::quick_note::persist(cx);
+        }
+        self.cancel_shortcut_recording(cx);
+        self.flush_view_state(cx);
+        // A close this window already agreed to (⌘Q, ⌘W, the menu): its note was saved at that
+        // press and nothing has been edited or typed since, so this check must not re-decide it.
+        // (The VM report: the first ⌘Q saved the half-typed comment, this second check cancelled
+        // the quit, and only a second press quit.)
+        if self.close_agreed_at == Some(self.edits)
+            && !self.unsaved
+            && self.reader.editing.is_none()
+        {
+            self.drop_blank_quick_note(cx);
+            return true;
+        }
+        let saved = self.save_for_close(cx, |w, window, cx| {
+            w.drop_blank_quick_note(cx);
+            window.remove_window()
+        });
+        if saved {
+            self.drop_blank_quick_note(cx);
+        }
+        saved
     }
 
     /// ⌘W: the window goes once its note is saved (an empty 快速笔记 to the 回收站 first).
@@ -3941,8 +3955,12 @@ impl Workspace {
         if view != View::Doc {
             // Capture before the transient sheet is cleared below: `remember_scroll`
             // re-captures the note's position, and a capture taken after the clear
-            // would record the panel as closed, so Back would not restore it.
-            self.remember_scroll(cx);
+            // would record the panel as closed, so Back would not restore it. Only when a
+            // document is being left: between pages the capture would write the page being
+            // opened over the entry of the one being left.
+            if self.view == View::Doc {
+                self.remember_scroll(cx);
+            }
             self.gx.note_connections = false;
             self.outline_sheet = false;
             self.doc_sheet = None;
@@ -5404,7 +5422,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _root = crate::devtools::root_timer();
         // The caption buttons, before any bar measures the room they leave at the header's right.
-        crate::ui::sync_caption_buttons(window);
+        crate::ui::sync_caption_buttons(window, cx);
         // where the dock's Check me painted is this frame's business: a hidden dock must not keep
         // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
         // when the dock draws)
@@ -5421,6 +5439,22 @@ impl Render for Workspace {
 }
 
 impl Workspace {
+    /// The one banner over a note. The order, highest first: the version
+    /// history bar (it holds the only way out of an old version on a phone),
+    /// "Not syncing" on a phone, a note in the old format, the permission to
+    /// read, the skipped folders.
+    fn note_banner(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Settled first: the permission banner asks whether it is up.
+        let sync = self.dsync_strip(cx);
+        // Asked every frame: it also keeps its state for this window.
+        let permission = self.consent_banner(cx);
+        self.render_history_banner(window, cx)
+            .or(sync)
+            .or_else(|| self.old_format_line(cx))
+            .or(permission)
+            .or_else(|| self.skip_notice(cx))
+    }
+
     /// The phone screen Settings was opened from, drawn under its sheet while it fades in: the
     /// note (its bar and the editor, cached) or the library. Compact only, where the pane is the
     /// same width either way, so the note is not laid out at another size; paint only, so the
@@ -5438,6 +5472,7 @@ impl Workspace {
                             .flex()
                             .flex_col()
                             .child(self.phone_top_bar(cx))
+                            .children(self.dsync_strip_as_settled(cx))
                             .child(editor),
                     )
                     .into_any_element(),
@@ -6326,10 +6361,7 @@ impl Workspace {
                         ))
                         .children(ghost)
                 })
-                .children(self.render_history_banner(window, cx))
-                .children(self.consent_banner(cx))
-                .children(self.skip_notice(cx))
-                .children(self.old_format_line(cx))
+                .children(self.note_banner(window, cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
                     // sidebar's room while the pane keeps the width it had; layout stays put until the
@@ -6773,7 +6805,7 @@ impl Workspace {
                     }
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
-                    if w.close_connections(cx) {
+                    if w.close_connections(window, cx) {
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -6932,7 +6964,7 @@ impl Workspace {
                     }
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
-                    if w.close_connections(cx) {
+                    if w.close_connections(window, cx) {
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -7021,6 +7053,17 @@ impl Workspace {
                 }
                 if k.key == "escape" && w.esc_spent_here() {
                     // The action handler already spent this press.
+                    cx.stop_propagation();
+                    return;
+                }
+                // Tab from the bare window goes into the open Connections panel: the note's
+                // editor comes before it in the order and keeps Tab, so nothing past it
+                // could be reached.
+                if k.key == "tab"
+                    && !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && w.gx_tab_into_panel(!k.modifiers.shift, window, cx)
+                {
+                    press_took(cx, window, PressTook::Walk);
                     cx.stop_propagation();
                     return;
                 }
@@ -7173,7 +7216,7 @@ impl Workspace {
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|w, _: &ToggleConnections, window, cx| {
-                w.gx_toggle_panel(window, cx);
+                w.gx_toggle_panel_by_key(window, cx);
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|w, _: &FocusSearch, window, cx| {
@@ -7195,7 +7238,7 @@ impl Workspace {
             .children(drawer)
             .children(resize)
             // 专注模式: the caption buttons come and go with the top strip
-            .children(crate::ui::window_controls(window).and_then(|c| {
+            .children(crate::ui::window_controls(window).filter_map(|c| {
                 if !self.focus_mode.on() {
                     Some(c)
                 } else {

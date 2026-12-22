@@ -121,11 +121,16 @@ fn with_no_ai_the_ai_rows_offer_set_up(cx: &mut TestAppContext) {
             AGREE_NO_AI,
             SIMILAR_NAMING_THE_OPTION,
             "Needs an AI. Find similar notes works without one.",
-            "Nothing sent today \u{b7} no AI connected",
+            "Nothing sent today \u{b7} no AI set up",
             "Folders Delu skips",
+            "This device",
         ],
     );
-    none(cx, &["reader-ask", "reader-agree", "reader-stopped"]);
+    // no "Your AI" beside Set up: that reads as a second state
+    none(
+        cx,
+        &["reader-ask", "reader-agree", "reader-stopped", "Your AI"],
+    );
     let cap = crate::settings::prefs().reader.daily_cap_cents;
     press(&ws, cx, "reader-cap-more");
     assert_eq!(
@@ -729,7 +734,7 @@ fn the_daily_line_keeps_clear_of_the_stepper_on_a_phone(cx: &mut TestAppContext)
     for width in [390., 320.] {
         show(&ws, cx, (width, 2600.));
         let words = cx
-            .debug_bounds("Nothing sent today \u{b7} no AI connected")
+            .debug_bounds("Nothing sent today \u{b7} no AI set up")
             .expect("the daily line");
         let less = cx.debug_bounds("reader-cap-less").expect("the stepper");
         assert!(

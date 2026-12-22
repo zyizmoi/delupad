@@ -371,6 +371,7 @@ impl Workspace {
         }
         div()
             .id("focus-bar")
+            .debug_selector(|| "focus-bar".into())
             .h(px(HEADER_H))
             .flex_none()
             .flex()
@@ -387,6 +388,7 @@ impl Workspace {
             .child(
                 div()
                     .id("focus-exit")
+                    .debug_selector(|| "focus-exit".into())
                     .no_drag()
                     .flex()
                     .items_center()

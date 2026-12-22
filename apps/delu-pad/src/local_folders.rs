@@ -580,8 +580,7 @@ impl Workspace {
             );
         } else {
             // As a folder's: its "…" (the sidebar row's, its page's) only manages it, 新建 is its "+"; a
-            // right-click still creates straight from the menu, the 快捷新建 type as ⌘N does (a Markdown
-            // default made 文档 here before, a report from 小红书, 2026-12-03).
+            // right-click still creates straight from the menu.
             let create = m.from.is_none();
             menu = menu
                 .when(create, |menu| {
@@ -589,8 +588,7 @@ impl Workspace {
                         row("rr-new-doc", "doc", tr("新建文档", "New note")).on_click(cx.listener(
                             move |w, _, window, cx| {
                                 w.row_menu = None;
-                                let md = w.quick_markdown(Some(&doc));
-                                w.create_doc(md, Some(doc.clone()), window, cx);
+                                w.create_doc(Some(doc.clone()), window, cx);
                             },
                         )),
                     )

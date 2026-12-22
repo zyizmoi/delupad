@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use super::atoms::{c, sample};
 use super::panel::{plain_evidence, shown_quote, title_of};
-use super::scene::{self, filter_bits, word_filter};
-use super::{ExpandedRow, UndoToast};
+use super::scene::{self, card_bits, word_filter};
+use super::{ExpandedRow, PanelFilter, UndoToast};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
@@ -25,15 +25,23 @@ pub(crate) enum Group {
 }
 
 impl Group {
-    fn of(card: &Card) -> Self {
+    /// Where a connection lives: Tensions if the notes disagree; else Links if the person
+    /// linked them or set the relation by hand; else Similar, whatever Delu found.
+    pub(crate) fn of(card: &Card) -> Self {
         if card.word() == CardWord::Disagrees {
             Self::Tensions
-        } else if is_linked(card) {
+        } else if is_linked(card) || is_marked(card) {
             Self::Links
         } else {
             Self::Similar
         }
     }
+}
+
+fn is_marked(card: &Card) -> bool {
+    card.sources()
+        .iter()
+        .any(|s| matches!(s, CardSource::Marked { .. }))
 }
 
 pub(crate) fn is_linked(card: &Card) -> bool {
@@ -51,7 +59,16 @@ pub(crate) fn only_similar(card: &Card) -> bool {
 
 /// Whether the shown line types hold this card.
 pub(crate) fn in_filter(card: &Card, mask: u16) -> bool {
-    mask & filter_bits(card) != 0
+    scene::line_shown(card_bits(card), mask)
+}
+
+/// Whether the list shows the card it has under `group`. A chip shows its group, so a card
+/// just marked stays where it stands until the list is read again.
+pub(crate) fn shows(group: Group, card: &Card, mask: u16) -> bool {
+    match PanelFilter::of_mask(mask) {
+        Some(chip) => chip.group().is_none_or(|g| g == group),
+        None => in_filter(card, mask),
+    }
 }
 
 fn word_label(word: CardWord) -> &'static str {
@@ -465,17 +482,12 @@ impl Workspace {
             .flex_col();
         if !passage.is_empty() {
             body = body.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
+                super::panel::clamped(passage, 3)
                     .mt(px(2.))
                     .font_family(super::panel::serif())
                     .text_size(px(15.))
                     .line_height(px(21.))
-                    .text_color(c(Token::Ink2))
-                    .line_clamp(3)
-                    .child(passage),
+                    .text_color(c(Token::Ink2)),
             );
         }
         if let Some(q) = card.question() {
@@ -517,7 +529,7 @@ impl Workspace {
                     .child(div().absolute().debug_selector(|| "gx-card-lit".into()))
             })
             .child(line)
-            .child(
+            .child(crate::design::focus::focusable(
                 div()
                     .id(SharedString::from(format!("ct-{slug}")))
                     .debug_selector({
@@ -528,7 +540,6 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .tab_index(0)
                     .role(Role::Link)
                     .text_size(px(13.5))
                     .font_weight(FontWeight(650.))
@@ -538,9 +549,14 @@ impl Workspace {
                     .on_click(
                         cx.listener(move |w, _, window, cx| w.gx_open_note(&note_rel, window, cx)),
                     ),
-            )
+                4.,
+            ))
             // the preview's tap target, named by its place in its group
-            .child(div().debug_selector(move || at).child(body));
+            .child(div().debug_selector(move || at).child(if row.is_some() {
+                crate::design::focus::focusable(body, 6.).into_any_element()
+            } else {
+                body.into_any_element()
+            }));
         out.into_any_element()
     }
 
@@ -565,7 +581,7 @@ impl Workspace {
             .entry(at.clone())
             .or_insert_with(|| cx.focus_handle())
             .clone();
-        let ringed = focus.is_focused(window) && window.last_input_was_keyboard();
+        let ringed = focus.is_focused(window) && crate::design::focus::visible();
         let anchors = self.gx.card_anchors.clone();
         let anchor_key = at.clone();
         let mut line = div()
@@ -606,7 +622,7 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.bg(c(Token::Paper3)))
                 .when(menu_open, |d| d.bg(c(Token::Paper3)))
-                .when(ringed, |d| d.border_2().border_color(c(Token::Focus)))
+                .when(ringed, |d| d.child(crate::design::focus::ring(6.)))
                 .child(icon("chevron-down", 10., c(Token::Ink3)))
                 .child(
                     canvas(
@@ -626,6 +642,7 @@ impl Workspace {
                     match ev.keystroke.key.as_str() {
                         "enter" | "space" => {
                             crate::app::press_took(cx, window, crate::app::PressTook::Once);
+                            crate::design::focus::eat_key_up();
                             w.gx_toggle_card_menu(&key_card, cx);
                         }
                         "down" => w.gx_card_step(&key_card, 1, window, cx),
@@ -765,11 +782,9 @@ impl Workspace {
                             .when(!l.words.is_empty(), |d| d.child(l.words))
                             .when_some(l.quote, |d, q| {
                                 d.child(
-                                    div()
+                                    super::panel::clamped(format!("\u{201c}{q}\u{201d}"), 2)
                                         .font_family(super::panel::serif())
-                                        .text_size(px(13.))
-                                        .line_clamp(2)
-                                        .child(format!("\u{201c}{q}\u{201d}")),
+                                        .text_size(px(13.)),
                                 )
                             })
                     })),
@@ -820,7 +835,7 @@ impl Workspace {
             .flat_map(|g| {
                 listed
                     .iter()
-                    .filter(move |(at, card)| *at == g && in_filter(card, mask))
+                    .filter(move |(at, card)| *at == g && shows(*at, card, mask))
                     .map(|(_, card)| card.other().clone())
             })
             .collect()

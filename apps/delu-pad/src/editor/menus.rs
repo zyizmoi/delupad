@@ -923,6 +923,7 @@ mod tests {
         use delu_doc::model::{Block, BlockKind, Document, RichText, Table, TableCell};
 
         let doc = |blocks: Vec<Block>| Document {
+            front: None,
             title: RichText::plain("t"),
             icon: None,
             cover: None,

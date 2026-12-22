@@ -420,6 +420,7 @@ fn random_doc(rng: &mut Rng) -> Document {
     }
     .blocks(n, 0);
     let doc = Document {
+        front: None,
         title,
         icon: rng.chance(10).then(|| "📘".into()),
         cover: None,

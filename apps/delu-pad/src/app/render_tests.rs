@@ -112,6 +112,7 @@ mod similar_off;
 
 mod surfaces;
 
+mod title_bar;
 mod title_travel;
 mod window_controls;
 

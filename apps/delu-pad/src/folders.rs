@@ -6,7 +6,6 @@ use gpui::{prelude::FluentBuilder, *};
 /// What a 新建 row makes.
 #[derive(Clone, Copy)]
 enum Make {
-    Doc,
     Markdown,
     Folder,
 }
@@ -22,36 +21,32 @@ pub(crate) struct CreateNav {
 }
 
 impl Workspace {
-    /// 新建文档/Markdown under `parent` (None = top level), opened and focused.
-    /// `markdown` picks the on-disk format; the choice is remembered for ⌘N.
+    /// A new Markdown note under `parent` (None = top level), opened and focused.
     pub(crate) fn create_doc(
         &mut self,
-        markdown: bool,
         parent: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.create_titled(markdown, parent, String::new(), window, cx);
+        self.create_titled(parent, String::new(), window, cx);
     }
 
     /// `create_doc` with `title` already written in (a 快速笔记's 名称格式).
     pub(crate) fn create_titled(
         &mut self,
-        markdown: bool,
         parent: Option<String>,
         title: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let markdown = markdown || !crate::delu::XML_DOCS;
         self.create_menu = None;
         // A 快速笔记 window's own note is written as always; it needs no list.
         if !self.quick_note && self.still_loading(cx) {
             return;
         }
-        let (m, p, t) = (markdown, parent.clone(), title.clone());
+        let (p, t) = (parent.clone(), title.clone());
         if !self.save_before(cx, move |w, window, cx| {
-            w.create_titled(m, p.clone(), t.clone(), window, cx)
+            w.create_titled(p.clone(), t.clone(), window, cx)
         }) {
             return;
         }
@@ -94,21 +89,7 @@ impl Workspace {
             }
             Err(e) => self.create_failed(&e, cx),
         }
-        self.set_pref(
-            |p| p.last_new = if markdown { "markdown" } else { "doc" }.into(),
-            cx,
-        );
-        self.remember_files(
-            file_before,
-            crate::settings::tr(
-                if markdown {
-                    "新建 Markdown"
-                } else {
-                    "新建文档"
-                },
-                if markdown { "New Markdown" } else { "New note" },
-            ),
-        );
+        self.remember_files(file_before, crate::settings::tr("新建文档", "New note"));
         cx.notify();
     }
 
@@ -121,22 +102,6 @@ impl Workspace {
         );
         self.show_toast_kind(crate::ui::ToastKind::Error, &said, cx);
         self.status = crate::app::SaveStatus::Failed(said);
-    }
-
-    /// The 快捷新建 type for a document made under `parent`: Markdown in a
-    /// folder where it is at home (`markdown_by_default`), as Settings say otherwise.
-    pub(crate) fn quick_markdown(&self, parent: Option<&str>) -> bool {
-        if !crate::delu::XML_DOCS {
-            return true;
-        }
-        let dir = match parent.map(|p| (p, crate::shared_store::top_of_row(p))) {
-            Some((_, Some(key))) => self.store.top_path(key),
-            Some((p, None)) => self.store.folder_dir(Some(p)),
-            None => self.store.folder_dir(None),
-        };
-        crate::settings::quick_new_markdown_in(
-            dir.is_some_and(|d| delu_doc::markdown::markdown_by_default(&d)),
-        )
     }
 
     /// Where a new note goes: beside what is on screen, as long as that is in the library in
@@ -441,7 +406,6 @@ impl Workspace {
     /// The kinds the 新建 menu makes, in order: id, illustration, label, what it makes.
     fn create_list() -> Vec<(&'static str, &'static str, &'static str, Make)> {
         vec![
-            ("create-document", "doc", tr("文档", "Note"), Make::Doc),
             ("create-markdown", "markdown", "Markdown", Make::Markdown),
             (
                 "create-folder",
@@ -450,13 +414,6 @@ impl Workspace {
                 Make::Folder,
             ),
         ]
-        .into_iter()
-        .filter(|(_, _, _, make)| match make {
-            // Delupad is Markdown-only: see crate::delu.
-            Make::Doc => crate::delu::XML_DOCS,
-            _ => true,
-        })
-        .collect()
     }
 
     /// Makes `make` in `parent` (from a click or the keyboard).
@@ -469,8 +426,7 @@ impl Workspace {
     ) {
         (self.row_menu, self.create_menu) = (None, None);
         match make {
-            Make::Doc => self.create_doc(false, parent, window, cx),
-            Make::Markdown => self.create_doc(true, parent, window, cx),
+            Make::Markdown => self.create_doc(parent, window, cx),
             Make::Folder => self.new_folder(parent, window, cx),
         }
     }
@@ -732,7 +688,7 @@ impl Workspace {
             })
             .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| {
                 if w.button_new_allowed(ev.click_count(), cx) {
-                    w.create_doc(true, p1.clone(), window, cx);
+                    w.create_doc(p1.clone(), window, cx);
                 }
             }));
         let p2 = parent.clone();

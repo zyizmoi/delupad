@@ -862,7 +862,9 @@ fn note_page_offscreen() {
 /// (review M4: evidence from the real native screens, not the web preview).
 /// macOS only, inert unless `DSYNC_SHOT` names a PNG. Env: `DSYNC_SCREEN`
 /// (off, off-advanced, no-server, on, on-advanced, git-warning, removed, went-back,
-/// went-back-removed, unknown-device, server-full, consent, recovery,
+/// went-back-removed, unknown-device, server-full, mass-paused, vault-gone,
+/// sign and sign-library (the "Not syncing" sign on a note, and on a phone's
+/// library), consent, recovery,
 /// add, approve, join, join-waiting, join-done, consent-join, recover,
 /// recover-working, recover-done, consent-recover, remove, delete),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
@@ -951,7 +953,24 @@ fn dsync_offscreen() {
         .unwrap_or_else(|| lib.to_string_lossy().into_owned());
     // Off, off-advanced and no-server are the unbound states: no vault, no server typed.
     let unbound = matches!(screen.as_str(), "off" | "off-advanced" | "no-server");
-    let on = !unbound;
+    let on = !unbound && screen != "vault-gone";
+    // What waits for the person, as a round would have saved it.
+    let stop = {
+        use crate::delu_sync::dsync::{DeluFailure, DeluStop};
+        match screen.as_str() {
+            "removed" => Some(DeluFailure::Revoked),
+            "mass-paused" => Some(DeluFailure::MassDeletePaused(12)),
+            "went-back" | "went-back-removed" => Some(DeluFailure::ServerWentBack),
+            "unknown-device" => Some(DeluFailure::UnknownDevice),
+            "server-full" | "sign" | "sign-library" => Some(DeluFailure::ServerFull),
+            "vault-gone" => Some(DeluFailure::VaultGone),
+            _ => None,
+        }
+        .map(|why| DeluStop {
+            why,
+            root: root_s.clone(),
+        })
+    };
     // No auto-round in captures (it would fail without a session and stamp
     // the damaged-state sentence over the mockup's Synced line).
     ws0.update(&mut cx, |w, _cx| {
@@ -975,6 +994,7 @@ fn dsync_offscreen() {
         p.delu_keep_both = false;
         p.delu_deleting = screen == "delete";
         p.delu_server_own = String::new();
+        p.delu_stop = stop.clone();
         if screen == "git-warning" {
             p.enabled = true;
             p.root = root_s.clone();
@@ -1005,7 +1025,13 @@ fn dsync_offscreen() {
         }
     }
     ws.update(&mut cx, |w, cx| {
-        w.open_settings(crate::settings::Page::General, cx);
+        match screen.as_str() {
+            "sign" => {}
+            "sign-library" => w.show_view(crate::app::View::Default, cx),
+            // As the sign's press does, so the row that says why is in view.
+            _ if stop.is_some() => w.dsync_show_why(cx),
+            _ => w.open_settings(crate::settings::Page::General, cx),
+        }
         cx.notify();
     });
     cx.run_until_parked();
@@ -1043,6 +1069,7 @@ fn dsync_offscreen() {
             | "went-back-removed"
             | "unknown-device"
             | "server-full"
+            | "vault-gone"
     ) {
         ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, 17));
         cx.run_until_parked();
@@ -1075,50 +1102,12 @@ fn dsync_offscreen() {
         // Turn on pressed with the server field empty: the row's one-line stop.
         ws.update(&mut cx, |w, cx| w.dsync_turn_on_begin(cx));
     }
-    if screen == "mass-paused" {
+    if screen == "went-back-removed" {
         ws.update(&mut cx, |w, cx| {
-            let paused = crate::delu_sync::dsync::DeluFailure::MassDeletePaused(12);
-            w.sync.native.delu_mass_paused = Some(12);
-            w.sync.native.delu_failed = Some(paused.sentence("sync.example.com"));
-            w.sync.status =
-                crate::delu_sync::model::Status::Failed(paused.sentence("sync.example.com"));
-            cx.notify();
-        });
-    }
-    if screen == "removed" {
-        ws.update(&mut cx, |w, cx| {
-            w.sync.native.delu_removed = true;
-            w.sync.native.delu_failed = Some("This device was removed from Delu Sync.".into());
-            cx.notify();
-        });
-    }
-    if matches!(
-        screen.as_str(),
-        "went-back" | "went-back-removed" | "unknown-device" | "server-full"
-    ) {
-        use crate::delu_sync::dsync::DeluFailure;
-        let why = match screen.as_str() {
-            "unknown-device" => DeluFailure::UnknownDevice,
-            "server-full" => DeluFailure::ServerFull,
-            _ => DeluFailure::ServerWentBack,
-        };
-        ws.update(&mut cx, |w, cx| {
-            let n = &mut w.sync.native;
-            n.delu_stopped = why != DeluFailure::ServerFull;
-            n.delu_unknown_device = why == DeluFailure::UnknownDevice;
-            n.delu_went_back = (why == DeluFailure::ServerWentBack).then(|| {
-                if screen == "went-back-removed" {
-                    vec![delu_sync::client::RemovedDevice {
-                        fingerprint: "abc".into(),
-                        name: "Pixel 9".into(),
-                    }]
-                } else {
-                    Vec::new()
-                }
-            });
-            n.delu_failed = Some(why.sentence("sync.example.com"));
-            w.sync.status =
-                crate::delu_sync::model::Status::Failed(why.sentence("sync.example.com"));
+            w.sync.native.delu_returned = vec![delu_sync::client::RemovedDevice {
+                fingerprint: "abc".into(),
+                name: "Pixel 9".into(),
+            }];
             cx.notify();
         });
     }

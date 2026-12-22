@@ -15,8 +15,10 @@
 //! header row or top bar with no sidebar beside it) takes its room from here and never hard-codes
 //! 44 or 92: [`top_clear`] / [`titlebar_row`] for a pane that starts at the window's top, and
 //! [`bar_lead`] / [`bar_clear`] for the left end of a row. Native macOS outside full screen
-//! reserves the lights; full screen, the web, Windows, Linux and Android reserve nothing. `design/chrome_tests.rs` walks every
-//! surface in every size class and fails when one lets content under the lights, and fails when a
+//! reserves the lights; full screen, the web, Windows, Linux and Android reserve nothing, except Linux
+//! when the system's button layout puts the app's own caption buttons at the left
+//! (`ui::linux_caption_buttons`), which take the lights' place. `design/chrome_tests.rs` walks every
+//! surface in every size class and fails when one lets content under them, and fails when a
 //! file outside this one reads the lights' size again.
 
 use gpui::{Div, Pixels, Point, Styled as _, px};
@@ -45,6 +47,9 @@ pub struct Host {
     pub mac: bool,
     /// The window is full screen (macOS shows the lights only over its own sliding title bar).
     pub fullscreen: bool,
+    /// Caption buttons the app itself draws at the window's top-left: Linux, when the system's
+    /// button layout puts them there (`ui::linux_caption_buttons`, none in full screen).
+    pub left_buttons: usize,
 }
 
 impl Host {
@@ -54,6 +59,7 @@ impl Host {
         Self {
             mac: cfg!(target_os = "macos"),
             fullscreen: crate::theme::fullscreen(),
+            left_buttons: crate::ui::caption_count(&crate::ui::caption_buttons().left),
         }
     }
 
@@ -66,7 +72,7 @@ impl Host {
     /// Height a pane that starts at the window's top-left leaves above its content.
     #[must_use]
     pub fn top_clear(self) -> f32 {
-        if self.lights_drawn() {
+        if self.lights_drawn() || self.left_buttons > 0 {
             TITLE_BAR_HEIGHT
         } else {
             0.
@@ -74,10 +80,13 @@ impl Host {
     }
 
     /// Left padding for a row that always starts at the window's left edge (the sidebar's header):
-    /// the lights' width on macOS, the page margin elsewhere (the web draws no dots).
+    /// the app's own caption strip when it has buttons there, the lights' width on macOS, the page
+    /// margin elsewhere (the web draws no dots).
     #[must_use]
     pub fn row_lead(self) -> f32 {
-        if self.mac {
+        if self.left_buttons > 0 {
+            crate::ui::caption_strip_width(self.left_buttons)
+        } else if self.mac {
             TRAFFIC_LIGHT_PADDING
         } else {
             MARGIN
@@ -113,23 +122,32 @@ impl Host {
         WindowControls::new(self, beside).left_padding(0.)
     }
 
-    /// The lights' box in window coordinates, as (x, y, width, height).
+    /// The box of the window controls at the top left, in window coordinates, as (x, y, width,
+    /// height): the system's lights, or the app's own strip of caption buttons.
     #[must_use]
     #[cfg_attr(
         not(test),
         expect(
             dead_code,
-            reason = "test-only: the chrome tests check the system lights' box"
+            reason = "test-only: the chrome tests check the controls' box"
         )
     )]
-    pub fn lights_rect(self) -> Option<(f32, f32, f32, f32)> {
-        self.lights_drawn().then(|| {
+    pub fn controls_rect(self) -> Option<(f32, f32, f32, f32)> {
+        if self.lights_drawn() {
             let at = lights_at();
-            (
+            return Some((
                 f32::from(at.x),
                 f32::from(at.y),
                 3. * LIGHT_D + 2. * LIGHT_GAP,
                 LIGHT_D,
+            ));
+        }
+        (self.left_buttons > 0).then(|| {
+            (
+                0.,
+                0.,
+                crate::ui::caption_strip_width(self.left_buttons),
+                TITLE_BAR_HEIGHT,
             )
         })
     }

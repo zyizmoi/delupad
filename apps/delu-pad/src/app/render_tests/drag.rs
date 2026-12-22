@@ -2,7 +2,6 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
-use super::settings::draw_until_view;
 use super::{
     a_card, asked, assert_disjoint, block_with_text, body_text, caret_point, draw, end_phone_run,
     glyph_rects, hold_a_phone_run, open_files, open_with_note, open_with_text, open_with_two_notes,
@@ -1746,6 +1745,183 @@ fn a_double_click_takes_whole_chinese_and_japanese_words(cx: &mut TestAppContext
     let_go(cx, from);
 }
 
+/// Chinese and Japanese write no spaces: a held run drops at every edge between two words and
+/// beside a mark, what is held is what is dropped, and one undo puts the note back.
+#[gpui::test]
+fn text_drag_drops_between_chinese_and_japanese_words(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    // (the paragraph, the run, the word it is dropped before, the result)
+    let cases = [
+        (
+            "我喜欢写作。今天天气很好。",
+            "今天",
+            "喜欢",
+            "我今天喜欢写作。天气很好。",
+        ),
+        (
+            "我喜欢读书。今天天气很好。",
+            "今天",
+            "。",
+            "我喜欢读书今天。天气很好。",
+        ),
+        (
+            "私は東京に住んでいます",
+            "東京",
+            "は",
+            "私東京はに住んでいます",
+        ),
+        ("我用iPhone拍照片", "照片", "iPhone", "我用照片iPhone拍"),
+    ];
+    let text = cases.map(|c| c.0).join("\n\n");
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{text}\n"));
+    for (i, (para, run, before, want)) in cases.into_iter().enumerate() {
+        draw(cx, &ws, (1200., 800.));
+        let block = text_blocks(&ws, cx)[i].0;
+        assert_eq!(body_text(&ws, cx, block), para);
+        let at = para.find(run).expect("the run");
+        select_text(&ws, cx, block, at, at + run.len());
+        draw(cx, &ws, (1200., 800.));
+        let press = letter(&ws, cx, block, at);
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        move_held(cx, press + point(px(20.), px(0.)));
+        draw(cx, &ws, (1200., 800.));
+        // The slot rule reads the paragraph without the run.
+        let stable = ws
+            .read_with(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").read(cx);
+                e.text_drag_preview_texts_debug()
+                    .map(|(_, stable, _, _)| stable.text)
+            })
+            .expect("the held preview");
+        let edge = stable.find(before).expect("the slot");
+        let aim = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&block).expect("the stable layout");
+            l.position_for(edge) + point(px(1.), px(6.))
+        });
+        move_held(cx, aim);
+        draw(cx, &ws, (1200., 800.));
+        let held = ws
+            .read_with(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").read(cx);
+                e.text_drag_preview_texts_debug()
+                    .map(|(_, _, text, carried)| (text.text, carried))
+            })
+            .expect("the held preview");
+        assert_eq!(held.0, want, "held, {run} before {before}");
+        assert_eq!(&held.0[held.1], run, "only the run is tinted");
+        let_go(cx, aim);
+        draw(cx, &ws, (1200., 800.));
+        assert_eq!(body_text(&ws, cx, block), want, "dropped");
+        cx.simulate_keystrokes("cmd-z");
+        draw(cx, &ws, (1200., 800.));
+        assert_eq!(body_text(&ws, cx, block), para, "undone");
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+/// The same drop points under a finger, and into another paragraph: the held paragraph is the
+/// dropped one and one undo gives both back.
+#[gpui::test]
+fn text_drag_drops_chinese_words_by_touch_and_across_paragraphs(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (from, into) = ("今天天气很好。", "我喜欢写作。");
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{from}\n\n{into}\n"));
+    draw(cx, &ws, (390., 844.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, b) = (blocks[0].0, blocks[1].0);
+    select_text(&ws, cx, a, 0, "今天".len());
+    draw(cx, &ws, (390., 844.));
+    let press = letter(&ws, cx, a, 0);
+    // Onto 写 of 写作, the left half of it: the edge between 喜欢 and 写作.
+    let aim = caret_point(&ws, cx, b, "我喜欢".len()) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Moved,
+        start_position: press,
+        position: aim,
+    });
+    draw(cx, &ws, (390., 844.));
+    let held: Vec<String> = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let (frames, _, _) = e.text_drag_cross_debug().expect("the held paragraphs");
+        frames.into_iter().map(|(_, text, _)| text).collect()
+    });
+    let want = ["天气很好。", "我喜欢今天写作。"];
+    assert_eq!(held, want, "held");
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Ended,
+        start_position: press,
+        position: aim,
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!([body_text(&ws, cx, a), body_text(&ws, cx, b)], want);
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!([body_text(&ws, cx, a), body_text(&ws, cx, b)], [from, into]);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    motion::set_test_level(None);
+}
+
+/// A Chinese paragraph has no spaces, so its words are what the held glide moves: a new slot
+/// taken in mid-flight goes on from where each character is painted, not from another row's.
+#[gpui::test]
+fn text_drag_glides_each_chinese_character_from_where_it_is(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    let para = "我喜欢写作。今天天气很好，我们去公园散步吧！".repeat(8);
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{para}\n"));
+    motion::set_reflow_for_test(true);
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 3, 9);
+    draw(cx, &ws, (1200., 800.));
+    let press = letter(&ws, cx, block, 3);
+    let glyphs = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let carried = e.text_drag_preview_texts_debug().expect("the preview").3;
+            e.text_drag_flow_glyphs_debug(block)
+                .into_iter()
+                .filter(|g| !carried.contains(&g.range.start))
+                .map(|g| g.laid_at + g.by)
+                .collect::<Vec<_>>()
+        })
+    };
+    // Well down the paragraph, then two words further, before anything lands.
+    let aim = letter(&ws, cx, block, para.len() / 2);
+    motion::freeze(Some(std::time::Duration::ZERO));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    move_held(cx, press + point(px(20.), px(0.)));
+    draw(cx, &ws, (1200., 800.));
+    move_held(cx, aim);
+    draw(cx, &ws, (1200., 800.));
+    let held = glyphs(cx);
+    move_held(cx, aim + point(px(60.), px(0.)));
+    draw(cx, &ws, (1200., 800.));
+    let next = glyphs(cx);
+    assert!(held.len() > 100, "setup: the glyphs glide ({})", held.len());
+    assert_eq!(held.len(), next.len());
+    let jumped: Vec<_> = held
+        .iter()
+        .zip(&next)
+        .enumerate()
+        .filter(|(_, (a, b))| (a.x - b.x).abs() > px(0.5) || (a.y - b.y).abs() > px(0.5))
+        .collect();
+    assert!(jumped.is_empty(), "of {} glyphs: {jumped:?}", held.len());
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
 /// A double-click selects its word and a triple-click its paragraph. Letting go keeps it
 /// whole, and a drag goes on by the same unit, the head on the pointer's side; it never
 /// lifts the word (only a single press inside an existing selection lifts it).
@@ -2547,14 +2723,13 @@ fn android_back_while_holding_with_empty_history_stays_in_the_note(cx: &mut Test
 }
 
 /// Android QA 4 + nav audit finding 4: with the note's Connections sheet still set, Android
-/// Back from a chip-switched Graph mode leaves the Graph in one step (the mode switch
-/// added no history). It must not be consumed as closing an invisible layer.
+/// Back from Tensions returns to the Graph it was opened from, in one step. It must not be
+/// consumed as closing an invisible layer.
 #[gpui::test]
-fn android_back_leaves_the_graph_from_tensions_in_one_step(cx: &mut TestAppContext) {
+fn android_back_returns_from_tensions_to_the_graph_in_one_step(cx: &mut TestAppContext) {
     use crate::nav_history::{BackStep, Dir, Place};
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
-    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
     ws.update(cx, |w, cx| {
         w.gx.note_connections = true;
         w.gx_open(Mode::Graph, cx);
@@ -2566,8 +2741,8 @@ fn android_back_leaves_the_graph_from_tensions_in_one_step(cx: &mut TestAppConte
         assert_eq!(w.nav.here(), Some(&Place::Tensions));
         assert_eq!(
             w.nav.peek(Dir::Back, |_| true).cloned(),
-            Some(Place::Note(note)),
-            "the mode switch left a Graph stop behind it"
+            Some(Place::Graph),
+            "Tensions is a page of its own"
         );
         assert_eq!(
             w.android_back_step(window, cx),
@@ -2576,13 +2751,10 @@ fn android_back_leaves_the_graph_from_tensions_in_one_step(cx: &mut TestAppConte
         );
         w.android_back(window, cx);
     });
-    draw_until_view(
-        cx,
-        &ws,
-        (390., 844.),
-        View::Doc,
-        "Back leaves the Graph from Tensions in one step",
-    );
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Graph));
+    });
     ws.update(cx, |w, _| w.gx.note_connections = false);
 }
 

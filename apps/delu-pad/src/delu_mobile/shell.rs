@@ -1576,6 +1576,7 @@ impl Workspace {
             cx,
         );
         let _ = window;
+        let sync = self.dsync_strip(cx);
         div()
             .size_full()
             .flex()
@@ -1583,6 +1584,7 @@ impl Workspace {
             .bg(c(Token::Paper2))
             .child(crate::design::chrome::titlebar_row())
             .child(head)
+            .children(sync)
             .child(search)
             .child(div().flex_1().min_h_0().child(list))
             .child(footer)
@@ -1662,6 +1664,8 @@ impl Workspace {
                 self.library_trigger(
                     div()
                         .id("lib-switch")
+                        .when(cfg!(test), |d| d.debug_selector(|| "lib-switch".into()))
+                        .no_drag_on_linux()
                         .flex_1()
                         .min_w_0()
                         .h_full()
@@ -1685,6 +1689,7 @@ impl Workspace {
                 div()
                     .id("sb-settings")
                     .debug_selector(|| "sb-settings".into())
+                    .no_drag_on_linux()
                     .size(px(48.))
                     .flex()
                     .items_center()
@@ -2412,7 +2417,10 @@ impl Workspace {
                             .justify_center()
                             .text_color(ink)
                             .when(links_live, |d| d.cursor_pointer())
-                            .tip("Connections", None)
+                            .tip(
+                                &crate::delu_shell::connections_name(0, self.gx_live_dot()),
+                                None,
+                            )
                             .child(
                                 div()
                                     .relative()

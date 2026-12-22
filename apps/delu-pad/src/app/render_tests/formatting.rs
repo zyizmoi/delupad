@@ -1179,3 +1179,191 @@ fn a_handle_dragged_under_the_title_stops_at_the_body(cx: &mut TestAppContext) {
         "at the letter under it: {head:?}"
     );
 }
+
+/// An inline formula sits on the baseline of the words around it, in headings, lists, quotes and
+/// table cells and at every text size, and one no taller than the words leaves the line as it was.
+#[gpui::test]
+fn inline_formulas_sit_on_the_text_baseline(cx: &mut TestAppContext) {
+    let note = "# Parking\n\n## Part $x_i$ two\n\n### Part $x$ three\n\nBody $x$ and $a_j$ words.\n\n\
+                - item $x$ words\n\n> quote $x$ words\n\n| cell $x$ | b |\n| --- | --- |\n| c | d $y_1$ |\n\n\
+                Tall $\\frac{a}{b}$ words.\n";
+    let (ws, cx) = open_with_text(cx, note);
+    for (step, height) in [(0, 1600.), (1, 1601.)] {
+        if step == 1 {
+            crate::themes::set_doc_size("large");
+        }
+        crate::editor::text::deco_probe::start();
+        draw(cx, &ws, (1440., height));
+        let probes = crate::editor::text::deco_probe::take();
+        let of = |kind: &'static str| {
+            probes
+                .iter()
+                .filter(move |p| p.1 == kind)
+                .map(|p| ((p.0, p.2.start), (p.3, p.4)))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let (formulas, rows) = (of("formula"), of("formula-text"));
+        assert_eq!(formulas.len(), 9, "every formula was painted: {formulas:?}");
+        let mut taller = 0;
+        for (at, (formula, _)) in &formulas {
+            let (text, line_height) = rows[at];
+            let off = f32::from(formula.origin.y - text.origin.y);
+            assert!(
+                off.abs() < 0.01,
+                "step {step}, {at:?}: {off} off the baseline"
+            );
+            if f32::from(text.size.height) > line_height + 0.01 {
+                taller += 1;
+            }
+        }
+        assert_eq!(taller, 1, "step {step}: only the fraction grows its line");
+    }
+    crate::themes::set_doc_size("");
+}
+
+/// A formula in a line is laid out at the size of its words, in every kind of block and at every
+/// text size; a block formula keeps its own size and follows the text size setting.
+#[gpui::test]
+fn formulas_take_the_size_of_the_text_around_them(cx: &mut TestAppContext) {
+    let note = "# Parking\n\n## Part $x$ two\n\n### Part $x$ three\n\nBody $x$ words.\n\n- item $x$\n\n\
+                > quote $x$\n\n| cell $x$ | b |\n| --- | --- |\n| c | d |\n\n$x \\tag{1}$\n";
+    let (ws, cx) = open_with_text(cx, note);
+    let mut block = vec![];
+    for (step, height) in [(0, 1600.), (1, 1601.)] {
+        if step == 1 {
+            crate::themes::set_doc_size("large");
+        }
+        crate::editor::text::deco_probe::start();
+        draw(cx, &ws, (1440., height));
+        let probes = crate::editor::text::deco_probe::take();
+        let per_px: std::collections::BTreeMap<_, _> = probes
+            .iter()
+            .filter(|p| p.1 == "formula")
+            .map(|p| ((p.0, p.2.start), p.4))
+            .collect();
+        assert_eq!(per_px.len(), 6, "every formula was painted: {per_px:?}");
+        let body = per_px.values().next().copied().unwrap_or_default();
+        assert!(
+            per_px.values().all(|size| (size - body).abs() < 0.001),
+            "step {step}: each formula goes by its own words: {per_px:?}"
+        );
+        block.extend(
+            probes
+                .iter()
+                .rev()
+                .find(|p| p.1 == "block-formula")
+                .map(|p| p.4),
+        );
+    }
+    let setting = crate::themes::doc_len(18.) / 18.;
+    crate::themes::set_doc_size("");
+    assert!(setting > 1., "the setting grew the text: {setting}");
+    let [small, large] = block[..] else {
+        panic!("the block formula was painted each time: {block:?}");
+    };
+    assert!(
+        (large / small - setting).abs() < 0.01,
+        "{small} to {large} with the text at {setting}"
+    );
+}
+
+/// Hands the note in `ws` a paste as the platform delivers one (the web's `paste` event), with
+/// the formatted flavour beside the text, and gives back the note's blocks: their kind and text.
+fn platform_paste(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    text: &str,
+    html: &str,
+) -> Vec<(crate::model::BlockKind, String)> {
+    let string = gpui::ClipboardString::new(text.into()).with_html(html.into());
+    let item = gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::String(string)],
+    };
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            window.focus(&gpui::Focusable::focus_handle(e, cx), cx);
+            gpui::EntityInputHandler::paste(e, item, window, cx);
+        })
+    });
+    draw(cx, ws, (1440., 900.));
+    ed.read_with(cx, |e, _| {
+        let mut blocks = vec![];
+        e.core.doc.for_each_block(|b| {
+            let formulas: String = b
+                .text
+                .spans()
+                .filter_map(|(_, m)| m.inline.as_ref().and_then(|i| i.equation()))
+                .map(|src| format!(" [{src}]"))
+                .collect();
+            blocks.push((
+                b.kind.clone(),
+                b.text.text.replace('\u{fffc}', "") + &formulas,
+            ));
+        });
+        blocks.retain(|(_, text)| !text.is_empty());
+        blocks
+    })
+}
+
+/// What a browser hands over for a copied page: its words, and beside them the formatted flavour.
+const COPIED_TEXT: &str = "Shopping\nPears\nWash them\nThe area is $x^2$ here.";
+const COPIED_HTML: &str = "<h2>Shopping</h2><ul><li>Pears</li></ul><ol><li>Wash them</li></ol>\
+                           <p>The area is $x^2$ here.</p>";
+
+/// The platform's own paste keeps headings, lists and formulas, as ⌘V does everywhere else.
+#[gpui::test]
+fn a_platform_paste_keeps_headings_lists_and_formulas(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "");
+    draw(cx, &ws, (1440., 900.));
+    // words without a formula in them: the formatted flavour says what they are
+    let (words, _) = COPIED_TEXT.rsplit_once('\n').expect("lines");
+    let (page, _) = COPIED_HTML.split_once("<p>").expect("a paragraph");
+    let blocks = platform_paste(&ws, cx, words, page);
+    assert!(
+        matches!(
+            blocks.as_slice(),
+            [
+                (BlockKind::Heading { level: 2, .. }, a),
+                (BlockKind::Bullet, b),
+                (BlockKind::Ordered { .. }, c),
+            ] if a == "Shopping" && b == "Pears" && c == "Wash them"
+        ),
+        "{blocks:?}"
+    );
+    let blocks = platform_paste(
+        &ws,
+        cx,
+        "The area is $x^2$ here.",
+        "<p>The area is x2 here.</p>",
+    );
+    assert!(
+        blocks.iter().any(|(_, text)| text.ends_with("[x^2]")),
+        "{blocks:?}"
+    );
+}
+
+/// Paste as plain text stays plain: ⇧ held with ⌘ keeps the words and drops the formatting.
+#[gpui::test]
+fn a_plain_platform_paste_stays_plain(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "");
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_modifiers_change(gpui::Modifiers {
+        shift: true,
+        platform: true,
+        ..Default::default()
+    });
+    let blocks = platform_paste(&ws, cx, COPIED_TEXT, COPIED_HTML);
+    assert!(
+        blocks.iter().all(|(kind, _)| *kind == BlockKind::Text),
+        "{blocks:?}"
+    );
+    assert!(
+        blocks
+            .iter()
+            .any(|(_, text)| text == "The area is $x^2$ here."),
+        "{blocks:?}"
+    );
+}

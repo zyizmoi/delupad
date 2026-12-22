@@ -439,7 +439,7 @@ impl<'a> PlanCtx<'a> {
                     Some(stored) => occurrences
                         .iter()
                         .copied()
-                        .filter(|&pos| delu_annot::block_hash(text, pos) == *stored)
+                        .filter(|&pos| delu_annot::same_block(stored, text, pos))
                         .collect(),
                     None => Vec::new(),
                 };

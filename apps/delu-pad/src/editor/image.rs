@@ -1151,7 +1151,7 @@ pub(super) struct Geo {
 }
 
 /// A crop that is in range, ordered and not the whole image.
-fn valid_crop(c: Option<[f32; 4]>) -> Option<[f32; 4]> {
+pub(crate) fn valid_crop(c: Option<[f32; 4]>) -> Option<[f32; 4]> {
     c.filter(|c| {
         c.iter().all(|v| (0. ..=1.).contains(v)) && c[0] < c[2] && c[1] < c[3] && *c != FULL
     })
