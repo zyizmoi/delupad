@@ -12,8 +12,8 @@ use std::rc::Rc;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, mono, num, sample};
 use super::compass;
-use super::note_cards::{Group, in_filter};
-use super::scene::{ALL_ON, Filter, hidden_words, rank};
+use super::note_cards::{Group, in_filter, shows};
+use super::scene::{ALL_ON, Filter, hidden_words, line_shown, rank};
 use super::{ExpandedRow, PanelCounts, PanelFilter, PanelPreview, UndoToast, day_month};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -63,6 +63,44 @@ fn prose_weight() -> FontWeight {
     FontWeight(if crate::theme::dark() { 370. } else { 400. })
 }
 
+/// A quote held to `lines` lines, ending in an ellipsis where there is more, inside its own
+/// width. Every clamped quote is one of these; the type comes from what holds it.
+pub(crate) fn clamped(text: String, lines: usize) -> Div {
+    #[cfg(test)]
+    let source = text.clone();
+    let text = gpui::StyledText::new(text);
+    #[cfg(test)]
+    drawn_quotes::record(source, lines, text.layout().clone());
+    div()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .line_clamp(lines)
+        .text_ellipsis()
+        .child(text)
+}
+
+/// The quotes a frame laid out, for the test that reads how each one ends.
+#[cfg(test)]
+pub(crate) mod drawn_quotes {
+    use std::cell::RefCell;
+
+    type Quote = (String, usize, gpui::TextLayout);
+
+    thread_local! {
+        static DRAWN: RefCell<Vec<Quote>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn record(source: String, lines: usize, layout: gpui::TextLayout) {
+        DRAWN.with_borrow_mut(|d| d.push((source, lines, layout)));
+    }
+
+    /// Everything recorded since the last call: the whole text, its line limit, its layout.
+    pub(crate) fn take() -> Vec<Quote> {
+        DRAWN.with_borrow_mut(std::mem::take)
+    }
+}
+
 /// "This note" / "Theirs" over a serif quote (.who + .q).
 pub(crate) fn quote(who: &str, text: &str, lines: usize) -> Div {
     // An old record may carry no passage (a hand-written relation, say): a label
@@ -82,18 +120,12 @@ pub(crate) fn quote(who: &str, text: &str, lines: usize) -> Div {
                 .child(who.to_owned()),
         )
         .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .overflow_hidden()
+            clamped(plain_evidence(text), lines)
                 .font_family(serif())
                 .text_size(px(15.))
                 .line_height(px(20.4))
                 .font_weight(prose_weight())
-                .text_color(c(Token::Ink))
-                .line_clamp(lines)
-                .text_ellipsis()
-                .child(plain_evidence(text)),
+                .text_color(c(Token::Ink)),
         )
 }
 
@@ -344,6 +376,11 @@ fn entry_by_rel<'a>(
             .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
     })
 }
+/// A panel button: a tab stop with the focus ring.
+fn keyed(button: gpui::Stateful<gpui::Div>) -> crate::design::focus::Focusable {
+    crate::design::focus::focusable(button, 6.)
+}
+
 impl Workspace {
     /// Opens a note by its library-relative path (exact match first, then case-insensitive).
     pub(crate) fn gx_open_note(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -702,7 +739,7 @@ impl Workspace {
                     .flex()
                     .flex_wrap()
                     .gap(px(6.))
-                    .child(
+                    .child(keyed(
                         btn_primary("gx-preview-open", "Open note")
                             .h(px(28.))
                             .px(px(10.))
@@ -711,8 +748,8 @@ impl Workspace {
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx_open_at_quote(&rel, block, &needle, window, cx)
                             })),
-                    )
-                    .child(
+                    ))
+                    .child(keyed(
                         btn("gx-preview-show-graph", "Show in graph")
                             .h(px(28.))
                             .px(px(10.))
@@ -721,10 +758,10 @@ impl Workspace {
                             .on_click(cx.listener(move |w, _, _, cx| {
                                 w.gx_show_in_graph(Some(show_rel.clone()), show_edge.clone(), cx)
                             })),
-                    )
+                    ))
                     .when(d.tension, |x| {
                         let pick = row.clone();
-                        x.child(
+                        x.child(keyed(
                             btn("gx-preview-compare", "Compare \u{2260}")
                                 .h(px(28.))
                                 .px(px(10.))
@@ -738,11 +775,11 @@ impl Workspace {
                                     }
                                     cx.notify();
                                 })),
-                        )
+                        ))
                     })
                     .when(dismiss.is_some(), |x| {
                         let edge = dismiss.clone().expect("similar preview has its edge");
-                        x.child(
+                        x.child(keyed(
                             btn("gx-preview-no", "Not related")
                                 .h(px(28.))
                                 .px(px(10.))
@@ -751,11 +788,11 @@ impl Workspace {
                                     w.gx.expanded = None;
                                     w.gx_dismiss(&edge, window, cx);
                                 })),
-                        )
+                        ))
                     })
                     .when(d.live.is_some(), |x| {
                         let idx = d.live.expect("live preview has its hit");
-                        x.child(
+                        x.child(keyed(
                             btn("gx-preview-no", "Not related")
                                 .h(px(28.))
                                 .px(px(10.))
@@ -764,9 +801,9 @@ impl Workspace {
                                     w.gx.expanded = None;
                                     w.gx_live_dismiss(idx, window, cx);
                                 })),
-                        )
+                        ))
                     })
-                    .child(
+                    .child(keyed(
                         btn("gx-preview-close", "Close preview")
                             .h(px(28.))
                             .px(px(10.))
@@ -775,7 +812,7 @@ impl Workspace {
                                 w.gx.expanded = None;
                                 cx.notify();
                             })),
-                    ),
+                    )),
             )
             .into_any_element()
     }
@@ -945,7 +982,7 @@ impl Workspace {
                     .flex()
                     .flex_wrap()
                     .gap(px(6.))
-                    .child(
+                    .child(keyed(
                         btn("gx-compare-open-this", "Open this note")
                             .h(px(28.))
                             .px(px(10.))
@@ -954,8 +991,8 @@ impl Workspace {
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx_open_at_quote(&me_open, mine_block, &mine_needle, window, cx)
                             })),
-                    )
-                    .child(
+                    ))
+                    .child(keyed(
                         btn("gx-compare-open-other", "Open the other note")
                             .h(px(28.))
                             .px(px(10.))
@@ -970,8 +1007,8 @@ impl Workspace {
                                     cx,
                                 )
                             })),
-                    )
-                    .child(
+                    ))
+                    .child(keyed(
                         btn("gx-compare-show-graph", "Show in graph")
                             .h(px(28.))
                             .px(px(10.))
@@ -984,7 +1021,7 @@ impl Workspace {
                                     cx,
                                 )
                             })),
-                    ),
+                    )),
             )
             .into_any_element()
     }
@@ -1242,11 +1279,13 @@ impl Workspace {
                 .track_focus(&handle)
                 .tab_index(0)
                 .cursor_pointer()
-                .when(focused, |d| d.border_2().border_color(c(Token::Focus)))
+                .relative()
+                .when(focused, |d| d.child(crate::design::focus::ring(8.)))
                 .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
                     if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
                         // held, it acts once
                         crate::app::press_took(cx, window, crate::app::PressTook::Once);
+                        crate::design::focus::eat_key_up();
                         w.gx_cite_open(&rel_k, &edge_k, &src_k, window, cx);
                     }
                 }))
@@ -1266,7 +1305,7 @@ impl Workspace {
                 )
                 .child(div().mt(px(2.)).child(Self::gx_cite_source_line(&source)))
                 .child(
-                    div().mt(px(10.)).flex().child(
+                    div().mt(px(10.)).flex().child(keyed(
                         btn(SharedString::from(open_sel.clone()), "Open")
                             .h(px(26.))
                             .px(px(8.))
@@ -1275,7 +1314,7 @@ impl Workspace {
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx_cite_open(&rel_b, &edge_b, &src_b, window, cx)
                             })),
-                    ),
+                    )),
                 );
         } else {
             card = card.child(div().mt(px(6.)).child(Self::gx_cite_source_line(&source)));
@@ -1303,7 +1342,10 @@ impl Workspace {
                         .py(px(4.))
                         .rounded(px(6.))
                         .cursor_pointer()
-                        .when(focused, |d| d.bg(c(Token::Paper3)))
+                        .relative()
+                        .when(focused, |d| {
+                            d.bg(c(Token::Paper3)).child(crate::design::focus::ring(6.))
+                        })
                         .hover(|s| s.bg(c(Token::Paper3)))
                         .flex()
                         .items_center()
@@ -1312,6 +1354,7 @@ impl Workspace {
                             if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
                                 // held, it acts once
                                 crate::app::press_took(cx, window, crate::app::PressTook::Once);
+                                crate::design::focus::eat_key_up();
                                 w.gx_cite_open(&rel_k, &edge_k, &src_k, window, cx);
                             }
                         }))
@@ -1329,7 +1372,7 @@ impl Workspace {
                                 .text_color(c(Token::Ink))
                                 .child(title),
                         )
-                        .child(
+                        .child(keyed(
                             btn(SharedString::from(open_sel.clone()), "Open")
                                 .h(px(26.))
                                 .px(px(8.))
@@ -1338,7 +1381,7 @@ impl Workspace {
                                 .on_click(cx.listener(move |w, _, window, cx| {
                                     w.gx_cite_open(&rel_b, &edge_b, &src_b, window, cx)
                                 })),
-                        ),
+                        )),
                 );
             }
         }
@@ -1428,7 +1471,8 @@ impl Workspace {
         // The panel, the sheet and the Graph's side panel obey the one shared set of shown
         // line types.
         let mask = self.gx.mask;
-        let show = |kind: Filter| mask & kind.bit() != 0;
+        // shared sources and tags are Similar items of their kind
+        let show = |kind: Filter| line_shown(Filter::Similar.bit() | kind.bit(), mask);
         if self.gx.kept.as_ref().is_some_and(|k| k.0 != me) {
             self.gx.kept = None;
         }
@@ -1436,7 +1480,7 @@ impl Workspace {
         let group = |g: Group| -> Vec<delu_graph::Card> {
             listed
                 .iter()
-                .filter(|(at, card)| *at == g && in_filter(card, mask))
+                .filter(|(at, card)| *at == g && shows(*at, card, mask))
                 .map(|(_, card)| card.clone())
                 .collect()
         };
@@ -1590,9 +1634,11 @@ impl Workspace {
                     .id(el.clone())
                     .track_focus(&handle)
                     .tab_index(0)
+                    .relative()
                     .flex()
                     .flex_col()
                     .cursor_pointer()
+                    .when(focused, |d| d.child(crate::design::focus::ring(6.)))
                     .on_click(cx.listener(move |w, _, window, cx| {
                         w.gx_pick_or_open(pick.clone(), window, cx)
                     }))
@@ -1602,6 +1648,7 @@ impl Workspace {
                             if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
                                 // held, it acts once
                                 crate::app::press_took(cx, window, crate::app::PressTook::Once);
+                                crate::design::focus::eat_key_up();
                                 w.gx_pick_or_open(row.clone(), window, cx);
                             }
                         }
@@ -1615,18 +1662,12 @@ impl Workspace {
                     )
                     .when(!passage.is_empty(), |d| {
                         d.child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .overflow_hidden()
+                            clamped(passage.to_owned(), 3)
                                 .mt(px(2.))
                                 .font_family(serif())
                                 .text_size(px(15.))
                                 .line_height(px(21.))
-                                .text_color(c(Token::Ink2))
-                                .line_clamp(3)
-                                .text_ellipsis()
-                                .child(passage.to_owned()),
+                                .text_color(c(Token::Ink2)),
                         )
                     }),
             );
@@ -1634,7 +1675,7 @@ impl Workspace {
             let open_sel = open_sel.to_owned();
             let mut actions = div().flex().gap(px(6.)).mt(px(10.));
             actions = match open {
-                PassageOpen::AtQuote { rel, block, quote } => actions.child(
+                PassageOpen::AtQuote { rel, block, quote } => actions.child(keyed(
                     btn(SharedString::from(open_sel.clone()), "Open")
                         .h(px(26.))
                         .px(px(8.))
@@ -1643,11 +1684,11 @@ impl Workspace {
                         .on_click(cx.listener(move |w, _, window, cx| {
                             w.gx_open_at_quote(&rel, block, &quote, window, cx)
                         })),
-                ),
+                )),
             };
             if let (Some(sel), Some(idx)) = (no_sel, dismiss_idx) {
                 let sel = sel.to_owned();
-                actions = actions.child(
+                actions = actions.child(keyed(
                     btn(SharedString::from(sel.clone()), "Not related")
                         .h(px(26.))
                         .px(px(8.))
@@ -1656,7 +1697,7 @@ impl Workspace {
                         .on_click(
                             cx.listener(move |w, _, window, cx| w.gx_live_dismiss(idx, window, cx)),
                         ),
-                );
+                ));
             }
             card = card.child(actions);
         }
@@ -1978,6 +2019,7 @@ impl Workspace {
                 .track_focus(&handle)
                 .tab_index(0)
                 .debug_selector(move || format!("cx-filter-{name}"))
+                .relative()
                 .h(px(28.))
                 .px(px(7.))
                 .flex()
@@ -1994,6 +2036,7 @@ impl Workspace {
                 })
                 .text_color(if on { c(Token::Ink) } else { c(Token::Ink2) })
                 .when(on || focused, |d| d.bg(c(Token::Paper3)))
+                .when(focused, |d| d.child(crate::design::focus::ring(6.)))
                 .hover(|s| s.bg(c(Token::Paper3)))
                 .on_click(cx.listener(move |w, _, _, cx| {
                     w.gx.mask = value.mask();
@@ -2003,6 +2046,7 @@ impl Workspace {
                     if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
                         // held, it acts once
                         crate::app::press_took(cx, window, crate::app::PressTook::Once);
+                        crate::design::focus::eat_key_up();
                         w.gx.mask = value.mask();
                         cx.notify();
                     }
@@ -2119,6 +2163,16 @@ impl Workspace {
         }
         let me = self.reader.path.clone()?;
         self.gx_need_similar(cx);
+        let keys = self
+            .gx
+            .panel_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        if std::mem::take(&mut self.gx.panel_enter) {
+            cx.on_next_frame(window, |w, window, cx| {
+                w.gx_focus_panel(true, window, cx);
+            });
+        }
         let counts = self.gx_panel_counts(&me, cx);
         let count = counts.all;
         // on a phone the column is a sheet over the foot of the note (design/mockup-ideas.html, frame phone-connections),
@@ -2175,23 +2229,27 @@ impl Workspace {
         };
         let me_show = me.clone();
         let show_el = if sheet {
-            icon_btn("cx-show-in-graph", "dl-graph")
-                .size(px(40.))
-                .debug_selector(|| "cx-show-in-graph".into())
-                .on_click(cx.listener(move |w, _, _, cx| {
-                    w.gx_show_in_graph(Some(me_show.clone()), None, cx)
-                }))
-                .into_any_element()
+            keyed(
+                icon_btn("cx-show-in-graph", "dl-graph")
+                    .size(px(40.))
+                    .debug_selector(|| "cx-show-in-graph".into())
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.gx_show_in_graph(Some(me_show.clone()), None, cx)
+                    })),
+            )
+            .into_any_element()
         } else {
-            btn("cx-show-in-graph", "Show in graph")
-                .h(px(28.))
-                .px(px(10.))
-                .text_size(px(12.5))
-                .debug_selector(|| "cx-show-in-graph".into())
-                .on_click(cx.listener(move |w, _, _, cx| {
-                    w.gx_show_in_graph(Some(me_show.clone()), None, cx)
-                }))
-                .into_any_element()
+            keyed(
+                btn("cx-show-in-graph", "Show in graph")
+                    .h(px(28.))
+                    .px(px(10.))
+                    .text_size(px(12.5))
+                    .debug_selector(|| "cx-show-in-graph".into())
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.gx_show_in_graph(Some(me_show.clone()), None, cx)
+                    })),
+            )
+            .into_any_element()
         };
         let chips = self.gx_filter_chips(counts, window, cx);
         // the last line scrolls with the list, so it never covers a card
@@ -2252,11 +2310,12 @@ impl Workspace {
                                     .items_center()
                                     .gap(px(2.))
                                     .child(show_el)
-                                    .child(icon_btn("cx-close", "dl-x").size(px(40.)).on_click(
-                                        cx.listener(|w, _, _, cx| {
-                                            w.gx.note_connections = false;
-                                            cx.notify();
-                                        }),
+                                    .child(keyed(
+                                        icon_btn("cx-close", "dl-x").size(px(40.)).on_click(
+                                            cx.listener(|w, _, window, cx| {
+                                                w.gx_close_panel(window, cx)
+                                            }),
+                                        ),
                                     )),
                             ),
                     )
@@ -2316,6 +2375,7 @@ impl Workspace {
         Some(
             div()
                 .id("gx-panel")
+                .holds(&keys)
                 .debug_selector(|| "gx-panel".into())
                 .flex()
                 .flex_col()
@@ -2592,58 +2652,66 @@ impl Workspace {
         );
         if download_failed.is_some() && self.gx_foot_download(cx).is_none() {
             out.push(
-                btn("gx-foot-retry-download", "Try again")
-                    .h(px(22.))
-                    .px(px(8.))
-                    .text_size(px(11.))
-                    .flex_none()
-                    .debug_selector(|| "gx-foot-retry-download".into())
-                    .on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx)))
-                    .into_any_element(),
+                keyed(
+                    btn("gx-foot-retry-download", "Try again")
+                        .h(px(22.))
+                        .px(px(8.))
+                        .text_size(px(11.))
+                        .flex_none()
+                        .debug_selector(|| "gx-foot-retry-download".into())
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))),
+                )
+                .into_any_element(),
             );
         }
         match failed {
             Some(delu_reader::FailureAction::ChangeModel) => {
                 out.push(
-                    btn("gx-foot-change-model", "Change model")
-                        .h(px(22.))
-                        .px(px(8.))
-                        .text_size(px(11.))
-                        .flex_none()
-                        .debug_selector(|| "gx-foot-change-model".into())
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.open_settings(crate::settings::Page::Reader, cx);
-                        }))
-                        .into_any_element(),
+                    keyed(
+                        btn("gx-foot-change-model", "Change model")
+                            .h(px(22.))
+                            .px(px(8.))
+                            .text_size(px(11.))
+                            .flex_none()
+                            .debug_selector(|| "gx-foot-change-model".into())
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.open_settings(crate::settings::Page::Reader, cx);
+                            })),
+                    )
+                    .into_any_element(),
                 );
             }
             Some(delu_reader::FailureAction::TryAgain) => {
                 out.push(
-                    btn("gx-foot-retry", "Try again")
-                        .h(px(22.))
-                        .px(px(8.))
-                        .text_size(px(11.))
-                        .flex_none()
-                        .debug_selector(|| "gx-foot-retry".into())
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.graph.update(cx, |g, cx| g.retry_checks(cx));
-                        }))
-                        .into_any_element(),
+                    keyed(
+                        btn("gx-foot-retry", "Try again")
+                            .h(px(22.))
+                            .px(px(8.))
+                            .text_size(px(11.))
+                            .flex_none()
+                            .debug_selector(|| "gx-foot-retry".into())
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.graph.update(cx, |g, cx| g.retry_checks(cx));
+                            })),
+                    )
+                    .into_any_element(),
                 );
             }
             Some(_) => {}
             None if st.held == crate::delu_reader::state::say::PERMISSION => {
                 out.push(
-                    btn("gx-foot-choose", "Review")
-                        .h(px(22.))
-                        .px(px(8.))
-                        .text_size(px(11.))
-                        .flex_none()
-                        .debug_selector(|| "gx-foot-choose".into())
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            crate::delu_consent::request_relations(cx);
-                        }))
-                        .into_any_element(),
+                    keyed(
+                        btn("gx-foot-choose", "Review")
+                            .h(px(22.))
+                            .px(px(8.))
+                            .text_size(px(11.))
+                            .flex_none()
+                            .debug_selector(|| "gx-foot-choose".into())
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                crate::delu_consent::request_relations(cx);
+                            })),
+                    )
+                    .into_any_element(),
                 );
             }
             None => {}
@@ -2780,15 +2848,14 @@ impl Workspace {
     /// block selection is cleared only on the next Esc (QA 52 F4). True when it closed one.
     pub(crate) fn close_connections_sheet(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.connections_sheet_up(window) {
             if self.gx_esc_preview(cx) {
                 return true;
             }
-            self.gx.note_connections = false;
-            cx.notify();
+            self.gx_close_panel(window, cx);
             return true;
         }
         false
@@ -2798,7 +2865,11 @@ impl Workspace {
     /// margin's place at 1440 alike (the spec's "close (Esc)", QA 54 F): the panel is the top
     /// layer, so a block selection is cleared only on the next Esc (QA 52 F4). True when it
     /// closed one.
-    pub(crate) fn close_connections(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn close_connections(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.view == crate::app::View::Doc
             && self.gx.note_connections
             && self.reader.path.is_some()
@@ -2806,11 +2877,64 @@ impl Workspace {
             if self.gx_esc_preview(cx) {
                 return true;
             }
-            self.gx.note_connections = false;
-            cx.notify();
+            self.gx_close_panel(window, cx);
             return true;
         }
         false
+    }
+
+    /// Shuts the panel. Keys that were in it go back to the note.
+    pub(crate) fn gx_close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let held = self
+            .gx
+            .panel_focus
+            .as_ref()
+            .is_some_and(|h| h.contains_focused(window, cx));
+        self.gx.note_connections = false;
+        if held {
+            let note = self
+                .editor
+                .as_ref()
+                .map_or_else(|| self.focus.clone(), |e| e.read(cx).focus.clone());
+            window.focus(&note, cx);
+        }
+        cx.notify();
+    }
+
+    /// The keys go to the panel's first (or last) control, with its ring. False when no panel
+    /// is drawn.
+    pub(crate) fn gx_focus_panel(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(panel) = self.gx.panel_focus.clone() else {
+            return false;
+        };
+        let stops = crate::design::focus::stops(Some(&panel), window);
+        let Some(to) = (if forward { stops.first() } else { stops.last() }) else {
+            return false;
+        };
+        window.focus(to, cx);
+        crate::design::focus::show(window);
+        cx.notify();
+        true
+    }
+
+    /// Tab with the keys on no control (the window or the page, not the text): into the panel.
+    pub(crate) fn gx_tab_into_panel(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let bare = window
+            .focused(cx)
+            .is_none_or(|f| f == self.focus || f == self.parts.page);
+        bare && self.view == crate::app::View::Doc
+            && self.gx.note_connections
+            && self.gx_focus_panel(forward, window, cx)
     }
 }
 

@@ -323,13 +323,11 @@ impl NavHistory {
                 None
             };
         }
-        // The Graph's views are one entry: a chip switch retargets it in place, so Back
-        // leaves the Graph in one step from any mode (finding 4; the mode rides Pos).
-        if self
-            .at
-            .as_ref()
-            .is_some_and(|e| e.place.is_graph() && place.is_graph())
-        {
+        // Links and Table are two layouts of one page: a switch retargets its entry, so Back
+        // leaves the Graph in one step from either (the mode rides Pos). Tensions is a page of
+        // its own: Back from it returns to where the person was.
+        let layout = |p: &Place| matches!(p, Place::Graph | Place::Table);
+        if layout(&place) && self.at.as_ref().is_some_and(|e| layout(&e.place)) {
             self.switched = true;
             self.landed_by_step = false;
             if let Some(at) = &mut self.at {
@@ -2431,25 +2429,31 @@ mod tests {
         assert_eq!(h.back.len(), 1);
     }
 
-    /// Nav audit finding 4 + 2: Graph mode switches share the Graph entry (position, not
-    /// places), and a popstate-style step onto the boot Default lands by step, so the
-    /// no-home page must not reopen the latest note over it.
+    /// The Graph's two layouts share one entry, Tensions has its own, and a popstate-style
+    /// step onto the boot Default lands by step, so the no-home page must not reopen the
+    /// latest note over it.
     #[test]
-    fn graph_modes_share_one_entry_and_a_seq_step_lands_by_step() {
+    fn graph_layouts_share_one_entry_and_a_seq_step_lands_by_step() {
         let mut h = NavHistory::default();
         h.visit(Place::Default);
         h.visit(n("a"));
         h.visit(Place::Graph);
         let seq = h.seq().expect("the Graph entry");
         h.visit(Place::Table);
-        h.visit(Place::Tensions);
-        assert_eq!(h.seq(), Some(seq), "a mode switch took a new sequence");
-        assert_eq!(h.here(), Some(&Place::Tensions));
+        assert_eq!(h.seq(), Some(seq), "a layout switch took a new sequence");
+        assert_eq!(h.here(), Some(&Place::Table));
         assert_eq!(
             h.peek(Dir::Back, all),
             Some(&n("a")),
-            "Back stops at the mode places"
+            "Back stops at the layouts"
         );
+        h.visit(Place::Tensions);
+        assert_eq!(
+            h.peek(Dir::Back, all),
+            Some(&Place::Table),
+            "Back from Tensions returns to the Graph as it was"
+        );
+        h.visit(Place::Table);
         let to = h.target_seq(1).expect("the boot entry");
         assert_eq!(to, Place::Default);
         assert_eq!(h.visit(to), None);

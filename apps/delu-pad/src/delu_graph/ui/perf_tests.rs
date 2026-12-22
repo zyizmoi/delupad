@@ -173,12 +173,7 @@ fn filter_counts_match_a_brute_force_scan() {
     use super::scene::Filter as F;
     let s = grid_scene(500);
     for f in F::ALL {
-        let brute = s
-            .edges
-            .iter()
-            .flat_map(|e| &e.rels)
-            .filter(|(ty, _)| F::of(*ty) == f)
-            .count();
+        let brute = s.edges.iter().filter(|e| e.mask & f.bit() != 0).count();
         assert_eq!(s.filter_counts[f as usize], brute, "filter {f:?}");
     }
 }

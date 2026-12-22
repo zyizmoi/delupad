@@ -28,10 +28,31 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- Connections: every connection now sits under one heading and one filter chip,
+  so the counts add up. Disagreements are Tensions; notes you linked or related
+  yourself are Links; everything else is Similar. The Graph's Links, Similar and
+  Tensions count the same way.
+- Back from Tensions returns to the Graph as you left it.
+- Phones: the Loose notes list fits the screen.
+- A narrower Graph window keeps both Links and Table, and Find as a button.
+- Tab reaches the Connections panel, and Escape returns to the note.
+- With no AI set up, Delu says so in the same words everywhere, and **Argue back**
+  leads to Set up.
+- Long quotes end with an ellipsis instead of running past the edge.
+- The scope menu's "Edited in the last 30 days" is whole, the dot on the
+  Connections button has a label, and a Tags filter with nothing to count is gone.
+- Linux and Windows: the sidebar's search box keeps its "Ctrl+K" hint inside its
+  border.
+- **Formulas in a line of text sit level with the words around them** and are
+  as large as those words: in headings, lists, quotes and table cells, and at a
+  larger text size. A short formula no longer makes its line taller. Block
+  formulas follow the text size setting too.
 - Settings → Delu AI: a model on your computer that you haven't allowed yet now
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.
 - Getting started → **Open** works in a library that has folders but no notes.
+- A PDF or printout no longer holds the cut-away part of a cropped picture, or a
+  photo's location and camera details.
 - The close button on the first Getting started screen is no longer hidden under
   the sample page.
 - Linux without a keyring, and on the web: a key kept only until you quit is no
