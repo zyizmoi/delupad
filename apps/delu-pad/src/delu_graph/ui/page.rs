@@ -193,9 +193,15 @@ impl Workspace {
                 cx.new(|cx| {
                     GxStrip::new(
                         &ws,
-                        |w, _, cx| {
+                        |w, window, cx| {
                             let scene = w.gx.scene.clone();
-                            w.gx_status(scene.as_deref(), cx).into_any_element()
+                            let pane = crate::delu_mobile::pane_width(
+                                crate::delu_mobile::metrics::current(),
+                                f32::from(window.viewport_size().width),
+                                w.sidebar_open,
+                                w.sidebar_w(window),
+                            );
+                            w.gx_status(scene.as_deref(), pane, cx).into_any_element()
                         },
                         cx,
                     )
@@ -266,17 +272,16 @@ fn overlay_build(
         return div().into_any_element();
     };
     let notes = w.graph.read(cx).status().notes;
-    let mut host = div()
+    // Tab takes these as drawn: what is at the top of the canvas first. The peek card is last, and
+    // so lies over the others.
+    div()
         .size_full()
+        .children(w.gx_notice(cx))
+        .children(w.gx_onboarding(notes, cx))
         .children(w.gx_overlays(&scene, cx))
-        .children(w.gx_peek(&scene, window, cx));
-    if let Some(n) = w.gx_notice(cx) {
-        host = host.child(n);
-    }
-    if let Some(o) = w.gx_onboarding(notes, cx) {
-        host = host.child(o);
-    }
-    host.relative().into_any_element()
+        .children(w.gx_peek(&scene, window, cx))
+        .relative()
+        .into_any_element()
 }
 
 fn side_build(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {

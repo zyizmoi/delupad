@@ -9,6 +9,7 @@ use super::atoms::{btn, c, kbd_s, mono};
 use super::paint::plum;
 use crate::app::Workspace;
 use crate::delu_theme::Token;
+use crate::design::focus::focusable;
 use crate::model::{Block, BlockKind};
 
 /// One note of the pair.
@@ -417,9 +418,11 @@ impl Workspace {
                             .text_color(c(Token::Ink3))
                             .child(date),
                     )
-                    .child(
+                    .child(focusable(
                         div()
                             .id(SharedString::from(format!("cmp-open-{i}")))
+                            .debug_selector(move || format!("cmp-open-{i}"))
+                            .rounded(px(4.))
                             .flex_none()
                             .font_family(mono())
                             .text_size(px(12.))
@@ -430,7 +433,8 @@ impl Workspace {
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx_open_note(&rel, window, cx)
                             })),
-                    ),
+                        4.,
+                    )),
             )
             .child(body)
     }
@@ -455,12 +459,15 @@ impl Workspace {
                     .px(px(30.))
                     .border_b_1()
                     .border_color(c(Token::Rule))
-                    .child(btn("cmp-back", "\u{2039} Tensions").on_click(cx.listener(
-                        |w, _, _, cx| {
-                            w.gx.compare = None;
-                            cx.notify();
-                        },
-                    )))
+                    .child(focusable(
+                        btn("cmp-back", "\u{2039} Tensions")
+                            .debug_selector(|| "cmp-back".into())
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.gx.compare = None;
+                                cx.notify();
+                            })),
+                        6.,
+                    ))
                     .child(div().text_size(px(13.)).text_color(c(Token::Ink3)).child(
                         if cmp.left.quote.is_empty() && cmp.right.quote.is_empty() {
                             "Side by side. Read only."

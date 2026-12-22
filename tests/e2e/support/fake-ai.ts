@@ -3,6 +3,18 @@ import type { BrowserContext } from '@playwright/test';
 /** One comment the fake model makes. `quote` must be words of a paragraph the app sends. */
 export type Comment = { quote: string; title: string; body: string; question: string };
 
+/** What the fake model was asked, and what it is to answer. A flow sets the answers. */
+export type FakeAi = {
+  /** The body of every request for a read or a reply. */
+  asked: string[];
+  /** Every other request that tried to leave the page's server. */
+  cut: string[];
+  comments: Comment[];
+  reply: string;
+  /** An HTTP status to refuse with, instead of answering. */
+  refuse?: number;
+};
+
 /**
  * Keeps every request on the page's own server, and answers the AI ones from here.
  *
@@ -11,17 +23,12 @@ export type Comment = { quote: string; title: string; body: string; question: st
  * port is opened and no real key exists. Everything else off the page's origin is cut.
  * https://playwright.dev/docs/network
  */
-export async function fakeAi(
-  context: BrowserContext,
-  origin: string,
-  { comments = [], reply = '' }: { comments?: Comment[]; reply?: string } = {},
-) {
-  const asked: string[] = [];
-  const cut: string[] = [];
+export async function fakeAi(context: BrowserContext, origin: string): Promise<FakeAi> {
+  const ai: FakeAi = { asked: [], cut: [], comments: [], reply: '' };
   await context.route(
     (url) => url.origin !== origin,
     (route) => {
-      cut.push(route.request().url());
+      ai.cut.push(route.request().url());
       return route.abort();
     },
   );
@@ -30,22 +37,24 @@ export async function fakeAi(
     (url) => url.hostname === '127.0.0.1' && url.pathname.endsWith('/openai/v1/responses'),
     (route) => {
       const body = route.request().postData() ?? '';
-      asked.push(body);
+      ai.asked.push(body);
+      const headers = { 'access-control-allow-origin': '*' };
+      if (ai.refuse) return route.fulfill({ status: ai.refuse, headers, json: { error: { message: 'refused' } } });
       const request: Request = JSON.parse(body);
       // A reply to a comment asks for `{"reply"}` in one piece; a read asks for comments, streamed.
       const text = request.text.format.schema.properties.reply
-        ? JSON.stringify({ reply })
-        : critique(request, comments);
+        ? JSON.stringify({ reply: ai.reply })
+        : critique(request, ai.comments);
       return route.fulfill({
         status: 200,
-        headers: { 'access-control-allow-origin': '*' },
+        headers,
         ...(request.stream
           ? { contentType: 'text/event-stream', body: stream(text) }
           : { json: answer('completed', [item('completed', [part(text)])]) }),
       });
     },
   );
-  return { asked, cut };
+  return ai;
 }
 
 type Request = {

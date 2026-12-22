@@ -2409,7 +2409,8 @@ impl Editor {
             };
             div()
                 .id(id)
-                .when(cfg!(test), |d| d.debug_selector(move || id.into()))
+                // tests/e2e clicks it too
+                .debug_selector(move || id.into())
                 .flex_none()
                 .h(px(32.))
                 .w(px(w))
