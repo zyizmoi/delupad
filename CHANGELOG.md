@@ -21,6 +21,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Dragging a selection next to its own place changes nothing.** Holding words from
+  several paragraphs just beside where they were could cut a paragraph in two and stay
+  stuck like that. Now the note moves only when the words would change order, and the
+  pointer back where you pressed puts everything back.
 - Wide and Full width now widen the page in a window too narrow for them beside the
   comments: the comments fold to marks in the margin and open under their paragraph.
 - In a narrower window the space beside the text gives way before the text does.
