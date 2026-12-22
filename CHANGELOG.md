@@ -37,6 +37,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Long quotes end with an ellipsis instead of running past the edge.
 - The scope menu's "Edited in the last 30 days" is whole, the dot on the
   Connections button has a label, and a Tags filter with nothing to count is gone.
+- Linux and Windows: the sidebar's search box keeps its "Ctrl+K" hint inside its
+  border.
 - Settings → Delu AI: a model on your computer that you haven't allowed yet now
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.

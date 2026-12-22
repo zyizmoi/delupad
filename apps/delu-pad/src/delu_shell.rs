@@ -1478,10 +1478,19 @@ impl Workspace {
             .text_size(px(UI))
             .text_color(ink3)
             .child(glyph("dl-search", ink3))
-            .child(div().child("Search or do anything\u{2026}"))
+            // the words give way, never the key hint: "Ctrl+K" is wider than "⌘K"
             .child(
                 div()
-                    .ml_auto()
+                    .debug_selector(|| "dl-search-words".into())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child("Search or do anything\u{2026}"),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "dl-search-keys".into())
+                    .flex_none()
                     .px(px(5.))
                     .py(px(3.))
                     .rounded(px(4.))
