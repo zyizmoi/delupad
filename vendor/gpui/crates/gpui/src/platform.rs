@@ -1261,6 +1261,12 @@ pub struct WindowInsets {
     /// (iOS: derived from `keyboardWillShow`/frame-change notifications.
     /// Android: `WindowInsets.Type.ime()`.)
     pub ime: Edges<Pixels>,
+    // delu: where the system takes a swipe, so the app can keep sideways drags out of it.
+    /// Regions where the system's own gestures take a swipe: a drag that starts inside them may
+    /// never reach the window, while a tap still does. (Android:
+    /// `WindowInsets.Type.systemGestures()`, the back swipe's side strips, zero before API 30 and
+    /// with button navigation. Zero where the platform has none.)
+    pub system_gestures: Edges<Pixels>,
     /// The radii of the window's visible corners where the display rounds
     /// them, and zero where corners are square or the platform can't say.
     /// Content inset from an edge by `d` lines up with the display by using a

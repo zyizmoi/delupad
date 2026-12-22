@@ -778,11 +778,16 @@ impl Workspace {
                     .absolute()
                     .inset_0()
                     .flex()
+                    // a keyboard still up from a key field must not cover the two answers
+                    .pb(px(delu_mobile::insets::keyboard()))
                     .when(phone, |d| d.flex_col().justify_end())
                     .when(!phone, |d| {
+                        let safe = delu_mobile::insets::safe();
                         d.flex_col()
                             .items_center()
-                            .pt(px(if medium { 48. } else { 96. }))
+                            .pl(px(safe.left))
+                            .pr(px(safe.right))
+                            .pt(px(card_top(medium)))
                     })
                     .child(keys),
             );
@@ -999,12 +1004,12 @@ impl Workspace {
             }))
             .child(heading)
             .child(body);
-        // Item 35: on a phone the body scrolls under the pinned footer;
-        // a chevron chip on the footer's top edge (and the sticky
+        // Item 35: on a phone, and in a window too low for the card, the body scrolls under the
+        // pinned footer; a chevron chip on the footer's top edge (and the sticky
         // scrollbar thumb) say there is more below, never a silent cliff.
         let scroll = crate::design::scroll::handle("consent-body");
         let more_below =
-            phone && f32::from(scroll.offset().y) > -f32::from(scroll.max_offset().y).max(0.) + 0.5;
+            f32::from(scroll.offset().y) > -f32::from(scroll.max_offset().y).max(0.) + 0.5;
         let footer = div()
             .relative()
             .flex()
@@ -1037,33 +1042,54 @@ impl Workspace {
                 )
             })
             .child(buttons);
-        if phone {
-            let safe = delu_mobile::env(cx).safe.bottom;
-            div()
-                .flex()
-                .flex_col()
-                // the bottom sheet keeps the top bar visible and the buttons above the safe area
-                .max_h(px((viewport_h * 0.92).max(320.)))
-                .child(
-                    div()
-                        .id("consent-body")
-                        .debug_selector(|| "consent-body".into())
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .child(content)
-                        .child(crate::design::scroll::bar_corners_sticky(
-                            "consent-body",
-                            &scroll,
-                            0.,
-                            0.,
-                        )),
-                )
-                .child(footer.pb(px(safe + 10.)))
+        // The bottom sheet keeps the top bar visible; a centred card stays between the system's
+        // bars. Both stand on the keyboard when it is up.
+        let keyboard = delu_mobile::insets::keyboard();
+        let safe = delu_mobile::insets::safe();
+        let max_h = if phone {
+            ((viewport_h - keyboard) * 0.92)
+                .max(320.)
+                .min(viewport_h - keyboard - safe.top)
         } else {
-            div().flex().flex_col().child(content).child(footer)
-        }
+            (viewport_h - card_top(medium) - safe.bottom.max(keyboard) - 16.).max(120.)
+        };
+        let foot = if phone {
+            delu_mobile::insets::page_foot(10.)
+        } else {
+            pad
+        };
+        div()
+            .flex()
+            .flex_col()
+            .max_h(px(max_h))
+            .child(
+                div()
+                    .id("consent-body")
+                    .debug_selector(|| "consent-body".into())
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .child(content)
+                    .child(crate::design::scroll::bar_corners_sticky(
+                        "consent-body",
+                        &scroll,
+                        0.,
+                        0.,
+                    )),
+            )
+            .child(footer.pb(px(foot)))
+    }
+}
+
+/// Where the centred consent card starts: under the top bar, and at the top of the window when
+/// the keyboard leaves no room for that.
+fn card_top(medium: bool) -> f32 {
+    let top = delu_mobile::insets::safe().top;
+    if delu_mobile::insets::keyboard() > 0. {
+        top + 8.
+    } else {
+        top + if medium { 48. } else { 96. }
     }
 }
 

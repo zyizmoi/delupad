@@ -1,0 +1,84 @@
+Add WindowInsets::system_gestures: the strips whose swipes the system takes (Android WindowInsets.Type.systemGestures(), the back gesture), so the app can keep a sideways drag out of them. Zero on every other platform.
+
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 73828561d190a2c6620be4b0f9f6cc263ce22079..22fc558c309c6fa9ac115728028e8cbc0ef4fb4a 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1261,6 +1261,12 @@ pub struct WindowInsets {
+     /// (iOS: derived from `keyboardWillShow`/frame-change notifications.
+     /// Android: `WindowInsets.Type.ime()`.)
+     pub ime: Edges<Pixels>,
++    // delu: where the system takes a swipe, so the app can keep sideways drags out of it.
++    /// Regions where the system's own gestures take a swipe: a drag that starts inside them may
++    /// never reach the window, while a tap still does. (Android:
++    /// `WindowInsets.Type.systemGestures()`, the back swipe's side strips, zero before API 30 and
++    /// with button navigation. Zero where the platform has none.)
++    pub system_gestures: Edges<Pixels>,
+     /// The radii of the window's visible corners where the display rounds
+     /// them, and zero where corners are square or the platform can't say.
+     /// Content inset from an edge by `d` lines up with the display by using a
+diff --git a/crates/gpui_platform_android/src/android/insets.rs b/crates/gpui_platform_android/src/android/insets.rs
+index 141a41c7dde71325d826424f67bca571c0efa5b0..3311866f48e1a0dca9fa5b1623fa173d4fd1c183 100644
+--- a/crates/gpui_platform_android/src/android/insets.rs
++++ b/crates/gpui_platform_android/src/android/insets.rs
+@@ -88,7 +88,8 @@ fn ime_bottom_pixels<'local>(env: &mut Env<'local>, activity: &JObject<'local>)
+ }
+ 
+ /// What the system covers, in logical pixels: the status and navigation bars and the display
+-/// cutout (`safe_area`), and the soft keyboard (`ime`).
++/// cutout (`safe_area`), the soft keyboard (`ime`) and the strips whose swipes it takes
++/// (`system_gestures`).
+ ///
+ /// The activity is edge to edge, so the surface lies under all of these and the app pads
+ /// itself. From API 30 the typed insets are read; before that the deprecated
+@@ -113,7 +114,8 @@ fn query_window_insets(app: &AndroidApp, scale_factor: f32) -> Result<gpui::Wind
+         if root.is_null() {
+             return Ok(gpui::WindowInsets::default());
+         }
+-        let (safe, ime) = if sdk_int(env)? >= 30 {
++        // delu: the system gesture strips are read with the rest.
++        let (safe, ime, gestures) = if sdk_int(env)? >= 30 {
+             let type_class = env
+                 .find_class(jni_str!("android/view/WindowInsets$Type"))
+                 .context("FindClass WindowInsets$Type")?;
+@@ -126,9 +128,11 @@ fn query_window_insets(app: &AndroidApp, scale_factor: f32) -> Result<gpui::Wind
+             let bars = mask(jni_str!("systemBars"))?;
+             let cutout = mask(jni_str!("displayCutout"))?;
+             let ime_mask = mask(jni_str!("ime"))?;
++            let gesture_mask = mask(jni_str!("systemGestures"))?;
+             (
+                 typed_insets(env, &root, bars | cutout)?,
+                 typed_insets(env, &root, ime_mask)?,
++                typed_insets(env, &root, gesture_mask)?,
+             )
+         } else {
+             let mut side = |name: &jni::strings::JNIStr| -> Result<i32> {
+@@ -145,6 +149,7 @@ fn query_window_insets(app: &AndroidApp, scale_factor: f32) -> Result<gpui::Wind
+                     side(jni_str!("getSystemWindowInsetBottom"))?,
+                 ],
+                 [0; 4],
++                [0; 4],
+             )
+         };
+         let edges = |[left, top, right, bottom]: [i32; 4]| gpui::Edges {
+@@ -156,6 +161,7 @@ fn query_window_insets(app: &AndroidApp, scale_factor: f32) -> Result<gpui::Wind
+         Ok(gpui::WindowInsets {
+             safe_area: edges(safe),
+             ime: edges(ime),
++            system_gestures: edges(gestures),
+             ..Default::default()
+         })
+     })
+diff --git a/crates/gpui_platform_ios/src/ios/window.rs b/crates/gpui_platform_ios/src/ios/window.rs
+index 8b36037489b2341a6c162f83923895025075a99e..8d133b3ddee9fe8a080590eec641acff21dbd611 100644
+--- a/crates/gpui_platform_ios/src/ios/window.rs
++++ b/crates/gpui_platform_ios/src/ios/window.rs
+@@ -686,6 +686,8 @@ impl IosWindowState {
+                 bottom: px(self.keyboard_height.get()),
+                 ..Default::default()
+             },
++            // delu: iOS has no back-swipe strips of this kind.
++            system_gestures: Edges::default(),
+             corner_radii: self.display_corner_radii(),
+         }
+     }

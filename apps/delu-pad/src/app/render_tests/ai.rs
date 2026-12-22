@@ -6773,7 +6773,7 @@ fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut 
 
 /// A phone's safe area can arrive after the sheet's first frame (a browser bar collapsing, a home
 /// indicator appearing). The sheet must reflow to it, and its hitboxes must move with the paint: a
-/// tap at the old painted center then lands on Not now, 58 px below, never on the primary; the new
+/// tap at the old painted center then lands on Not now, below, never on the primary; the new
 /// painted center confirms.
 #[gpui::test]
 fn a_phone_consent_sheet_refits_when_the_safe_area_arrives(cx: &mut TestAppContext) {
@@ -6806,14 +6806,15 @@ fn a_phone_consent_sheet_refits_when_the_safe_area_arrives(cx: &mut TestAppConte
     let after_not_now = cx
         .debug_bounds("consent-not-now")
         .expect("Not now is still drawn");
+    // The foot is the sheet's own 10, or the inset and the 8 above it (design-notes 11.10).
     assert_eq!(
         before.origin.y - after.origin.y,
-        px(58.),
+        px(56.),
         "the sheet moved up by the new safe inset: {before:?} -> {after:?}"
     );
     assert_eq!(
         before_not_now.origin.y - after_not_now.origin.y,
-        px(58.),
+        px(56.),
         "both buttons move together: {before_not_now:?} -> {after_not_now:?}"
     );
     assert!(

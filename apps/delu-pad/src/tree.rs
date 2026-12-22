@@ -412,20 +412,19 @@ impl Workspace {
         if !plain_folder && !self.takes_children(parent) {
             return;
         }
+        // In a folder it is a new note like any other.
+        if plain_folder {
+            return self.create_doc(true, Some(parent.to_string()), window, cx);
+        }
         let p = parent.to_string();
         if !self.save_before(cx, move |w, window, cx| w.new_child(&p, window, cx)) {
             return;
         }
         let file_before = self.store.track_file_changes();
-        let made = if plain_folder {
-            self.store
-                .create()
-                .and_then(|(id, _)| self.store.set_parent(&id, Some(parent)).map(|_| id))
-        } else {
-            self.store
-                .create_child(parent, &crate::model::Document::default())
-        };
-        match made {
+        match self
+            .store
+            .create_child(parent, &crate::model::Document::default())
+        {
             Ok(id) => {
                 self.entries.set(self.store.list());
                 self.sort();
@@ -444,21 +443,11 @@ impl Workspace {
                     window.focus(&f, cx);
                 }
             }
-            Err(e) => {
-                self.status = crate::app::SaveStatus::Failed(crate::localized_format!(
-                    "新建失败：{}",
-                    "Could not create note: {}",
-                    crate::settings::diagnostic(&e.to_string())
-                ))
-            }
+            Err(e) => self.create_failed(&e, cx),
         }
         self.remember_files(
             file_before,
-            if plain_folder {
-                crate::settings::tr("新建文档", "New note")
-            } else {
-                crate::settings::tr("新建子文档", "New child note")
-            },
+            crate::settings::tr("新建子文档", "New child note"),
         );
         cx.notify();
     }

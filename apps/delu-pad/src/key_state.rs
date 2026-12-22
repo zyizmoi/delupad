@@ -73,18 +73,32 @@ pub(crate) enum RecordChange {
     )]
     SignIn(Option<ChatGptSignIn>),
     /// The store turned out to keep nothing across launches (no keychain service): the
-    /// record of saved keys is dropped.
+    /// record of saved keys is dropped, and what is recorded from here goes at the next launch.
     #[cfg_attr(
         target_family = "wasm",
         allow(dead_code, reason = "ChatGPT sign-in and the keychain are native only")
     )]
     DropAll,
+    /// A keychain answered after all, with nothing held in memory: the record is for keeps
+    /// again.
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "ChatGPT sign-in and the keychain are native only")
+    )]
+    KeychainFound,
 }
 
 impl RecordChange {
     /// Applies the change to the record. Returns whether the record changed.
     pub(crate) fn apply(&self, reader: &mut ReaderPrefs) -> bool {
-        let before = (reader.key_hints.clone(), reader.chatgpt_signin.clone());
+        let record = |r: &ReaderPrefs| {
+            (
+                r.key_hints.clone(),
+                r.chatgpt_signin.clone(),
+                r.keys_until_quit,
+            )
+        };
+        let before = record(reader);
         match self {
             Self::Hint { name, hint } => reader.set_hint_named(name, hint.clone()),
             Self::SignIn(Some(who)) => reader.chatgpt_signin = Some(who.clone()),
@@ -99,9 +113,11 @@ impl RecordChange {
             Self::DropAll => {
                 reader.key_hints.clear();
                 reader.chatgpt_signin = None;
+                reader.keys_until_quit = true;
             }
+            Self::KeychainFound => reader.keys_until_quit = false,
         }
-        before != (reader.key_hints.clone(), reader.chatgpt_signin.clone())
+        before != record(reader)
     }
 }
 
@@ -186,6 +202,14 @@ impl KeyState {
         let mut inner = self.lock();
         inner.slots.clear();
         inner.outbox.push(RecordChange::DropAll);
+    }
+
+    /// A keychain answered after the fall back to memory, before any key was held there.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn learned_keychain(&self) {
+        let mut inner = self.lock();
+        inner.slots.clear();
+        inner.outbox.push(RecordChange::KeychainFound);
     }
 
     fn set_slot(&self, name: &str, slot: Slot, change: Option<RecordChange>) {
@@ -334,12 +358,18 @@ pub(crate) const UNVERIFIED_ACCOUNT: &str = "ChatGPT account";
 ///
 /// A store that keeps nothing across launches (the web, every debug build, a run with
 /// `DELU_IN_MEMORY_SECRETS`) cannot back the record: it is dropped, so the app never claims a key
-/// it no longer holds.
-pub(crate) fn at_launch(reader: &mut ReaderPrefs, session_only: bool) {
-    if session_only {
+/// it no longer holds. So is a record the last launch made with no keychain
+/// ([`ReaderPrefs::keys_until_quit`]). Returns whether the file must be written to say so: each
+/// later load of the launch reads it again and would bring the record back.
+pub(crate) fn at_launch(reader: &mut ReaderPrefs, session_only: bool) -> bool {
+    let left_behind = std::mem::take(&mut reader.keys_until_quit);
+    let mut dropped = false;
+    if session_only || left_behind {
+        dropped = !reader.key_hints.is_empty() || reader.chatgpt_signin.is_some();
         reader.key_hints.clear();
         reader.chatgpt_signin = None;
     }
+    left_behind || (dropped && record_file_is_own())
 }
 
 /// The record as the file has it, on **every** load of the preferences. Each load reads the file
@@ -361,6 +391,7 @@ pub(crate) fn at_load(reader: &mut ReaderPrefs) {
     if reader.provider == Provider::ChatGpt
         && reader.chatgpt_signin.is_none()
         && !session_only_at_load()
+        && !reader.keys_until_quit
     {
         reader.chatgpt_signin = Some(ChatGptSignIn {
             account: UNVERIFIED_ACCOUNT.to_owned(),
@@ -409,6 +440,28 @@ pub(crate) fn session_only_at_load() -> bool {
 #[cfg(test)]
 thread_local! {
     static LOAD_SESSION_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether no other build reads this run's preferences file: the web's, which the browser keeps.
+/// A debug run shares its file with a release build, whose keychain still holds the keys.
+#[cfg(not(test))]
+fn record_file_is_own() -> bool {
+    cfg!(target_family = "wasm")
+}
+
+#[cfg(test)]
+fn record_file_is_own() -> bool {
+    RECORD_FILE_OWN.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    static RECORD_FILE_OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_record_file_is_own_for_test(on: bool) {
+    RECORD_FILE_OWN.with(|c| c.set(on));
 }
 
 /// Sets what the calling test thread's loads treat the store as.
@@ -480,14 +533,14 @@ pub(crate) mod test_support {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
 
     use super::test_support::Flaky;
     use super::*;
     use crate::delu_reader::bridge::drive;
-    use crate::delu_settings::{OpenFailure, Secrets};
+    use crate::delu_settings::{KeptIn, OpenFailure, Secrets};
 
     const KEY: &str = "sk-test-000000000000";
 
@@ -685,6 +738,76 @@ mod tests {
         assert!(!reader.key_saved(Provider::OpenAi), "the record is dropped");
     }
 
+    /// A key held only in memory (no keyring) is never a saved one: the next launch asks for
+    /// it again, whether or not a keyring is running by then.
+    #[test]
+    fn a_key_held_until_quit_is_not_saved_across_a_launch() {
+        let secrets = Secrets::opening(|| Err(OpenFailure::NoService));
+        let mut reader = ReaderPrefs::default();
+        drive(secrets.set(name(), SecretValue::new(KEY)))
+            .expect("answers")
+            .expect("memory takes it");
+        assert!(settle(&secrets, &mut reader));
+        assert!(reader.key_saved(Provider::OpenAi), "saved for this run");
+        // the next launch reads the record back from the file
+        let text = serde_json::to_string(&reader).expect("serializes");
+        let mut reader: ReaderPrefs = serde_json::from_str(&text).expect("parses");
+        at_launch(&mut reader, false);
+        assert!(!reader.key_saved(Provider::OpenAi), "{text}");
+    }
+
+    /// A store that has no Secret Service until `up` says one started, and then keeps in `ring`.
+    fn late_keyring() -> (Secrets, Arc<MemorySecretStore>, Arc<AtomicBool>) {
+        let ring = Arc::new(MemorySecretStore::new());
+        let up = Arc::new(AtomicBool::new(false));
+        let (kept, started) = (ring.clone(), up.clone());
+        let secrets = Secrets::opening(move || {
+            if started.load(Ordering::SeqCst) {
+                Ok(kept.clone())
+            } else {
+                Err(OpenFailure::NoService)
+            }
+        });
+        (secrets, ring, up)
+    }
+
+    fn held(store: &impl SecretStore) -> Option<String> {
+        drive(store.get(name()))
+            .expect("answers")
+            .expect("reads")
+            .map(|v| v.expose().to_owned())
+    }
+
+    #[test]
+    fn a_keyring_that_starts_later_takes_the_next_key_and_it_stays_saved() {
+        let (secrets, ring, up) = late_keyring();
+        assert_eq!(held(&secrets), None);
+        assert_eq!(secrets.kept_in(), KeptIn::Session);
+        up.store(true, Ordering::SeqCst);
+        drive(secrets.set(name(), SecretValue::new(KEY)))
+            .expect("answers")
+            .expect("the keyring takes it");
+        assert_eq!(secrets.kept_in(), KeptIn::Keychain);
+        assert_eq!(held(&*ring).as_deref(), Some(KEY));
+        let mut reader = ReaderPrefs::default();
+        assert!(settle(&secrets, &mut reader));
+        at_launch(&mut reader, false);
+        assert!(reader.key_saved(Provider::OpenAi), "a saved key");
+    }
+
+    /// Switching stores with a key in memory would lose it, so it stays there until quit.
+    #[test]
+    fn a_key_already_in_memory_stays_there_when_a_keyring_starts() {
+        let (secrets, ring, up) = late_keyring();
+        drive(secrets.set(name(), SecretValue::new(KEY)))
+            .expect("answers")
+            .expect("memory takes it");
+        up.store(true, Ordering::SeqCst);
+        assert_eq!(held(&secrets).as_deref(), Some(KEY));
+        assert_eq!(secrets.kept_in(), KeptIn::Session);
+        assert_eq!(held(&*ring), None);
+    }
+
     #[test]
     fn what_a_session_only_store_cannot_keep_is_not_in_the_record_at_load() {
         let mut reader = recorded();
@@ -770,6 +893,36 @@ mod tests {
         });
         at_load(&mut reader);
         assert_eq!(reader.provider, Provider::NotConnected);
+    }
+
+    /// The loads of a launch each read the file again, so a record the first one drops has to be
+    /// dropped from the file, or the window's own load brings it back (the web build, reloaded).
+    /// A debug run shares its file with a release build and leaves that build's record alone.
+    #[test]
+    fn a_dropped_record_stays_dropped_through_the_loads_that_follow_the_first() {
+        let name = "key_state_drop_every_load";
+        let _root = delu_doc::app_dirs::reset_test_root(name);
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+        for own_file in [true, false] {
+            crate::settings::clear_prefs_for_test();
+            let mut prefs = crate::settings::Preferences::default();
+            prefs.reader = recorded();
+            std::fs::write(&file, serde_json::to_string(&prefs).expect("serializes"))
+                .expect("writes");
+            set_session_only_at_load_for_test(true);
+            set_record_file_is_own_for_test(own_file);
+            crate::settings::launch_for_test();
+            crate::settings::load();
+            set_session_only_at_load_for_test(false);
+            set_record_file_is_own_for_test(false);
+            let written = std::fs::read_to_string(&file).expect("reads");
+            assert_eq!(written.contains("reader.openai"), !own_file, "{written}");
+            if own_file {
+                let reader = crate::settings::prefs().reader;
+                assert!(!reader.key_saved(Provider::OpenAi), "a window's load");
+            }
+        }
     }
 
     #[test]

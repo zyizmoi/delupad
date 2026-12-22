@@ -41,7 +41,7 @@ curl -fsSL https://delupad.app/install.sh | sh
 |---|---|---|
 | macOS (Apple silicon, Intel) | The installer above, or a `.dmg` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
 | Linux (x86_64, aarch64) | The installer above, or an AppImage or `.tar.gz` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
-| Android 8 or newer (64-bit ARM) | The `.apk` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
+| Android 8 or newer (64-bit ARM) | [Build it from source](docs/development/android.md) | Experimental |
 | Web | Build it from source with `just web` | Experimental |
 
 The web build is experimental and mainly for local development. AI features in the web build need a small proxy running on your computer that adds your API key, so the key never reaches the page ([setup](CONTRIBUTING.md#live-ai-in-development)). Windows and iOS have no build yet.
@@ -88,7 +88,7 @@ Delupad is in beta. The beta has no sync, and the AI features stay off until you
 
 ## Privacy and network
 
-Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Keys live in the OS keychain (in memory only on the web). Nothing leaves the device unless you turn it on:
+Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Keys live in the OS keychain (on the web, and on Linux with no keyring, only in memory). Nothing leaves the device unless you turn it on:
 
 - **The AI** sends the paragraphs it reads to the AI provider you pick, or to the AI app on your computer that you choose, plus up to five short passages from earlier notes when it checks whether you contradict yourself. Before it reads for the first time, Delupad shows you where the text will go.
 - **Sync** sends the notes folder, including its hidden `.delu/` folder, to a git repository you choose, or encrypted to a Delu Sync server you choose (Delupad runs no server of its own). Both are off by default and not available in the beta. Git sync is not in the web build.

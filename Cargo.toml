@@ -79,6 +79,10 @@ markup5ever_rcdom = "0.3"
 miniz_oxide = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
+# Word boundaries in Chinese and Japanese (`delu_doc::editor::words`); GPUI already builds it for
+# line breaks.
+icu_provider = { version = "2.4", default-features = false }
+icu_segmenter = { version = "2.4", default-features = false, features = ["compiled_data"] }
 quick-xml = "0.42"
 regex = "1.13"
 rustc-hash = "2.1"

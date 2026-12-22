@@ -1920,8 +1920,7 @@ impl Workspace {
         // page bottom; the list stops that much short of it, so the last row
         // always scrolls clear of the buttons.
         let bottom_room = if compact {
-            let safe = crate::delu_mobile::env(cx).safe.bottom;
-            (safe - 2.).max(8.) + crate::delu_mobile::bottom_bar::CONTROL + 8.
+            crate::delu_mobile::insets::page_foot(8.) + crate::delu_mobile::bottom_bar::CONTROL + 8.
         } else {
             0.
         };
@@ -1997,7 +1996,7 @@ impl Workspace {
             div()
                 .absolute()
                 .left(px(crate::delu_mobile::bottom_bar::bar_pad(env.size.0)))
-                .bottom(px((env.safe.bottom - 2.).max(8.)))
+                .bottom(px(crate::delu_mobile::insets::page_foot(8.)))
                 .flex()
                 .gap(px(8.))
                 .child(crate::delu_mobile::bottom_bar::phone_search_button(
@@ -2264,7 +2263,7 @@ impl Workspace {
                     anchored()
                         .anchor(corner)
                         .position(pos)
-                        .snap_to_window_with_margin(px(8.))
+                        .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                         .child(menu.fit(crate::design::room(pos, corner))),
                 )
                 .with_priority(2)
@@ -2691,7 +2690,7 @@ impl Workspace {
                     anchored()
                         .anchor(corner)
                         .position(pos)
-                        .snap_to_window_with_margin(px(8.))
+                        .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                         .child(pop),
                 )
                 .with_priority(2)
@@ -2789,7 +2788,7 @@ impl Workspace {
                     anchored()
                         .anchor(corner)
                         .position(pos)
-                        .snap_to_window_with_margin(px(8.))
+                        .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                         .child(pop),
                 )
                 .with_priority(2)
@@ -3267,6 +3266,7 @@ impl Workspace {
             (_, Some(e)) => e.meta.rel.clone(),
             _ => String::new(),
         };
+        let markdown = entry.is_some_and(|e| e.meta.markdown);
         // counted once per (note, entries generation), not on every frame
         let words = entry.map_or(0, |e| {
             let key = (e.id.as_str(), self.entries.generation());
@@ -3362,7 +3362,9 @@ impl Workspace {
                         .when(cfg!(test), |d| d.debug_selector(|| "status-words".into()))
                         .child(crate::plural::counted(words, "word")),
                 )
-                .child(
+            })
+            .when(markdown, |d| {
+                d.child(
                     div()
                         .when(cfg!(test), |d| d.debug_selector(|| "status-format".into()))
                         .child("Markdown"),

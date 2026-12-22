@@ -103,7 +103,7 @@ pub(super) fn at(rel: Point<Pixels>, corner: Anchor, el: impl IntoElement) -> An
                     .position_mode(AnchoredPositionMode::Local)
                     .position(rel)
                     .anchor(corner)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                     .child(el),
             )
             .with_priority(1),

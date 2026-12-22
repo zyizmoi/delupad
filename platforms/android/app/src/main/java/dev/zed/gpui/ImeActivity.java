@@ -1,4 +1,4 @@
-// The keyboard's side of `gpui_platform_android`'s text input (delu 0188).
+// The keyboard's side of `gpui_platform_android`'s text input (delu 0189).
 //
 // GameActivity's own connection hands the app a copy of the whole field after the keyboard
 // changed it, which loses what the keyboard asked for and where it left the caret. This view

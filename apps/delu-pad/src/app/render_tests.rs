@@ -27,6 +27,7 @@ mod check_nav;
 mod comment_undo;
 
 mod consent_press;
+mod creation;
 
 mod drag;
 
@@ -98,6 +99,7 @@ mod phone_selection;
 
 mod reader_buttons;
 mod reflow;
+mod safe_areas;
 
 #[cfg(feature = "devtools")]
 mod region_counts;

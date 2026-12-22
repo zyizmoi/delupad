@@ -391,9 +391,12 @@ impl Bridge {
         let vault = SidecarVault::new(root);
         let mut file_ids: HashMap<String, String> = HashMap::new();
         for (p, md) in notes {
-            vault
-                .put_note(p, md)
-                .map_err(|_| BridgeError::Path(p.clone()))?;
+            // A name the reader cannot take (a backslash, from another program) leaves out that
+            // one note, not the library.
+            if vault.put_note(p, md).is_err() {
+                crate::logging::write("Delu left out a note whose file name it cannot use");
+                continue;
+            }
             if let Some(id) = Self::effective_id(md) {
                 file_ids.insert(p.clone(), id);
             }
@@ -2687,16 +2690,18 @@ impl Bridge {
         self.session.settings().mode
     }
 
-    /// A note another program deleted leaves the reader's index (its annotation log stays).
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            dead_code,
-            reason = "native-only: the desktop file watcher removes notes from the reader index"
-        )
-    )]
+    /// A note that is gone from its path leaves the reader's index (its annotation log stays).
     pub(crate) fn remove_note(&mut self, path: &str) -> Result<(), BridgeError> {
         self.remove_note_inner(path, true)
+    }
+
+    /// [`Self::remove_note`], and the mirror's copy of the file's text with it, so that the note
+    /// that now has this name can be renamed onto it.
+    pub(crate) fn release_path(&mut self, path: &str) -> Result<(), BridgeError> {
+        self.remove_note(path)?;
+        // Nothing to remove is fine: the name is free.
+        let _ = drive(delu_ports::Vault::remove(&self.vault, &Self::path(path)?));
+        Ok(())
     }
 
     /// `remove_note` for a sync that evicted an identity because the path now
@@ -2885,6 +2890,22 @@ mod tests {
         };
         b.set_client(&built);
         b
+    }
+
+    /// A file whose name Delu cannot take (a backslash, from another program) is left out;
+    /// the other notes still open.
+    #[test]
+    fn one_oddly_named_file_leaves_the_other_notes_readable() {
+        let b = Bridge::open(
+            &[
+                ("a\\b.md".into(), ESSAY.into()),
+                ("Cars.md".into(), ESSAY.into()),
+            ],
+            None,
+            ReaderSettings::default(),
+        )
+        .expect("the library opens");
+        assert!(b.note_text("Cars.md").is_some());
     }
 
     #[test]

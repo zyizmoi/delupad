@@ -173,7 +173,6 @@ pub(crate) struct BottomSheet {
     children: Vec<AnyElement>,
     height: Option<f32>,
     drag: f32,
-    safe_bottom: f32,
     handle: Option<AnyElement>,
 }
 
@@ -184,7 +183,6 @@ impl BottomSheet {
             children: Vec::new(),
             height: None,
             drag: 0.,
-            safe_bottom: 0.,
             handle: None,
         }
     }
@@ -198,12 +196,6 @@ impl BottomSheet {
     /// How far it is pulled down right now, following the finger one to one.
     pub(crate) fn drag(mut self, dy: f32) -> Self {
         self.drag = dy;
-        self
-    }
-
-    /// The bottom safe-area inset, added below the content (34 on a phone, 20 on a tablet).
-    pub(crate) fn safe_bottom(mut self, px: f32) -> Self {
-        self.safe_bottom = px;
         self
     }
 
@@ -252,7 +244,7 @@ impl RenderOnce for BottomSheet {
             .rounded_t(px(RADIUS))
             .shadow(crate::design::shadow::popover())
             .overflow_hidden()
-            .pb(px(self.safe_bottom + 6.))
+            .pb(px(super::insets::foot(6.)))
             .px(px(18.))
             .font_family(crate::theme::UI_FONT)
             .text_size(px(15.))

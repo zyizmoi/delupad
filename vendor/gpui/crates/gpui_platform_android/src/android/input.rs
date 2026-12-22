@@ -98,7 +98,7 @@ pub(crate) fn translate(
                 _ => Translated::None,
             }
         }
-        // Text and editor actions come through `ime_queue` (delu 0188), never this way.
+        // Text and editor actions come through `ime_queue` (delu 0189), never this way.
         // android-activity adds new variants over time; fall back to no-op.
         _ => Translated::None,
     }

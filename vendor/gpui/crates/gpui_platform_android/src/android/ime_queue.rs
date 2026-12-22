@@ -1,5 +1,5 @@
 //! The keyboard's calls on their way from the JVM main thread to the app thread, and the editor's
-//! state on its way back (delu 0188). The Java side is `dev.zed.gpui.ImeActivity`: it answers
+//! state on its way back (delu 0189). The Java side is `dev.zed.gpui.ImeActivity`: it answers
 //! the keyboard from its own copy of the focused text, and sends each call here in the order made.
 //! The run loop applies them one at a time to the focused input handler with
 //! [`gpui::ImeSession`], then reports the editor back.

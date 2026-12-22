@@ -82,7 +82,7 @@ struct WindowCallbacks {
     back_sync: Option<Box<dyn FnMut()>>,
 }
 
-/// What the window knows of its keyboard (delu 0188).
+/// What the window knows of its keyboard (delu 0189).
 #[derive(Default)]
 struct KeyboardLink {
     /// The composing region the keyboard's calls left.
@@ -597,7 +597,7 @@ impl AndroidWindow {
         }
     }
 
-    /// Applies the keyboard's queued calls (delu 0188), oldest first, then tells the keyboard what
+    /// Applies the keyboard's queued calls (delu 0189), oldest first, then tells the keyboard what
     /// the editor holds. Returns whether there were any.
     pub(crate) fn drain_keyboard(&self) -> bool {
         let mut applied = false;

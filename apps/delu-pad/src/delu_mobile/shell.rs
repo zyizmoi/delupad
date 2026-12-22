@@ -2,6 +2,7 @@
 //! as a drawer (Medium) or pinned (Expanded) at touch density, the phone top bar and dock.
 //! Shared by the web build and Android: it reads only [`Env`] (layout, safe insets, input).
 
+use crate::nav_history::BackLayer;
 use std::rc::Rc;
 
 use gpui::{
@@ -1326,7 +1327,6 @@ impl Workspace {
         &self,
         lib_name: &str,
         files: usize,
-        safe_bottom: f32,
         show_name: bool,
         footer_w: f32,
         window: &mut Window,
@@ -1362,7 +1362,7 @@ impl Workspace {
             .gap(px(6.))
             .px(px(10.))
             .pt(px(8.))
-            .pb(px((safe_bottom - 2.).max(8.)))
+            .pb(px(super::insets::page_foot(8.)))
             .bg(c(Token::Paper2))
             .border_t_1()
             .border_color(c(Token::Rule))
@@ -1480,7 +1480,6 @@ impl Workspace {
         let single = tops.len() <= 1;
         self.sync_sidebar_model(single);
         let files = self.sidebar_model.files;
-        let safe = super::env(cx).safe;
         let list = self.phone_library_list(window, cx);
         let head = div()
             .h(px(56.))
@@ -1571,7 +1570,6 @@ impl Workspace {
         let footer = self.phone_library_footer(
             &lib_name,
             files,
-            safe.bottom,
             super::bottom_bar::dock_width(super::env(cx).size.0) >= 380.,
             super::bottom_bar::dock_width(super::env(cx).size.0),
             window,
@@ -1597,11 +1595,14 @@ impl Workspace {
     /// column behind its cached view, which replays it at rest.
     pub(crate) fn render_touch_sidebar(
         &mut self,
-        width: f32,
+        outer_w: f32,
         drawer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // the panel reaches under a cutout or a side bar; its rows keep their own width
+        let left = super::insets::safe().left;
+        let width = outer_w - left;
         self.sync_sidebar_state(cx);
         // the row the keys are on, while the keyboard moved last (the drawer's too)
         self.tree_lit = self.tree_ring(window);
@@ -1757,7 +1758,6 @@ impl Workspace {
             self.phone_library_footer(
                 &lib_name,
                 files,
-                env.safe.bottom,
                 super::bottom_bar::dock_width(width) >= 315.,
                 super::bottom_bar::dock_width(width),
                 window,
@@ -1773,7 +1773,7 @@ impl Workspace {
                 .pl(px(18.))
                 .pr(px(4.))
                 .pt(px(4.))
-                .pb(px((env.safe.bottom - 6.).max(4.)))
+                .pb(px(super::insets::page_foot(4.)))
                 .border_t_1()
                 .border_color(c(Token::Rule))
                 .font_family(crate::theme::MONO_FONT)
@@ -1818,13 +1818,14 @@ impl Workspace {
         };
         let _ = window;
         div()
-            .w(px(width))
+            .w(px(outer_w))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
             .pt(px(env.safe.top))
+            .pl(px(left))
             .border_r_1()
             .border_color(c(Token::Rule))
             // the header clears the traffic lights horizontally and drags the window
@@ -2027,7 +2028,7 @@ impl Workspace {
         }
         // delu 0154: a predictive Back gesture in flight owns the drawer this
         // frame; commit/cancel hand it back to the settle above next frame.
-        if let Some(progress) = window.back_progress() {
+        if let Some(progress) = self.back_follow(BackLayer::Drawer, window, cx) {
             self.mobile.drawer_flow.apply_back_progress(progress);
         }
         let p = self.mobile.drawer_flow.p();
@@ -2046,8 +2047,9 @@ impl Workspace {
         if p <= 0. && !open && !prewarm {
             return None;
         }
-        // 320 on a tablet; on a phone it leaves the scrim a strip to tap
-        let width = (super::env(cx).size.0 * 0.86).min(320.);
+        // 320 on a tablet; on a phone it leaves the scrim a strip to tap (and the cutout or side
+        // bar it reaches under on top of that)
+        let width = (super::env(cx).size.0 * 0.86).min(320.) + super::insets::safe().left;
         // The rows record their boxes as they paint; this frame's list replaces the last one.
         self.mobile.press_rows.borrow_mut().clear();
         // a finger gets the touch sidebar; a mouse a drawer-width desktop sidebar, so the type at
@@ -2566,7 +2568,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
         let count = self.reader.comment_count();
         let bare = self.reader.bar_status(cx, cx.entity_id());
@@ -2632,7 +2633,6 @@ impl Workspace {
             &bare.word,
             self.reader.detached.len(),
             Some(&self.reader.notes_pill_focus),
-            safe,
             super::bottom_bar::dock_width(super::env(cx).size.0),
             self.shell.check_hop(window),
             check_pressed,

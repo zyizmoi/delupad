@@ -751,11 +751,12 @@ impl Workspace {
             self.gs_open_without_library(cx);
             return;
         }
-        // The card is shown over a note only, so land on one first. From Settings, peek
+        // The card is shown over a note, so land on one first. From Settings, peek
         // where Back would go and open that note ourselves: stepping Back is deferred
         // (and on the web it is a browser-history step), so a step followed by an open
         // races itself and the load is dropped. From the library (no note behind
-        // Settings) the latest note opens instead (QA 17).
+        // Settings) the latest note opens instead (QA 17). A library with folders and no
+        // notes has none: the card shows as it is, and nothing is created.
         let note = if self.view == View::Settings {
             match self.nav_dest(crate::nav_history::Dir::Back) {
                 Some(crate::nav_history::Place::Note(id)) => Some(id),
@@ -768,10 +769,6 @@ impl Workspace {
         };
         if let Some(id) = note {
             self.open(&id, window, cx);
-        } else if self.view != View::Doc || self.editor.is_none() {
-            // No note to show it over: opening invisibly would leave it queued over
-            // whatever opens next, so say nothing and stay closed.
-            return;
         }
         self.gs_open_at(0, false, cx);
     }
@@ -1296,7 +1293,8 @@ impl Workspace {
         true
     }
 
-    /// Whether the card is on screen: flow open on a note, with no higher layer over it
+    /// Whether the card is on screen: flow open on a note (or in a library with none), with
+    /// no higher layer over it
     /// (consent above all). Hidden, never dismissed, under consent, so it resumes on the
     /// same screen when the sheet closes. Shared by the layer and the root key handler.
     pub(crate) fn gs_shown(&self, cx: &App, id: EntityId) -> bool {
@@ -1304,7 +1302,8 @@ impl Workspace {
         self.getting_started.open
             && (doc_ready
                 || self.getting_started.awaiting_create
-                || self.getting_started.materializing)
+                || self.getting_started.materializing
+                || self.shell_latest().is_none())
             && !crate::delu_consent::is_open(cx, id)
             && self.guide.is_none()
             && !self.search_open
@@ -2422,11 +2421,19 @@ impl Workspace {
         } else {
             720f32.min((vw - 32.).max(280.))
         };
+        let safe = crate::delu_mobile::insets::safe();
+        let keyboard = crate::delu_mobile::insets::keyboard();
         let card_max_h = if compact {
-            (vh * 0.92).max(240.)
+            ((vh - keyboard) * 0.92)
+                .max(240.)
+                .min(vh - keyboard - safe.top)
+        } else if keyboard > 0. {
+            // all the height the keyboard leaves, so the buttons stay above it
+            (vh - safe.top - keyboard - 16.).max(120.)
         } else {
-            // Centred in the pane: clear of the 44 px top bar and the 28 px status strip.
-            (vh - 44. - 28. - 32.).max(240.)
+            // Centred in the pane: clear of the 44 px top bar, the 28 px status strip and
+            // the system's bars.
+            (vh - safe.top - safe.bottom - 44. - 28. - 32.).max(240.)
         };
         // Measured heights (last frame's canvas reports). At rest they refresh the card's
         // natural height; mid-flight the live screen's report becomes the morph target —
@@ -2555,7 +2562,9 @@ impl Workspace {
                     .flex_none()
                     .relative()
                     .px(px(pad))
-                    .pt(px(pad))
+                    // The intro has no header over its body, so the body starts below the
+                    // close button (mock-up intro B: `--s7`), not under it.
+                    .pt(px(if numbered || compact { pad } else { 48. }))
                     .pb(px(if numbered { 10. } else { 0. }))
                     .child(header)
                     .child(
@@ -2604,7 +2613,15 @@ impl Workspace {
                     .flex_none()
                     .relative()
                     .px(px(pad))
-                    .pb(px(if numbered { pad } else { 0. }))
+                    .pb(px({
+                        let own = if numbered { pad } else { 0. };
+                        // the phone's sheet ends at the screen's edge
+                        if compact {
+                            crate::delu_mobile::insets::page_foot(own)
+                        } else {
+                            own
+                        }
+                    }))
                     .child(footer)
                     .when(more_below, |d| {
                         // More below (item 30): the rule alone was lost on
@@ -2752,14 +2769,20 @@ impl Workspace {
                     .absolute()
                     .inset_0()
                     .flex()
-                    .when(compact, |d| d.flex_col().justify_end())
+                    .when(compact, |d| d.flex_col().justify_end().pb(px(keyboard)))
                     .when(!compact, |d| {
+                        let (top, bottom) = if keyboard > 0. {
+                            (8. + safe.top, 8. + keyboard)
+                        } else {
+                            (60. + safe.top, 44. + safe.bottom)
+                        };
                         d.flex_col()
                             .items_center()
                             .justify_center()
-                            .px(px(16.))
-                            .pt(px(60.))
-                            .pb(px(44.))
+                            .pl(px(16. + safe.left))
+                            .pr(px(16. + safe.right))
+                            .pt(px(top))
+                            .pb(px(bottom))
                     })
                     .child(keys),
             );
@@ -3066,6 +3089,7 @@ impl Workspace {
             .rounded(px(10.))
             .p(px(if compact { 16. } else { 24. }))
             .when(!compact, |d| d.min_h(px(170.)))
+            .when(live, |d| d.debug_selector(|| "gs-intro-page".into()))
             .child(sample_para(
                 &text[..shown_end],
                 Some(phrase),

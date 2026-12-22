@@ -1597,8 +1597,11 @@ dependencies = [
  "dhat",
  "dirs 7.0.0",
  "html5ever",
+ "icu_provider",
+ "icu_segmenter",
  "js-sys",
  "markup5ever_rcdom",
+ "proptest",
  "quick-xml 0.42.0",
  "regex",
  "rustc-hash 2.1.3",
@@ -1856,6 +1859,7 @@ dependencies = [
 name = "delu-sync"
 version = "0.2.0-beta.4"
 dependencies = [
+ "axum",
  "delu-annot",
  "delu-crypt",
  "delu-md",
@@ -1868,7 +1872,9 @@ dependencies = [
  "serde",
  "serde_json",
  "similar",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "x25519-dalek",
  "zeroize",
 ]

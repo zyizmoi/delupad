@@ -2374,16 +2374,16 @@ impl Workspace {
     ) {
         // A note opened before its listing came back (a folder just added opens its first note
         // at once, and the listing is off the main thread) found no row to bind: the rows are
-        // here now, so the open note is bound to its row as it is for any open.
-        let unlisted = self
-            .current
-            .as_ref()
-            .is_some_and(|id| !self.entries.iter().any(|e| &e.id == id));
+        // here now, so the open note is bound to its row as it is for any open. Another path may
+        // have listed it in the meantime, so the reader is asked too, not only the rows.
+        let unbound = self.current.as_ref().is_some_and(|id| {
+            !self.entries.iter().any(|e| &e.id == id) || self.reader.doc.as_ref() != Some(id)
+        });
         self.entries.set(entries);
         self.sort();
         self.refresh_refusals(cx);
         self.load_page_view();
-        if unlisted {
+        if unbound {
             self.bind_listed_row(window, cx);
         }
         self.load_cover = matches!(self.view, View::Default | View::Folder);
@@ -5273,7 +5273,11 @@ impl Workspace {
             doc.title.text,
             crate::settings::tr("（恢复副本）", " (recovered copy)")
         ));
-        match self.store.create_from(&doc) {
+        let from_markdown = self
+            .current
+            .as_ref()
+            .is_some_and(|id| self.store.is_markdown(id));
+        match self.store.create_copy(&doc, from_markdown) {
             Ok(_) => {
                 self.entries.set(self.store.list());
                 self.sort();
@@ -5938,9 +5942,9 @@ impl Workspace {
         let sb_p = self.sidebar_progress.p();
         // the sidebar's painted width, which is the room the pane gives up
         let sb_w = if settings_view {
-            crate::settings::NAV_W
+            crate::settings::nav_w()
         } else if crate::delu_mobile::touch_density() {
-            crate::delu_mobile::TOUCH_SIDEBAR_W
+            crate::delu_mobile::touch_sidebar_w()
         } else {
             self.sidebar_w(window)
         };
@@ -6270,8 +6274,15 @@ impl Workspace {
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
-        let mut status_cached = (self.view == View::Doc && !compact && !self.focus_mode.on())
-            .then(|| self.cached_status_bar(if touch { mobile_env.safe.bottom } else { 0. }, cx));
+        let mut status_cached =
+            (self.view == View::Doc && !compact && !self.focus_mode.on()).then(|| {
+                let under = if touch {
+                    crate::delu_mobile::insets::under_page()
+                } else {
+                    0.
+                };
+                self.cached_status_bar(under, cx)
+            });
         let main = match self.view {
             View::Doc => div()
                 .flex_1()
@@ -6318,6 +6329,7 @@ impl Workspace {
                 .children(self.render_history_banner(window, cx))
                 .children(self.consent_banner(cx))
                 .children(self.skip_notice(cx))
+                .children(self.old_format_line(cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
                     // sidebar's room while the pane keeps the width it had; layout stays put until the
@@ -6497,7 +6509,14 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .pt(px(inset_top))
-            .when_some(page_room, |d, room| d.pl(px(room)))
+            // the page's paper runs to the screen's edges; what is on it stays clear of a cutout or
+            // a side bar (a sidebar beside it takes the left one)
+            .pl(px(page_room.unwrap_or(if sidebar_flow.is_some() {
+                0.
+            } else {
+                mobile_env.safe.left
+            })))
+            .pr(px(mobile_env.safe.right))
             .flex()
             .bg(page)
             .shadow(crate::design::shadow::plane())
@@ -7252,7 +7271,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
         cx.spawn(async move |cx| {
             let mut windows = vec![];
             for name in ["A", "B", "C"] {
-                let id = store.create_from(&doc(name)).unwrap();
+                let id = store.create_copy(&doc(name), false).unwrap();
                 let open_id = id.clone();
                 let opened = cx.update(|cx| {
                     cx.open_window(

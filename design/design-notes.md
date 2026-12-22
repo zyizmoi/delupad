@@ -330,7 +330,9 @@ A 48 px toolbar sits on top of the on-screen keyboard whenever the caret is in t
 ### 11.10 Safe areas and orientation
 
 - The app draws edge to edge. `--paper` (or `--paper-2` for the library) runs under the status bar and the home indicator; controls and text stay inside the insets.
-- Bottom bars (dock, status strip, keyboard toolbar when no keyboard shows, sheets) add the bottom inset below their content: 34 px on a phone with a home indicator, 20 px on a tablet. In landscape the left and right insets are added to the page padding.
+- Tap targets stay clear of the system bars and the cutout. Something that ends at the bottom edge (dock, drawer foot, sheet, card, menu) keeps 8 px between its lowest control and the inset: its own bottom padding, or inset + 8 when that is more. A text strip (status bar, Graph strip) adds the inset below its 28 px line. With no inset nothing changes. In landscape the left and right insets are added to the page padding, and fills run to the edges.
+- Why 8: Material 3's 64 dp bottom bar leaves 8 around a 48 dp target, above the inset ([AppBar.kt](https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AppBar.kt)), and it is the gap between neighbouring targets in 11.5. Over a 24 dp gesture bar it also clears the 32 dp the home gesture takes on current phones.
+- A sideways drag must also start outside the system gesture insets (the back swipe), while a tap may sit inside them ([edge to edge](https://developer.android.com/develop/ui/views/layout/edge-to-edge), [WindowInsets.Type](https://developer.android.com/reference/android/view/WindowInsets.Type)). A block drag starts with a long press, not a swipe, so it is left where the text is.
 - Rotation is a resize. The caret block, an open note and the scroll position are kept by block, so the same paragraph is on screen afterwards. A sheet that is open when the class changes becomes the card for the new class, with its thread and draft reply intact.
 
 ### 11.11 Motion on touch
@@ -342,7 +344,7 @@ Same system as §6 and [motion.md](motion.md). The sheet rises by its own height
 Layout
 - GPUI has no media queries. Read `window.viewport_size().width` in render and derive one enum, `Layout::{Compact, Medium, Expanded, Wide}`, in one place, with the 20 px hysteresis. Everything else matches on it. The existing "margin hides below 1000 px" check becomes `Expanded`.
 - Input mode is separate state: `touch` from the coarse-pointer check at window creation (gpui_web does not expose it yet; read it through web-sys or patch), `hardware_keyboard` from the first physical key event. Sizes come from a `Density` value chosen by input mode, not from `Layout`.
-- Insets: pad the root with `window.insets().safe_area`. For the keyboard use `window.fully_visible_bounds()` or `visual_viewport_bounds()`; `insets().ime` is empty on the web. Write the layout against the visible bounds so native Android, which does fill `ime`, needs no second path. The web shell needs `viewport-fit=cover`, `overscroll-behavior: none`, and no `interactive-widget` override.
+- Insets: `delu_mobile/insets.rs` is the one place that turns them into room; no surface adds its own. It reads `window.insets()` (`safe_area`, and `system_gestures` for sideways drags). For the keyboard use `window.fully_visible_bounds()` or `visual_viewport_bounds()`; `insets().ime` is empty on the web. Write the layout against the visible bounds so native Android, which does fill `ime`, needs no second path. The web shell needs `viewport-fit=cover`, `overscroll-behavior: none`, and no `interactive-widget` override.
 - The in-flow card is a row in the virtualised block list, keyed by annotation id. The sheet, drawer, palette, selection bar and lifted block are the only overlays, and the only users of the one shadow.
 
 What gpui already provides

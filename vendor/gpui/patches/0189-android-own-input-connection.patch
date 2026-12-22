@@ -7,7 +7,7 @@ at the app's caret. After a correction the two carets differed, so Enter split t
 
 Now the Java activity (platforms/android, dev.zed.gpui.ImeActivity) answers InputConnection from
 its own copy of the field and hands every call, hardware and keyboard keys included, to
-ime_queue.rs in the order made. The window applies them through gpui's ImeSession (0187) and tells
+ime_queue.rs in the order made. The window applies them through gpui's ImeSession (0188) and tells
 the keyboard what the field then holds; the keyboard is restarted only when that differs from
 what it expects. A field with an action of its own is one line, so Enter is the action.
 
@@ -32,7 +32,7 @@ index 0000000000000000000000000000000000000000..de678aebae0cf274386a721ad502e0e0
 +++ b/crates/gpui_platform_android/src/android/ime_queue.rs
 @@ -0,0 +1,186 @@
 +//! The keyboard's calls on their way from the JVM main thread to the app thread, and the editor's
-+//! state on its way back (delu 0188). The Java side is `dev.zed.gpui.ImeActivity`: it answers
++//! state on its way back (delu 0189). The Java side is `dev.zed.gpui.ImeActivity`: it answers
 +//! the keyboard from its own copy of the focused text, and sends each call here in the order made.
 +//! The run loop applies them one at a time to the focused input handler with
 +//! [`gpui::ImeSession`], then reports the editor back.
@@ -278,7 +278,7 @@ index d72338b1f11f8b1a89052c1f80c93f6e6f050702..88f0e47016308e1a82ad6ad75b64dce8
              }
          }
 -        InputEvent::TextEvent(state) => Translated::TextState(state.clone()),
-+        // Text and editor actions come through `ime_queue` (delu 0188), never this way.
++        // Text and editor actions come through `ime_queue` (delu 0189), never this way.
          // android-activity adds new variants over time; fall back to no-op.
          _ => Translated::None,
      }
@@ -487,7 +487,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
      back_sync: Option<Box<dyn FnMut()>>,
  }
  
-+/// What the window knows of its keyboard (delu 0188).
++/// What the window knows of its keyboard (delu 0189).
 +#[derive(Default)]
 +struct KeyboardLink {
 +    /// The composing region the keyboard's calls left.
@@ -626,7 +626,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
 +        }
 +    }
 +
-+    /// Applies the keyboard's queued calls (delu 0188), oldest first, then tells the keyboard what
++    /// Applies the keyboard's queued calls (delu 0189), oldest first, then tells the keyboard what
 +    /// the editor holds. Returns whether there were any.
 +    pub(crate) fn drain_keyboard(&self) -> bool {
 +        let mut applied = false;

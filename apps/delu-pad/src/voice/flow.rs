@@ -1054,12 +1054,7 @@ impl Workspace {
         } else {
             self.creation_parent()
         };
-        let made = if parent.is_some() {
-            self.store.create_markdown_in(&doc, "", parent.as_deref())
-        } else {
-            self.store.create_markdown(&doc, "")
-        };
-        match made {
+        match self.store.create_markdown_in(&doc, "", parent.as_deref()) {
             Ok(id) => {
                 self.entries.set(self.store.list());
                 self.sort();

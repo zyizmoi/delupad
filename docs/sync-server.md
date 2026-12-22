@@ -108,24 +108,27 @@ tar -xzf delu-sync-backup.tar.gz
 ./target/release/delu-sync-server --data delu-sync-data --addr 127.0.0.1:8846
 ```
 
-If no device synced after the backup was made, everything carries on. Remove again any device you removed since then.
+Your notes are on your devices, so there is nothing else to do on the server.
 
-**If a device did sync after the backup, start the libraries again.** The app cannot yet carry on from an older server:
+A device that did not sync after the backup was made carries on as before.
 
-- A device that synced later can look fine while it misses other devices' changes.
-- It then says "The server history no longer contains what this device last synced, so nothing was applied."
-- Other devices can then say "Sync state on this device is damaged." Turning Delu Sync off and on does not fix either one.
+A device that did stops before it sends anything. In Settings it says "Syncing stopped: the server is older than what this device last saw. Nothing here has changed." Press **Merge and sync** there:
 
-Your notes are on your devices, so nothing needs to come from the server:
+- Nothing is deleted, on the device or on the server.
+- Notes changed in two places keep both versions.
+- Notes deleted after the backup may come back.
+- Notes written after the backup are sent to the server again.
 
-1. Stop the server.
-2. Set the restored libraries aside: `mv delu-sync-data/vaults delu-sync-vaults-restored`
-3. Start the server again.
-4. On each device, press **Sync now**. It says the vault is gone from the server. Your files stay as they are.
-5. On the device with the most complete notes, press **Turn on Delu Sync**.
-6. On each other device, choose **Add this device…**. Do not press **Turn on Delu Sync** there: that starts a second library.
+Each such device asks once, in any order.
 
-If you have lost every device, do not set the libraries aside. Restore the backup and choose **Recover…** with your recovery key.
+Check two things as well:
+
+- **A device you removed after the backup was made is back.** The device that removed it names it and offers **Remove it again**. Do that before you merge. On other devices, check the device list.
+- **A device you added after the backup was made is unknown to the server.** It says so. Press **Add this device again**.
+
+If you did not restore the server, find out why it went back before you press anything.
+
+If you have lost every device, restore the backup and choose **Recover…** with your recovery key.
 
 ## Update it
 
@@ -142,6 +145,6 @@ A server never opens a folder made by a newer version, so keep the backup until 
 
 The server does not start if the folder cannot be written, another server is using it, a secret file is missing, or a newer version made it. The message says which.
 
-If the disk fills up, the server refuses new changes and keeps nothing half written. The app says "The server refused (storage_full)." Free some space and sync again.
+If the disk fills up, the server refuses new changes and keeps nothing half written. The app says "Your sync server is full. Your changes are saved on this device and will sync when there is room." Free some space. The app tries again on its own, or press **Sync now**.
 
 Restarting the server also resets its one-minute limit on callers who are not signed in.
