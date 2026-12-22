@@ -3015,11 +3015,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             self.verify_head(head).await?;
         }
         // The pull below checks the server's history before anything is
-        // uploaded. A resend goes out first, so it asks on its own.
-        if journal.sealed_manifest.is_some()
-            && let Some(seen) = &seen
-        {
-            self.verify_seen(seen).await?;
+        // uploaded. A resend goes out first, so it asks on its own, and it
+        // checks the key too: a server that went back and changed the key
+        // again counts the same epoch for another one, and would store a
+        // manifest nobody can open.
+        if journal.sealed_manifest.is_some() {
+            if let Some(seen) = &seen {
+                self.verify_seen(seen).await?;
+            }
+            self.catch_up(&state.cursor, &state.roster).await?;
         }
         // Resend a sealed-but-unpublished manifest before anything else.
         if let Some(existing) = journal.sealed_manifest.clone() {

@@ -265,3 +265,41 @@ fn a_removal_is_not_done_until_the_key_has_changed() {
         w.assert_closed_to(&held, since);
     }
 }
+
+/// A manifest still waiting from before the server went back is sealed under
+/// a key that its epoch number no longer means. A deletion sends no other
+/// blob, so nothing but the key tells this device that the server went back.
+#[test]
+fn a_waiting_manifest_from_a_lost_key_is_never_stored() {
+    let mut w = World::new(3);
+    w.write(0, "goes.md", "deleted later\n");
+    w.write(0, "stays.md", "kept\n");
+    for device in [0, 1, 2, 0] {
+        w.round(device).expect("settle");
+    }
+    let backup = w.h.backup();
+    w.remove(0, 2).expect("removed");
+    futures::executor::block_on(
+        w.devices[0]
+            .vault
+            .remove(&VaultPath::new("goes.md").unwrap()),
+    )
+    .expect("deleted");
+    w.h.arm_manifest_failure();
+    assert!(w.round(0).is_err(), "the manifest never landed");
+    // The other device hears of the removal; this one reads nothing more.
+    w.round(1).expect("follows");
+    w.h.restore(&backup);
+    assert!(matches!(w.round(1), Err(EngineError::Rollback)));
+    w.merge(1).expect("removes it again, with another key");
+    let before = w.changes();
+    assert!(matches!(w.round(0), Err(EngineError::Rollback)));
+    assert_eq!(w.changes(), before, "sealed under a lost key and stored");
+    w.write(1, "new.md", "carries on\n");
+    w.round(1).expect("nothing it cannot open");
+    w.merge(0).expect("merge");
+    w.round(0).expect("sends");
+    w.round(1).expect("reads");
+    assert_eq!(w.read(1, "stays.md"), "kept\n");
+    assert_eq!(w.read(0, "new.md"), "carries on\n");
+}
