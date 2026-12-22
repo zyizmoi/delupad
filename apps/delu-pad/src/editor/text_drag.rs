@@ -14,7 +14,7 @@
     reason = "legacy drag geometry retained until the last slice removes it"
 )]
 
-use super::core::{MoveFrame, Pos, Selection, TITLE, word_at};
+use super::core::{MoveFrame, Pos, Selection, TITLE, drop_points, word_at};
 use super::reflow_anim;
 use super::render::Item;
 use super::text::{ReflowPaint, TextLayout, UnitShift};
@@ -22,6 +22,7 @@ use super::text_reflow;
 use super::view::Editor;
 use crate::design::motion;
 use crate::model::*;
+use delu_doc::editor::words::is_cj_writing;
 use gpui::*;
 use std::cell::RefCell;
 use std::ops::Range;
@@ -860,7 +861,10 @@ impl PreviewGlide {
         // The unit cap is checked before placing the words: `units_painted`
         // asks the layout for a rect per word, which a 30k paragraph must not
         // pay on every held frame just to discover it is over the cap.
-        let unit_count = if text_has_break {
+        // A Chinese or Japanese paragraph of two characters a word is at the cap here: a longer
+        // one snaps without being cut into its words at every slot.
+        let long_cj = text.len() > 6 * reflow_anim::MAX_UNITS && text.chars().any(is_cj_writing);
+        let unit_count = if text_has_break || long_cj {
             usize::MAX
         } else {
             text_reflow::ranges(text, frame.carried.clone()).len()
@@ -1392,6 +1396,9 @@ pub(super) struct TextDrag {
     /// changed since (a key, undo or sync while the button is down) cancels
     /// instead of committing frames built from the old text (A02-01).
     doc_generation: u64,
+    /// The [`drop_points`] of each paragraph the drag has aimed at, so a pointer move never
+    /// cuts the same text into words again.
+    points: RefCell<Vec<(RichText, Rc<[usize]>)>>,
 }
 
 impl TextDrag {
@@ -1433,7 +1440,19 @@ impl TextDrag {
             kbd_hidden: false,
             doc_generation: 0,
             cross: None,
+            points: RefCell::default(),
         }
+    }
+
+    /// Where the run can be dropped in `t`, worked out once per paragraph.
+    fn drop_points(&self, t: &RichText) -> Rc<[usize]> {
+        let mut seen = self.points.borrow_mut();
+        if let Some((_, points)) = seen.iter().find(|(text, _)| text == t) {
+            return points.clone();
+        }
+        let points: Rc<[usize]> = drop_points(t).into();
+        seen.push((t.clone(), points.clone()));
+        points
     }
 
     /// The held glide of `block`, when this drag paints it.
@@ -3876,8 +3895,7 @@ impl Editor {
         }
         let cache = self.cache.borrow();
         let l = cache.get(&id)?;
-        let text = self.core.text_of(id)?.text.clone();
-        let offset = self.edge_near(l, &text, at - l.bounds.origin, None)?;
+        let offset = self.edge_near(l, self.core.text_of(id)?, at - l.bounds.origin, None)?;
         let pos = Pos::new(id, offset);
         self.core
             .apply_move((d.source.anchor, d.source.head), pos)
@@ -4017,7 +4035,7 @@ impl Editor {
     fn edge_near(
         &self,
         l: &TextLayout,
-        text: &str,
+        text: &RichText,
         p: Point<Pixels>,
         old: Option<usize>,
     ) -> Option<usize> {
@@ -4025,20 +4043,10 @@ impl Editor {
         let y = p.y.clamp(px(0.), height - px(0.5));
         let row = l.row_at_y(y);
         let range = l.row_range(row)?;
-        let mut edges = vec![range.start, range.end];
-        let slice = text.get(range.clone())?;
-        for (i, c) in slice.char_indices() {
-            if c.is_whitespace() {
-                edges.push(range.start + i);
-                edges.push(range.start + i + c.len_utf8());
-            }
-        }
-        edges.sort_unstable();
-        edges.dedup();
-        edges.retain(|o| text_reflow::is_word_edge(text, *o));
-        if edges.is_empty() {
-            return None;
-        }
+        let points = self.text_drag.as_ref()?.drop_points(text);
+        let from = points.partition_point(|&o| o < range.start);
+        let to = points.partition_point(|&o| o <= range.end);
+        let edges = points.get(from..to).filter(|e| !e.is_empty())?;
         let origin_x = l.bounds.origin.x;
         let x_of = |o: usize| {
             if o == range.end {
@@ -4078,7 +4086,7 @@ impl Editor {
             return Some(Slot::Home);
         }
         let old = keep_old.then(|| p.real_to_stable(p.slot.offset));
-        let stable = self.edge_near(l, &p.stable.text, pp, old)?;
+        let stable = self.edge_near(l, &p.stable, pp, old)?;
         let real = p.stable_to_real(stable);
         if p.home_edge(stable) || (real >= p.run.start && real <= p.run.end) {
             return Some(Slot::Home);
@@ -4110,11 +4118,12 @@ impl Editor {
         if (pp - d.press_para).magnitude() <= home_slop() {
             return Some(Slot::Home);
         }
-        let text = self.core.text_of(block)?.text.clone();
+        let rich = self.core.text_of(block)?;
+        let text = rich.text.as_str();
         let len = text.len();
         let s = source.anchor.offset.min(source.head.offset).min(len);
         let e = source.anchor.offset.max(source.head.offset).min(len);
-        if let Some(o) = self.edge_near(l, &text, pp, None) {
+        if let Some(o) = self.edge_near(l, rich, pp, None) {
             // The run's own place, and the spaces the source seam joins to its neighbours,
             // are home: no move, not the nearest accepted neighbour.
             let at_run = o >= s && o <= e;

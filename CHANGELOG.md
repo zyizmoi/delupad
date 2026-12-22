@@ -43,6 +43,10 @@ the builds where it is on.
   word it left a "/" and showed no menu; it now always opens the block menu.
 - **A new note takes the keyboard**, also after you have closed the keyboard or
   just left the guide.
+- **Dragged text drops inside a Chinese or Japanese sentence.** It can go between
+  any two words and beside punctuation, not only at spaces and line ends, and no
+  space is added there or lost next to English or digits. In any language, a drop
+  no longer lands inside a link or inline code.
 - **Phone: dragging a selection up stops at the start of the text** instead of
   jumping to the end of the title.
 - **Android: key fields keep every letter.** Fast typing or pasting into a hidden
