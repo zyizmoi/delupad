@@ -27,7 +27,9 @@ use delu_ports::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::client::{Client, ClientConfig, ClientError, VaultSession, own_roster_entry};
+use crate::client::{
+    Client, ClientConfig, ClientError, RemovedDevice, VaultSession, own_roster_entry,
+};
 use crate::graph::{
     FoldedGraph, GraphManifest, fold, merge_head_entries, reachable_from, snapshot_at,
 };
@@ -74,9 +76,12 @@ pub enum EngineError {
     /// Content planning failed (a JSONL log that will not union).
     #[error(transparent)]
     Planner(#[from] PlannerError),
-    /// The pinned head is not reachable from the presented history: the
-    /// server may have rolled back (§7.4). Nothing was applied.
-    #[error("the server history no longer contains the pinned head; refusing to apply it")]
+    /// The server's history is older than, or different from, what this
+    /// device last saw: it was restored from a backup, or it rolled back
+    /// on purpose, and the two look the same (§7.6). Nothing was applied
+    /// or sent. Only [`SyncEngine::merge_with_server`], on the person's
+    /// word, carries on from that server.
+    #[error("the server history is older than what this device last saw")]
     Rollback,
     /// Fetched blob bytes do not hash to their manifest entry.
     #[error("blob content hash mismatch for {path}")]
@@ -181,6 +186,10 @@ pub struct SyncState {
     pub cursor: String,
     /// Pinned head manifest id (rollback detection, §7.4).
     pub head: Option<String>,
+    /// The newest manifest whose whole content this device has held: the
+    /// state a merge with an older server may start from.
+    #[serde(default)]
+    pub applied: Option<String>,
     /// Last-synced snapshot map (the merge base).
     pub snapshot: BTreeMap<String, ManifestEntry>,
     /// Roster from the newest snapshot manifest folded.
@@ -205,6 +214,7 @@ impl Default for SyncState {
             version: STATE_VERSION,
             cursor: "0".into(),
             head: None,
+            applied: None,
             snapshot: BTreeMap::new(),
             roster: Vec::new(),
             epoch: 0,
@@ -214,6 +224,30 @@ impl Default for SyncState {
             last_scan_ms: 0,
         }
     }
+}
+
+/// The newest item this device knows the server holds: a change-feed
+/// number and the blob stored under it. The feed only grows, so the same
+/// server shows that blob under that number for ever.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LastSeen {
+    seq: u64,
+    blob_id: String,
+}
+
+/// What one read of the change feed found.
+struct Pulled {
+    graph: BTreeMap<String, GraphManifest>,
+    /// Cursor to save.
+    cursor: String,
+    /// An unknown envelope or manifest version ended the read early.
+    stopped: bool,
+    /// Rows the device had not read before.
+    new_rows: usize,
+    /// The feed carried the journaled sealed manifest's row (FI4).
+    sealed_acked: bool,
+    /// The last row the server showed.
+    last: Option<LastSeen>,
 }
 
 /// One journalised upload (`journal/<vault>`), saved before the first
@@ -434,6 +468,17 @@ fn record_skip(
         reason,
     });
 }
+/// The server's refusal of a waiting change (429, 507 or another 5xx).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// HTTP status.
+    pub status: u16,
+    /// Machine code from the server's error body.
+    pub code: String,
+    /// `Retry-After` seconds when the server sent one.
+    pub retry_after_secs: Option<u64>,
+}
+
 /// What one sync round did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RoundReport {
@@ -455,6 +500,8 @@ pub struct RoundReport {
     /// the resend): the pull committed, nothing was published, and the
     /// status line can show the pending push (RC7, decision 6).
     pub pending_push: bool,
+    /// What the server answered to that resend; `None` when no answer came.
+    pub refusal: Option<Refusal>,
     /// Head after the round.
     pub head: Option<BlobId>,
     /// Device name that published the remote head this round (H3: the
@@ -590,6 +637,11 @@ fn journal_log_key(vault: delu_crypt::VaultId, seq: u64) -> String {
 
 fn journal_base_key(vault: delu_crypt::VaultId) -> String {
     format!("journal/{vault}/base")
+}
+
+/// Under `journal/`, so it goes when the rest of the vault's state goes.
+fn seen_key(vault: delu_crypt::VaultId) -> String {
+    format!("journal/{vault}/seen")
 }
 
 fn sealed_key(vault: delu_crypt::VaultId, blob: &str) -> String {
@@ -930,13 +982,93 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         Ok(response.body)
     }
 
-    /// One signed PUT of envelope bytes.
-    async fn signed_put(&mut self, path: &str, body: &[u8]) -> Result<(), EngineError> {
+    /// One signed PUT of envelope bytes; the reply's feed number becomes
+    /// the last one seen.
+    async fn signed_put(&mut self, blob_id: BlobId, body: &[u8]) -> Result<(), EngineError> {
         let identity = self.session.identity.cloned();
-        self.client()?
-            .call_for_engine(HttpMethod::Put, path, body, Some(&identity), false)
+        let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+        let response = self
+            .client()?
+            .call_for_engine(HttpMethod::Put, &path, body, Some(&identity), false)
             .await?;
+        let seq = serde_json::from_slice::<serde_json::Value>(&response.body)
+            .ok()
+            .and_then(|reply| reply["seq"].as_u64());
+        self.raise_seen(seq.map(|seq| LastSeen {
+            seq,
+            blob_id: blob_id.to_string(),
+        }))
+        .await
+    }
+
+    async fn load_seen(&self) -> Result<Option<LastSeen>, EngineError> {
+        let Some(bytes) = self
+            .state_store
+            .get(&seen_key(self.session.vault_id))
+            .await?
+        else {
+            return Ok(None);
+        };
+        std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| text.split_once(' '))
+            .and_then(|(seq, blob)| {
+                Some(Some(LastSeen {
+                    seq: seq.parse().ok()?,
+                    blob_id: blob.to_string(),
+                }))
+            })
+            .ok_or(EngineError::BadState)
+    }
+
+    async fn save_seen(&self, seen: &LastSeen) -> Result<(), EngineError> {
+        let text = format!("{} {}", seen.seq, seen.blob_id);
+        Ok(self
+            .state_store
+            .put(&seen_key(self.session.vault_id), text.as_bytes())
+            .await?)
+    }
+
+    /// Records `seen` when it is newer than what is stored, so an idle
+    /// round writes nothing.
+    async fn raise_seen(&self, seen: Option<LastSeen>) -> Result<(), EngineError> {
+        let Some(seen) = seen else { return Ok(()) };
+        if self.load_seen().await?.is_none_or(|old| seen.seq > old.seq) {
+            self.save_seen(&seen).await?;
+        }
         Ok(())
+    }
+
+    /// The pinned head must still be on the server: an edit names it as its
+    /// parent.
+    async fn verify_head(&mut self, head: &str) -> Result<(), EngineError> {
+        let path = format!("/v1/vaults/{}/blobs/{head}", self.session.vault_id);
+        match self.signed_get(&path).await {
+            Err(EngineError::Client(ClientError::Rejected { code, .. })) if code == "not_found" => {
+                Err(EngineError::Rollback)
+            }
+            other => other.map(drop),
+        }
+    }
+
+    /// Asks for the one row last seen, before anything is sent again.
+    async fn verify_seen(&mut self, seen: &LastSeen) -> Result<(), EngineError> {
+        let path = format!(
+            "/v1/vaults/{}/changes?since={}&limit=1",
+            self.session.vault_id,
+            seen.seq.saturating_sub(1)
+        );
+        let body = self.signed_get(&path).await?;
+        let page: serde_json::Value =
+            serde_json::from_slice(&body).map_err(|_| EngineError::BadState)?;
+        let row = &page["changes"][0];
+        if row["seq"].as_u64() == Some(seen.seq)
+            && row["blob_id"].as_str() == Some(seen.blob_id.as_str())
+        {
+            Ok(())
+        } else {
+            Err(EngineError::Rollback)
+        }
     }
 
     /// Fetches, decrypts and returns one blob's plaintext (cached per round).
@@ -1147,6 +1279,21 @@ fn apply_resent_delta(
     }
     for path in deletes {
         base.remove(path);
+    }
+}
+
+/// FM1: commit records replayed onto the base — a kill inside a 64-commit
+/// batch restores each committed entry before planning.
+fn replay_commits(journal: &UploadJournal, base: &mut BTreeMap<String, ManifestEntry>) {
+    for (path, entry) in &journal.committed_bases {
+        match entry {
+            Some(entry) => {
+                base.insert(path.clone(), entry.clone());
+            }
+            None => {
+                base.remove(path);
+            }
+        }
     }
 }
 
@@ -1461,15 +1608,18 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     /// Pulls the change feed from `cursor`, fetching new manifest blobs.
-    /// Returns (graph, `cursor_to_save`, `stopped_unknown_version`, `pulled`,
-    /// `sealed_acked`): the last reports whether the feed carried the
-    /// journaled sealed manifest's row (FI4 lost-ack acknowledgement).
+    /// With `seen`, the same request starts one row early and the read
+    /// fails with [`EngineError::Rollback`] unless the server still shows
+    /// that blob under that number, so the check costs no request.
+    // Reason: one feed walk; the history check has to sit inside it.
+    #[allow(clippy::too_many_lines)]
     async fn pull_feed(
         &mut self,
         state: &mut SyncState,
         cursor: &str,
         sealed_pending: Option<&str>,
-    ) -> Result<(BTreeMap<String, GraphManifest>, String, bool, usize, bool), EngineError> {
+        seen: Option<&LastSeen>,
+    ) -> Result<Pulled, EngineError> {
         let (mut graph, reset) = match self.load_graph(state).await? {
             Some(graph) => (graph, false),
             None => (BTreeMap::new(), true),
@@ -1486,7 +1636,17 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut stopped = false;
         let mut sealed_acked = false;
         let mut pulled = 0usize;
-        let mut next_cursor = start_cursor;
+        // Rows up to the cursor are folded already.
+        let folded_through = start_cursor.parse::<u64>().unwrap_or(0);
+        // With no row saved yet, the one at the cursor is read again to keep.
+        let again = seen.map_or(folded_through, |seen| seen.seq);
+        let mut next_cursor = if again.saturating_sub(1) < folded_through {
+            again.saturating_sub(1).to_string()
+        } else {
+            start_cursor
+        };
+        let mut unverified = seen;
+        let mut last = None;
         // Feed guard (RC7/RM11): a page whose next_cursor revisits any
         // cursor already seen this round (including a two-cycle) fails
         // the round promptly instead of holding it open.
@@ -1514,13 +1674,28 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 return Err(EngineError::BadState);
             }
             for change in changes {
-                pulled += 1;
                 let seq = change["seq"].as_u64().ok_or(EngineError::BadState)?;
                 let kind_byte = change["kind"].as_u64().unwrap_or(0);
                 let blob_text = change["blob_id"]
                     .as_str()
                     .ok_or(EngineError::BadState)?
                     .to_string();
+                if let Some(seen) = unverified
+                    && seq >= seen.seq
+                {
+                    if seq != seen.seq || blob_text != seen.blob_id {
+                        return Err(EngineError::Rollback);
+                    }
+                    unverified = None;
+                }
+                last = Some(LastSeen {
+                    seq,
+                    blob_id: blob_text.clone(),
+                });
+                if seq <= folded_through {
+                    continue;
+                }
+                pulled += 1;
                 if sealed_pending == Some(blob_text.as_str()) {
                     sealed_acked = true;
                 }
@@ -1565,7 +1740,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 break;
             }
         }
-        Ok((graph, good_cursor, stopped, pulled, sealed_acked))
+        // A read cut short by a newer version sends nothing, so it need
+        // not have reached the row.
+        if !stopped && unverified.is_some() {
+            return Err(EngineError::Rollback);
+        }
+        Ok(Pulled {
+            graph,
+            cursor: good_cursor,
+            stopped,
+            new_rows: pulled,
+            sealed_acked,
+            last,
+        })
     }
 
     /// Merges divergent heads at entry level, resolving content conflicts
@@ -2158,12 +2345,20 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     blob_id,
                     chunk,
                 )?;
-                let put_path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
-                match self.signed_put(&put_path, &sealed).await {
+                match self.signed_put(blob_id, &sealed).await {
                     Ok(()) => break,
                     Err(EngineError::Client(ClientError::Rejected { status: 409, .. }))
                         if attempts < 3 =>
                     {
+                        // A send that landed before the process died is
+                        // refused because sealing again gives other bytes.
+                        if self
+                            .fetch_blob_plain(blob_id, Kind::DataBlob)
+                            .await
+                            .is_ok_and(|held| held == *chunk)
+                        {
+                            break;
+                        }
                         blob_id = BlobId::generate(self.rng)?;
                         entry.blob_ids[index] = blob_id.to_string();
                     }
@@ -2226,16 +2421,195 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         Ok(restored)
     }
 
+    /// The person's answer to [`EngineError::Rollback`]: takes the server
+    /// as it is now as the history to carry on from. Nothing is sent and no
+    /// note changes here; the next [`Self::sync_round`] merges from a base
+    /// chosen so that it can neither delete nor replace newer text.
+    ///
+    /// A path on both sides starts from what this device last synced when
+    /// the server still holds exactly that, else from the newest state both
+    /// have held, else from nothing, as when joining (both versions are
+    /// kept). A path on one side only is copied to the other.
+    ///
+    /// Stopping it at any point is safe: until the last write the device
+    /// still reports the older server, and running it again gives the same
+    /// base.
+    ///
+    /// # Errors
+    /// [`EngineError`] on transport, graph, manifest, crypto or vault failure.
+    pub async fn merge_with_server(&mut self) -> Result<(), EngineError> {
+        self.blob_cache.clear();
+        let mut state = self.load_state().await?;
+        let journal = self.load_journal().await?;
+        replay_commits(&journal, &mut state.snapshot);
+        // The server read from the start, with none of the manifests this
+        // device remembers: some of those are not on it any more.
+        let Pulled { graph, last, .. } = self
+            .pull_feed(&mut SyncState::default(), "0", None, None)
+            .await?;
+        let heads = fold(&graph)?.heads;
+        let theirs = crate::graph::entry_merge_snapshot(&graph, &heads)?;
+        let common = self
+            .common_manifests(state.applied.as_deref(), &graph)
+            .await?;
+        let shared = crate::graph::entry_merge_snapshot(&graph, &common)?;
+        let (local, ..) = self
+            .scan_local(&state.local_index, state.last_scan_ms)
+            .await?;
+        let mut base = BTreeMap::new();
+        for path in local.keys() {
+            let Some(their) = theirs.get(path) else {
+                continue;
+            };
+            let synced = state.snapshot.get(path).is_some_and(|e| e.h == their.h);
+            if let Some(entry) = if synced {
+                Some(their)
+            } else {
+                shared.get(path)
+            } {
+                base.insert(path.clone(), entry.clone());
+            }
+        }
+        let old_snapshot = std::mem::replace(&mut state.snapshot, base);
+        let old_manifests = std::mem::take(&mut state.manifest_ids);
+        state.cursor = "0".into();
+        state.head = heads.first().cloned();
+        state.since_snapshot = 0;
+        self.save_state(&state).await?;
+        // Moving the start past every record empties the journal in one
+        // write: its uploads and sealed manifest belong to the lost history.
+        self.state_store
+            .put(
+                &journal_base_key(self.session.vault_id),
+                journal.seq.to_string().as_bytes(),
+            )
+            .await?;
+        // The last write: from here the device accepts this server.
+        match &last {
+            Some(seen) => self.save_seen(seen).await?,
+            None => {
+                self.state_store
+                    .delete(&seen_key(self.session.vault_id))
+                    .await?;
+            }
+        }
+        for seq in journal.base..journal.seq {
+            self.state_store
+                .delete(&journal_log_key(self.session.vault_id, seq))
+                .await?;
+        }
+        for id in old_manifests.iter().filter(|id| !graph.contains_key(*id)) {
+            self.state_store
+                .delete(&sealed_key(self.session.vault_id, id))
+                .await?;
+        }
+        for entry in old_snapshot.values() {
+            self.delete_base_text_unref(&entry.h, &state.snapshot, None)
+                .await?;
+        }
+        self.blob_cache.clear();
+        Ok(())
+    }
+
+    /// The newest manifests the server holds that are, or came before, the
+    /// state this device last held in full. Lost ones are followed back
+    /// through this device's own copies.
+    async fn common_manifests(
+        &self,
+        from: Option<&str>,
+        server: &BTreeMap<String, GraphManifest>,
+    ) -> Result<Vec<String>, EngineError> {
+        let mut common = Vec::new();
+        let mut visited = BTreeSet::new();
+        let mut stack: Vec<String> = from.into_iter().map(str::to_string).collect();
+        while let Some(id) = stack.pop() {
+            if !visited.insert(id.clone()) {
+                continue;
+            }
+            if server.contains_key(&id) {
+                common.push(id);
+                continue;
+            }
+            let Ok(blob_id) = id.parse::<BlobId>() else {
+                continue;
+            };
+            let key = sealed_key(self.session.vault_id, &id);
+            let Some(sealed) = self.state_store.get(&key).await? else {
+                continue;
+            };
+            let kind_byte = if matches!(delu_crypt::parse_header(&sealed), Ok(h) if h.kind_byte == 3)
+            {
+                3
+            } else {
+                2
+            };
+            if let Ok(node) = self.decode_manifest(blob_id, kind_byte, &sealed) {
+                stack.extend(node.parents);
+            }
+        }
+        Ok(common)
+    }
+
+    /// Devices this one removed that the server lists again, as a server
+    /// restored from an older backup does. Asks the server only when this
+    /// device has removed one.
+    ///
+    /// # Errors
+    /// [`EngineError`] on transport failure or a malformed reply.
+    pub async fn returned_devices(&mut self) -> Result<Vec<RemovedDevice>, EngineError> {
+        let vault_id = self.session.vault_id;
+        let mut removed = self.client()?.removed_devices(vault_id).await?;
+        if removed.is_empty() {
+            return Ok(removed);
+        }
+        let body = self
+            .signed_get(&format!("/v1/vaults/{vault_id}/devices"))
+            .await?;
+        let reply: serde_json::Value =
+            serde_json::from_slice(&body).map_err(|_| EngineError::BadState)?;
+        let listed = reply["devices"].as_array().ok_or(EngineError::BadState)?;
+        removed.retain(|device| {
+            listed
+                .iter()
+                .any(|row| row["fingerprint"].as_str() == Some(device.fingerprint.as_str()))
+                && !self
+                    .session
+                    .roster
+                    .iter()
+                    .any(|entry| entry.fingerprint == device.fingerprint)
+        });
+        Ok(removed)
+    }
+
     /// Counts the notes this folder shares with the synced copy, for the
     /// screen that asks before the first round. It only reads: no file in
     /// the folder changes and nothing is uploaded.
     ///
+    /// A device that joins again may still hold what it saw before the
+    /// server was restored. Joining is the person's word to take the server
+    /// as it is, so that history is merged here as
+    /// [`Self::merge_with_server`] does.
+    ///
     /// # Errors
     /// [`EngineError`] on transport, graph, manifest, crypto or vault failure.
     pub async fn join_preview(&mut self) -> Result<JoinPreview, EngineError> {
+        match self.count_shared().await {
+            Err(EngineError::Rollback) => {
+                self.merge_with_server().await?;
+                self.count_shared().await
+            }
+            other => other,
+        }
+    }
+
+    async fn count_shared(&mut self) -> Result<JoinPreview, EngineError> {
         let mut state = self.load_state().await?;
         let cursor = state.cursor.clone();
-        let (mut graph, ..) = self.pull_feed(&mut state, &cursor, None).await?;
+        let seen = self.load_seen().await?;
+        let mut graph = self
+            .pull_feed(&mut state, &cursor, None, seen.as_ref())
+            .await?
+            .graph;
         let folded = fold(&graph)?;
         let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
         let (local, ..) = self
@@ -2276,19 +2650,24 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         self.blob_cache.clear();
         let mut state = self.load_state().await?;
         let mut journal = self.load_journal().await?;
-        // FM1: commit records replayed onto the base — a kill inside a
-        // 64-commit batch restores each committed entry before planning.
-        for (path, entry) in journal.committed_bases.clone() {
-            match entry {
-                Some(entry) => {
-                    state.snapshot.insert(path, entry);
-                }
-                None => {
-                    state.snapshot.remove(&path);
-                }
-            }
-        }
+        replay_commits(&journal, &mut state.snapshot);
         let mut old_snapshot = state.snapshot.clone();
+        let seen = self.load_seen().await?;
+        // A state saved before the last row was kept has no row to check:
+        // look for the pinned head itself, once.
+        if seen.is_none()
+            && state.cursor != "0"
+            && let Some(head) = &state.head
+        {
+            self.verify_head(head).await?;
+        }
+        // The pull below checks the server's history before anything is
+        // uploaded. A resend goes out first, so it asks on its own.
+        if journal.sealed_manifest.is_some()
+            && let Some(seen) = &seen
+        {
+            self.verify_seen(seen).await?;
+        }
         // Resend a sealed-but-unpublished manifest before anything else.
         if let Some(existing) = journal.sealed_manifest.clone() {
             let key = sealed_key(self.session.vault_id, &existing);
@@ -2368,8 +2747,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         self.save_state(&state).await?;
                     }
                     if let Some(((resent_upserts, resent_deletes), resent_fold)) = resend_ready {
-                        let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
-                        match self.signed_put(&path, &bytes).await {
+                        match self.signed_put(blob_id, &bytes).await {
                             Ok(()) => {
                                 journal.sealed_manifest = None;
                                 state.head = Some(existing.clone());
@@ -2403,9 +2781,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                                 // surface instead of looping pending forever.
                                 match &error {
                                     EngineError::Client(ClientError::Rejected {
-                                        status, ..
+                                        status,
+                                        code,
+                                        retry_after_secs,
                                     }) if *status == 429 || (500..=599).contains(status) => {
                                         report.pending_push = true;
+                                        report.refusal = Some(Refusal {
+                                            status: *status,
+                                            code: code.clone(),
+                                            retry_after_secs: *retry_after_secs,
+                                        });
                                     }
                                     EngineError::Client(ClientError::Rejected { .. }) => {
                                         return Err(error);
@@ -2417,7 +2802,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                             }
                         }
                     } else {
+                        // The server lacks a change this one builds on.
                         report.pending_push = true;
+                        report.refusal = Some(Refusal {
+                            status: 404,
+                            code: "not_found".into(),
+                            retry_after_secs: None,
+                        });
                     }
                 } else {
                     journal.sealed_manifest = None;
@@ -2433,10 +2824,25 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             state.head = Some(anchor.to_string());
         }
         let cursor0 = state.cursor.clone();
-        let (mut graph, mut last_good_cursor, mut stopped, pulled, sealed_acked) = self
-            .pull_feed(&mut state, &cursor0, journal.sealed_manifest.as_deref())
+        // Read again: a resend above may have moved it.
+        let seen = self.load_seen().await?;
+        let Pulled {
+            mut graph,
+            cursor: mut last_good_cursor,
+            mut stopped,
+            new_rows,
+            sealed_acked,
+            last,
+        } = self
+            .pull_feed(
+                &mut state,
+                &cursor0,
+                journal.sealed_manifest.as_deref(),
+                seen.as_ref(),
+            )
             .await?;
-        report.pulled = pulled;
+        self.raise_seen(last).await?;
+        report.pulled = new_rows;
         report.stopped_unknown_version = stopped;
         // FI4 lost-ack: the feed carried our sealed manifest, so its PUT
         // landed despite the refused/failed resend reply. Commit it now
@@ -2505,13 +2911,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                                 return Err(EngineError::BadState);
                             }
                             gap_reset_done = true;
-                            let (g2, c2, s2, p2, _) = self
-                                .pull_feed(&mut state, "0", journal.sealed_manifest.as_deref())
+                            let seen = self.load_seen().await?;
+                            let again = self
+                                .pull_feed(
+                                    &mut state,
+                                    "0",
+                                    journal.sealed_manifest.as_deref(),
+                                    seen.as_ref(),
+                                )
                                 .await?;
-                            graph = g2;
-                            last_good_cursor = c2;
-                            stopped = stopped || s2;
-                            report.pulled = p2;
+                            graph = again.graph;
+                            last_good_cursor = again.cursor;
+                            stopped = stopped || again.stopped;
+                            report.pulled = again.new_rows;
                         }
                     }
                 }
@@ -3259,6 +3671,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         state.cursor = last_good_cursor;
         if folded.heads.len() == 1 {
             state.head = folded.heads.first().cloned();
+            // A skipped path still holds older content than the head.
+            if report.skipped_dirty.is_empty() && !stopped && !report.stopped_unknown_version {
+                state.applied.clone_from(&state.head);
+            }
         }
         state.snapshot = pull_snapshot.clone();
         state.roster = remote.roster.clone();
@@ -3454,6 +3870,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
             state.snapshot = pushed_snapshot;
             state.head = Some(published.to_string());
+            if report.skipped_dirty.is_empty() {
+                state.applied.clone_from(&state.head);
+            }
             state.roster = roster;
             state.since_snapshot = since;
         } else {
@@ -3564,8 +3983,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             },
         )
         .await?;
-        let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
-        self.signed_put(&path, &sealed).await?;
+        self.signed_put(blob_id, &sealed).await?;
         // Published: mirror clears pending state; the final state save
         // compacts the records away. A crash before that save resends
         // the sealed bytes (ExistsSame) and replays the uploads.

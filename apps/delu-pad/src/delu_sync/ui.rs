@@ -112,6 +112,8 @@ pub(crate) struct SyncUi {
     pub(crate) manual_key: Option<Vec<u8>>,
     pub(crate) prepared: Option<delu_sync::client::PreparedVault>,
     pub(crate) devices: Vec<super::dsync::ServerDevice>,
+    /// Where the "Devices" row was last drawn, for the link that goes to it.
+    pub(crate) devices_row: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     pub(crate) delu_error: Option<String>,
     pub(crate) busy: bool,
     pub(crate) poll_gen: u64,
@@ -316,6 +318,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         manual_key: None,
         prepared: None,
         devices: Vec::new(),
+        devices_row: std::rc::Rc::default(),
         delu_error: None,
         busy: false,
         poll_gen: 0,

@@ -918,6 +918,10 @@ Sparkle 2 (the macOS update framework, MIT) is vendored prebuilt in `vendor/spar
 |---|---|---|---|
 | [fractional-indexing](https://github.com/rocicorp/fractional-indexing) | — | CC0 | `fractional_index.rs` (the pins' order) |
 
+## Chinese and Japanese word list
+
+Double-click and the word keys find words in Chinese and Japanese with the word list in `icu_segmenter_data` 2.4.0, built from ICU's `cjdict.txt` (Google's list, libtabe for Chinese, IPADIC for Japanese). The crate is under Unicode-3.0; the list's own notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Only the Chinese and Japanese list is linked into the app.
+
 ## Android platform backend
 
 `zed:crates/gpui_android/` is adapted from the Android support in [Zed pull request 61057](https://github.com/zed-industries/zed/pull/61057) (branch `feat-android-support` of monzeromer-lab/zed), Apache-2.0, ported to this snapshot's platform traits (patch 0061). The Gradle host in `platforms/android/` follows that PR's `android-host` example (`NativeBridge.java` is copied). The notice is in `gpui_android/NOTICE`. The AGPL ports (itsbalamurali/gpui-mobile, longbridge/gpui-mobile) were not read or copied.

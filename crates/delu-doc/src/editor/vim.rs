@@ -8,6 +8,8 @@ use crate::model::{Block, BlockKind, RichText};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::words::CjStarts;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum VimMode {
     #[default]
@@ -2233,11 +2235,12 @@ fn vim_next_word(s: &str, offset: usize, big_word: bool) -> usize {
     };
     let cls = classify(first.chars().next().unwrap_or(' '), big_word);
     let mut saw_space = cls == CharClass::Space;
+    let mut cj = CjStarts::default();
     for (i, g) in it {
         let c = classify(g.chars().next().unwrap_or(' '), big_word);
         if c == CharClass::Space {
             saw_space = true;
-        } else if saw_space || c != cls {
+        } else if saw_space || c != cls || (!big_word && cj.at(s, i)) {
             return i;
         }
     }
@@ -2258,9 +2261,12 @@ fn vim_prev_word(s: &str, offset: usize, big_word: bool) -> usize {
     let cls = classify(last.chars().next().unwrap_or(' '), big_word);
     // Walk back while same non-space class.
     let mut idx = gs.len();
+    let mut cj = CjStarts::default();
     while idx > 0 {
         let (pos, g) = gs[idx - 1];
-        if classify(g.chars().next().unwrap_or(' '), big_word) != cls {
+        if classify(g.chars().next().unwrap_or(' '), big_word) != cls
+            || (!big_word && cj.at(s, start))
+        {
             return start;
         }
         start = pos;
@@ -2279,9 +2285,10 @@ fn word_end_from(s: &str, from: usize, big_word: bool) -> Option<usize> {
         .peekable();
     let (mut cur, first) = it.next()?;
     let cls = classify(first.chars().next().unwrap_or(' '), big_word);
-    while let Some((i, g)) =
-        it.next_if(|(_, g)| classify(g.chars().next().unwrap_or(' '), big_word) == cls)
-    {
+    let mut cj = CjStarts::default();
+    while let Some((i, g)) = it.next_if(|&(i, g)| {
+        classify(g.chars().next().unwrap_or(' '), big_word) == cls && (big_word || !cj.at(s, i))
+    }) {
         let _ = g;
         cur = i;
     }
@@ -2300,8 +2307,11 @@ fn word_end_at(core: &Core, p: Pos, big: bool) -> Pos {
     };
     let cls = classify(g.chars().next().unwrap_or(' '), big);
     let mut end = p.offset;
+    let mut cj = CjStarts::default();
     for (i, g) in line[p.offset..].grapheme_indices(true).skip(1) {
-        if classify(g.chars().next().unwrap_or(' '), big) != cls {
+        if classify(g.chars().next().unwrap_or(' '), big) != cls
+            || (!big && cj.at(line, p.offset + i))
+        {
             break;
         }
         end = p.offset + i;
@@ -2922,13 +2932,20 @@ fn resolve_text_object(core: &Core, ch: char, inner: bool) -> Option<(Pos, Pos)>
             let cls = gs
                 .get(idx)
                 .map(|(_, g)| classify(g.chars().next().unwrap_or(' '), big))?;
+            let mut cj = CjStarts::default();
+            // A word of Chinese or Japanese starts at grapheme `i` (`W` objects have none).
+            let mut starts = |i: usize| !big && cj.at(line, gs[i].0);
             let mut l = idx;
-            while l > 0 && classify(gs[l - 1].1.chars().next().unwrap_or(' '), big) == cls {
+            while l > 0
+                && classify(gs[l - 1].1.chars().next().unwrap_or(' '), big) == cls
+                && !starts(l)
+            {
                 l -= 1;
             }
             let mut r = idx;
             while r + 1 < gs.len()
                 && classify(gs[r + 1].1.chars().next().unwrap_or(' '), big) == cls
+                && !starts(r + 1)
             {
                 r += 1;
             }
@@ -2938,6 +2955,7 @@ fn resolve_text_object(core: &Core, ch: char, inner: bool) -> Option<(Pos, Pos)>
                 r += 1;
                 while r + 1 < gs.len()
                     && classify(gs[r + 1].1.chars().next().unwrap_or(' '), big) == wc
+                    && !starts(r + 1)
                 {
                     r += 1;
                 }
@@ -3413,6 +3431,35 @@ mod tests {
         assert_eq!(core.doc.blocks.len(), 3);
         assert_eq!(core.doc.blocks[1].id, h2);
     }
+    #[test]
+    fn small_word_moves_stop_at_chinese_words_and_big_ones_do_not() {
+        // 我喜欢写作 is 我|喜欢|写作; `x` marks where the caret landed.
+        let at = |keys: &str| {
+            let mut core = doc_with(&["我喜欢写作 ok"]);
+            let mut vim = VimState::default();
+            type_seq(&mut vim, &mut core, keys);
+            core.sel.head.offset
+        };
+        assert_eq!(at("w"), 3);
+        assert_eq!(at("ww"), 9);
+        assert_eq!(at("www"), 16);
+        assert_eq!(at("e"), 6, "the last character of 喜欢");
+        assert_eq!(at("$bbb"), 3);
+        assert_eq!(at("W"), 16, "a WORD ends at a blank only");
+
+        let change = |keys: &str| {
+            let mut core = doc_with(&["我喜欢写作"]);
+            let mut vim = VimState::default();
+            type_seq(&mut vim, &mut core, keys);
+            vim.handle_key(&mut core, VimKey::named("escape"));
+            core.doc.blocks[0].text.text.clone()
+        };
+        assert_eq!(change("lldiw"), "我写作");
+        assert_eq!(change("ldaw"), "我写作");
+        assert_eq!(change("lcw"), "我写作");
+        assert_eq!(change("diW"), "");
+    }
+
     #[test]
     fn cw_changes_to_word_end_like_ce() {
         let mut core = doc_with(&["beta gamma"]);

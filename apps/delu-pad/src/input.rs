@@ -1,7 +1,7 @@
 //! Single-line text field used for search, link URLs and the code language
 //! picker. Rendering reuses the editor's rich text element.
 
-use crate::editor::core::{next_word, prev_word};
+use crate::editor::core::{next_word, prev_word, word_holding};
 use crate::editor::text::{RichTextElement, SharedLayoutCache, TextSpec};
 use crate::model::{Align, BlockId, RichText};
 use crate::theme::Theme;
@@ -774,12 +774,14 @@ impl TextField {
             return;
         }
         if ev.click_count == 2 {
-            let w = self
-                .text
-                .split_word_bound_indices()
-                .map(|(s, w)| s..s + w.len())
-                .find(|r| r.contains(&i) || r.end == i && i == self.text.len());
-            match w {
+            // Which side of the nearest caret position the pointer is on picks between two
+            // words that touch.
+            let after = self
+                .cache
+                .borrow()
+                .get(&self.id)
+                .is_some_and(|l| ev.position.x > l.position_for(i).x);
+            match word_holding(&self.text, i, after) {
                 Some(r) => self.select_range(r, cx),
                 None => self.select_all_text(cx),
             }
@@ -1382,7 +1384,35 @@ mod tests {
 #[cfg(test)]
 mod undo_tests {
     use super::{TextField, bind_keys};
-    use gpui::{ClipboardItem, EntityInputHandler, TextInputAction};
+    use gpui::{ClipboardItem, EntityInputHandler, TextInputAction, point, px};
+
+    #[gpui::test]
+    fn a_double_click_in_a_field_takes_the_chinese_word_under_it(cx: &mut gpui::TestAppContext) {
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+        // 喜欢|写作
+        field.update(cx, |f, cx| f.set_text("喜欢写作", cx));
+        cx.run_until_parked();
+        for (offset, word) in [(0, "喜欢"), (3, "喜欢"), (6, "写作"), (9, "写作")] {
+            for across in [0.25, 0.75] {
+                let at = field.read_with(cx, |f, _| {
+                    let cache = f.cache.borrow();
+                    let line = cache.get(&f.id).expect("the field is drawn");
+                    let (a, b) = (line.position_for(offset), line.position_for(offset + 3));
+                    point(a.x + (b.x - a.x) * across, a.y + px(6.))
+                });
+                cx.simulate_event(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position: at,
+                    modifiers: gpui::Modifiers::none(),
+                    click_count: 2,
+                    first_mouse: false,
+                });
+                cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+                let chosen = field.read_with(cx, |f, _| f.text[f.sel.clone()].to_string());
+                assert_eq!(chosen, word, "byte {offset} at {across} of it");
+            }
+        }
+    }
 
     /// A one-line field asks the keyboard for an action key, so Enter submits it on a phone; a
     /// field of lines keeps the newline key. A masked one also says it reads as dots.

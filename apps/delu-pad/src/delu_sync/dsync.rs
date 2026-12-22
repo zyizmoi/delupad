@@ -29,7 +29,7 @@ use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, Meta, PortError, PortFuture, RandomSource,
     SecretStore, SyncStateStore, Vault, VaultPath,
 };
-use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
+use delu_sync::client::{Client, ClientConfig, DeviceIdentity, RemovedDevice, VaultSession};
 use delu_sync::engine::{HistoryHook, JoinPreview, NoopHistory, RoundReport, SyncEngine};
 #[cfg(any(target_family = "wasm", test))]
 use std::future::ready;
@@ -1123,6 +1123,14 @@ pub(crate) enum DeluFailure {
     /// the number of files it would have deleted. No retry until the person
     /// restores or confirms the deletions.
     MassDeletePaused(usize),
+    /// The server shows an older or different history than this device last
+    /// saw. Nothing is sent until the person merges with it.
+    ServerWentBack,
+    /// The server has no record of this device: it was added after the
+    /// backup the server was restored from.
+    UnknownDevice,
+    /// The server has no room left (507). The change waits on this device.
+    ServerFull,
     /// Anything else, with a sentence safe to show.
     Other(String),
 }
@@ -1171,6 +1179,18 @@ impl DeluFailure {
             Self::MassDeletePaused(gone) => {
                 format!("Delu Sync paused: {gone} synced files are gone from this folder")
             }
+            Self::ServerWentBack => {
+                "Syncing stopped: the server is older than what this device last saw. Nothing here has changed."
+                    .to_owned()
+            }
+            Self::UnknownDevice => {
+                "The server does not know this device. If it was restored from a backup, add this device again."
+                    .to_owned()
+            }
+            Self::ServerFull => {
+                "Your sync server is full. Your changes are saved on this device and will sync when there is room."
+                    .to_owned()
+            }
             Self::Other(why) => why.clone(),
         }
     }
@@ -1210,6 +1230,7 @@ pub(crate) fn failure_of_client(
             "rate_limited" => DeluFailure::RateLimited {
                 retry_after_secs: *retry_after_secs,
             },
+            "storage_full" => DeluFailure::Other("Your sync server is full.".into()),
             _ => DeluFailure::Other(format!("The server refused ({code}).")),
         },
         ClientError::Pending => DeluFailure::Expired,
@@ -1225,17 +1246,39 @@ pub(crate) fn failure_of_client(
 pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluFailure {
     use delu_sync::engine::EngineError;
     match error {
+        // A round says more than a ceremony does about these two.
+        EngineError::Client(delu_sync::client::ClientError::Rejected { code, .. })
+            if code == "storage_full" =>
+        {
+            DeluFailure::ServerFull
+        }
+        EngineError::Client(delu_sync::client::ClientError::Rejected {
+            status: 401, code, ..
+        }) if code == "bad_signature" => DeluFailure::UnknownDevice,
         EngineError::Client(e) => failure_of_client(e, false),
         EngineError::Port(_) => DeluFailure::Unreachable,
-        EngineError::BadState => {
-            DeluFailure::Other("Sync state on this device is damaged. Turn Delu Sync off and on again.".into())
-        }
-        EngineError::Rollback => DeluFailure::Other(
-            "The server history no longer contains what this device last synced, so nothing was applied. Check the server, then sync again.".into(),
+        EngineError::BadState => DeluFailure::Other(
+            "Sync state on this device is damaged. Turn Delu Sync off and on again.".into(),
         ),
+        EngineError::Rollback => DeluFailure::ServerWentBack,
         EngineError::MassDeletePaused { deletes, .. } => DeluFailure::MassDeletePaused(*deletes),
         other => DeluFailure::Other(other.to_string()),
     }
+}
+
+/// Why a change is still waiting after a round that otherwise ran: what the
+/// server answered to it, or that no answer came.
+pub(crate) fn failure_of_refusal(refusal: Option<&delu_sync::engine::Refusal>) -> DeluFailure {
+    let Some(refused) = refusal else {
+        return DeluFailure::Unreachable;
+    };
+    failure_of_engine(&delu_sync::engine::EngineError::Client(
+        delu_sync::client::ClientError::Rejected {
+            status: refused.status,
+            code: refused.code.clone(),
+            retry_after_secs: refused.retry_after_secs,
+        },
+    ))
 }
 
 /// When the next round may run after `failure`, as a debounce edit
@@ -1255,6 +1298,8 @@ pub(crate) fn retry_edit_at(
         DeluFailure::Revoked
         | DeluFailure::VaultGone
         | DeluFailure::AlreadyActive
+        | DeluFailure::ServerWentBack
+        | DeluFailure::UnknownDevice
         | DeluFailure::MassDeletePaused(_) => (None, failures_before),
         DeluFailure::RateLimited { retry_after_secs } => {
             let wait_ms = retry_after_secs
@@ -1492,6 +1537,93 @@ pub(crate) async fn restore_base_copy(
         false,
     );
     engine.restore_from_base().await
+}
+
+/// What a stopped device can do about a server that went back: the two calls
+/// that need an engine. Neither writes a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServerCall {
+    /// Carry on from the server as it is (the Merge and sync press).
+    Merge,
+    /// Only list the devices this one removed that the server has back.
+    ReturnedDevices,
+}
+
+/// Runs `call` and returns the removed devices the server lists again (empty
+/// after a merge).
+pub(crate) async fn server_went_back(
+    ports: &Ports,
+    secrets: &(dyn SecretStore + Send + Sync),
+    state: &PlatformStateStore,
+    prefs: &prefs::SyncPrefs,
+    root: &Path,
+    vault_id: VaultId,
+    call: ServerCall,
+) -> Result<Vec<RemovedDevice>, delu_sync::engine::EngineError> {
+    let mut rng = platform_random();
+    let config = client_config(prefs, None);
+    let mut client = Client::try_new(
+        ports.http.as_ref(),
+        secrets,
+        &ports.clock,
+        config.clone(),
+        &mut rng,
+    )?;
+    let session = client
+        .load_session(vault_id)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(delu_sync::engine::EngineError::BadState)?;
+    #[cfg(not(target_family = "wasm"))]
+    let vault = FsVault::open(root)
+        .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?;
+    #[cfg(target_family = "wasm")]
+    let vault = VfsVault::new(root.to_path_buf());
+    let mut engine = SyncEngine::new(
+        ports.http.as_ref(),
+        secrets,
+        &vault,
+        state,
+        &ports.clock,
+        &mut rng,
+        NoopHistory,
+        config,
+        session,
+        false,
+    );
+    match call {
+        ServerCall::Merge => engine.merge_with_server().await.map(|()| Vec::new()),
+        ServerCall::ReturnedDevices => engine.returned_devices().await,
+    }
+}
+
+/// Removes each of `fingerprints` from the server and from this device's list
+/// (mockup section 4b, and again after a server was restored).
+pub(crate) async fn remove_devices(
+    ports: &Ports,
+    secrets: &(dyn SecretStore + Send + Sync),
+    config: &ClientConfig,
+    vault_id: VaultId,
+    fingerprints: &[String],
+) -> Result<(), DeluFailure> {
+    let mut rng = platform_random();
+    let mut client = Client::try_new(
+        ports.http.as_ref(),
+        secrets,
+        &ports.clock,
+        config.clone(),
+        &mut rng,
+    )?;
+    let mut session = client
+        .load_session(vault_id)
+        .await?
+        .ok_or(delu_sync::client::ClientError::BadResponse)?;
+    for fingerprint in fingerprints {
+        remove_device(ports, &session.identity, config, vault_id, fingerprint).await?;
+        client.remove_from_roster(&mut session, fingerprint).await?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -2320,63 +2452,30 @@ mod tests {
 /// the app's own adapters (FsVault on temp folders, the file state store)
 /// against the slice-2 in-memory server behind a fake HTTP port. No sockets,
 /// no real network (spec slices 3-4 acceptance, app side).
+/// The sync server in memory, behind the app's HTTP port.
 #[cfg(test)]
-mod flow_tests {
+pub(crate) mod test_server {
     use std::sync::{Arc, Mutex};
 
-    use delu_crypt::{
-        PairContext, VaultId, b64_encode, canonical_request, device_fingerprint_text, nonce_text,
-        sign_request,
-    };
-    use delu_native::FsVault;
     use delu_ports::{
-        Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, MemorySecretStore, PortFuture,
-        RandomSource, SequenceRandomSource, SyncStateStore, Vault, VaultPath,
+        HttpClient, HttpMethod, HttpRequest, HttpResponse, PortFuture, SequenceRandomSource,
     };
-    use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
-    use delu_sync::engine::{NoopHistory, SyncEngine};
-    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
+    use delu_sync_server::{MemoryStore, ServerConfig, handle};
 
-    use super::{DeluFailure, FileSyncStateStore, failure_of_client, failure_of_engine};
+    pub(crate) const ORIGIN: &str = "https://sync.example.com";
 
-    const ORIGIN: &str = "https://sync.example";
-    const NOW: i64 = 1_700_000_000_000;
-
-    #[derive(Clone)]
-    struct FakeClock(Arc<Mutex<i64>>);
-
-    impl Clock for FakeClock {
-        fn now_ms(&self) -> i64 {
-            *self.0.lock().unwrap()
-        }
-    }
-
-    struct XorShift(u64);
-
-    impl RandomSource for XorShift {
-        fn fill(&mut self, dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
-            for slot in dest.iter_mut() {
-                let mut x = self.0;
-                x ^= x >> 12;
-                x ^= x << 25;
-                x ^= x >> 27;
-                self.0 = x;
-                *slot = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 56) as u8;
-            }
-            Ok(())
-        }
-    }
-
-    struct FakeServer {
-        store: MemoryStore,
-        config: ServerConfig,
-        now: Arc<Mutex<i64>>,
-        rng: SequenceRandomSource,
+    pub(crate) struct FakeServer {
+        pub(crate) store: MemoryStore,
+        pub(crate) config: ServerConfig,
+        pub(crate) now: Arc<Mutex<i64>>,
+        pub(crate) rng: SequenceRandomSource,
+        /// Manifest PUTs are answered with this status and code instead.
+        pub(crate) refuse_manifests: Option<(u16, &'static str)>,
     }
 
     #[derive(Clone)]
-    struct FakeHttp {
-        server: Arc<Mutex<FakeServer>>,
+    pub(crate) struct FakeHttp {
+        pub(crate) server: Arc<Mutex<FakeServer>>,
     }
 
     impl HttpClient for FakeHttp {
@@ -2405,7 +2504,19 @@ mod flow_tests {
                     config,
                     now,
                     rng,
+                    refuse_manifests,
                 } = &mut *guard;
+                if let Some((status, code)) = *refuse_manifests
+                    && method == "PUT"
+                    && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3)
+                {
+                    return Ok(HttpResponse {
+                        status,
+                        headers: vec![],
+                        body: format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#)
+                            .into_bytes(),
+                    });
+                }
                 let now_ms = *now.lock().unwrap();
                 let response = handle(
                     store,
@@ -2425,6 +2536,54 @@ mod flow_tests {
                     body: response.body,
                 })
             })
+        }
+    }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use std::sync::{Arc, Mutex};
+
+    use delu_crypt::{
+        PairContext, VaultId, b64_encode, canonical_request, device_fingerprint_text, nonce_text,
+        sign_request,
+    };
+    use delu_native::FsVault;
+    use delu_ports::{
+        Clock, HttpClient, HttpMethod, HttpRequest, MemorySecretStore, PortFuture, RandomSource,
+        SequenceRandomSource, SyncStateStore, Vault, VaultPath,
+    };
+    use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
+    use delu_sync::engine::{NoopHistory, SyncEngine};
+    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store};
+
+    use super::test_server::{FakeHttp, FakeServer, ORIGIN};
+    use super::{DeluFailure, FileSyncStateStore, failure_of_client, failure_of_engine};
+
+    const NOW: i64 = 1_700_000_000_000;
+
+    #[derive(Clone)]
+    struct FakeClock(Arc<Mutex<i64>>);
+
+    impl Clock for FakeClock {
+        fn now_ms(&self) -> i64 {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    struct XorShift(u64);
+
+    impl RandomSource for XorShift {
+        fn fill(&mut self, dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
+            for slot in dest.iter_mut() {
+                let mut x = self.0;
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                self.0 = x;
+                *slot = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 56) as u8;
+            }
+            Ok(())
         }
     }
 
@@ -2447,6 +2606,7 @@ mod flow_tests {
                 },
                 now: now.clone(),
                 rng: SequenceRandomSource::new((0u8..=255).cycle().take(16384).collect()),
+                refuse_manifests: None,
             }));
             Self {
                 http: FakeHttp { server },
@@ -2892,6 +3052,108 @@ mod flow_tests {
             panic!("a deleted vault must not sync");
         }
         assert!(a.read("Plan.md").is_some());
+    }
+
+    /// A server restored from a backup: the device stops before it sends,
+    /// Merge and sync carries on from the older server, and the newer text
+    /// stays.
+    #[test]
+    fn a_restored_server_stops_sync_until_the_press() {
+        let h = Harness::new(CreationGate::Open);
+        *h.now.lock().unwrap() = i64::try_from(crate::time::now_ms()).expect("now");
+        let a = Device::new();
+        let mut rng = XorShift(51);
+        a.write("Plan.md", "# Plan\n\nFirst version.\n");
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        let round = |rng: &mut XorShift| {
+            let session = futures::executor::block_on(
+                a.client(&h, rng, None, "alpha").load_session(vault_id),
+            )
+            .expect("load")
+            .expect("session");
+            a.round(&h, rng, session)
+        };
+        round(&mut rng).expect("first round");
+        let backup = h.http.server.lock().unwrap().store.clone();
+        a.write("Plan.md", "# Plan\n\nWritten after the backup.\n");
+        round(&mut rng).expect("second round");
+        h.http.server.lock().unwrap().store = backup;
+
+        let err = round(&mut rng).expect_err("older server");
+        assert_eq!(failure_of_engine(&err), DeluFailure::ServerWentBack);
+        let ports = super::Ports {
+            http: Arc::new(h.http.clone()),
+            clock: super::PlatformClock::default(),
+        };
+        let prefs = super::prefs::SyncPrefs {
+            delu_vault_origin: ORIGIN.into(),
+            ..Default::default()
+        };
+        let press = |call| {
+            futures::executor::block_on(super::server_went_back(
+                &ports,
+                &a.secrets,
+                &a.state,
+                &prefs,
+                a.vault.root(),
+                vault_id,
+                call,
+            ))
+        };
+        assert!(
+            press(super::ServerCall::ReturnedDevices)
+                .expect("listed")
+                .is_empty()
+        );
+        press(super::ServerCall::Merge).expect("merge");
+        round(&mut rng).expect("rounds run again");
+        assert_eq!(
+            a.read("Plan.md").as_deref(),
+            Some("# Plan\n\nWritten after the backup.\n")
+        );
+    }
+
+    /// The other two stops of a restored or full server have their own words.
+    #[test]
+    fn an_unknown_device_and_a_full_server_say_so() {
+        let refused = |status, code: &str| {
+            failure_of_engine(&delu_sync::engine::EngineError::Client(
+                delu_sync::client::ClientError::Rejected {
+                    status,
+                    code: code.into(),
+                    retry_after_secs: None,
+                },
+            ))
+        };
+        assert_eq!(refused(401, "bad_signature"), DeluFailure::UnknownDevice);
+        assert_eq!(
+            refused(403, "bad_signature"),
+            DeluFailure::Other("The server refused (bad_signature).".into())
+        );
+        assert_eq!(refused(507, "storage_full"), DeluFailure::ServerFull);
+        assert!(
+            !DeluFailure::ServerFull
+                .sentence("h")
+                .contains("storage_full")
+        );
+        // A full server is tried again; an unknown device is not.
+        let now = 1_000_000;
+        assert!(
+            super::retry_edit_at(&DeluFailure::ServerFull, 0, now)
+                .0
+                .is_some()
+        );
+        for stop in [DeluFailure::UnknownDevice, DeluFailure::ServerWentBack] {
+            assert_eq!(super::retry_edit_at(&stop, 0, now).0, None);
+        }
     }
 
     #[test]
