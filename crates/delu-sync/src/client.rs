@@ -246,6 +246,15 @@ pub fn approved_roster_entry(joiner: &delu_crypt::JoinPayload) -> crate::manifes
     }
 }
 
+/// A device this one removed from the vault.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemovedDevice {
+    /// Device fingerprint (base64url text, §7.5), as the server lists it.
+    pub fingerprint: String,
+    /// Its name when it was removed (empty when this device never saw one).
+    pub name: String,
+}
+
 /// An enrolled session: identity plus the unwrapped vault key for one epoch.
 pub struct VaultSession {
     /// The vault.
@@ -544,8 +553,23 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             .await?;
         Ok(())
     }
+    /// The devices removed from this one (`removed/<vault>`): a server
+    /// restored from an older backup lets them in again.
+    pub(crate) async fn removed_devices(
+        &self,
+        vault_id: VaultId,
+    ) -> Result<Vec<RemovedDevice>, ClientError> {
+        match self.secrets.get(&secret_key(vault_id, "removed")).await? {
+            Some(value) => {
+                serde_json::from_str(value.expose()).map_err(|_| ClientError::BadResponse)
+            }
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// Drops one fingerprint from the session's roster and persists it, so the
-    /// next published manifest no longer wraps to a removed device. The caller
+    /// next published manifest no longer wraps to a removed device. Records the
+    /// removal for [`SyncEngine::returned_devices`](crate::engine::SyncEngine::returned_devices). The caller
     /// revokes the device on the server first (signed `DELETE`).
     ///
     /// # Errors
@@ -555,6 +579,24 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         session: &mut VaultSession,
         fingerprint: &str,
     ) -> Result<(), ClientError> {
+        let name = session
+            .roster
+            .iter()
+            .find(|r| r.fingerprint == fingerprint)
+            .map_or_else(String::new, |r| r.name.clone());
+        let mut removed = self.removed_devices(session.vault_id).await?;
+        removed.retain(|d| d.fingerprint != fingerprint);
+        removed.push(RemovedDevice {
+            fingerprint: fingerprint.to_string(),
+            name,
+        });
+        let text = serde_json::to_string(&removed).map_err(|_| ClientError::BadResponse)?;
+        self.secrets
+            .set(
+                &secret_key(session.vault_id, "removed"),
+                SecretValue::new(text),
+            )
+            .await?;
         session.roster.retain(|r| r.fingerprint != fingerprint);
         self.save_roster(session.vault_id, &session.roster).await
     }

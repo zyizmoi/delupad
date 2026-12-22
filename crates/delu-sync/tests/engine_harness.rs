@@ -22,6 +22,9 @@ fn b64(bytes: &[u8]) -> String {
     delu_crypt::b64_encode(bytes)
 }
 
+#[path = "engine_harness/server_restore.rs"]
+mod server_restore;
+
 struct FakeClock {
     now: Arc<Mutex<i64>>,
 }
@@ -38,6 +41,10 @@ struct FakeServer {
     now: Arc<Mutex<i64>>,
     rng: LcgRandom,
     fail_manifest_put: Arc<AtomicBool>,
+    /// A server with no room left refuses every PUT with 507.
+    full: Arc<AtomicBool>,
+    /// Every request that reached the server.
+    requests: usize,
 }
 
 /// Deterministic xorshift RNG for tests (a cycling byte sequence repeats
@@ -87,6 +94,15 @@ impl HttpClient for FakeHttp {
                     });
                 }
             }
+            if request.method == HttpMethod::Put
+                && server.lock().unwrap().full.load(Ordering::SeqCst)
+            {
+                return Ok(HttpResponse {
+                    status: 507,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"storage_full","message":"full"}}"#.to_vec(),
+                });
+            }
             let path = request
                 .url
                 .strip_prefix(ORIGIN)
@@ -106,8 +122,10 @@ impl HttpClient for FakeHttp {
                 config,
                 now,
                 rng,
+                requests,
                 ..
             } = &mut *guard;
+            *requests += 1;
             let now = *now.lock().unwrap();
             let response = handle(
                 store,
@@ -150,6 +168,8 @@ impl Harness {
             now: now.clone(),
             rng: LcgRandom::new(99),
             fail_manifest_put: Arc::new(AtomicBool::new(false)),
+            full: Arc::new(AtomicBool::new(false)),
+            requests: 0,
         }));
         Self {
             http: FakeHttp {
@@ -186,6 +206,38 @@ impl Harness {
             .unwrap()
             .fail_manifest_put
             .store(true, Ordering::SeqCst);
+    }
+
+    /// A copy of everything the server holds, as a backup of its folder is.
+    fn backup(&self) -> MemoryStore {
+        self.server.lock().unwrap().store.clone()
+    }
+
+    /// Puts an older copy back: the server has gone back in time.
+    fn restore(&self, backup: &MemoryStore) {
+        self.server.lock().unwrap().store = backup.clone();
+    }
+
+    fn set_full(&self, full: bool) {
+        self.server
+            .lock()
+            .unwrap()
+            .full
+            .store(full, Ordering::SeqCst);
+    }
+
+    fn requests(&self) -> usize {
+        self.server.lock().unwrap().requests
+    }
+
+    /// Moves the clock on, so a long run of rounds stays under the
+    /// server's per-minute limits.
+    fn wait_a_minute(&self) {
+        *self.clock.now.lock().unwrap() += 60_001;
+    }
+
+    fn changes(&self, vault_id: &VaultId) -> usize {
+        self.server.lock().unwrap().store.change_count(vault_id)
     }
 
     fn stored_blob(&self, vault_id: &VaultId, blob: &BlobId) -> Vec<u8> {
