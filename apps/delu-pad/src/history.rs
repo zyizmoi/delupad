@@ -26,12 +26,15 @@ use std::path::PathBuf;
 /// The drawer sits inside the note, flush with its right edge.
 pub const DRAWER_W: f32 = 300.;
 pub const BANNER_H: f32 = 40.;
+/// Room the bar's four buttons need in their full words. With less, the lesser
+/// ones shorten theirs; Restore this version keeps its own.
+const FULL_BUTTONS_W: f32 = 500.;
 /// The drawer head's side padding: where its title and timeline start and end.
 const HEADER_PAD: f32 = 14.;
 /// The compact (phone-width) banner stacks the title over its buttons and the
 /// drawer starts below it, so Restore this version is not buried under the
-/// drawer (the wide banner reserves DRAWER_W at its right; at phone width that
-/// leaves the buttons no room and they drew underneath the panel).
+/// drawer (the wide banner ends where the drawer begins; at phone width that
+/// would leave the buttons no room).
 pub const COMPACT_BANNER_H: f32 = 66.;
 
 pub struct HistoryView {
@@ -84,6 +87,20 @@ pub struct VersionRename {
     pub name: String,
     pub field: Entity<TextField>,
     _subs: Vec<Subscription>,
+}
+
+/// The drawer's gap from the window's right edge.
+fn drawer_right() -> f32 {
+    insets::room(insets::safe().right, 8.)
+}
+
+/// What the drawer takes from the right of the note while it is open.
+fn drawer_reserve(open: bool) -> f32 {
+    if open { DRAWER_W + drawer_right() } else { 0. }
+}
+
+fn restored_message() -> &'static str {
+    crate::settings::tr("已恢复到所选版本", "Restored that version")
 }
 
 fn day_key(secs: u64) -> (i64, u32, u32) {
@@ -618,6 +635,7 @@ pub(crate) fn clash_other_snapshot(internal: &std::path::Path, id: &str) -> Opti
 
 impl Workspace {
     pub fn open_history(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_restore_undo(cx);
         // Old versions take the page: the note is left, and its comment field with it.
         self.reader_submit_editing(cx);
         self.flush(cx);
@@ -2143,6 +2161,7 @@ impl Workspace {
         else {
             return;
         };
+        let before = delu_doc::store::own_front(&self.store.front_matter_of(&id));
         let doc = match self.store.restore_version(&id, &name) {
             Ok(d) => d,
             Err(e) => return self.set_history_error(e.to_string(), cx),
@@ -2161,9 +2180,8 @@ impl Workspace {
             });
         }
         // Leave the preview first: from here on the editor holds the live
-        // document again, and `flush` must work.
-        self.exit_preview(cx);
-        self.history = None;
+        // document again, undo history and all, and `flush` must work.
+        self.close_history(cx);
         if self.store.save(&id, &doc).is_err() {
             self.show_toast_with(
                 crate::design::Toast::new(
@@ -2178,19 +2196,42 @@ impl Workspace {
             );
             return;
         }
-        if let Some(ed) = &self.editor {
-            ed.update(cx, |e, cx| e.receive_document(&Core::new(doc), cx));
+        let after = delu_doc::store::own_front(&self.store.front_matter_of(&id));
+        if let Some(ed) = self.editor.clone() {
+            ed.update(cx, |e, cx| e.restore_document(doc, before, after, cx));
         }
         self.unsaved = false;
         self.status = crate::app::SaveStatus::Saved;
         self.sync_document(window, cx);
         self.entries.set(self.store.list());
         self.sort();
-        self.show_toast_kind(
-            crate::editor_ui::ToastKind::Success,
-            crate::settings::tr("已恢复到所选版本", "Restored that version"),
-            cx,
-        );
+        self.offer_restore_undo(window, cx);
+    }
+
+    /// "Restored that version · Undo", up until the person next edits: its
+    /// Undo is ⌘Z, so after an edit it would take back that edit instead.
+    fn offer_restore_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ed) = self.editor.clone() else {
+            return;
+        };
+        // ⌘Z is the editor's. A phone would raise its keyboard for it.
+        if !cfg!(any(target_os = "android", target_os = "ios")) {
+            let focus = ed.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        }
+        ed.update(cx, |e, cx| e.undo_toast(restored_message(), cx));
+        self.restore_undo_up = true;
+    }
+
+    /// Takes the restore's message away: the person edited, or left the note.
+    pub(crate) fn drop_restore_undo(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.restore_undo_up) {
+            crate::design::toast::dismiss_where(
+                self.window,
+                |_, title| title == restored_message(),
+                cx,
+            );
+        }
     }
 
     pub fn version_as_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2387,7 +2428,7 @@ impl Workspace {
                         BANNER_H
                     }))
                     .px(px(16.))
-                    .when(!compact_pre, |d| d.pr(px(DRAWER_W + 24.)))
+                    .when(!compact_pre, |d| d.mr(px(drawer_reserve(h.drawer_open))))
                     .flex()
                     .items_center()
                     .gap(px(10.))
@@ -2447,9 +2488,20 @@ impl Workspace {
             .into_any_element();
         let compact = f32::from(crate::window_frame::content(window).size.width)
             < crate::delu_mobile::size_class::PHONE_MAX;
+        let sidebar = if self.sidebar_open {
+            self.sidebar_w(window)
+        } else {
+            0.
+        };
+        // the bar's own width, between the sidebar and the drawer, less its padding
+        let room = f32::from(crate::window_frame::content(window).size.width)
+            - sidebar
+            - drawer_reserve(h.drawer_open)
+            - 32.;
+        let short = compact || room < FULL_BUTTONS_W;
         let back_now = Button::outline("history-back")
             .sized(ButtonSize::Tool)
-            .label(if compact {
+            .label(if short {
                 crate::settings::tr("返回", "Back")
             } else {
                 crate::settings::tr("返回当前", "Back to now")
@@ -2486,7 +2538,7 @@ impl Workspace {
         let pick_btn = Button::outline("history-pick")
             .sized(ButtonSize::Tool)
             .disabled(!self.editor.as_ref().is_some_and(|e| e.read(cx).markdown))
-            .label(if compact {
+            .label(if short {
                 crate::settings::tr("选改动", "Pick")
             } else {
                 crate::settings::tr("选择改动", "Pick changes")
@@ -2556,25 +2608,47 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        // The bar ends where the drawer begins. The buttons take a second row
+        // when they do not fit beside the title, and wrap there too: none is
+        // ever cut or covered.
         Some(
             div()
                 .id("history-banner")
                 .debug_selector(|| "history-banner".to_owned())
                 .flex_none()
-                .h(px(BANNER_H))
+                .min_h(px(BANNER_H))
+                .mr(px(drawer_reserve(h.drawer_open)))
                 .px(px(16.))
-                .pr(px(DRAWER_W + 24.))
+                .py(px(6.))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(10.))
                 .bg(theme::ca(crate::theme::craft::O50, 0.6))
                 .border_b_1()
                 .border_color(Theme::line_divider())
-                .child(title_el)
-                .child(delta_el)
-                .child(div().flex_1())
-                .children([show_changes, back_now, pick_btn, restore])
-                .when(h.clash_here, |d| d.child(make_review()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .max_w_full()
+                        .overflow_hidden()
+                        .child(title_el)
+                        .child(delta_el),
+                )
+                .child(
+                    div()
+                        .ml_auto()
+                        .max_w_full()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .items_center()
+                        .gap(px(10.))
+                        .children([show_changes, back_now, pick_btn, restore])
+                        .when(h.clash_here, |d| d.child(make_review())),
+                )
                 .into_any_element(),
         )
     }
@@ -2893,7 +2967,7 @@ impl Workspace {
             .child(
                 Button::outline("history-snapshot")
                     .sized(ButtonSize::Tool)
-                    .label(crate::settings::tr("保存当前版本", "Save a version"))
+                    .label(crate::settings::tr("保存当前版本", "Save version"))
                     .debug_selector(|| "history-snapshot".into())
                     .on_click(cx.listener(|w, _, window, cx| w.save_version_now(window, cx))),
             )
@@ -2905,6 +2979,7 @@ impl Workspace {
                         "history-copy",
                         crate::settings::tr("另存副本", "Save as copy"),
                     )
+                    .sized(ButtonSize::Tool)
                     .on_click(cx.listener(|w, _, window, cx| w.version_as_copy(window, cx))),
                 )
                 .child(
@@ -2933,7 +3008,7 @@ impl Workspace {
                 .debug_selector("history-drawer")
                 .absolute()
                 .top(px(top))
-                .right(px(insets::room(insets::safe().right, 8.)))
+                .right(px(drawer_right()))
                 .bottom(px(insets::foot(8.)))
                 .w(px(DRAWER_W))
                 .flex()

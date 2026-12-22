@@ -8,6 +8,7 @@ use crate::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
+pub(crate) mod download;
 #[cfg(feature = "dev-seed")]
 mod motion_dev;
 pub(crate) mod nav;
