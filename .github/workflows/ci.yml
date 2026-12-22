@@ -149,6 +149,29 @@ jobs:
       - name: cargo clippy -p delu-pad
         run: cargo clippy -p delu-pad --all-targets --locked -- -D warnings
 
+  # A cross-check from Linux: the Rust of the Windows build, with no MSVC and no Windows SDK. It compiles no C and no
+  # HLSL shader, links nothing and runs nothing (xtask/src/windows.rs).
+  clippy-windows:
+    name: Clippy (the app for Windows)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: clippy-windows
+      - name: Add the Windows target and llvm-rc
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm
+      - name: cargo xtask windows-clippy
+        run: cargo xtask windows-clippy
+
   wasm:
     name: Core crates for wasm32
     runs-on: ubuntu-24.04
