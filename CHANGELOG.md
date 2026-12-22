@@ -25,9 +25,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Getting started → **Open** works in a library that has folders but no notes.
 - The close button on the first Getting started screen is no longer hidden under
   the sample page.
-- Linux without a keyring: a key kept only until you quit is no longer shown as
-  saved after a restart. A keyring that starts while Delupad is open is used,
-  unless a key is already being kept until you quit.
+- Linux without a keyring, and on the web: a key kept only until you quit is no
+  longer shown as saved after a restart or a reload.
+- Linux: a keyring that starts while Delupad is open is used, unless a key is
+  already being kept until you quit.
 
 ### Changed
 

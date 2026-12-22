@@ -359,14 +359,17 @@ pub(crate) const UNVERIFIED_ACCOUNT: &str = "ChatGPT account";
 /// A store that keeps nothing across launches (the web, every debug build, a run with
 /// `DELU_IN_MEMORY_SECRETS`) cannot back the record: it is dropped, so the app never claims a key
 /// it no longer holds. So is a record the last launch made with no keychain
-/// ([`ReaderPrefs::keys_until_quit`]). Returns whether the file must be written to say so.
+/// ([`ReaderPrefs::keys_until_quit`]). Returns whether the file must be written to say so: each
+/// later load of the launch reads it again and would bring the record back.
 pub(crate) fn at_launch(reader: &mut ReaderPrefs, session_only: bool) -> bool {
     let left_behind = std::mem::take(&mut reader.keys_until_quit);
+    let mut dropped = false;
     if session_only || left_behind {
+        dropped = !reader.key_hints.is_empty() || reader.chatgpt_signin.is_some();
         reader.key_hints.clear();
         reader.chatgpt_signin = None;
     }
-    left_behind
+    left_behind || (dropped && record_file_is_own())
 }
 
 /// The record as the file has it, on **every** load of the preferences. Each load reads the file
@@ -437,6 +440,28 @@ pub(crate) fn session_only_at_load() -> bool {
 #[cfg(test)]
 thread_local! {
     static LOAD_SESSION_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether no other build reads this run's preferences file: the web's, which the browser keeps.
+/// A debug run shares its file with a release build, whose keychain still holds the keys.
+#[cfg(not(test))]
+fn record_file_is_own() -> bool {
+    cfg!(target_family = "wasm")
+}
+
+#[cfg(test)]
+fn record_file_is_own() -> bool {
+    RECORD_FILE_OWN.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    static RECORD_FILE_OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_record_file_is_own_for_test(on: bool) {
+    RECORD_FILE_OWN.with(|c| c.set(on));
 }
 
 /// Sets what the calling test thread's loads treat the store as.
@@ -868,6 +893,36 @@ mod tests {
         });
         at_load(&mut reader);
         assert_eq!(reader.provider, Provider::NotConnected);
+    }
+
+    /// The loads of a launch each read the file again, so a record the first one drops has to be
+    /// dropped from the file, or the window's own load brings it back (the web build, reloaded).
+    /// A debug run shares its file with a release build and leaves that build's record alone.
+    #[test]
+    fn a_dropped_record_stays_dropped_through_the_loads_that_follow_the_first() {
+        let name = "key_state_drop_every_load";
+        let _root = delu_doc::app_dirs::reset_test_root(name);
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+        for own_file in [true, false] {
+            crate::settings::clear_prefs_for_test();
+            let mut prefs = crate::settings::Preferences::default();
+            prefs.reader = recorded();
+            std::fs::write(&file, serde_json::to_string(&prefs).expect("serializes"))
+                .expect("writes");
+            set_session_only_at_load_for_test(true);
+            set_record_file_is_own_for_test(own_file);
+            crate::settings::launch_for_test();
+            crate::settings::load();
+            set_session_only_at_load_for_test(false);
+            set_record_file_is_own_for_test(false);
+            let written = std::fs::read_to_string(&file).expect("reads");
+            assert_eq!(written.contains("reader.openai"), !own_file, "{written}");
+            if own_file {
+                let reader = crate::settings::prefs().reader;
+                assert!(!reader.key_saved(Provider::OpenAi), "a window's load");
+            }
+        }
     }
 
     #[test]
