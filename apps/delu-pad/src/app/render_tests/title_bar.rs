@@ -255,8 +255,10 @@ fn controls_on_the_drawers_head_keep_their_presses(cx: &mut TestAppContext) {
     let _rules = Rules::linux(true);
     let (ws, cx) = open_with_note(cx);
     client_frame(cx);
-    // the change of size class shuts a drawer, so the window has its size before one opens
-    let phone = (390., 844.);
+    // the change of size class shuts a drawer, so the window has its size before one opens: the
+    // narrowest a Linux window goes, 480, plus the 11 the frame takes on each side. Narrower, the
+    // caption buttons would lie over the drawer, which only a test window can do
+    let phone = (502., 866.);
     draw(cx, &ws, phone);
     for sel in ["lib-switch", "sb-settings"] {
         keeps_its_presses(cx, &ws, phone, sel, |cx| {
