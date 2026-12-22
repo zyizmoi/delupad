@@ -48,6 +48,8 @@ pub const KEY_RECORD_LABEL: &[u8] = b"delu-sync-record-v2";
 /// HKDF info for the key behind a record's confirmation tag.
 const CONFIRM_INFO: &[u8] = b"delu-sync-record-confirm-v1";
 const CONFIRM_LEN: usize = 32;
+/// Signature label for a device's own wrap key (§7.3 registry).
+pub const WRAP_KEY_LABEL: &[u8] = b"delu-sync-wrap-key-v1";
 
 const SIGNATURE_LEN: usize = 64;
 
@@ -67,6 +69,42 @@ pub enum Reader {
     Device([u8; 16]),
     /// The wrap made for the recovery public key.
     Recovery,
+}
+
+fn wrap_key_message(x25519_public: &[u8; 32]) -> Vec<u8> {
+    [WRAP_KEY_LABEL, x25519_public].concat()
+}
+
+/// A device's word that `x25519_public` is the key to wrap to it, signed with
+/// its identity key. Without it a device list, and a server that agrees with
+/// the list, could name another key under the device's fingerprint.
+///
+/// ```
+/// use delu_crypt::{generate_signing_key, sign_wrap_key, signing_public_bytes, verify_wrap_key};
+/// use delu_ports::SequenceRandomSource;
+///
+/// let mut rng = SequenceRandomSource::repeated(7);
+/// let device = generate_signing_key(&mut rng)?;
+/// let signature = sign_wrap_key(&device, &[3; 32]);
+/// verify_wrap_key(&signing_public_bytes(&device), &[3; 32], &signature)?;
+/// assert!(verify_wrap_key(&signing_public_bytes(&device), &[4; 32], &signature).is_err());
+/// # Ok::<(), delu_crypt::Error>(())
+/// ```
+#[must_use]
+pub fn sign_wrap_key(device: &SigningKey, x25519_public: &[u8; 32]) -> [u8; 64] {
+    sign_bytes(device, &wrap_key_message(x25519_public))
+}
+
+/// Checks that the device `ed_public` signed for `x25519_public`.
+///
+/// # Errors
+/// [`Error::BadPublicKey`] or [`Error::BadSignature`].
+pub fn verify_wrap_key(
+    ed_public: &[u8; 32],
+    x25519_public: &[u8; 32],
+    signature: &[u8; 64],
+) -> Result<(), Error> {
+    verify_bytes(ed_public, &wrap_key_message(x25519_public), signature)
 }
 
 /// Seals the record that starts `epoch` with `new_key`, signed by `signer`.

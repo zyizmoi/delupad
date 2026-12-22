@@ -3128,6 +3128,7 @@ impl Workspace {
                 ui.join_payload = Some(delu_crypt::JoinPayload {
                     ed_public: [3u8; 32],
                     x25519_public: [4u8; 32],
+                    wrap_signature: [0u8; 64],
                     ephemeral_public: [5u8; 32],
                     device_name: "Pixel 9".into(),
                 });

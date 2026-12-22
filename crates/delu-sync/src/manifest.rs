@@ -94,6 +94,9 @@ pub struct RosterEntry {
     pub name: String,
     /// Scope (`"admin"` in v1).
     pub scope: String,
+    /// The device's signature over its own wrap key (base64url).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wrap_sig: String,
     /// Fields this build does not know, preserved verbatim.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -219,6 +222,7 @@ mod tests {
                 ed_pub: "AA".into(),
                 x25519_pub: "BB".into(),
                 name: "Laptop".into(),
+                wrap_sig: String::new(),
                 scope: "admin".into(),
                 extra: serde_json::Map::new(),
             }],

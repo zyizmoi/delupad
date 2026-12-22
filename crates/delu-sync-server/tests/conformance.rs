@@ -998,6 +998,7 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestServer>() {
     let payload = JoinPayload {
         ed_public: joiner.ed_pub,
         x25519_public: joiner.x_pub,
+        wrap_signature: [0; 64],
         ephemeral_public: wrap_public_bytes(&eph_secret),
         device_name: "Phone".into(),
     };
@@ -1091,6 +1092,7 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestServer>() {
     let other_payload = JoinPayload {
         ed_public: other.ed_pub,
         x25519_public: other.x_pub,
+        wrap_signature: [0; 64],
         ephemeral_public: wrap_public_bytes(&other_eph),
         device_name: "Other".into(),
     };

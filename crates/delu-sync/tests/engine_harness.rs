@@ -71,6 +71,9 @@ struct FakeServer {
     /// The recovery public key a dishonest server says the vault was made
     /// with.
     shown_recovery: Option<[u8; 32]>,
+    /// The wrap key a dishonest server says a device registered: the device's
+    /// fingerprint, and the key.
+    shown_wrap_key: Option<(String, [u8; 32])>,
     /// When set, requests go there over loopback instead: a real server
     /// over its data folder.
     real: Option<std::net::SocketAddr>,
@@ -158,6 +161,7 @@ impl HttpClient for FakeHttp {
             let shown = guard.shown_records.clone();
             let old_server = guard.old_server;
             let shown_recovery = guard.shown_recovery;
+            let shown_wrap_key = guard.shown_wrap_key.clone();
             let method_is_removal = method == "POST" && path.ends_with("/epochs");
             if method == "GET"
                 && path.contains("/epochs?")
@@ -195,6 +199,7 @@ impl HttpClient for FakeHttp {
                 hook(&mut guard.store);
             }
             let records_read = method == "GET" && path.contains("/epochs?");
+            let method_is_listing = method == "GET" && path.ends_with("/devices");
             let FakeServer {
                 store,
                 config,
@@ -242,6 +247,19 @@ impl HttpClient for FakeHttp {
                 && let Some(fields) = reply.as_object_mut()
             {
                 fields.insert("recovery_pub".into(), b64(&lie).into());
+                body = reply.to_string().into_bytes();
+            }
+            if method_is_listing
+                && let Some((device, lie)) = &shown_wrap_key
+                && let Ok(mut reply) = serde_json::from_slice::<serde_json::Value>(&body)
+                && let Some(rows) = reply["devices"].as_array_mut()
+            {
+                for row in rows
+                    .iter_mut()
+                    .filter(|row| row["fingerprint"] == device.as_str())
+                {
+                    row["x25519_pub"] = b64(lie).into();
+                }
                 body = reply.to_string().into_bytes();
             }
             if path.contains("/changes?")
@@ -293,6 +311,7 @@ impl Harness {
             refuse_removals: false,
             shown_records: None,
             shown_recovery: None,
+            shown_wrap_key: None,
             old_server: false,
             lose_removal_reply: false,
             before_removal: None,

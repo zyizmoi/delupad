@@ -74,7 +74,8 @@ pub use pake::{
     generate_manual_code, normalize_manual_code,
 };
 pub use record::{
-    KEY_RECORD_LABEL, KEY_RECORD_VERSION, KeyRecord, Reader, Recipient, seal_key_record,
+    KEY_RECORD_LABEL, KEY_RECORD_VERSION, KeyRecord, Reader, Recipient, WRAP_KEY_LABEL,
+    seal_key_record, sign_wrap_key, verify_wrap_key,
 };
 pub use signing::{canonical_request, nonce_text, parse_nonce_text, sign_request, verify_request};
 pub use slot::{

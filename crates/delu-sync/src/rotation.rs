@@ -572,10 +572,25 @@ fn add_listed(listed: &mut Vec<RosterEntry>, roster: Vec<RosterEntry>) {
             .iter_mut()
             .find(|r| r.ed_pub == entry.ed_pub && r.x25519_pub == entry.x25519_pub)
         {
+            // A copy without the device's signature does not take its place.
+            Some(held) if signed_its_wrap_key(held) && !signed_its_wrap_key(&entry) => {}
             Some(held) => *held = entry,
             None => listed.push(entry),
         }
     }
+}
+
+/// Whether the device named by `entry` signed for the wrap key it names.
+pub(crate) fn signed_its_wrap_key(entry: &RosterEntry) -> bool {
+    let bytes = |text: &str| b64_decode(text).ok();
+    let (Some(ed), Some(x), Some(signature)) = (
+        bytes(&entry.ed_pub).and_then(|b| <[u8; 32]>::try_from(b).ok()),
+        bytes(&entry.x25519_pub).and_then(|b| <[u8; 32]>::try_from(b).ok()),
+        bytes(&entry.wrap_sig).and_then(|b| <[u8; 64]>::try_from(b).ok()),
+    ) else {
+        return false;
+    };
+    delu_crypt::verify_wrap_key(&ed, &x, &signature).is_ok()
 }
 
 fn record_at(records: &[(KeyRecord, String)], epoch: u16) -> Option<&(KeyRecord, String)> {

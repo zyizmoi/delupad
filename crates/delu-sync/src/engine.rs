@@ -43,7 +43,7 @@ use crate::planner::{
     FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, Side,
     TextLoader, plan_paths,
 };
-use crate::rotation::{Follow, Keys, entry_fingerprint};
+use crate::rotation::{Follow, Keys, entry_fingerprint, signed_its_wrap_key};
 
 /// The server's code for a blob or approval sealed under a replaced key.
 const STALE_EPOCH: &str = "stale_epoch";
@@ -79,15 +79,9 @@ fn same_devices(a: &[RosterEntry], b: &[RosterEntry]) -> bool {
                 y.fingerprint == x.fingerprint
                     && y.ed_pub == x.ed_pub
                     && y.x25519_pub == x.x25519_pub
+                    && y.wrap_sig == x.wrap_sig
             })
         })
-}
-
-/// A device the server lets in, with the wrap key registered when it was
-/// added.
-struct Enrolled {
-    fingerprint: String,
-    x25519: Vec<u8>,
 }
 
 /// The fewest deletes that pause a round for being most of the library
@@ -2936,8 +2930,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         Ok(roster)
     }
 
-    /// The devices the server lets in.
-    async fn server_devices(&mut self) -> Result<Vec<Enrolled>, EngineError> {
+    /// The fingerprints of the devices the server lets in.
+    async fn server_devices(&mut self) -> Result<Vec<String>, EngineError> {
         let path = format!("/v1/vaults/{}/devices", self.session.vault_id);
         let body = self.signed_get(&path).await?;
         let reply: serde_json::Value =
@@ -2945,43 +2939,36 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let rows = reply["devices"].as_array().ok_or(EngineError::BadState)?;
         rows.iter()
             .map(|row| {
-                let fingerprint = row["fingerprint"].as_str().ok_or(EngineError::BadState)?;
-                let x25519 = row["x25519_pub"].as_str().ok_or(EngineError::BadState)?;
-                Ok(Enrolled {
-                    fingerprint: fingerprint.to_owned(),
-                    x25519: b64_decode(x25519)?,
-                })
+                row["fingerprint"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or(EngineError::BadState)
             })
             .collect()
     }
 
     /// Splits the server's devices, `gone` aside, into those a new key can be
-    /// wrapped to and those it cannot. A key goes only where a list here and
-    /// the server name the same wrap key: a list alone could have been
-    /// written by the device being removed, the server alone never counts.
+    /// wrapped to and those it cannot. A key goes only to a wrap key the
+    /// device signed itself: the device being removed writes lists too, and
+    /// the server may help it.
     fn split_recipients(
-        &self,
-        server: &[Enrolled],
+        server: &[String],
         known: &[RosterEntry],
         gone: &[&str],
     ) -> (Vec<Recipient>, Vec<String>) {
-        let own = self.session.identity.fingerprint();
         let mut recipients = Vec::new();
         let mut left = Vec::new();
         for device in server {
-            if gone.contains(&device.fingerprint.as_str()) {
+            if gone.contains(&device.as_str()) {
                 continue;
             }
-            let agreed = known
+            let trusted = known
                 .iter()
-                .filter(|r| r.fingerprint == device.fingerprint)
-                .filter_map(entry_fingerprint)
-                .find(|(fingerprint, recipient)| {
-                    *fingerprint == own || recipient.x25519_public.as_slice() == device.x25519
-                });
-            match agreed {
+                .filter(|entry| entry.fingerprint == *device && signed_its_wrap_key(entry))
+                .find_map(entry_fingerprint);
+            match trusted {
                 Some((_, recipient)) => recipients.push(recipient),
-                None => left.push(device.fingerprint.clone()),
+                None => left.push(device.clone()),
             }
         }
         (recipients, left)
@@ -2998,7 +2985,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let known = self.list_to_publish(&listed).await?;
         let server = self.server_devices().await?;
         let gone: Vec<&str> = gone.iter().map(String::as_str).collect();
-        Ok(self.split_recipients(&server, &known, &gone).1)
+        Ok(Self::split_recipients(&server, &known, &gone).1)
     }
 
     /// Removes devices (§7.2 "Removing a device"): the server drops them, and
@@ -3085,9 +3072,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let remove = gone
             .iter()
             .copied()
-            .filter(|fp| {
-                server.iter().any(|d| d.fingerprint == *fp) || !recorded.iter().any(|r| r == fp)
-            })
+            .filter(|fp| server.iter().any(|d| d == fp) || !recorded.iter().any(|r| r == fp))
             .map(|fp| {
                 <[u8; 16]>::try_from(b64_decode(fp)?.as_slice()).map_err(|_| EngineError::BadState)
             })
@@ -3097,7 +3082,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         let known = self.list_to_publish(listed).await?;
         let gone: Vec<&str> = gone.into_iter().collect();
-        let (recipients, left) = self.split_recipients(&server, &known, &gone);
+        let (recipients, left) = Self::split_recipients(&server, &known, &gone);
         if all_named && !left.is_empty() {
             return Err(EngineError::UnnamedDevices);
         }
@@ -3147,7 +3132,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             return Ok(removed);
         }
         let listed = self.server_devices().await?;
-        removed.retain(|device| listed.iter().any(|d| d.fingerprint == device.fingerprint));
+        removed.retain(|device| listed.contains(&device.fingerprint));
         Ok(removed)
     }
 

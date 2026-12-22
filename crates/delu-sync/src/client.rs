@@ -154,6 +154,12 @@ impl DeviceIdentity {
             x_secret: generate_wrap_secret(&mut Fwd(rng))?,
         })
     }
+    /// This device's signature over its own wrap key, for device lists.
+    #[must_use]
+    pub fn wrap_signature(&self) -> [u8; 64] {
+        delu_crypt::sign_wrap_key(&self.signing, &self.x_pub())
+    }
+
     /// A copy of this identity from its seed bytes, for callers that must move
     /// it into a background ceremony while keeping their own handle.
     #[must_use]
@@ -250,6 +256,7 @@ pub fn own_roster_entry(identity: &DeviceIdentity, name: &str) -> crate::manifes
         x25519_pub: b64_encode(&identity.x_pub()),
         name: name.to_string(),
         scope: "admin".into(),
+        wrap_sig: b64_encode(&identity.wrap_signature()),
         extra: serde_json::Map::new(),
     }
 }
@@ -264,6 +271,7 @@ pub fn approved_roster_entry(joiner: &delu_crypt::JoinPayload) -> crate::manifes
         x25519_pub: b64_encode(&joiner.x25519_public),
         name: joiner.device_name.clone(),
         scope: "admin".into(),
+        wrap_sig: b64_encode(&joiner.wrap_signature),
         extra: serde_json::Map::new(),
     }
 }
@@ -1294,6 +1302,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         let payload = JoinPayload {
             ed_public: identity.ed_pub(),
             x25519_public: identity.x_pub(),
+            wrap_signature: identity.wrap_signature(),
             ephemeral_public: wrap_public_bytes(&ephemeral_secret),
             device_name: device_name.to_string(),
         };
@@ -1677,6 +1686,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         let payload = JoinPayload {
             ed_public: identity.ed_pub(),
             x25519_public: identity.x_pub(),
+            wrap_signature: identity.wrap_signature(),
             ephemeral_public: wrap_public_bytes(&ephemeral_secret),
             device_name: device_name.to_string(),
         };

@@ -188,6 +188,33 @@ fn a_removed_device_is_not_wrapped_to_under_another_devices_name() {
     assert!(opened.is_err(), "the removed device opened the new key");
 }
 
+/// The same with a server that helps: it says the victim registered the
+/// removed device's wrap key, and the device removing never added the victim.
+#[test]
+fn a_removed_device_and_the_server_cannot_take_another_devices_new_key() {
+    let mut w = World::new(3);
+    let held = w.session(0);
+    let victim = w.fingerprint_bytes(2);
+    let victim_text = w.fingerprint(2);
+    w.poison_list(0, 2);
+    w.write(0, "a.md", "sent with the poisoned list\n");
+    w.round(0).expect("publishes the poisoned list");
+    w.round(1).expect("reads it");
+    let signer = w.session(1).identity.ed_pub();
+    w.h.server.lock().unwrap().shown_wrap_key = Some((victim_text, held.identity.x_pub()));
+    w.remove_as_shown(1, 0);
+    let record = w.server_records().remove(0);
+    let opened = KeyRecord::parse(&record).expect("record").open(
+        w.vault_id,
+        2,
+        &[signer],
+        &held.vault_key,
+        Reader::Device(victim),
+        &held.identity.x_secret,
+    );
+    assert!(opened.is_err(), "the removed device opened the new key");
+}
+
 /// A device puts its own entry right as soon as it syncs.
 #[test]
 fn a_device_restores_its_own_entry_in_the_list() {

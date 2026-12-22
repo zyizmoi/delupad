@@ -60,7 +60,10 @@ pub const PAIR_LABEL: &[u8] = b"delu-sync-pair-v1";
 /// Direction label for the wrap MAC, its HKDF info and AAD (§7.3 registry).
 pub const PAIR_WRAP_LABEL: &[u8] = b"delu-sync-pair-wrap-v1";
 /// Join payload version.
-pub const JOIN_VERSION: u8 = 1;
+pub const JOIN_VERSION: u8 = 2;
+/// A join message without the device name: version, three keys, the
+/// signature and the name's length.
+const JOIN_FIXED_LEN: usize = 1 + 32 + 32 + 64 + 32 + 2;
 /// Wrap payload version.
 pub const WRAP_VERSION: u8 = 2;
 /// Longest device name a join message can carry, in bytes.
@@ -190,6 +193,9 @@ pub struct JoinPayload {
     pub ed_public: [u8; 32],
     /// The joiner's X25519 public (wrap) key.
     pub x25519_public: [u8; 32],
+    /// The joiner's signature over its wrap key
+    /// ([`sign_wrap_key`](crate::sign_wrap_key)), for the device lists.
+    pub wrap_signature: [u8; 64],
     /// The joiner's ephemeral X25519 public key.
     pub ephemeral_public: [u8; 32],
     /// The joiner's device name (1–128 bytes; no control, line-separator,
@@ -202,10 +208,11 @@ impl JoinPayload {
         validate_device_name(&self.device_name)?;
         let name_len =
             u16::try_from(self.device_name.len()).map_err(|_| Error::BadPairingPayload)?;
-        let mut out = Vec::with_capacity(99 + self.device_name.len());
+        let mut out = Vec::with_capacity(JOIN_FIXED_LEN + self.device_name.len());
         out.push(JOIN_VERSION);
         out.extend_from_slice(&self.ed_public);
         out.extend_from_slice(&self.x25519_public);
+        out.extend_from_slice(&self.wrap_signature);
         out.extend_from_slice(&self.ephemeral_public);
         out.extend_from_slice(&name_len.to_be_bytes());
         out.extend_from_slice(self.device_name.as_bytes());
@@ -213,7 +220,7 @@ impl JoinPayload {
     }
 
     fn from_plaintext(plaintext: &[u8]) -> Result<Self, Error> {
-        if plaintext.len() < 99 {
+        if plaintext.len() < JOIN_FIXED_LEN {
             return Err(Error::BadPairingPayload);
         }
         let version = plaintext.first().copied().ok_or(Error::BadPairingPayload)?;
@@ -224,15 +231,21 @@ impl JoinPayload {
         ed_public.copy_from_slice(plaintext.get(1..33).ok_or(Error::BadPairingPayload)?);
         let mut x25519_public = [0u8; 32];
         x25519_public.copy_from_slice(plaintext.get(33..65).ok_or(Error::BadPairingPayload)?);
+        let mut wrap_signature = [0u8; 64];
+        wrap_signature.copy_from_slice(plaintext.get(65..129).ok_or(Error::BadPairingPayload)?);
         let mut ephemeral_public = [0u8; 32];
-        ephemeral_public.copy_from_slice(plaintext.get(65..97).ok_or(Error::BadPairingPayload)?);
+        ephemeral_public.copy_from_slice(plaintext.get(129..161).ok_or(Error::BadPairingPayload)?);
         let mut len_bytes = [0u8; 2];
-        len_bytes.copy_from_slice(plaintext.get(97..99).ok_or(Error::BadPairingPayload)?);
+        len_bytes.copy_from_slice(
+            plaintext
+                .get(161..JOIN_FIXED_LEN)
+                .ok_or(Error::BadPairingPayload)?,
+        );
         let name_len = usize::from(u16::from_be_bytes(len_bytes));
         let name_bytes = plaintext
-            .get(99..99 + name_len)
+            .get(JOIN_FIXED_LEN..JOIN_FIXED_LEN + name_len)
             .ok_or(Error::BadPairingPayload)?;
-        if plaintext.len() != 99 + name_len {
+        if plaintext.len() != JOIN_FIXED_LEN + name_len {
             return Err(Error::BadPairingPayload);
         }
         let device_name = core::str::from_utf8(name_bytes)
@@ -242,6 +255,7 @@ impl JoinPayload {
         Ok(Self {
             ed_public,
             x25519_public,
+            wrap_signature,
             ephemeral_public,
             device_name,
         })
@@ -305,7 +319,7 @@ pub fn open_join(
     ctx: PairContext,
     sealed: &[u8],
 ) -> Result<JoinPayload, Error> {
-    if sealed.len() < 24 + 99 + 16 {
+    if sealed.len() < 24 + JOIN_FIXED_LEN + 16 {
         return Err(Error::TooShort);
     }
     let key = join_key(pair_key)?;
@@ -889,6 +903,7 @@ mod tests {
         let joiner = JoinPayload {
             ed_public: signing_public_bytes(&joiner_ed),
             x25519_public: wrap_public_bytes(&joiner_secret),
+            wrap_signature: [5; 64],
             ephemeral_public: wrap_public_bytes(&eph),
             device_name: "Phone".into(),
         };
