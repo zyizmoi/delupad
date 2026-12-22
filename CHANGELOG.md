@@ -32,6 +32,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Dragged paragraphs show where they will land.** While you hold several
+  paragraphs, or parts of them, the note shows them in their new place, as letting
+  go leaves it. Words dropped into a folded section open it, and a moved word stays
+  selected.
+- **Duplicating a code block's last line selects the copy,** and ⌘D with a second
+  caret inside the word no longer deletes twice.
 - **Dragged text moves once.** A drag across paragraphs could leave an indented
   paragraph behind and add a second copy of it; moving a selection with ⌘⌥↑ or
   ⌘⌥↓ could copy what a folded item hides. A drag that moves nothing now changes
