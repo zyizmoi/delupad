@@ -190,7 +190,7 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
     }
     let us = c.units();
     let any = |rng: &mut Rng| rng.pick(&us).id;
-    match rng.below(32) {
+    match rng.below(33) {
         0..=2 => {
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
@@ -398,6 +398,11 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
                 }
             }
             format!("front matter = {}", c.take_front_matter())
+        }
+        32 => {
+            // Restore this version, its properties differing.
+            c.restore_document(base.doc.clone(), "---\na: 1\n---\n".into(), String::new());
+            "restore_document".into()
         }
         _ => {
             c.trailing_line();

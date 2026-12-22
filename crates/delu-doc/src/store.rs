@@ -473,13 +473,27 @@ pub struct TrashEntry {
 /// The 回收站 is emptied after 30 days.
 pub const TRASH_DAYS: u64 = 30;
 
+/// The part of a file's front matter a person wrote: LF line ends, without Delupad's own
+/// `delu-id:` and `delu-title:`; empty when nothing else is left. What a
+/// [`TypedFront`](crate::model::TypedFront) is made of.
+pub fn own_front(front: &str) -> String {
+    let own = ["delu-id", "delu-title"]
+        .iter()
+        .fold(front.replace("\r\n", "\n"), |f, key| {
+            delu_md::frontmatter_remove(&f, key)
+        });
+    if own.trim().is_empty() {
+        String::new()
+    } else {
+        own
+    }
+}
+
 /// The front matter to write where `typed` applies to what the file holds (`front`), Delupad's
 /// `delu-id:` kept; None: the file keeps its own (it says so already, or another writer's is there).
 fn typed_front(front: &str, typed: &crate::model::TypedFront, crlf: bool) -> Option<String> {
     let unix = front.replace("\r\n", "\n");
-    let own = ["delu-id", "delu-title"]
-        .iter()
-        .fold(unix.clone(), |f, key| delu_md::frontmatter_remove(&f, key));
+    let own = own_front(front);
     let (own, now) = (own.trim_end(), typed.now.trim_end());
     if own == now || !(own.is_empty() || own == typed.was.trim_end()) {
         return None;
@@ -10677,6 +10691,97 @@ mod tests {
             s.version_text(&id, &versions[0].name).unwrap(),
             "Later text.\n"
         );
+    }
+
+    /// Every snapshot, and its label and pin, `secs` older: a pause, without a clock.
+    fn pause(lib: &Lib, id: &str, secs: u64) {
+        let dir = lib.0.join(".delu/library/history").join(id);
+        for e in crate::vfs::read_dir(&dir).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some((ms, rest)) = name.split_once('-') else {
+                continue;
+            };
+            let ms: u64 = ms.parse().unwrap();
+            let older = format!("{:013}-{rest}", ms - secs * 1000);
+            crate::vfs::rename(e.path(), dir.join(older)).unwrap();
+        }
+    }
+
+    /// Notes must be recoverable: the first change after a pause keeps the text
+    /// from before it, whatever was kept earlier. The text now in the note is
+    /// not a version, so one edit after the first text makes one entry.
+    #[test]
+    fn an_edit_after_a_pause_keeps_the_text_from_before_it() {
+        let lib = Lib::new("edit-after-pause");
+        let mut s = lib.open();
+        let parse = |body: &str| crate::markdown::parse_file(body, "Note", None);
+        let id = s.create_markdown(&parse(""), "").unwrap();
+        let file = lib.0.join("Note.md");
+        let read = || crate::vfs::read_to_string(&file).unwrap();
+        let kept = |s: &Store| -> Vec<String> {
+            s.versions(&id)
+                .iter()
+                .map(|v| s.version_text(&id, &v.name).unwrap())
+                .collect()
+        };
+        s.load_for_edit(&id, false).unwrap();
+        // The first text, a pause, more: one version, the first text.
+        s.save_editor(&id, &parse("First.\n")).unwrap();
+        let first = read();
+        s.save_editor(&id, &parse("First. Second.\n")).unwrap();
+        assert_eq!(kept(&s), std::slice::from_ref(&first));
+        // Typing on within five minutes of that version adds none.
+        s.save_editor(&id, &parse("First. Second. Third.\n"))
+            .unwrap();
+        assert_eq!(kept(&s), std::slice::from_ref(&first));
+        // A pause longer than five minutes: the text from before the next change.
+        pause(&lib, &id, crate::versions::MIN_INTERVAL + 1);
+        let before_pause = read();
+        s.save_editor(&id, &parse("First. Second. Third. Fourth.\n"))
+            .unwrap();
+        assert_eq!(kept(&s), [before_pause, first]);
+    }
+
+    /// Restore this version, then Undo and Redo: the file is byte for byte the
+    /// note from before, and then the version again, properties and all.
+    #[test]
+    fn a_restore_is_undone_properties_and_all() {
+        for (was, now) in [
+            (
+                "---\nstatus: draft\n---\n\n",
+                "---\nstatus: sent\ntags: [a]\n---\n\n",
+            ),
+            ("", "---\nstatus: sent\n---\n\n"),
+            ("---\nstatus: draft\n---\n\n", ""),
+            ("", ""),
+        ] {
+            let lib = Lib::new("restore-undo");
+            let mut s = lib.open();
+            let d = crate::markdown::parse_file("Old words.\n", "Note", None);
+            let id = s.create_markdown(&d, was).unwrap();
+            let file = lib.0.join("Note.md");
+            let read = || crate::vfs::read_to_string(&file).unwrap();
+            let old = read();
+            assert!(s.save_version_now(&id).unwrap());
+            let name = s.versions(&id)[0].name.clone();
+            let new = format!("{now}New words.\n");
+            s.replace_text(&id, &new, &old).unwrap();
+
+            let mut core = crate::editor::core::Core::new(s.load_for_edit(&id, false).unwrap());
+            let before = own_front(&s.front_matter_of(&id));
+            let restored = s.restore_version(&id, &name).unwrap();
+            s.save(&id, &restored).unwrap();
+            core.restore_document(restored, before, own_front(&s.front_matter_of(&id)));
+            assert_eq!(read(), old, "{was:?} {now:?}");
+
+            assert!(core.undo());
+            s.save_editor(&id, &core.doc).unwrap();
+            assert_eq!(read(), new, "undone: {was:?} {now:?}");
+
+            assert!(core.redo());
+            s.save_editor(&id, &core.doc).unwrap();
+            assert_eq!(read(), old, "redone: {was:?} {now:?}");
+        }
     }
 
     #[cfg(unix)]

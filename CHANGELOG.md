@@ -10,6 +10,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Changed
 
+- **Copy as Markdown gives the title and the text.** The title is a heading at the top, and
+  the note's properties are left behind. A copied selection is still only the selection.
+- A note that fits on screen opens at its top.
 - **The sidebar's notes are one Tab stop.** Tab used to stop at every row's + and …,
   and never at a note or a folder. Now it lands once, on the open note; arrows move,
   Right and Left open and close a folder, a letter jumps, Return opens, and Shift+F10
@@ -21,6 +24,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Restore this version can be undone**, with Undo on its message or with Cmd+Z (Ctrl+Z).
+- The buttons over an earlier version are no longer hidden under Version history.
+- Pasting a whole copied note into a new note gives its title and text, with no `#` in
+  the title.
+- **In the web version, Markdown export and saving a picture or file now download it.**
 - **The Graph and Tensions no longer say Delu reads your notes before it may.** Sorting
   your notes for links happens on your device and now says "Indexing your notes on this
   device". An empty Tensions page, the Graph's first card, the status line and Settings

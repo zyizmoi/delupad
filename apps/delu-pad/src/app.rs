@@ -1441,6 +1441,8 @@ pub struct Workspace {
     /// Undo or Redo in the document: its next save refreshes the graph without waiting for the
     /// debounce, so the pill never sits on the discarded edit's count.
     pub(crate) graph_undo_pending: bool,
+    /// "Restored that version · Undo" is on screen (`drop_restore_undo`).
+    pub(crate) restore_undo_up: bool,
     /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
     pub(crate) edits: u64,
     /// The `edits` count at which this window last agreed to close or quit
@@ -2149,6 +2151,7 @@ impl Workspace {
             dirty_since: None,
             unsaved: false,
             graph_undo_pending: false,
+            restore_undo_up: false,
             edits: 0,
             close_agreed_at: None,
             save_pulse: None,
@@ -3236,6 +3239,15 @@ impl Workspace {
                             }
                             this.reader.pending_move = Some(moved);
                         }
+                        this.drop_restore_undo(cx);
+                        // The same note typed in another window: its message goes too.
+                        for peer in Self::other_workspaces(cx) {
+                            peer.update(cx, |w, cx| {
+                                if w.current == this.current {
+                                    w.drop_restore_undo(cx);
+                                }
+                            });
+                        }
                         this.reader_changed(window, cx);
                         this.sync_document(window, cx);
                         this.schedule_save(window, cx);
@@ -3353,6 +3365,7 @@ impl Workspace {
         {
             self.forget_loaded(previous, cx);
         }
+        self.drop_restore_undo(cx);
         self.editor = Some(editor);
         // Another note starts its panel at the top (review Low): the previous
         // note's panel scroll and preview do not carry over. Back/Forward apply

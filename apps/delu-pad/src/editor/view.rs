@@ -850,6 +850,9 @@ pub struct Editor {
     /// 阅读位置: where to put the page once this document's rows are laid out
     /// (item index, offset in item). Applied by the next render, then dropped.
     pub restore_top: Option<(usize, f32)>,
+    /// The page's top to hold through a document swapped in under the reader, applied the
+    /// same way.
+    pub(super) keep_top: Option<(usize, f32)>,
     /// Vim 编辑模式 (设置 › 通用): its mode, pending keys and register (src/editor/vim.rs).
     pub(super) vim: delu_doc::editor::vim::VimState,
     /// Vim's which-key card is up: a pending key held past `vim::WHICH_KEY_DELAY` (the timer);
@@ -1669,6 +1672,7 @@ impl Editor {
             clash_property: None,
             clash_gen: u64::MAX,
             restore_top: None,
+            keep_top: None,
             cd,
             btn,
             rm,
@@ -1886,7 +1890,7 @@ impl Editor {
         } else {
             Selection::caret(head)
         };
-        self.restore_top = self.scroll_top();
+        self.keep_top = self.scroll_top();
         self.receive_document(next, cx);
     }
 
@@ -1941,6 +1945,22 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.core.replace_document(doc);
+        self.document_replaced(cx);
+    }
+
+    /// Restore this version, one undo step (`Core::restore_document`).
+    pub(crate) fn restore_document(
+        &mut self,
+        doc: crate::model::Document,
+        before: String,
+        after: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.core.restore_document(doc, before, after);
+        self.document_replaced(cx);
+    }
+
+    fn document_replaced(&mut self, cx: &mut Context<Self>) {
         self.marked = None;
         self.menu = None;
         self.slash = None;
@@ -4050,34 +4070,24 @@ impl Editor {
         } else {
             self.core.selected_blocks_content()
         };
-        // A Markdown file's title is its file name, not a line in it.
-        let title = (whole && !self.markdown).then(|| self.core.doc.title.plain_text());
-        let text = crate::markdown::clipboard(
-            title.as_deref(),
-            &blocks,
-            &crate::store::Store::active_dir(),
-        );
+        // The whole note goes with its title; a selection stays the selection.
+        let title = whole.then(|| self.core.doc.title.plain_text());
+        let text = crate::markdown::clipboard(None, &blocks, &crate::store::Store::active_dir());
         let left = crate::leaving::leaving(&text, &crate::leaving::alone);
+        let text = match &title {
+            Some(title) => crate::leaving::copied(&left.text, title),
+            None => left.text,
+        };
         if left.pictures > 0 {
-            let mut kept = blocks;
-            if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
-                let heading = BlockKind::Heading {
-                    level: 1,
-                    seq_auto: false,
-                };
-                kept.insert(
-                    0,
-                    Block {
-                        kind: heading,
-                        ..Block::text(&title)
-                    },
-                );
-            }
-            crate::clipboard::remember(&left.text, kept, cx);
+            let kept = match &title {
+                Some(title) => crate::clipboard::titled(blocks, title),
+                None => blocks,
+            };
+            crate::clipboard::remember(&text, kept, cx);
         } else {
             crate::clipboard::forget(cx);
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(left.text));
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
         left.pictures
     }
 
@@ -4377,7 +4387,8 @@ impl Editor {
         }
     }
 
-    fn undo_toast(&mut self, said: &'static str, cx: &mut Context<Self>) {
+    /// A message with an Undo button, the same step as ⌘Z.
+    pub(crate) fn undo_toast(&mut self, said: &'static str, cx: &mut Context<Self>) {
         let me = cx.entity();
         let t = crate::design::Toast::new(crate::ui::ToastKind::Success, said).action(
             crate::settings::tr("撤销", "Undo"),

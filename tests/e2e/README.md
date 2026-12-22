@@ -44,6 +44,9 @@ stored files after it: a note the flow did not name must be the same bytes, with
 | `graph` | confirm a link in Connections |
 | `settings` | theme, text size and page width after a reload |
 | `second-tab` | a second tab is read-only (and one known fault, below) |
+| `versions` | restore an earlier version, take it back with Undo and with the keys |
+| `copy` | Copy as Markdown: title and text; paste it into a new note |
+| `download` | a Markdown export is a browser download, alone and as a zip with its pictures |
 | `consent`, `no-provider` | no words sent without a yes, none with no provider |
 | `check-me`, `refused` | a read and a reply; the provider answers 401, 429, 500 |
 | `touch` | the phone layout at 390 x 844: make a note, hold a word, drag it, undo, Connections |

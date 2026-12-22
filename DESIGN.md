@@ -53,7 +53,7 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 
 **Rules for UI strings**
 
-- With no AI the state has three words and no others: rows say "Needs an AI.", the one action is "Set up", and the status says "no AI set up". No provider pill stands beside Set up.
+- With no AI there is little to say, and no more: rows say "Needs an AI.", the one action is "Set up", a note's status reads "Set up an AI and Delu can read this note." with that button, and Settings says "no AI set up". No provider pill stands beside Set up.
 - British spelling: *defence*, *colour*, *kerb*, *generalisation*, *metres*, *licence* (noun).
 - Sentence case everywhere: "Bring your own key", "When Delu checks", "Strongest opposing view". No title case, no all caps.
 - No full stop on labels, buttons and row titles. Full stops on sentences in help text.
@@ -591,6 +591,7 @@ Rules:
 - Working state is a text change: "reading ¶6", "Indexing your notes on this device · 140/412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
 - **Three levels.** Settings › Motion is Off, Gentle or Playful, and the OS reduced-motion setting always means Off. Off is the static end state: nothing fades, travels or asks for a frame. Gentle is short ease-outs with at most an 8 px nudge, no springs, no stagger and no Delu moments. Playful plays everything: springs with a little overshoot, staggered entrances, Delu's reactions. At every level finger-following stays, and the Graph appears settled at Off and Gentle.
 - **On by default.** New GPU UI ideas ship on, in every build. Playful is the default level, and paragraph fog, the document outline and typewriter mode default on. Settings › Motion Off, the OS reduced-motion setting and each idea's own switch still turn it off, and a stored choice wins over the default.
+- **A note that fits.** Typewriter mode still centres the line being typed; on reopening, a note that fits on screen whole opens at its top, whatever place was remembered. A longer one opens where it was left.
 - Haptics: one light tick on block lift where the platform offers it. Never required.
 
 ---

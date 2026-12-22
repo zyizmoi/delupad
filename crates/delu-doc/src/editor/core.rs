@@ -2291,6 +2291,26 @@ impl Core {
         self.break_coalescing();
     }
 
+    /// [`Self::replace_document`] for an earlier version put back: one Undo step.
+    ///
+    /// A note's properties live in its file, not in the document, so each side of
+    /// the step says which the file is to hold. `before` and `after` are the
+    /// file's front matter around the restore, as
+    /// [`own_front`](crate::store::own_front) gives it.
+    pub fn restore_document(&mut self, mut doc: Document, before: String, after: String) {
+        if before != after {
+            self.doc.front = Some(TypedFront {
+                was: after.clone(),
+                now: before.clone(),
+            });
+            doc.front = Some(TypedFront {
+                was: before,
+                now: after,
+            });
+        }
+        self.replace_document(doc);
+    }
+
     pub fn redo(&mut self) -> bool {
         self.typed_in_equation = None;
         let Some(s) = self.redo.pop() else {
@@ -8907,7 +8927,8 @@ impl Core {
     }
 
     /// Paste plain text as Markdown (behavior-spec §2.5): nothing is parsed
-    /// in code or the title, a non-empty target only gets the inline rules
+    /// in code or the title (but a whole copied note gives an empty title its
+    /// heading), a non-empty target only gets the inline rules
     /// (one paragraph per line), and the target disables the rules for its
     /// own kind.
     pub fn paste_markdown(&mut self, s: &str) {
@@ -8917,6 +8938,17 @@ impl Core {
         }
         let s = neutralise_clash_tokens(&s);
         let id = self.sel.head.block;
+        // A whole copied note pasted into a new note's title: its heading is the title, the
+        // rest the body.
+        if id == TITLE && self.len_of(TITLE) == 0 && s.starts_with("# ") {
+            let blocks = crate::paste::markdown_to_blocks(&s, crate::paste::Off::default());
+            if matches!(
+                blocks.first().map(|b| &b.kind),
+                Some(BlockKind::Heading { level: 1, .. })
+            ) {
+                return self.paste_blocks(blocks);
+            }
+        }
         if id == TITLE || self.is_code(id) {
             return self.paste_text(&s);
         }

@@ -64,6 +64,8 @@ struct PageInner {
     top: Option<ListOffset>,
     /// A remeasure's offset, applied once its row is measured.
     pending: Option<Pending>,
+    /// The next prepaint opens the page at its top if the whole note fits ([`PageState::reopen_at`]).
+    reopening: bool,
     /// The page's bounds in the window, from the last prepaint (zeros before the first).
     viewport: Bounds<Pixels>,
     /// The content width the heights were measured at.
@@ -175,6 +177,14 @@ impl PageState {
         }
         state.top = Some(top);
         state.pending = None;
+    }
+
+    /// Opens a note at `top`, the place remembered for it. A note that fits on screen whole
+    /// opens at its top instead: every row but the last, which is the space under the note.
+    /// Only known once the rows are measured, so the next prepaint decides.
+    pub fn reopen_at(&self, top: ListOffset) {
+        self.scroll_to(top);
+        self.0.borrow_mut().reopening = true;
     }
 
     /// Scrolls by `distance` pixels, from the page's top as it stands.
@@ -679,9 +689,8 @@ impl Element for NotePageElement {
         state.0.borrow_mut().begin(width);
         let count = state.item_count();
         let overdraw = state.0.borrow().overdraw;
-        let mut top = state.logical_scroll_top();
-        let mut pending = state.0.borrow().pending;
         if count == 0 || height <= px(0.) {
+            let top = state.logical_scroll_top();
             state.0.borrow_mut().end(top, bounds);
             return PagePrepaint {
                 hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -689,6 +698,34 @@ impl Element for NotePageElement {
                 decorations: vec![],
             };
         }
+
+        // A reopened note that fits opens at its top. Measuring stops once a screenful is
+        // passed, so a long note costs no more than its first frame at the top would.
+        if std::mem::take(&mut state.0.borrow_mut().reopening) {
+            let mut used = px(0.);
+            let mut ix = 0;
+            while ix + 1 < count && used <= height {
+                let known = state.0.borrow().known(ix);
+                used += match known {
+                    Some(h) => h,
+                    None => {
+                        let mut el = (self.render_item)(ix, window, cx);
+                        let size = el.layout_as_root(row_space(width), window, cx);
+                        state.0.borrow_mut().set_height(ix, Some(size.height));
+                        size.height
+                    }
+                };
+                ix += 1;
+            }
+            if used <= height {
+                let mut inner = state.0.borrow_mut();
+                inner.top = None;
+                inner.pending = None;
+            }
+        }
+
+        let mut top = state.logical_scroll_top();
+        let mut pending = state.0.borrow().pending;
 
         // Measure the rows just above the page's top, so scrolling back up finds their heights
         // ready (the List measured its leading overdraw the same way).
