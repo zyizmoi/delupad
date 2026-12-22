@@ -14,6 +14,7 @@
 //! recognise; it then keeps the plain lift without the live reflow.
 
 use super::text::TextLayout;
+use delu_doc::editor::words::joints;
 use gpui::{LineLayout, Pixels, Point, point, px};
 use std::ops::Range;
 
@@ -207,8 +208,9 @@ pub(super) fn clusters(line: &LineLayout, text_len: usize, units: &[Unit]) -> Ve
     out
 }
 
-/// The byte ranges of the units: a boundary at every whitespace transition and
-/// at both selection edges, so a partially selected word is split exactly.
+/// The byte ranges of the units: a boundary at every whitespace transition, between
+/// Chinese and Japanese words and at both selection edges, so a partially selected word is
+/// split exactly.
 pub(super) fn ranges(text: &str, selection: Range<usize>) -> Vec<Range<usize>> {
     let mut bounds = vec![
         0,
@@ -224,6 +226,7 @@ pub(super) fn ranges(text: &str, selection: Range<usize>) -> Vec<Range<usize>> {
         }
         prev_space = space;
     }
+    bounds.extend(joints(text));
     bounds.sort_unstable();
     bounds.dedup();
     bounds
