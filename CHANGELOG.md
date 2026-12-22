@@ -10,6 +10,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 Delu Sync is still switched off in beta and web builds; the sync entries change the builds where it is on.
 
+### Added
+
+- **A Delu Sync server you can run yourself.** One program and one folder, which
+  keeps every library over a restart. [How to run it](docs/sync-server.md).
+
 ### Changed
 
 - **Delu Sync asks before it sends deletions that would empty a library.** It now

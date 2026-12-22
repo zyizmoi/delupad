@@ -1,11 +1,8 @@
 //! Axum self-host adapter: translates HTTP into the core
-//! [`Request`] shape, calls [`crate::handle`] against a Mutex-held
-//! [`MemoryStore`], and translates [`Response`] back. Slice 5 ships this
-//! adapter with the in-memory store only — the binary refuses to start
-//! without an explicit `--ephemeral` acknowledgement, and says so in its
-//! startup line, so no self-hoster loses a vault on restart unknowingly.
-//! A durable SQLite store replaces the memory store later without protocol
-//! change.
+//! [`Request`] shape, has it answered, and translates [`Response`] back.
+//! The server answers from a data folder ([`DataDir`]) on one thread of its
+//! own, so disk work never blocks the sockets; tests may use the in-memory
+//! store instead.
 //!
 //! Adapter duties from the slice-5 requirements, all before the store is
 //! touched: a per-route body cap read through a counted stream (never a
@@ -15,12 +12,16 @@
 //! signed routes so unsigned traffic is refused `401` here instead of
 //! reaching the store; a per-vault budget for unauthenticated traffic and
 //! creation attempts; and a per-vault bad-signature budget counted after
-//! the core refuses. The operator-supplied `challenge_secret` is parsed
+//! the core refuses. The `challenge_secret` is parsed
 //! by [`crate::adapter_support::parse_challenge_secret`].
+//!
+//! These windows are in memory: a restart starts the minute again. The
+//! core's per-vault windows and the bad-signature counts are also in the
+//! data folder once they are busy.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
@@ -34,10 +35,14 @@ use futures::StreamExt as _;
 use crate::adapter_support::{
     BAD_SIG_PER_SOURCE_PER_MIN, CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CORS_EXPOSE_HEADERS,
     SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for, canonical_vault_id, cors_allowed_origin,
-    default_cors_origins, is_creation, signature_shape_ok, signed_route, source_key, unauth_class,
-    vault_segment,
+    default_cors_origins, is_bad_signature, is_creation, signature_shape_ok, signed_route,
+    source_key, unauth_class, vault_segment,
 };
+use crate::disk::DataDir;
 use crate::{MemoryStore, Request, Response, ServerConfig, handle};
+
+/// How often an idle server purges deleted vaults and expired pairings.
+const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_hours(1);
 
 /// Hard bound on throttle-table entries (live sources + vaults in the
 /// current window). A new key at the bound is refused, never inserted:
@@ -64,46 +69,121 @@ struct Throttle {
     swept_window: u64,
 }
 
-/// Shared adapter state: config, the in-memory store, the OS-random source
+/// Work for the thread that owns the data folder.
+type Job = Box<dyn FnOnce(&mut DataDir) + Send>;
+
+/// The thread that owns the data folder. It stops, and lets the folder go,
+/// once every handle to it is dropped.
+#[derive(Clone)]
+struct Disk(mpsc::Sender<Job>);
+
+impl Disk {
+    fn start(mut data: DataDir) -> std::io::Result<Self> {
+        let (jobs, queue) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("delu-sync-disk".into())
+            .spawn(move || {
+                for job in queue {
+                    job(&mut data);
+                }
+            })?;
+        Ok(Self(jobs))
+    }
+
+    /// `None` only if the thread is gone.
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut DataDir) -> T + Send + 'static,
+    ) -> Option<T> {
+        let (answer, done) = tokio::sync::oneshot::channel();
+        self.0
+            .send(Box::new(move |data| {
+                let _ = answer.send(work(data));
+            }))
+            .ok()?;
+        done.await.ok()
+    }
+}
+
+#[derive(Clone)]
+enum Backend {
+    /// Lost on restart: for tests.
+    Memory(Arc<Mutex<MemoryStore>>),
+    Disk(Disk),
+}
+
+/// The server's clock, Unix milliseconds.
+type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+/// Shared adapter state: config, the store, the OS-random source
 /// the core draws pairing ids from, the throttle windows, and the
 /// optional single trusted reverse proxy whose `X-Forwarded-For` is
 /// honoured for the source key.
 #[derive(Clone)]
 pub struct AxumState {
     config: Arc<ServerConfig>,
-    store: Arc<std::sync::Mutex<MemoryStore>>,
-    rng: Arc<std::sync::Mutex<OsRandomSource>>,
-    throttle: Arc<std::sync::Mutex<Throttle>>,
+    backend: Backend,
+    clock: Clock,
+    rng: Arc<Mutex<OsRandomSource>>,
+    throttle: Arc<Mutex<Throttle>>,
     trusted_proxy: Option<IpAddr>,
     /// CORS allowlist (slice 6): the local dev port defaults plus operator
     /// additions (`DELU_SYNC_CORS_ORIGINS`, main.rs), echoed exactly.
     cors_origins: Arc<Vec<String>>,
 }
-impl AxumState {
-    /// Builds state from a server config (the store starts empty, no
-    /// trusted proxy).
-    #[must_use]
-    pub fn new(config: ServerConfig) -> Self {
-        Self::with_trusted_proxy(config, None)
-    }
 
-    /// Builds state honouring `X-Forwarded-For` only when the direct
-    /// peer is exactly `trusted_proxy`. Default (and recommended unless
-    /// a proxy really fronts the binary): `None` — forwarded headers
-    /// are ignored, so they cannot be spoofed to dodge the throttle.
-    #[must_use]
-    pub fn with_trusted_proxy(config: ServerConfig, trusted_proxy: Option<IpAddr>) -> Self {
+impl AxumState {
+    fn new(config: ServerConfig, backend: Backend) -> Self {
         Self {
             config: Arc::new(config),
-            store: Arc::new(std::sync::Mutex::new(MemoryStore::new())),
-            rng: Arc::new(std::sync::Mutex::new(OsRandomSource::new())),
-            throttle: Arc::new(std::sync::Mutex::new(Throttle::default())),
-            trusted_proxy: trusted_proxy.map(|ip| match ip {
-                IpAddr::V6(v6) => v6.to_canonical(),
-                v4 @ IpAddr::V4(_) => v4,
-            }),
+            backend,
+            clock: Arc::new(now_ms),
+            rng: Arc::new(Mutex::new(OsRandomSource::new())),
+            throttle: Arc::new(Mutex::new(Throttle::default())),
+            trusted_proxy: None,
             cors_origins: Arc::new(default_cors_origins().to_vec()),
         }
+    }
+
+    /// The server over its data folder.
+    ///
+    /// # Errors
+    /// If the thread that does the disk work cannot start.
+    pub fn durable(config: ServerConfig, data: DataDir) -> std::io::Result<Self> {
+        Ok(Self::new(config, Backend::Disk(Disk::start(data)?)))
+    }
+
+    /// A server that forgets everything when it stops: for tests only.
+    #[must_use]
+    pub fn in_memory(config: ServerConfig) -> Self {
+        Self::new(config, Backend::Memory(Arc::default()))
+    }
+
+    /// The same store and throttles under another configuration.
+    #[must_use]
+    pub fn with_config(mut self, config: ServerConfig) -> Self {
+        self.config = Arc::new(config);
+        self
+    }
+
+    /// Replaces the wall clock (tests).
+    #[must_use]
+    pub fn with_clock(mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
+        self.clock = Arc::new(clock);
+        self
+    }
+
+    /// Honours `X-Forwarded-For` only when the direct peer is exactly
+    /// `trusted_proxy`. Default (and recommended unless a proxy really
+    /// fronts the binary): `None` — forwarded headers are ignored, so they
+    /// cannot be spoofed to dodge the throttle.
+    #[must_use]
+    pub fn with_trusted_proxy(mut self, trusted_proxy: Option<IpAddr>) -> Self {
+        self.trusted_proxy = trusted_proxy.map(|ip| match ip {
+            IpAddr::V6(v6) => v6.to_canonical(),
+            v4 @ IpAddr::V4(_) => v4,
+        });
+        self
     }
 
     /// Adds operator CORS origins to the defaults (the binary's
@@ -116,6 +196,31 @@ impl AxumState {
             self.cors_origins = Arc::new(origins);
         }
         self
+    }
+
+    /// Runs `work` on the data folder, between requests. `None` for an
+    /// in-memory server.
+    pub async fn with_data<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut DataDir) -> T + Send + 'static,
+    ) -> Option<T> {
+        match &self.backend {
+            Backend::Memory(_) => None,
+            Backend::Disk(disk) => disk.run(work).await,
+        }
+    }
+
+    /// Sweeps the data folder now and then every hour, for as long as the
+    /// future is polled.
+    pub async fn sweep_forever(self) {
+        let mut every = tokio::time::interval(SWEEP_EVERY);
+        loop {
+            every.tick().await;
+            let now = (self.clock)();
+            if self.with_data(move |data| data.sweep(now)).await.is_none() {
+                return;
+            }
+        }
     }
 }
 
@@ -248,10 +353,7 @@ fn window_of(now: i64) -> u64 {
 /// oldest-window entry instead of refusing new keys (N3).
 fn throttle_allow(state: &AxumState, key: &ThrottleKey, limit: u32, now: i64) -> bool {
     let window = window_of(now);
-    let mut throttle = state
-        .throttle
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut throttle = lock(&state.throttle);
     if window != throttle.swept_window {
         throttle.map.retain(|_, (w, _)| *w + 1 >= window);
         throttle.swept_window = window;
@@ -280,10 +382,7 @@ fn throttle_allow(state: &AxumState, key: &ThrottleKey, limit: u32, now: i64) ->
 /// Current count for a key without counting (auth-failure pre-check).
 fn throttle_count(state: &AxumState, key: &ThrottleKey, now: i64) -> u32 {
     let window = window_of(now);
-    let throttle = state
-        .throttle
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let throttle = lock(&state.throttle);
     throttle
         .map
         .get(key)
@@ -441,7 +540,7 @@ async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) ->
         source_ip = forwarded;
     }
     let source = source_key(&source_ip.to_string());
-    let now = now_ms();
+    let now = (state.clock)();
     let cap = body_cap_for(&method, &path);
     if is_creation(&method, &path) {
         return dispatch_creation(&state, &mut req, method, path, headers, &source, cap, now).await;
@@ -497,7 +596,7 @@ async fn dispatch_creation(
             "The request signature did not verify.",
         );
     }
-    run_core(state, method, path, headers, body, now)
+    run_core(state, method, path, headers, body, source, now).await
 }
 
 /// Signed routes: refuse unsigned traffic here (401, store untouched)
@@ -555,7 +654,7 @@ async fn dispatch_signed(
         Ok(body) => body,
         Err(error) => return body_error_response(error),
     };
-    let response = run_core_inner(state, method, path, headers, body, now);
+    let response = run_core_inner(state, method, path, headers, body, source, now).await;
     if response.status == 401 && is_bad_signature(&response.body) {
         let _ = throttle_allow(state, &bad_sig_key, BAD_SIG_PER_SOURCE_PER_MIN, now);
     }
@@ -582,7 +681,7 @@ async fn dispatch_other(
     if let Some(class) = unauth_class(&method, &path) {
         if !throttle_allow(
             state,
-            &ThrottleKey::Source(source, class),
+            &ThrottleKey::Source(source.clone(), class),
             class.limit(),
             now,
         ) {
@@ -603,59 +702,63 @@ async fn dispatch_other(
         Ok(body) => body,
         Err(error) => return body_error_response(error),
     };
-    run_core(state, method, path, headers, body, now)
+    run_core(state, method, path, headers, body, &source, now).await
 }
 
-fn is_bad_signature(body: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(body)
-        .is_ok_and(|value| value["error"]["code"].as_str() == Some("bad_signature"))
-}
-
-fn run_core(
+async fn run_core(
     state: &AxumState,
     method: String,
     path: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    source: &str,
     now: i64,
 ) -> HttpResponse {
-    to_http(run_core_inner(state, method, path, headers, body, now))
+    to_http(run_core_inner(state, method, path, headers, body, source, now).await)
 }
 
-fn run_core_inner(
+async fn run_core_inner(
     state: &AxumState,
     method: String,
     path: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    source: &str,
     now: i64,
 ) -> Response {
-    let core_request = Request {
+    let request = Request {
         method,
         path,
         headers,
         body,
     };
-    let mut store = state
-        .store
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut rng = state
-        .rng
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    handle(&mut *store, &state.config, core_request, now, &mut *rng)
+    let config = state.config.clone();
+    let rng = state.rng.clone();
+    match &state.backend {
+        Backend::Memory(store) => {
+            handle(&mut *lock(store), &config, request, now, &mut *lock(&rng))
+        }
+        Backend::Disk(disk) => {
+            let source = source.to_owned();
+            disk.run(move |data| {
+                data.handle(&config, request, Some(&source), now, &mut *lock(&rng))
+            })
+            .await
+            .unwrap_or_else(|| {
+                Response::json(
+                    503,
+                    serde_json::json!({"error": {"code": "internal_error", "message": "The server is stopping."}}),
+                )
+            })
+        }
+    }
 }
 
-// No background purge sweep here: the Store trait offers no vault
-// enumeration, and the handler purges an expired tombstone lazily on
-// access (`load_vault` calls `purge_if_due`). The Worker adapter's
-// per-vault DO alarm drives `purge_if_due` proactively instead.
-// Expired pairing sessions need no task either: the handler prunes
-// them on every `POST /pairings` and caps live sessions per vault
-// (C02-01 review), and this adapter's store is the ephemeral
-// in-memory one, so idle-vault rows die with the process. The Worker
-// DO alarm sweeps them proactively for hosted vaults.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn to_http(response: Response) -> HttpResponse {
     let status = StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -675,7 +778,7 @@ mod tests {
     use super::*;
 
     fn test_state() -> AxumState {
-        AxumState::new(ServerConfig {
+        AxumState::in_memory(ServerConfig {
             origin: "http://127.0.0.1:8787".into(),
             creation_gate: crate::CreationGate::Closed,
             limits: crate::Limits::default(),

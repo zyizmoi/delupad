@@ -83,7 +83,7 @@ impl TestClient {
     }
 }
 fn app() -> axum::Router {
-    router(AxumState::new(ServerConfig {
+    router(AxumState::in_memory(ServerConfig {
         origin: "http://127.0.0.1:8787".into(),
         creation_gate: CreationGate::Open,
         limits: Limits::default(),
@@ -373,15 +373,15 @@ async fn missing_connect_info_is_refused() {
 #[tokio::test]
 async fn forwarded_for_counts_only_behind_the_trusted_proxy() {
     fn slot_app(trusted: Option<std::net::IpAddr>) -> axum::Router {
-        router(delu_sync_server::http_axum::AxumState::with_trusted_proxy(
-            ServerConfig {
+        router(
+            delu_sync_server::http_axum::AxumState::in_memory(ServerConfig {
                 origin: "http://127.0.0.1:8787".into(),
                 creation_gate: CreationGate::Open,
                 limits: Limits::default(),
                 challenge_secret: [7u8; 32],
-            },
-            trusted,
-        ))
+            })
+            .with_trusted_proxy(trusted),
+        )
     }
     async fn slot(app: &axum::Router, forwarded: &str) -> StatusCode {
         call(
@@ -577,15 +577,15 @@ async fn ipv4_mapped_sources_get_separate_buckets() {
 async fn trusted_proxy_matches_ipv4_mapped_peer() {
     // m1: on a dual-stack listener the peer is ::ffff:127.0.0.1; a
     // configured 127.0.0.1 trusted proxy must still match.
-    let app = router(AxumState::with_trusted_proxy(
-        ServerConfig {
+    let app = router(
+        AxumState::in_memory(ServerConfig {
             origin: "http://127.0.0.1:8787".into(),
             creation_gate: CreationGate::Open,
             limits: Limits::default(),
             challenge_secret: [7u8; 32],
-        },
-        Some("127.0.0.1".parse().unwrap()),
-    ));
+        })
+        .with_trusted_proxy(Some("127.0.0.1".parse().unwrap())),
+    );
     let peer: std::net::SocketAddr = "[::ffff:127.0.0.1]:4000".parse().unwrap();
     for _ in 0..60 {
         let (status, _) = call_with_ip(
@@ -639,15 +639,15 @@ async fn trusted_proxy_matches_ipv4_mapped_peer() {
 async fn forwarded_for_last_entry_is_the_source() {
     // v2: a client behind an appending proxy cannot spoof the first
     // entry; the last entry (appended by the trusted proxy) keys.
-    let app = router(AxumState::with_trusted_proxy(
-        ServerConfig {
+    let app = router(
+        AxumState::in_memory(ServerConfig {
             origin: "http://127.0.0.1:8787".into(),
             creation_gate: CreationGate::Open,
             limits: Limits::default(),
             challenge_secret: [7u8; 32],
-        },
-        Some("127.0.0.1".parse().unwrap()),
-    ));
+        })
+        .with_trusted_proxy(Some("127.0.0.1".parse().unwrap())),
+    );
     let peer: std::net::SocketAddr = "127.0.0.1:4000".parse().unwrap();
     for i in 0..60 {
         let (status, _) = call_with_ip(

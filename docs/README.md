@@ -6,6 +6,7 @@ Start with [CONSTITUTION.md](../CONSTITUTION.md) (the core values) and [spec/BRI
 |---|---|
 | [spec/BRIEF.md](spec/BRIEF.md) | The product, how it fits together, the files and formats, Delu, the design and the decisions that stand |
 | [spec/sync-protocol.md](spec/sync-protocol.md) | The on-disk sync contract, the merge rules and Delu Sync |
+| [sync-server.md](sync-server.md) | Running your own Delu Sync server: start, data, TLS, backup, restore, update |
 | [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Crates, the app, the editing flow, undo and rendering |
 | [architecture/FORMAT.md](architecture/FORMAT.md) | The library layout, per-device metadata, Markdown and DocxXML files, version history |
 | [architecture/network.md](architecture/network.md) | Every path that can reach a network, and the platform hardening |
