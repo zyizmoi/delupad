@@ -25,6 +25,32 @@ struct Remembered {
 
 impl gpui::Global for Remembered {}
 
+/// A whole note's `blocks` under its title, as `leaving::copied` heads the text.
+pub(crate) fn titled(
+    mut blocks: Vec<delu_doc::model::Block>,
+    title: &str,
+) -> Vec<delu_doc::model::Block> {
+    use delu_doc::model::{Block, BlockKind};
+    let title = title.trim();
+    let headed = blocks.first().is_some_and(|b| {
+        matches!(b.kind, BlockKind::Heading { level: 1, .. }) && b.text.plain_text().trim() == title
+    });
+    if !title.is_empty() && !headed {
+        let kind = BlockKind::Heading {
+            level: 1,
+            seq_auto: false,
+        };
+        blocks.insert(
+            0,
+            Block {
+                kind,
+                ..Block::text(title)
+            },
+        );
+    }
+    blocks
+}
+
 /// Holds `blocks` as what the copy `text` stands for.
 pub(crate) fn remember(text: &str, blocks: Vec<delu_doc::model::Block>, cx: &mut gpui::App) {
     let doc = delu_doc::model::Document {

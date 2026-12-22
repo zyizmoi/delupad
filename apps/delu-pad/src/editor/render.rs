@@ -2751,16 +2751,20 @@ impl Editor {
                 });
             }
         }
-        // 阅读位置: the document reopens where it was left. Applied here, after
-        // the rows are known, because the item count is what `scroll_to` clamps
-        // against.
-        if let Some((ix, y)) = self.restore_top.take()
-            && ix < keys.len()
-        {
-            self.page.scroll_to(ListOffset {
+        // 阅读位置: the document reopens where it was left, or at its top when all of it
+        // fits. Applied here, after the rows are known, because the item count is what
+        // `scroll_to` clamps against. A page rebuilt under the reader only keeps its place.
+        let row = |(ix, y): (usize, f32)| {
+            (ix < keys.len()).then(|| ListOffset {
                 item_ix: ix,
                 offset_in_item: px(y),
-            });
+            })
+        };
+        if let Some(top) = self.restore_top.take().and_then(row) {
+            self.page.reopen_at(top);
+        }
+        if let Some(top) = self.keep_top.take().and_then(row) {
+            self.page.scroll_to(top);
         }
         self.items = items;
         self.item_keys = keys;

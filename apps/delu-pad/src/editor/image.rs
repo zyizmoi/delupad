@@ -2605,8 +2605,10 @@ impl Editor {
             .ok()
             .and_then(|r| r.with_guessed_format().ok())
             .and_then(|r| r.format());
+        // (the web's files are in memory, where this reader cannot look: the name's own ending)
         let ext = fmt
             .and_then(|f| f.extensions_str().first().copied())
+            .or_else(|| path.extension().and_then(|e| e.to_str()))
             .unwrap_or("png");
         let place = crate::save::ask(&format!("image.{ext}"), cx);
         let bg = cx.background_executor().clone();
@@ -2900,6 +2902,7 @@ impl Editor {
                     f: fn(&mut Editor, &mut Window, &mut Context<Editor>)| {
             div()
                 .id(key)
+                .debug_selector(move || key.into())
                 .size(px(28.))
                 .mx(px(4.))
                 .rounded(px(ROW_RADIUS))
