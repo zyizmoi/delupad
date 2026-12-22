@@ -37,8 +37,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   Tensions count the same way.
 - Back from Tensions returns to the Graph as you left it.
 - Phones: the Loose notes list fits the screen.
-- A narrower Graph window keeps both Links and Table, and Find as a button.
-- Tab reaches the Connections panel, and Escape returns to the note.
+- A narrower Graph window keeps Links, Table and Find, and Close stays on screen.
+  Where the bar has no room, Table shows as its icon and Tensions moves into the
+  three-dot menu.
+- Tab reaches the Connections panel, its cards' menus included, and Escape returns
+  to the note.
 - With no AI set up, Delu says so in the same words everywhere, and **Argue back**
   leads to Set up.
 - Long quotes end with an ellipsis instead of running past the edge.
@@ -196,7 +199,10 @@ the builds where it is on.
   not shown, and stays in the file when you edit the line.
 - A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
   is a formula when you type it, paste it or open a file. Amounts such as
-  `$5 and $10` stay as text.
+  `$5 and $10`, `$.50 and $.75` or `$5-$10` stay as text.
+- Pasting formatted text that holds a formula keeps its headings, lists, links
+  and bold. Formulas drawn by web pages (KaTeX, MathJax 4) paste as formulas
+  instead of being lost.
 - **Delu Sync carries on after your server is restored from a backup.** A device
   that had seen newer changes stops before it sends anything and offers **Merge
   and sync**: nothing is deleted, and notes changed in two places keep both

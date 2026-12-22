@@ -10,7 +10,7 @@ const PHONE: (f32, f32) = (390., 844.);
 const DESK: (f32, f32) = (1280., 800.);
 
 /// An old-format note file: its title and one paragraph.
-fn old_note(title: &str, block: delu_doc::model::Block) -> String {
+pub(super) fn old_note(title: &str, block: delu_doc::model::Block) -> String {
     delu_doc::docxml::serialize(&delu_doc::model::Document {
         title: delu_doc::model::RichText::plain(title),
         blocks: vec![block],

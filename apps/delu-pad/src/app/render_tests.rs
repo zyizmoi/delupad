@@ -700,6 +700,21 @@ fn draw_graph_until_ready(cx: &mut VisualTestContext, ws: &Entity<Workspace>, si
     panic!("the Graph did not build and lay out");
 }
 
+/// [`draw_graph_until_ready`] for what reads the built graph with the Graph shut, the Connections
+/// panel above all: only the open Graph asks for a layout, so there is none to wait for.
+fn draw_until_graph_built(cx: &mut VisualTestContext, ws: &Entity<Workspace>, size: (f32, f32)) {
+    use crate::delu_graph::model::Phase;
+    for _ in 0..1000 {
+        draw(cx, ws, size);
+        if ws.read_with(cx, |w, cx| w.graph.read(cx).status().phase == Phase::Ready) {
+            draw(cx, ws, size);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("the graph did not build");
+}
+
 /// Debug-build overflow check: the child's painted box must lie inside its parent's, with half a
 /// pixel of slack for the layout's rounding. Tagged selectors only; a text run GPUI paints has no
 /// box of its own, so the pair is the nearest box that clips it.

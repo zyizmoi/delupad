@@ -14,7 +14,7 @@ use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
-use crate::ui::TitleBarExt;
+use crate::ui::{TipExt, TitleBarExt};
 
 impl Workspace {
     /// How many relations of one filter the scene holds, all of them (before the
@@ -113,6 +113,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        // the compact bar says where Tensions is, as it is drawn
+        let was_in_menu = self.gx.more.tensions.take().is_some();
         // The wide form is used only when every part drawn in it fits the pane
         // (measured below, from the parts list itself -- F8; a fixed minimum
         // kept being forgotten whenever a part was added). A narrower pane (a
@@ -140,7 +142,6 @@ impl Workspace {
         let tchip = |id: &'static str,
                      label: &str,
                      count: String,
-                     show_count: bool,
                      on: bool,
                      m: Mode,
                      cx: &mut Context<Self>| {
@@ -168,7 +169,7 @@ impl Workspace {
                 .cursor_pointer()
                 .child(kg_plum(20.))
                 .child(label.to_owned())
-                .when(show_count, |d| d.child(num(count)))
+                .child(num(count))
                 .on_click(cx.listener(move |w, _, _, cx| {
                     let to = if w.gx.mode == m { Mode::Graph } else { m };
                     w.gx.card = 0;
@@ -229,7 +230,8 @@ impl Workspace {
         // the element is drawn with), so the sum below -- the wide/compact
         // switch -- can never forget a part (F8: three fixed-minimum bugs).
         let touch = crate::delu_mobile::touch_targets();
-        let make_layout = |cx: &mut Context<Self>| {
+        // `icon_only`: the Table segment without its word, named by its tooltip instead
+        let make_layout = |icon_only: bool, cx: &mut Context<Self>| {
             let segment = |id: &'static str, on: bool| {
                 div()
                     .id(id)
@@ -266,7 +268,15 @@ impl Workspace {
                 .child(
                     segment("lay-table", table)
                         .child(icon("dl-table", 14., c(Token::Ink2)))
-                        .child("Table")
+                        .map(|d| {
+                            if icon_only {
+                                d.role(gpui::Role::Button)
+                                    .aria_label("Table")
+                                    .tip("Table", None)
+                            } else {
+                                d.child("Table")
+                            }
+                        })
                         .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx))),
                 )
         };
@@ -387,7 +397,7 @@ impl Workspace {
                 parts.push((scope_w, make_scope(cx).into_any_element()));
             }
             parts.push((220., make_find(false, cx).into_any_element()));
-            parts.push((layout_w, make_layout(cx).into_any_element()));
+            parts.push((layout_w, make_layout(false, cx).into_any_element()));
             parts.push((0., div().flex_1().into_any_element()));
             parts.push((
                 tchip_w("Tensions", &tens_text),
@@ -395,7 +405,6 @@ impl Workspace {
                     "tb-tens",
                     "Tensions",
                     tens_text.clone(),
-                    true,
                     mode == Mode::Tensions,
                     Mode::Tensions,
                     cx,
@@ -431,19 +440,61 @@ impl Workspace {
             let title_gap = !(phone && mode == Mode::Tensions);
             let leading =
                 crate::shell::chrome::leading(self, toggle, !phone, title_gap, group_dx, cx);
+            // What the bar needs with every part at its own width. Where the pane has less,
+            // Table is its icon alone and Tensions is a row of the three-dot menu
+            // (DESIGN.md §11, Chrome), so nothing is squeezed or pushed off the window.
+            let tight = !phone && {
+                let size = if touch { 14.5 } else { 13. };
+                let title_w = match mode {
+                    Mode::Graph | Mode::Table => text_w("Graph", size, FontWeight(600.)),
+                    Mode::Tensions => {
+                        text_w("Graph", size, FontWeight(400.))
+                            + 8.
+                            + 16.
+                            + 8.
+                            + text_w("Tensions", size, FontWeight(600.))
+                    }
+                };
+                let mut widths = vec![
+                    crate::shell::chrome::leading_w(toggle.is_some(), true),
+                    title_w,
+                    scope_w,
+                    if touch { 44. } else { 28. }, // Find
+                    layout_w,
+                    tchip_w("Tensions", &tens_text),
+                    28., // the three dots
+                    crate::shell::chrome::target(),
+                ];
+                widths.extend(show_pen.then_some(28.));
+                let needed = f32::from(crate::shell::chrome::lead())
+                    + f32::from(crate::shell::chrome::bar_pr())
+                    + widths.iter().sum::<f32>()
+                    + f32::from(crate::shell::chrome::gap()) * (widths.len() - 1) as f32;
+                pane_w < needed
+            };
+            if tight {
+                self.gx.more.tensions.set(Some(tens_text.clone()));
+            }
+            // the menu is built before the bar: one that is open hears of the change
+            if tight != was_in_menu && self.gx.more.open {
+                cx.defer_in(window, |_, _, cx| cx.notify());
+            }
             // the phone's view switch lives in its filter sheet, so its bar keeps the title
             // and its empty strip drags the window (owner's chrome rule); a tablet keeps the tabs
-            let tabs = div().flex().items_center().gap(px(6.)).when(!phone, |d| {
-                d.child(tchip(
-                    "tb-tens",
-                    "Tensions",
-                    tens_text.clone(),
-                    pane_w >= 760.,
-                    mode == Mode::Tensions,
-                    Mode::Tensions,
-                    cx,
-                ))
-            });
+            let tabs = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .when(!phone && !tight, |d| {
+                    d.child(tchip(
+                        "tb-tens",
+                        "Tensions",
+                        tens_text.clone(),
+                        mode == Mode::Tensions,
+                        Mode::Tensions,
+                        cx,
+                    ))
+                });
             return div()
                 .id("gx-top")
                 .debug_selector(|| "gx-top".into())
@@ -497,6 +548,7 @@ impl Workspace {
                         d.child(
                             icon_btn("gx-find-btn", "dl-search")
                                 .debug_selector(|| "gx-find-btn".into())
+                                .flex_none()
                                 .size(px(if touch { 44. } else { 28. }))
                                 .on_click(cx.listener(|w, _, window, cx| {
                                     w.gx_find_ensure(window, cx);
@@ -505,12 +557,16 @@ impl Workspace {
                                 })),
                         )
                     })
-                    .child(make_layout(cx))
+                    .child(make_layout(tight, cx))
                 })
-                .child(tabs)
+                // an empty box would still take a gap
+                .when(!tight, |d| d.child(tabs))
                 .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
                 .child(self.gx_more_button(if phone { 44. } else { 28. }, cx))
                 .child(crate::shell::chrome::close(self, "graph-close", cx));
+        }
+        if was_in_menu && self.gx.more.open {
+            cx.defer_in(window, |_, _, cx| cx.notify());
         }
         div()
             .id("gx-top")

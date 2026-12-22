@@ -310,6 +310,11 @@ fn case(cx: &mut TestAppContext, kind: Kind, way: Way, pressed: &str) {
     let mut other;
     let w = if way == Way::SecondWindow {
         other = second(&mut first);
+        // the app's windows share one set of settings: an AI set up for one is set up for both
+        // (with none, Argue back leads to Set up instead)
+        if kind == Kind::Delus {
+            mock_bridge(&other.ws, &mut other.cx);
+        }
         &mut other
     } else {
         &mut first
