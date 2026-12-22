@@ -1266,3 +1266,104 @@ fn formulas_take_the_size_of_the_text_around_them(cx: &mut TestAppContext) {
         "{small} to {large} with the text at {setting}"
     );
 }
+
+/// Hands the note in `ws` a paste as the platform delivers one (the web's `paste` event), with
+/// the formatted flavour beside the text, and gives back the note's blocks: their kind and text.
+fn platform_paste(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    text: &str,
+    html: &str,
+) -> Vec<(crate::model::BlockKind, String)> {
+    let string = gpui::ClipboardString::new(text.into()).with_html(html.into());
+    let item = gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::String(string)],
+    };
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            window.focus(&gpui::Focusable::focus_handle(e, cx), cx);
+            gpui::EntityInputHandler::paste(e, item, window, cx);
+        })
+    });
+    draw(cx, ws, (1440., 900.));
+    ed.read_with(cx, |e, _| {
+        let mut blocks = vec![];
+        e.core.doc.for_each_block(|b| {
+            let formulas: String = b
+                .text
+                .spans()
+                .filter_map(|(_, m)| m.inline.as_ref().and_then(|i| i.equation()))
+                .map(|src| format!(" [{src}]"))
+                .collect();
+            blocks.push((
+                b.kind.clone(),
+                b.text.text.replace('\u{fffc}', "") + &formulas,
+            ));
+        });
+        blocks.retain(|(_, text)| !text.is_empty());
+        blocks
+    })
+}
+
+/// What a browser hands over for a copied page: its words, and beside them the formatted flavour.
+const COPIED_TEXT: &str = "Shopping\nPears\nWash them\nThe area is $x^2$ here.";
+const COPIED_HTML: &str = "<h2>Shopping</h2><ul><li>Pears</li></ul><ol><li>Wash them</li></ol>\
+                           <p>The area is $x^2$ here.</p>";
+
+/// The platform's own paste keeps headings, lists and formulas, as ⌘V does everywhere else.
+#[gpui::test]
+fn a_platform_paste_keeps_headings_lists_and_formulas(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "");
+    draw(cx, &ws, (1440., 900.));
+    // words without a formula in them: the formatted flavour says what they are
+    let (words, _) = COPIED_TEXT.rsplit_once('\n').expect("lines");
+    let (page, _) = COPIED_HTML.split_once("<p>").expect("a paragraph");
+    let blocks = platform_paste(&ws, cx, words, page);
+    assert!(
+        matches!(
+            blocks.as_slice(),
+            [
+                (BlockKind::Heading { level: 2, .. }, a),
+                (BlockKind::Bullet, b),
+                (BlockKind::Ordered { .. }, c),
+            ] if a == "Shopping" && b == "Pears" && c == "Wash them"
+        ),
+        "{blocks:?}"
+    );
+    let blocks = platform_paste(
+        &ws,
+        cx,
+        "The area is $x^2$ here.",
+        "<p>The area is x2 here.</p>",
+    );
+    assert!(
+        blocks.iter().any(|(_, text)| text.ends_with("[x^2]")),
+        "{blocks:?}"
+    );
+}
+
+/// Paste as plain text stays plain: ⇧ held with ⌘ keeps the words and drops the formatting.
+#[gpui::test]
+fn a_plain_platform_paste_stays_plain(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "");
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_modifiers_change(gpui::Modifiers {
+        shift: true,
+        platform: true,
+        ..Default::default()
+    });
+    let blocks = platform_paste(&ws, cx, COPIED_TEXT, COPIED_HTML);
+    assert!(
+        blocks.iter().all(|(kind, _)| *kind == BlockKind::Text),
+        "{blocks:?}"
+    );
+    assert!(
+        blocks
+            .iter()
+            .any(|(_, text)| text == "The area is $x^2$ here."),
+        "{blocks:?}"
+    );
+}
