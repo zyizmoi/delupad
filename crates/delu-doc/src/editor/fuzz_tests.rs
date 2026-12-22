@@ -1060,12 +1060,18 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             let Some(frame) = c.plan_move_frame((a, b), to) else {
                 return format!("plan_move_frame({a:?}, {b:?}, {to:?}) = None");
             };
-            let was = c.doc.clone();
+            // By generation: "x" typed over an "x" leaves the text as it was.
+            let was = c.generation;
             if rng.chance(30) {
                 c.insert_text("x");
             }
-            let typed = c.doc != was;
+            let typed = c.generation != was;
+            let held = c.after_move(&frame);
             let moved = c.commit_move_frame(&frame);
+            assert_eq!(held.is_some(), moved.is_some(), "held and dropped differ");
+            if let Some(held) = held {
+                assert!(held.doc == c.doc, "the held picture is not the drop");
+            }
             format!(
                 "commit_move_frame({a:?}, {b:?}, {to:?}, typed: {typed}) = {}",
                 moved.is_some()
@@ -2355,6 +2361,73 @@ fn random_edits_vim_keys() {
     for seed in seeds {
         run_vim(seed, keys);
     }
+}
+
+/// Random moves on a randomly edited note: the held picture has the drop's blocks, in the
+/// drop's order, and a place in it reads back as the same character of the note as it is.
+fn run_held(seed: u64) {
+    let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut c = Core::new(seed_doc(seed));
+    let mut vim = super::vim::VimState::default();
+    let mut base = Core::new(c.doc.clone());
+    for _ in 0..rng.below(20) {
+        step(&mut c, &mut rng, &mut vim, &mut base);
+    }
+    for _ in 0..40 {
+        c.block_sel = None;
+        c.cell_sel = None;
+        let ids: Vec<BlockId> = c
+            .units()
+            .iter()
+            .filter(|u| u.text && u.id != TITLE)
+            .map(|u| u.id)
+            .collect();
+        if ids.len() < 2 {
+            return;
+        }
+        let a = random_pos(&c, &ids, &mut rng);
+        let b = random_pos(&c, &ids, &mut rng);
+        let to = random_pos(&c, &ids, &mut rng);
+        let at = format!("seed {seed}: ({a:?}, {b:?}) to {to:?}");
+        let Some(frame) = c.plan_move_frame((a, b), to) else {
+            continue;
+        };
+        let held = c.after_move(&frame).expect("a fresh frame");
+        for u in held.units().iter().filter(|u| u.text && u.id != TITLE) {
+            let text = &held.text_of(u.id).expect("a text unit").text;
+            for (o, ch) in text.char_indices() {
+                let Some(p) = frame.place_before(&c, Pos::new(u.id, o)) else {
+                    continue;
+                };
+                let was = c.text_of(p.block).map(|t| t.text.as_str());
+                if !ch.is_whitespace() {
+                    let read = was.and_then(|t| t.get(p.offset..)?.chars().next());
+                    assert_eq!(
+                        read,
+                        Some(ch),
+                        "{at}: {o} of {text:?} read at {p:?} of {was:?}"
+                    );
+                }
+            }
+        }
+        let mut dropped = c.clone();
+        dropped.commit_move_frame(&frame).expect("the drop");
+        assert!(
+            held.doc == dropped.doc,
+            "{at}: the held picture is not the drop"
+        );
+        assert!(
+            held.sel == dropped.sel,
+            "{at}: the held selection is not the drop's"
+        );
+        c = dropped;
+    }
+}
+
+#[test]
+fn the_held_picture_is_the_drop_over_random_moves() {
+    let fails = run_seeds(seeds_from_env(300), run_held);
+    assert!(fails.is_empty(), "{}", report(&fails));
 }
 
 #[test]

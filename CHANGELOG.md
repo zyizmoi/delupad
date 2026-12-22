@@ -55,6 +55,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Dragged paragraphs show where they will land.** While you hold several
+  paragraphs, or parts of them, the note shows them in their new place, as letting
+  go leaves it. Words dropped into a folded section open it, and a moved word stays
+  selected.
+- **Duplicating a code block's last line selects the copy,** and ⌘D with a second
+  caret inside the word no longer deletes twice.
 - Every button on the Graph can be reached with Tab, in the order you see them, and
   pressed with Return or Space. The arrow keys move between Links and Table, and
   between the side card's depths. Loose notes and the Table's rows are one Tab stop
