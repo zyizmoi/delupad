@@ -104,13 +104,7 @@ impl Editor {
         let Some(f) = self.find.take() else { return };
         // Leave the current hit selected.
         if let Some((id, r)) = f.current.and_then(|i| f.matches.get(i).cloned()) {
-            self.core.block_sel = None;
-            self.core.clear_extras();
-            self.core.sel = Selection {
-                anchor: Pos::new(id, r.start),
-                head: Pos::new(id, r.end),
-            };
-            self.toolbar_hidden = true;
+            self.select_hit(id, &r);
         }
         window.focus(&self.focus, cx);
         cx.notify();

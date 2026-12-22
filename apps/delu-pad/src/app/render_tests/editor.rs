@@ -3518,3 +3518,34 @@ fn a_finger_s_selection_ends_the_column_up_and_down_keep(cx: &mut TestAppContext
     assert_eq!(head.block, second);
     assert!(head.offset <= 14, "the word's column: {}", head.offset);
 }
+
+/// Closing find leaves its hit selected and no table cells painted over it.
+#[gpui::test]
+fn closing_find_drops_the_selected_table_cells(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\n| a | b |\n| --- | --- |\n| one | two |\n\nneedle\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            let cell = e
+                .core
+                .units()
+                .iter()
+                .find_map(|u| e.core.cell_edge_sel(u.id, true))
+                .expect("a table cell");
+            e.core.select_cells(cell);
+            e.open_find(false, window, cx);
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("needle");
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| ed.update(cx, |e, cx| e.close_find(window, cx)));
+    ed.read_with(cx, |e, _| {
+        assert_eq!(e.core.selected_text(), "needle");
+        assert!(e.core.cell_sel.is_none());
+    });
+}
