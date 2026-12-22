@@ -641,7 +641,7 @@ index c8c3b2272962c18d26ced988f6daef97b6b3aa2a..0fcd25ea7fb700508fd335e29f66137c
 +accesskit = "0.25.2"
 +accesskit_android = { version = "0.10.0", features = ["embedded-dex"] }
 diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
-index bd0342b1eb16a7d28872237bbb935e1439da5f72..8e9609b1e1076c873a7368df3ae42130a329f3bc 100644
+index 2b4674b2a37c71c301ecdc9186458b42d70a2e27..b809811b1e96060634e8e5f543c31b28f9d99ac0 100644
 --- a/crates/gpui_platform_android/src/android.rs
 +++ b/crates/gpui_platform_android/src/android.rs
 @@ -2,6 +2,7 @@
