@@ -123,6 +123,7 @@ mod note_sheet;
 mod on_top;
 mod outline_sheet;
 mod page_keys;
+mod page_picture;
 mod pick_view;
 mod picked;
 mod plural;

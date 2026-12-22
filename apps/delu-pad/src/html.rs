@@ -51,8 +51,6 @@ hr { border: none; height: 2px; margin: 11px 0; background: radial-gradient(circ
 .img { margin: 13px 0; }
 .img img { max-width: 100%; vertical-align: top; border-radius: 5px; }
 .img .cap { margin-top: 6px; }
-.crop { display: inline-block; overflow: hidden; max-width: 100%; vertical-align: top; border-radius: 5px; }
-.crop img { max-width: none; border-radius: 0; }
 table { border-collapse: separate; border-spacing: 0; margin: 16px 0; table-layout: fixed; max-width: 100%; }
 td, th { border-right: 1px solid rgba(0,0,0,0.09); border-bottom: 1px solid rgba(0,0,0,0.09); padding: 9px 10px; font-size: 14px; line-height: 20px; vertical-align: top; text-align: left; font-weight: normal; }
 tr:first-child > * { border-top: 1px solid rgba(0,0,0,0.09); }
@@ -97,7 +95,7 @@ fn page(doc: &Document, opts: &Options) -> String {
     );
     let budget = std::cell::Cell::new(IMAGE_BUDGET);
     if let Some(c) = &doc.cover
-        && let Some(uri) = data_uri(&c.src, &budget)
+        && let Some(uri) = data_uri(&c.src, None, &budget)
     {
         let _ = write!(
             out,
@@ -283,14 +281,13 @@ impl Writer<'_> {
             BlockKind::Image {
                 src,
                 width,
-                height,
                 caption,
                 crop,
                 ..
             } => {
                 let _ = write!(out, "<div class=\"img\"{align}>");
-                match data_uri(src, &self.budget) {
-                    Some(uri) => out.push_str(&image(&uri, *width, *height, *crop)),
+                match data_uri(src, *crop, &self.budget) {
+                    Some(uri) => out.push_str(&image(&uri, *width)),
                     None => {
                         let _ = write!(
                             out,
@@ -462,23 +459,12 @@ impl Writer<'_> {
     }
 }
 
-fn image(uri: &str, width: Option<f32>, height: Option<f32>, crop: Option<[f32; 4]>) -> String {
-    match (crop, width, height) {
-        (Some([l, t, r, b]), Some(w), Some(h)) if r > l && b > t => {
-            let (fw, fh) = (w / (r - l), h / (b - t));
-            format!(
-                "<span class=\"crop\" style=\"width:{w:.0}px;height:{h:.0}px\"><img src=\"{uri}\" style=\"width:{fw:.1}px;height:{fh:.1}px;margin-left:{:.1}px;margin-top:{:.1}px\"></span>",
-                -l * fw,
-                -t * fh
-            )
-        }
-        _ => {
-            let size = width
-                .map(|w| format!(" style=\"width:{w:.0}px\""))
-                .unwrap_or_default();
-            format!("<img src=\"{uri}\"{size}>")
-        }
-    }
+/// `width` is the shown width of what the block shows: a crop is already cut out of the pixels.
+fn image(uri: &str, width: Option<f32>) -> String {
+    let size = width
+        .map(|w| format!(" style=\"width:{w:.0}px\""))
+        .unwrap_or_default();
+    format!("<img src=\"{uri}\"{size}>")
 }
 
 /// Percent-encodes the characters that could break out of a CSS `url('…')`
@@ -498,26 +484,13 @@ fn css_url_escape(src: &str) -> String {
     out
 }
 
-/// Whether `s` is well-formed base64 (alphabet, padding, length): a syntax
-/// check only, no decode, so validating a large inlined image costs no
-/// second copy of it (A14-01).
-fn valid_base64(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if !bytes.len().is_multiple_of(4) {
-        return false;
-    }
-    let pad = bytes.iter().rev().take_while(|&&b| b == b'=').count();
-    pad <= 2
-        && bytes[..bytes.len() - pad]
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'+' || *b == b'/')
-}
-
 /// An image source as a data URI: local files, and remote images already
-/// downloaded for display. Other remote images stay links (escaped for the
-/// CSS/attribute contexts they land in). `budget` is the page's remaining
-/// inlined bytes: past it, `None` (the caller shows the placeholder).
-fn data_uri(src: &str, budget: &std::cell::Cell<usize>) -> Option<String> {
+/// downloaded for display, both as [`page_picture`](crate::page_picture) lets them out.
+/// Other remote images stay links (escaped for the CSS/attribute contexts
+/// they land in) unless cropped, since a link cannot be cut. `budget` is the
+/// page's remaining inlined bytes: past it, `None` (the caller shows the
+/// placeholder).
+fn data_uri(src: &str, crop: Option<[f32; 4]>, budget: &std::cell::Cell<usize>) -> Option<String> {
     use base64::Engine;
     if src.starts_with("data:") {
         let encoded = [
@@ -530,9 +503,13 @@ fn data_uri(src: &str, budget: &std::cell::Cell<usize>) -> Option<String> {
         ]
         .iter()
         .find_map(|prefix| src.strip_prefix(prefix))?;
-        return (encoded.len() <= 28 * 1024 * 1024 && valid_base64(encoded))
-            .then(|| src.to_string())
-            .filter(|uri| take_budget(budget, uri.len()));
+        if encoded.len() > 28 * 1024 * 1024 {
+            return None;
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .ok()?;
+        return inline_picture(&bytes, crop, budget);
     }
     let remote = src.starts_with("http://") || src.starts_with("https://");
     let path = if remote {
@@ -542,13 +519,19 @@ fn data_uri(src: &str, budget: &std::cell::Cell<usize>) -> Option<String> {
     };
     let Some(bytes) = path.and_then(|p| crate::store::read_bounded(&p, 20 * 1024 * 1024).ok())
     else {
-        return remote.then(|| css_url_escape(src));
+        return (remote && crate::editor::image::valid_crop(crop).is_none())
+            .then(|| css_url_escape(src));
     };
-    let mime = match image::guess_format(&bytes) {
-        Ok(f) => f.to_mime_type(),
-        Err(_) if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") => "image/svg+xml",
-        Err(_) => "image/png",
-    };
+    inline_picture(&bytes, crop, budget)
+}
+
+fn inline_picture(
+    bytes: &[u8],
+    crop: Option<[f32; 4]>,
+    budget: &std::cell::Cell<usize>,
+) -> Option<String> {
+    use base64::Engine;
+    let (mime, bytes) = crate::page_picture::for_page(bytes, crop)?;
     let uri = format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -703,12 +686,16 @@ mod tests {
     #[test]
     fn exports_reject_active_data_and_unsafe_links() {
         let budget = || std::cell::Cell::new(IMAGE_BUDGET);
-        assert!(data_uri("data:text/html;base64,PHNjcmlwdD4=", &budget()).is_none());
-        assert!(data_uri("data:image/svg+xml;base64,PHN2Zz4=", &budget()).is_none());
-        assert!(data_uri("data:image/png;base64,\" onerror=\"alert(1)", &budget()).is_none());
-        assert!(data_uri("data:image/png;base64,aGVsbG8=", &budget()).is_some());
+        let uri = |src: &str| data_uri(src, None, &budget());
+        assert!(uri("data:text/html;base64,PHNjcmlwdD4=").is_none());
+        assert!(uri("data:image/svg+xml;base64,PHN2Zz4=").is_none());
+        assert!(uri("data:image/png;base64,\" onerror=\"alert(1)").is_none());
+        // Base64 that is not a picture does not go out as one.
+        assert!(uri("data:image/png;base64,aGVsbG8=").is_none());
+        let png = data_uri_of("image/png", &two_colours(image::ImageFormat::Png));
+        assert!(uri(&png).is_some());
         // A exhausted page budget leaves the image out (A14-01).
-        assert!(data_uri("data:image/png;base64,aGVsbG8=", &std::cell::Cell::new(4)).is_none());
+        assert!(data_uri(&png, None, &std::cell::Cell::new(4)).is_none());
         let mut text = RichText::default();
         text.push(
             "click",
@@ -775,6 +762,94 @@ mod tests {
         assert!(
             !h.contains("onerror") && !h.contains("vertical-align:top"),
             "{h}"
+        );
+    }
+
+    /// 32×16, the left half red and the right half green (the split is on a JPEG block edge).
+    fn two_colours(format: image::ImageFormat) -> Vec<u8> {
+        let im = image::RgbImage::from_fn(32, 16, |x, _| {
+            image::Rgb(if x < 16 { [255, 0, 0] } else { [0, 255, 0] })
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(im)
+            .write_to(&mut out, format)
+            .unwrap();
+        out.into_inner()
+    }
+
+    fn data_uri_of(mime: &str, bytes: &[u8]) -> String {
+        use base64::Engine;
+        let b = base64::engine::general_purpose::STANDARD.encode(bytes);
+        format!("data:{mime};base64,{b}")
+    }
+
+    fn page_of_picture(src: String, crop: Option<[f32; 4]>) -> String {
+        let block = Block::new(
+            BlockKind::Image {
+                src_kind: "src".into(),
+                src,
+                width: Some(20.),
+                height: Some(20.),
+                caption: None,
+                crop,
+            },
+            RichText::default(),
+        );
+        let doc = Document {
+            title: RichText::plain("T"),
+            blocks: vec![block],
+            ..Default::default()
+        };
+        to_html(&doc, &Options { sub_pages: &[] })
+    }
+
+    /// The bytes of the one picture a page holds.
+    fn picture_in(page: &str) -> Vec<u8> {
+        use base64::Engine;
+        let (_, rest) = page.split_once(";base64,").expect("a picture");
+        let (b64, _) = rest.split_once('"').unwrap();
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap()
+    }
+
+    /// What is cropped away is not in the page at all, so not in a PDF made of it either.
+    #[test]
+    fn a_cropped_picture_leaves_the_cut_part_behind() {
+        for (mime, format) in [
+            ("image/png", image::ImageFormat::Png),
+            ("image/jpeg", image::ImageFormat::Jpeg),
+        ] {
+            let src = data_uri_of(mime, &two_colours(format));
+            let page = page_of_picture(src, Some([0., 0., 0.5, 1.]));
+            let shown = image::load_from_memory(&picture_in(&page)).unwrap();
+            assert_eq!((shown.width(), shown.height()), (16, 16), "{mime}");
+            assert!(
+                shown.to_rgb8().pixels().all(|p| p[0] > 200 && p[1] < 60),
+                "{mime}: green is left"
+            );
+            assert!(page.contains("style=\"width:20px\""), "{page}");
+        }
+    }
+
+    /// A photo's location and camera data never reach the page.
+    #[test]
+    fn a_photo_goes_out_without_its_location_or_camera() {
+        let jpeg = two_colours(image::ImageFormat::Jpeg);
+        // An APP1 Exif segment right after the start marker, as a camera writes it.
+        let secret = b"Exif\0\0MM\0*\0\0\0\x08\0\0DECOY-GPS-DECOY-CAMERA";
+        let mut tagged = jpeg[..2].to_vec();
+        tagged.extend_from_slice(&[0xFF, 0xE1]);
+        tagged.extend_from_slice(&(secret.len() as u16 + 2).to_be_bytes());
+        tagged.extend_from_slice(secret);
+        tagged.extend_from_slice(&jpeg[2..]);
+        let page = page_of_picture(data_uri_of("image/jpeg", &tagged), None);
+        let out = picture_in(&page);
+        assert!(!out.windows(5).any(|w| w == b"DECOY"));
+        // Nothing was encoded again: the pixels are the file's own.
+        assert_eq!(
+            image::load_from_memory(&out).unwrap().to_rgb8(),
+            image::load_from_memory(&jpeg).unwrap().to_rgb8()
         );
     }
 
