@@ -516,15 +516,15 @@ pub fn is_synced(path: &str) -> bool {
     true
 }
 
-/// How many files this round would delete on the other devices: synced
+/// The files this round would delete on the other devices: synced
 /// files gone from this folder and unchanged elsewhere (an edit there
 /// beats the delete, §4). A file whose bytes now sit under a new name
 /// was renamed or moved, not deleted.
-fn outgoing_deletes(
-    base: &BTreeMap<String, ManifestEntry>,
+fn outgoing_deletes<'a>(
+    base: &'a BTreeMap<String, ManifestEntry>,
     local: &BTreeMap<String, LocalFile>,
     theirs: &BTreeMap<String, ManifestEntry>,
-) -> usize {
+) -> Vec<&'a str> {
     let mut moved: HashMap<&str, usize> = HashMap::new();
     for (path, file) in local {
         if !base.contains_key(path) {
@@ -542,7 +542,34 @@ fn outgoing_deletes(
             }
             _ => true,
         })
-        .count()
+        .map(|(path, _)| path.as_str())
+        .collect()
+}
+
+/// Whether `path` is one the person sees in the folder: a note or a file
+/// of theirs, not one in a hidden folder (`.delu/`, `.assets/`).
+fn is_shown(path: &str) -> bool {
+    !path.split('/').any(|part| part.starts_with('.'))
+}
+
+/// The deletes and the synced files they are counted against, when this
+/// round would delete all or most of them. The shown files are judged on
+/// their own first: a file manager that removes every note leaves the
+/// hidden folders, which must not make up for the notes.
+fn mass_delete(
+    outgoing: &[&str],
+    base: &BTreeMap<String, ManifestEntry>,
+    local: &BTreeMap<String, LocalFile>,
+) -> Option<(usize, usize)> {
+    let counted: [fn(&str) -> bool; 2] = [is_shown, |_| true];
+    counted.into_iter().find_map(|counts| {
+        let gone = outgoing.iter().filter(|path| counts(path)).count();
+        let synced = base.keys().filter(|path| counts(path)).count();
+        let none_left = !local.keys().any(|path| counts(path));
+        let every = gone > 0 && (gone == synced || none_left);
+        let most = gone >= MOST_DELETES_FLOOR && gone * 2 > synced;
+        (every || most).then_some((gone, synced))
+    })
 }
 
 fn state_key(vault: delu_crypt::VaultId) -> String {
@@ -2552,14 +2579,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // as "delete everything". It pauses before anything is applied
         // or sent, so the post-round Trash pass sees no diff either.
         let outgoing = outgoing_deletes(&state.snapshot, &local, &remote.files);
-        let base = state.snapshot.len();
-        let every = outgoing > 0 && (outgoing == base || local.is_empty());
-        let most = outgoing >= MOST_DELETES_FLOOR && outgoing * 2 > base;
-        if !self.allow_mass_delete && (every || most) {
-            return Err(EngineError::MassDeletePaused {
-                deletes: outgoing,
-                base,
-            });
+        if !self.allow_mass_delete
+            && let Some((deletes, base)) = mass_delete(&outgoing, &state.snapshot, &local)
+        {
+            return Err(EngineError::MassDeletePaused { deletes, base });
         }
         // Planner inputs are hash-only; texts load on demand for paths
         // both sides changed, through the loader map filled below.

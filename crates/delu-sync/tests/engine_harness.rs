@@ -861,6 +861,37 @@ fn a_new_note_does_not_hide_a_wiped_library() {
     );
 }
 
+/// Every note removed in a file manager leaves the hidden folders behind (comments, pictures).
+/// They do not make up for the notes.
+#[test]
+fn hidden_files_left_behind_do_not_hide_a_wiped_library() {
+    let h = Harness::new();
+    let mut stores = Stores::new();
+    let files = [
+        "a.md",
+        "b.md",
+        ".delu/annotations/a.jsonl",
+        ".delu/annotations/b.jsonl",
+        ".delu/library/format.json",
+        ".assets/one.png",
+        ".assets/two.png",
+    ];
+    let mut pair = synced_pair(&h, &mut stores, &files);
+    remove(pair.vault_a, "a.md");
+    remove(pair.vault_a, "b.md");
+    let paused = futures::executor::block_on(pair.a.sync_round()).expect_err("pauses");
+    assert!(
+        matches!(
+            paused,
+            delu_sync::engine::EngineError::MassDeletePaused {
+                deletes: 2,
+                base: 2
+            }
+        ),
+        "{paused:?}"
+    );
+}
+
 /// Moving a folder keeps every note's text, so it is not a delete.
 #[test]
 fn a_renamed_folder_is_not_a_mass_delete() {
