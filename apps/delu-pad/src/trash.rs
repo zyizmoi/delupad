@@ -1482,6 +1482,7 @@ impl Workspace {
             Button::primary("confirm-ok")
         }
         .label(action)
+        .debug_name("confirm-ok")
         .relative()
         .children(crate::devtools::anchor_probe("confirm-ok"))
         .when(!danger, |b| b.autofocus());
