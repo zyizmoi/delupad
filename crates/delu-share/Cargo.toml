@@ -1,0 +1,25 @@
+[package]
+name = "delu-share"
+description = "Share a note by a read-only link: the link, the locked page and what the sharer sends the server (pure, wasm-clean)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+delu-crypt.workspace = true
+delu-ports = { path = "../delu-ports" }
+base64.workspace = true
+ed25519-dalek.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+delu-ports = { path = "../delu-ports", features = ["testing"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

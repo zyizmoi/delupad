@@ -1766,6 +1766,7 @@ dependencies = [
  "delu-native",
  "delu-ports",
  "delu-reader",
+ "delu-share",
  "delu-sync",
  "delu-sync-server",
  "delu-voice",
@@ -1856,6 +1857,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-share"
+version = "0.2.0-beta.4"
+dependencies = [
+ "base64 0.22.1",
+ "delu-crypt",
+ "delu-ports",
+ "ed25519-dalek",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "delu-share-reader"
+version = "0.2.0-beta.4"
+dependencies = [
+ "delu-share",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "delu-sync"
 version = "0.2.0-beta.4"
 dependencies = [
@@ -1888,6 +1912,7 @@ dependencies = [
  "bytes",
  "delu-crypt",
  "delu-ports",
+ "delu-share",
  "ed25519-dalek",
  "futures",
  "hmac 0.12.1",

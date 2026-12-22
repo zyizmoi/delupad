@@ -39,6 +39,7 @@ use crate::adapter_support::{
     signed_route, source_key, unauth_class, vault_segment,
 };
 use crate::disk::DataDir;
+use crate::share::Sharing;
 use crate::{MemoryStore, Request, Response, ServerConfig, handle};
 
 /// How often an idle server purges deleted vaults and expired pairings.
@@ -130,6 +131,8 @@ pub struct AxumState {
     /// CORS allowlist (slice 6): the local dev port defaults plus operator
     /// additions (`DELU_SYNC_CORS_ORIGINS`, main.rs), echoed exactly.
     cors_origins: Arc<Vec<String>>,
+    /// Read-only share links ([`crate::share`]); off unless given.
+    sharing: Option<Arc<Sharing>>,
 }
 
 impl AxumState {
@@ -142,7 +145,34 @@ impl AxumState {
             throttle: Arc::new(Mutex::new(Throttle::default())),
             trusted_proxy: None,
             cors_origins: Arc::new(default_cors_origins().to_vec()),
+            sharing: None,
         }
+    }
+
+    /// Serves share links too.
+    #[must_use]
+    pub fn with_sharing(mut self, sharing: Sharing) -> Self {
+        self.sharing = Some(Arc::new(sharing));
+        self
+    }
+
+    pub(crate) fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    /// The caller's throttle key: the socket peer, or what the one trusted proxy says it is.
+    pub(crate) fn source_of(
+        &self,
+        peer: Option<SocketAddr>,
+        headers: &[(String, String)],
+    ) -> Option<String> {
+        let mut source_ip = peer?.ip().to_canonical();
+        if self.trusted_proxy == Some(source_ip)
+            && let Some(forwarded) = forwarded_source(headers)
+        {
+            source_ip = forwarded;
+        }
+        Some(source_key(&source_ip.to_string()))
     }
 
     /// The server over its data folder.
@@ -217,6 +247,9 @@ impl AxumState {
         loop {
             every.tick().await;
             let now = (self.clock)();
+            if let Some(sharing) = self.sharing.clone() {
+                sharing.sweep(now).await;
+            }
             if self.with_data(move |data| data.sweep(now)).await.is_none() {
                 return;
             }
@@ -273,13 +306,11 @@ fn fill_from_urandom(dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
 /// Builds the router: one fallback handler for the whole route table (the
 /// core owns routing), behind the CORS middleware (slice 6).
 pub fn router(state: AxumState) -> Router {
-    Router::new()
-        .fallback(dispatch)
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            cors_middleware,
-        ))
-        .with_state(state)
+    let mut router = Router::new().fallback(dispatch).with_state(state.clone());
+    if let Some(sharing) = &state.sharing {
+        router = router.merge(crate::share::router(Arc::clone(sharing), state.clone()));
+    }
+    router.layer(axum::middleware::from_fn_with_state(state, cors_middleware))
 }
 
 /// CORS for the web client (slice 6): a preflight from an allowlisted
@@ -526,20 +557,17 @@ async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) ->
         .collect();
     // Source identity: the socket peer. No ConnectInfo is a wiring bug
     // (bare oneshot) — refuse rather than share one "unknown" bucket.
-    let Some(peer) = req.extensions().get::<ConnectInfo<SocketAddr>>() else {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0);
+    let Some(source) = state.source_of(peer, &headers) else {
         return json_error(
             503,
             "internal_error",
             "Missing connection info; refusing the request.",
         );
     };
-    let mut source_ip = peer.0.ip().to_canonical();
-    if state.trusted_proxy == Some(source_ip)
-        && let Some(forwarded) = forwarded_source(&headers)
-    {
-        source_ip = forwarded;
-    }
-    let source = source_key(&source_ip.to_string());
     let now = (state.clock)();
     let cap = body_cap_for(&method, &path);
     let response = if is_creation(&method, &path) {

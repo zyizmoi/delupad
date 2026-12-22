@@ -10,6 +10,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **Read-only share links, server side.** A sync server built with
+  `crates/delu-sync-server/scripts/build.sh` can keep them. The app cannot make
+  links yet.
+
 - **Whole words in Chinese and Japanese.** A double-click or a long press takes the
   whole word instead of one character, and dragging on takes whole words. Option or
   Ctrl with the arrows, deleting a word and Vim's word keys stop at the same places.
@@ -71,8 +75,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Settings → General no longer has **Quick new (⌘N)**: every new note is Markdown,
   so it did nothing.
 - Getting started → **Open** works in a library that has folders but no notes.
-- A PDF or printout no longer holds the cut-away part of a cropped picture, or a
-  photo's location and camera details.
+- A PDF or printout no longer holds the cut-away part of a cropped picture, a
+  photo's location and camera details, or an SVG drawing that names files on your
+  computer.
 - The close button on the first Getting started screen is no longer hidden under
   the sample page.
 - Linux without a keyring, and on the web: a key kept only until you quit is no

@@ -43,6 +43,7 @@ pub use envelope::{
 pub use error::Error;
 pub use hash::{
     ContentHash, b64_decode, b64_encode, content_hash, hex_decode, hex_encode, sha256_hex,
+    share_piece_id,
 };
 pub use ids::{BlobId, PairingId, VaultId};
 pub use keychain::{
