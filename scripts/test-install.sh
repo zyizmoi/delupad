@@ -376,6 +376,35 @@ wait "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=""
 pass "Linux: refuses to overwrite while the installed copy is running"
 
+# A missing keyring is one note after the install, never a stop. The bus is a fake dbus-send
+# whose answers are the names it is given.
+fake_bus() {
+  # $1 = folder, $2 = names running, $3 = names that can be started, or "none" for no bus at all
+  mkdir -p "$1"
+  if [ "$2" = none ]; then
+    printf '#!/bin/sh\nexit 1\n' >"$1/dbus-send"
+  else
+    printf '#!/bin/sh\ncase "$*" in\n*ListActivatableNames*) names="%s" ;;\n*) names="%s" ;;\nesac\nfor n in $names; do printf "      string \\"%%s\\"\\n" "$n"; done\n' "$3" "$2" >"$1/dbus-send"
+  fi
+  chmod +x "$1/dbus-send"
+}
+cp "$WORK/SHA256SUMS.good" "$PUB/SHA256SUMS"
+keyring_case() {
+  # $1 = case name, $2 = running names, $3 = startable names, $4 = how many note lines
+  local home="$WORK/lhome-keyring-$1" notes
+  mkdir -p "$home"
+  fake_bus "$WORK/bus-$1" "$2" "$3"
+  OUT=$(run_linux "$home" x86_64 PATH="$WORK/bus-$1:$PATH" 2>&1) || fail "Linux keyring case $1 did not install: $OUT"
+  [ -x "$home/.local/delupad.app/bin/delu-pad" ] || fail "Linux keyring case $1 did not install the programs"
+  notes=$(printf '%s\n' "$OUT" | grep -c "^Note: no keyring found" || true)
+  [ "$notes" = "$4" ] || fail "Linux keyring case $1 said $notes keyring lines, want $4: $OUT"
+}
+keyring_case none-found "org.freedesktop.DBus" "org.freedesktop.systemd1" 1
+keyring_case running "org.freedesktop.DBus org.freedesktop.secrets" "org.freedesktop.systemd1" 0
+keyring_case startable "org.freedesktop.DBus" "org.freedesktop.secrets" 0
+keyring_case no-bus none none 0
+pass "Linux: notes a missing keyring in one line, says nothing when one is there or the bus cannot be asked, and always installs"
+
 # --- truncated download does nothing -----------------------------------------
 DEST="$WORK/dest-truncated"
 mkdir -p "$DEST"

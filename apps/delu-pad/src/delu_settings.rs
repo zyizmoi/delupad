@@ -1196,6 +1196,10 @@ pub struct ReaderPrefs {
     /// store (the tokens stay there until a request needs one).
     #[serde(default)]
     pub chatgpt_signin: Option<ChatGptSignIn>,
+    /// The record was written by a launch with no keychain: its keys were held in memory and
+    /// went with it, so the next launch drops it (`key_state::at_launch`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keys_until_quit: bool,
     /// The consent sheet's answer, asked once ever for this library (ux-simplify slice 13):
     /// switching provider or note, or crossing the daily cap, never re-asks. Stored with the
     /// other local preferences; removing a key or “Forget consent” clears it.
@@ -1305,6 +1309,7 @@ impl Default for ReaderPrefs {
             opencode_not_available: None,
             key_hints: Vec::new(),
             chatgpt_signin: None,
+            keys_until_quit: false,
             consent_once: false,
             consent_declined: false,
             consent_version: 0,
@@ -1745,11 +1750,11 @@ pub(crate) fn consent_held(
         && choice.is_some_and(|c| c.keyed || c.chatgpt || p.is_dev_proxy())
 }
 
-/// [`consent_held`] from what Settings can see: the provider in use is a remote one and the
-/// once-ever answer is missing.
+/// [`consent_held`] from what Settings can see: a provider is in use, on this computer or not,
+/// and the once-ever answer is missing.
 #[must_use]
 pub(crate) fn settings_consent_held(prefs: &ReaderPrefs) -> bool {
-    in_use_provider(prefs).is_some_and(Provider::is_remote) && !prefs.is_confirmed()
+    in_use_provider(prefs).is_some() && !prefs.is_confirmed()
 }
 
 /// Whether `p` has what it needs to send: a key or sign-in of the person's own
@@ -2223,16 +2228,41 @@ type OpenKeychain = Box<
 >;
 
 /// The OS keychain behind [`Secrets`]'s native store, opened on its first use and not before.
-/// An open that fails because there is no keychain service falls back to memory for the
-/// session and says so ([`Keychain::is_session_only`]); any other failure is not remembered,
-/// so asking again opens again.
+/// An open that finds no keychain service falls back to memory and says so. While that fallback
+/// holds nothing, each use asks the system again, so a keyring that starts later is picked up;
+/// once a key is in memory it stays there until quit, because switching stores would lose it.
+/// Any other failure is not remembered, so asking again opens again.
+///
+/// The question is whether a Secret Service answers on the session bus, never which desktop
+/// runs: Zed asks the same way, per call (`oo7::Keyring::new()` in
+/// `gpui_platform_linux/src/linux/platform.rs`), where Electron apps such as VS Code pick a
+/// store by the desktop's name and can miss a keyring that is running.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) struct Keychain {
     open: OpenKeychain,
     opened: std::sync::Mutex<Option<Opened>>,
+    /// This platform may have no keychain service ([`keychain_may_be_absent`]).
+    may_be_absent: bool,
+    /// What the last open found ([`UNASKED`], [`KEYCHAIN`] or [`MEMORY`]), readable without
+    /// waiting for an open in progress.
+    found: std::sync::atomic::AtomicU8,
+    /// A key is held in the memory fallback.
+    holding: std::sync::atomic::AtomicBool,
     /// The fall back to memory happened and the key state has not been told yet.
     fell_back: std::sync::atomic::AtomicBool,
+    /// A keychain answered after the fall back and the key state has not been told yet.
+    came_back: std::sync::atomic::AtomicBool,
 }
+
+/// [`Keychain::found`]: nothing has asked yet.
+#[cfg(not(target_family = "wasm"))]
+const UNASKED: u8 = 0;
+/// [`Keychain::found`]: there is a keychain.
+#[cfg(not(target_family = "wasm"))]
+const KEYCHAIN: u8 = 1;
+/// [`Keychain::found`]: there is none, and keys are in memory.
+#[cfg(not(target_family = "wasm"))]
+const MEMORY: u8 = 2;
 
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone)]
@@ -2243,66 +2273,87 @@ struct Opened {
 
 #[cfg(not(target_family = "wasm"))]
 impl Keychain {
-    fn new(open: OpenKeychain) -> Self {
+    fn new(open: OpenKeychain, may_be_absent: bool) -> Self {
         Self {
             open,
             opened: std::sync::Mutex::new(None),
+            may_be_absent,
+            found: std::sync::atomic::AtomicU8::new(UNASKED),
+            holding: std::sync::atomic::AtomicBool::new(false),
             fell_back: std::sync::atomic::AtomicBool::new(false),
+            came_back: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Opened>> {
-        self.opened
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// The opened store, opening it now if nothing has yet. One caller opens at a time, so a
+    /// The store to use, `saving` a key into it or not. One caller opens at a time, so a
     /// second reader waits for the first one's answer instead of asking the system again.
-    fn opened(&self) -> Result<Opened, delu_ports::PortError> {
-        let mut slot = self.lock();
-        if let Some(o) = slot.as_ref() {
-            return Ok(o.clone());
+    fn opened(&self, saving: bool) -> Result<Opened, delu_ports::PortError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut slot = self
+            .opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let settled = slot
+            .as_ref()
+            .filter(|o| !o.session_only || self.holding.load(SeqCst));
+        let opened = match settled {
+            Some(o) => o.clone(),
+            None => match (self.open)() {
+                Ok(store) => {
+                    if slot.is_some() {
+                        self.came_back.store(true, SeqCst);
+                    }
+                    self.found.store(KEYCHAIN, SeqCst);
+                    Opened {
+                        store,
+                        session_only: false,
+                    }
+                }
+                Err(OpenFailure::NoService) => slot.clone().unwrap_or_else(|| {
+                    self.fell_back.store(true, SeqCst);
+                    self.found.store(MEMORY, SeqCst);
+                    Opened {
+                        store: std::sync::Arc::new(MemorySecretStore::new()),
+                        session_only: true,
+                    }
+                }),
+                // There is a keychain and it did not answer (locked). Not remembered: the
+                // next read opens again.
+                Err(OpenFailure::Unreachable(why)) => {
+                    if slot.take().is_some() {
+                        self.came_back.store(true, SeqCst);
+                    }
+                    self.found.store(KEYCHAIN, SeqCst);
+                    return Err(delu_ports::PortError::Io(why));
+                }
+            },
+        };
+        if saving && opened.session_only {
+            self.holding.store(true, SeqCst);
         }
-        match (self.open)() {
-            Ok(store) => {
-                let o = Opened {
-                    store,
-                    session_only: false,
-                };
-                *slot = Some(o.clone());
-                Ok(o)
-            }
-            Err(OpenFailure::NoService) => {
-                let o = Opened {
-                    store: std::sync::Arc::new(MemorySecretStore::new()),
-                    session_only: true,
-                };
-                *slot = Some(o.clone());
-                self.fell_back
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok(o)
-            }
-            // Not remembered: the next read opens again.
-            Err(OpenFailure::Unreachable(why)) => Err(delu_ports::PortError::Io(why)),
+        *slot = Some(opened.clone());
+        Ok(opened)
+    }
+
+    /// Where keys are kept, as far as is known. Never waits for an open in progress.
+    fn kept_in(&self) -> KeptIn {
+        match self.found.load(std::sync::atomic::Ordering::SeqCst) {
+            MEMORY => KeptIn::Session,
+            UNASKED if self.may_be_absent => KeptIn::Unknown,
+            _ => KeptIn::Keychain,
         }
     }
 
-    /// Whether the keychain could not be opened, so keys live in memory for the session.
-    /// False until the first read: nothing has tried it yet.
-    pub(crate) fn is_session_only(&self) -> bool {
-        self.lock().as_ref().is_some_and(|o| o.session_only)
-    }
-
-    /// Whether the keychain has been opened (or has fallen back), so where keys live is known.
-    fn is_opened(&self) -> bool {
-        self.lock().is_some()
-    }
-
-    /// True once after the keychain fell back to memory.
-    fn take_fell_back(&self) -> bool {
-        self.fell_back
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    /// Whether asking the system could change the answer: not asked yet, or no keychain and
+    /// nothing held in memory. Only where a keychain can be absent at all.
+    fn unsettled(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.may_be_absent
+            && match self.found.load(SeqCst) {
+                UNASKED => true,
+                MEMORY => !self.holding.load(SeqCst),
+                _ => false,
+            }
     }
 }
 
@@ -2312,20 +2363,20 @@ impl SecretStore for Keychain {
         &'a self,
         key: &'a str,
     ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
-        Box::pin(async move { self.opened()?.store.get(key).await })
+        Box::pin(async move { self.opened(false)?.store.get(key).await })
     }
     fn set<'a>(
         &'a self,
         key: &'a str,
         value: SecretValue,
     ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
-        Box::pin(async move { self.opened()?.store.set(key, value).await })
+        Box::pin(async move { self.opened(true)?.store.set(key, value).await })
     }
     fn delete<'a>(
         &'a self,
         key: &'a str,
     ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
-        Box::pin(async move { self.opened()?.store.delete(key).await })
+        Box::pin(async move { self.opened(false)?.store.delete(key).await })
     }
 }
 
@@ -2388,6 +2439,11 @@ impl<S> Cached<S> {
         self.seen
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Forgets every answer: the store underneath changed.
+    fn forget(&self) {
+        self.seen().clear();
     }
 }
 
@@ -2453,7 +2509,7 @@ impl Secrets {
                 delu_native::AI_KEYS_SERVICE,
                 delu_native::AI_KEYS_LEGACY_SERVICE,
             );
-            return Self::native(Box::new(move || {
+            let open: OpenKeychain = Box::new(move || {
                 delu_native::NativeSecretStore::open_migrating(service, legacy, None)
                     .map(|s| {
                         std::sync::Arc::new(s) as std::sync::Arc<dyn SecretStore + Send + Sync>
@@ -2468,7 +2524,8 @@ impl Secrets {
                             OpenFailure::Unreachable(e.to_string())
                         }
                     })
-            }));
+            });
+            return Self::native(open, keychain_may_be_absent());
         }
         Self::memory()
     }
@@ -2483,9 +2540,9 @@ impl Secrets {
 
     /// The native store over `open`, unopened.
     #[cfg(not(target_family = "wasm"))]
-    fn native(open: OpenKeychain) -> Self {
+    fn native(open: OpenKeychain, may_be_absent: bool) -> Self {
         Self {
-            store: Store::Native(Cached::new(Keychain::new(open))),
+            store: Store::Native(Cached::new(Keychain::new(open, may_be_absent))),
             keys: KeyState::default(),
         }
     }
@@ -2499,10 +2556,11 @@ impl Secrets {
     /// rule that only a request reads a key, and of a store that refuses.
     #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn over(store: std::sync::Arc<dyn SecretStore + Send + Sync>) -> Self {
-        Self::native(Box::new(move || Ok(store.clone())))
+        Self::native(Box::new(move || Ok(store.clone())), false)
     }
 
-    /// A native store whose open is `open`, for the tests of an open that fails.
+    /// A native store whose open is `open`, as on a desktop Linux session, for the tests of an
+    /// open that fails.
     #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn opening(
         open: impl Fn() -> Result<std::sync::Arc<dyn SecretStore + Send + Sync>, OpenFailure>
@@ -2510,7 +2568,7 @@ impl Secrets {
         + Sync
         + 'static,
     ) -> Self {
-        Self::native(Box::new(open))
+        Self::native(Box::new(open), true)
     }
 
     /// A store that counts how often the key store underneath is read, for tests of the rule
@@ -2543,25 +2601,42 @@ impl Secrets {
         match &self.store {
             Store::Memory(_) => KeptIn::Session,
             #[cfg(not(target_family = "wasm"))]
-            Store::Native(s) => {
-                if s.inner().is_session_only() {
-                    KeptIn::Session
-                } else if s.inner().is_opened() || !keychain_may_be_absent() {
-                    KeptIn::Keychain
-                } else {
-                    KeptIn::Unknown
-                }
-            }
+            Store::Native(s) => s.inner().kept_in(),
         }
     }
 
-    /// Tells the key state if the keychain just turned out not to exist.
-    fn check_fallback(&self) {
+    /// Whether looking for a keyring could change where keys are kept (desktop Linux only).
+    pub(crate) fn keyring_unsettled(&self) -> bool {
+        match &self.store {
+            Store::Memory(_) => false,
+            #[cfg(not(target_family = "wasm"))]
+            Store::Native(s) => s.inner().unsettled(),
+        }
+    }
+
+    /// Asks the system for its keychain, reading no secret and asking for no unlock. It talks
+    /// to the session bus, so it runs off the UI thread.
+    pub(crate) fn look_for_keyring(&self) {
         #[cfg(not(target_family = "wasm"))]
-        if let Store::Native(s) = &self.store
-            && s.inner().take_fell_back()
-        {
-            self.keys.learned_session_only();
+        if let Store::Native(s) = &self.store {
+            // A keychain that did not answer is asked again at the next use.
+            drop(s.inner().opened(false));
+            self.catch_up();
+        }
+    }
+
+    /// Tells the key state if the keychain just turned out not to exist, or to exist after all.
+    fn catch_up(&self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Store::Native(s) = &self.store {
+            use std::sync::atomic::Ordering::SeqCst;
+            if s.inner().fell_back.swap(false, SeqCst) {
+                self.keys.learned_session_only();
+            }
+            if s.inner().came_back.swap(false, SeqCst) {
+                s.forget();
+                self.keys.learned_keychain();
+            }
         }
     }
 }
@@ -2621,7 +2696,7 @@ impl SecretStore for Secrets {
         };
         Box::pin(async move {
             let got = read.await;
-            self.check_fallback();
+            self.catch_up();
             self.keys.learned_get(key, &got);
             got
         })
@@ -2639,7 +2714,7 @@ impl SecretStore for Secrets {
         };
         Box::pin(async move {
             let done = write.await;
-            self.check_fallback();
+            self.catch_up();
             self.keys.learned_set(key, &written, &done);
             done
         })
@@ -2655,7 +2730,7 @@ impl SecretStore for Secrets {
         };
         Box::pin(async move {
             let done = removal.await;
-            self.check_fallback();
+            self.catch_up();
             self.keys.learned_delete(key, &done);
             done
         })
@@ -3250,6 +3325,7 @@ impl ReaderUi {
     /// Opening the AI panel earns one fresh look (see `local_rechecked`).
     pub(crate) fn reset_recheck(&mut self) {
         self.local_rechecked = false;
+        self.keyring_looked = false;
     }
 }
 
@@ -3811,6 +3887,8 @@ pub(crate) struct SwitchUndo {
 
 /// The settings page's state that is not saved: the key store, the key field, the open menu.
 pub(crate) struct ReaderUi {
+    /// This opening of Delu AI (or of the tour's connect rows) has asked for a keyring.
+    keyring_looked: bool,
     /// The provider row being looked at (its detail is shown); `None` looks
     /// at the active provider. Looking never activates: a provider becomes
     /// active when connected, or when chosen while already connected.
@@ -3968,6 +4046,43 @@ fn ink(t: Token) -> Hsla {
 /// minimum, so a long sentence would stay on one line and run off the edge.
 /// The debug selector is the text itself: the QA probes find these lines by
 /// their words.
+fn until_quit_line(what: &str) -> Div {
+    row_text(format!("{what} kept until you quit"))
+        .text_size(px(12.5))
+        .line_height(px(18.))
+        .text_color(ink(Token::Ink3))
+}
+
+/// A provider row's second line. With `until_quit`, "kept until you quit" stays whole and
+/// what is before it, the model name last, shortens to fit: on the same line, or on a line of
+/// its own on a phone, which has no room for both.
+fn row_sub(sub: String, until_quit: bool, phone: bool) -> Div {
+    const SUFFIX: &str = " \u{b7} kept until you quit";
+    const BELOW: &str = "Kept until you quit";
+    if !until_quit {
+        let sel = sub.clone();
+        return div().debug_selector(move || sel).child(sub);
+    }
+    if phone {
+        let sel = sub.clone();
+        div()
+            .child(div().debug_selector(move || sel).truncate().child(sub))
+            .child(
+                div()
+                    .debug_selector(|| BELOW.into())
+                    .whitespace_nowrap()
+                    .child(BELOW),
+            )
+    } else {
+        let sel = format!("{sub}{SUFFIX}");
+        div()
+            .debug_selector(move || sel)
+            .flex()
+            .child(div().min_w_0().truncate().child(sub))
+            .child(div().flex_none().whitespace_nowrap().child(SUFFIX))
+    }
+}
+
 fn row_text(text: impl Into<SharedString>) -> Div {
     let text: SharedString = text.into();
     let sel = text.to_string();
@@ -4211,6 +4326,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         switch_gen: 0,
         focus_sentence: false,
         focus_leaves: false,
+        keyring_looked: false,
         model_open: false,
         model_filter: String::new(),
         advanced_open: false,
@@ -4224,6 +4340,26 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
 }
 
 impl Workspace {
+    /// On Linux, opening Delu AI or the tour's connect rows asks whether a keyring answers, so
+    /// the page can say where a key will be kept before one is typed. Once per opening.
+    fn reader_look_for_keyring(&self, cx: &mut Context<Self>) {
+        let store = secrets(cx);
+        if !store.keyring_unsettled()
+            || std::mem::replace(&mut cx.global_mut::<ReaderUi>().keyring_looked, true)
+        {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_spawn(async move { store.look_for_keyring() })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                w.reader_settle_saved_keys(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Starts the ChatGPT sign-in: opens the system browser and waits for the redirect off the UI thread.
     #[cfg(not(target_family = "wasm"))]
     fn chatgpt_sign_in(&mut self, cx: &mut Context<Self>) {
@@ -5540,7 +5676,7 @@ impl Workspace {
             StatusState::Offline => {
                 row_text("You're offline. Delu checks again when you're back.").into_any_element()
             }
-            StatusState::Fine if held && u.is_remote() => div()
+            StatusState::Fine if held => div()
                 .flex()
                 .items_center()
                 .flex_wrap()
@@ -5618,6 +5754,7 @@ impl Workspace {
         // Opening this page (or looking at the local row) looks once for a
         // server on this computer; the state flips synchronously here so
         // a re-render cannot spawn a second probe.
+        self.reader_look_for_keyring(cx);
         if let Some(generation) = begin_local_probe_if_due(cx) {
             let ws = cx.entity().downgrade();
             cx.spawn(async move |_, cx| {
@@ -6128,6 +6265,12 @@ impl Workspace {
         // grey status colour, with the worried sign beside the word
         // (DESIGN §3.4: no warning palette; ink, rules and words).
         let refused_sub = matches!(check, Some(KeyCheck::Refused)) && keyed && !viewed;
+        // A key or sign-in that goes at quit says so on its closed row; an open one says it
+        // where the key sits.
+        let until_quit = !viewed
+            && secrets.kept_in() == KeptIn::Session
+            && ((prefs.key_saved(q) && !builtin::present(q))
+                || (q == Provider::ChatGpt && signed_in));
         let t = td();
         let radius = if t { 10. } else { 6. };
         let sname = sentence_provider_name(q, prefs, found.as_ref());
@@ -6234,7 +6377,8 @@ impl Workspace {
                 .into_any_element(),
             RowRight::None => div().into_any_element(),
         };
-        let tile_mode = flow && delu_mobile::metrics::current() == Layout::Compact;
+        let phone = delu_mobile::metrics::current().phone();
+        let tile_mode = flow && phone;
         let head: AnyElement = if tile_mode {
             // the phone's two-column cards in Getting started (design: `.provgrid .pt`)
             // The right-side button is a sibling of the row head, never a
@@ -6310,28 +6454,18 @@ impl Workspace {
                                                     ink(Token::Ink),
                                                 ))
                                                 .child(
-                                                    div()
-                                                        .debug_selector({
-                                                            let t = sub.clone();
-                                                            move || t
-                                                        })
+                                                    row_sub(sub.clone(), until_quit, phone)
                                                         .font_weight(FontWeight(600.))
                                                         .text_size(px(12.))
                                                         .line_height(px(16.))
-                                                        .text_color(ink(Token::Ink))
-                                                        .child(div().child(sub.clone())),
+                                                        .text_color(ink(Token::Ink)),
                                                 )
                                                 .into_any_element()
                                         } else {
-                                            div()
-                                                .debug_selector({
-                                                    let t = sub.clone();
-                                                    move || t
-                                                })
+                                            row_sub(sub.clone(), until_quit, phone)
                                                 .text_size(px(12.))
                                                 .line_height(px(16.))
                                                 .text_color(ink(Token::Ink3))
-                                                .child(div().child(sub.clone()))
                                                 .into_any_element()
                                         }),
                                     ),
@@ -6437,28 +6571,18 @@ impl Workspace {
                                                     ink(Token::Ink),
                                                 ))
                                                 .child(
-                                                    div()
-                                                        .debug_selector({
-                                                            let t = sub.clone();
-                                                            move || t
-                                                        })
+                                                    row_sub(sub.clone(), until_quit, phone)
                                                         .font_weight(FontWeight(600.))
                                                         .text_size(px(if t { 12.5 } else { 12. }))
                                                         .line_height(px(16.8))
-                                                        .text_color(ink(Token::Ink))
-                                                        .child(sub),
+                                                        .text_color(ink(Token::Ink)),
                                                 )
                                                 .into_any_element()
                                         } else {
-                                            div()
-                                                .debug_selector({
-                                                    let t = sub.clone();
-                                                    move || t
-                                                })
+                                            row_sub(sub.clone(), until_quit, phone)
                                                 .text_size(px(if t { 12.5 } else { 12. }))
                                                 .line_height(px(16.8))
                                                 .text_color(ink(Token::Ink3))
-                                                .child(sub)
                                                 .into_any_element()
                                         }),
                                     ),
@@ -6588,7 +6712,9 @@ impl Workspace {
             // re-look flag here so begin_local_probe_if_due below re-probes
             // a settled state when the local row is the chosen one. The old
             // state stays on the tile until the answer lands.
-            cx.global_mut::<ReaderUi>().local_rechecked = false;
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.local_rechecked = false;
+            ui.keyring_looked = false;
             f
         };
         if first
@@ -6602,6 +6728,7 @@ impl Workspace {
         // One search, one state: showing the chosen local row opens the same
         // discovery the Settings page opens, first run included (the due
         // check flips Probing synchronously, so re-renders never re-spawn).
+        self.reader_look_for_keyring(cx);
         if let Some(generation) = begin_local_probe_if_due(cx) {
             cx.spawn(async move |this, cx| {
                 let _ = this.update(cx, |w, cx| w.spawn_local_probe(generation, cx));
@@ -6819,6 +6946,8 @@ impl Workspace {
         // row). A fact about the key, never a mood: Works only after the
         // provider answered, or a sign-in returned.
         let kept_in = secrets.kept_in();
+        // A key held only in memory is not saved, so no line says it is.
+        let held = kept_in == KeptIn::Session;
         let key_error = cx.global::<ReaderUi>().key_error.clone();
         let (line, good, retry): (Option<String>, bool, bool) = if let Some(e) = key_error {
             (Some(e), false, false)
@@ -6844,19 +6973,33 @@ impl Workspace {
                     false,
                 ),
                 Some(KeyCheck::Unconfirmed) => (
-                    Some("Saved, but Delupad could not confirm this key.".into()),
+                    Some(if held {
+                        "Delupad could not confirm this key.".into()
+                    } else {
+                        "Saved, but Delupad could not confirm this key.".into()
+                    }),
                     false,
                     true,
                 ),
-                Some(KeyCheck::NoNetwork) => {
-                    (Some("No internet. The key is saved.".into()), false, true)
-                }
+                Some(KeyCheck::NoNetwork) => (
+                    Some(if held {
+                        "No internet.".into()
+                    } else {
+                        "No internet. The key is saved.".into()
+                    }),
+                    false,
+                    true,
+                ),
                 Some(KeyCheck::TimedOut) => (Some("Checking timed out.".into()), false, true),
                 Some(KeyCheck::Unavailable) => {
                     (Some("The service is busy right now.".into()), false, true)
                 }
                 Some(KeyCheck::Unchecked) => (
-                    Some("Saved. Couldn't check it from the browser.".into()),
+                    Some(if held {
+                        "Couldn't check it from the browser.".into()
+                    } else {
+                        "Saved. Couldn't check it from the browser.".into()
+                    }),
                     false,
                     true,
                 ),
@@ -7230,6 +7373,9 @@ impl Workspace {
                                 .text_color(ink(Token::Ink3))
                                 .child("Use your own OpenAI API key instead. It is billed separately, per token."),
                         )
+                        .children(
+                            (kept_in == KeptIn::Session).then(|| until_quit_line("Key")),
+                        )
                         .into_any_element()
                 }))
                 .child(
@@ -7253,6 +7399,9 @@ impl Workspace {
                                 )
                                 .into_any_element()
                         })),
+                )
+                .children(
+                    (desktop && kept_in == KeptIn::Session).then(|| until_quit_line("Sign-in")),
                 )
                 .when_some(failed.clone(), |d, e| {
                     if limit_line {
@@ -7491,13 +7640,13 @@ impl Workspace {
         // Bare (Getting started) carries no fact line, and a failed save
         // shows none either: the status sentence above is the one truth
         // for what happened.
-        let help: Option<String> = if bare
-            || alpha_builtin
-            || store_failed
-            || p.caps().auth != Auth::ApiKey
-            || prefs.key_saved(p)
+        // A key that goes at quit is said wherever one is typed, the tour and a
+        // replacement included.
+        let help: Option<String> = if alpha_builtin || store_failed || p.caps().auth != Auth::ApiKey
         {
             None
+        } else if bare || prefs.key_saved(p) {
+            (kept_in == KeptIn::Session).then(|| "Key kept until you quit".to_owned())
         } else {
             let kept = match kept_in {
                 KeptIn::Session => "Key kept until you quit",
@@ -7586,11 +7735,10 @@ impl Workspace {
                     .into_any_element()
             }))
             .children(help.map(|h| {
-                div()
+                row_text(h)
                     .text_size(px(12.5))
                     .line_height(px(18.))
                     .text_color(ink(Token::Ink3))
-                    .child(h)
                     .into_any_element()
             }))
             .into_any_element()
@@ -8841,6 +8989,9 @@ impl Workspace {
                     );
             }
             col = col.child(key_row);
+            if secrets(cx).kept_in() == KeptIn::Session {
+                col = col.child(until_quit_line("Key"));
+            }
         }
         if let Some(why) = &error {
             col = col.child(
@@ -12521,8 +12672,8 @@ mod tests {
         };
         assert!(!local.is_confirmed(), "no sheet was ever answered");
         assert!(
-            !settings_consent_held(&local),
-            "a loopback server is never held"
+            settings_consent_held(&local),
+            "a model on this computer waits for the yes too"
         );
         let mut cloud = ReaderPrefs {
             provider: Provider::OpenAi,

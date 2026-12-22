@@ -751,11 +751,12 @@ impl Workspace {
             self.gs_open_without_library(cx);
             return;
         }
-        // The card is shown over a note only, so land on one first. From Settings, peek
+        // The card is shown over a note, so land on one first. From Settings, peek
         // where Back would go and open that note ourselves: stepping Back is deferred
         // (and on the web it is a browser-history step), so a step followed by an open
         // races itself and the load is dropped. From the library (no note behind
-        // Settings) the latest note opens instead (QA 17).
+        // Settings) the latest note opens instead (QA 17). A library with folders and no
+        // notes has none: the card shows as it is, and nothing is created.
         let note = if self.view == View::Settings {
             match self.nav_dest(crate::nav_history::Dir::Back) {
                 Some(crate::nav_history::Place::Note(id)) => Some(id),
@@ -768,10 +769,6 @@ impl Workspace {
         };
         if let Some(id) = note {
             self.open(&id, window, cx);
-        } else if self.view != View::Doc || self.editor.is_none() {
-            // No note to show it over: opening invisibly would leave it queued over
-            // whatever opens next, so say nothing and stay closed.
-            return;
         }
         self.gs_open_at(0, false, cx);
     }
@@ -1296,7 +1293,8 @@ impl Workspace {
         true
     }
 
-    /// Whether the card is on screen: flow open on a note, with no higher layer over it
+    /// Whether the card is on screen: flow open on a note (or in a library with none), with
+    /// no higher layer over it
     /// (consent above all). Hidden, never dismissed, under consent, so it resumes on the
     /// same screen when the sheet closes. Shared by the layer and the root key handler.
     pub(crate) fn gs_shown(&self, cx: &App, id: EntityId) -> bool {
@@ -1304,7 +1302,8 @@ impl Workspace {
         self.getting_started.open
             && (doc_ready
                 || self.getting_started.awaiting_create
-                || self.getting_started.materializing)
+                || self.getting_started.materializing
+                || self.shell_latest().is_none())
             && !crate::delu_consent::is_open(cx, id)
             && self.guide.is_none()
             && !self.search_open
@@ -2563,7 +2562,9 @@ impl Workspace {
                     .flex_none()
                     .relative()
                     .px(px(pad))
-                    .pt(px(pad))
+                    // The intro has no header over its body, so the body starts below the
+                    // close button (mock-up intro B: `--s7`), not under it.
+                    .pt(px(if numbered || compact { pad } else { 48. }))
                     .pb(px(if numbered { 10. } else { 0. }))
                     .child(header)
                     .child(
@@ -3088,6 +3089,7 @@ impl Workspace {
             .rounded(px(10.))
             .p(px(if compact { 16. } else { 24. }))
             .when(!compact, |d| d.min_h(px(170.)))
+            .when(live, |d| d.debug_selector(|| "gs-intro-page".into()))
             .child(sample_para(
                 &text[..shown_end],
                 Some(phrase),
