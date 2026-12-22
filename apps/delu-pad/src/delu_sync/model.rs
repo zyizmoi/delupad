@@ -153,9 +153,65 @@ pub(crate) fn outcome_sentence(
     parts.join(" ")
 }
 
+/// What the consent sheet says about the notes a joining device shares with the synced copy,
+/// before its first sync. None when there are none.
+pub(crate) fn join_preview_sentence(same: usize, differ: usize) -> Option<String> {
+    let head = match same + differ {
+        0 => return None,
+        1 => "1 note here is also in the synced copy.".to_owned(),
+        total => format!("{total} notes here are also in the synced copy."),
+    };
+    let rest = match (same, differ) {
+        (1, 0) => "It is the same and stays as it is.".to_owned(),
+        (_, 0) => "They are the same and stay as they are.".to_owned(),
+        (0, 1) => "It differs: the first sync keeps both versions inside the note, and you choose."
+            .to_owned(),
+        (0, _) => {
+            "They differ: the first sync keeps both versions inside each note, and you choose."
+                .to_owned()
+        }
+        _ => {
+            let same = match same {
+                1 => "1 is the same and stays as it is.".to_owned(),
+                n => format!("{n} are the same and stay as they are."),
+            };
+            let differ = match differ {
+                1 => "1 differs: the first sync keeps both versions inside the note".to_owned(),
+                n => format!("{n} differ: the first sync keeps both versions inside each note"),
+            };
+            format!("{same} {differ}, and you choose.")
+        }
+    };
+    Some(format!("{head} {rest}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn join_preview_sentences() {
+        assert_eq!(join_preview_sentence(0, 0), None);
+        assert_eq!(
+            join_preview_sentence(9, 3).unwrap(),
+            "12 notes here are also in the synced copy. 9 are the same and stay as they are. \
+             3 differ: the first sync keeps both versions inside each note, and you choose."
+        );
+        assert_eq!(
+            join_preview_sentence(1, 1).unwrap(),
+            "2 notes here are also in the synced copy. 1 is the same and stays as it is. \
+             1 differs: the first sync keeps both versions inside the note, and you choose."
+        );
+        assert_eq!(
+            join_preview_sentence(0, 1).unwrap(),
+            "1 note here is also in the synced copy. It differs: the first sync keeps both \
+             versions inside the note, and you choose."
+        );
+        assert_eq!(
+            join_preview_sentence(2, 0).unwrap(),
+            "2 notes here are also in the synced copy. They are the same and stay as they are."
+        );
+    }
 
     #[test]
     fn dates_are_civil_utc() {

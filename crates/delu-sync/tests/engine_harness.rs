@@ -575,6 +575,7 @@ fn edit_beats_delete() {
     round(&mut eb);
     futures::executor::block_on(vault_a.remove(&VaultPath::new("a.md").unwrap())).unwrap();
     seed(&vault_b, "a.md", b"edited instead\n");
+    ea.set_allow_mass_delete(true); // deleting the only note is meant here
     round(&mut ea);
     let report_b = round(&mut eb);
     assert!(
@@ -681,72 +682,292 @@ fn mass_delete_round_is_refused_until_intended_or_restored() {
     );
 }
 
-/// Spec §4 #12 / D2: the empty-scan mass-delete guard's floor is 8 synced
-/// paths: at the floor, deleting everything proceeds; past it, an empty
-/// scan pauses.
-#[test]
-fn mass_delete_guard_floor_boundary() {
-    fn emptied_round_pauses(notes: usize) -> bool {
-        let h = Harness::new();
-        let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
-        let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
-        let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
-        let mut rng_a = LcgRandom::new(11);
-        let mut rng_b = LcgRandom::new(22);
-        for i in 0..notes {
-            seed(
-                &vault_a,
-                &format!("note{i:02}.md"),
-                format!("note {i}\n").as_bytes(),
-            );
+/// Everything two paired devices keep between rounds, owned by the test.
+struct Stores {
+    secrets_a: MemorySecretStore,
+    secrets_b: MemorySecretStore,
+    state_a: MemorySyncStateStore,
+    state_b: MemorySyncStateStore,
+    vault_a: MemoryVault,
+    vault_b: MemoryVault,
+    rng_a: LcgRandom,
+    rng_b: LcgRandom,
+}
+
+impl Stores {
+    fn new() -> Self {
+        Self {
+            secrets_a: MemorySecretStore::new(),
+            secrets_b: MemorySecretStore::new(),
+            state_a: MemorySyncStateStore::new(),
+            state_b: MemorySyncStateStore::new(),
+            vault_a: MemoryVault::new(),
+            vault_b: MemoryVault::new(),
+            rng_a: LcgRandom::new(11),
+            rng_b: LcgRandom::new(22),
         }
-        let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-        let mut created = create_sync(&mut client_a);
-        let session_b = pair_b(
-            &h,
-            &secrets_a,
-            &secrets_b,
-            &mut rng_a,
-            &mut rng_b,
-            &mut created.session,
-        );
-        let mut ea = engine(
-            &h,
-            &secrets_a,
-            &vault_a,
-            &state_a,
-            &mut rng_a,
-            RecordingHistory::default(),
-            "Laptop",
-            created.session,
-        );
-        round(&mut ea);
-        let mut eb = engine(
-            &h,
-            &secrets_b,
-            &vault_b,
-            &state_b,
-            &mut rng_b,
-            RecordingHistory::default(),
-            "Phone",
-            session_b,
-        );
-        round(&mut eb);
-        for i in 0..notes {
-            futures::executor::block_on(
-                vault_a.remove(&VaultPath::new(format!("note{i:02}.md")).unwrap()),
-            )
-            .expect("remove");
-        }
-        matches!(
-            futures::executor::block_on(ea.sync_round()),
-            Err(delu_sync::engine::EngineError::MassDeletePaused { .. })
-        )
     }
-    assert!(!emptied_round_pauses(8), "at the floor, emptying proceeds");
+}
+
+type Device<'a> = SyncEngine<'a, MemoryVault, LcgRandom, RecordingHistory>;
+
+struct Pair<'a> {
+    a: Device<'a>,
+    b: Device<'a>,
+    vault_a: &'a MemoryVault,
+    vault_b: &'a MemoryVault,
+}
+
+/// Two devices that have both synced `files`, seeded on A.
+fn synced_pair<'a>(h: &'a Harness, s: &'a mut Stores, files: &[&str]) -> Pair<'a> {
+    for path in files {
+        seed(&s.vault_a, path, format!("the note {path}\n").as_bytes());
+    }
+    let mut pair = paired(h, s);
+    round(&mut pair.b);
+    pair
+}
+
+/// A has synced what its vault holds; B is enrolled and has not had a round.
+fn paired<'a>(h: &'a Harness, s: &'a mut Stores) -> Pair<'a> {
+    let mut client_a = h.client(&s.secrets_a, &mut s.rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        h,
+        &s.secrets_a,
+        &s.secrets_b,
+        &mut s.rng_a,
+        &mut s.rng_b,
+        &mut created.session,
+    );
+    let mut a = engine(
+        h,
+        &s.secrets_a,
+        &s.vault_a,
+        &s.state_a,
+        &mut s.rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut a);
+    let b = engine(
+        h,
+        &s.secrets_b,
+        &s.vault_b,
+        &s.state_b,
+        &mut s.rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    Pair {
+        a,
+        b,
+        vault_a: &s.vault_a,
+        vault_b: &s.vault_b,
+    }
+}
+
+fn remove(vault: &MemoryVault, path: &str) {
+    futures::executor::block_on(vault.remove(&VaultPath::new(path).unwrap())).expect("remove");
+}
+
+fn notes(count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("note{i:02}.md")).collect()
+}
+
+/// Syncs `count` notes to two devices, removes the first `gone` of them on A
+/// and reports the pause, if A's next round paused.
+fn pause_after_removing(count: usize, gone: usize) -> Option<(usize, usize)> {
+    let h = Harness::new();
+    let mut stores = Stores::new();
+    let names = notes(count);
+    let files: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut pair = synced_pair(&h, &mut stores, &files);
+    for path in files.iter().take(gone) {
+        remove(pair.vault_a, path);
+    }
+    match futures::executor::block_on(pair.a.sync_round()) {
+        Err(delu_sync::engine::EngineError::MassDeletePaused { deletes, base }) => {
+            // Nothing left this device: the other one keeps every note.
+            round(&mut pair.b);
+            for path in &files {
+                assert!(read(pair.vault_b, path).is_some(), "{path} kept on B");
+            }
+            Some((deletes, base))
+        }
+        Ok(_) => None,
+        Err(error) => panic!("round: {error}"),
+    }
+}
+
+/// A round that would remove every synced note pauses, whatever the count.
+#[test]
+fn removing_every_note_pauses_at_any_count() {
+    for count in [1, 2, 8, 9] {
+        assert_eq!(
+            pause_after_removing(count, count),
+            Some((count, count)),
+            "{count} notes"
+        );
+    }
+}
+
+/// Most notes going at once pauses too; a few going is an ordinary delete.
+#[test]
+fn removing_most_notes_pauses() {
+    assert_eq!(pause_after_removing(30, 29), Some((29, 30)));
+    assert_eq!(pause_after_removing(10, 6), Some((6, 10)));
+    assert_eq!(pause_after_removing(4, 3), Some((3, 4)));
+    assert_eq!(pause_after_removing(10, 5), None, "half is not most");
+    assert_eq!(pause_after_removing(3, 2), None, "two notes are not most");
+    assert_eq!(pause_after_removing(9, 1), None);
+}
+
+/// The person who really deletes their only note says so, and it syncs.
+#[test]
+fn a_confirmed_delete_of_the_only_note_syncs() {
+    let h = Harness::new();
+    let mut stores = Stores::new();
+    let mut pair = synced_pair(&h, &mut stores, &["only.md"]);
+    remove(pair.vault_a, "only.md");
+    futures::executor::block_on(pair.a.sync_round()).expect_err("pauses first");
+    pair.a.set_allow_mass_delete(true);
+    round(&mut pair.a);
+    round(&mut pair.b);
+    assert!(read(pair.vault_b, "only.md").is_none());
+}
+
+/// A new note does not make up for every synced one going.
+#[test]
+fn a_new_note_does_not_hide_a_wiped_library() {
+    let h = Harness::new();
+    let mut stores = Stores::new();
+    let mut pair = synced_pair(&h, &mut stores, &["a.md", "b.md"]);
+    remove(pair.vault_a, "a.md");
+    remove(pair.vault_a, "b.md");
+    seed(pair.vault_a, "new.md", b"new\n");
+    let paused = futures::executor::block_on(pair.a.sync_round()).expect_err("pauses");
     assert!(
-        emptied_round_pauses(9),
-        "past the floor, an empty scan pauses"
+        matches!(
+            paused,
+            delu_sync::engine::EngineError::MassDeletePaused {
+                deletes: 2,
+                base: 2
+            }
+        ),
+        "{paused:?}"
+    );
+}
+
+/// Moving a folder keeps every note's text, so it is not a delete.
+#[test]
+fn a_renamed_folder_is_not_a_mass_delete() {
+    let h = Harness::new();
+    let mut stores = Stores::new();
+    let files = ["old/a.md", "old/b.md", "old/c.md", "old/d.md"];
+    let mut pair = synced_pair(&h, &mut stores, &files);
+    for path in files {
+        let bytes = read(pair.vault_a, path).unwrap();
+        remove(pair.vault_a, path);
+        seed(pair.vault_a, &path.replace("old/", "new/"), &bytes);
+    }
+    round(&mut pair.a);
+    round(&mut pair.b);
+    for path in files {
+        assert!(read(pair.vault_b, path).is_none(), "{path}");
+        assert!(read(pair.vault_b, &path.replace("old/", "new/")).is_some());
+    }
+}
+
+/// A vault whose listing fails once armed: a folder that cannot be read.
+struct UnreadableVault {
+    inner: MemoryVault,
+    unreadable: AtomicBool,
+}
+
+impl Vault for UnreadableVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        if self.unreadable.load(Ordering::SeqCst) {
+            return Box::pin(async { Err(PortError::Io("cannot read the folder".into())) });
+        }
+        self.inner.list(prefix)
+    }
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        self.inner.read(path)
+    }
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write(path, bytes)
+    }
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.append(path, bytes)
+    }
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove(path)
+    }
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.rename(from, to)
+    }
+    fn stat<'a>(
+        &'a self,
+        path: &'a VaultPath,
+    ) -> PortFuture<'a, Result<delu_ports::Meta, PortError>> {
+        self.inner.stat(path)
+    }
+}
+
+/// A folder that cannot be read is an error, never a delete.
+#[test]
+fn an_unreadable_folder_never_deletes() {
+    let h = Harness::new();
+    let (secrets, state) = (MemorySecretStore::new(), MemorySyncStateStore::new());
+    let vault = UnreadableVault {
+        inner: MemoryVault::new(),
+        unreadable: AtomicBool::new(false),
+    };
+    seed(&vault.inner, "a.md", b"kept\n");
+    let mut rng = LcgRandom::new(11);
+    let mut client = h.client(&secrets, &mut rng, "Laptop");
+    let created = create_sync(&mut client);
+    let mut device = SyncEngine::new(
+        &h.http,
+        &secrets,
+        &vault,
+        &state,
+        &h.clock,
+        &mut rng,
+        RecordingHistory::default(),
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Laptop".into(),
+            creation_secret: None,
+        },
+        created.session,
+        false,
+    );
+    futures::executor::block_on(device.sync_round()).expect("first round");
+    vault.unreadable.store(true, Ordering::SeqCst);
+    device.set_allow_mass_delete(true);
+    let failed = futures::executor::block_on(device.sync_round()).expect_err("unreadable");
+    assert!(
+        matches!(
+            failed,
+            delu_sync::engine::EngineError::Port(PortError::Io(_))
+        ),
+        "{failed:?}"
     );
 }
 
@@ -1933,4 +2154,245 @@ fn snapshot_publish_prunes_sealed_ancestors() {
             .unwrap()
             .is_none()
     );
+}
+
+fn files_in(vault: &MemoryVault) -> Vec<String> {
+    futures::executor::block_on(vault.list(""))
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().to_owned())
+        .collect()
+}
+
+/// A device that joins with notes already in its folder: identical ones are
+/// left alone, a differing note keeps both versions inside the one note, and
+/// Delupad's own files stay readable.
+#[test]
+fn joining_with_notes_keeps_both_inside_and_damages_nothing() {
+    let marker = |id: &str| format!(r#"{{"format":6,"id":"{id}"}}"#);
+    let h = Harness::new();
+    let mut s = Stores::new();
+    let synced = [
+        ("same.md", "one text\n".to_owned()),
+        (
+            "differs.md",
+            "# Parking\n\nFree, says the laptop.\n\nShops need it.\n".to_owned(),
+        ),
+        ("data.csv", "a,b\n1,2\n".to_owned()),
+        (".delu/library/format.json", marker("synced")),
+        (".delu/folder-order", "a\nb\n".to_owned()),
+    ];
+    for (path, text) in &synced {
+        seed(&s.vault_a, path, text.as_bytes());
+    }
+    seed(&s.vault_b, "same.md", b"one text\n");
+    seed(
+        &s.vault_b,
+        "differs.md",
+        b"# Parking\n\nFree, says the phone.\n\nShops need it.\n",
+    );
+    seed(&s.vault_b, "mine.md", b"only here\n");
+    seed(
+        &s.vault_b,
+        ".delu/library/format.json",
+        marker("local").as_bytes(),
+    );
+    seed(&s.vault_b, ".delu/folder-order", b"b\na\n");
+    let mut pair = paired(&h, &mut s);
+    let before: Vec<_> = files_in(pair.vault_b)
+        .iter()
+        .map(|p| (p.clone(), read(pair.vault_b, p)))
+        .collect();
+    let preview = futures::executor::block_on(pair.b.join_preview()).expect("preview");
+    assert_eq!((preview.same, preview.differ), (1, 1), "notes only");
+    assert_eq!(files_in(pair.vault_b).len(), before.len());
+    for (path, bytes) in before {
+        assert_eq!(read(pair.vault_b, &path), bytes, "{path} untouched");
+    }
+    round(&mut pair.b);
+    round(&mut pair.a);
+
+    for vault in [pair.vault_a, pair.vault_b] {
+        assert_eq!(read_text(vault, "same.md"), "one text\n");
+        assert_eq!(read_text(vault, "mine.md"), "only here\n");
+        assert_eq!(
+            read_text(vault, "differs.md"),
+            "# Parking\n\n<!-- delu-clash -->\nFree, says the laptop.\n<!-- delu-clash-also -->\n\
+             Free, says the phone.\n<!-- /delu-clash -->\n\nShops need it.\n"
+        );
+        assert_eq!(
+            read_text(vault, ".delu/library/format.json"),
+            marker("synced")
+        );
+        // Delupad's own files are never glued together: two whole files instead.
+        assert!(!read_text(vault, ".delu/folder-order").contains("delu-clash"));
+        assert_eq!(
+            files_in(vault)
+                .iter()
+                .filter(|p| p.contains("conflict"))
+                .count(),
+            1,
+            "only the folder order has a second file: {:?}",
+            files_in(vault)
+        );
+    }
+}
+
+/// The newer layout's marker wins, whichever device has it.
+#[test]
+fn joining_keeps_the_newer_library_marker() {
+    let h = Harness::new();
+    let mut s = Stores::new();
+    seed(
+        &s.vault_a,
+        ".delu/library/format.json",
+        br#"{"format":5,"id":"synced"}"#,
+    );
+    seed(
+        &s.vault_b,
+        ".delu/library/format.json",
+        br#"{"format":6,"id":"local"}"#,
+    );
+    let mut pair = paired(&h, &mut s);
+    round(&mut pair.b);
+    round(&mut pair.a);
+    for vault in [pair.vault_a, pair.vault_b] {
+        assert_eq!(
+            read_text(vault, ".delu/library/format.json"),
+            r#"{"format":6,"id":"local"}"#
+        );
+    }
+}
+
+/// Something a person, or a device, does between two looks at the invariant.
+#[derive(Debug, Clone)]
+enum Act {
+    Edit { device: usize, note: usize },
+    Delete { device: usize, note: usize },
+    Rename { device: usize, note: usize },
+    Create { device: usize, name: usize },
+    Round { device: usize, confirm: bool },
+}
+
+fn act() -> impl proptest::strategy::Strategy<Value = Act> {
+    use proptest::prelude::*;
+    let device = 0..2usize;
+    prop_oneof![
+        1 => (device.clone(), 0..8usize).prop_map(|(device, note)| Act::Edit { device, note }),
+        1 => (device.clone(), 0..8usize).prop_map(|(device, note)| Act::Delete { device, note }),
+        1 => (device.clone(), 0..8usize).prop_map(|(device, note)| Act::Rename { device, note }),
+        1 => (device.clone(), 0..3usize).prop_map(|(device, name)| Act::Create { device, name }),
+        3 => (device, any::<bool>()).prop_map(|(device, confirm)| Act::Round { device, confirm }),
+    ]
+}
+
+/// Runs a round; a mass-delete pause is a fine answer, any other error is not.
+fn round_or_pause(device: &mut Device<'_>, confirm: bool) -> bool {
+    device.set_allow_mass_delete(confirm);
+    match futures::executor::block_on(device.sync_round()) {
+        Ok(_) => true,
+        Err(delu_sync::engine::EngineError::MassDeletePaused { .. }) => false,
+        Err(error) => panic!("round: {error}"),
+    }
+}
+
+/// What the joining device already holds under a synced note's name.
+#[derive(Debug, Clone, Copy)]
+enum Held {
+    Nothing,
+    Same,
+    Different,
+}
+
+fn held() -> impl proptest::strategy::Strategy<Value = Held> {
+    use proptest::prelude::*;
+    prop_oneof![Just(Held::Nothing), Just(Held::Same), Just(Held::Different)]
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(48))]
+
+    /// A round never alters, renames or removes a note that nobody changed on
+    /// any device: whatever else is edited, deleted, moved or added around it,
+    /// and whatever the joining device already held, its bytes stay at its path.
+    #[test]
+    fn a_round_never_touches_a_note_nobody_changed(
+        held in proptest::collection::vec(held(), 1..=8),
+        acts in proptest::collection::vec(act(), 0..24),
+    ) {
+        let h = Harness::new();
+        let mut s = Stores::new();
+        let names: Vec<String> = (0..held.len())
+            .map(|i| if i % 3 == 2 { format!("dir/n{i}.md") } else { format!("n{i}.md") })
+            .collect();
+        let original = |name: &str| format!("# {name}\n\nFirst paragraph.\n\nSecond one.\n").into_bytes();
+        let mut changed = std::collections::BTreeSet::new();
+        for (name, held) in names.iter().zip(&held) {
+            seed(&s.vault_a, name, &original(name));
+            match held {
+                Held::Nothing => {}
+                Held::Same => seed(&s.vault_b, name, &original(name)),
+                Held::Different => {
+                    seed(&s.vault_b, name, b"# Mine\n\nWritten before joining.\n");
+                    changed.insert(name.clone());
+                }
+            }
+        }
+        let Pair { a, b, vault_a, vault_b } = paired(&h, &mut s);
+        let mut devices = [a, b];
+        let vaults = [vault_a, vault_b];
+        // A has had its first round; B holds the synced notes only after its own.
+        let mut synced = [true, false];
+        let mut edits = 0;
+        let check = |synced: [bool; 2], changed: &std::collections::BTreeSet<String>| {
+            for (device, vault) in vaults.iter().enumerate() {
+                for name in names.iter().filter(|n| synced[device] && !changed.contains(*n)) {
+                    assert_eq!(
+                        read(vault, name),
+                        Some(original(name)),
+                        "{name} on device {device}"
+                    );
+                }
+            }
+        };
+        for act in &acts {
+            match *act {
+                Act::Edit { device, note } => {
+                    let name = &names[note % names.len()];
+                    edits += 1;
+                    seed(vaults[device], name, format!("# Edited {edits}\n").as_bytes());
+                    changed.insert(name.clone());
+                }
+                Act::Delete { device, note } => {
+                    let name = &names[note % names.len()];
+                    if read(vaults[device], name).is_some() {
+                        remove(vaults[device], name);
+                        changed.insert(name.clone());
+                    }
+                }
+                Act::Rename { device, note } => {
+                    let name = &names[note % names.len()];
+                    if let Some(bytes) = read(vaults[device], name) {
+                        edits += 1;
+                        remove(vaults[device], name);
+                        seed(vaults[device], &format!("moved{edits}.md"), &bytes);
+                        changed.insert(name.clone());
+                    }
+                }
+                Act::Create { device, name } => {
+                    edits += 1;
+                    seed(vaults[device], &format!("new{name}.md"), format!("new {edits}\n").as_bytes());
+                }
+                Act::Round { device, confirm } => {
+                    synced[device] |= round_or_pause(&mut devices[device], confirm);
+                    check(synced, &changed);
+                }
+            }
+        }
+        for device in [0, 1, 0, 1] {
+            synced[device] |= round_or_pause(&mut devices[device], true);
+            check(synced, &changed);
+        }
+        proptest::prop_assert_eq!(synced, [true, true]);
+    }
 }

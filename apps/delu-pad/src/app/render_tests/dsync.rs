@@ -276,6 +276,63 @@ fn section6_join_states(cx: &mut TestAppContext) {
     }
 }
 
+/// The consent sheet after a join, while it counts and once it knows the notes on both sides.
+#[gpui::test]
+fn consent_after_join_counts_shared_notes(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    open_page(&ws, cx, "settings", false);
+    show(&ws, cx, 14);
+    for (checking, preview) in [
+        (true, None),
+        (
+            false,
+            Some(delu_sync::engine::JoinPreview { same: 9, differ: 3 }),
+        ),
+    ] {
+        ws.update(cx, |w: &mut Workspace, cx| {
+            let ui = cx.global_mut::<crate::delu_sync::ui::SyncUi>();
+            ui.join_checking = checking;
+            ui.join_preview = preview;
+            w.sync_poke();
+            cx.notify();
+        });
+        draw(cx, &ws, (1100., 820.));
+        budget(cx, &ws, "consent after join with a count");
+        draw(cx, &ws, (390., 844.));
+        budget(cx, &ws, "consent after join with a count, phone");
+    }
+    close(&ws, cx);
+}
+
+/// "Not now" after a join does not turn into a silent first sync later: Turn on asks again.
+#[gpui::test]
+fn turn_on_asks_again_until_the_first_sync_is_accepted(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(false, &root);
+    let _ = crate::delu_sync::prefs::update(|p| p.delu_consent_pending = 1);
+    open_page(&ws, cx, "settings", false);
+    draw(cx, &ws, (1100., 820.));
+    for _ in 0..2 {
+        ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ui = cx.global::<crate::delu_sync::ui::SyncUi>();
+            assert!(ui.sheet == crate::delu_sync::ui::DeluSheet::Consent);
+            assert_eq!(ui.consent_return, 1);
+        });
+        assert!(!crate::delu_sync::prefs::get().delu_enabled);
+        close(&ws, cx);
+    }
+    let _ = crate::delu_sync::prefs::update(|p| p.delu_consent_pending = 0);
+}
+
 /// Section 7: Recover (form, working, done).
 #[gpui::test]
 fn section7_recover_states(cx: &mut TestAppContext) {
