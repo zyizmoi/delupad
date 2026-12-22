@@ -383,7 +383,11 @@ impl ShareStore {
         if next.replaces != version {
             // The answer to a send can be lost; the same send again is not a conflict.
             let again = old.as_ref().is_some_and(|c| {
-                c.manifest == next.manifest && next.replaces.checked_add(1) == Some(c.version)
+                next.replaces.checked_add(1) == Some(c.version)
+                    && c.manifest == next.manifest
+                    && c.record == next.record
+                    && c.expires_at == next.expires_at
+                    && c.pieces == next.pieces
             });
             return if again {
                 Ok(version)

@@ -494,6 +494,31 @@ async fn tiny_pieces_cannot_pass_the_server_limit() {
     assert_eq!(kept, 16);
 }
 
+/// Only the very same send is answered as done again.
+#[tokio::test]
+async fn a_resend_that_differs_is_not_called_done() {
+    let server = Server::new().await;
+    let note = Note::new(1);
+    let sealed = note.sealed("Hello", 1);
+    assert_eq!(server.share(&note, &sealed, 0).await.status, 200);
+    let same = server.publish(&note, &version(&sealed, 0)).await;
+    assert_eq!(
+        (same.status, same.json()["version"].as_u64()),
+        (200, Some(1))
+    );
+    let mut with_expiry = version(&sealed, 0);
+    with_expiry.expires_at = Some(NOW + 1000);
+    let mut with_record = version(&sealed, 0);
+    with_record.record = b64_encode(b"another record");
+    for differs in [with_expiry, with_record] {
+        let reply = server.publish(&note, &differs).await;
+        assert_eq!(
+            (reply.status, reply.code().as_str()),
+            (409, "version_conflict")
+        );
+    }
+}
+
 #[tokio::test]
 async fn limits_refuse_and_leave_the_last_good_copy() {
     let server = Server::with(ShareLimits {
