@@ -40,6 +40,9 @@ thread_local! {
     /// reporters.
     static HANDLE_BOUNDS: RefCell<Vec<(FocusHandle, Bounds<Pixels>)>> =
         const { RefCell::new(Vec::new()) };
+    /// Where the ring was last painted and whose it is, and the control [`follow`] last showed.
+    static RINGED: RefCell<Option<(FocusHandle, Bounds<Pixels>)>> = const { RefCell::new(None) };
+    static FOLLOWED: RefCell<Option<FocusHandle>> = const { RefCell::new(None) };
 }
 
 thread_local! {
@@ -116,18 +119,102 @@ fn set_visible(on: bool, window: &mut Window) {
 /// be positioned (`relative` or `absolute`).
 pub fn ring(r: f32) -> Div {
     let o = RING_W + RING_OFFSET;
+    ring_box(r + o)
+        .top(px(-o))
+        .left(px(-o))
+        .right(px(-o))
+        .bottom(px(-o))
+}
+/// The ring drawn just inside a box with corners `r`: for a row of a list, where a ring outside
+/// would be cut by the list's edge or lie over the next row. Its parent must be positioned.
+pub fn inset_ring(r: f32) -> Div {
+    ring_box(r).inset_0()
+}
+fn ring_box(r: f32) -> Div {
     div()
         // Debug builds can ask where the ring was drawn (`__delu.bounds`,
         // render tests): only a focused control paints one.
         .debug_selector(|| "focus-ring".into())
         .absolute()
-        .top(px(-o))
-        .left(px(-o))
-        .right(px(-o))
-        .bottom(px(-o))
-        .rounded(px(r + o))
+        .rounded(px(r))
         .border(px(RING_W))
         .border_color(super::color::focus_ring())
+        .child(
+            canvas(
+                |b, window, cx| {
+                    if let Some(handle) = window.focused(cx) {
+                        RINGED.with(|r| *r.borrow_mut() = Some((handle, b)));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+}
+
+/// Keeps the focused control in sight: once, when the keyboard moves to a control inside the
+/// scrolling box of `scroll`, the box scrolls the least amount that shows it whole, so it still
+/// scrolls by hand afterwards. Put it among the box's children. It asks for no frame at rest.
+pub fn follow(scroll: &ScrollHandle) -> impl IntoElement {
+    let scroll = scroll.clone();
+    canvas(
+        move |_, window, cx| {
+            let Some(focused) = window.focused(cx).filter(|_| visible()) else {
+                FOLLOWED.with(|f| f.borrow_mut().take());
+                return;
+            };
+            if FOLLOWED.with(|f| f.borrow().as_ref() == Some(&focused)) {
+                return;
+            }
+            // the ring's box is this frame's only once all of it has been laid out
+            let scroll = scroll.clone();
+            window.on_next_frame(move |window, _| {
+                let Some(b) = RINGED.with(|r| {
+                    r.borrow()
+                        .as_ref()
+                        .filter(|(h, _)| h == &focused)
+                        .map(|(_, b)| *b)
+                }) else {
+                    return;
+                };
+                let view = scroll.bounds();
+                // a control beside this box belongs to another
+                if b.center().x < view.left() || b.center().x > view.right() {
+                    return;
+                }
+                FOLLOWED.with(|f| *f.borrow_mut() = Some(focused.clone()));
+                scroll_into_view(&scroll, b);
+                window.refresh();
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
+/// Scrolls `scroll` the least amount that shows `b` (window coordinates) whole; a box taller than
+/// the view shows its top.
+pub fn scroll_into_view(scroll: &ScrollHandle, b: Bounds<Pixels>) {
+    let vp = scroll.bounds();
+    if f32::from(vp.size.height) <= 0. {
+        return;
+    }
+    let off = scroll.offset();
+    let mut y = f32::from(off.y);
+    if b.size.height > vp.size.height {
+        y += f32::from(vp.top() - b.top());
+    } else if b.bottom() > vp.bottom() {
+        y -= f32::from(b.bottom() - vp.bottom());
+    } else if b.top() < vp.top() {
+        y += f32::from(vp.top() - b.top());
+    }
+    let max = f32::from(scroll.max_offset().y).max(0.);
+    y = y.clamp(-max, 0.);
+    if (y - f32::from(off.y)).abs() > 0.5 {
+        scroll.set_offset(point(px(0.), px(y)));
+    }
 }
 /// The ring's width (`outline: 2px`).
 pub const RING_W: f32 = 2.;

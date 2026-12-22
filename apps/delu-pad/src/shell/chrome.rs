@@ -136,7 +136,8 @@ pub(crate) fn sidebar_toggle(
     };
     let hint = crate::shortcuts::hint("workspace::ToggleSidebar", "\u{2318} + \u{2325} + B");
     let icon_name = if open { "panel-left" } else { "sidebar" };
-    div()
+    let r = if size >= 44. { 10. } else { 6. };
+    let button = div()
         .id("sidebar-toggle")
         .debug_selector(|| "sidebar-toggle".into())
         .no_drag()
@@ -145,7 +146,7 @@ pub(crate) fn sidebar_toggle(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(if size >= 44. { 10. } else { 6. }))
+        .rounded(px(r))
         .cursor_pointer()
         .hover(|s| s.bg(c(Token::Paper3)))
         .child(icon(
@@ -169,8 +170,8 @@ pub(crate) fn sidebar_toggle(
                 _ => w.toggle_drawer(window, cx),
             }
             cx.notify();
-        }))
-        .into_any_element()
+        }));
+    crate::design::focus::focusable(button, r).into_any_element()
 }
 
 /// The crumb's row: 13 with a pointer, 14.5 at touch density, ink on paper. The last word is
