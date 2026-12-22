@@ -200,6 +200,12 @@ impl Env {
     pub(crate) fn short(&self) -> bool {
         size_class::is_short(self.size.1)
     }
+
+    /// An on-screen keyboard over a short window: the title bar and status strip give their room
+    /// to the line being typed (DESIGN.md §10). A physical keyboard takes none.
+    pub(crate) fn typing_in_short_window(&self) -> bool {
+        self.short() && self.input.soft_keyboard()
+    }
 }
 
 thread_local! {
