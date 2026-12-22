@@ -1,5 +1,6 @@
 //! The status bar region.
 
+use crate::window_frame::RoundWindow as _;
 #[allow(
     unused_imports,
     reason = "the selector trait is used in test builds only"
@@ -58,6 +59,7 @@ pub(super) fn build(
         .flex_col()
         .overflow_hidden()
         .bg(crate::editor_theme::Theme::bg_body())
+        .round_page_bottom()
         .debug_selector(|| "region-status-bar".into())
         .child(w.delu_status_bar(safe, window, cx))
         .into_any_element()

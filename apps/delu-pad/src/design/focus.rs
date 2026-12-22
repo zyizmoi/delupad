@@ -277,10 +277,12 @@ pub fn control(
         return e;
     }
     let positioned = e.style().position.is_some();
-    // a button that shows on hover only (a row's 「…」 and "+") shows while it has the keys
+    // a button that shows on hover only (a row's 「…」 and "+") shows while it has the keys;
+    // one that is dimmed (Check me while a read runs) stays dimmed
+    let hover_only = e.style().opacity == Some(0.);
     let ring = own_ring(&mut e, r);
     e.when(!positioned, |d| d.relative())
-        .opacity(1.)
+        .when(hover_only, |d| d.opacity(1.))
         .when(bordered, |d| d.border_color(super::color::ring()))
         .child(ring)
 }

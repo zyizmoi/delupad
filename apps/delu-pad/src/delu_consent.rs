@@ -13,6 +13,7 @@
 
 use std::time::Duration;
 
+use crate::window_frame::RoundWindow as _;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -691,14 +692,15 @@ impl Workspace {
             520.
         };
         let (vw, vh) = (
-            f32::from(window.viewport_size().width),
-            f32::from(window.viewport_size().height),
+            f32::from(crate::window_frame::content(window).size.width),
+            f32::from(crate::window_frame::content(window).size.height),
         );
         let scrim = div()
             .id("consent-scrim")
             .absolute()
             .inset_0()
             .bg(crate::delu_palette::scrim_color())
+            .round_window()
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -717,6 +719,7 @@ impl Workspace {
             .border_color(c(Token::Rule2))
             .when(phone, |d| {
                 d.rounded_t(px(22.))
+                    .round_window_bottom()
                     .border_b_0()
                     .shadow(crate::delu_palette::pop_shadow())
             })
@@ -1152,9 +1155,13 @@ impl Workspace {
                     .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
                     6.,
                 ))
-                .child(
+                .child(crate::design::focus::focusable(
                     div()
                         .id("consent-banner-hide")
+                        .debug_selector(|| "consent-banner-hide".into())
+                        .role(Role::Button)
+                        .aria_label("Hide this line")
+                        .relative()
                         .flex_none()
                         .size(px(if phone { 44. } else { 24. }))
                         .flex()
@@ -1173,7 +1180,8 @@ impl Workspace {
                             }
                             cx.notify();
                         })),
-                )
+                    6.,
+                ))
                 .into_any_element(),
         )
     }

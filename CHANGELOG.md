@@ -21,6 +21,13 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **The Graph and Tensions no longer say Delu reads your notes before it may.** Sorting
+  your notes for links happens on your device and now says "Indexing your notes on this
+  device". An empty Tensions page, the Graph's first card, the status line and Settings
+  only promise what Delu will really do: nothing before you say yes, or with AI off.
+- **Tab no longer skips Check me.** It and the other buttons it passed by (the folder name,
+  the status words, the permission line's ×, Back, the phone's bars and comment buttons)
+  can now be reached and pressed from the keyboard.
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.
@@ -29,6 +36,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - After typing, deleting or undoing, the Up and Down keys start from where the caret is, not from an older column.
 - After a long press selects a word on a touch screen, the Up and Down keys move from that word.
 - Closing find no longer leaves selected table cells highlighted over the match.
+- **Android: emoji show.** On Android 13 and later they were empty space, and country
+  flags did not show.
+- **A phone on its side: you see what you type.** While the on-screen keyboard is up,
+  the title bar hides; it comes back when the keyboard closes.
 
 ### Added
 
@@ -60,6 +71,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Linux: the window resizes.** Where Delupad draws its own window frame (GNOME,
+  and X11), drag any edge or corner. The window now has rounded corners and a
+  shadow there; a tiled side, and a maximised or full-screen window, stay flat.
+- A double-click on the Delu mark no longer maximises or zooms the window after
+  opening Settings.
 - **Dragged paragraphs show where they will land.** While you hold several
   paragraphs, or parts of them, the note shows them in their new place, as letting
   go leaves it. Words dropped into a folded section open it, and a moved word stays

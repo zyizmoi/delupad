@@ -17,6 +17,7 @@
 //! key.
 
 use crate::design::focus::HoldsFocus as _;
+use crate::window_frame::RoundWindow as _;
 use delu_annot::Kind;
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
 use gpui::prelude::FluentBuilder;
@@ -5149,6 +5150,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(ink(Token::Paper2))
+            .round_window_left()
             .border_r_1()
             .border_color(ink(Token::Rule))
             .pl(px(8. + delu_mobile::insets::safe().left))
@@ -5491,6 +5493,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(theme::Theme::bg_body())
+            .round_page()
             .font_family(theme::UI_FONT)
             // tests: the phone's list of pages, not one page
             .when(cfg!(test), |d| {
@@ -5658,10 +5661,8 @@ impl Workspace {
                     .child(look_again)
                     .into_any_element()
             }
-            StatusState::Offline => {
-                row_text("You're offline. Delu checks again when you're back.").into_any_element()
-            }
-            StatusState::Fine if held => div()
+            // Offline too: with no yes yet, coming back online checks nothing.
+            StatusState::Fine | StatusState::Offline if held => div()
                 .flex()
                 .items_center()
                 .flex_wrap()
@@ -5676,6 +5677,9 @@ impl Workspace {
                     .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
                 )
                 .into_any_element(),
+            StatusState::Offline => {
+                row_text("You're offline. Delu checks again when you're back.").into_any_element()
+            }
             StatusState::Fine if u.is_local() => {
                 // A named address on another machine is never called "on
                 // this computer": it gets the cloud line with its own name.
@@ -5752,7 +5756,8 @@ impl Workspace {
         let held = settings_consent_held(&prefs);
         let layout = delu_mobile::metrics::current();
         let narrow_medium = layout == Layout::Overlay
-            && f32::from(window.viewport_size().width) < delu_mobile::TWO_COLUMN_MIN;
+            && f32::from(crate::window_frame::content(window).size.width)
+                < delu_mobile::TWO_COLUMN_MIN;
         let compact = layout == Layout::Compact || narrow_medium;
         let t = td();
         let heading = div()
@@ -5851,12 +5856,14 @@ impl Workspace {
         let shape = crate::delu_ai_page::PageShape {
             ai: in_use_p.is_some(),
             compact,
-            narrow: f32::from(window.viewport_size().width) < 900.,
+            narrow: f32::from(crate::window_frame::content(window).size.width) < 900.,
             providers: sentence_focus_handle(window, cx),
         };
         let stopped = self.spent_to_the_limit(in_use_p);
         let nothing = prefs.daily_cap_cents == 0;
-        let notice = stopped.then(|| self.stopped_notice(nothing, cx));
+        // The notice speaks of reading again and of Check me: neither happens with questions off.
+        // The line under "When Delu checks" still says comparing is paused.
+        let notice = (stopped && prefs.questions_enabled).then(|| self.stopped_notice(nothing, cx));
         let rows_group = self.ai_rows(&shape, cx);
         // Why the choice of when cannot be changed right now. It serves both AI rows, so
         // either one being on keeps it usable.
@@ -5944,7 +5951,7 @@ impl Workspace {
                 "reader-page",
                 &reader_scroll,
                 0.,
-                crate::design::scroll::WINDOW_R,
+                crate::design::scroll::window_r(),
             ))
             .font_family(theme::UI_FONT)
             .text_color(ink(Token::Ink))
@@ -9685,8 +9692,9 @@ impl Workspace {
             }
             // Row padding either side, the gap, and the tick's 16pt slot.
             let row_extras = geo.menu_pad * 2. + geo.menu_row_px * 2. + geo.menu_gap + 16.;
-            let avail =
-                (f32::from(window.viewport_size().width) - 2. * crate::design::menu::EDGE).max(0.);
+            let avail = (f32::from(crate::window_frame::content(window).size.width)
+                - 2. * crate::design::menu::EDGE)
+                .max(0.);
             let wrap_labels = widest + row_extras > avail;
             let mut menu = Popover::new("reader-model-menu")
                 .menu()
@@ -10050,10 +10058,13 @@ impl Workspace {
             .child(crate::delu_ai_page::group_head("When Delu checks"))
             .child(div().when(off, |d| d.opacity(0.5)).child(seg))
             .child({
-                let line = why.unwrap_or(
+                // Check me reads nothing with questions switched off, so it is not promised.
+                let line = why.unwrap_or(if prefs.questions_enabled {
                     "One choice for questions and for agreeing or disagreeing notes. \
-                     Check me always works.",
-                );
+                     Check me always works."
+                } else {
+                    "One choice for questions and for agreeing or disagreeing notes."
+                });
                 div()
                     .debug_selector(move || line.to_owned())
                     .text_size(px(12.))

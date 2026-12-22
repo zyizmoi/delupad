@@ -91,7 +91,7 @@ impl Workspace {
     fn main_w(&self, window: &Window) -> f32 {
         crate::delu_mobile::pane_width(
             self.layout_seen,
-            f32::from(window.viewport_size().width),
+            f32::from(crate::window_frame::content(window).size.width),
             self.sidebar_open,
             self.sidebar_w(window),
         )

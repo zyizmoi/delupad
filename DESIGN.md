@@ -266,6 +266,8 @@ Phone and tablet sizes are in §10. The page type itself is set by the "Delu" do
 
 Window corners follow the OS. Inner radius = outer radius − padding between them.
 
+Where the app draws the window's frame itself (Linux under GNOME, and on X11), the frame follows Zed's: corners of radius 10, a 1 px `--rule-2` edge, and a shadow in the pop shadow's ink, even around the window, in 10 px of room that is also the strip that resizes (`window_frame.rs`). The pop shadow's own drop and blur do not fit that room. A tiled side has none of it, nor has a maximised or full-screen window.
+
 **Borders.** Three strengths, all 1 px and opaque.
 
 - `--rule`: dividers between regions and between rows.
@@ -280,7 +282,7 @@ Window corners follow the OS. Inner radius = outer radius − padding between th
 | Note | 1 px `--rule-2` border + `0 1px 2px` ink at 7 % (dark 40 %) | The one open note, in-flow card, selected segment |
 | Pop | 1 px `--rule-2` border + `0 16px 40px -16px` ink at 34 % (dark 70 %) | Palette, menus, sheet, drawer, selection bar, lifted block, peek card |
 
-Only transient layers cast the pop shadow. The scrim is a flat tint. The inherited component library has a five-step ladder (`design::shadow`); see the discrepancies.
+Only transient layers cast the pop shadow (the window's own frame on Linux takes its ink, above). The scrim is a flat tint. The inherited component library has a five-step ladder (`design::shadow`); see the discrepancies.
 
 ---
 
@@ -588,7 +590,7 @@ Rules:
 - **Opacity plus one axis.** A surface fades and moves along the axis it came from: a card out of the margin, a sheet from the bottom edge, a menu from its button. An underline is drawn along its words. One exception: in the Graph, the target note's card follows the zoom; the hand drives it and nothing plays by itself, and leaving a note entered that way — Back, Esc or the Back swipe — plays the growth in reverse to the camera before the zoom, cutting at once at Motion Off ([motion.md](design/motion.md) §4 "Graph", maintainer decision 12 Dec 2026).
 - **Bounce is for small things.** Panels, pages and text never overshoot. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page keeps its width and glides by a prepaint x offset, and the room is laid out once, when the move lands (motion v2 §2.3). An opening note still pushes neighbours at once, and the in-flow card appears at full height.
 - **Delu has character.** The pad in the sidebar peeks at a new note, hops on "Check me", nods at "Fair point", looks sheepish at "Dismiss", perks up at "Argue back" and naps in focus mode. Every moment answers something the writer did, is rate-limited, and is dropped while they type ([motion.md §5](design/motion.md)). When voice ships (§11b), it listens in the voice surfaces too: perked up while you speak, one hop when you file.
-- Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
+- Working state is a text change: "reading ¶6", "Indexing your notes on this device · 140/412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
 - **Three levels.** Settings › Motion is Off, Gentle or Playful, and the OS reduced-motion setting always means Off. Off is the static end state: nothing fades, travels or asks for a frame. Gentle is short ease-outs with at most an 8 px nudge, no springs, no stagger and no Delu moments. Playful plays everything: springs with a little overshoot, staggered entrances, Delu's reactions. At every level finger-following stays, and the Graph appears settled at Off and Gentle.
 - **On by default.** New GPU UI ideas ship on, in every build. Playful is the default level, and paragraph fog, the document outline and typewriter mode default on. Settings › Motion Off, the OS reduced-motion setting and each idea's own switch still turn it off, and a stored choice wins over the default.
 - Haptics: one light tick on block lift where the platform offers it. Never required.
@@ -610,6 +612,7 @@ Two independent things decide the layout ([design-notes §11](design/design-note
 | Wide | 1324 and up | 3 | Pinned 248 | 340 column | Margin card |
 
 A window shorter than 500 px keeps its width class but hides the dock and status strip.
+While an on-screen keyboard is up in such a window, the title bar hides too and returns when the keyboard closes, so the whole line being typed stays in view.
 
 **Maintainer's change (6 Dec 2026).** The code now uses two thresholds, 600 and 1000, and three
 classes: the phone, a window where the sidebar overlays the page, and a window where it docks.

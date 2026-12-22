@@ -10,6 +10,7 @@ mod bell;
 mod clipboard;
 mod dispatcher;
 mod display;
+mod emoji;
 mod fonts;
 pub mod ime;
 mod input;

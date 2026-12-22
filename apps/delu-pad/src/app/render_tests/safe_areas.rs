@@ -436,6 +436,74 @@ fn the_history_timeline_keeps_clear_of_the_back_swipe(cx: &mut TestAppContext) {
     clear_safe();
 }
 
+/// The note's editor takes the keys, its caret at the end of the last paragraph.
+fn type_at_the_end(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+}
+
+/// The caret's line, top and bottom, in window coordinates.
+fn caret_line(cx: &mut VisualTestContext, ws: &Entity<Workspace>) -> (f32, f32) {
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        let (at, line) = ed.touch_caret_point().expect("the caret is laid out");
+        (f32::from(at.y), f32::from(at.y + line))
+    })
+}
+
+/// Seen on a phone on its side: the title bar and the keyboard toolbar left no room, and the
+/// line being typed was hidden.
+#[gpui::test]
+fn typing_on_its_side_keeps_the_whole_line_in_view(cx: &mut TestAppContext) {
+    const KEYBOARD: f32 = 274.;
+    let (ws, cx) = note(cx);
+    set_keyboard(KEYBOARD);
+    show(cx, &ws, LANDSCAPE);
+    type_at_the_end(cx, &ws);
+    show(cx, &ws, LANDSCAPE);
+    assert!(
+        cx.debug_bounds("region-top-bar").is_none(),
+        "the title bar gives way"
+    );
+    assert!(cx.debug_bounds("region-status-bar").is_none());
+    let bar = cx.debug_bounds("kb-toolbar").expect("the toolbar stays");
+    let (top, bottom) = caret_line(cx, &ws);
+    assert!(
+        top >= LANDSCAPE.safe.top - 0.5 && bottom <= f32::from(bar.top()) + 0.5,
+        "the caret's line {top}..{bottom} is not between the top and the toolbar at {}",
+        f32::from(bar.top())
+    );
+    // the keyboard closed: the title bar and status strip are back
+    set_keyboard(0.);
+    show(cx, &ws, LANDSCAPE);
+    assert!(cx.debug_bounds("region-top-bar").is_some());
+    assert!(cx.debug_bounds("region-status-bar").is_some());
+    clear_safe();
+}
+
+/// Only a short window gives its title bar away.
+#[gpui::test]
+fn typing_in_a_tall_window_keeps_the_title_bar(cx: &mut TestAppContext) {
+    let (ws, cx) = note(cx);
+    set_keyboard(300.);
+    show(cx, &ws, TABLET);
+    type_at_the_end(cx, &ws);
+    show(cx, &ws, TABLET);
+    assert!(cx.debug_bounds("region-top-bar").is_some());
+    assert!(cx.debug_bounds("region-status-bar").is_some());
+    set_keyboard(0.);
+    clear_safe();
+}
+
 #[gpui::test]
 fn the_keyboard_toolbar_keys_clear_the_side_bars(cx: &mut TestAppContext) {
     set_keyboard(180.);

@@ -115,6 +115,16 @@ export async function checkMe(page: Page) {
   if (!(await page.evaluate(() => window.__delu!.bounds('consent-sheet')))) await click(page, 'reader-check');
 }
 
+/**
+ * Answers the permission sheet. It takes no press until it has stood still for half a second
+ * (`STILL` in delu_consent.rs), so that a double click on what opened it is no answer.
+ */
+export async function answerSheet(page: Page, selector: 'consent-turn-on' | 'consent-not-now') {
+  await spot(page, selector);
+  await page.waitForTimeout(700);
+  await click(page, selector);
+}
+
 /** A finger's tap on a named element. */
 export async function tap(page: Page, selector: string) {
   const at = await spot(page, selector);

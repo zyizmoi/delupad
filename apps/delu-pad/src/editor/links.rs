@@ -610,7 +610,7 @@ impl Editor {
                     .child(list)
                     .child(footer),
             );
-        let vh = f32::from(window.viewport_size().height);
+        let vh = f32::from(crate::window_frame::content(window).bottom());
         let below = point(p.x, p.y + lh);
         Some(if vh - f32::from(below.y) < 440. {
             at(self.rel(p), Anchor::BottomLeft, el)

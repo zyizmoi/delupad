@@ -2353,8 +2353,8 @@ impl Workspace {
             if !pick.preview {
                 return None;
             }
-            let compact_pre =
-                f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+            let compact_pre = f32::from(crate::window_frame::content(window).size.width)
+                < crate::delu_mobile::size_class::PHONE_MAX;
             return Some(
                 div()
                     .id("history-banner")
@@ -2424,8 +2424,8 @@ impl Workspace {
             })
             .label(crate::settings::tr("显示改动", "Show changes"))
             .into_any_element();
-        let compact =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        let compact = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         let back_now = Button::outline("history-back")
             .sized(ButtonSize::Tool)
             .label(if compact {
@@ -2856,7 +2856,7 @@ impl Workspace {
                 "history-list",
                 &h.list_scroll,
                 0.,
-                crate::design::scroll::WINDOW_R,
+                crate::design::scroll::window_r(),
             ))
             .into_any_element()
         };
@@ -2900,7 +2900,8 @@ impl Workspace {
         // banner's top is the safe-area inset plus the phone top bar, not
         // HEADER_H (the desktop bar): 51.8 + 48 on an Android phone, measured.
         let top = if self.preview.is_some()
-            && f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX
+            && f32::from(crate::window_frame::content(window).size.width)
+                < crate::delu_mobile::size_class::PHONE_MAX
         {
             crate::shell::chrome::bar_h() + compact_banner_h(h.shows_track()) + 8.
         } else {
