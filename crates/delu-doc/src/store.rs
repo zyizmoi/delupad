@@ -759,6 +759,12 @@ impl ParsedMap {
         (now == Some((*modified, *len))).then_some(parsed)
     }
 
+    /// `id`'s entry whatever its file says now: for picking candidates only
+    /// (`Store::may_carry_note_id`).
+    fn listed(&self, id: &str) -> Option<&Parsed> {
+        self.0.get(id).map(|(_, _, parsed)| parsed)
+    }
+
     fn insert(&mut self, id: String, (modified, len): Stamp, parsed: Parsed) {
         self.0.insert(id, (modified, len, parsed));
     }
@@ -7550,6 +7556,15 @@ impl Store {
             .is_ok_and(|m| m.modified().is_ok_and(|t| t == want.0) && m.len() == want.1)
     }
 
+    /// Whether `id`'s file may carry the note id `note`, by what `list` last read and with no
+    /// look at the disk: false only when that reading had another id or none. It picks
+    /// candidates out of a large library; [`Self::cached_note_id`] or the file itself says.
+    pub fn may_carry_note_id(&self, id: &str, note: &str) -> bool {
+        self.parsed
+            .listed(id)
+            .is_none_or(|p| p.delu_id.as_deref() == Some(note))
+    }
+
     /// The note's `delu-id:` from the parsed cache: `None` (outer) when
     /// the note was not parsed yet (its identity is unknown without a
     /// read), otherwise its id as the index holds it.
@@ -11366,6 +11381,13 @@ mod tests {
         assert!(s.note_in_trash(note));
         assert!(!s.note_in_trash("01BX6F3KP00000000000000000"));
         s.restore(&id).unwrap();
+        let id = id_of(&mut s, "Note.md");
+        assert!(s.may_carry_note_id(&id, note));
+        assert!(!s.may_carry_note_id(&id, "01BX6F3KP00000000000000000"));
+        assert!(
+            s.may_carry_note_id("never-listed", note),
+            "unknown is looked at"
+        );
         assert!(!s.note_in_trash(note));
     }
 

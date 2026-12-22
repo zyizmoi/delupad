@@ -59,12 +59,6 @@ impl Workspace {
         cx.notify();
         sharing(cx).read(cx).ask_keychain_again();
         if let Some(kept) = self.share_link_of(&entry, cx) {
-            // The panel and the header find it by this file.
-            sharing(cx).update(cx, |s, _| {
-                if let Some(k) = s.book.get_mut(&kept.shared.link) {
-                    k.file.clone_from(&entry);
-                }
-            });
             // Coming to look is a good moment to try what waits.
             if kept.pending {
                 self.share_send(kept.shared.link, cx);

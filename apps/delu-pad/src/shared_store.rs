@@ -826,6 +826,25 @@ impl SharedStore {
     pub(crate) fn load_with_text(&self, id: &str) -> Result<(String, Document)> {
         self.on_res(id, |s| s.load_with_text(id))
     }
+    /// [`delu_doc::store::Store::may_carry_note_id`] in `id`'s folder.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn may_carry_note_id(&self, id: &str, note: &str) -> bool {
+        self.on(id, |s| s.may_carry_note_id(id, note))
+            .unwrap_or(false)
+    }
+    /// Whether entry `id` is in the 回收站 of one of the open top-level folders.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn trashed(&self, id: &str) -> bool {
+        !id.is_empty()
+            && self
+                .0
+                .borrow_mut()
+                .tops
+                .folders
+                .iter_mut()
+                .filter_map(|r| r.store.as_mut())
+                .any(|s| s.trashed(id))
+    }
     /// Whether the 回收站 of any open top-level folder holds the note with note id `note`.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn note_in_trash(&self, note: &str) -> bool {

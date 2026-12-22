@@ -215,16 +215,24 @@ impl Workspace {
         self.entries.iter().find(|e| e.id == id)
     }
 
-    fn share_find(&self, note: &str) -> Found {
+    /// The notes that carry the id `note`. The list's own reading picks them out, so a send
+    /// does not look at every file of a large library.
+    fn share_carriers(&self, note: &str) -> Vec<&Entry> {
         let mut found: Vec<&Entry> = Vec::new();
         for entry in self.entries.iter() {
-            if self.share_note_of(entry).as_deref() == Some(note)
+            if self.store.may_carry_note_id(&entry.id, note)
+                && self.share_note_of(entry).as_deref() == Some(note)
                 // A folder inside another one shows the same file twice.
                 && !found.iter().any(|f| self.store.same_file(&f.id, &entry.id))
             {
                 found.push(entry);
             }
         }
+        found
+    }
+
+    fn share_find(&self, note: &str) -> Found {
+        let found = self.share_carriers(note);
         let name = |e: &Entry| {
             self.store
                 .file_path(&e.id)
@@ -277,12 +285,12 @@ impl Workspace {
             return;
         }
         let sharing = sharing(cx);
-        let Some(note) = sharing
+        let Some((note, file)) = sharing
             .read(cx)
             .book
             .live()
             .find(|k| k.shared.link == link)
-            .map(|k| k.shared.note.clone())
+            .map(|k| (k.shared.note.clone(), k.file.clone()))
         else {
             return;
         };
@@ -291,6 +299,11 @@ impl Workspace {
             return;
         }
         sharing.update(cx, |s, _| s.timers.remove(&link));
+        // The file the link is on, moved to the Trash (by sync, with no dialog here), ends it,
+        // though another file may carry the id.
+        if self.share_entry(&file).is_none() && self.store.trashed(&file) {
+            return sharing.update(cx, |s, cx| s.stop(&[link], cx));
+        }
         let read = match self.share_find(&note) {
             Found::Trash => return sharing.update(cx, |s, cx| s.stop(&[link], cx)),
             Found::Gone => Err(Wait::NotFound),
@@ -458,15 +471,15 @@ impl Workspace {
         }
     }
 
-    /// The notes that deleting `ids` takes with it which have a link, as (entry, link). A note
-    /// that another file also carries keeps its link.
+    /// The notes that deleting `ids` takes with it which have a link, as (entry, link). A link
+    /// is of the file it is on: deleting another file with the same id keeps it.
     pub(crate) fn share_in(&self, ids: &[String], cx: &mut Context<Self>) -> Vec<(String, String)> {
         let sharing = sharing(cx);
-        let links: Vec<(String, String)> = sharing
+        let links: Vec<(String, String, String)> = sharing
             .read(cx)
             .book
             .live()
-            .map(|k| (k.shared.note.clone(), k.shared.link.clone()))
+            .map(|k| (k.shared.note.clone(), k.shared.link.clone(), k.file.clone()))
             .collect();
         if links.is_empty() {
             return Vec::new();
@@ -484,29 +497,28 @@ impl Workspace {
             .filter(|e| e.meta.folder.is_some() && going.contains(&e.id))
             .filter_map(|e| self.store.folder_dir(Some(&e.id)))
             .collect();
-        let mut taken = Vec::new();
-        let mut left = HashSet::new();
-        for entry in self.entries.iter() {
-            let Some(note) = self.share_note_of(entry) else {
-                continue;
-            };
-            let Some((_, link)) = links.iter().find(|(n, _)| *n == note) else {
-                continue;
-            };
-            let goes = going.contains(&entry.id)
+        let goes = |entry: &Entry| {
+            going.contains(&entry.id)
                 || going.iter().any(|g| self.store.same_file(g, &entry.id))
                 || self
                     .store
                     .file_path(&entry.id)
-                    .is_some_and(|p| dirs.iter().any(|d| p.starts_with(d)));
-            if goes {
-                taken.push((entry.id.clone(), link.clone()));
-            } else {
-                left.insert(link.clone());
-            }
-        }
-        taken.retain(|(_, link)| !left.contains(link));
-        taken
+                    .is_some_and(|p| dirs.iter().any(|d| p.starts_with(d)))
+        };
+        links
+            .into_iter()
+            .filter_map(|(note, link, file)| {
+                let home = self
+                    .share_entry(&file)
+                    .filter(|e| self.share_note_of(e).as_deref() == Some(note.as_str()));
+                let entry = match home {
+                    Some(home) => Some(home).filter(|home| goes(home)),
+                    // The file is not where it was: any that carries the id may be the note.
+                    None => self.share_carriers(&note).into_iter().find(|e| goes(e)),
+                };
+                Some((entry?.id.clone(), link))
+            })
+            .collect()
     }
 
     /// Stops the links of the notes that did go.
