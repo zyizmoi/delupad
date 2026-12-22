@@ -21,6 +21,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   row. Models that Ollama runs online are not offered and never sent to.
 - **A Delu Sync server you can run yourself.** One program and one folder, which
   keeps every library over a restart. [How to run it](docs/sync-server.md).
+- **You see when syncing has stopped.** "Not syncing" appears in the status bar, or
+  as a strip on a phone, when Delu Sync waits for you: a removed device, a full
+  server, an older copy of the server and so on. Press it for the reason and what
+  to do in Settings. It goes away once syncing works again.
 
 ### Fixed
 
@@ -30,6 +34,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   nothing, no empty column or new empty line is left, and Korean words keep the
   space between them. A selection that takes in a table or a folded item does not
   move.
+- When the synced copy was deleted from another device, Delupad no longer keeps
+  retrying with "The server refused (vault_deleting)". It says what happened, and
+  keeps saying so after a restart until you turn Delu Sync on again or off.
 - Connections: every connection now sits under one heading and one filter chip,
   so the counts add up. Disagreements are Tensions; notes you linked or related
   yourself are Links; everything else is Similar. The Graph's Links, Similar and
