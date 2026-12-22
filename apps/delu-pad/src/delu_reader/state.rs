@@ -2006,6 +2006,10 @@ impl DeluReader {
     /// "reads only when you ask" / "reads every 5 minutes". At the default nothing is said, so
     /// the absence means the default. From the bridge's live mode, by the one cadence table.
     fn cadence_suffix(&self) -> Option<&'static str> {
+        // With no AI, or with questions switched off, nothing reads this note on any schedule.
+        if self.no_ai() || !crate::settings::prefs().reader.questions_enabled {
+            return None;
+        }
         match Cadence::from_mode(self.bridge.as_ref()?.mode()) {
             Cadence::Paragraph => None,
             Cadence::FiveMinutes => Some("reads every 5 minutes"),

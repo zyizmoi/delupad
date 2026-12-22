@@ -985,7 +985,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     G.win('desktop-graph-loose-list', 'light', sparseSb, graphMain(G.graphTop({ n: 1, p: 0 }), G.chips(), `<div class="canvas">${sparseNarrow}${G.zoom()}</div>`, sparseSt, looseList)),
     '<b>Rows:</b> the ring a loose note wears everywhere, the title in sans, the folder in mono. 36 px high (48 on touch). <b>Keys:</b> the first row is selected when the list opens; ↑ and ↓ move, ↵ opens the note, Esc closes the list. <b>Other sizes:</b> a drawer on a portrait tablet and a sheet on a phone, where the row gives way to the pill.');
   const fitO = { s: 0.6, cx: 145, cy: -37 };
-  const idxSt = G.st(['412 notes', '398 links · 3 tensions', 'Reading notes for meaning · 140 of 412']);
+  const idxSt = G.st(['412 notes', '398 links · 3 tensions', 'Indexing your notes on this device · 140/412']);
   frame('desktop-graph-indexing', 'Graph, still reading', 'Links are instant, so the graph draws them at once. Areas and similar notes wait for the meaning pass; the only sign of work is a number in the strip that changes at most once a second. No spinner, no progress bar.',
     G.win('desktop-graph-indexing', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop(), G.chips({ na: ['sim', 'q'] }), `<div class="canvas">${world('index', CW, { ...fitO, areasOn: false })}${G.loose(63)}${G.zoom()}</div>`, idxSt)));
   frame('desktop-graph-indexing-notice', 'Graph, earlier-note search is off', 'Second crop of the same state. When earlier-note search is off the graph still works from links, tags and sources, and one strip above the canvas says what is missing. This is the only prompt.',

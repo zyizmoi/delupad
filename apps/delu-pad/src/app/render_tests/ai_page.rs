@@ -415,6 +415,9 @@ fn all_off_keeps_the_sentences_and_holds_what_cannot_run(cx: &mut TestAppContext
 const ONE_WHEN: &str =
     "One choice for questions and for agreeing or disagreeing notes. Check me always works.";
 
+const ONE_WHEN_QUESTIONS_OFF: &str =
+    "One choice for questions and for agreeing or disagreeing notes.";
+
 /// When holds comparing too (§4.1), so it stays usable while either AI row is on.
 #[gpui::test]
 fn when_stays_usable_while_either_ai_row_is_on(cx: &mut TestAppContext) {
@@ -425,7 +428,9 @@ fn when_stays_usable_while_either_ai_row_is_on(cx: &mut TestAppContext) {
         w.set_pref(|p| p.reader.questions_enabled = false, cx);
     });
     show(&ws, cx, WIDE);
-    all(cx, &[ONE_WHEN]);
+    // Check me reads nothing with questions off, so it is not promised here.
+    all(cx, &[ONE_WHEN_QUESTIONS_OFF]);
+    none(cx, &[ONE_WHEN]);
     press(&ws, cx, "reader-cadence-ask");
     assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
     // Saving only brings questions.
@@ -458,6 +463,81 @@ fn check_me_says_questions_are_off(cx: &mut TestAppContext) {
         0,
         "nothing is being read"
     );
+}
+
+/// With questions switched off no schedule reads the note, so the status names none.
+#[gpui::test]
+fn the_status_names_no_schedule_while_questions_are_off(cx: &mut TestAppContext) {
+    let _device = Device::new(false, false, false);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    let said = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        draw(cx, ws, WIDE);
+        ws.read_with(cx, |w, cx| {
+            let id = ws.entity_id();
+            format!(
+                "{} | {}",
+                w.reader.status_text(cx, id),
+                w.reader.status_popover(cx, id).0
+            )
+        })
+    };
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::OnAsk, cx);
+    });
+    assert!(said(&ws, cx).contains("reads only when you ask"));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.questions_enabled = false, cx);
+    });
+    for cadence in [Cadence::Paragraph, Cadence::FiveMinutes, Cadence::OnAsk] {
+        ws.update(cx, |w, cx| w.set_pref(|p| p.reader.cadence = cadence, cx));
+        let said = said(&ws, cx);
+        assert!(
+            !said.contains("reads only") && !said.contains("reads every"),
+            "{cadence:?}: {said}"
+        );
+    }
+}
+
+/// The limit's notice says Delu reads again and Check me works: not with questions off.
+#[gpui::test]
+fn the_limit_notice_promises_no_read_while_questions_are_off(cx: &mut TestAppContext) {
+    let _device = Device::new(false, true, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.daily_cap_cents = 0, cx);
+    });
+    show(&ws, cx, WIDE);
+    all(cx, &["reader-raise-limit"]);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.questions_enabled = false, cx);
+    });
+    draw(cx, &ws, WIDE);
+    none(cx, &["reader-raise-limit"]);
+}
+
+/// Offline and not yet allowed: the line asks for the yes, it does not say Delu will check
+/// again by itself.
+#[gpui::test]
+fn offline_before_the_yes_asks_for_permission(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider, seed_test_key_check};
+    let _device = Device::new(false, false, false);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = false;
+                p.reader.consent_version = 0;
+            },
+            cx,
+        );
+        seed_test_key_check(cx, Provider::Google, KeyCheck::NoNetwork);
+    });
+    show(&ws, cx, WIDE);
+    all(cx, &["reader-status-review"]);
 }
 
 /// The folders: a chip each, removed by its ×, added from the field.
