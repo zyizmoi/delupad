@@ -88,7 +88,7 @@ Delupad is in beta. The beta has no sync, and the AI features stay off until you
 
 ## Privacy and network
 
-Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Keys live in the OS keychain (in memory only on the web). Nothing leaves the device unless you turn it on:
+Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Keys live in the OS keychain (on the web, and on Linux with no keyring, only in memory). Nothing leaves the device unless you turn it on:
 
 - **The AI** sends the paragraphs it reads to the AI provider you pick, or to the AI app on your computer that you choose, plus up to five short passages from earlier notes when it checks whether you contradict yourself. Before it reads for the first time, Delupad shows you where the text will go.
 - **Sync** sends the notes folder, including its hidden `.delu/` folder, to a git repository you choose, or encrypted to a Delu Sync server you choose (Delupad runs no server of its own). Both are off by default and not available in the beta. Git sync is not in the web build.

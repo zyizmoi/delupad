@@ -254,6 +254,22 @@ step "Open Delupad from your Applications folder. The build file was $IMAGE_NAME
 step "To update later, quit Delupad and run this installer again. There is no in-app updater in this beta."
 }
 
+# True when this desktop session has no keyring: nothing on its bus offers the Secret Service
+# (GNOME Keyring, KWallet and others do), running or ready to start. False when the bus cannot be
+# asked, such as in a terminal without a desktop session: then nothing is known, so nothing is said.
+keyring_missing() {
+    command -v dbus-send >/dev/null 2>&1 || return 1
+    NAMES=""
+    for method in ListNames ListActivatableNames; do
+        REPLY_TEXT=$(dbus-send --session --print-reply --reply-timeout=2000 --dest=org.freedesktop.DBus /org/freedesktop/DBus "org.freedesktop.DBus.$method" 2>/dev/null) || return 1
+        NAMES="$NAMES $REPLY_TEXT"
+    done
+    case $NAMES in
+        *'"org.freedesktop.secrets"'*) return 1 ;;
+    esac
+    return 0
+}
+
 install_linux() {
 command -v tar >/dev/null 2>&1 || die "tar is missing, so this installer cannot unpack Delupad. Nothing was installed."
 UNPACK="$WORK/unpack"
@@ -347,6 +363,10 @@ case ":${PATH:-}:" in
     *) step "From a terminal, type $BIN_DIR/delu-pad (add $BIN_DIR to your PATH to type just delu-pad)." ;;
 esac
 step "To update later, quit Delupad and run this installer again. There is no in-app updater in this beta."
+# A note, never a stop: Delupad works without one and asks for keys again after you quit.
+if keyring_missing; then
+    step "Note: no keyring found, so Delupad keeps API keys only until you quit. GNOME Keyring or KWallet remembers them."
+fi
 }
 
 if [ "$OS" = macos ]; then

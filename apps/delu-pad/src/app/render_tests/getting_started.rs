@@ -5526,6 +5526,69 @@ fn settings_gs_open_in_a_library_with_only_folders_opens_the_tour(cx: &mut TestA
 
 /// The × closes the tour from its first screen at laptop and small-window sizes: it is inside the
 /// card, clear of what the screen shows, and a click on it ends the tour.
+/// The connect screen says where a pasted key will go only when that is not the keyring.
+#[gpui::test]
+#[cfg(not(target_family = "wasm"))]
+fn the_connect_screen_says_a_key_is_kept_until_quit_only_when_true(cx: &mut TestAppContext) {
+    use crate::delu_settings::{OpenFailure, Secrets};
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    for keyring in [false, true] {
+        cx.update(|_, app| {
+            let store = if keyring {
+                Secrets::over(std::sync::Arc::new(delu_ports::MemorySecretStore::new()))
+            } else {
+                Secrets::opening(|| Err(OpenFailure::NoService))
+            };
+            crate::delu_settings::use_secrets_for_test(app, store);
+        });
+        open_flow(&ws, cx, 5);
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 900.));
+        // the second opening finds the OpenAI row still open
+        if cx.debug_bounds("reader-key").is_none() {
+            ai_step_open_openai(&ws, cx);
+        }
+        assert_eq!(
+            cx.debug_bounds("Key kept until you quit").is_some(),
+            !keyring,
+            "keyring: {keyring}"
+        );
+        click(cx, "gs-close-x");
+        draw(cx, &ws, (1440., 900.));
+    }
+
+    // and it is still said once the key is in
+    cx.update(|_, app| {
+        let none = Secrets::opening(|| Err(OpenFailure::NoService));
+        crate::delu_settings::use_secrets_for_test(app, none);
+    });
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    if cx.debug_bounds("reader-key").is_none() {
+        ai_step_open_openai(&ws, cx);
+    }
+    click(cx, "reader-key");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("sk-made-up-0002".into()));
+    cx.simulate_keystrokes("cmd-v");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        crate::settings::prefs()
+            .reader
+            .key_saved(crate::delu_settings::Provider::OpenAi)
+    );
+    // the tour waits under the consent sheet
+    click(cx, "consent-not-now");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("Key kept until you quit").is_some());
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn the_first_screen_close_button_is_clear_of_the_screen_and_closes(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));

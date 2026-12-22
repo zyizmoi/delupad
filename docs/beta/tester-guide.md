@@ -26,6 +26,15 @@ To install a particular release instead of the latest, set `DELU_BETA_TAG` to it
 
 **On Linux** it works on x86_64 and aarch64, for you only, with no sudo. It puts the app in `~/.local/delupad.app`, the commands `delu-pad` and `delu` in `~/.local/bin` (add that folder to your PATH if the installer says it is missing), and a **Delupad** menu entry with its icons under `~/.local/share`. It also stops if your system lacks a library Delupad needs, and names it. Delupad needs a Vulkan graphics driver (on Debian or Ubuntu: `mesa-vulkan-drivers` and `libvulkan1`). The build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
 
+### A keyring on Linux (recommended, not required)
+
+Delupad saves your API keys and sign-ins in your system keyring: GNOME Keyring, KWallet, or another app that offers the Secret Service. GNOME and KDE desktops usually have one already. If yours does not:
+
+- **GNOME Keyring:** `sudo apt install gnome-keyring` (Debian, Ubuntu), `sudo dnf install gnome-keyring` (Fedora) or `sudo pacman -S gnome-keyring` (Arch), then log out and in again.
+- **KWallet:** on KDE, turn on **Use KWallet for the Secret Service interface** in **System Settings → KDE Wallet**.
+
+Without a keyring Delupad works as usual, but keeps keys and sign-ins only until you quit, and says so where you enter one. It never writes a key to a file. A key you pasted before the keyring started is also kept only until you quit: after a restart, add it again. And if Delupad once runs without your keyring, it forgets which keys were saved there: add them again.
+
 ## Updating
 
 There is no in-app updater, so updating means installing the new build over the old one. Quit Delupad first.
