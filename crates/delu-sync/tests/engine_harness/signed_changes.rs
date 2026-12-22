@@ -566,3 +566,50 @@ fn a_summary_from_a_device_that_had_not_heard_deletes_nothing() {
         assert_eq!(w.read(device, "long.md"), "edit 109\n", "{device}");
     }
 }
+
+/// A server can name records without end, each naming the one before it.
+#[test]
+fn a_device_reads_only_so_much_of_key_records() {
+    let mut w = World::new(3);
+    let held = w.session(0);
+    let key = held.key_for(1).expect("held");
+    w.remove(0, 1).expect("removed");
+    let mut records: Vec<Vec<u8>> = Vec::new();
+    let tip = delu_crypt::ChangeRef {
+        signer: [0; 16],
+        blob_id: BlobId::from_bytes([0; 16]),
+        hash: [0; 32],
+    };
+    let mut rng = w.rng();
+    // Eight records of over 5 MB each.
+    for epoch in 2..10 {
+        let previous = records.last().map_or([0; 32], |record| {
+            let hex = delu_crypt::sha256_hex(record);
+            delu_crypt::hex_decode(&hex)
+                .expect("hex")
+                .try_into()
+                .expect("32 bytes")
+        });
+        let record = seal_key_record(
+            &mut rng,
+            w.vault_id,
+            &held.identity.signing,
+            &key,
+            &key,
+            epoch,
+            previous,
+            &held.recovery_public,
+            &[],
+            &vec![[0; 16]; 65_535],
+            &vec![tip; 65_535],
+        )
+        .expect("record");
+        records.push(record);
+    }
+    w.show_records(Some(records));
+    let result = w.round(2);
+    assert!(
+        matches!(result, Err(EngineError::Client(ClientError::BadResponse))),
+        "{result:?}"
+    );
+}

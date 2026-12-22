@@ -60,6 +60,10 @@ struct SealedList {
     sealed: Vec<u8>,
 }
 
+/// The most bytes of key records a device reads: room for two hundred removals
+/// of the largest a server takes, and for tens of thousands of ordinary ones.
+const MAX_KEY_RECORD_BYTES: usize = 32 * 1024 * 1024;
+
 /// A record's hash as the bytes a later one names it by; zeros for none.
 fn record_hash(hex: Option<&str>) -> Result<[u8; 32], ClientError> {
     let Some(hex) = hex else {
@@ -452,6 +456,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
         session: &VaultSession,
     ) -> Result<Vec<(KeyRecord, String)>, ClientError> {
         let mut out: Vec<(KeyRecord, String)> = Vec::new();
+        let mut read = 0;
         loop {
             // The newest epoch read; 0 to begin with.
             let since = if out.is_empty() { 0 } else { out.len() + 1 };
@@ -473,6 +478,12 @@ impl<R: RandomSource + Send> Client<'_, R> {
             for row in rows {
                 let text = row["record"].as_str().ok_or(ClientError::BadResponse)?;
                 let bytes = b64_decode(text)?;
+                // A server can make records without end, each naming the one
+                // before it.
+                read += bytes.len();
+                if read > MAX_KEY_RECORD_BYTES {
+                    return Err(ClientError::BadResponse);
+                }
                 let record = KeyRecord::parse(&bytes)?;
                 let epoch = u64::try_from(out.len() + 2).map_err(|_| ClientError::BadResponse)?;
                 if u64::from(record.epoch()) != epoch || row["epoch"].as_u64() != Some(epoch) {
