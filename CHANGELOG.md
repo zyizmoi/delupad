@@ -62,6 +62,8 @@ the builds where it is on.
   where the keyboard's Enter had been, or a held Enter, could turn Delu on. The
   sheet now closes the keyboard, and takes a press only once it has stood still
   for half a second.
+- **Phone: one press on a key field opens the keyboard.** After the keyboard
+  had been put away, the field took the cursor but no keyboard came up.
 - **Android: swiping back from the screen's edge no longer slides the sidebar
   in.** Only what Back is about to close moves with your finger.
 - **Check me always answers.** On a page Delu cannot read, it now says why in

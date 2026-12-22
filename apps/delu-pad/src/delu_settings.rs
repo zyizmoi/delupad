@@ -5557,7 +5557,7 @@ impl Workspace {
                 ui.key_provider = Some(provider);
                 ui.field.clone()
             };
-            window.focus(&field.focus_handle(cx), cx);
+            self.reader_type_key(&field, window, cx);
         }
         cx.notify();
     }
@@ -5636,7 +5636,7 @@ impl Workspace {
                             .debug_selector(|| "reader-status-replace".into()),
                         radius,
                     )
-                    .on_click(cx.listener(move |_, _, window, cx| {
+                    .on_click(cx.listener(move |w, _, window, cx| {
                         let field = {
                             let ui = cx.global_mut::<ReaderUi>();
                             ui.viewed = Some(u);
@@ -5645,7 +5645,7 @@ impl Workspace {
                             ui.removing = false;
                             ui.field.clone()
                         };
-                        window.focus(&field.focus_handle(cx), cx);
+                        w.reader_type_key(&field, window, cx);
                         cx.notify();
                     })),
                 )
@@ -6344,7 +6344,7 @@ impl Workspace {
                         cx.stop_propagation();
                         w.reader_probe_local_now(cx);
                     })),
-                    _ => face.on_click(cx.listener(move |_w, _, window, cx| {
+                    _ => face.on_click(cx.listener(move |w, _, window, cx| {
                         cx.stop_propagation();
                         // Open this row's detail (and, for a key row, its
                         // field) without touching what is in use.
@@ -6360,7 +6360,7 @@ impl Workspace {
                             ui.field.clone()
                         };
                         if q.caps().auth == Auth::ApiKey {
-                            window.focus(&field.focus_handle(cx), cx);
+                            w.reader_type_key(&field, window, cx);
                         }
                         cx.notify();
                     })),
@@ -7296,7 +7296,7 @@ impl Workspace {
                                                 .text_color(ink(Token::Ink3))
                                                 .child("Paste your OpenAI key"),
                                         })
-                                        .on_click(cx.listener(|_w, _, window, cx| {
+                                        .on_click(cx.listener(|w, _, window, cx| {
                                             // Clicking into the field only
                                             // types: it never activates OpenAI
                                             // (a saved key does, on save).
@@ -7306,7 +7306,7 @@ impl Workspace {
                                                 ui.key_provider = Some(Provider::OpenAi);
                                                 ui.field.clone()
                                             };
-                                            window.focus(&f.focus_handle(cx), cx);
+                                            w.reader_type_key(&f, window, cx);
                                             cx.notify();
                                         }))
                                 })
@@ -7543,14 +7543,14 @@ impl Workspace {
                         .text_color(ink(Token::Ink3))
                         .child(format!("Paste your {} key", p.name())),
                 })
-                .on_click(cx.listener(move |_, _, window, cx| {
+                .on_click(cx.listener(move |w, _, window, cx| {
                     let f = {
                         let ui = cx.global_mut::<ReaderUi>();
                         ui.editing = true;
                         ui.key_provider = Some(p);
                         ui.field.clone()
                     };
-                    window.focus(&f.focus_handle(cx), cx);
+                    w.reader_type_key(&f, window, cx);
                     cx.notify();
                 }))
         };
@@ -7827,6 +7827,23 @@ impl Workspace {
             },
         );
         self.show_toast_with(toast, cx);
+    }
+
+    /// A press that opens the key field is the person asking to type: it takes the focus and
+    /// asks for the keyboard, as a press in a [`TextField`] does. Focus alone does not bring
+    /// back a phone keyboard that was put down.
+    fn reader_type_key(
+        &mut self,
+        field: &Entity<TextField>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&field.focus_handle(cx), cx);
+        window.request_virtual_keyboard();
+        #[cfg(test)]
+        {
+            self.mobile.keyboard_requests = self.mobile.keyboard_requests.wrapping_add(1);
+        }
     }
 
     /// Ends the switch Undo offer at once: snapshot dropped, its toast

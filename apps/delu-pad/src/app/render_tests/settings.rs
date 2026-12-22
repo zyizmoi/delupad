@@ -2611,6 +2611,31 @@ fn click_and_draw(
     draw(cx, ws, at);
 }
 
+/// A press that opens the key field asks for the keyboard: focus alone does not bring back one
+/// that was put down on a phone, and keys that then raise it lose their first letters.
+#[gpui::test]
+fn a_press_that_opens_the_key_field_asks_for_the_keyboard(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    let asks = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| w.mobile.keyboard_requests)
+    };
+    // the row's button, then the closed field itself
+    for press in ["reader-right-OpenAi", "reader-key"] {
+        let before = asks(&ws, cx);
+        ws.update(cx, |_, cx| {
+            cx.global_mut::<crate::delu_settings::ReaderUi>().editing = false;
+            cx.notify();
+        });
+        draw(cx, &ws, (1440., 1200.));
+        click_and_draw(cx, &ws, press, (1440., 1200.));
+        assert_eq!(asks(&ws, cx), before + 1, "{press}");
+    }
+}
+
 /// The sentence names the provider in use as plain text (a screen-reader
 /// line, not a control), looking at another row changes nothing, Use
 /// switches with Undo, and the switch is announced in the sentence.
