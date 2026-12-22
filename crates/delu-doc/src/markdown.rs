@@ -2015,7 +2015,7 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
     if let Some(dir) = base {
         resolve_images(&mut blocks, dir);
     }
-    take_md_ids(&mut blocks);
+    take_md_ids(&mut blocks, true);
     if blocks.is_empty() {
         blocks.push(Block::text(""));
     }
@@ -2032,7 +2032,11 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
 /// before them (Obsidian's block ids, read as `delu_md` reads them): they move onto that
 /// block as `md_id`, out of its text, and the writer puts them back. Nothing else changes,
 /// so a file carrying ids splices back byte for byte.
-fn take_md_ids(blocks: &mut Vec<Block>) {
+///
+/// A save reads the file's own blocks this way too, so the two sides of its comparison are
+/// written alike: `a<br> ^id` is otherwise written one way with the id lifted and another with
+/// it in the words. It passes `own_lines: false`: its blocks keep step with their lines.
+fn take_md_ids(blocks: &mut Vec<Block>, own_lines: bool) {
     fn valid(id: &str) -> bool {
         !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     }
@@ -2040,8 +2044,9 @@ fn take_md_ids(blocks: &mut Vec<Block>) {
         // Only the exact form the writer puts back (` ^id` at the very end): one whose
         // spaces around the id differed would splice back changed, so it stays words.
         let (pre, id) = s.rsplit_once('^')?;
+        // (that one space goes and no more: a `<br>` before it is a line break of the block)
         (pre.ends_with(' ') && !pre.ends_with("  ") && valid(id))
-            .then(|| (pre.trim_end().len(), id.to_string()))
+            .then(|| (pre.len() - 1, id.to_string()))
     }
     fn lift(b: &mut Block, relaxed: bool) {
         if b.md_id.is_none()
@@ -2080,7 +2085,7 @@ fn take_md_ids(blocks: &mut Vec<Block>) {
             b.md_id = Some(id);
         }
     }
-    fn walk(blocks: &mut Vec<Block>) {
+    fn walk(blocks: &mut Vec<Block>, own_lines: bool) {
         for b in blocks.iter_mut() {
             let titled = matches!(b.kind, BlockKind::Callout { md: Some(_), .. });
             let mut title_done = false;
@@ -2089,13 +2094,13 @@ fn take_md_ids(blocks: &mut Vec<Block>) {
                 if relaxed {
                     title_done = true;
                 }
-                walk(&mut c.children);
+                walk(&mut c.children, own_lines);
                 lift(c, relaxed);
             }
             lift(b, false);
         }
         let mut i = 1;
-        while i < blocks.len() {
+        while own_lines && i < blocks.len() {
             let own = (blocks[i].md_id.is_none()
                 && matches!(blocks[i].kind, BlockKind::Text)
                 && blocks[i].children.is_empty()
@@ -2123,7 +2128,7 @@ fn take_md_ids(blocks: &mut Vec<Block>) {
             }
         }
     }
-    walk(blocks);
+    walk(blocks, own_lines);
 }
 
 /// The title of a Markdown file named `stem`: Delu's `delu-title:` or `title:` of its front
@@ -2517,6 +2522,7 @@ fn preserve(
     if blocks.len() != spans.len() {
         return joined(pieces);
     }
+    take_md_ids(&mut blocks, false);
     // As written, before the sources resolve and `![[…]]` embeds are found (as absolute paths):
     // those stay written as they are.
     let absolute: Vec<bool> = blocks
@@ -3123,6 +3129,7 @@ fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
             ..Default::default()
         },
     );
+    take_md_ids(&mut blocks, false);
     if let Some(dir) = opts.base {
         resolve_images(&mut blocks, dir);
     }
@@ -5243,6 +5250,54 @@ mod tests {
             let out = preserved(&join(&lines), |d| d.blocks[0].text = RichText::plain(&text));
             proptest::prop_assert_eq!(out, join(&changed));
         }
+    }
+
+    /// A comment across a Shift+Return break is anchored on the mirror (`<br>`), and checked
+    /// against the file (a backslash): it is the same words.
+    #[test]
+    fn a_comment_across_a_break_holds_against_the_saved_file() {
+        use delu_annot::{Anchor, Annotation, Author, Kind, State, reanchor_all};
+        for src in ["one<br>two\n", "- one<br>two\n", "> one<br>two\n"] {
+            let doc = parse_file(src, "t", None);
+            let (mirror, file) = (write_mirror(&doc, ""), write_file(&doc, "", None));
+            assert!(file.contains("\\\n"), "{file:?}");
+            let at = mirror.find("one").unwrap();
+            let end = mirror.find("two").unwrap() + 3;
+            let anchor = Anchor::from_range(&mirror, at, end).with_block_hash(&mirror);
+            let comment = Annotation::new("a", "n", Kind::Comment, Author::User, anchor, 0);
+            let out = reanchor_all(std::slice::from_ref(&comment), &mirror, &file);
+            assert_eq!(out[0].state, State::Open, "{file:?}");
+            let back = reanchor_all(&out, &file, &mirror);
+            assert_eq!(back[0].state, State::Open, "{mirror:?}");
+            assert_eq!(back[0].anchor.exact, comment.anchor.exact);
+        }
+    }
+
+    /// A `<br>` before a block id is a break of the block: it was trimmed away with the id's space.
+    #[test]
+    fn a_break_before_a_block_id_stays() {
+        for src in [
+            "[^1]: * <br> ^blk-1\n",
+            "- a<br> ^b\n",
+            "a<br><br> ^b\n",
+            "# a<br> ^b\n",
+            "- [ ] a<br> ^b\n",
+            "<br> ^b\n",
+            "- a ^b\n- c\t ^d\n",
+        ] {
+            assert_eq!(preserved(src, |_| {}), src, "untouched");
+            let edited = preserved(&format!("{src}\nz\n"), |d| {
+                d.blocks
+                    .last_mut()
+                    .unwrap()
+                    .text
+                    .push("y", Marks::default())
+            });
+            assert_eq!(edited, format!("{src}\nzy\n"), "another block edited");
+        }
+        let doc = parse_file("- a<br> ^b\n", "t", None);
+        assert_eq!(doc.blocks[0].text.text, "a\n");
+        assert_eq!(doc.blocks[0].md_id.as_deref(), Some("b"));
     }
 
     /// Words after a line break that open like a footnote's definition stay words.

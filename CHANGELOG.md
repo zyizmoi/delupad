@@ -28,6 +28,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- A line break in front of a block id (`^abc` at the end of a line) is no longer
+  lost when the note is saved, and nor is a tab there.
+- A comment whose quoted words run across a Shift+Return break no longer reads
+  Detached against the saved note.
 - When the synced copy was deleted from another device, Delupad no longer keeps
   retrying with "The server refused (vault_deleting)". It says what happened, and
   keeps saying so after a restart until you turn Delu Sync on again or off.
