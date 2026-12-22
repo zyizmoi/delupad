@@ -33,6 +33,8 @@ the builds where it is on.
 
 - Settings → General → Getting started → Open now shows the tour before you have
   any notes.
+- Formulas show `<`, `>` and `&` again. They were left out, so `$a < b$` was
+  drawn as "a b".
 - A formula saved next to Chinese or Japanese text, or with spaces inside its
   dollar signs, opens as a formula again.
 - The block menu opened on one of several selected blocks acts on all of them.
