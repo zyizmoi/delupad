@@ -609,7 +609,7 @@ impl Workspace {
             )
         });
         let sel_name = format!("tr-{key}-{id}");
-        let is_new_note = key == "new-note";
+        let is_stop = matches!(key.as_str(), "new-note" | "quick" | "graph");
         let row = div()
             .relative()
             .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
@@ -845,11 +845,11 @@ impl Workspace {
                     }
                 }
             }));
-        // The New note row is Tab reachable like the desktop sidebar's row (F4):
+        // New note and the fixed rows are Tab reachable like the desktop sidebar's (F4):
         // the shared focus path's tab stop, ring and Enter/Space click, reporting
-        // its bounds so the keys can find it in the drawer. Its neighbours keep
-        // the keyboard path they have always had (the tree's own keys).
-        if is_new_note {
+        // its bounds so the keys can find it in the drawer. The library's rows keep
+        // the tree's own keys.
+        if is_stop {
             crate::design::focus::focusable(row, 6.)
                 .report_bounds()
                 .into_any_element()
@@ -1096,7 +1096,11 @@ impl Workspace {
                                     cx.stop_propagation();
                                     w.show_all_folders.insert(folder.clone());
                                     cx.notify();
-                                })),
+                                }))
+                                .when(self.tree_lit.as_deref() == Some(r.id.as_str()), |d| {
+                                    d.relative()
+                                        .child(crate::design::focus::inset_ring(m.radius))
+                                }),
                         )
                         .into_any_element()
                 } else {
@@ -1118,7 +1122,7 @@ impl Workspace {
                                 if !w.expanded.remove(&fold_id) {
                                     w.expanded.insert(fold_id.clone());
                                 }
-                                window.focus(&w.focus, cx);
+                                w.focus_tree(window, cx);
                                 cx.notify();
                             }))
                             .into_any_element();
@@ -1513,6 +1517,7 @@ impl Workspace {
                         .when(super::env(cx).size.0 >= 400., |d| {
                             d.child(icon("dl-chev-d", 18., ink3))
                         }),
+                    window,
                     cx,
                 ),
             )
@@ -1606,8 +1611,6 @@ impl Workspace {
         let left = super::insets::safe().left;
         let width = outer_w - left;
         self.sync_sidebar_state(cx);
-        // the row the keys are on, while the keyboard moved last (the drawer's too)
-        self.tree_lit = self.tree_ring(window);
         let ink3 = c(Token::Ink3);
         let tops = self.store.shown_tops();
         let active = self.store.active_top();
@@ -1620,6 +1623,12 @@ impl Workspace {
             .unwrap_or_else(|| "notes".into());
         // the counts and the rows are the model's, rebuilt when their inputs move, not per frame
         self.sync_sidebar_model(tops.len() <= 1);
+        // the row the keys are on, while the keyboard moved last (the drawer's too)
+        self.tree_lit = self.tree_ring(window);
+        let tree_stop = self
+            .tree_focus
+            .clone()
+            .tab_stop(!self.sidebar_model.rows.is_empty() || !self.refused.is_empty());
         let files = self.sidebar_model.files;
         let env = super::env(cx);
         let compact = env.layout == super::Layout::Compact;
@@ -1682,6 +1691,7 @@ impl Workspace {
                                 .child(lib_name.clone()),
                         )
                         .when(width >= 340., |d| d.child(icon("dl-chev-d", 16., ink3))),
+                    window,
                     cx,
                 ),
             )
@@ -1859,7 +1869,16 @@ impl Workspace {
                     ))
                     .into_any_element()
             }))
-            .child(scroll)
+            // the tree's one Tab stop, after New note
+            .child(
+                div()
+                    .holds_blank(&tree_stop)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(scroll),
+            )
             .child(foot)
             .into_any_element()
     }
@@ -2123,7 +2142,8 @@ impl Workspace {
                 }
             }));
         if let Some(focus) = self.mobile.drawer_focus.clone() {
-            drawer = drawer.holds(&focus);
+            // modal, as its scrim says: Tab walks the drawer, not the page behind it
+            drawer = crate::design::focus::trap(drawer, &focus);
         }
         let drawer = drawer
             .child(self.drawer_long_press(cx))
