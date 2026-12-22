@@ -314,7 +314,12 @@ impl Workspace {
         } else if pairs == 0 {
             "Nothing to compare".to_owned()
         } else if prefs.reader.provider.is_local() {
-            format!("About {pairs} comparison{s}, on this computer")
+            let app = crate::delu_settings::sentence_provider_name(
+                prefs.reader.provider,
+                &prefs.reader,
+                None,
+            );
+            format!("About {pairs} comparison{s}, with {app}")
         } else {
             format!("About {pairs} comparison{s}, up to {cost}")
         };

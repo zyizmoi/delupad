@@ -319,7 +319,7 @@ function detail(id){
  const p=P[id],used=S.use===id;
  if(S.rem===id)return '<div>'+(used?'Remove this key? Delu stops.':'Remove this key?')+'</div><div class="line">'+btn('remyes','Remove',{id,pri:1})+btn('remno','Cancel',{id})+'</div>';
  if(p.auth==='local'){
-  const h=S.local==='found'?'<div>Ollama \u00b7 '+(S.missing?2:3)+' models</div><div class="fact">Runs on this computer</div>':'<div>Ollama or LM Studio isn\u2019t running</div><div class="line">'+btn('again',S.busy?'Looking\u2026':'Look again',{dis:!!S.busy})+'</div>';
+  const h=S.local==='found'?'<div>Ollama \u00b7 '+(S.missing?2:3)+' models</div><div class="fact">Delupad talks only to Ollama on this computer.</div>':'<div>Ollama or LM Studio isn\u2019t running</div><div class="line">'+btn('again',S.busy?'Looking\u2026':'Look again',{dis:!!S.busy})+'</div>';
   return h+'<div style="margin-top:8px"><button class="link" data-a="addr" aria-expanded="'+S.addr+'">Use another address</button></div>'+(S.addr?'<div class="line"><span class="inp"><input placeholder="http://127.0.0.1:8080/v1" aria-label="Address"></span>'+btn('noop','Use this address')+'</div>':'')}
  if(S.conn[id]&&!S.edit){
   if(p.auth==='sign')return '<div class="line"><span>Signed in as you@example.com</span>'+btn('rem','Sign out',{id})+'</div>';

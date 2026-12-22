@@ -597,7 +597,8 @@ mod tests {
         let addr = listener.local_addr().expect("addr");
         let server = tokio::spawn(async move {
             let mut seen = Vec::new();
-            for _ in 0..2 {
+            // Each call asks `/api/show` first (the model runs here), then chats.
+            for _ in 0..4 {
                 let (mut sock, _) = listener.accept().await.expect("accept");
                 let mut buf: Vec<u8> = Vec::new();
                 let mut chunk = [0u8; 4096];
@@ -652,8 +653,8 @@ mod tests {
         assert!(suffixed.text.contains("ok"), "{}", suffixed.text);
 
         let seen = server.await.expect("server");
-        assert_eq!(seen.len(), 2);
-        for request in &seen {
+        assert_eq!(seen.len(), 4);
+        for request in seen.iter().filter(|r| !r.starts_with("POST /api/show")) {
             let (head, body) = request.split_once("\r\n\r\n").expect("request");
             assert!(head.starts_with("POST /api/chat"), "{head}");
             let json: serde_json::Value = serde_json::from_str(body).expect("json body");
@@ -948,8 +949,13 @@ mod tests {
                 }
                 let request = String::from_utf8_lossy(&buf).into_owned();
                 let (head_line, body) = request.split_once("\r\n\r\n").expect("request");
-                seen.lock().expect("bodies").push(body.to_owned());
                 let first = head_line.lines().next().unwrap_or("");
+                // The check before an Ollama send carries a model name and nothing else.
+                if first.starts_with("POST /api/show") {
+                    assert_eq!(body, r#"{"model":"m"}"#);
+                } else {
+                    seen.lock().expect("bodies").push(body.to_owned());
+                }
                 let (ctype, payload) = if first.starts_with("POST /api/chat") {
                     (
                         "application/json",

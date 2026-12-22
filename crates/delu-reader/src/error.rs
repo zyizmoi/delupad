@@ -108,6 +108,9 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
         E::ModelGone { model, provider } => {
             format!("{model} is no longer offered by {provider}. Pick another in Settings \u{203a} Delu AI.")
         }
+        E::ModelOnline { model } => {
+            format!("{model} runs online, so nothing was sent. Pick another in Settings \u{203a} Delu AI.")
+        }
         E::Network(_) => {
             "Delu couldn't reach the model. Check your connection and try again.".into()
         }
@@ -619,6 +622,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
         ),
         E::ModelGone { model, provider } => plain(
             &format!("{model} is no longer offered by {provider}."),
+            FailureAction::ChangeModel,
+            None,
+        ),
+        E::ModelOnline { model } => plain(
+            &format!("{model} runs online, so nothing was sent."),
             FailureAction::ChangeModel,
             None,
         ),

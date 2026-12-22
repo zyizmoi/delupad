@@ -441,6 +441,13 @@ pub enum LlmError {
     /// is a different request.
     #[error("provider refused the reasoning setting")]
     ReasoningRefused,
+    /// The model named runs online, although its server is on this computer (an Ollama
+    /// cloud model): nothing was sent to it.
+    #[error("model runs online: {model}")]
+    ModelOnline {
+        /// The model id that was asked for.
+        model: String,
+    },
     /// A server on this computer was still loading its model when the call's time limit
     /// ran out: it is there and answering, so this is never reported as unreachable.
     #[error("the model was still loading")]

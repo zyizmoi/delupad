@@ -7328,9 +7328,30 @@ impl Core {
         self.cell_sel = None;
     }
 
-    /// The blocks the handle menu of `id` acts on: the block selection when `id` is in it or
-    /// under one of it, which stays, else `id` alone, which becomes the selection.
+    /// Turns a text selection that runs over several blocks, `id` among them, into a selection of
+    /// those blocks: what the handle of `id` drags and its menu acts on.
+    pub fn select_text_blocks(&mut self, id: BlockId) {
+        let (from, to) = self.ordered();
+        if self.block_sel.is_some() || from.block == to.block {
+            return;
+        }
+        // An end at the very start of a block has none of it selected.
+        let order = self.block_order(true);
+        let last = match order.iter().position(|b| *b == to.block) {
+            Some(i) if i > 0 && to.offset == 0 => order[i - 1],
+            _ => to.block,
+        };
+        self.select_blocks(from.block, last);
+        if !self.block_sel_ids().contains(&id) {
+            self.block_sel = None;
+        }
+    }
+
+    /// The blocks the handle menu of `id` acts on: the block selection (or the blocks a text
+    /// selection runs over) when `id` is in it or under one of it, else `id` alone. They become
+    /// the block selection.
     pub fn select_for_menu(&mut self, id: BlockId) -> Vec<BlockId> {
+        self.select_text_blocks(id);
         let selected = self.block_sel_ids();
         let mut up = std::iter::successors(Some(id), |i| self.parent_of(*i).map(|b| b.id));
         if up.any(|i| selected.contains(&i)) {
