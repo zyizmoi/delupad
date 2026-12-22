@@ -360,7 +360,7 @@ impl Workspace {
     }
 
     /// Whether the open page shows the line about its old format (`old_format_line`).
-    fn old_format_note(&self) -> Option<&crate::store::Entry> {
+    pub(crate) fn old_format_note(&self) -> Option<&crate::store::Entry> {
         if self.view != crate::app::View::Doc || self.history.is_some() || self.focus_mode.on() {
             return None;
         }

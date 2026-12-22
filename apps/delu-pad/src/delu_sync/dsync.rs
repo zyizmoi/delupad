@@ -31,6 +31,7 @@ use delu_ports::{
 };
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, RemovedDevice, VaultSession};
 use delu_sync::engine::{HistoryHook, JoinPreview, NoopHistory, RoundReport, SyncEngine};
+use serde::{Deserialize, Serialize};
 #[cfg(any(target_family = "wasm", test))]
 use std::future::ready;
 
@@ -1088,8 +1089,9 @@ pub(crate) fn host_of(url: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// Why a Delu Sync step failed, as the screens need it. Copy follows
-/// `sync-protocol.md` section 7.7 and mockup sections 7-9.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `sync-protocol.md` section 7.7 and mockup sections 7-9. Saved in the sync
+/// settings while it needs the person ([`DeluStop`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum DeluFailure {
     /// The server only creates vaults for a caller with its creation secret,
     /// and this device has none saved for it.
@@ -1131,11 +1133,45 @@ pub(crate) enum DeluFailure {
     UnknownDevice,
     /// The server has no room left (507). The change waits on this device.
     ServerFull,
+    /// Another device asked the server to delete the vault (410
+    /// `vault_deleting`); it can still be cancelled within the grace.
+    VaultDeleting,
+    /// This device's sync state can't be used.
+    DamagedState,
+    /// The vault is a newer version than this build understands.
+    UpdateNeeded,
     /// Anything else, with a sentence safe to show.
     Other(String),
 }
 
 impl DeluFailure {
+    /// Whether syncing stays stopped until the person does something. One
+    /// that passes by itself is not such a case. A server out of reach is one
+    /// only after a long silence, which the caller judges
+    /// (`dsync_long_silent`).
+    pub(crate) fn needs_you(&self) -> bool {
+        match self {
+            Self::Revoked
+            | Self::ServerWentBack
+            | Self::UnknownDevice
+            | Self::VaultGone
+            | Self::VaultDeleting
+            | Self::MassDeletePaused(_)
+            | Self::ServerFull
+            | Self::ClockSkew
+            | Self::DamagedState
+            | Self::UpdateNeeded => true,
+            Self::Gated
+            | Self::WrongRecoveryKey
+            | Self::WrongCode
+            | Self::Expired
+            | Self::AlreadyActive
+            | Self::RateLimited { .. }
+            | Self::Unreachable
+            | Self::Other(_) => false,
+        }
+    }
+
     /// The sentence for a failure panel (mockup sections 7-9).
     pub(crate) fn sentence(&self, host: &str) -> String {
         match self {
@@ -1191,9 +1227,27 @@ impl DeluFailure {
                 "Your sync server is full. Your changes are saved on this device and will sync when there is room."
                     .to_owned()
             }
+            Self::VaultDeleting => format!(
+                "Another device is deleting the synced copy on {host}, so syncing has stopped here. Your files on this device are unchanged."
+            ),
+            Self::DamagedState => {
+                "Sync state on this device is damaged. Turn Delu Sync off and on again.".to_owned()
+            }
+            Self::UpdateNeeded => "Update this device to keep syncing.".to_owned(),
             Self::Other(why) => why.clone(),
         }
     }
+}
+
+/// Why syncing is stopped until the person acts, and for which library: the
+/// one record Settings and the sign outside it both read. Saved, so a restart
+/// does not silence it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DeluStop {
+    /// What the person has to know.
+    pub(crate) why: DeluFailure,
+    /// The library folder it is about, as the settings' `delu_root` names it.
+    pub(crate) root: String,
 }
 
 impl From<&delu_sync::client::ClientError> for DeluFailure {
@@ -1225,6 +1279,7 @@ pub(crate) fn failure_of_client(
             "revoked" => DeluFailure::Revoked,
             "gone" => DeluFailure::Expired,
             "vault_not_found" => DeluFailure::VaultGone,
+            "vault_deleting" => DeluFailure::VaultDeleting,
             "invalid_state" => DeluFailure::AlreadyActive,
             "clock_skew" => DeluFailure::ClockSkew,
             "rate_limited" => DeluFailure::RateLimited {
@@ -1257,9 +1312,7 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         }) if code == "bad_signature" => DeluFailure::UnknownDevice,
         EngineError::Client(e) => failure_of_client(e, false),
         EngineError::Port(_) => DeluFailure::Unreachable,
-        EngineError::BadState => DeluFailure::Other(
-            "Sync state on this device is damaged. Turn Delu Sync off and on again.".into(),
-        ),
+        EngineError::BadState => DeluFailure::DamagedState,
         EngineError::Rollback => DeluFailure::ServerWentBack,
         EngineError::MassDeletePaused { deletes, .. } => DeluFailure::MassDeletePaused(*deletes),
         other => DeluFailure::Other(other.to_string()),
@@ -1300,6 +1353,7 @@ pub(crate) fn retry_edit_at(
         | DeluFailure::AlreadyActive
         | DeluFailure::ServerWentBack
         | DeluFailure::UnknownDevice
+        | DeluFailure::UpdateNeeded
         | DeluFailure::MassDeletePaused(_) => (None, failures_before),
         DeluFailure::RateLimited { retry_after_secs } => {
             let wait_ms = retry_after_secs
