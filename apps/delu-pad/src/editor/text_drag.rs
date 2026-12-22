@@ -460,6 +460,29 @@ impl PreviewFrame {
     }
 }
 
+/// A held frame of a block that reads as it does in the note: every byte is
+/// where it was.
+fn unmoved_frame(block: BlockId, text: RichText) -> PreviewFrame {
+    PreviewFrame {
+        block,
+        slot: Pos::new(block, 0),
+        stable: text.clone(),
+        text,
+        carried: 0..0,
+        run: 0..0,
+        seam: 0,
+        insert_at: 0,
+        insert_len: 0,
+        provisional: false,
+        home: false,
+        mark_source_text: None,
+        mark_source: None,
+        tints: Vec::new(),
+        cross_target: false,
+        plan: None,
+    }
+}
+
 /// The cache key a preview's painted text uses; the stable companion keeps the
 /// block id, so hit tests read the paragraph without the run.
 pub(super) fn preview_cache_id(id: BlockId) -> BlockId {
@@ -3827,6 +3850,20 @@ impl Editor {
                     .find(|(id, _)| *id == block.id)
                     .map(|(_, range)| range.clone())
                     .unwrap_or(0..0);
+                // A paragraph moved whole is still this block: held, its row
+                // reads as it stands, tinted, with its own marks. Where it
+                // lands is painted by the drop.
+                if !carried.is_empty()
+                    && moved.stable.iter().all(|(id, _)| *id != block.id)
+                    && let Some(text) = self.core.text_of(block.id)
+                {
+                    return PreviewFrame {
+                        slot,
+                        tints: vec![carried],
+                        plan: Some(moved.clone()),
+                        ..unmoved_frame(block.id, text.clone())
+                    };
+                }
                 let (insert_at, insert_len) = if is_target && block.id != src {
                     insertion_of(&stable.text, &block.text.text, &carried)
                 } else {
@@ -3934,6 +3971,11 @@ impl Editor {
                     .join("\n")
             })
             .unwrap_or_else(|| {
+                // No slot: the copy under the pointer holds the selected words,
+                // every paragraph of them.
+                if source.anchor.block != source.head.block {
+                    return self.core.selected_text();
+                }
                 self.core
                     .text_of(source.anchor.block)
                     .map(|t| t.slice(run.clone()).plain_text())
@@ -4612,24 +4654,7 @@ impl Editor {
             return self.source_preview_frame(p);
         }
         let text = self.core.text_of(p.block)?.clone();
-        Some(PreviewFrame {
-            block: p.block,
-            slot: Pos::new(p.block, 0),
-            stable: text.clone(),
-            text,
-            carried: 0..0,
-            run: 0..0,
-            seam: 0,
-            insert_at: 0,
-            insert_len: 0,
-            provisional: false,
-            home: false,
-            mark_source_text: None,
-            mark_source: None,
-            tints: Vec::new(),
-            cross_target: false,
-            plan: None,
-        })
+        Some(unmoved_frame(p.block, text))
     }
 
     /// Continue one held frame's painted words to the drop's text (`home`

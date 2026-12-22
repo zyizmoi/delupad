@@ -33,7 +33,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   ⌘⌥↓ could copy what a folded item hides. A drag that moves nothing now changes
   nothing, no empty column or new empty line is left, and Korean words keep the
   space between them. A selection that takes in a table or a folded item does not
-  move.
+  move. A paragraph dragged whole keeps its block link and alignment, and words
+  dropped into a folded section open it.
+- **A fold goes with its item, once.** Cut, or paste over a selection, that takes
+  a folded item whole now takes its hidden lines with it: they used to come back
+  twice. A table nested under an item is no longer copied a second time.
 - When the synced copy was deleted from another device, Delupad no longer keeps
   retrying with "The server refused (vault_deleting)". It says what happened, and
   keeps saying so after a restart until you turn Delu Sync on again or off.

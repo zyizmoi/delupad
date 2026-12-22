@@ -835,6 +835,8 @@ struct BlockTrace {
     insert_len: isize,
     is_source: bool,
     is_target: bool,
+    /// The block left its place and arrived as itself: marks stay as they were.
+    whole: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -881,7 +883,7 @@ impl MoveMap {
             ));
         }
         let trace = self.blocks.iter().find(|t| t.id == id)?;
-        if !trace.is_source && !trace.is_target {
+        if trace.whole || (!trace.is_source && !trace.is_target) {
             return Some((
                 id,
                 Self::at_char_boundaries(&trace.new.text, range.start, range.end)?,
@@ -1806,7 +1808,10 @@ impl Core {
         } else {
             self.selected_blocks_content()
         };
-        let text = if self.in_block_mode() || cells || self.caret_on_atomic() {
+        // The text as it reads leaves out folded lines; those that travel with
+        // their item have to be in it, or a cut drops them for a plain paste.
+        let whole = self.in_block_mode() || cells || self.caret_on_atomic();
+        let text = if whole || (!self.sel.is_collapsed() && blocks.iter().any(holds_a_fold)) {
             Document {
                 blocks: blocks.clone(),
                 ..Default::default()
@@ -2353,6 +2358,29 @@ impl Core {
         }
     }
 
+    /// Removes a block a selection took whole: a folded one with what it
+    /// hides, any other leaves its children in its place.
+    fn remove_taken(&mut self, id: BlockId) {
+        if self.block(id).is_some_and(hides_children) {
+            self.remove_subtree(id);
+        } else {
+            self.remove_lift(id);
+        }
+    }
+
+    /// Removes what a fold hides under `id`, whose whole text is going.
+    fn drop_hidden(&mut self, id: BlockId) {
+        if let Some(b) = self.block_mut(id).filter(|b| hides_children(b)) {
+            b.children.clear();
+            b.folded = false;
+        }
+    }
+
+    /// Whether a selection ending at `e` takes all of that block's text.
+    fn takes_to_its_end(&self, e: Pos) -> bool {
+        e.offset > 0 && e.offset >= self.len_of(e.block)
+    }
+
     fn remove_subtree(&mut self, id: BlockId) -> Option<Block> {
         let p = self.path(id)?;
         let (list, i) = container_mut(&mut self.doc.blocks, &p)?;
@@ -2828,6 +2856,14 @@ impl Core {
             .iter()
             .map(|u| u.id)
             .collect();
+        // What a fold hides goes with its item, once: an item whose whole text
+        // is selected leaves with its hidden lines, as deleting the block does.
+        if s.offset == 0 {
+            self.drop_hidden(s.block);
+        }
+        if self.takes_to_its_end(e) {
+            self.drop_hidden(e.block);
+        }
         if start_unit.text {
             let tail = if s.block == TITLE {
                 // The title is one plain line (C07-08).
@@ -2842,7 +2878,7 @@ impl Core {
                 t.replace(s.offset..len, &tail);
             }
             for id in middle.iter().rev() {
-                self.remove_lift(*id);
+                self.remove_taken(*id);
             }
             if e.block != TITLE {
                 // Children of the end block move under the start block when
@@ -2867,7 +2903,7 @@ impl Core {
         } else {
             // Selection starts on an atomic block: remove everything up to the end.
             for id in middle.iter().rev() {
-                self.remove_lift(*id);
+                self.remove_taken(*id);
             }
             if end_unit.text {
                 if let Some(t) = self.text_mut(e.block) {
@@ -3009,11 +3045,13 @@ impl Core {
         {
             return None;
         }
-        // Across blocks, what a fold hides would be copied and stay behind too.
+        // Across blocks, what a fold hides would be copied and stay behind too,
+        // and a folded heading without its section hides what it lands before.
         if s.block != e.block
             && us[si..=ei].iter().any(|u| {
-                self.block(u.id)
-                    .is_some_and(|b| b.folded && !b.children.is_empty())
+                self.block(u.id).is_some_and(|b| {
+                    hides_children(b) || (b.folded && matches!(b.kind, BlockKind::Heading { .. }))
+                })
             })
         {
             return None;
@@ -3349,6 +3387,8 @@ impl Core {
             head: selection.1,
         };
         self.fix_selection();
+        // Dropped into a folded section, the words open it, as a paste does.
+        self.reveal_caret();
         Some((self.sel.anchor, self.sel.head))
     }
 }
@@ -3462,6 +3502,8 @@ impl Core {
                     insert_len,
                     is_source: *id == source_id,
                     is_target: carried.is_some() && *id != source_id,
+                    // Carried, and gone from the note once the run was lifted.
+                    whole: carried.is_some() && moved.stable.iter().all(|(i, _)| i != id),
                 }
             })
             .collect();
@@ -3582,7 +3624,7 @@ impl Core {
 
     fn inline_paste(&mut self, op: &InlineMove) -> Option<(Pos, Pos)> {
         let target = self.block(op.mapped.block)?;
-        let kind = target.kind.clone();
+        let (kind, align, bg) = (target.kind.clone(), target.align, target.bg.clone());
         let t = target.text.clone();
         let off = op.mapped.offset.min(t.len());
         let head = {
@@ -3597,9 +3639,15 @@ impl Core {
             .blocks
             .iter()
             .map(|b| {
-                let mut block = Block::new(b.kind.clone(), b.text.clone());
-                block.bg = b.bg.clone();
-                block
+                // A paragraph moved whole has left its place: it arrives as
+                // itself, with its id and `^id`. A part of one is a new block.
+                if self.block(b.id).is_none() {
+                    return b.clone();
+                }
+                let mut part = Block::new(b.kind.clone(), b.text.clone());
+                part.align = b.align;
+                part.bg = b.bg.clone();
+                part
             })
             .collect();
         let first = inserted.first()?.id;
@@ -3614,7 +3662,10 @@ impl Core {
         } else {
             self.text_mut(op.mapped.block)?.replace(0..t.len(), &head);
             if !tail.text.is_empty() {
-                inserted.push(Block::new(kind, tail));
+                let mut rest = Block::new(kind, tail);
+                rest.align = align;
+                rest.bg = bg;
+                inserted.push(rest);
             }
             self.insert_all_after(op.mapped.block, inserted);
         }
@@ -8847,6 +8898,14 @@ impl Core {
                 (if i == si { s.offset } else { 0 })..(if i == ei { e.offset } else { len }),
             )
         };
+        // An item taken in part keeps what it hides, so the copy goes without.
+        let mut in_part = Vec::new();
+        if s.offset > 0 {
+            in_part.push(s.block);
+        }
+        if !self.takes_to_its_end(e) {
+            in_part.push(e.block);
+        }
         for id in self.selected_blocks_in(sel, &us) {
             let Some(b) = index.get(&id) else { continue };
             let mut b = (*b).clone();
@@ -8855,6 +8914,7 @@ impl Core {
             }
             // Trim children that fall after the selection end.
             prune_after(&mut b, e, &pos);
+            leave_hidden(&mut b, &in_part);
             out.push(b);
         }
         out
@@ -9179,10 +9239,54 @@ fn drop_empty_columns(cols: &mut Vec<Block>) {
     }
 }
 
+/// Whether `b` is folded over lines of its own.
+fn hides_children(b: &Block) -> bool {
+    b.folded && !b.children.is_empty()
+}
+
+/// Whether `b` or a block in it is folded over lines of its own.
+fn holds_a_fold(b: &Block) -> bool {
+    hides_children(b) || b.children.iter().any(holds_a_fold)
+}
+
+/// Takes out of a copy what a fold hides under the blocks in `in_part`.
+fn leave_hidden(b: &mut Block, in_part: &[BlockId]) {
+    if in_part.contains(&b.id) && hides_children(b) {
+        b.children.clear();
+        b.folded = false;
+    }
+    for c in &mut b.children {
+        leave_hidden(c, in_part);
+    }
+}
+
 fn prune_after(b: &mut Block, end: Pos, pos: &HashMap<BlockId, usize>) {
     let ei = pos.get(&end.block).copied().unwrap_or(usize::MAX);
+    /// Where `b` starts in the selection's order: a table has no place of its
+    /// own, only what is in it. None: nothing in it is shown.
+    fn first(b: &Block, pos: &HashMap<BlockId, usize>) -> Option<usize> {
+        if let Some(i) = pos.get(&b.id) {
+            return Some(*i);
+        }
+        let cells = match &b.kind {
+            BlockKind::Table(t) => Some(t.rows.iter().flatten().flat_map(|c| &c.blocks)),
+            _ => None,
+        };
+        b.children
+            .iter()
+            .chain(cells.into_iter().flatten())
+            .filter_map(|c| first(c, pos))
+            .min()
+    }
     fn walk(list: &mut Vec<Block>, ei: usize, end: Pos, pos: &HashMap<BlockId, usize>) {
-        list.retain(|c| pos.get(&c.id).is_none_or(|i| *i <= ei));
+        // An emptied quote or column is tidied by the paste; a table is not.
+        list.retain(|c| {
+            let at = match c.kind {
+                BlockKind::Table(_) => first(c, pos),
+                _ => pos.get(&c.id).copied(),
+            };
+            at.is_none_or(|i| i <= ei)
+        });
         for c in list.iter_mut() {
             if c.id == end.block {
                 c.text = c.text.slice(0..end.offset.min(c.text.len()));
@@ -12292,8 +12396,9 @@ mod tests {
             .collect()
     }
 
-    /// The note's non-blank characters, nested and folded-away ones too.
-    fn solid(c: &Core) -> Vec<char> {
+    /// The note's non-blank characters and what they carry, nested and
+    /// folded-away ones too.
+    fn solid(c: &Core) -> Vec<String> {
         crate::editor::fuzz_tests::solid_chars(&c.doc)
     }
 
@@ -14045,7 +14150,9 @@ mod tests {
         let mut seen = HashSet::default();
         c.doc
             .for_each_block(|b| assert!(seen.insert(b.id), "{:?} twice", b.id));
-        assert!(!c.units().iter().any(|u| u.id == a));
+        // It left its place and is still the same block.
+        assert_ne!(id(&c, 2), a);
+        assert_eq!(c.text_of(a).unwrap().text, "When an adult says");
     }
 
     /// A frame that would leave a block twice commits nothing (found by the
@@ -14340,5 +14447,199 @@ mod tests {
         let (_, range) = frame.map.mark_range(a, 11..22).expect("the mark maps");
         let new = frame.blocks[0].text.plain_text();
         assert_eq!(&new[range], "gamma beta delta");
+    }
+
+    fn block_with(c: &Core, words: &str) -> Block {
+        let mut found = None;
+        c.doc.for_each_block(|b| {
+            if b.text.text == words {
+                found = Some(b.clone());
+            }
+        });
+        found.unwrap_or_else(|| panic!("no block reads {words:?}"))
+    }
+
+    /// A paragraph dragged whole is the same block where it lands: its `^id`
+    /// (what links to it name) and its alignment go with it. A part of one is a
+    /// new block that looks the same, and the id stays with what is left.
+    #[test]
+    fn a_dragged_paragraph_keeps_its_block() {
+        for held in [false, true] {
+            let mut c = doc(
+                "<title>t</title><p align=\"center\">zz zz</p><p>aa aa</p><p align=\"center\">bb</p><p align=\"right\">cc cc</p>",
+            );
+            for (i, b) in c.doc.blocks.iter_mut().enumerate() {
+                b.md_id = Some(format!("id{i}"));
+            }
+            let (z, a, bb, cc) = (
+                block_with(&c, "zz zz"),
+                block_with(&c, "aa aa"),
+                block_with(&c, "bb"),
+                block_with(&c, "cc cc"),
+            );
+            let source = (Pos::new(a.id, 0), Pos::new(cc.id, 2));
+            let to = Pos::new(z.id, 2);
+            let before = c.doc.clone();
+            let moved = if held {
+                let frame = c.plan_move_frame(source, to).expect("a frame");
+                c.commit_move_frame(&frame)
+            } else {
+                c.move_range_inline(source, to)
+            };
+            assert!(moved.is_some(), "held {held}");
+            assert_eq!(text_blocks(&c), ["zz", "aa aa", "bb", "cc", "zz", "cc"]);
+            assert_eq!(block_with(&c, "aa aa"), a, "held {held}");
+            assert_eq!(block_with(&c, "bb"), bb, "held {held}");
+            let blocks = &c.doc.blocks;
+            let (part, tail, rest) = (&blocks[3], &blocks[4], &blocks[5]);
+            assert_eq!((part.align, &part.md_id), (Align::Right, &None));
+            assert_eq!((tail.align, &tail.md_id), (Align::Center, &None));
+            assert_eq!((rest.id, &rest.md_id), (cc.id, &cc.md_id));
+            assert!(c.undo());
+            assert_eq!(c.doc, before, "held {held}");
+        }
+    }
+
+    /// A mark on a paragraph that travels whole stays on the same words.
+    #[test]
+    fn move_map_a_mark_on_a_paragraph_moved_whole_stays() {
+        let c = doc("<title>t</title><p>zz zz</p><p>alpha one</p><p>beta two</p>");
+        let [z, a, b] = [1, 2, 3].map(|i| id(&c, i));
+        let frame = c
+            .plan_move_frame((Pos::new(a, 0), Pos::new(b, 8)), Pos::new(z, 0))
+            .expect("a frame");
+        for block in [a, b] {
+            assert_eq!(frame.map.mark_range(block, 0..4), Some((block, 0..4)));
+        }
+    }
+
+    const FOLDED: &str = "<title>t</title><p>aa</p><ul><li folded=\"true\">two<ul><li>hid</li></ul></li></ul><p>cc</p><p>dd</p>";
+
+    /// Cut, then paste, over any selection that touches a folded item: every
+    /// word is there once. Paste over the same selection too (copy, then paste).
+    #[test]
+    fn cut_or_copy_across_a_folded_item_has_every_word_once() {
+        let base = doc(FOLDED);
+        let want = solid(&base);
+        let ends: Vec<Pos> = ["aa", "two", "cc"]
+            .iter()
+            .map(|t| block_with(&base, t))
+            .flat_map(|b| [0, 1, b.text.len()].map(|o| Pos::new(b.id, o)))
+            .collect();
+        for from in &ends {
+            for till in ends.iter().filter(|t| t.block != from.block) {
+                for cut in [true, false] {
+                    let mut c = base.clone();
+                    c.sel = Selection {
+                        anchor: *from,
+                        head: *till,
+                    };
+                    let (_, blocks) = c.copied().expect("a selection");
+                    if cut {
+                        c.delete_selection();
+                        let dd = block_with(&c, "dd").id;
+                        c.sel = Selection::caret(Pos::new(dd, 2));
+                    }
+                    c.paste_blocks(blocks);
+                    assert_eq!(solid(&c), want, "cut {cut}: {from:?} {till:?}\n{}", xml(&c));
+                }
+            }
+        }
+    }
+
+    /// An item the selection takes whole leaves with what it hides, and the
+    /// plain text on the clipboard has it too; one it takes in part keeps it.
+    #[test]
+    fn a_cut_takes_what_a_fold_hides_only_with_its_whole_item() {
+        for (from, till, taken) in [
+            (("aa", 1), ("cc", 1), true),
+            (("two", 0), ("cc", 1), true),
+            (("aa", 1), ("two", 3), true),
+            (("two", 1), ("cc", 1), false),
+            (("aa", 1), ("two", 1), false),
+        ] {
+            let mut c = doc(FOLDED);
+            c.sel = Selection {
+                anchor: Pos::new(block_with(&c, from.0).id, from.1),
+                head: Pos::new(block_with(&c, till.0).id, till.1),
+            };
+            let (text, _) = c.copied().expect("a selection");
+            c.delete_selection();
+            assert_eq!(text.contains("hid"), taken, "{from:?} {till:?}: {text:?}");
+            assert_eq!(
+                xml(&c).contains("hid"),
+                !taken,
+                "{from:?} {till:?}: {}",
+                xml(&c)
+            );
+        }
+    }
+
+    /// Moving a folded heading without its section would hide whatever follows
+    /// it where it lands.
+    #[test]
+    fn a_run_across_a_folded_heading_does_not_move() {
+        let mut c = doc(
+            "<title>t</title><p>aa</p><h2 folded=\"true\">two</h2><p>hid</p><h2>cc</h2><p>dd</p>",
+        );
+        let source = (
+            Pos::new(block_with(&c, "two").id, 0),
+            Pos::new(block_with(&c, "cc").id, 1),
+        );
+        let to = Pos::new(block_with(&c, "dd").id, 2);
+        let before = c.doc.clone();
+        assert!(c.plan_move_frame(source, to).is_none());
+        assert!(c.move_range_inline(source, to).is_none());
+        assert!(c.move_range(source, to).is_none());
+        assert_eq!(c.doc, before);
+    }
+
+    /// A table nested under an item, after where the selection ends, stays
+    /// where it is: it used to be copied too.
+    #[test]
+    fn a_table_after_the_selection_is_not_copied() {
+        let mut c = doc(
+            "<title>t</title><p>aa</p><p>bb<table><tbody><tr><td><p>cell</p></td></tr></tbody></table></p><p>dd</p>",
+        );
+        let want = solid(&c);
+        c.sel = Selection {
+            anchor: Pos::new(block_with(&c, "aa").id, 1),
+            head: Pos::new(block_with(&c, "bb").id, 1),
+        };
+        let (_, blocks) = c.copied().expect("a selection");
+        c.delete_selection();
+        c.sel = Selection::caret(Pos::new(block_with(&c, "dd").id, 2));
+        c.paste_blocks(blocks);
+        assert_eq!(solid(&c), want, "{}", xml(&c));
+    }
+
+    /// Paragraphs dropped into a folded section used to vanish from view.
+    #[test]
+    fn a_drop_into_a_folded_section_opens_it() {
+        for offset in [1, 3] {
+            for held in [false, true] {
+                let mut c = doc(
+                    "<title>t</title><h2 folded=\"true\">two</h2><p>hid</p><h2>cc</h2><p>ee</p><p>ff</p>",
+                );
+                let source = (
+                    Pos::new(block_with(&c, "ee").id, 0),
+                    Pos::new(block_with(&c, "ff").id, 2),
+                );
+                let to = Pos::new(block_with(&c, "two").id, offset);
+                let moved = if held {
+                    let frame = c.plan_move_frame(source, to).expect("a frame");
+                    c.commit_move_frame(&frame)
+                } else {
+                    c.move_range_inline(source, to)
+                };
+                let (from, till) = moved.expect("moved");
+                for at in [from, till] {
+                    assert!(
+                        c.units().iter().any(|u| u.id == at.block),
+                        "offset {offset} held {held}: the moved words are hidden"
+                    );
+                }
+            }
+        }
     }
 }
