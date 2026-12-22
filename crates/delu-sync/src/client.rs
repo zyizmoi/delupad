@@ -579,12 +579,21 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         session: &mut VaultSession,
         fingerprint: &str,
     ) -> Result<(), ClientError> {
+        let mut removed = self.removed_devices(session.vault_id).await?;
+        // A device removed a second time has left the roster: keep its name.
         let name = session
             .roster
             .iter()
             .find(|r| r.fingerprint == fingerprint)
-            .map_or_else(String::new, |r| r.name.clone());
-        let mut removed = self.removed_devices(session.vault_id).await?;
+            .map(|r| &r.name)
+            .or_else(|| {
+                removed
+                    .iter()
+                    .find(|d| d.fingerprint == fingerprint)
+                    .map(|d| &d.name)
+            })
+            .cloned()
+            .unwrap_or_default();
         removed.retain(|d| d.fingerprint != fingerprint);
         removed.push(RemovedDevice {
             fingerprint: fingerprint.to_string(),

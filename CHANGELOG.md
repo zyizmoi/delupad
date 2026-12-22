@@ -65,6 +65,13 @@ the builds where it is on.
 - A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
   is a formula when you type it, paste it or open a file. Amounts such as
   `$5 and $10` stay as text.
+- **Delu Sync carries on after your server is restored from a backup.** A device
+  that had seen newer changes stops before it sends anything and offers **Merge
+  and sync**: nothing is deleted, and notes changed in two places keep both
+  versions. A device the restored server does not know offers to be added again.
+- **A full sync server says so in plain words.** Your changes stay on the device
+  and are sent when there is room. A deletion still waiting to be sent no longer
+  shows as synced.
 - Delu Sync: a synced folder that disappears while Delupad is open is an error,
   not an empty library.
 - Sync: joining with a library already in the folder no longer mangles the file

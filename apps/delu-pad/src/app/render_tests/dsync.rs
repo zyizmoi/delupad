@@ -382,6 +382,82 @@ fn section8_git_warning_and_removed(cx: &mut TestAppContext) {
     budget(cx, &ws, "section 8 removed panel at phone width");
 }
 
+/// The stops of a restored server: the message with its press, the same with
+/// a removed device to deal with first, and the device the server forgot.
+#[gpui::test]
+fn restored_server_stops_draw(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(true, &root);
+    open_page(&ws, cx, "settings", false);
+    let back = delu_sync::client::RemovedDevice {
+        fingerprint: "abc".into(),
+        name: "Pixel 9".into(),
+    };
+    for (label, went_back, unknown) in [
+        ("went back", Some(Vec::new()), false),
+        ("removed device back", Some(vec![back]), false),
+        ("unknown device", None, true),
+    ] {
+        ws.update(cx, |w: &mut Workspace, cx| {
+            w.sync.native.delu_stopped = true;
+            w.sync.native.delu_went_back = went_back.clone();
+            w.sync.native.delu_unknown_device = unknown;
+            cx.notify();
+        });
+        draw(cx, &ws, (1100., 820.));
+        budget(cx, &ws, label);
+        draw(cx, &ws, (390., 844.));
+        budget(cx, &ws, label);
+    }
+    // "Check the device list" brings the Devices row up the page.
+    ws.update(cx, |w: &mut Workspace, cx| {
+        w.sync.native.delu_stopped = true;
+        w.sync.native.delu_went_back = Some(Vec::new());
+        w.sync.native.delu_unknown_device = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1100., 820.));
+    // Down until the link is on screen, as a person reading the message is.
+    let below = cx
+        .debug_bounds("delu-see-devices")
+        .expect("the link is drawn")
+        .top()
+        - gpui::px(600.);
+    ws.update(cx, |w: &mut Workspace, cx| {
+        let offset = w.settings_scroll.offset();
+        w.settings_scroll
+            .set_offset(gpui::point(offset.x, offset.y - below));
+        cx.notify();
+    });
+    draw(cx, &ws, (1100., 820.));
+    let devices_top = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            cx.global::<crate::delu_sync::ui::SyncUi>()
+                .devices_row
+                .get()
+        })
+        .expect("the Devices row is drawn")
+        .top()
+    };
+    let before = devices_top(cx);
+    let link = cx
+        .debug_bounds("delu-see-devices")
+        .expect("the link is drawn");
+    cx.simulate_click(link.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1100., 820.));
+    let after = devices_top(cx);
+    assert!(
+        after < before,
+        "Devices row moved from {before:?} to {after:?}, link at {link:?}"
+    );
+}
+
 /// The format-version raise prompt (mockup-epoch-raise): behind the real
 /// gate (a stable build writing a higher epoch than the vault, in a synced
 /// vault), exercised with the test-only epoch-2 Support override — no

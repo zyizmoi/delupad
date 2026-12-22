@@ -489,6 +489,9 @@ pub struct RoundReport {
     /// the resend): the pull committed, nothing was published, and the
     /// status line can show the pending push (RC7, decision 6).
     pub pending_push: bool,
+    /// The server had no room for that resend (507): the change stays on
+    /// this device and goes when there is room.
+    pub server_full: bool,
     /// Head after the round.
     pub head: Option<BlobId>,
     /// Device name that published the remote head this round (H3: the
@@ -2735,6 +2738,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                                         status, ..
                                     }) if *status == 429 || (500..=599).contains(status) => {
                                         report.pending_push = true;
+                                        report.server_full = *status == 507;
                                     }
                                     EngineError::Client(ClientError::Rejected { .. }) => {
                                         return Err(error);

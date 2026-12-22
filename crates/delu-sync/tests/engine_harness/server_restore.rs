@@ -628,6 +628,67 @@ fn a_full_server_keeps_the_edit_on_the_device_until_there_is_room() {
     assert_eq!(read_text(pair.vault_b, "a.md"), "written while full\n");
 }
 
+/// A delete sends a manifest only. Once sealed it is resent at the start of a
+/// round, and a full server must not read as a round that worked.
+#[test]
+fn a_full_server_is_still_reported_while_a_change_waits_to_be_resent() {
+    let h = Harness::new();
+    let mut stores = Stores::new();
+    let mut pair = synced_pair(&h, &mut stores, &FILES);
+    h.set_full(true);
+    remove(pair.vault_a, "c.md");
+    try_round(&mut pair.a).expect_err("no room");
+    let again = round(&mut pair.a);
+    assert!(again.server_full && again.pending_push);
+    h.set_full(false);
+    assert!(!round(&mut pair.a).server_full);
+    round(&mut pair.b);
+    assert!(read(pair.vault_b, "c.md").is_none(), "the delete arrives");
+}
+
+/// Such a device is told apart from a removed one: the restored server has
+/// never heard of it.
+#[test]
+fn a_device_added_after_the_backup_is_unknown_to_the_restored_server() {
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let state_b = MemorySyncStateStore::new();
+    let vault_b = MemoryVault::new();
+    let (mut rng_a, mut rng_b) = (LcgRandom::new(11), LcgRandom::new(22));
+    let mut client = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client);
+    let backup = h.backup();
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let mut b = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut b);
+    h.restore(&backup);
+    let refused = try_round(&mut b).expect_err("not enrolled there");
+    assert!(
+        matches!(
+            &refused,
+            EngineError::Client(delu_sync::client::ClientError::Rejected { status: 401, code, .. })
+                if code == "bad_signature"
+        ),
+        "{refused:?}"
+    );
+}
+
 /// Writes and requests left before the process is taken to have died.
 #[derive(Clone)]
 struct Fuse(Arc<Mutex<usize>>);

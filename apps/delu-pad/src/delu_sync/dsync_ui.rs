@@ -223,6 +223,21 @@ enum AfterDelete {
     Failed(DeluFailure),
 }
 
+/// A row saying why syncing stopped, with what to press. A phone puts the
+/// buttons under the text: beside it, they would squeeze the message into a
+/// narrow column.
+fn stop_row(title: String, desc: Option<SharedString>, buttons: Vec<AnyElement>) -> AnyElement {
+    let column = div().flex().flex_col().gap(px(6.)).children(buttons);
+    let row = |control: Div| crate::settings::row_named(title, desc, control, "sync-row-title");
+    if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
+        row(div())
+            .child(column.items_start().pb(px(7.)))
+            .into_any_element()
+    } else {
+        row(column.items_end()).into_any_element()
+    }
+}
+
 impl Workspace {
     /// The library Delu Sync effectively runs for now: on for it, not paused,
     /// and not still undecided at the git-on warning. `None` while off here.
@@ -372,6 +387,7 @@ impl Workspace {
         let secret_f = ui.delu_secret.clone();
         let device_f = ui.device.clone();
         let devices = ui.devices.clone();
+        let devices_row = ui.devices_row.clone();
         #[cfg(not(target_family = "wasm"))]
         let saved_secret =
             shared_secrets_if_opened(cx).is_some_and(|s| s.creation_secret(&host).is_some());
@@ -470,15 +486,37 @@ impl Workspace {
                 "Not synced yet.".to_owned()
             };
             let busy = self.sync.native.delu_running || self.git_running();
-            rows.push(super::ui::row_pub(
-                "Sync now",
-                line,
-                Button::outline("delu-sync-now")
-                    .sized(ButtonSize::Sm)
-                    .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
-                    .disabled(busy || p.delu_paused)
-                    .on_click(cx.listener(|w, _, _, cx| w.dsync_run(cx))),
-            ));
+            let stopped = self.sync.native.delu_stopped;
+            if let Some(back) = self
+                .sync
+                .native
+                .delu_went_back
+                .as_deref()
+                .filter(|_| stopped)
+            {
+                rows.push(self.dsync_went_back_row(back, busy || p.delu_paused, cx));
+            } else if stopped && self.sync.native.delu_unknown_device {
+                let again = crate::settings::button("delu-add-again", "Add this device again")
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.dsync_turn_off(cx);
+                        w.dsync_join_open(cx);
+                    }));
+                rows.push(stop_row(
+                    DeluFailure::UnknownDevice.sentence(&host),
+                    None,
+                    vec![again.into_any_element()],
+                ));
+            } else {
+                rows.push(super::ui::row_pub(
+                    "Sync now",
+                    line,
+                    Button::outline("delu-sync-now")
+                        .sized(ButtonSize::Sm)
+                        .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
+                        .disabled(busy || p.delu_paused)
+                        .on_click(cx.listener(|w, _, _, cx| w.dsync_run(cx))),
+                ));
+            }
             if let Some(gone) = self.sync.native.delu_mass_paused.filter(|_| !busy) {
                 let files = if gone == 1 {
                     "1 synced file is".to_owned()
@@ -551,11 +589,24 @@ impl Workspace {
                         }))),
                 ));
             }
-            rows.push(super::ui::row_pub(
-                "Devices",
-                "Devices enrolled in this library's encrypted copy.",
-                div(),
-            ));
+            rows.push(
+                div()
+                    .relative()
+                    .w_full()
+                    .child(super::ui::row_pub(
+                        "Devices",
+                        "Devices enrolled in this library's encrypted copy.",
+                        div(),
+                    ))
+                    .child(
+                        gpui::canvas(move |b, _, _| devices_row.set(Some(b)), |_, _, _, _| {})
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                    )
+                    .into_any_element(),
+            );
             for dev in devices {
                 let label = if dev.name.is_empty() {
                     "A device".to_owned()
@@ -696,6 +747,63 @@ impl Workspace {
             ));
         }
         stack.into_any_element()
+    }
+
+    /// The server went back in time: what happened, what the press does, and
+    /// any removed device to deal with before it.
+    fn dsync_went_back_row(
+        &self,
+        back: &[delu_sync::client::RemovedDevice],
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let names: Vec<&str> = back.iter().map(|d| d.name.as_str()).collect();
+        let mut buttons = Vec::new();
+        if !back.is_empty() {
+            buttons.push(
+                crate::settings::button(
+                    "delu-remove-again",
+                    if back.len() == 1 {
+                        "Remove it again"
+                    } else {
+                        "Remove them again"
+                    },
+                )
+                .disabled(busy)
+                .on_click(cx.listener(|w, _, _, cx| w.dsync_remove_again(cx)))
+                .into_any_element(),
+            );
+        }
+        buttons.push(
+            crate::settings::button("delu-merge", "Merge and sync")
+                .disabled(busy)
+                .on_click(cx.listener(|w, _, _, cx| {
+                    w.dsync_server_went_back(super::dsync::ServerCall::Merge, cx);
+                }))
+                .into_any_element(),
+        );
+        if back.is_empty() {
+            buttons.push(
+                Button::link("delu-see-devices")
+                    .debug_name("delu-see-devices")
+                    .sized(ButtonSize::Sm)
+                    .label("Check the device list")
+                    .on_click(cx.listener(|w, _, _, cx| w.dsync_show_devices(cx)))
+                    .into_any_element(),
+            );
+        }
+        stop_row(
+            DeluFailure::ServerWentBack.sentence(""),
+            Some(
+                format!(
+                    "{} {}",
+                    super::model::MERGE_EXPLAINED,
+                    super::model::removed_back_sentence(&names)
+                )
+                .into(),
+            ),
+            buttons,
+        )
     }
 
     fn dsync_sheet(&self, cx: &mut Context<Self>) -> Option<DialogSpec> {
@@ -1583,6 +1691,8 @@ impl Workspace {
         self.sync.native.delu_failed = None;
         self.sync.native.delu_removed = false;
         self.sync.native.delu_stopped = false;
+        self.sync.native.delu_went_back = None;
+        self.sync.native.delu_unknown_device = false;
         self.sync.native.delu_failures = 0;
         self.sync.native.delu_debounce = delu_ports::CommitDebounce::default();
         let ui = cx.global_mut::<SyncUi>();
@@ -2206,6 +2316,138 @@ impl Workspace {
         .detach();
     }
 
+    /// Runs one of the two calls of a device whose server went back. A merge
+    /// that lands lets rounds run again; the next one sends what is new here.
+    fn dsync_server_went_back(&mut self, call: super::dsync::ServerCall, cx: &mut Context<Self>) {
+        use super::dsync::ServerCall;
+        let merging = call == ServerCall::Merge;
+        if merging && (self.sync.native.delu_running || !self.flush(cx)) {
+            return;
+        }
+        let p = prefs::get();
+        let (Some(root), Ok(vault_id)) =
+            (self.sync_library_root(), p.delu_vault_id.parse::<VaultId>())
+        else {
+            return;
+        };
+        if merging {
+            self.sync.native.delu_running = true;
+            self.sync.status = Status::Syncing;
+        }
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = off_ui!(cx, async move {
+                let state = super::dsync::platform_state_store();
+                super::dsync::server_went_back(
+                    &ports,
+                    secrets.as_ref(),
+                    &state,
+                    &p,
+                    &root,
+                    vault_id,
+                    call,
+                )
+                .await
+            })
+            .await;
+            let _ = this.update(cx, |w, cx| {
+                let n = &mut w.sync.native;
+                if merging {
+                    n.delu_running = false;
+                }
+                // Turned off while the call ran: nothing left to show.
+                if n.delu_went_back.is_none() {
+                    return;
+                }
+                match result {
+                    Ok(_) if merging => {
+                        n.delu_went_back = None;
+                        n.delu_stopped = false;
+                        n.delu_failures = 0;
+                        w.dsync_run(cx);
+                    }
+                    Ok(returned) => n.delu_went_back = Some(returned),
+                    Err(e) => {
+                        crate::logging::write(&format!("Delu Sync, older server: {e}"));
+                        if merging {
+                            let f = super::dsync::failure_of_engine(&e);
+                            let why = f.sentence(&prefs::get().delu_host());
+                            w.sync.status = Status::Failed(why.clone());
+                            w.show_toast_kind(crate::ui::ToastKind::Error, &why, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Removes again the devices a restored server let back in, before
+    /// anything is sent to it.
+    fn dsync_remove_again(&mut self, cx: &mut Context<Self>) {
+        let p = prefs::get();
+        let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
+            return;
+        };
+        let fingerprints: Vec<String> = self
+            .sync
+            .native
+            .delu_went_back
+            .iter()
+            .flatten()
+            .map(|d| d.fingerprint.clone())
+            .collect();
+        if fingerprints.is_empty() || cx.global::<SyncUi>().busy {
+            return;
+        }
+        cx.global_mut::<SyncUi>().busy = true;
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let config = self.dsync_config(None);
+        cx.spawn(async move |this, cx| {
+            let result = off_ui!(cx, async move {
+                super::dsync::remove_devices(
+                    &ports,
+                    secrets.as_ref(),
+                    &config,
+                    vault_id,
+                    &fingerprints,
+                )
+                .await
+            })
+            .await;
+            let _ = this.update(cx, |w, cx| {
+                cx.global_mut::<SyncUi>().busy = false;
+                if let Err(f) = result {
+                    let why = f.sentence(&prefs::get().delu_host());
+                    w.show_toast_kind(crate::ui::ToastKind::Error, &why, cx);
+                }
+                w.dsync_refresh_devices(cx);
+                w.dsync_server_went_back(super::dsync::ServerCall::ReturnedDevices, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Brings the device list to the top of the settings page.
+    fn dsync_show_devices(&mut self, cx: &mut Context<Self>) {
+        self.dsync_refresh_devices(cx);
+        let Some(row) = cx.global::<SyncUi>().devices_row.get() else {
+            return;
+        };
+        let scroll = &self.settings_scroll;
+        let mut offset = scroll.offset();
+        let max = scroll.max_offset().y.max(px(0.));
+        offset.y = (offset.y + scroll.bounds().top() - row.top()).clamp(-max, px(0.));
+        scroll.set_offset(offset);
+        cx.notify();
+    }
+
     fn dsync_round_done(
         &mut self,
         result: Result<delu_sync::engine::RoundReport, delu_sync::engine::EngineError>,
@@ -2290,9 +2532,25 @@ impl Workspace {
                     report.clashes.iter().map(|c| c.path.clone()).collect();
                 self.sync.last_clash_paths.sort();
                 self.sync.last_clash_paths.dedup();
-                n.delu_debounce = delu_ports::CommitDebounce::default();
-                n.delu_failures = 0;
+                let full = report.server_full;
+                if full {
+                    // The change still waits here: try again, further apart.
+                    let (next, failures) = super::dsync::retry_edit_at(
+                        &DeluFailure::ServerFull,
+                        n.delu_failures,
+                        crate::time::now_ms(),
+                    );
+                    n.delu_failures = failures;
+                    if let Some(t) = next {
+                        n.delu_debounce.edited(t);
+                    }
+                } else {
+                    n.delu_debounce = delu_ports::CommitDebounce::default();
+                    n.delu_failures = 0;
+                }
                 n.delu_mass_paused = None;
+                n.delu_went_back = None;
+                n.delu_unknown_device = false;
                 if unknown {
                     // M2: an un-understood vault version stops rounds (and
                     // signed requests) until the person toggles sync off/on.
@@ -2300,10 +2558,14 @@ impl Workspace {
                 }
                 n.delu_failed = if unknown {
                     Some("Update this device to keep syncing.".to_owned())
+                } else if full {
+                    Some(DeluFailure::ServerFull.sentence(&prefs::get().delu_host()))
                 } else {
                     None
                 };
-                if !unknown {
+                if let Some(why) = n.delu_failed.clone().filter(|_| full) {
+                    self.sync.status = Status::Failed(why);
+                } else if !unknown {
                     let _ = prefs::update(|q| q.delu_last_sync_secs = at);
                     self.sync.status = Status::Synced(at);
                 }
@@ -2330,9 +2592,17 @@ impl Workspace {
                 // M2 + rate-limit advice: terminal failures never re-arm,
                 // 429 holds the backoff and retries at Retry-After, other
                 // transient failures back off exponentially.
-                if matches!(f, DeluFailure::Revoked | DeluFailure::VaultGone) {
+                if matches!(
+                    f,
+                    DeluFailure::Revoked
+                        | DeluFailure::VaultGone
+                        | DeluFailure::ServerWentBack
+                        | DeluFailure::UnknownDevice
+                ) {
                     n.delu_stopped = true;
                 }
+                n.delu_unknown_device = f == DeluFailure::UnknownDevice;
+                n.delu_went_back = (f == DeluFailure::ServerWentBack).then(Vec::new);
                 if matches!(f, DeluFailure::VaultGone) {
                     // H5: clear the dead binding and this vault's sync state
                     // (never library files) so the next Turn on reaches fresh
@@ -2366,6 +2636,13 @@ impl Workspace {
                     }
                 }
             }
+        }
+        if self.sync.native.delu_went_back.is_some() {
+            // The device list is part of the stopped screen, and a restart
+            // may not have loaded it yet.
+            super::ui::ensure_ui(cx);
+            self.dsync_refresh_devices(cx);
+            self.dsync_server_went_back(super::dsync::ServerCall::ReturnedDevices, cx);
         }
         self.dsync_arm_retry(cx);
         // A round may have pulled a new format.json: re-check the gate once.
@@ -3236,30 +3513,14 @@ impl Workspace {
         let fingerprint = target.fingerprint.clone();
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
-                let mut rng = platform_random();
-                let mut client = Client::try_new(
-                    ports.http.as_ref(),
-                    secrets.as_ref(),
-                    &ports.clock,
-                    config.clone(),
-                    &mut rng,
-                )?;
-                let mut session = client
-                    .load_session(vault_id)
-                    .await?
-                    .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                super::dsync::remove_device(
+                super::dsync::remove_devices(
                     &ports,
-                    &session.identity,
+                    secrets.as_ref(),
                     &config,
                     vault_id,
-                    &fingerprint,
+                    &[fingerprint],
                 )
-                .await?;
-                client
-                    .remove_from_roster(&mut session, &fingerprint)
-                    .await?;
-                Ok::<(), DeluFailure>(())
+                .await
             })
             .await;
             let _ = this.update(cx, |w, cx| match result {
@@ -3270,6 +3531,9 @@ impl Workspace {
                     ui.remove_target = None;
                     cx.notify();
                     w.dsync_refresh_devices(cx);
+                    if w.sync.native.delu_went_back.is_some() {
+                        w.dsync_server_went_back(super::dsync::ServerCall::ReturnedDevices, cx);
+                    }
                     w.dsync_run(cx);
                 }
                 Err(f) => {
