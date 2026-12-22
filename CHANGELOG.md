@@ -24,6 +24,7 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.
+- Shift+click at the end of a wrapped line leaves the caret on that line.
 
 ### Added
 

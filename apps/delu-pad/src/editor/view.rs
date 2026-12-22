@@ -5091,7 +5091,7 @@ impl Editor {
         }
         self.goal_x = None;
         if ev.modifiers.shift {
-            self.set_caret(pos, true);
+            self.set_caret_at(pos, at_row_end, true);
             self.cell_drag_to(ev.position, cx);
         } else if ev.click_count == 2 {
             self.select(self.word_around(pos, at_row_end, ev.position));

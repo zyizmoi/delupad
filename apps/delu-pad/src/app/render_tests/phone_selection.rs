@@ -2973,3 +2973,22 @@ fn the_closed_bar_offers_paste_over_a_selection_and_it_replaces_it(cx: &mut Test
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// Shift+click at a wrap keeps the caret on the pointer's row, as a plain click does.
+#[gpui::test]
+fn a_shift_click_at_a_wrap_keeps_the_caret_on_its_row(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{WRAP_LINE}\n"));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    clear_selection(&ws, cx, block);
+    draw(cx, &ws, (390., 844.));
+    let p = wrap_probe(&ws, cx, block);
+    cx.simulate_click(p.end, gpui::Modifiers::shift());
+    draw(cx, &ws, (390., 844.));
+    let (anchor, head, row_end) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.sel.anchor, e.core.sel.head, e.caret_row_end_debug())
+    });
+    assert_eq!((anchor.offset, head.offset), (0, p.row_end));
+    assert_eq!(row_end, Some((block, p.row_end)), "drawn at the row's end");
+}
