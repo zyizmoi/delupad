@@ -54,6 +54,11 @@ struct FakeServer {
     refuse_manifests: Option<(u16, &'static str)>,
     /// Removals (`POST /epochs`) fail while set.
     refuse_removals: bool,
+    /// A dishonest server: these are shown as the key records, whatever the
+    /// store holds.
+    shown_records: Option<Vec<Vec<u8>>>,
+    /// A server from before key records: its change feed names no key.
+    old_server: bool,
     /// When set, requests go there over loopback instead: a real server
     /// over its data folder.
     real: Option<std::net::SocketAddr>,
@@ -136,6 +141,26 @@ impl HttpClient for FakeHttp {
             }
             .to_string();
             let mut guard = server.lock().unwrap();
+            let shown = guard.shown_records.clone();
+            let old_server = guard.old_server;
+            if method == "GET"
+                && path.contains("/epochs?")
+                && let Some(records) = &shown
+            {
+                let rows: Vec<serde_json::Value> = (2u16..)
+                    .zip(records)
+                    .map(|(epoch, record)| {
+                        serde_json::json!({ "epoch": epoch, "record": b64(record) })
+                    })
+                    .collect();
+                return Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: serde_json::json!({ "epoch": records.len() + 1, "records": rows })
+                        .to_string()
+                        .into_bytes(),
+                });
+            }
             if guard.refuse_removals && method == "POST" && path.ends_with("/epochs") {
                 return Ok(HttpResponse {
                     status: 500,
@@ -170,17 +195,32 @@ impl HttpClient for FakeHttp {
                 config,
                 delu_sync_server::Request {
                     method,
-                    path,
+                    path: path.clone(),
                     headers: request.headers,
                     body: request.body,
                 },
                 now,
                 rng,
             );
+            let mut body = response.body;
+            if path.contains("/changes?")
+                && (shown.is_some() || old_server)
+                && let Ok(mut page) = serde_json::from_slice::<serde_json::Value>(&body)
+                && let Some(fields) = page.as_object_mut()
+            {
+                if let Some(last) = shown.as_ref().and_then(|records| records.last()) {
+                    fields.insert("record".into(), delu_crypt::sha256_hex(last).into());
+                }
+                if old_server {
+                    fields.remove("epoch");
+                    fields.remove("record");
+                }
+                body = page.to_string().into_bytes();
+            }
             Ok(HttpResponse {
                 status: response.status,
                 headers: response.headers,
-                body: response.body,
+                body,
             })
         })
     }
@@ -210,6 +250,8 @@ impl Harness {
             requests: 0,
             refuse_manifests: None,
             refuse_removals: false,
+            shown_records: None,
+            old_server: false,
             real: None,
         }));
         Self {

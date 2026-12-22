@@ -13,6 +13,9 @@ use proptest::prelude::*;
 
 use super::*;
 
+#[path = "rotation_attacks.rs"]
+mod attacks;
+
 /// What one device keeps between steps.
 struct Kept {
     secrets: MemorySecretStore,

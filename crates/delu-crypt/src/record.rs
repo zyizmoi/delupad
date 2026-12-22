@@ -225,6 +225,20 @@ impl KeyRecord {
         &self.removed
     }
 
+    /// Whether one of `trusted` signed this record for this vault. A record's
+    /// list of removed devices means nothing without this: whoever holds the
+    /// bytes can write another.
+    #[must_use]
+    pub fn signed_by(&self, vault_id: VaultId, trusted: &[[u8; 32]]) -> bool {
+        trusted.contains(&self.signer)
+            && verify_bytes(
+                &self.signer,
+                &signed_message(vault_id, &self.body),
+                &self.signature,
+            )
+            .is_ok()
+    }
+
     /// Takes the new key out, in one step so no check can be skipped:
     /// the record is for `epoch`; its signer is one of `trusted` and its
     /// signature verifies; `reader`'s wrap opens with `secret`; and the chain
@@ -246,14 +260,9 @@ impl KeyRecord {
         if self.epoch != epoch {
             return Err(Error::Authentication);
         }
-        if !trusted.contains(&self.signer) {
+        if !self.signed_by(vault_id, trusted) {
             return Err(Error::BadSignature);
         }
-        verify_bytes(
-            &self.signer,
-            &signed_message(vault_id, &self.body),
-            &self.signature,
-        )?;
         let wrap = match reader {
             Reader::Recovery => &self.recovery_wrap,
             Reader::Device(own) => self

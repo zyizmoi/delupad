@@ -105,6 +105,14 @@ impl<R: RandomSource + Send> Client<'_, R> {
             below.reverse();
             links = below;
         }
+        // Another record for this device's own epoch is not the one it took
+        // its key from, whatever link it carries.
+        if common == session.epoch
+            && let Some(seen) = &session.record
+            && record_at(&records, common).is_none_or(|(_, hash)| hash != seen)
+        {
+            common = common.saturating_sub(1);
+        }
         if common < session.epoch && !follow.rewind {
             return Err(ClientError::Rollback);
         }
@@ -117,16 +125,26 @@ impl<R: RandomSource + Send> Client<'_, R> {
         )?;
         links.truncate(usize::from(common.saturating_sub(1)));
 
-        let removed_by = |upto: u16| -> Vec<String> {
-            records
-                .iter()
-                .filter(|(record, _)| record.epoch() <= upto)
-                .flat_map(|(record, _)| record.removed())
-                .map(|fp| b64_encode(fp))
-                .collect()
-        };
+        let newest = record_at(&records, server_epoch).map(|(_, hash)| hash.clone());
+        // Nothing to take: the records are not read for anything else.
+        if !follow.rewind
+            && server_epoch == session.epoch
+            && links == session.links
+            && newest == session.record
+        {
+            return Ok(Keys {
+                epoch: server_epoch,
+                key,
+                links,
+                record: newest,
+                removed: Vec::new(),
+                listed: Vec::new(),
+            });
+        }
+
         let mut listed = Vec::new();
-        if common < server_epoch {
+        let mut removed: Vec<String> = Vec::new();
+        if server_epoch > 1 {
             let lists = self.sealed_lists(session, follow.since).await?;
             if lists.iter().any(|list| list.epoch > server_epoch) {
                 return Err(rejected_epoch());
@@ -147,37 +165,41 @@ impl<R: RandomSource + Send> Client<'_, R> {
             for list in lists.iter().filter(|list| list.epoch <= common) {
                 listed.extend(open_list(vault_id, &keys, list)?);
             }
-            for epoch in common + 1..=server_epoch {
+            for epoch in 2..=server_epoch {
                 let (record, _) = record_at(&records, epoch).ok_or(ClientError::BadResponse)?;
-                let gone = removed_by(epoch - 1);
                 let trusted: Vec<[u8; 32]> = follow
                     .known
                     .iter()
                     .chain(&session.roster)
                     .chain(&listed)
-                    .filter(|entry| !gone.contains(&entry.fingerprint))
-                    .filter_map(|entry| {
-                        let bytes = b64_decode(&entry.ed_pub).ok()?;
-                        <[u8; 32]>::try_from(bytes.as_slice()).ok()
-                    })
+                    .filter_map(signer_of)
+                    .filter(|(fingerprint, _)| !removed.contains(fingerprint))
+                    .map(|(_, ed)| ed)
                     // Recovering, this device is new: it has signed nothing,
                     // so its own entry vouches for no record.
                     .filter(|ed| follow.recovery.is_none() || *ed != session.identity.ed_pub())
                     .collect();
-                key = record.open(vault_id, epoch, &trusted, &key, reader, secret)?;
-                links.push(record.link().clone());
-                keys.push(key.clone());
-                for list in lists.iter().filter(|list| list.epoch == epoch) {
-                    listed.extend(open_list(vault_id, &keys, list)?);
+                if epoch > common {
+                    key = record.open(vault_id, epoch, &trusted, &key, reader, secret)?;
+                    links.push(record.link().clone());
+                    keys.push(key.clone());
+                    for list in lists.iter().filter(|list| list.epoch == epoch) {
+                        listed.extend(open_list(vault_id, &keys, list)?);
+                    }
+                } else if !record.signed_by(vault_id, &trusted) {
+                    // A record of an epoch already held carries no key to
+                    // check it by. Unsigned, it removes nobody.
+                    continue;
                 }
+                removed.extend(record.removed().iter().map(|fp| b64_encode(fp)));
             }
         }
         Ok(Keys {
             epoch: server_epoch,
             key,
             links,
-            record: record_at(&records, server_epoch).map(|(_, hash)| hash.clone()),
-            removed: removed_by(server_epoch),
+            record: newest,
+            removed,
             listed,
         })
     }
@@ -364,6 +386,13 @@ impl<R: RandomSource + Send> Client<'_, R> {
             .await?;
         serde_json::from_slice(&response.body).map_err(|_| ClientError::BadResponse)
     }
+}
+
+/// An entry's signing key and the fingerprint that key has. The fingerprint
+/// written in the entry is a label anyone writing a list could set.
+fn signer_of(entry: &RosterEntry) -> Option<(String, [u8; 32])> {
+    let ed = <[u8; 32]>::try_from(b64_decode(&entry.ed_pub).ok()?.as_slice()).ok()?;
+    Some((device_fingerprint_text(&ed), ed))
 }
 
 fn record_at(records: &[(KeyRecord, String)], epoch: u16) -> Option<&(KeyRecord, String)> {
