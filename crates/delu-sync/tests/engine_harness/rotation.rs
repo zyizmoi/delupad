@@ -578,80 +578,229 @@ enum Step {
     Remove {
         by: usize,
         gone: usize,
+        /// The server does it and the device never hears.
+        lost_reply: bool,
     },
+    /// A device pairs another.
+    Add(usize),
+    Backup,
+    /// The server goes back to the last backup.
+    Restore,
 }
 
 fn step() -> impl Strategy<Value = Step> {
+    let device = || 0..MOST_DEVICES;
     prop_oneof![
-        3 => (0..3usize).prop_map(Step::Write),
-        3 => (0..3usize).prop_map(Step::Round),
-        1 => (0..3usize).prop_map(Step::CutRound),
-        1 => (0..3usize, 0..3usize).prop_map(|(by, gone)| Step::Remove { by, gone }),
+        5 => device().prop_map(Step::Write),
+        5 => device().prop_map(Step::Round),
+        2 => device().prop_map(Step::CutRound),
+        3 => (device(), device(), any::<bool>())
+            .prop_map(|(by, gone, lost_reply)| Step::Remove { by, gone, lost_reply }),
+        1 => device().prop_map(Step::Add),
+        1 => Just(Step::Backup),
+        1 => Just(Step::Restore),
     ]
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+const MOST_DEVICES: usize = 5;
 
-    /// Edits, rounds, cut rounds and removals in any order: the devices left
-    /// converge with every line they wrote, and nothing stored after a
-    /// removal opens with what the removed device held.
+/// Whether the person has to add this device again.
+fn left_behind(error: &EngineError) -> bool {
+    match error {
+        EngineError::Client(ClientError::Rejected { code, .. }) => {
+            code == "revoked" || code == "bad_signature"
+        }
+        EngineError::Client(ClientError::Crypto(delu_crypt::Error::NotWrapped)) => true,
+        _ => false,
+    }
+}
+
+impl World {
+    /// Adds a device again, keeping its notes and what it had synced, as the
+    /// app does: through another device, or with the recovery key.
+    fn add_again(&mut self, device: usize, honest: &[usize]) {
+        let approver = honest
+            .iter()
+            .copied()
+            .find(|a| *a != device && self.round(*a).is_ok());
+        let secrets = MemorySecretStore::new();
+        if let Some(approver) = approver {
+            let mut session = self.session(approver);
+            let mut rng_a = self.rng();
+            let mut rng_b = self.rng();
+            pair_b(
+                &self.h,
+                &self.devices[approver].secrets,
+                &secrets,
+                &mut rng_a,
+                &mut rng_b,
+                &mut session,
+            );
+        } else {
+            let mut rng = self.rng();
+            let mut client = self.h.client(&secrets, &mut rng, "Recovered");
+            futures::executor::block_on(client.recover(self.vault_id, &self.recovery))
+                .expect("recovered");
+        }
+        self.devices[device].secrets = secrets;
+        let joined = self.with(device, |e| {
+            futures::executor::block_on(e.join_preview()).map(drop)
+        });
+        assert!(joined.is_ok(), "{joined:?}");
+    }
+
+    /// Syncs until every device in `honest` is in step, pressing what a
+    /// person would press: Merge and sync, or adding the device again.
+    fn settle(&mut self, honest: &[usize]) -> Result<(), String> {
+        let mut calm_rounds = 0;
+        let mut last = String::new();
+        for _ in 0..12 {
+            let mut all = true;
+            for &device in honest {
+                let mut result = self.round(device);
+                if matches!(result, Err(EngineError::Rollback)) {
+                    result = self.merge(device).and_then(|()| self.round(device));
+                }
+                match result {
+                    Ok(()) => {}
+                    Err(error) if left_behind(&error) => {
+                        all = false;
+                        self.add_again(device, honest);
+                    }
+                    Err(error) => {
+                        all = false;
+                        last = format!("device {device}: {error:?}");
+                    }
+                }
+            }
+            calm_rounds = if all { calm_rounds + 1 } else { 0 };
+            if calm_rounds == 3 {
+                return Ok(());
+            }
+        }
+        Err(last)
+    }
+
+    fn files_text(&self, device: usize) -> String {
+        files_in(&self.devices[device].vault)
+            .iter()
+            .map(|path| self.read(device, path))
+            .collect()
+    }
+
+    /// The removal as the app makes it, naming the devices it would leave
+    /// without the key.
+    fn try_remove(&mut self, by: usize, gone: usize) -> Result<(), EngineError> {
+        let target = self.removed(gone);
+        self.round(by)?;
+        let ask = vec![target.fingerprint.clone()];
+        let named = self.with(by, |e| {
+            futures::executor::block_on(e.unlisted_devices(&ask))
+        })?;
+        let mut all = vec![target];
+        all.extend(named.into_iter().map(|fingerprint| RemovedDevice {
+            fingerprint,
+            name: String::new(),
+        }));
+        self.with(by, |e| futures::executor::block_on(e.remove_devices(&all)))
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// Edits, rounds, cut rounds, removals (some with the reply lost), new
+    /// devices and restored servers in any order: the devices left converge,
+    /// every line they wrote is on each of them, and what they write at the
+    /// end opens with nothing a removed device holds.
     #[test]
-    fn removals_among_edits_lose_nothing(steps in prop::collection::vec(step(), 1..16)) {
+    fn removals_among_edits_lose_nothing(steps in prop::collection::vec(step(), 1..24)) {
         let mut w = World::new(3);
-        let mut gone = [false; 3];
+        let mut gone = vec![false; 3];
         let mut written: Vec<(usize, String)> = Vec::new();
-        let mut closed: Vec<(Vec<VaultKey>, u64)> = Vec::new();
+        let mut backup = w.h.backup();
         for (n, step) in steps.into_iter().enumerate() {
+            let count = gone.len();
             match step {
-                Step::Write(d) if !gone[d] => {
+                Step::Write(d) if !gone[d % count] => {
+                    let d = d % count;
                     // One word, which no merge can split.
                     let line = format!("entry{n}from{d}");
                     let text = format!("{}\n{line}\n", w.read(d, "shared.md"));
                     w.write(d, "shared.md", &text);
                     written.push((d, line));
                 }
-                Step::Round(d) if !gone[d] => {
-                    let result = w.round(d);
-                    prop_assert!(result.is_ok(), "{result:?}");
+                // What a round answers after a restore is settled at the end.
+                Step::Round(d) => {
+                    let _ = w.round(d % count);
                 }
-                Step::CutRound(d) if !gone[d] => {
+                Step::CutRound(d) => {
                     w.h.arm_manifest_failure();
-                    let _ = w.round(d);
+                    let _ = w.round(d % count);
                     w.h.disarm_manifest_failure();
                 }
-                Step::Remove { by, gone: target } if by != target && !gone[by] && !gone[target] => {
-                    let keys = w.keys_of(target);
-                    let result = w.remove(by, target);
-                    prop_assert!(result.is_ok(), "{result:?}");
-                    gone[target] = true;
-                    let since = w.last_seq();
-                    closed.push((keys, since));
+                Step::Remove { by, gone: target, lost_reply } => {
+                    let (by, target) = (by % count, target % count);
+                    if by == target || gone[by] || gone[target] {
+                        continue;
+                    }
+                    w.h.server.lock().unwrap().lose_removal_reply = lost_reply;
+                    let before = w.server_epoch();
+                    let _ = w.try_remove(by, target);
+                    w.h.server.lock().unwrap().lose_removal_reply = false;
+                    // The server did it, heard or not.
+                    gone[target] = w.server_epoch() > before;
                 }
-                Step::Round(d) => prop_assert!(w.round(d).is_err(), "a removed device synced"),
+                Step::Add(by) if count < MOST_DEVICES && !gone[by % count] => {
+                    if w.round(by % count).is_ok() {
+                        let new = w.add(by % count);
+                        gone.push(false);
+                        let _ = w.round(new);
+                    }
+                }
+                Step::Backup => backup = w.h.backup(),
+                Step::Restore => w.h.restore(&backup),
                 _ => {}
             }
         }
-        let left: Vec<usize> = (0..3).filter(|d| !gone[*d]).collect();
-        for _ in 0..3 {
-            for &d in &left {
-                let result = w.round(d);
-                prop_assert!(result.is_ok(), "{result:?}");
+        let honest: Vec<usize> = (0..gone.len()).filter(|d| !gone[*d]).collect();
+        let settled = w.settle(&honest);
+        prop_assert!(settled.is_ok(), "{settled:?}");
+
+        // A removal some device still here knows of holds.
+        let noted: Vec<String> = honest.iter().map(|d| w.noted_removed(*d)).collect();
+        let removed: Vec<usize> = (0..gone.len())
+            .filter(|d| gone[*d])
+            .filter(|d| {
+                let fingerprint = w.fingerprint(*d);
+                noted.iter().any(|n| n.contains(&fingerprint))
+            })
+            .collect();
+        let held: Vec<Vec<VaultKey>> = removed.iter().map(|d| w.keys_of(*d)).collect();
+        let since = w.last_seq();
+        for &d in &honest {
+            let line = format!("lastfrom{d}");
+            let text = format!("{}\n{line}\n", w.read(d, "shared.md"));
+            w.write(d, "shared.md", &text);
+            written.push((d, line));
+        }
+        let settled = w.settle(&honest);
+        prop_assert!(settled.is_ok(), "{settled:?}");
+
+        for &d in &honest {
+            let text = w.files_text(d);
+            for (by, line) in &written {
+                if !gone[*by] {
+                    prop_assert!(text.contains(line.as_str()), "{d} lost {line}: {text}");
+                }
             }
         }
-        let text = w.read(left[0], "shared.md");
-        for &d in &left {
-            prop_assert_eq!(&w.read(d, "shared.md"), &text);
+        for keys in &held {
+            w.assert_closed_to(keys, since);
         }
-        for (by, line) in &written {
-            if !gone[*by] {
-                prop_assert!(text.contains(line.as_str()), "{} is lost: {}", line, text);
-            }
-        }
-        let removals = u16::try_from(closed.len()).unwrap();
-        prop_assert_eq!(w.server_epoch(), 1 + removals);
-        for (keys, since) in closed {
-            w.assert_closed_to(&keys, since);
+        for d in removed {
+            let result = w.round(d);
+            prop_assert!(result.is_err(), "a removed device synced");
         }
     }
 }

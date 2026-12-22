@@ -59,6 +59,8 @@ struct FakeServer {
     shown_records: Option<Vec<Vec<u8>>>,
     /// A server from before key records: its change feed names no key.
     old_server: bool,
+    /// The next removal is carried out and its reply never arrives.
+    lose_removal_reply: bool,
     /// The recovery public key a dishonest server says the vault was made
     /// with.
     shown_recovery: Option<[u8; 32]>,
@@ -149,6 +151,7 @@ impl HttpClient for FakeHttp {
             let shown = guard.shown_records.clone();
             let old_server = guard.old_server;
             let shown_recovery = guard.shown_recovery;
+            let method_is_removal = method == "POST" && path.ends_with("/epochs");
             if method == "GET"
                 && path.contains("/epochs?")
                 && let Some(records) = &shown
@@ -215,6 +218,9 @@ impl HttpClient for FakeHttp {
                 now,
                 rng,
             );
+            if method_is_removal && std::mem::take(&mut guard.lose_removal_reply) {
+                return Err(PortError::Io("the reply was lost".into()));
+            }
             let mut body = response.body;
             if path.ends_with("/slot")
                 && let Some(lie) = shown_recovery
@@ -274,6 +280,7 @@ impl Harness {
             shown_records: None,
             shown_recovery: None,
             old_server: false,
+            lose_removal_reply: false,
             real: None,
         }));
         Self {

@@ -1537,6 +1537,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         &mut self,
         state: &SyncState,
     ) -> Result<Option<BTreeMap<String, GraphManifest>>, EngineError> {
+        // A device just paired holds only the newest key. One added again
+        // still has manifests sealed under older ones: fetch the chain first.
+        if !state.manifest_ids.is_empty()
+            && self.session.links.len() + 1 < usize::from(self.session.epoch)
+        {
+            self.catch_up("0", &state.roster).await?;
+        }
         let mut graph: BTreeMap<String, GraphManifest> = BTreeMap::new();
         for id in &state.manifest_ids {
             let blob_id: BlobId = id.parse().map_err(|_| EngineError::BadState)?;

@@ -22,7 +22,7 @@ impl World {
     }
 
     /// The fingerprints a device has noted as removed.
-    fn noted_removed(&self, device: usize) -> String {
+    pub(super) fn noted_removed(&self, device: usize) -> String {
         let key = format!("delu-sync/{}/removed", self.vault_id);
         futures::executor::block_on(self.devices[device].secrets.get(&key))
             .expect("read")
@@ -76,7 +76,7 @@ impl World {
         named
     }
 
-    fn merge(&mut self, device: usize) -> Result<(), EngineError> {
+    pub(super) fn merge(&mut self, device: usize) -> Result<(), EngineError> {
         self.with(device, |e| {
             futures::executor::block_on(e.merge_with_server())
         })
@@ -394,4 +394,49 @@ fn a_server_that_lies_about_the_recovery_key_does_not_block_a_removal_for_ever()
     assert_eq!(w.server_epoch(), 2);
     w.round(0).expect("follows");
     w.remove(0, 1).expect("the one that made the vault");
+}
+
+/// A device added after the backup saw a key the restored server never had.
+/// Adding it again replaces its keys, and what it synced is still sealed
+/// under the lost one.
+#[test]
+fn a_device_added_again_after_a_lost_key_can_still_join() {
+    let mut w = World::new(2);
+    let backup = w.h.backup();
+    let phone = w.add(0);
+    w.round(phone).expect("joins");
+    w.round(0).expect("hears of it");
+    w.remove(0, 1).expect("removed");
+    w.write(phone, "shared.md", "from the phone\n");
+    w.round(phone).expect("sends under the new key");
+    w.write(phone, "offline.md", "not yet synced\n");
+    w.h.restore(&backup);
+    assert!(matches!(w.round(0), Err(EngineError::Rollback)));
+    w.merge(0).expect("merge");
+    w.round(0).expect("sends");
+    assert!(w.round(phone).is_err(), "unknown to the restored server");
+    w.add_again(phone, &[0]);
+    w.round(phone).expect("syncs");
+    w.round(0).expect("reads");
+    for device in [0, phone] {
+        assert_eq!(w.read(device, "shared.md"), "from the phone\n");
+        assert_eq!(w.read(device, "offline.md"), "not yet synced\n");
+    }
+}
+
+/// A removed device added back still has what it synced before, sealed under
+/// a key from before its new one.
+#[test]
+fn a_removed_device_added_back_syncs_again() {
+    let mut w = World::new(2);
+    w.write(1, "old.md", "from before\n");
+    w.round(1).expect("sends");
+    w.round(0).expect("reads");
+    w.remove(0, 1).expect("removed");
+    w.write(1, "offline.md", "written while removed\n");
+    w.add_again(1, &[0]);
+    w.round(1).expect("syncs");
+    w.round(0).expect("reads");
+    assert_eq!(w.read(0, "offline.md"), "written while removed\n");
+    assert_eq!(w.read(1, "old.md"), "from before\n");
 }
