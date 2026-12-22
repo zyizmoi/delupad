@@ -74,7 +74,7 @@ pub fn typewriter() -> bool {
     }
 }
 
-fn set_typewriter(on: bool) {
+pub(crate) fn set_typewriter(on: bool) {
     #[cfg(test)]
     {
         TEST_TYPEWRITER.with(|f| f.set(on));
