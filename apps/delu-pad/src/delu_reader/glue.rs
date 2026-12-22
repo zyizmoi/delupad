@@ -4292,6 +4292,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // With no AI nothing could answer: Argue back leads to Set up, not to a field.
+        if self.reader.refusal.is_some()
+            && crate::delu_settings::in_use_provider(&crate::settings::prefs().reader).is_none()
+        {
+            self.open_settings(crate::settings::Page::Reader, cx);
+            return;
+        }
         // The field being left keeps its words as that note's draft; the
         // field being opened shows its own draft again.
         self.reader_keep_drafts(cx);

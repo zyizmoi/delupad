@@ -1,4 +1,5 @@
-//! The window's parts for the keyboard: the sidebar, the header and the page. F6 and ⇧F6 take the
+//! The window's parts for the keyboard: the sidebar, the header, the page and, while it is
+//! open, the Connections panel. F6 and ⇧F6 take the
 //! focus to the next or previous part (VS Code's Focus Next Part, the browsers' F6), to its first
 //! control, for the sidebar its tree's cursor (`tree_keys`), for a document its caret; Esc in the sidebar or the header goes back to the
 //! document. Tab then walks the part's controls. Neither key reaches into the page's own: the editor
@@ -36,6 +37,7 @@ pub enum Part {
     Sidebar,
     Header,
     Page,
+    Panel,
 }
 
 /// The part after (or before) `at` among those shown, round the end; from none, the first (last).
@@ -53,6 +55,9 @@ impl Workspace {
             v.push(Part::Header);
         }
         v.push(Part::Page);
+        if self.view == View::Doc && self.gx.note_connections && !self.focus_mode.on() {
+            v.push(Part::Panel);
+        }
         v
     }
 
@@ -61,6 +66,15 @@ impl Workspace {
         let p = &self.parts;
         if p.header.contains_focused(window, cx) {
             Some(Part::Header)
+        }
+        // before the page, which holds it
+        else if self
+            .gx
+            .panel_focus
+            .as_ref()
+            .is_some_and(|h| h.contains_focused(window, cx))
+        {
+            Some(Part::Panel)
         }
         // the window's own keys are the sidebar's (its tree, `tree_keys`)
         else if p.sidebar.contains_focused(window, cx)
@@ -97,6 +111,10 @@ impl Workspace {
             Part::Sidebar => self.parts.sidebar.clone(),
             Part::Header => self.parts.header.clone(),
             Part::Page => self.parts.page.clone(),
+            Part::Panel => {
+                self.gx_focus_panel(true, window, cx);
+                return;
+            }
         };
         // a document's part is its caret, where it was
         if to == Part::Page

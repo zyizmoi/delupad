@@ -291,18 +291,60 @@ fn graph_mode_switches_add_no_history(cx: &mut TestAppContext) {
         View::Doc,
         "Esc stopped at the Graph mode instead of leaving"
     );
-    // Back from a chip-switched mode leaves in one step too.
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+}
+
+/// One Back step from Tensions returns to where the person was: the Graph or its table, with
+/// the note in focus and the chips as they were left. Both ways in: the view switch, and
+/// opening it outright (the palette).
+#[gpui::test]
+fn back_from_tensions_returns_to_the_graph_as_it_was_left(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::{ALL_ON, Filter};
+    use crate::nav_history::Dir;
+    let (ws, cx) = open_with_two_notes(cx);
     draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Tensions, cx));
-    draw(cx, &ws, (1360., 900.));
-    ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
-    draw(cx, &ws, (1360., 900.));
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.view),
-        View::Doc,
-        "Back stopped at a mode place"
-    );
+    for (left, outright) in [
+        (Mode::Graph, false),
+        (Mode::Graph, true),
+        (Mode::Table, false),
+        (Mode::Table, true),
+    ] {
+        ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+        draw(cx, &ws, (1360., 900.));
+        let mask = ALL_ON & !Filter::Similar.bit();
+        ws.update(cx, |w, cx| {
+            w.gx_set_mode(left, cx);
+            w.gx.mask = mask;
+            cx.notify();
+        });
+        draw(cx, &ws, (1360., 900.));
+        let focus = ws.read_with(cx, |w, _| w.gx.selected.clone());
+        assert!(focus.is_some(), "the open note is in focus");
+        ws.update(cx, |w, cx| {
+            if outright {
+                w.gx_open(Mode::Tensions, cx)
+            } else {
+                w.gx_set_mode(Mode::Tensions, cx)
+            }
+        });
+        draw(cx, &ws, (1360., 900.));
+        ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
+        draw(cx, &ws, (1360., 900.));
+        ws.read_with(cx, |w, _| {
+            let case = format!("{left:?}, outright {outright}");
+            assert_eq!(w.view, View::Graph, "{case}");
+            assert_eq!(w.gx.mode, left, "{case}");
+            assert_eq!(w.gx.selected, focus, "{case}");
+            assert_eq!(w.gx.mask, mask, "{case}");
+        });
+        // and the next step leaves the Graph
+        ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
+        draw(cx, &ws, (1360., 900.));
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+        ws.update(cx, |w, cx| {
+            w.gx.mask = ALL_ON;
+            cx.notify();
+        });
+    }
 }
 
 /// Back into the Graph again and again keeps the zoom to the digit: the layout is not run again for a
@@ -1036,6 +1078,54 @@ fn the_graph_layout_switch_is_links_and_table(cx: &mut TestAppContext) {
         2.,
         "nothing stands between Links and Table"
     );
+}
+
+/// At 1024 wide and on a tablet on end the narrow bar keeps both halves of the view switch,
+/// so it says which view is on, and Find is a button that opens the field.
+#[gpui::test]
+fn the_narrow_graph_bar_keeps_the_switch_and_find(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h, touch) in [
+        (1024., 768., false),
+        (768., 1000., true),
+        (620., 900., true),
+    ] {
+        cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, touch));
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = true;
+            w.gx_open(Mode::Graph, cx);
+        });
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        let at = format!("{w}x{h}");
+        for id in ["lay-links", "lay-table", "gx-find-btn", "graph-close"] {
+            let b = cx.debug_bounds(id);
+            let b = b.unwrap_or_else(|| panic!("{id} is drawn, {at}"));
+            assert!(
+                b.left() >= px(0.) && b.right() <= px(w),
+                "{id} {b:?} is on screen, {at}"
+            );
+        }
+        let button = cx.debug_bounds("gx-find-btn").expect("Find");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        let field = cx.debug_bounds("gx-find").expect("the field opens");
+        assert!(field.size.width > px(100.), "room to type, {at}: {field:?}");
+        assert!(
+            cx.update(|window, cx| ws.read(cx).gx_find_focused(window, cx)),
+            "with the caret in it, {at}"
+        );
+        cx.simulate_keystrokes("escape");
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        assert!(
+            cx.debug_bounds("gx-find-btn").is_some(),
+            "Esc closes it, {at}"
+        );
+        assert!(cx.debug_bounds("lay-table").is_some(), "{at}");
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// Slice 11 (E1), as amended by slices A and B: Linked here stands inside the panel's
@@ -2207,8 +2297,11 @@ fn esc_ladder(cx: &mut TestAppContext) {
         w.gx.expanded.as_mut().expect("the preview").compare = true;
         cx.notify();
     });
-    ws.update(cx, |w, cx| {
-        assert!(w.close_connections(cx), "the first Esc is the compare's");
+    ws.update_in(cx, |w, window, cx| {
+        assert!(
+            w.close_connections(window, cx),
+            "the first Esc is the compare's"
+        );
         assert!(w.gx.note_connections, "the panel survives the first Esc");
         assert!(
             w.gx.expanded.is_some(),
@@ -2220,12 +2313,18 @@ fn esc_ladder(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-preview").is_some(),
         "the preview is still open under the closed compare"
     );
-    ws.update(cx, |w, cx| {
-        assert!(w.close_connections(cx), "the second Esc is the preview's");
+    ws.update_in(cx, |w, window, cx| {
+        assert!(
+            w.close_connections(window, cx),
+            "the second Esc is the preview's"
+        );
         assert!(w.gx.note_connections, "the panel survives the second Esc");
     });
-    ws.update(cx, |w, cx| {
-        assert!(w.close_connections(cx), "the third Esc is the panel's");
+    ws.update_in(cx, |w, window, cx| {
+        assert!(
+            w.close_connections(window, cx),
+            "the third Esc is the panel's"
+        );
         assert!(!w.gx.note_connections, "the panel closed");
     });
     // the phone sheet: preview first, then the sheet
@@ -2932,6 +3031,14 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
 /// embedder), and two proposed relations in the decision log — a pulls-against
 /// to Heavy boots and a supports to Why I quit tracking habits.
 fn open_panel_fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_panel_fixture_with(cx, ("pulls_against", delu_graph::EdgeType::PullsAgainst))
+}
+
+/// The same, with the relation Delu found for Heavy boots, which nobody linked, as given.
+fn open_panel_fixture_with<'a>(
+    cx: &'a mut TestAppContext,
+    heavy: (&str, delu_graph::EdgeType),
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let ann = |event: &str, id: &str, exact: &str, src: &str, quote: &str| {
         format!(
             r#"{{"type":"created","event_id":"{event}","at":1,"annotation":{{"id":"{id}","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{{"exact":"{exact}","prefix":"","suffix":"","start":36,"end":{}}},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{{"note_id":"{src}","block_id":"b1","quote":"{quote}"}}]}}}}"#,
@@ -2986,8 +3093,8 @@ fn open_panel_fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
     };
     let rel1 = proposed(
         "evp1",
-        "pulls_against",
-        delu_graph::EdgeType::PullsAgainst,
+        heavy.0,
+        heavy.1,
         "Essays/In defence of boring software.md",
         "Essays/Heavy boots.md",
         "Pick the dull tool and keep it for ten years.",
@@ -3648,9 +3755,190 @@ fn the_chip_the_heading_and_the_graph_filter_say_similar() {
     assert_eq!(Filter::Similar.label(), "Similar topic");
 }
 
-/// Filters tell the truth (owner, 15 Dec 2026): every card sits under its chips,
-/// All counts each note once, and the header, the chips and the top bar's chip
-/// read one count function and agree.
+/// A relation Delu found between notes nobody linked stays under Similar, by its own name.
+#[gpui::test]
+fn a_found_agreement_nobody_linked_is_under_similar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_panel_fixture_with(cx, ("supports", delu_graph::EdgeType::Supports));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let (counts, word) = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        let word = w
+            .gx_listed(&me, cx)
+            .iter()
+            .find(|(_, c)| c.other().as_str() == "Essays/Heavy boots.md")
+            .map(|(_, c)| c.word());
+        (w.gx_panel_counts(&me, cx), word)
+    });
+    assert_eq!(word, Some(delu_graph::CardWord::Agrees));
+    assert_eq!(
+        (counts.all, counts.tensions, counts.similar, counts.links),
+        (2, 1, 1, 0),
+        "{counts:?}"
+    );
+    let found = "gx-card-line-Essays/Heavy boots.md";
+    for (chip, shown) in [
+        ("cx-filter-Similar", true),
+        ("cx-filter-Links", false),
+        ("cx-filter-Tensions", false),
+    ] {
+        let b = cx.debug_bounds(chip).expect("the chip");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(cx.debug_bounds(found).is_some(), shown, "{chip}");
+    }
+}
+
+/// With Tensions switched off in the Graph, its side card lists no tension, linked or not.
+#[gpui::test]
+fn tensions_off_in_the_graph_takes_them_off_the_side_card(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::{ALL_ON, Filter};
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_some(),
+        "the side card of the note in focus lists its tension"
+    );
+    ws.update(cx, |w, cx| {
+        w.gx.mask = ALL_ON & !Filter::Pulls.bit();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("gx-group-tensions").is_none());
+}
+
+/// Loose notes on a phone fit the screen: a sheet as wide as the window, its help line
+/// wrapped inside it and each heading's count at the far end of its row.
+#[gpui::test]
+fn loose_notes_fit_a_phone(cx: &mut TestAppContext) {
+    let files = [
+        ("Parking", "# Parking\n\nSee [[Newsletter]].\n"),
+        ("Newsletter", "# Newsletter\n\nWeekly.\n"),
+        ("Boots", "# Boots\n\nNothing points here.\n"),
+        ("Shoes", "# Shoes\n\nNor here.\n"),
+    ]
+    .map(|(a, b)| (a.to_owned(), b.to_owned()));
+    let (ws, cx) = open_files(cx, &files);
+    for size in [(390., 844.), (360., 740.)] {
+        ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+        draw_graph_until_ready(cx, &ws, size);
+        ws.update(cx, |w, cx| w.gx_open_loose(cx));
+        draw(cx, &ws, size);
+        let sheet = cx.debug_bounds("gx-loose").expect("the sheet");
+        assert!(
+            sheet.left() >= px(0.) && sheet.right() <= px(size.0),
+            "{size:?}: {sheet:?}"
+        );
+        assert_eq!(sheet.size.width, px(size.0), "as wide as the screen");
+        let end = cx.debug_bounds("gx-loose-hint-end").expect("the last word");
+        assert!(
+            end.right() <= sheet.right() - px(16.) + px(0.5),
+            "{size:?}: the help line runs out of the sheet: {end:?}"
+        );
+        let count = cx.debug_bounds("gx-lh-count-0").expect("the first count");
+        assert!(
+            (sheet.right() - count.right() - px(16.)).abs() <= px(1.),
+            "{size:?}: the count sits at the far end: {count:?} in {sheet:?}"
+        );
+    }
+}
+
+/// A quote too long for its lines ends with an ellipsis inside the card, in the Connections
+/// panel and in the Graph's side card, at the panel's width.
+#[gpui::test]
+fn clamped_quotes_end_with_an_ellipsis(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::panel::drawn_quotes;
+    let long = "We build for the commuter at full speed and the shopper at full wallet, and we \
+                never build for the person at no speed at all, who wants a bench and the shade \
+                of a tree and nothing to buy. "
+        .repeat(3);
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nSee [[Newsletter]] for the rest.\n".to_owned(),
+        ),
+        ("Newsletter".to_owned(), format!("# Newsletter\n\n{long}\n")),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the note is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    for graph in [false, true] {
+        drawn_quotes::take();
+        ws.update(cx, |w, cx| {
+            if graph {
+                w.gx_open(Mode::Graph, cx);
+            } else {
+                w.view = View::Doc;
+                w.gx.note_connections = true;
+                cx.notify();
+            }
+        });
+        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 900.));
+        let cut: Vec<_> = drawn_quotes::take()
+            .into_iter()
+            .filter(|(source, ..)| source.len() > 200)
+            .collect();
+        assert!(!cut.is_empty(), "graph {graph}: the long quote is drawn");
+        for (_, lines, layout) in cut {
+            let shown = layout.text();
+            assert!(shown.ends_with('\u{2026}'), "graph {graph}: {shown:?}");
+            // where the ellipsis ends: inside the quote's own box, on its last line at most
+            let end = layout
+                .position_for_index(shown.len())
+                .expect("the end of the quote is laid out");
+            let (room, line_height) = (layout.bounds(), layout.line_height());
+            assert!(
+                end.x <= room.right() + px(0.5),
+                "graph {graph}: the ellipsis of {shown:?} is past the edge"
+            );
+            assert!(
+                end.y < room.top() + line_height * lines as f32,
+                "graph {graph}: more than {lines} lines"
+            );
+        }
+    }
+}
+
+/// The first-visit card does not say Delu finds agreeing notes while no AI is set up.
+#[gpui::test]
+fn the_first_visit_card_claims_no_ai_without_one(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..12)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!("# Note {i}\n\nSee [[Note {}]].\n", (i + 1) % 12),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("gx-onboarding").is_some(), "the card is up");
+    assert!(
+        cx.debug_bounds(
+            "Each line says how two notes connect. Wrong? Change it on the line's card."
+        )
+        .is_some(),
+        "it speaks of the lines alone"
+    );
+}
+
+/// Filters tell the truth: every card sits under one chip, All is the sum of the others,
+/// and the header, the chips and the top bar's chip read one count function and agree.
 #[gpui::test]
 fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
     let (ws, cx) = open_panel_fixture(cx);
@@ -3682,10 +3970,10 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
             w.gx_chip(cx).expect("the top bar chip"),
         )
     });
-    // One card per note: the linked note that disagrees is one card, under both chips.
+    // One card per note, with one home: the linked note that disagrees is a tension.
     assert_eq!(
         (counts.all, counts.tensions, counts.similar, counts.links),
-        (2, 2, 0, 1),
+        (2, 2, 0, 0),
         "{counts:?}"
     );
     assert_eq!(
@@ -3714,13 +4002,10 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds(linked).is_none() && cx.debug_bounds(found).is_none());
     click(cx, "cx-filter-Links");
     assert!(
-        cx.debug_bounds(linked).is_some(),
-        "a linked note that disagrees is under Links too"
+        cx.debug_bounds(linked).is_none() && cx.debug_bounds(found).is_none(),
+        "a tension is under Tensions only, linked or not"
     );
-    assert!(
-        cx.debug_bounds(found).is_none(),
-        "not linked: not under Links"
-    );
+    assert!(cx.debug_bounds("gx-group-tensions").is_none());
     click(cx, "cx-filter-All");
     assert!(
         cx.debug_bounds(linked).is_some() && cx.debug_bounds(found).is_some(),
@@ -5439,4 +5724,103 @@ fn a_linked_note_that_is_also_similar_is_one_linked_card(cx: &mut TestAppContext
         );
     });
     assert!(cx.debug_bounds("gx-group-similar").is_none());
+}
+
+/// Two linked notes with the first one open and its graph read, the keys on the window.
+fn linked_pair(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nSee [[Newsletter]] for the rest.\n".to_owned(),
+        ),
+        (
+            "Newsletter".to_owned(),
+            "# Newsletter\n\nWeekly, on Fridays.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the note is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        let f = ws.read(cx).focus.clone();
+        window.focus(&f, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    (ws, cx)
+}
+
+fn keys_in_panel(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        ws.read(cx)
+            .gx
+            .panel_focus
+            .as_ref()
+            .is_some_and(|h| h.contains_focused(window, cx))
+    })
+}
+
+/// Tab reaches the open Connections panel, past the note's editor, which keeps Tab for itself:
+/// its buttons, chips and cards ring, Enter does what a click does, and Esc leaves the keys on
+/// the note.
+#[gpui::test]
+fn tab_reaches_the_connections_panel_and_esc_returns_to_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = linked_pair(cx);
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    for id in [
+        "cx-show-in-graph",
+        "cx-filter-All",
+        "cx-filter-Links",
+        "gx-card-line-Newsletter.md",
+        "gx-card-title-Newsletter.md",
+        "gx-card-body-Newsletter.md",
+    ] {
+        tab_to(cx, &ws, id);
+        assert!(keys_in_panel(&ws, cx), "{id} is in the panel");
+    }
+    activate(cx, &ws, "enter");
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.expanded.is_some()),
+        "Enter previews the card, once"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections && w.gx.expanded.is_none()),
+        "the preview goes first"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    assert!(ws.read_with(cx, |w, _| !w.gx.note_connections));
+    assert!(editor_focused(&ws, cx), "the keys are back on the note");
+}
+
+/// Opened from the keyboard the panel takes the keys, and F6 goes to it from the note.
+#[gpui::test]
+fn the_panel_opened_by_keyboard_takes_the_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = linked_pair(cx);
+    cx.dispatch_action(crate::app::ToggleConnections);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(keys_in_panel(&ws, cx));
+    assert!(cx.debug_bounds("focus-ring").is_some(), "with its ring");
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    assert!(editor_focused(&ws, cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !keys_in_panel(&ws, cx),
+        "a pointer leaves the keys where they are"
+    );
+    cx.simulate_keystrokes("f6");
+    draw(cx, &ws, (1440., 900.));
+    assert!(keys_in_panel(&ws, cx), "F6 from the note");
 }
