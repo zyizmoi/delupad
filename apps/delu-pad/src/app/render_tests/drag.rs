@@ -1695,6 +1695,57 @@ fn selection(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String, Pos
     })
 }
 
+/// Chinese and Japanese write no spaces: a double-click, a long press and a drag by words take
+/// the word of the character under the pointer, on either half of it.
+#[gpui::test]
+fn a_double_click_takes_whole_chinese_and_japanese_words(cx: &mut TestAppContext) {
+    // 我|喜欢|写作|。 twice, so a mark stands between two words, and 東京|に|住|んで
+    let (chinese, japanese) = ("我喜欢写作。我喜欢写作。", "東京に住んで");
+    let (ws, cx) = open_with_text(cx, &format!("{chinese}\n\n{japanese}\n"));
+    draw(cx, &ws, (1200., 800.));
+    for (para, words) in [
+        (
+            chinese,
+            &["我", "喜欢", "写作", "。", "我", "喜欢", "写作", "。"][..],
+        ),
+        (japanese, &["東京", "に", "住", "んで"][..]),
+    ] {
+        let block = block_with_text(&ws, cx, para);
+        let mut start = 0;
+        for &word in words {
+            for (offset, c) in word.char_indices().map(|(i, c)| (start + i, c)) {
+                for across in [0.25, 0.75] {
+                    let a = caret_point(&ws, cx, block, offset);
+                    let b = caret_point(&ws, cx, block, offset + c.len_utf8());
+                    let at = point(a.x + (b.x - a.x) * across, a.y + px(6.));
+                    press_times(cx, at, 2);
+                    let_go(cx, at);
+                    assert_eq!(selection(&ws, cx).0, word, "{c} at {across} of it");
+                    // A long press on a phone takes the same word.
+                    let editor = ws.read_with(cx, |w, _| w.editor.clone().expect("the note"));
+                    editor.update_in(cx, |e, window, cx| {
+                        assert!(e.touch_select_word_at(at, window, cx));
+                    });
+                    asked(cx);
+                    assert_eq!(selection(&ws, cx).0, word, "long press on {c} at {across}");
+                }
+            }
+            start += word.len();
+        }
+    }
+
+    // Held, the drag goes on by whole words, both ways.
+    let block = block_with_text(&ws, cx, chinese);
+    let from = letter(&ws, cx, block, 3);
+    press_times(cx, from, 2);
+    for (offset, chosen) in [(12, "喜欢写作"), (0, "我喜欢")] {
+        let to = letter(&ws, cx, block, offset);
+        move_held(cx, to);
+        assert_eq!(selection(&ws, cx).0, chosen, "dragged to {offset}");
+    }
+    let_go(cx, from);
+}
+
 /// A double-click selects its word and a triple-click its paragraph. Letting go keeps it
 /// whole, and a drag goes on by the same unit, the head on the pointer's side; it never
 /// lifts the word (only a single press inside an existing selection lifts it).

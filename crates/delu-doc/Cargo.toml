@@ -35,6 +35,8 @@ uuid.workspace = true
 rustc-hash.workspace = true
 web-time.workspace = true
 html5ever.workspace = true
+icu_provider.workspace = true
+icu_segmenter.workspace = true
 markup5ever_rcdom.workspace = true
 sha1_smol.workspace = true# Front matter: a Markdown file's whole title is kept there when its file name cannot hold it.
 sha2.workspace = true
@@ -54,6 +56,7 @@ js-sys = "0.3"
 delu-doc = { path = ".", features = ["test-no-flush"] }
 delu-sync = { workspace = true }
 dhat = { version = "0.3", default-features = false }
+proptest.workspace = true
 
 # The document engine: unsafe is denied; the two platform calls (F_BARRIERFSYNC, the NTFS file index)
 # opt in with a scoped allow. Style lints are relaxed as in the app tier (see the
