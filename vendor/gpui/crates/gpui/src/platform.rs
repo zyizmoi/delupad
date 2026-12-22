@@ -2515,6 +2515,17 @@ impl PlatformInputHandler {
             .ok();
     }
 
+    /// Applies one input method call to this handler. See [`crate::ImeSession::apply`].
+    pub fn apply_ime_op(
+        &mut self,
+        session: &mut crate::ImeSession,
+        op: crate::ImeOp,
+    ) -> Option<crate::ImeOutcome> {
+        self.cx
+            .update(|window, cx| session.apply(&mut *self.handler, op, window, cx))
+            .ok()
+    }
+
     /// See [`InputHandler::element_bounds`].
     pub fn element_bounds(&mut self) -> Option<Bounds<Pixels>> {
         self.cx

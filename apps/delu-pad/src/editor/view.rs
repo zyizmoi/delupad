@@ -6235,6 +6235,40 @@ impl EntityInputHandler for Editor {
         })
     }
 
+    /// The keyboard moved the caret or chose text (Android's `setSelection`): the selection
+    /// follows within the caret's block, `start` being the anchor. Nothing is rewritten and a
+    /// composition keeps its mark.
+    fn set_selected_text_range(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(t) = self.head_str() else {
+            return;
+        };
+        let (anchor, head) = (from16(t, range.start), from16(t, range.end));
+        let (reported, reversed) = self.reported_range(t);
+        // An echo of what was reported leaves a selection that reaches into another block be.
+        if (anchor.min(head)..anchor.max(head)) == reported && reversed == (head < anchor) {
+            return;
+        }
+        let block = self.core.sel.head.block;
+        self.end_text_landing();
+        self.core.clear_extras();
+        self.core.cell_sel = None;
+        self.caret_row_end = None;
+        self.core.sel = Selection {
+            anchor: Pos::new(block, anchor),
+            head: Pos::new(block, head),
+        };
+        self.core.pending_marks = None;
+        self.core.break_coalescing();
+        self.goal_x = None;
+        self.toolbar_hidden = anchor == head;
+        self.changed(window, cx);
+    }
+
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         let (b, r) = self.marked.as_ref()?;
         if *b != self.core.sel.head.block {

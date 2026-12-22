@@ -62,6 +62,8 @@ mod history_scrub;
 
 mod history_pick;
 
+mod keyboard_ops;
+
 mod merge_recovery;
 
 mod menu_keys;

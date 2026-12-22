@@ -1,0 +1,489 @@
+//! A phone keyboard's calls, in order, on the real editor and the real key field
+//! ([`gpui::ImeSession`]). The sequences were recorded from Gboard on a Pixel 7.
+
+use super::{block_with_text, draw, open_with_text, select_text};
+use crate::app::Workspace;
+use crate::editor::core::TITLE;
+use crate::editor::view::Editor;
+use crate::input::TextField;
+use gpui::{
+    Bounds, ElementInputHandler, Entity, EntityInputHandler, ImeOp, ImeOutcome, ImeSession,
+    TestAppContext, VisualTestContext,
+};
+use std::ops::Range;
+
+/// A keyboard connected to one field, as the phone connects it: calls only, no frames between.
+struct Keyboard<V> {
+    handler: ElementInputHandler<V>,
+    session: ImeSession,
+}
+
+impl<V: EntityInputHandler> Keyboard<V> {
+    fn connect(view: &Entity<V>) -> Self {
+        Self {
+            handler: ElementInputHandler::new(Bounds::default(), view.clone()),
+            session: ImeSession::default(),
+        }
+    }
+
+    fn send(&mut self, cx: &mut VisualTestContext, op: ImeOp) -> ImeOutcome {
+        cx.update(|window, cx| self.session.apply(&mut self.handler, op, window, cx))
+    }
+
+    /// Gboard with nothing composed: one commit per letter.
+    fn letters(&mut self, cx: &mut VisualTestContext, word: &str) {
+        for letter in word.chars() {
+            self.send(cx, commit(&letter.to_string()));
+        }
+    }
+}
+
+fn commit(text: &str) -> ImeOp {
+    ImeOp::CommitText {
+        text: text.to_owned(),
+        new_cursor: 1,
+    }
+}
+
+fn compose(text: &str) -> ImeOp {
+    ImeOp::SetComposingText {
+        text: text.to_owned(),
+        new_cursor: 1,
+    }
+}
+
+fn region(start: usize, end: usize) -> ImeOp {
+    ImeOp::SetComposingRegion { start, end }
+}
+
+/// A note with one empty paragraph, the caret in it, the editor holding the keys.
+fn empty_paragraph(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, "seed\n");
+    draw(cx, &ws, (390., 844.));
+    let block = block_with_text(&ws, cx, "seed");
+    select_text(&ws, cx, block, 0, 4);
+    let ed = editor(&ws, cx);
+    ed.update_in(cx, |e, window, cx| {
+        window.focus(&e.focus, cx);
+        e.replace_text_in_range(None, "", window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    (ws, cx)
+}
+
+fn editor(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<Editor> {
+    ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"))
+}
+
+/// The body's paragraphs, the title left out.
+fn body(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .filter(|u| u.text && u.id != TITLE)
+            .filter_map(|u| e.core.text_of(u.id).map(|t| t.text.clone()))
+            .collect()
+    })
+}
+
+fn caret(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note is open")
+            .read(cx)
+            .core
+            .sel
+            .head
+            .offset
+    })
+}
+
+/// Typed "Recieve", then Gboard's correction: it marks the word and commits the right one.
+fn corrected(keys: &mut Keyboard<Editor>, cx: &mut VisualTestContext) {
+    keys.letters(cx, "Recieve");
+    keys.send(cx, region(0, 7));
+    keys.send(cx, commit("Receive"));
+}
+
+#[gpui::test]
+fn return_after_a_correction_leaves_the_word_whole(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let mut keys = Keyboard::connect(&editor(&ws, cx));
+    corrected(&mut keys, cx);
+    assert_eq!(
+        caret(&ws, cx),
+        7,
+        "the app's caret is where the keyboard's is"
+    );
+    keys.send(cx, commit("\n"));
+    assert_eq!(body(&ws, cx), ["Receive", ""]);
+}
+
+#[gpui::test]
+fn a_correction_on_space_or_full_stop_then_more_typing_is_in_order(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let mut keys = Keyboard::connect(&editor(&ws, cx));
+    corrected(&mut keys, cx);
+    keys.send(cx, commit(" "));
+    keys.letters(cx, "it");
+    keys.send(cx, commit("."));
+    keys.send(cx, commit(" "));
+    keys.letters(cx, "It");
+    assert_eq!(body(&ws, cx), ["Receive it. It"]);
+}
+
+#[gpui::test]
+fn a_tapped_suggestion_then_return(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let mut keys = Keyboard::connect(&editor(&ws, cx));
+    keys.letters(cx, "Recie");
+    keys.send(
+        cx,
+        ImeOp::ReplaceText {
+            start: 0,
+            end: 5,
+            text: "Receive ".to_owned(),
+            new_cursor: 1,
+        },
+    );
+    keys.send(cx, commit("\n"));
+    // The editor drops the spaces a Return leaves at a line's end.
+    assert_eq!(body(&ws, cx), ["Receive", ""]);
+}
+
+#[gpui::test]
+fn a_swiped_word_then_return(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let mut keys = Keyboard::connect(&editor(&ws, cx));
+    keys.send(cx, commit("Zebra"));
+    keys.send(cx, commit("\n"));
+    assert_eq!(body(&ws, cx), ["Zebra", ""]);
+}
+
+/// `input text zebra`: Gboard capitalises the word afterwards, and Return is a key press.
+#[gpui::test]
+fn a_return_key_after_a_capital_leaves_the_word_whole(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let mut keys = Keyboard::connect(&editor(&ws, cx));
+    keys.letters(cx, "zebra");
+    keys.send(cx, region(0, 5));
+    keys.send(cx, commit("Zebra"));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(body(&ws, cx), ["Zebra", ""]);
+}
+
+/// Return while a word is still composing replaces that word, as on any Android field.
+#[gpui::test]
+fn a_return_over_a_marked_word_replaces_it(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let mut keys = Keyboard::connect(&editor(&ws, cx));
+    keys.letters(cx, "One two");
+    keys.send(cx, region(4, 7));
+    keys.send(cx, commit("\n"));
+    assert_eq!(body(&ws, cx), ["One", ""]);
+}
+
+#[gpui::test]
+fn marking_a_region_never_rewrites_it(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let mut keys = Keyboard::connect(&editor(&ws, cx));
+    keys.letters(cx, "wait -- now");
+    let before = body(&ws, cx);
+    keys.send(cx, region(0, 11));
+    keys.send(cx, ImeOp::FinishComposing);
+    keys.send(cx, region(3, 8));
+    keys.send(cx, region(0, 0));
+    assert_eq!(body(&ws, cx), before);
+}
+
+#[gpui::test]
+fn composing_chinese(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let mut keys = Keyboard::connect(&editor(&ws, cx));
+    keys.send(cx, compose("n"));
+    keys.send(cx, compose("ni"));
+    keys.send(cx, compose("nih"));
+    keys.send(cx, compose("nihao"));
+    keys.send(cx, commit("\u{4f60}\u{597d}"));
+    keys.send(cx, compose("m"));
+    keys.send(cx, commit("\u{5417}"));
+    assert_eq!(body(&ws, cx), ["\u{4f60}\u{597d}\u{5417}"]);
+    assert_eq!(keys.session.composing(), None);
+}
+
+/// The space-bar drag: the caret moves, and typing lands there.
+#[gpui::test]
+fn the_keyboard_moves_the_caret(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let mut keys = Keyboard::connect(&editor(&ws, cx));
+    keys.letters(cx, "Two words");
+    keys.send(cx, ImeOp::SetSelection { start: 4, end: 4 });
+    assert_eq!(caret(&ws, cx), 4);
+    keys.letters(cx, "more ");
+    assert_eq!(body(&ws, cx), ["Two more words"]);
+}
+
+#[gpui::test]
+fn a_delete_at_the_start_of_a_paragraph_asks_for_backspace(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let ed = editor(&ws, cx);
+    let mut keys = Keyboard::connect(&ed);
+    keys.letters(cx, "one");
+    keys.send(cx, commit("\n"));
+    keys.session.reset();
+    let delete = ImeOp::DeleteSurrounding {
+        before: 1,
+        after: 0,
+    };
+    assert_eq!(keys.send(cx, delete.clone()), ImeOutcome::Backspace);
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(body(&ws, cx), ["one"]);
+    keys.session.reset();
+    assert_eq!(keys.send(cx, delete), ImeOutcome::Applied);
+    assert_eq!(body(&ws, cx), ["on"]);
+}
+
+/// The toolbar's "+" with a word chosen: the app's own edit, then the keyboard's echo of the
+/// caret it was told about, then typing. The space after the word stays.
+#[gpui::test]
+fn the_plus_button_over_a_chosen_word_keeps_the_space(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let ed = editor(&ws, cx);
+    let mut keys = Keyboard::connect(&ed);
+    keys.letters(cx, "One two three");
+    keys.send(cx, ImeOp::SetSelection { start: 4, end: 7 });
+    ed.update_in(cx, |e, window, cx| e.touch_add_block(window, cx));
+    cx.run_until_parked();
+    assert_eq!(body(&ws, cx), ["One two/ three"]);
+    keys.send(cx, ImeOp::SetSelection { start: 8, end: 8 });
+    keys.letters(cx, "h");
+    assert_eq!(body(&ws, cx), ["One two/h three"]);
+}
+
+#[gpui::test]
+fn the_key_field_takes_every_letter(cx: &mut TestAppContext) {
+    let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+    field.update(cx, |f, _| f.masked = true);
+    let mut keys = Keyboard::connect(&field);
+    keys.letters(cx, "made-up-key-for-test-123");
+    assert_eq!(
+        field.read_with(cx, |f, _| f.text.clone()),
+        "made-up-key-for-test-123"
+    );
+}
+
+/// Android's editable text, as `BaseInputConnection` keeps it.
+#[derive(Default)]
+struct Model {
+    text: Vec<u16>,
+    anchor: usize,
+    caret: usize,
+    composing: Option<Range<usize>>,
+}
+
+impl Model {
+    fn selection(&self) -> Range<usize> {
+        self.anchor.min(self.caret)..self.anchor.max(self.caret)
+    }
+
+    fn put(&mut self, target: Range<usize>, text: &str, new_cursor: i32) -> Range<usize> {
+        let new: Vec<u16> = text.encode_utf16().collect();
+        let inserted = target.start..target.start + new.len();
+        self.text.splice(target, new);
+        let at = if new_cursor > 0 {
+            inserted.end + new_cursor as usize - 1
+        } else {
+            inserted
+                .start
+                .saturating_sub(new_cursor.unsigned_abs() as usize)
+        };
+        self.anchor = at.min(self.text.len());
+        self.caret = self.anchor;
+        inserted
+    }
+
+    fn apply(&mut self, op: &ImeOp) {
+        let units = self.text.len();
+        let sorted = |a: usize, b: usize| a.min(b).min(units)..a.max(b).min(units);
+        let target = self.composing.clone().unwrap_or_else(|| self.selection());
+        match op {
+            ImeOp::CommitText { text, new_cursor } => {
+                self.composing = None;
+                if !(text.is_empty() && target.is_empty()) {
+                    self.put(target, text, *new_cursor);
+                } else if *new_cursor != 1 {
+                    self.put(target, "", *new_cursor);
+                }
+            }
+            ImeOp::SetComposingText { text, new_cursor } => {
+                let inserted = self.put(target, text, *new_cursor);
+                self.composing = (!inserted.is_empty()).then_some(inserted);
+            }
+            ImeOp::SetComposingRegion { start, end } => {
+                let r = sorted(*start, *end);
+                self.composing = (!r.is_empty()).then_some(r);
+            }
+            ImeOp::FinishComposing => self.composing = None,
+            ImeOp::SetSelection { start, end } => {
+                (self.anchor, self.caret) = ((*start).min(units), (*end).min(units));
+            }
+            ImeOp::DeleteSurrounding { before, after } => {
+                let mut keep = self.selection();
+                if let Some(c) = &self.composing {
+                    keep = keep.start.min(c.start)..keep.end.max(c.end);
+                }
+                self.text
+                    .drain(keep.end..keep.end.saturating_add(*after).min(units));
+                let head = keep.start.saturating_sub(*before)..keep.start;
+                let cut = head.len();
+                self.text.drain(head);
+                self.anchor -= cut;
+                self.caret -= cut;
+                self.composing = self.composing.take().map(|c| c.start - cut..c.end - cut);
+            }
+            ImeOp::ReplaceText {
+                start,
+                end,
+                text,
+                new_cursor,
+            } => {
+                self.composing = None;
+                self.put(sorted(*start, *end), text, *new_cursor);
+            }
+            ImeOp::DeleteSurroundingCodePoints { before, after } => {
+                // Every letter here is one unit.
+                self.apply(&ImeOp::DeleteSurrounding {
+                    before: *before,
+                    after: *after,
+                });
+            }
+        }
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+
+    /// Letters only, so no Markdown shortcut runs in the editor; some are not ASCII.
+    fn word(&mut self) -> String {
+        const LETTERS: [char; 6] = ['a', 'b', 'Z', '\u{e9}', '\u{4f60}', 'q'];
+        (0..self.below(4)).map(|_| LETTERS[self.below(6)]).collect()
+    }
+
+    fn op(&mut self, units: usize) -> ImeOp {
+        let new_cursor = [1, 1, 1, 0, -1, 2][self.below(6)];
+        let at = |rng: &mut Self| rng.below(units + 1);
+        match self.below(8) {
+            0 => ImeOp::CommitText {
+                text: self.word(),
+                new_cursor,
+            },
+            1 => ImeOp::SetComposingText {
+                text: self.word(),
+                new_cursor,
+            },
+            2 => region(at(self), at(self)),
+            3 => ImeOp::FinishComposing,
+            4 => ImeOp::SetSelection {
+                start: at(self),
+                end: at(self),
+            },
+            5 => ImeOp::DeleteSurrounding {
+                before: self.below(4),
+                after: self.below(4),
+            },
+            6 => ImeOp::DeleteSurroundingCodePoints {
+                before: self.below(4),
+                after: self.below(4),
+            },
+            _ => ImeOp::ReplaceText {
+                start: at(self),
+                end: at(self),
+                text: self.word(),
+                new_cursor,
+            },
+        }
+    }
+}
+
+/// Random call orders on `view`, compared with the model after every call. `read` gives the
+/// field's text, anchor and caret in UTF-16 units.
+fn random_calls<V: EntityInputHandler>(
+    cx: &mut VisualTestContext,
+    view: &Entity<V>,
+    seeds: Range<u64>,
+    read: impl Fn(&mut VisualTestContext) -> (String, usize, usize),
+) {
+    let mut keys = Keyboard::connect(view);
+    let mut model = Model::default();
+    for seed in seeds {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut calls = Vec::new();
+        for _ in 0..24 {
+            let op = rng.op(model.text.len());
+            calls.push(op.clone());
+            model.apply(&op);
+            keys.send(cx, op);
+            let (text, anchor, caret) = read(cx);
+            assert_eq!(
+                (text, anchor, caret, keys.session.composing()),
+                (
+                    String::from_utf16_lossy(&model.text),
+                    model.anchor,
+                    model.caret,
+                    model.composing.clone()
+                ),
+                "seed {seed}: {calls:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn random_keyboard_calls_on_a_field(cx: &mut TestAppContext) {
+    let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+    random_calls(cx, &field.clone(), 0..400, |cx| {
+        field.update_in(cx, |f, window, cx| {
+            let s = f
+                .selected_text_range(true, window, cx)
+                .expect("a field always has a selection");
+            let (anchor, caret) = if s.reversed {
+                (s.range.end, s.range.start)
+            } else {
+                (s.range.start, s.range.end)
+            };
+            (f.text.clone(), anchor, caret)
+        })
+    });
+}
+
+#[gpui::test]
+fn random_keyboard_calls_on_the_editor(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let ed = editor(&ws, cx);
+    random_calls(cx, &ed.clone(), 0..150, |cx| {
+        ed.read_with(cx, |e, _| {
+            let block = e.core.sel.head.block;
+            let text = e
+                .core
+                .text_of(block)
+                .map_or_else(String::new, |t| t.text.clone());
+            let units = |at: usize| text[..at].encode_utf16().count();
+            let (anchor, caret) = (
+                units(e.core.sel.anchor.offset),
+                units(e.core.sel.head.offset),
+            );
+            (text, anchor, caret)
+        })
+    });
+}
