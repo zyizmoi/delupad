@@ -10,6 +10,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Changed
 
+- **Delu Sync knows which device made each change** (sync is still off in the builds
+  given out). A removed device cannot add notes afterwards to devices that know it
+  was removed, even with the server's help, and syncing stops on a change that no
+  device signed. A library synced by a build from source has to be set up again.
+
 - **The sidebar's notes are one Tab stop.** Tab used to stop at every row's + and …,
   and never at a note or a folder. Now it lands once, on the open note; arrows move,
   Right and Left open and close a folder, a letter jumps, Return opens, and Shift+F10

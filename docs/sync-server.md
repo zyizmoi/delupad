@@ -78,7 +78,9 @@ In a build where Delu Sync is on, open Settings, then Sync:
 
 ## Remove a device
 
-In Settings, under Sync, press **Remove…** next to the device. From then on it cannot sync: your other devices move to a new key that it never gets, and what they save with that key it cannot read. It keeps what it already has. A device that cannot be given the new key, such as one you have only just added, is named before you press and removed with it. Add it again afterwards. Then look down the list: a device you no longer trust could have added another before you removed it.
+In Settings, under Sync, press **Remove…** next to the device. From then on it cannot sync: your other devices move to a new key that it never gets, and what they save with that key it cannot read. It keeps what it already has. A device that cannot be given the new key, such as one your other devices have not heard of yet, is named before you press and removed with it. Add it again afterwards. Then look down the list: a device you no longer trust could have added another before you removed it.
+
+Anything the removed device had written but not yet synced stays on that device, in its own files. Nothing on it is deleted.
 
 If your recovery key is saved on the device you remove, removing is not enough: the recovery key can add it again. Delete the synced copy and turn sync on again to get a new one.
 
@@ -89,7 +91,7 @@ If your recovery key is saved on the device you remove, removing is not enough: 
 These all need your server to be dishonest, or to have gone back to a backup. A server you run yourself and trust does none of the first three.
 
 - **Keep the news from a device.** A device that has not yet heard of the removal still saves with the old key, which the removed device has. A dishonest server can keep it that way, showing one device something different from another. Once a device has heard, it never goes back to the old key without you pressing **Merge and sync**.
-- **Pass on the removed device's changes.** A dishonest server working with that device can hand your devices notes it wrote after you removed it, sealed with the old key. They arrive as ordinary changes.
+- **Pass on the removed device's changes, to a device that has not heard.** Every change is signed by the device that made it, so a device that has heard of the removal takes nothing the removed device wrote afterwards. A dishonest server working with that device can still hand such notes to a device that has not heard yet. That device keeps them once it hears, and sends them on as its own: Delupad never takes text back out of your notes by itself.
 - **Fool a recovery.** If you have lost every device and come back with only your recovery key, the same pair can show you your library as it was before the removal, followed by changes that device made. The recovery key alone cannot tell the difference.
 - **Undo the removal by going back.** A server restored from a backup made before the removal lets the removed device in again, and devices that never heard of the removal go on using the old key. On a device that did hear of it, press **Merge and sync**: it removes the device again. So sync that device soon after a restore. If no device you still have heard of the removal, remove it again yourself.
 
@@ -108,6 +110,10 @@ All are optional environment variables.
 | `DELU_SYNC_CREATION_SECRET` | Use this creation secret instead of the file. Set it empty to stop new libraries |
 | `DELU_SYNC_CHALLENGE_SECRET` | Use this key (64 hex characters) instead of the file |
 | `DELU_SYNC_CORS_ORIGINS` | Extra web page addresses allowed to call the server, separated by commas |
+
+## Libraries synced by an earlier source build
+
+Delu Sync is switched off in every build given out, and the format of what it stores has changed without a way to carry the old one over. If you synced a library with a build you made from source, start again: turn sync off on each device, delete the server's data folder, start the server, and turn sync on again from one device, then add the others. Your notes are the files on your devices and are not touched.
 
 ## Read-only share links
 
