@@ -10,5 +10,7 @@ test('the first note looks as it did', async ({ page, context, baseURL }) => {
   await fakeAi(context, new URL(baseURL!).origin);
   await open(page);
   await spot(page, 'reader-check');
-  await expect(page).toHaveScreenshot('first-note.png');
+  // The blinking caret is paint on the canvas, which `caret: 'hide'` cannot reach: allow its
+  // pixels (45 at most here). A change smaller than that goes unseen.
+  await expect(page).toHaveScreenshot('first-note.png', { maxDiffPixels: 60 });
 });

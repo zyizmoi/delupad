@@ -12,7 +12,6 @@ export default defineConfig({
   workers: 1,
   timeout: 60_000,
   expect: { timeout: 15_000 },
-
   reporter: [['list'], ['json', { outputFile: '../../target/e2e-results.json' }]],
   snapshotPathTemplate: '../../target/e2e-snapshots/{testFileName}/{arg}{ext}',
   use: {
