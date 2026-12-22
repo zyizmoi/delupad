@@ -20,9 +20,9 @@
 //! eviction is fine. SQL failures record [`Store::has_error`] instead of
 //! masquerading as protocol answers (M1).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use delu_crypt::{BlobId, PairingId, VaultId, content_hash};
 
@@ -63,6 +63,10 @@ pub trait SqlExec {
 }
 
 type Row = Vec<SqlValue>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn text(value: &str) -> SqlValue {
     SqlValue::Text(value.to_owned())
@@ -124,6 +128,23 @@ const SCHEMA: &[&str] = &[
 
 const MINUTE_MS: i64 = 60_000;
 
+/// Blob bytes a store keeps itself, outside the database (the self-host
+/// server's files). Without one, `put_blob` stages the bytes for the
+/// adapter to place (the Worker's R2).
+pub trait BlobFiles {
+    /// Writes the bytes so that they survive a power cut, before returning.
+    ///
+    /// # Errors
+    /// [`SqlExecError`] if they were not all written.
+    fn write(&self, blob_id: &BlobId, bytes: &[u8]) -> Result<(), SqlExecError>;
+
+    /// Reads `size` bytes back.
+    ///
+    /// # Errors
+    /// [`SqlExecError`] if the bytes are missing or of another length.
+    fn read(&self, blob_id: &BlobId, size: u64) -> Result<Vec<u8>, SqlExecError>;
+}
+
 /// Bytes staged by `put_blob` in this request, awaiting the adapter's
 /// external flush + [`Store::commit_blob`] (Worker: one blob per PUT).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,10 +170,10 @@ pub struct StagedBlob {
 #[derive(Clone, Default)]
 pub struct SharedCounters {
     /// `(class, minute bucket) -> count`.
-    pub rate: Rc<RefCell<HashMap<(RateClass, i64), u32>>>,
+    pub rate: Arc<Mutex<HashMap<(RateClass, i64), u32>>>,
     /// `(pairing id, minute bucket) -> count`.
-    pub pairing_polls: Rc<RefCell<HashMap<(PairingId, i64), u32>>>,
-    loaded: Rc<RefCell<std::collections::HashSet<String>>>,
+    pub pairing_polls: Arc<Mutex<HashMap<(PairingId, i64), u32>>>,
+    loaded: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 impl SharedCounters {
@@ -173,6 +194,7 @@ pub struct SqlStore<E: SqlExec> {
     purge_requested: Cell<bool>,
     defer_purge: bool,
     counters: SharedCounters,
+    files: Option<Box<dyn BlobFiles>>,
 }
 
 impl<E: SqlExec> SqlStore<E> {
@@ -199,7 +221,16 @@ impl<E: SqlExec> SqlStore<E> {
             purge_requested: Cell::new(false),
             defer_purge: false,
             counters: SharedCounters::new(),
+            files: None,
         }
+    }
+
+    /// Keeps blob bytes in `files`: `put_blob` writes them there and the
+    /// handler commits at once, with no external flush.
+    #[must_use]
+    pub fn with_blob_files(mut self, files: Box<dyn BlobFiles>) -> Self {
+        self.files = Some(files);
+        self
     }
 
     /// Opens the store over shared counters owned by the caller (the
@@ -219,15 +250,12 @@ impl<E: SqlExec> SqlStore<E> {
         }
         self.ensure_persist_table();
         // Prune wake-up bookkeeping from older windows (R4).
-        self.counters
-            .loaded
-            .borrow_mut()
-            .retain(|loaded| match loaded.rsplit_once('@') {
-                Some((_, b)) => b.parse::<i64>().map_or(true, |b| b + 1 >= bucket),
-                None => true,
-            });
+        lock(&self.counters.loaded).retain(|loaded| match loaded.rsplit_once('@') {
+            Some((_, b)) => b.parse::<i64>().map_or(true, |b| b + 1 >= bucket),
+            None => true,
+        });
         let loaded_key = format!("{key}@{bucket}");
-        if !self.counters.loaded.borrow_mut().insert(loaded_key) {
+        if !lock(&self.counters.loaded).insert(loaded_key) {
             return 0;
         }
         match self.one(
@@ -268,12 +296,7 @@ impl<E: SqlExec> SqlStore<E> {
         if !self.schema_ready.get() {
             return;
         }
-        if self
-            .counters
-            .loaded
-            .borrow_mut()
-            .insert("schema:rate_persist".to_owned())
-        {
+        if lock(&self.counters.loaded).insert("schema:rate_persist".to_owned()) {
             let _ = self.run(
                 "CREATE TABLE IF NOT EXISTS rate_persist (counter_key TEXT PRIMARY KEY, bucket INTEGER NOT NULL, count INTEGER NOT NULL) WITHOUT ROWID",
                 Vec::new(),
@@ -369,6 +392,12 @@ impl<E: SqlExec> SqlStore<E> {
     }
 
     fn stage(&mut self, blob_id: BlobId, bytes: Vec<u8>, sha256: [u8; 32], kind: u8) {
+        if let Some(files) = &self.files {
+            if files.write(&blob_id, &bytes).is_err() {
+                self.error.set(true);
+            }
+            return;
+        }
         self.staged.retain(|s| s.blob_id != blob_id);
         self.staged.push(StagedBlob {
             blob_id,
@@ -496,9 +525,9 @@ impl<E: SqlExec> Store for SqlStore<E> {
         self.staged.clear();
         self.local_bytes.clear();
         let _ = self.run("DELETE FROM rate_persist", Vec::new());
-        self.counters.rate.borrow_mut().clear();
-        self.counters.pairing_polls.borrow_mut().clear();
-        self.counters.loaded.borrow_mut().clear();
+        lock(&self.counters.rate).clear();
+        lock(&self.counters.pairing_polls).clear();
+        lock(&self.counters.loaded).clear();
     }
 
     fn device(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<DeviceRecord> {
@@ -702,7 +731,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
     }
 
     fn needs_external_flush(&self) -> bool {
-        true
+        self.files.is_none()
     }
 
     fn has_error(&self) -> bool {
@@ -713,8 +742,18 @@ impl<E: SqlExec> Store for SqlStore<E> {
         self.purge_requested.get()
     }
 
-    fn get_blob(&self, _vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>> {
-        self.local_bytes.get(blob_id).cloned()
+    fn get_blob(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>> {
+        let Some(files) = &self.files else {
+            return self.local_bytes.get(blob_id).cloned();
+        };
+        let Some(BlobState::Stored { size, .. }) = self.blob_state(vault_id, blob_id) else {
+            return None;
+        };
+        // A stored row whose bytes are gone is a fault, never "not found".
+        files
+            .read(blob_id, size)
+            .map_err(|_| self.error.set(true))
+            .ok()
     }
 
     fn changes(&self, vault_id: &VaultId, since: u64, limit: usize) -> (Vec<ChangeEntry>, bool) {
@@ -789,15 +828,9 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 vec![text(&format!("pair:{pairing_id}"))],
             );
         }
-        self.counters
-            .pairing_polls
-            .borrow_mut()
-            .retain(|(id, _), _| id != pairing_id);
+        lock(&self.counters.pairing_polls).retain(|(id, _), _| id != pairing_id);
         let prefix = format!("pair:{pairing_id}@");
-        self.counters
-            .loaded
-            .borrow_mut()
-            .retain(|key| !key.starts_with(&prefix));
+        lock(&self.counters.loaded).retain(|key| !key.starts_with(&prefix));
     }
     fn prune_expired_pairings(&mut self, vault_id: &VaultId, now_ms: i64) -> usize {
         if !self.schema_ready.get() {
@@ -888,7 +921,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
         let key = format!("pair:{pairing_id}");
         let stored = self.stored_count(&key, bucket);
         let current = {
-            let mut polls = self.counters.pairing_polls.borrow_mut();
+            let mut polls = lock(&self.counters.pairing_polls);
             polls.retain(|(_, b), _| *b + 1 >= bucket);
             let count = polls.entry((*pairing_id, bucket)).or_insert(0);
             *count = (*count).max(stored);
@@ -974,7 +1007,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
         };
         let stored = self.stored_count(key, bucket);
         let current = {
-            let mut rate = self.counters.rate.borrow_mut();
+            let mut rate = lock(&self.counters.rate);
             rate.retain(|(_, b), _| *b + 1 >= bucket);
             let count = rate.entry((class, bucket)).or_insert(0);
             *count = (*count).max(stored);

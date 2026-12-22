@@ -1,6 +1,7 @@
 //! Shared test support: a rusqlite-backed `SqlExec` over one shared
 //! in-memory connection, used by the native `SqlStore` scenarios and
-//! by the conformance suite running against `SqlStore`.
+//! by the conformance suite running against `SqlStore`; and a bare HTTP/1.1
+//! client for the tests that talk to a served server over loopback.
 
 use std::sync::{Arc, Mutex};
 
@@ -86,4 +87,62 @@ impl SqlExec for RusqliteExec {
             Ok(Vec::new())
         }
     }
+}
+/// Sends `request` to a loopback server and reads the whole answer.
+///
+/// # Errors
+/// Any socket failure, or an answer cut short (the server died).
+#[cfg(feature = "axum")]
+#[allow(dead_code, reason = "shared test support; not every test file serves")]
+pub fn try_http(
+    addr: std::net::SocketAddr,
+    request: &delu_sync_server::Request,
+) -> std::io::Result<delu_sync_server::Response> {
+    use std::fmt::Write as _;
+    use std::io::{Error, ErrorKind, Read as _, Write as _};
+    let mut stream = std::net::TcpStream::connect(addr)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(60)))?;
+    let mut head = format!(
+        "{} {} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        request.method,
+        request.path,
+        request.body.len()
+    );
+    for (name, value) in &request.headers {
+        let _ = write!(head, "{name}: {value}\r\n");
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(&request.body)?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw)?;
+    let cut = || Error::new(ErrorKind::UnexpectedEof, "answer cut short");
+    let end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(cut)?;
+    let head = std::str::from_utf8(&raw[..end]).map_err(|_| cut())?;
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .and_then(|code| code.parse().ok())
+        .ok_or_else(cut)?;
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|line| line.split_once(": "))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    let body = raw[end + 4..].to_vec();
+    let length = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.parse::<usize>().ok());
+    if length.is_some_and(|length| length != body.len()) {
+        return Err(cut());
+    }
+    Ok(delu_sync_server::Response {
+        status,
+        headers,
+        body,
+    })
 }

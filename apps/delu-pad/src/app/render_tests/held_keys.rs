@@ -863,61 +863,103 @@ fn walk_controls(
     (walked, stepping)
 }
 
-/// Delu AI with nothing connected, connected with Advanced open, and its key field open, then
-/// every other settings page: a control added to any of them is walked without being listed.
-#[gpui::test]
-fn held_keys_on_every_settings_control(cx: &mut TestAppContext) {
+/// Settings, with an AI connected or not, ready to walk.
+fn settings_for_walk(
+    cx: &mut TestAppContext,
+    connected: bool,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
     use crate::delu_settings::{KeyCheck, Provider};
-    use crate::settings::Page;
     let (ws, cx) = open_with_text(cx, TEXT);
     cx.update(|_, app| crate::delu_settings::use_test_secrets(app));
     draw(cx, &ws, SIZE);
-    let open = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, page: Page| {
-        ws.update(cx, |w, cx| w.open_settings(page, cx));
-        draw(cx, ws, SIZE);
-        draw(cx, ws, SIZE);
-    };
+    if connected {
+        cx.update(|_, app| {
+            crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-test-000000000000");
+            crate::delu_settings::seed_test_key_check(
+                app,
+                Provider::Anthropic,
+                KeyCheck::Works("claude-sonnet-5-5".into()),
+            );
+        });
+        ws.update(cx, |w, cx| {
+            w.set_pref(|p| p.reader.provider = Provider::Anthropic, cx)
+        });
+    }
+    (ws, cx)
+}
+
+fn open_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext, page: crate::settings::Page) {
+    ws.update(cx, |w, cx| w.open_settings(page, cx));
+    draw(cx, ws, SIZE);
+    draw(cx, ws, SIZE);
+}
+
+// Every settings page is walked, a test for each heavy one: as one test they ran one after
+// another and passed the five minutes a test may take on a busy machine.
+
+#[gpui::test]
+fn held_keys_on_delu_ai_with_nothing_connected(cx: &mut TestAppContext) {
+    let (ws, cx) = settings_for_walk(cx, false);
+    open_page(&ws, cx, crate::settings::Page::Reader);
     let mut wrong = vec![];
-    open(&ws, cx, Page::Reader);
     let (walked, stepping) = walk_controls("Delu AI, nothing connected", &ws, cx, &mut wrong);
     // With no AI "When" is held, so the provider list is the one group that steps.
     assert!(
         walked > 3 && stepping > 0,
         "the page's controls: {walked} {stepping}"
     );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
 
-    cx.update(|_, app| {
-        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-test-000000000000");
-        crate::delu_settings::seed_test_key_check(
-            app,
-            Provider::Anthropic,
-            KeyCheck::Works("claude-sonnet-5-5".into()),
-        );
-    });
-    ws.update(cx, |w, cx| {
-        w.set_pref(|p| p.reader.provider = Provider::Anthropic, cx)
-    });
-    open(&ws, cx, Page::Reader);
+#[gpui::test]
+fn held_keys_on_delu_ai_connected(cx: &mut TestAppContext) {
+    let (ws, cx) = settings_for_walk(cx, true);
+    open_page(&ws, cx, crate::settings::Page::Reader);
     click(&ws, cx, "reader-advanced");
+    let mut wrong = vec![];
     let (walked, stepping) = walk_controls("Delu AI, connected", &ws, cx, &mut wrong);
     assert!(
         walked > 6 && stepping > 1,
         "Advanced's controls too: {walked} {stepping}"
     );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
 
-    open(&ws, cx, Page::Reader);
+#[gpui::test]
+fn held_keys_on_delu_ai_with_a_key_field_open(cx: &mut TestAppContext) {
+    let (ws, cx) = settings_for_walk(cx, true);
+    open_page(&ws, cx, crate::settings::Page::Reader);
     click(&ws, cx, "OpenAI");
     click(&ws, cx, "reader-key");
+    let mut wrong = vec![];
     walk_controls("Delu AI, key field", &ws, cx, &mut wrong);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
 
+#[gpui::test]
+fn held_keys_on_general_settings(cx: &mut TestAppContext) {
+    let (ws, cx) = settings_for_walk(cx, true);
+    open_page(&ws, cx, crate::settings::Page::General);
+    let mut wrong = vec![];
+    walk_controls("General", &ws, cx, &mut wrong);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The pages without a test of their own: a page or control added later is walked without being
+/// listed.
+#[gpui::test]
+fn held_keys_on_every_other_settings_page(cx: &mut TestAppContext) {
+    use crate::settings::Page;
+    let (ws, cx) = settings_for_walk(cx, true);
+    let mut wrong = vec![];
     let pages = crate::settings::NAV
         .iter()
         .flatten()
         .copied()
         .chain([Page::About])
-        .filter(|p| *p != Page::Reader);
+        .filter(|p| !matches!(p, Page::Reader | Page::General));
     for page in pages {
-        open(&ws, cx, page);
+        open_page(&ws, cx, page);
         walk_controls(page.intro_en(), &ws, cx, &mut wrong);
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
