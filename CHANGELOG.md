@@ -10,6 +10,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **Whole words in Chinese and Japanese.** A double-click or a long press takes the
+  whole word instead of one character, and dragging on takes whole words. Option or
+  Ctrl with the arrows, deleting a word and Vim's word keys stop at the same places.
+  The word list makes the app about 2 MB larger.
+
 - **A model on your own computer.** Settings → Delu AI and Getting started offer
   Ollama, LM Studio, llama.cpp and other apps running on this computer (Mac and
   Linux). No key is needed, and Delupad looks for them only after you choose that
