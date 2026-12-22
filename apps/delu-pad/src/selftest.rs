@@ -519,7 +519,7 @@ impl Run {
     /// ⌘N's document: typed into, then saved by the app on its own.
     async fn new_document(&mut self) -> Step {
         let before = self.ws(|w, _, _| w.entries.len())?;
-        self.ws(|w, window, cx| w.create_doc(false, None, window, cx))?;
+        self.ws(|w, window, cx| w.create_doc(None, window, cx))?;
         self.until("the new document to open", 10, move |w, _, _| {
             w.entries.len() > before && w.editor.is_some()
         })

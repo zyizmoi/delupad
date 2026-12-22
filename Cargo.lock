@@ -1600,6 +1600,7 @@ dependencies = [
  "js-sys",
  "markup5ever_rcdom",
  "proptest",
+ "pulldown-cmark",
  "quick-xml 0.42.0",
  "regex",
  "rustc-hash 2.1.3",

@@ -25,9 +25,16 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   row. Models that Ollama runs online are not offered and never sent to.
 - **A Delu Sync server you can run yourself.** One program and one folder, which
   keeps every library over a restart. [How to run it](docs/sync-server.md).
+- **You see when syncing has stopped.** "Not syncing" appears in the status bar, or
+  as a strip on a phone, when Delu Sync waits for you: a removed device, a full
+  server, an older copy of the server and so on. Press it for the reason and what
+  to do in Settings. It goes away once syncing works again.
 
 ### Fixed
 
+- When the synced copy was deleted from another device, Delupad no longer keeps
+  retrying with "The server refused (vault_deleting)". It says what happened, and
+  keeps saying so after a restart until you turn Delu Sync on again or off.
 - Connections: every connection now sits under one heading and one filter chip,
   so the counts add up. Disagreements are Tensions; notes you linked or related
   yourself are Links; everything else is Similar. The Graph's Links, Similar and
@@ -50,6 +57,16 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Settings → Delu AI: a model on your computer that you haven't allowed yet now
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.
+- Settings → Delu AI: a model on your computer that you have allowed now offers
+  **Take back permission**. The contradiction check says it is not available with
+  such a model, instead of saying it has no key.
+- On a phone, **What leaves this device** scrolls to the part it opens.
+- Tab reaches the key field and buttons of an open provider card.
+- The Delu button on an older note now highlights the line that explains it.
+- **New child note** is only offered in search where it works.
+- Undo after **New note** in a folder says "New note".
+- Settings → General no longer has **Quick new (⌘N)**: every new note is Markdown,
+  so it did nothing.
 - Getting started → **Open** works in a library that has folders but no notes.
 - A PDF or printout no longer holds the cut-away part of a cropped picture, a
   photo's location and camera details, or an SVG drawing that names files on your
@@ -86,6 +103,18 @@ the builds where it is on.
 - **A device that joins or recovers says what its first sync will do.** Before
   anything is changed it counts the notes that are also in the synced copy and
   how many differ. After "Not now", turning sync on shows the same sheet again.
+- **Shift+Return is saved as a plain Markdown line break** (a backslash at the
+  end of the line) instead of `<br>`, so other apps read it the same way. Lines
+  that end in one open as one paragraph. Older files open as before, and their
+  `<br>` stays. 0.2.0 beta 5 and older show the new break as a backslash at the
+  end of a line.
+- **Markdown you copy or download holds nothing other apps cannot use.** Empty
+  paragraphs are blank lines, not `&nbsp;`. Text-only downloads and Copy as
+  Markdown keep a picture's caption as words and leave out the link to it;
+  Delupad says when it did. Pasting the copy back into Delupad brings the picture.
+- **Front matter typed at the top of a note is kept as properties.** Type
+  `---`, your `key: value` lines and `---`, with each key starting in a small
+  letter (`title:`, not `Title:`); Undo takes it back.
 
 ### Fixed
 
@@ -123,6 +152,11 @@ the builds where it is on.
   word it left a "/" and showed no menu; it now always opens the block menu.
 - **A new note takes the keyboard**, also after you have closed the keyboard or
   just left the guide.
+- **Dragged text drops inside a Chinese or Japanese sentence.** It can go between
+  any two words and beside punctuation, not only at spaces and line ends, and no
+  space is added there or lost next to English or digits. In any language, a drop
+  no longer lands inside a link or inline code. Dropping between two spaces no
+  longer cuts a word in two or crashes.
 - **Phone: dragging a selection up stops at the start of the text** instead of
   jumping to the end of the title.
 - **Android: key fields keep every letter.** Fast typing or pasting into a hidden
@@ -136,6 +170,13 @@ the builds where it is on.
   any notes.
 - Formulas show `<`, `>` and `&` again. They were left out, so `$a < b$` was
   drawn as "a b".
+- Web: Cmd+V and Ctrl+V paste again, with formatting and pictures, in a note,
+  a text field and the key field. So do Paste in the right-click menu and the
+  key buttons in Settings, which may first ask the browser for the clipboard.
+- Copy as Markdown no longer writes where the library sits on your device into
+  the text. Copying a drawing (SVG) no longer puts its file's location in the
+  formatted copy.
+- Editing a line that ends in two spaces keeps that line break.
 - A formula saved next to Chinese or Japanese text, or with spaces inside its
   dollar signs, opens as a formula again.
 - The block menu opened on one of several selected blocks acts on all of them,

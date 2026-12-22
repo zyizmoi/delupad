@@ -15,6 +15,94 @@ pub struct FakeClipboard {
 
 pub static FAKE_CLIPBOARD: std::sync::Mutex<Option<FakeClipboard>> = std::sync::Mutex::new(None);
 
+/// The last Copy as Markdown that left pictures behind: its text, and its blocks (DocxXML) for a
+/// paste back here. One copy, held in memory only, so no path of this device reaches the system
+/// clipboard (which on the web and Android carries text alone).
+struct Remembered {
+    text: String,
+    xml: String,
+}
+
+impl gpui::Global for Remembered {}
+
+/// Holds `blocks` as what the copy `text` stands for.
+pub(crate) fn remember(text: &str, blocks: Vec<delu_doc::model::Block>, cx: &mut gpui::App) {
+    let doc = delu_doc::model::Document {
+        blocks,
+        ..Default::default()
+    };
+    cx.set_global(Remembered {
+        text: text.replace("\r\n", "\n"),
+        xml: delu_doc::docxml::serialize(&doc),
+    });
+}
+
+/// Something else was copied.
+pub(crate) fn forget(cx: &mut gpui::App) {
+    if cx.has_global::<Remembered>() {
+        cx.remove_global::<Remembered>();
+    }
+}
+
+/// The remembered blocks, when the clipboard's `text` is still the copy they were made with;
+/// any other text drops them.
+pub(crate) fn recall(text: &str, cx: &mut gpui::App) -> Option<String> {
+    if cx.try_global::<Remembered>()?.text != text.replace("\r\n", "\n") {
+        forget(cx);
+        return None;
+    }
+    Some(cx.global::<Remembered>().xml.clone())
+}
+
+/// What a person reads after Copy as Markdown that left pictures behind.
+pub(crate) fn pictures_stay() -> &'static str {
+    crate::settings::tr(
+        "已复制为 Markdown。图片只能粘贴到 Delupad 里。",
+        "Copied as Markdown. Pictures paste only in Delupad.",
+    )
+}
+
+/// Hands `then` the clipboard: at once natively, and when the browser answers on the web, where
+/// the click or tap that asked is the permission to read it.
+pub(crate) fn read_then<T: 'static>(
+    this: &mut T,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<T>,
+    then: impl FnOnce(&mut T, Option<gpui::ClipboardItem>, &mut gpui::Window, &mut gpui::Context<T>)
+    + 'static,
+) {
+    if !cfg!(target_family = "wasm") {
+        let item = cx.read_from_clipboard();
+        return then(this, item, window, cx);
+    }
+    let read = cx.read_from_clipboard_async();
+    cx.spawn_in(window, async move |this, cx| {
+        let item = read.await.ok().flatten();
+        let _ = this.update_in(cx, |this, window, cx| then(this, item, window, cx));
+    })
+    .detach();
+}
+
+/// The Paste action on the web. The browser's own paste keys bring the clipboard in the `paste`
+/// event, straight to the focused input's `paste`; a menu row or a tap reads it here and hands
+/// it to `paste`.
+pub(crate) fn web_paste<T: 'static>(
+    this: &mut T,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<T>,
+    paste: impl FnOnce(&mut T, gpui::ClipboardItem, &mut gpui::Window, &mut gpui::Context<T>) + 'static,
+) {
+    // a chord (not Return on a menu row) is the browser's paste key
+    if window.last_input_was_keyboard() && window.modifiers().modified() {
+        return;
+    }
+    read_then(this, window, cx, |this, item, window, cx| {
+        if let Some(item) = item {
+            paste(this, item, window, cx);
+        }
+    });
+}
+
 /// The HTML other apps copied beside the text, `item` as read from the
 /// clipboard. macOS: the `public.html` flavor of the general pasteboard
 /// (gpui reads only plain text and images there). Not in tests: they read `item`, which gpui's test

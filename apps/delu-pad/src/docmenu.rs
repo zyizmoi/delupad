@@ -589,38 +589,64 @@ impl Workspace {
     /// palette's Copy as Markdown, slice 8).
     pub(crate) fn copy_as_markdown(&mut self, cx: &mut Context<Self>) {
         self.close_doc_menu(cx);
-        if let Some(ed) = self.editor.clone() {
-            ed.update(cx, |e, cx| e.copy_markdown(cx));
+        let Some(ed) = self.editor.clone() else {
+            return;
+        };
+        if ed.read(cx).copies_note() {
+            self.copy_note_markdown(true, cx);
+        } else {
+            let pictures = ed.update(cx, |e, cx| e.copy_blocks_as_markdown(cx));
+            self.copied_markdown(pictures, true, cx);
+        }
+    }
+
+    /// The one toast after Copy as Markdown: what was left behind, else, asked for from a menu
+    /// (`say`), that it was copied.
+    fn copied_markdown(&mut self, pictures: usize, say: bool, cx: &mut Context<Self>) {
+        if pictures > 0 {
+            self.show_toast(crate::clipboard::pictures_stay(), cx);
+        } else if say {
             self.show_toast(crate::settings::text("已复制为 Markdown"), cx);
         }
     }
 
-    /// 复制为 Markdown with nothing selected: a Markdown note's own text, as saved (pictures by
-    /// their absolute paths, Delupad's own `delu-id:` line left out), on the clipboard.
-    pub(crate) fn copy_note_markdown(&mut self, cx: &mut Context<Self>) {
+    /// 复制为 Markdown with nothing selected: a Markdown note's own text, as saved and as it
+    /// leaves the library (`leaving`), on the clipboard.
+    pub(crate) fn copy_note_markdown(&mut self, say: bool, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else {
             return;
         };
         // What is on the screen is what is copied: pending edits are saved first.
-        if !self.save_before(cx, |w, _, cx| w.copy_note_markdown(cx)) {
+        if !self.save_before(cx, move |w, _, cx| w.copy_note_markdown(say, cx)) {
             return;
         }
-        let text = self
+        let out = self
             .store
             .with(Some(&id), |s| {
                 let Some(disk) = s.markdown_text(&id) else {
                     return Ok(None);
                 };
-                s.export_markdown(&id, &disk, None, crate::store::Leaves::Absolute)
-                    .map(|out| Some(out.text))
+                s.export_markdown(&id, &disk, None, crate::store::Leaves::Same)
+                    .map(Some)
             })
             .ok()
             .flatten();
-        match (text, self.editor.clone()) {
-            (Some(text), _) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+        let pictures = match (out, self.editor.clone()) {
+            (Some(out), ed) => {
+                match ed.filter(|_| out.pictures > 0) {
+                    Some(ed) => {
+                        let blocks = ed.read(cx).core.doc.blocks.clone();
+                        crate::clipboard::remember(&out.text, blocks, cx);
+                    }
+                    None => crate::clipboard::forget(cx),
+                }
+                cx.write_to_clipboard(ClipboardItem::new_string(out.text));
+                out.pictures
+            }
             (None, Some(ed)) => ed.update(cx, |e, cx| e.copy_blocks_as_markdown(cx)),
-            (None, None) => {}
-        }
+            (None, None) => return,
+        };
+        self.copied_markdown(pictures, say, cx);
     }
 
     /// 在新窗口中打开 for the open note (the palette's Open in new window, slice 8; the

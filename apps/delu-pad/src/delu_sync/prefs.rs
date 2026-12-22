@@ -6,6 +6,8 @@ use std::sync::RwLock;
 
 use serde::{Deserialize, Serialize};
 
+use super::dsync::DeluStop;
+
 static PREFS: RwLock<Option<SyncPrefs>> = RwLock::new(None);
 
 #[cfg(test)]
@@ -116,6 +118,9 @@ pub(crate) struct SyncPrefs {
     /// A join (1) or recovery (2) bound the vault and the person has not yet said yes to its
     /// first sync (0: nothing waits). Kept so "Not now" asks again, after a restart too.
     pub(crate) delu_consent_pending: u8,
+    /// Why Delu Sync waits for the person, until a round works again or they
+    /// turn it on or off themselves (`None`: it waits for nothing).
+    pub(crate) delu_stop: Option<DeluStop>,
 }
 
 impl Default for SyncPrefs {
@@ -150,6 +155,7 @@ impl SyncPrefs {
             delu_last_sync_secs: 0,
             delu_deleting: false,
             delu_consent_pending: 0,
+            delu_stop: None,
         }
     }
 }
@@ -250,6 +256,25 @@ fn get_saved() -> SyncPrefs {
     loaded
 }
 
+/// The saved stop alone, for the sign that asks on every frame it draws.
+pub(crate) fn delu_stop() -> Option<DeluStop> {
+    if let Ok(p) = PREFS.read()
+        && let Some(p) = p.as_ref()
+    {
+        return p.delu_stop.clone();
+    }
+    get_saved().delu_stop
+}
+
+/// Drops the settings read into memory, so the next look reads the saved file,
+/// as after a restart.
+#[cfg(test)]
+pub(crate) fn forget_for_test() {
+    if let Ok(mut p) = PREFS.write() {
+        *p = None;
+    }
+}
+
 /// Saves `next`.
 pub(crate) fn put(next: &SyncPrefs) -> std::io::Result<()> {
     #[cfg(test)]
@@ -294,6 +319,27 @@ mod tests {
                 .unwrap();
         assert!(p.enabled && p.root.is_empty());
         assert_eq!(p.user_name(), "git");
+    }
+
+    /// A quit must not silence a stop: it is read back from the saved file.
+    #[test]
+    fn a_stop_survives_the_round_trip() {
+        use crate::delu_sync::dsync::DeluFailure;
+        for why in [
+            DeluFailure::VaultGone,
+            DeluFailure::MassDeletePaused(12),
+            DeluFailure::Unreachable,
+        ] {
+            let p = SyncPrefs {
+                delu_stop: Some(DeluStop {
+                    why,
+                    root: "/library".to_owned(),
+                }),
+                ..SyncPrefs::default()
+            };
+            let saved = serde_json::to_vec(&p).unwrap();
+            assert_eq!(serde_json::from_slice::<SyncPrefs>(&saved).unwrap(), p);
+        }
     }
 
     #[test]
