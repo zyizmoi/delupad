@@ -395,13 +395,13 @@ mod tests {
         assert!(share_command(&remove, 0).is_err(), "no such link");
         let store = ShareStore::open(&data, ShareLimits::default()).unwrap();
         store
-            .put_piece(link, &"0".repeat(26), b"sealed", 0)
+            .put_piece(link, &"0".repeat(26), b"sealed", "key", 0)
             .unwrap();
         assert!(share_command(&remove, 0).unwrap().starts_with("removed"));
         assert!(!data.join("shares/links").join(link.to_string()).exists());
         assert!(
             store
-                .put_piece(link, &"0".repeat(26), b"sealed", 0)
+                .put_piece(link, &"0".repeat(26), b"sealed", "key", 0)
                 .is_err()
         );
         let list = ShareCommand::List { data };

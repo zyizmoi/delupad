@@ -98,7 +98,7 @@ Build it with share links turned on. You also need `wasm-bindgen-cli`; the scrip
 crates/delu-sync-server/scripts/build.sh
 ```
 
-Start it as above. It prints where the **publish password** is (`delu-sync-data/shares/publish-password`). Whoever has it can add a sharing key, list the links and stop any of them, but cannot read or change one. To change it, delete the file and start the server again.
+Start it as above. It prints where the **publish password** is (`delu-sync-data/shares/publish-password`). Whoever has it can add a sharing key, list the links and stop any of them, but cannot read or change one: only the sharing key that made a link can update it. To change it, delete the file and start the server again.
 
 A link is `https://your-server/s/<id>#<key>`. The part after `#` opens the note. Browsers do not send it to the server, so the server keeps only locked bytes. Anyone with the whole link can read the note, and the link stays in a reader's browser history and in whatever carried it.
 

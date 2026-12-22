@@ -3,6 +3,7 @@
 //! ```text
 //! shares/publish-password      lets a sharing key in
 //! shares/keys/<fingerprint>    a sharing key's public half
+//! shares/links/<link>/key      the sharing key that made it, the only one that may change it
 //! shares/links/<link>/current  the live version: manifest, record, piece names, expiry
 //! shares/links/<link>/pieces/  sealed pieces
 //! shares/stopped/<link>        a link that ended; never used again
@@ -106,6 +107,9 @@ pub enum ShareError {
     /// The link was stopped or has expired.
     #[error("this link has ended")]
     Stopped,
+    /// Another sharing key made the link.
+    #[error("another sharing key made this link")]
+    NotYours,
     /// Another version is live.
     #[error("another version is live")]
     Conflict {
@@ -310,6 +314,23 @@ impl ShareStore {
         Ok(())
     }
 
+    /// Refuses a link another sharing key than `by` made. False for a link no key has yet.
+    /// The publish password lets keys in, so without this it could change any link.
+    fn owned(&self, link: LinkId, by: &str) -> Result<bool, ShareError> {
+        match fs::read_to_string(self.dir(link).join("key")) {
+            Ok(owner) if owner == by => Ok(true),
+            Ok(_) => Err(ShareError::NotYours),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Makes the link `by`'s, before its first file.
+    fn claim(&self, link: LinkId, by: &str) -> io::Result<()> {
+        create_private_dir(&self.dir(link))?;
+        replace(&self.dir(link).join("key"), by.as_bytes())
+    }
+
     fn room_for_a_link(&self, link: LinkId) -> Result<(), ShareError> {
         if !self.dir(link).exists() && names(&self.root.join("links"))?.len() >= self.limits.links {
             return Err(ShareError::TooManyLinks);
@@ -317,7 +338,8 @@ impl ShareStore {
         Ok(())
     }
 
-    /// Keeps one sealed piece until a version names it.
+    /// Keeps one sealed piece until a version names it. `by` is the fingerprint of the sharing
+    /// key that sent it.
     ///
     /// # Errors
     /// [`ShareError`]; nothing was kept.
@@ -326,9 +348,11 @@ impl ShareStore {
         link: LinkId,
         piece: &str,
         bytes: &[u8],
+        by: &str,
         now_ms: i64,
     ) -> Result<(), ShareError> {
         self.still_open(link, now_ms)?;
+        let claimed = self.owned(link, by)?;
         let id = piece_name(piece)?;
         if bytes.is_empty() || bytes.len() > PIECE_BYTES {
             return Err(ShareError::TooLarge);
@@ -348,17 +372,28 @@ impl ShareStore {
         if folder_bytes(&self.root.join("links"))? + size > self.limits.server_bytes {
             return Err(ShareError::ServerFull);
         }
+        if !claimed {
+            self.claim(link, by)?;
+        }
         create_private_dir(&pieces)?;
         replace(&path, bytes)?;
         Ok(())
     }
 
-    /// Makes a link, or swaps it to a new version in one step.
+    /// Makes a link, or swaps it to a new version in one step, for the sharing key with the
+    /// fingerprint `by`.
     ///
     /// # Errors
     /// [`ShareError`]; the live version is as it was.
-    pub fn publish(&self, link: LinkId, next: &Publish, now_ms: i64) -> Result<u64, ShareError> {
+    pub fn publish(
+        &self,
+        link: LinkId,
+        next: &Publish,
+        by: &str,
+        now_ms: i64,
+    ) -> Result<u64, ShareError> {
         self.still_open(link, now_ms)?;
+        let claimed = self.owned(link, by)?;
         let manifest = b64_decode(&next.manifest)
             .ok()
             .filter(|m| !m.is_empty())
@@ -428,7 +463,9 @@ impl ShareStore {
         };
         let text = serde_json::to_vec(&current)
             .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-        create_private_dir(&self.dir(link))?;
+        if !claimed {
+            self.claim(link, by)?;
+        }
         replace(&self.dir(link).join("current"), &text)?;
         // What only the old version used goes now. A reader caught in between asks again.
         for piece in old.iter().flat_map(|c| &c.pieces) {

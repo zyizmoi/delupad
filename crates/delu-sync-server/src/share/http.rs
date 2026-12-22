@@ -389,6 +389,7 @@ fn refused(refusal: &ShareError) -> HttpResponse {
     let message = refusal.to_string();
     let (status, code) = match refusal {
         ShareError::Stopped => (410, "stopped"),
+        ShareError::NotYours => (403, "not_your_link"),
         ShareError::Conflict { version } => {
             return json(
                 409,
@@ -523,11 +524,11 @@ async fn put_piece(
     let call = ctx.call(&req)?;
     ctx.known_key(&call).await?;
     let body = read_body(req, PIECE_BYTES).await?;
-    ctx.signed_by(&call, &body).await?;
+    let device = ctx.signed_by(&call, &body).await?;
     let link = link_of(&link)?;
     let now = call.now;
     ctx.sharing
-        .on_store(move |store| store.put_piece(link, &piece, &body, now))
+        .on_store(move |store| store.put_piece(link, &piece, &body, &device, now))
         .await?
         .map_err(|e| refused(&e))?;
     Ok(json(200, &serde_json::json!({})))
@@ -550,9 +551,10 @@ async fn publish(
     let next: Publish = serde_json::from_slice(&body)
         .map_err(|_| error(400, "bad_request", "That is not a version of a link."))?;
     let now = call.now;
+    let by = device.clone();
     let version = ctx
         .sharing
-        .on_store(move |store| store.publish(link, &next, now))
+        .on_store(move |store| store.publish(link, &next, &by, now))
         .await?
         .map_err(|e| refused(&e))?;
     ctx.sharing

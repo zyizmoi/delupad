@@ -25,6 +25,8 @@ const ORIGIN: &str = "https://notes.example";
 const PASSWORD: &str = "the-publish-password";
 const NOW: i64 = 1_800_000_000_000;
 const PEER: &str = "203.0.113.7:4000";
+/// The sharer in the tests that use the files directly.
+const BY: &str = "the-sharing-key";
 
 struct Server {
     app: axum::Router,
@@ -491,7 +493,8 @@ async fn tiny_pieces_cannot_pass_the_server_limit() {
         let reply = server.signed(&server.key, "PUT", &path, vec![1]).await;
         kept += u32::from(reply.status == 200);
     }
-    assert_eq!(kept, 16);
+    // Sixteen blocks fit, and one of them says whose link it is.
+    assert_eq!(kept, 15);
 }
 
 /// Only the very same send is answered as done again.
@@ -517,6 +520,87 @@ async fn a_resend_that_differs_is_not_called_done() {
             (409, "version_conflict")
         );
     }
+}
+
+/// The publish password lets keys in, so a link answers to the key that made it and no other:
+/// the password can then stop a link, never change what it shows.
+#[tokio::test]
+async fn only_the_key_that_made_a_link_changes_it() {
+    let server = Server::new().await;
+    let note = Note::new(1);
+    let sealed = note.sealed("Mine", 1);
+    assert_eq!(server.share(&note, &sealed, 0).await.status, 200);
+    let other = sharing_key(9);
+    assert_eq!(server.let_in(&other, false).await.status, 200);
+
+    let link = format!("/v1/shares/{}", note.link);
+    let theirs = note.sealed("Theirs", 2);
+    let next = serde_json::to_vec(&version(&theirs, 1)).unwrap();
+    for (path, body) in [
+        (
+            format!("{link}/pieces/{}", theirs.pieces[0].0),
+            theirs.pieces[0].1.clone(),
+        ),
+        (
+            format!("{link}/pieces/{}", sealed.pieces[0].0),
+            sealed.pieces[0].1.clone(),
+        ),
+        (link.clone(), next),
+    ] {
+        let reply = server.signed(&other, "PUT", &path, body).await;
+        assert_eq!(
+            (reply.status, reply.code().as_str()),
+            (403, "not_your_link"),
+            "{path}"
+        );
+    }
+    let read = server.read(&note).await.unwrap();
+    assert!(read.starts_with("<p>Mine</p>"), "{read}");
+
+    // A link is its sender's from the first piece, before any version of it.
+    let early = Note::new(2);
+    let waiting = early.sealed("Soon", 3);
+    server.upload(&early, &waiting).await;
+    let path = format!("/v1/shares/{}", early.link);
+    let body = serde_json::to_vec(&version(&waiting, 0)).unwrap();
+    let reply = server.signed(&other, "PUT", &path, body).await;
+    assert_eq!(reply.status, 403);
+    assert_eq!(
+        server.publish(&early, &version(&waiting, 0)).await.status,
+        200
+    );
+
+    // Stopping stays open to every key.
+    let stopped = server.signed(&other, "DELETE", &link, Vec::new()).await;
+    assert_eq!(stopped.status, 200);
+}
+
+/// Reset sharing: every link is stopped, a new key puts the old one out and shares the same note
+/// as a new link.
+#[tokio::test]
+async fn after_a_reset_a_new_key_shares_the_note_again() {
+    let mut server = Server::new().await;
+    let old = Note::new(1);
+    assert_eq!(
+        server.share(&old, &old.sealed("Hello", 1), 0).await.status,
+        200
+    );
+    let link = format!("/v1/shares/{}", old.link);
+    assert_eq!(server.owner("DELETE", &link).await.status, 200);
+    let new_key = sharing_key(9);
+    assert_eq!(server.let_in(&new_key, true).await.status, 200);
+    let old_key = std::mem::replace(&mut server.key, new_key);
+
+    let again = Note::new(2);
+    let sealed = again.sealed("Hello", 1);
+    assert_eq!(server.share(&again, &sealed, 0).await.status, 200);
+    assert!(server.read(&again).await.is_some());
+    assert!(server.read(&old).await.is_none());
+    let onto_stopped = server.publish(&old, &version(&sealed, 0)).await;
+    assert_eq!(onto_stopped.status, 410);
+    let path = format!("/v1/shares/{}", again.link);
+    let refused = server.signed(&old_key, "PUT", &path, Vec::new()).await;
+    assert_eq!(refused.status, 401);
 }
 
 #[tokio::test]
@@ -672,10 +756,12 @@ fn a_record_is_handed_back_as_it_came() {
     let sealed = note.sealed("Hello", 1);
     for (id, bytes) in &sealed.pieces {
         store
-            .put_piece(note.link, &id.to_string(), bytes, NOW)
+            .put_piece(note.link, &id.to_string(), bytes, BY, NOW)
             .unwrap();
     }
-    store.publish(note.link, &version(&sealed, 0), NOW).unwrap();
+    store
+        .publish(note.link, &version(&sealed, 0), BY, NOW)
+        .unwrap();
     let listed = store.list(NOW).unwrap();
     assert_eq!(b64_decode(&listed[0].record).unwrap(), b"sealed record");
     assert_eq!(
@@ -696,13 +782,13 @@ fn the_sweep_ends_expired_links_and_drops_pieces_nothing_names() {
     for (note, sealed) in [(&short, &sealed), (&cut_off, &loose)] {
         for (id, bytes) in &sealed.pieces {
             store
-                .put_piece(note.link, &id.to_string(), bytes, now)
+                .put_piece(note.link, &id.to_string(), bytes, BY, now)
                 .unwrap();
         }
     }
     let mut ends = version(&sealed, 0);
     ends.expires_at = Some(now + 1000);
-    store.publish(short.link, &ends, now).unwrap();
+    store.publish(short.link, &ends, BY, now).unwrap();
     let dir = |note: &Note| data.path().join("shares/links").join(note.link.to_string());
 
     store.sweep(now).unwrap();
