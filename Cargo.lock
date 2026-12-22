@@ -1862,6 +1862,7 @@ dependencies = [
  "dhat",
  "ed25519-dalek",
  "futures",
+ "proptest",
  "serde",
  "serde_json",
  "similar",

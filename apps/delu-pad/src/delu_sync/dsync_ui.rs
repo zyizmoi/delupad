@@ -479,14 +479,19 @@ impl Workspace {
                     .disabled(busy || p.delu_paused)
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_run(cx))),
             ));
-            if self.sync.native.delu_mass_paused && !busy {
+            if let Some(gone) = self.sync.native.delu_mass_paused.filter(|_| !busy) {
+                let files = if gone == 1 {
+                    "1 synced file is".to_owned()
+                } else {
+                    format!("{gone} synced files are")
+                };
                 rows.push(super::ui::row_pub(
                     "Delu Sync paused",
-                    "This folder looks empty or mostly deleted. Nothing was deleted anywhere. Restore the synced copies, or confirm the deletions are intended.",
+                    format!("{files} gone from this folder. Nothing was deleted anywhere. Restore the synced copies, or confirm the deletions are intended."),
                     div().flex().flex_col().gap(px(6.)).items_end()
                         .child(crate::settings::button("delu-mass-intended", "These deletions are intended").on_click(cx.listener(|w, _, _, cx| {
                             w.sync.native.delu_allow_mass_next = true;
-                            w.sync.native.delu_mass_paused = false;
+                            w.sync.native.delu_mass_paused = None;
                             w.dsync_run(cx);
                         })))
                         .child(crate::settings::button("delu-mass-restore", "Restore from the synced copy").on_click(cx.listener(|w, _, _, cx| w.dsync_restore_mass(cx)))),
@@ -706,6 +711,18 @@ impl Workspace {
                     "{host} is a server you chose. There is no account and no email. Nothing is uploaded until you turn this on."
                 );
                 let busy = ui.busy;
+                // A joined or recovered device: say what its first sync does with the
+                // notes already here, and wait for the count before Turn on.
+                let joining = ui.consent_return > 0;
+                let checking = joining && ui.join_checking;
+                let preview = ui.join_preview.filter(|_| joining);
+                let shared =
+                    preview.and_then(|p| super::model::join_preview_sentence(p.same, p.differ));
+                let merges = if shared.is_some() {
+                    ""
+                } else {
+                    ", which merges what is here with the synced copy"
+                };
                 Some(DialogSpec {
                     title: "Delu Sync".into(),
                     description: Some(host.clone()),
@@ -713,17 +730,22 @@ impl Workspace {
                     alert: false,
                     body: vec![
                         ink(format!("Delu Sync keeps an encrypted copy of this library on {host}. Your notes are encrypted on this device first. The server gets scrambled blobs with random names. It never gets your file names or your words. It can see blob sizes, times, and how many changes you make.")).into_any_element(),
-                        if ui.consent_return > 0 {
-                            ink("Your files on this device are unchanged until you accept. Nothing is uploaded from this device until then: accepting turns Delu Sync on and starts the first sync, which merges what is here with the synced copy. The copy on the server can only be opened with a device key or the recovery key. The server cannot read it.").into_any_element()
+                        if joining {
+                            ink(format!("Your files on this device are unchanged until you accept. Nothing is uploaded from this device until then: accepting turns Delu Sync on and starts the first sync{merges}. The copy on the server can only be opened with a device key or the recovery key. The server cannot read it.")).into_any_element()
                         } else {
                             ink("Delu Sync creates a recovery key for this library and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can't be opened again. Your files on this device are not affected.").into_any_element()
+                        },
+                        match shared {
+                            Some(sentence) => ink(sentence).into_any_element(),
+                            None if checking => dim("Comparing the notes here with the synced copy\u{2026}").into_any_element(),
+                            None => div().into_any_element(),
                         },
                         dim(server_note).into_any_element(),
                         err_el.unwrap_or_else(|| div().into_any_element()),
                     ],
                     footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                         .child(Button::ghost("delu-not-now").sized(ButtonSize::Sm).label("Not now").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                        .child(Button::primary("delu-consent-yes").sized(ButtonSize::Sm).label("Turn on Delu Sync").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_consent_confirm(cx))))
+                        .child(Button::primary("delu-consent-yes").sized(ButtonSize::Sm).label("Turn on Delu Sync").disabled(busy || checking).on_click(cx.listener(|w, _, _, cx| w.dsync_consent_confirm(cx))))
                         .into_any_element(),
                 })
             }
@@ -1596,6 +1618,10 @@ impl Workspace {
             return;
         }
         if !p.delu_vault_id.trim().is_empty() && p.delu_root == root.to_string_lossy() {
+            if p.delu_consent_pending > 0 {
+                self.dsync_ask_first_sync(p.delu_consent_pending, cx);
+                return;
+            }
             let _ = prefs::update(|q| q.delu_enabled = true);
             self.sync.native.delu_removed = false;
             self.sync.native.delu_stopped = false;
@@ -1740,6 +1766,7 @@ impl Workspace {
         let _ = prefs::update(|q| {
             q.delu_deleting = false;
             q.delu_enabled = false;
+            q.delu_consent_pending = 0;
             q.delu_vault_id = String::new();
             q.delu_root = String::new();
             q.delu_vault_origin = String::new();
@@ -1753,6 +1780,50 @@ impl Workspace {
         self.dsync_turn_on_begin(cx);
     }
 
+    /// Opens the consent sheet of a joined (1) or recovered (2) device and counts the notes it
+    /// shares with the synced copy, so the sheet can say what the first sync does with them.
+    fn dsync_ask_first_sync(&mut self, after: u8, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<SyncUi>();
+        ui.consent_return = after;
+        ui.sheet = DeluSheet::Consent;
+        ui.delu_error = None;
+        ui.join_preview = None;
+        ui.join_checking = false;
+        cx.notify();
+        let p = prefs::get();
+        let (Some(root), Ok(vault_id)) =
+            (self.sync_library_root(), p.delu_vault_id.parse::<VaultId>())
+        else {
+            return;
+        };
+        let ui = cx.global_mut::<SyncUi>();
+        ui.join_checking = true;
+        let stamp = ui.poll_gen;
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        cx.spawn(async move |this, cx| {
+            let preview = off_ui!(cx, async move {
+                let state = super::dsync::platform_state_store();
+                super::dsync::join_preview(&ports, secrets.as_ref(), &state, &p, &root, vault_id)
+                    .await
+            })
+            .await;
+            let _ = this.update(cx, |_w, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                if ui.poll_gen != stamp {
+                    return;
+                }
+                ui.join_checking = false;
+                match preview {
+                    Ok(preview) => ui.join_preview = Some(preview),
+                    Err(e) => crate::logging::write(&format!("Delu Sync preview failed: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn dsync_consent_confirm(&mut self, cx: &mut Context<Self>) {
         if cx.global::<SyncUi>().busy {
             return;
@@ -1764,7 +1835,10 @@ impl Workspace {
         if consent_return > 0 {
             let ui = cx.global_mut::<SyncUi>();
             ui.consent_return = 0;
-            let _ = prefs::update(|q| q.delu_enabled = true);
+            let _ = prefs::update(|q| {
+                q.delu_enabled = true;
+                q.delu_consent_pending = 0;
+            });
             self.sync.native.delu_stopped = false;
             self.sync.native.delu_failures = 0;
             self.sync.native.delu_failed = None;
@@ -2106,7 +2180,7 @@ impl Workspace {
             return;
         };
         self.sync.native.delu_running = true;
-        self.sync.native.delu_mass_paused = false;
+        self.sync.native.delu_mass_paused = None;
         self.sync.status = Status::Syncing;
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
@@ -2218,7 +2292,7 @@ impl Workspace {
                 self.sync.last_clash_paths.dedup();
                 n.delu_debounce = delu_ports::CommitDebounce::default();
                 n.delu_failures = 0;
-                n.delu_mass_paused = false;
+                n.delu_mass_paused = None;
                 if unknown {
                     // M2: an un-understood vault version stops rounds (and
                     // signed requests) until the person toggles sync off/on.
@@ -2248,8 +2322,8 @@ impl Workspace {
                 if matches!(f, DeluFailure::Revoked) {
                     n.delu_removed = true;
                 }
-                if matches!(f, DeluFailure::MassDeletePaused) {
-                    n.delu_mass_paused = true;
+                if let DeluFailure::MassDeletePaused(gone) = f {
+                    n.delu_mass_paused = Some(gone);
                 }
                 n.delu_failed = Some(f.sentence(&prefs::get().delu_host()));
                 self.sync.status = Status::Failed(n.delu_failed.clone().unwrap_or_default());
@@ -2828,6 +2902,8 @@ impl Workspace {
             14 => {
                 ui.sheet = DeluSheet::Consent;
                 ui.consent_return = 1;
+                ui.join_checking = false;
+                ui.join_preview = Some(delu_sync::engine::JoinPreview { same: 9, differ: 3 });
             }
             15 => {
                 ui.sheet = DeluSheet::Consent;
@@ -3012,11 +3088,7 @@ impl Workspace {
                             // M5: bind the vault, then consent on this device
                             // before anything uploads (the first round waits
                             // for acceptance in dsync_consent_confirm).
-                            let ui = cx.global_mut::<SyncUi>();
-                            ui.manual_join = None;
-                            ui.consent_return = 1;
-                            ui.sheet = DeluSheet::Consent;
-                            cx.notify();
+                            cx.global_mut::<SyncUi>().manual_join = None;
                             let root = w.sync_library_root();
                             let origin = prefs::get().delu_server_origin();
                             let _ = prefs::update(|q| {
@@ -3025,7 +3097,10 @@ impl Workspace {
                                 }
                                 q.delu_vault_id = vault_id.to_string();
                                 q.delu_vault_origin = origin;
+                                q.delu_enabled = false;
+                                q.delu_consent_pending = 1;
                             });
+                            w.dsync_ask_first_sync(1, cx);
                         });
                         return;
                     }
@@ -3113,12 +3188,9 @@ impl Workspace {
                     let recovery_f = {
                         let ui = cx.global_mut::<SyncUi>();
                         ui.busy = false;
-                        ui.consent_return = 2;
-                        ui.sheet = DeluSheet::Consent;
                         ui.delu_recovery.clone()
                     };
                     recovery_f.update(cx, |f, cx| f.set_text("", cx));
-                    cx.notify();
                     let root = w.sync_library_root();
                     let origin = prefs::get().delu_server_origin();
                     let _ = prefs::update(|q| {
@@ -3127,7 +3199,10 @@ impl Workspace {
                         }
                         q.delu_vault_id = session.vault_id.to_string();
                         q.delu_vault_origin = origin;
+                        q.delu_enabled = false;
+                        q.delu_consent_pending = 2;
                     });
+                    w.dsync_ask_first_sync(2, cx);
                 }
                 Err(e) => {
                     let ui = cx.global_mut::<SyncUi>();

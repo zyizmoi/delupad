@@ -105,6 +105,10 @@ pub(crate) struct SyncUi {
     /// 0 = create consent, 1 = consent after Join collect, 2 = after Recover
     /// (M5): nothing uploads until the person accepts on this device.
     pub(crate) consent_return: u8,
+    /// The notes shared with the synced copy, for the consent sheet after a join or recovery.
+    pub(crate) join_preview: Option<delu_sync::engine::JoinPreview>,
+    /// The count above is still being taken; Turn on waits for it.
+    pub(crate) join_checking: bool,
     pub(crate) manual_key: Option<Vec<u8>>,
     pub(crate) prepared: Option<delu_sync::client::PreparedVault>,
     pub(crate) devices: Vec<super::dsync::ServerDevice>,
@@ -307,6 +311,8 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         manual_approver: None,
         manual_ctx: None,
         consent_return: 0,
+        join_preview: None,
+        join_checking: false,
         manual_key: None,
         prepared: None,
         devices: Vec::new(),

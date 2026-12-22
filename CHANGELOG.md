@@ -15,10 +15,28 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   Linux). No key is needed, and Delupad looks for them only after you choose that
   row. Models that Ollama runs online are not offered and never sent to.
 
+### Changed
+
+Delu Sync is still switched off in beta and web builds; these change the builds
+where it is on.
+
+- **Delu Sync asks before it sends deletions that would empty a library.** It now
+  pauses whenever every synced file is gone from a folder, even a single note,
+  and when more than half of them (at least 3) are gone. It says how many, and
+  nothing is deleted anywhere until you answer. A renamed folder is not asked
+  about.
+- **A device that joins or recovers says what its first sync will do.** Before
+  anything is changed it counts the notes that are also in the synced copy and
+  how many differ. After "Not now", turning sync on shows the same sheet again.
+
 ### Fixed
 
 - Settings → General → Getting started → Open now shows the tour before you have
   any notes.
+- Delu Sync: a synced folder that disappears while Delupad is open is an error,
+  not an empty library.
+- Sync: joining with a library already in the folder no longer mangles the file
+  that describes it, which stopped every later save.
 
 ## [0.2.0-beta.5] - 2026-12-21
 
