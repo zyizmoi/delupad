@@ -218,3 +218,50 @@ fn a_removal_names_every_device_it_would_leave_without_the_key() {
     assert_eq!(w.remove_as_shown(0, 1), vec![fingerprint]);
     assert!(is_revoked(&w.round(new)));
 }
+
+/// The removed device was added and removed after the backup, so the restored
+/// server has never heard of it. It still holds the key the server is back to.
+#[test]
+fn a_removal_the_restored_server_never_heard_of_still_changes_the_key() {
+    let mut w = World::new(2);
+    let backup = w.h.backup();
+    let phone = w.add(0);
+    w.round(phone).expect("joins");
+    w.round(0).expect("hears of it");
+    let held = w.keys_of(phone);
+    w.remove(0, phone).expect("removed");
+    w.h.restore(&backup);
+    w.write(0, "a.md", "not for the phone\n");
+    assert!(matches!(w.round(0), Err(EngineError::Rollback)));
+    let since = w.last_seq();
+    w.merge(0).expect("merge");
+    w.round(0).expect("sends");
+    assert_ne!(w.rows_after(since), Vec::new());
+    w.assert_closed_to(&held, since);
+}
+
+/// A server that drops a device from its list, with no record, does not get
+/// the removal reported done while the key stays.
+#[test]
+fn a_removal_is_not_done_until_the_key_has_changed() {
+    let mut w = World::new(3);
+    let phone = w.fingerprint_bytes(1);
+    let gone = w.removed(1);
+    let held = w.keys_of(1);
+    w.round(0).expect("in step");
+    w.h.server
+        .lock()
+        .unwrap()
+        .store
+        .remove_device(&w.vault_id, &phone)
+        .expect("dropped behind the back");
+    let result = w.with(0, |e| {
+        futures::executor::block_on(e.remove_devices(&[gone]))
+    });
+    if result.is_ok() {
+        let since = w.last_seq();
+        w.write(0, "a.md", "not for the phone\n");
+        w.round(0).expect("sends");
+        w.assert_closed_to(&held, since);
+    }
+}

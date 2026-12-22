@@ -569,11 +569,10 @@ impl<E: SqlExec> Store for SqlStore<E> {
         if self.device(vault_id, &record.fingerprint).is_some() {
             return Err(StoreError::DeviceExists);
         }
+        if self.is_revoked(vault_id, &record.fingerprint) {
+            return Err(StoreError::DeviceRemoved);
+        }
         let vault = vault_id.to_string();
-        self.run(
-            "DELETE FROM revoked WHERE vault_id = ? AND fingerprint = ?",
-            vec![text(&vault), blob(&record.fingerprint)],
-        )?;
         self.run(
             "INSERT INTO devices (vault_id, fingerprint, ed_pub, x_pub, scope) VALUES (?, ?, ?, ?, ?)",
             vec![
@@ -592,9 +591,6 @@ impl<E: SqlExec> Store for SqlStore<E> {
         vault_id: &VaultId,
         fingerprint: &[u8; 16],
     ) -> Result<(), StoreError> {
-        if self.device(vault_id, fingerprint).is_none() {
-            return Err(StoreError::DeviceNotFound);
-        }
         let vault = vault_id.to_string();
         self.run(
             "DELETE FROM devices WHERE vault_id = ? AND fingerprint = ?",

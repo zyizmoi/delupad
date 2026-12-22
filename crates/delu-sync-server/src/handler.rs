@@ -831,12 +831,7 @@ fn handle_inner<S: Store, R: RandomSource>(
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
             let (record, _) = parse_enrol_body(&req.body)?;
             let fingerprint = device_fingerprint_text(&record.ed_pub);
-            store.add_device(&vault_id, record).map_err(|e| match e {
-                StoreError::DeviceExists => {
-                    ApiError::new(409, "device_exists", "That device is already enrolled.")
-                }
-                _ => internal(),
-            })?;
+            store.add_device(&vault_id, record).map_err(enrol_error)?;
             Ok(Response::json(
                 201,
                 serde_json::json!({ "fingerprint": fingerprint }),
@@ -1184,12 +1179,7 @@ fn recovery_enrol<S: Store>(
         scope: "admin".into(),
     };
     let fingerprint = device_fingerprint_text(&ed_pub);
-    store.add_device(&vault_id, device).map_err(|e| match e {
-        StoreError::DeviceExists => {
-            ApiError::new(409, "device_exists", "That device is already enrolled.")
-        }
-        _ => internal(),
-    })?;
+    store.add_device(&vault_id, device).map_err(enrol_error)?;
     Ok(Response::json(
         201,
         serde_json::json!({ "fingerprint": fingerprint }),
@@ -1250,6 +1240,22 @@ struct EpochBody {
 
 /// The most bytes a key record may take.
 const MAX_KEY_RECORD_LEN: usize = 44 * 1024;
+/// The most devices one removal names.
+const MAX_REMOVED_AT_ONCE: usize = 512;
+
+fn enrol_error(error: StoreError) -> ApiError {
+    match error {
+        StoreError::DeviceExists => {
+            ApiError::new(409, "device_exists", "That device is already enrolled.")
+        }
+        StoreError::DeviceRemoved => ApiError::new(
+            409,
+            "device_removed",
+            "That device was removed from this vault. Start adding it again.",
+        ),
+        _ => internal(),
+    }
+}
 
 fn stale_epoch() -> ApiError {
     ApiError::new(409, "stale_epoch", "This vault has a newer key.")
@@ -1269,7 +1275,11 @@ fn start_epoch<S: Store>(
         return Err(stale_epoch());
     }
     let record = b64_decode(&parsed.record)?;
-    if record.is_empty() || record.len() > MAX_KEY_RECORD_LEN || parsed.remove.is_empty() {
+    if record.is_empty()
+        || record.len() > MAX_KEY_RECORD_LEN
+        || parsed.remove.is_empty()
+        || parsed.remove.len() > MAX_REMOVED_AT_ONCE
+    {
         return Err(bad_request());
     }
     let mut remove = Vec::with_capacity(parsed.remove.len());
@@ -1284,9 +1294,6 @@ fn start_epoch<S: Store>(
         }
         if remove.contains(&fingerprint) {
             return Err(bad_request());
-        }
-        if store.device(&vault_id, &fingerprint).is_none() {
-            return Err(not_found());
         }
         remove.push(fingerprint);
     }
@@ -1598,7 +1605,7 @@ fn pairing_approve<S: Store>(
                 ));
             }
         }
-        Err(_) => return Err(internal()),
+        Err(error) => return Err(enrol_error(error)),
     }
     // Keep the first approver's wrap bytes: the joiner pinned that
     // approver's fingerprint from the QR, so a re-approval by another

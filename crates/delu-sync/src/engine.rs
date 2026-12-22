@@ -2649,7 +2649,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             return Ok(None);
         }
         let listed: Vec<RosterEntry> = listed.iter().chain(&keys.listed).cloned().collect();
-        self.rotate(&gone, &listed, false).await
+        self.rotate(&gone, &listed, &keys.removed, false).await
     }
 
     /// The newest manifests the server holds that are, or came before, the
@@ -2831,7 +2831,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         loop {
             tries += 1;
             self.catch_up(&state.cursor, &state.roster).await?;
-            match self.rotate(&gone, &state.roster, true).await {
+            let vault_id = self.session.vault_id;
+            let recorded: Vec<String> = self
+                .client()?
+                .removed_devices(vault_id)
+                .await?
+                .into_iter()
+                .map(|device| device.fingerprint)
+                .collect();
+            match self.rotate(&gone, &state.roster, &recorded, true).await {
                 Err(error) if is_stale_epoch(&error) && tries < 3 => {}
                 Err(error) => return Err(error),
                 Ok(keys) => {
@@ -2853,22 +2861,27 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     /// Posts the record that removes those of `gone` the server still lets
-    /// in, wrapping the new key to every other device that both the server
-    /// and a list here name. `None` when the server has none of them.
+    /// in, and those no key record removes yet (`recorded`): a server that
+    /// went back, or one hiding a device, does not list one that still holds
+    /// the key. The new key is wrapped to every other device that both the
+    /// server and a list here name. `None` when nothing is left to remove.
     /// With `all_named`, a device that would be left without the key stops
     /// the removal.
     async fn rotate(
         &mut self,
         gone: &[RemovedDevice],
         listed: &[RosterEntry],
+        recorded: &[String],
         all_named: bool,
     ) -> Result<Option<Keys>, EngineError> {
         let server = self.server_devices().await?;
-        let gone: Vec<&str> = gone.iter().map(|d| d.fingerprint.as_str()).collect();
-        let remove = server
+        let gone: BTreeSet<&str> = gone.iter().map(|d| d.fingerprint.as_str()).collect();
+        let remove = gone
             .iter()
-            .map(|device| device.fingerprint.as_str())
-            .filter(|fp| gone.contains(fp))
+            .copied()
+            .filter(|fp| {
+                server.iter().any(|d| d.fingerprint == *fp) || !recorded.iter().any(|r| r == fp)
+            })
             .map(|fp| {
                 <[u8; 16]>::try_from(b64_decode(fp)?.as_slice()).map_err(|_| EngineError::BadState)
             })
@@ -2877,6 +2890,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             return Ok(None);
         }
         let known = self.list_to_publish(listed).await?;
+        let gone: Vec<&str> = gone.into_iter().collect();
         let (recipients, left) = self.split_recipients(&server, &known, &gone);
         if all_named && !left.is_empty() {
             return Err(EngineError::UnnamedDevices);

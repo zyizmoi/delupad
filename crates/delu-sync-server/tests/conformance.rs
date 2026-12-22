@@ -728,6 +728,7 @@ fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
     let mut a = Client::new(1);
     let mut b = Client::new(2);
     let mut c = Client::new(3);
+    let absent = Client::new(9);
     h.create_open(&mut a);
     for other in [&b, &c] {
         let path = h.vpath("/devices");
@@ -750,15 +751,12 @@ fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
     );
 
     let path = h.vpath("/epochs");
-    let absent = Client::new(9);
-    let refused: [(Vec<u8>, u16, &str); 4] = [
+    let refused: [(Vec<u8>, u16, &str); 3] = [
         // Not the next epoch.
         (epoch_body(3, &[&b]), 409, "stale_epoch"),
         // Removing itself, or nobody.
         (epoch_body(2, &[&a]), 409, "self_remove"),
         (epoch_body(2, &[]), 400, "bad_request"),
-        // One unknown device refuses the whole list.
-        (epoch_body(2, &[&b, &absent]), 404, "not_found"),
     ];
     for (body, status, code) in refused {
         let req = a.signed_at("POST", &path, &body, h.now_ms);
@@ -771,10 +769,27 @@ fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
         "nothing was removed"
     );
 
-    let req = a.signed_at("POST", &path, &epoch_body(2, &[&b]), h.now_ms);
+    // A device this server never heard of can be removed with the rest: it
+    // may hold the key all the same.
+    let req = a.signed_at("POST", &path, &epoch_body(2, &[&b, &absent]), h.now_ms);
     assert_eq!(h.call(&req).status, 201);
     let got = h.get_blob(&mut b, before);
     assert_eq!((got.status, error_code(&got).as_str()), (403, "revoked"));
+    // Neither gets in again with the same keys.
+    for gone in [&b, &absent] {
+        let body = serde_json::json!({
+            "ed_pub": b64(&gone.ed_pub),
+            "x25519_pub": b64(&gone.x_pub),
+        })
+        .to_string()
+        .into_bytes();
+        let req = a.signed_at("POST", &h.vpath("/devices"), &body, h.now_ms);
+        let resp = h.call(&req);
+        assert_eq!(
+            (resp.status, error_code(&resp).as_str()),
+            (409, "device_removed")
+        );
+    }
     // A second removal built on the old epoch is refused.
     let req = c.signed_at("POST", &path, &epoch_body(2, &[&a]), h.now_ms);
     assert_eq!(error_code(&h.call(&req)), "stale_epoch");

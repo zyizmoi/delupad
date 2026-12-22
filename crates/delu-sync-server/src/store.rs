@@ -33,9 +33,9 @@ pub enum StoreError {
     /// A device with this fingerprint is already enrolled.
     #[error("device exists")]
     DeviceExists,
-    /// No enrolled device with this fingerprint.
-    #[error("device not found")]
-    DeviceNotFound,
+    /// This fingerprint was removed from the vault and cannot be enrolled.
+    #[error("device removed")]
+    DeviceRemoved,
     /// No pairing session in this state or at all.
     #[error("pairing not found")]
     PairingNotFound,
@@ -240,16 +240,19 @@ pub trait Store {
     fn device(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<DeviceRecord>;
     /// All enrolled devices, sorted by fingerprint.
     fn devices(&self, vault_id: &VaultId) -> Vec<DeviceRecord>;
-    /// Enrols a device (clearing any revoked tombstone for its fingerprint).
+    /// Enrols a device. A removed fingerprint stays out for good.
     ///
     /// # Errors
-    /// [`StoreError::VaultNotFound`] or [`StoreError::DeviceExists`].
+    /// [`StoreError::VaultNotFound`], [`StoreError::DeviceExists`] or
+    /// [`StoreError::DeviceRemoved`].
     fn add_device(&mut self, vault_id: &VaultId, record: DeviceRecord) -> Result<(), StoreError>;
     /// Revokes a device: deletes its keys and leaves a fingerprint tombstone
-    /// so later calls answer `revoked`, not `bad_signature`.
+    /// so later calls answer `revoked`, not `bad_signature`. A fingerprint
+    /// that is not enrolled gets the tombstone alone: a server restored from
+    /// a backup may never have heard of a device that holds its key.
     ///
     /// # Errors
-    /// [`StoreError::DeviceNotFound`] if not enrolled.
+    /// [`StoreError`] on a storage failure.
     fn remove_device(
         &mut self,
         vault_id: &VaultId,
@@ -505,7 +508,9 @@ impl Store for MemoryStore {
         if self.devices.contains_key(&key) {
             return Err(StoreError::DeviceExists);
         }
-        self.revoked.remove(&key);
+        if self.revoked.contains(&key) {
+            return Err(StoreError::DeviceRemoved);
+        }
         self.devices.insert(key, record);
         Ok(())
     }
@@ -515,9 +520,7 @@ impl Store for MemoryStore {
         vault_id: &VaultId,
         fingerprint: &[u8; 16],
     ) -> Result<(), StoreError> {
-        if self.devices.remove(&(*vault_id, *fingerprint)).is_none() {
-            return Err(StoreError::DeviceNotFound);
-        }
+        self.devices.remove(&(*vault_id, *fingerprint));
         self.revoked.insert((*vault_id, *fingerprint));
         Ok(())
     }

@@ -1068,7 +1068,17 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             Err(ClientError::Rejected {
                 status: 409, code, ..
             }) if code == "device_exists" => {}
-            Err(e) => return Err(e),
+            Err(error) => {
+                // Removed before its enrolment reply arrived: these keys stay
+                // out, so the next try makes new ones.
+                if matches!(&error, ClientError::Rejected { code, .. } if code == "device_removed")
+                {
+                    self.secrets
+                        .delete(&secret_key(vault_id, "identity"))
+                        .await?;
+                }
+                return Err(error);
+            }
         }
         // The slot holds the first key. Every key since is in the records,
         // wrapped to the recovery key too.
