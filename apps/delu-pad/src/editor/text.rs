@@ -4838,7 +4838,8 @@ pub(crate) fn word_ending_row_at(text: &str, offset: usize) -> Range<usize> {
     let Some((last, _)) = trimmed.char_indices().last() else {
         return offset..offset;
     };
-    crate::editor::core::word_at(trimmed, last)
+    // `last` starts the last character: the word holding it, where two words touch.
+    crate::editor::core::word_under(trimmed, last, true)
 }
 
 /// Pos helper for callers that hit-test across blocks. The cache holds the
