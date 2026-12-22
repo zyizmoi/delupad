@@ -6943,6 +6943,8 @@ impl Workspace {
         // row). A fact about the key, never a mood: Works only after the
         // provider answered, or a sign-in returned.
         let kept_in = secrets.kept_in();
+        // A key held only in memory is not saved, so no line says it is.
+        let held = kept_in == KeptIn::Session;
         let key_error = cx.global::<ReaderUi>().key_error.clone();
         let (line, good, retry): (Option<String>, bool, bool) = if let Some(e) = key_error {
             (Some(e), false, false)
@@ -6968,19 +6970,33 @@ impl Workspace {
                     false,
                 ),
                 Some(KeyCheck::Unconfirmed) => (
-                    Some("Saved, but Delupad could not confirm this key.".into()),
+                    Some(if held {
+                        "Delupad could not confirm this key.".into()
+                    } else {
+                        "Saved, but Delupad could not confirm this key.".into()
+                    }),
                     false,
                     true,
                 ),
-                Some(KeyCheck::NoNetwork) => {
-                    (Some("No internet. The key is saved.".into()), false, true)
-                }
+                Some(KeyCheck::NoNetwork) => (
+                    Some(if held {
+                        "No internet.".into()
+                    } else {
+                        "No internet. The key is saved.".into()
+                    }),
+                    false,
+                    true,
+                ),
                 Some(KeyCheck::TimedOut) => (Some("Checking timed out.".into()), false, true),
                 Some(KeyCheck::Unavailable) => {
                     (Some("The service is busy right now.".into()), false, true)
                 }
                 Some(KeyCheck::Unchecked) => (
-                    Some("Saved. Couldn't check it from the browser.".into()),
+                    Some(if held {
+                        "Couldn't check it from the browser.".into()
+                    } else {
+                        "Saved. Couldn't check it from the browser.".into()
+                    }),
                     false,
                     true,
                 ),

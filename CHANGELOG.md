@@ -33,8 +33,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 ### Changed
 
 - Linux without a keyring: Delupad says a key is kept until you quit, where you
-  enter it and on the provider's row. The installer notes a missing keyring, and
-  the [install guide](docs/beta/tester-guide.md) says how to get one.
+  enter it and on the provider's row, and no longer says such a key is saved. The
+  installer notes a missing keyring, and the [install guide](docs/beta/tester-guide.md) says how to get one.
 
 Delu Sync is still switched off in beta and web builds; the sync entries change
 the builds where it is on.

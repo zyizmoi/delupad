@@ -1227,14 +1227,64 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
         "an unchecked key offers Try again"
     );
     assert!(
-        cx.debug_bounds("Saved. Couldn't check it from the browser.")
+        cx.debug_bounds("Couldn't check it from the browser.")
             .is_some(),
-        "an unchecked key says it is saved but could not be checked from the browser"
+        "an unchecked key says it could not be checked from the browser"
     );
     assert!(
-        cx.debug_bounds("No internet. The key is saved.").is_none(),
+        cx.debug_bounds("No internet.").is_none(),
         "an unchecked key never reads as no internet"
     );
+}
+
+/// A check's answer claims a save only where a key outlives the app: held in
+/// memory, the line beside "Key kept until you quit" drops the claim.
+#[gpui::test]
+fn a_key_held_only_in_memory_is_never_called_saved(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    const AT: (f32, f32) = (1440., 900.);
+    const LINES: [(KeyCheck, &str, &str); 3] = [
+        (
+            KeyCheck::NoNetwork,
+            "No internet.",
+            "No internet. The key is saved.",
+        ),
+        (
+            KeyCheck::Unconfirmed,
+            "Delupad could not confirm this key.",
+            "Saved, but Delupad could not confirm this key.",
+        ),
+        (
+            KeyCheck::Unchecked,
+            "Couldn't check it from the browser.",
+            "Saved. Couldn't check it from the browser.",
+        ),
+    ];
+    let (ws, cx) = open_with_text(cx, &long_note());
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, AT);
+    click_and_draw(cx, &ws, "OpenAI", AT);
+    for saved_store in [false, true] {
+        if saved_store {
+            use_a_keyring(cx);
+        }
+        for (check, held, saved) in LINES {
+            ws.update(cx, |_, cx| {
+                crate::delu_settings::seed_test_key_check(cx, Provider::OpenAi, check);
+                cx.notify();
+            });
+            draw(cx, &ws, AT);
+            let (shown, hidden) = if saved_store {
+                (saved, held)
+            } else {
+                (held, saved)
+            };
+            assert!(cx.debug_bounds(shown).is_some(), "{shown}");
+            assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+        }
+    }
 }
 
 /// More at 390: a line that wraps keeps the padding of its one-line
