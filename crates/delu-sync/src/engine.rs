@@ -21,7 +21,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use delu_crypt::{
-    BlobId, Kind, OpenedEnvelope, Recipient, content_hash, device_fingerprint_text, parse_header,
+    BlobId, ChangeRef, Kind, OpenedEnvelope, Recipient, content_hash, device_fingerprint,
+    device_fingerprint_text, hex_encode, parse_header, sign_change, verify_change,
 };
 use delu_ports::{
     Clock, HttpClient, HttpMethod, PortError, RandomSource, SecretStore, SyncStateStore, Vault,
@@ -30,10 +31,12 @@ use delu_ports::{
 use serde::{Deserialize, Serialize};
 
 use crate::client::{
-    Client, ClientConfig, ClientError, RemovedDevice, VaultSession, b64_decode, own_roster_entry,
+    Client, ClientConfig, ClientError, RemovedDevice, VaultSession, b64_decode, decode_array,
+    own_roster_entry,
 };
 use crate::graph::{
-    FoldedGraph, GraphManifest, fold, merge_head_entries, reachable_from, snapshot_at,
+    CountRule, FoldedGraph, GraphManifest, fold, judge, merge_head_entries, reachable_from,
+    snapshot_at, tips_of,
 };
 use crate::manifest::{DeltaManifest, ManifestEntry, ManifestError, RosterEntry, SnapshotManifest};
 use crate::planner::{
@@ -44,6 +47,15 @@ use crate::rotation::{Follow, Keys, entry_fingerprint};
 
 /// The server's code for a blob or approval sealed under a replaced key.
 const STALE_EPOCH: &str = "stale_epoch";
+/// The server's codes for a removal made from a view that is no longer its own.
+const MOVED: [&str; 3] = [STALE_EPOCH, "changes_arrived", "devices_changed"];
+/// The most last changes a removal names for one device. An honest device's
+/// changes build on each other, so it has one, or a few after a restore.
+const MAX_TIPS_PER_DEVICE: usize = 64;
+
+fn is_moved(error: &EngineError) -> bool {
+    matches!(error, EngineError::Client(ClientError::Rejected { code, .. }) if MOVED.contains(&code.as_str()))
+}
 
 fn is_stale_epoch(error: &EngineError) -> bool {
     matches!(error, EngineError::Client(ClientError::Rejected { code, .. }) if code == STALE_EPOCH)
@@ -52,6 +64,7 @@ fn is_stale_epoch(error: &EngineError) -> bool {
 fn keys_error(error: ClientError) -> EngineError {
     match error {
         ClientError::Rollback => EngineError::Rollback,
+        ClientError::UnsignedChange => EngineError::UnsignedChange,
         other => other.into(),
     }
 }
@@ -140,6 +153,12 @@ pub enum EngineError {
         /// The device that handed over this device's copy, by name.
         added_by: String,
     },
+    /// The server sent a change that no signature holds for: it does not say
+    /// which device made it (§7.2). Nothing was applied or sent.
+    #[error(
+        "Syncing stopped: your server sent a change that can't be traced to one of your devices. Your notes are unchanged. Check the server address, or ask whoever runs the server."
+    )]
+    UnsignedChange,
     /// Fetched blob bytes do not hash to their manifest entry.
     #[error("blob content hash mismatch for {path}")]
     BlobHashMismatch {
@@ -263,6 +282,11 @@ pub struct SyncState {
     /// When the last local scan started (racy-timestamp guard, §7.4 revision).
     #[serde(default)]
     pub last_scan_ms: i64,
+    /// Manifests that do not count, as of the last save: one that stops
+    /// counting after this device took it is told apart from one it never
+    /// took.
+    #[serde(default)]
+    pub refused: BTreeSet<String>,
 }
 
 impl Default for SyncState {
@@ -279,6 +303,7 @@ impl Default for SyncState {
             manifest_ids: Vec::new(),
             local_index: BTreeMap::new(),
             last_scan_ms: 0,
+            refused: BTreeSet::new(),
         }
     }
 }
@@ -1472,13 +1497,117 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         } else {
             Kind::Manifest
         };
-        let opened = self.open_sealed(expected, blob_id, sealed)?;
+        let signed = match verify_change(sealed, self.session.vault_id, blob_id) {
+            Ok(signed) => signed,
+            Err(error @ delu_crypt::Error::UnknownVersion(_)) => return Err(error.into()),
+            Err(_) => return Err(EngineError::UnsignedChange),
+        };
+        let epoch = parse_header(signed.envelope)?.epoch;
+        let opened = self.open_sealed(expected, blob_id, signed.envelope)?;
         let node = if kind_byte == 3 {
             GraphManifest::from_snapshot(SnapshotManifest::decode(&opened.plaintext)?)
         } else {
             GraphManifest::from_delta(DeltaManifest::decode(&opened.plaintext)?)
         };
-        Ok(node)
+        Ok(node.signed(device_fingerprint(&signed.signer), signed.hash, epoch))
+    }
+
+    /// Marks which of `graph` count (§7.2 "Who a change counts from").
+    async fn judge_graph(
+        &mut self,
+        graph: &mut BTreeMap<String, GraphManifest>,
+    ) -> Result<(), EngineError> {
+        let vault_id = self.session.vault_id;
+        let mut removed: BTreeSet<[u8; 16]> = self.session.trust.removals.keys().copied().collect();
+        for device in self.client()?.removed_devices(vault_id).await? {
+            removed.insert(decode_array(&device.fingerprint)?);
+        }
+        judge(
+            graph,
+            CountRule {
+                epoch: self.session.epoch,
+                removed: &removed,
+                trust: &self.session.trust,
+            },
+        );
+        Ok(())
+    }
+
+    /// What a removal of `gone` names: their last changes the server holds,
+    /// and the feed number of the newest manifest read. Read from the server
+    /// alone, so nothing is named that other devices cannot find.
+    async fn last_changes(
+        &mut self,
+        gone: &BTreeSet<[u8; 16]>,
+    ) -> Result<(Vec<ChangeRef>, u64), EngineError> {
+        let vault_id = self.session.vault_id;
+        let mut graph = BTreeMap::new();
+        let mut order: HashMap<String, u64> = HashMap::new();
+        let mut after = 0;
+        let mut cursor = "0".to_string();
+        loop {
+            let path = format!("/v1/vaults/{vault_id}/changes?since={cursor}&limit=500");
+            let body = self.signed_get(&path).await?;
+            let page: serde_json::Value =
+                serde_json::from_slice(&body).map_err(|_| EngineError::BadState)?;
+            let changes = page["changes"].as_array().ok_or(EngineError::BadState)?;
+            for change in changes {
+                let kind_byte = change["kind"].as_u64().unwrap_or(0);
+                if kind_byte != 2 && kind_byte != 3 {
+                    continue;
+                }
+                let seq = change["seq"].as_u64().ok_or(EngineError::BadState)?;
+                after = after.max(seq);
+                let Some(id) = change["blob_id"].as_str() else {
+                    continue;
+                };
+                let Ok(blob_id) = id.parse::<BlobId>() else {
+                    continue;
+                };
+                // One that cannot be read names nothing, and does not stop a
+                // removal: the device being removed may have written it.
+                let held = self.state_store.get(&sealed_key(vault_id, id)).await?;
+                let mut node = held.and_then(|b| self.decode_manifest(blob_id, kind_byte, &b).ok());
+                if node.is_none() {
+                    let path = format!("/v1/vaults/{vault_id}/blobs/{blob_id}");
+                    match self.signed_get(&path).await {
+                        Ok(bytes) => {
+                            node = self.decode_manifest(blob_id, kind_byte, &bytes).ok();
+                        }
+                        Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                if let Some(mut node) = node {
+                    node.strip();
+                    order.insert(id.to_string(), seq);
+                    graph.insert(id.to_string(), node);
+                }
+            }
+            if page["has_more"].as_bool() != Some(true) {
+                break;
+            }
+            let next = page["next_cursor"].as_str().ok_or(EngineError::BadState)?;
+            if changes.is_empty() || next == cursor {
+                return Err(EngineError::BadState);
+            }
+            next.clone_into(&mut cursor);
+        }
+        self.judge_graph(&mut graph).await?;
+        let mut tips: Vec<ChangeRef> = tips_of(&graph, gone).into_iter().collect();
+        tips.sort_by_key(|tip| {
+            (
+                tip.signer,
+                std::cmp::Reverse(order.get(&tip.blob_id.to_string()).copied()),
+            )
+        });
+        let mut kept: HashMap<[u8; 16], usize> = HashMap::new();
+        tips.retain(|tip| {
+            let count = kept.entry(tip.signer).or_default();
+            *count += 1;
+            *count <= MAX_TIPS_PER_DEVICE
+        });
+        Ok((tips, after))
     }
 
     /// Fetches (or reuses) one sealed manifest's bytes in the sealed store.
@@ -1527,6 +1656,51 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
     }
+}
+
+/// A change this device took before it learned that it does not count stays in
+/// its notes: the merge base goes back to what counted changes say, so the
+/// device sends what it holds as its own change and every other merges it
+/// (§7.2 "Who a change counts from"). `held` are the manifests it had taken.
+fn keep_as_own(
+    state: &mut SyncState,
+    held: &[String],
+    graph: &BTreeMap<String, GraphManifest>,
+) -> Result<(), EngineError> {
+    let refused: BTreeSet<String> = graph
+        .iter()
+        .filter(|(_, node)| !node.counted)
+        .map(|(id, _)| id.clone())
+        .collect();
+    if held
+        .iter()
+        .any(|id| refused.contains(id) && !state.refused.contains(id))
+    {
+        let mut taken: BTreeMap<String, GraphManifest> = reachable_from(graph, held)
+            .into_iter()
+            .filter_map(|id| graph.get(&id).map(|node| (id, node.clone())))
+            .collect();
+        let now = fold(&taken)?.files;
+        for (id, node) in &mut taken {
+            node.counted = !state.refused.contains(id);
+        }
+        let before = fold(&taken)?.files;
+        let paths: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
+        for path in paths {
+            let was = before.get(path).map(|entry| &entry.h);
+            // Only where this device holds what was taken.
+            if was != now.get(path).map(|entry| &entry.h)
+                && state.snapshot.get(path).map(|entry| &entry.h) == was
+            {
+                match now.get(path) {
+                    Some(entry) => state.snapshot.insert(path.clone(), entry.clone()),
+                    None => state.snapshot.remove(path),
+                };
+            }
+        }
+    }
+    state.refused = refused;
+    Ok(())
 }
 
 impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
@@ -1584,6 +1758,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(e) => return Err(e),
             }
         }
+        self.judge_graph(&mut graph).await?;
         Ok(Some(graph))
     }
 
@@ -1653,6 +1828,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
             fetched += 1;
         }
+        self.judge_graph(graph).await?;
         Ok(RefetchOutcome::Fetched(fetched))
     }
 
@@ -1830,6 +2006,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         if !stopped && unverified.is_some() {
             return Err(EngineError::Rollback);
         }
+        self.judge_graph(&mut graph).await?;
         Ok(Pulled {
             graph,
             cursor: good_cursor,
@@ -2621,6 +2798,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         state.cursor = "0".into();
         state.head = heads.first().cloned();
         state.since_snapshot = 0;
+        state.refused = graph
+            .iter()
+            .filter(|(_, node)| !node.counted)
+            .map(|(id, _)| id.clone())
+            .collect();
         self.save_state(&state).await?;
         // Moving the start past every record empties the journal in one
         // write: its uploads and sealed manifest belong to the lost history.
@@ -2864,7 +3046,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .map(|device| device.fingerprint)
                 .collect();
             match self.rotate(&gone, &state.roster, &recorded, true).await {
-                Err(error) if is_stale_epoch(&error) && tries < 3 => {}
+                Err(error) if is_moved(&error) && tries < 3 => {}
                 Err(error) => return Err(error),
                 Ok(keys) => {
                     let mut client = Client::try_new(
@@ -2920,6 +3102,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             return Err(EngineError::UnnamedDevices);
         }
         self.confirm_recovery_copy(&known).await?;
+        let (tips, after) = self.last_changes(&remove.iter().copied().collect()).await?;
         let mut client = Client::try_new(
             self.http,
             self.secrets,
@@ -2928,7 +3111,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             self.rng,
         )?;
         let keys = client
-            .post_key_record(&self.session, &recipients, &remove)
+            .post_key_record(&self.session, &recipients, &remove, &left, &tips, after)
             .await?;
         Ok(Some(keys))
     }
@@ -3050,6 +3233,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut state = self.load_state().await?;
         let mut journal = self.load_journal().await?;
         replay_commits(&journal, &mut state.snapshot);
+        let held_ids = state.manifest_ids.clone();
         let mut old_snapshot = state.snapshot.clone();
         let seen = self.load_seen().await?;
         // A state saved before the last row was kept has no row to check:
@@ -3091,6 +3275,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 if let Ok(node) = self.decode_manifest(blob_id, kind_byte, &bytes) {
                     let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
                     resend_graph.insert(existing.clone(), node.clone());
+                    self.judge_graph(&mut resend_graph).await?;
                     // Refetch loop (design A, P4): parents fetched by id
                     // recompute the delta and fold; a 404 keeps the
                     // resend pending instead of a stored-base fallback.
@@ -3370,11 +3555,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 }
             }
         }
+        // One that no longer counts and nothing builds on is under no head; the
+        // server still holds it.
         if let Some(pin) = &state.head
+            && !graph.contains_key(pin)
             && !reachable_from(&graph, &folded.heads).contains(pin)
         {
             return Err(EngineError::Rollback);
         }
+        keep_as_own(&mut state, &held_ids, &graph)?;
+        old_snapshot.clone_from(&state.snapshot);
         let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
         report.conflicts.extend(remote.conflicts.iter().cloned());
         report.clashes.extend(remote.clashes.iter().cloned());
@@ -3988,7 +4178,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
             let mut best: Option<(usize, String, Vec<String>)> = None;
             for (cand_id, cand_node) in stored {
-                if cand_node.snapshot.is_none() {
+                if cand_node.snapshot.is_none() || !cand_node.counted {
                     continue;
                 }
                 let reach_k = reachable_from(stored, std::slice::from_ref(cand_id));
@@ -4250,6 +4440,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let published = self
                 .publish_manifest(
                     &mut journal,
+                    &graph,
                     &folded,
                     (&remote.roster, roster),
                     &reader_intended,
@@ -4320,6 +4511,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     async fn publish_manifest(
         &mut self,
         journal: &mut UploadJournal,
+        graph: &BTreeMap<String, GraphManifest>,
         folded: &FoldedGraph,
         (remote_roster, listed): (&[RosterEntry], Vec<RosterEntry>),
         new_snapshot: &BTreeMap<String, ManifestEntry>,
@@ -4333,6 +4525,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // stalled publishes its merge as a snapshot, which dominates
         // every stored node and lets the next prune resume.
         let snapshot_needed = folded.since_snapshot >= SNAPSHOT_AFTER_DELTAS || force_snapshot;
+        let parent_hashes: BTreeMap<String, String> = folded
+            .heads
+            .iter()
+            .filter_map(|id| Some((id.clone(), hex_encode(&graph.get(id)?.hash))))
+            .collect();
         let (sealed, roster, since) = if snapshot_needed {
             // Roster changes ride engine snapshots (RC8). Only the engine
             // writes snapshots after creation.
@@ -4344,6 +4541,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 device: fingerprint,
                 device_name: self.config.device_name.clone(),
                 parents: folded.heads.clone(),
+                parent_hashes,
                 files: new_snapshot.clone(),
                 roster: roster.clone(),
                 extra: folded.extra.clone(),
@@ -4366,6 +4564,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let delta = DeltaManifest {
                 v: crate::manifest::MANIFEST_VERSION,
                 parents: folded.heads.clone(),
+                parent_hashes,
                 key_epoch: self.session.epoch,
                 at: self.clock.now_ms(),
                 device: fingerprint,
@@ -4385,6 +4584,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             )?;
             (sealed, remote_roster.to_vec(), folded.since_snapshot + 1)
         };
+        let (sealed, _) = sign_change(
+            &self.session.identity.signing,
+            self.session.vault_id,
+            blob_id,
+            sealed,
+        )?;
         let key = sealed_key(self.session.vault_id, &blob_id.to_string());
         self.state_store.put(&key, &sealed).await?;
         self.append_journal(

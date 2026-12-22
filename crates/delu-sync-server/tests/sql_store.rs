@@ -469,3 +469,53 @@ fn rate_window_reloads_persisted_count_after_instance_reset() {
         Some(&SqlValue::Integer(57))
     );
 }
+
+/// The Worker stores a manifest in two steps. One still between them when the
+/// key changes is dropped, so it never follows the removal into the feed.
+#[test]
+fn a_manifest_still_being_stored_when_the_key_changes_never_joins_the_feed() {
+    let mut h = Harness::new();
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    h.create_open(&mut a);
+    let enrol = serde_json::json!({ "ed_pub": b64(&b.ed_pub), "x25519_pub": b64(&b.x_pub) })
+        .to_string()
+        .into_bytes();
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol, NOW);
+    assert_eq!(h.call(&req).status, 201);
+    let blob = BlobId::from_bytes([80; 16]);
+    let sealed = delu_crypt::seal(
+        &mut SequenceRandomSource::new(vec![3; 64]),
+        &[1; 32],
+        delu_crypt::Kind::Manifest,
+        1,
+        h.vault_id,
+        blob,
+        b"not yet stored",
+    )
+    .unwrap();
+    let path = h.vpath(&format!("/blobs/{blob}"));
+    let put = a.signed_at("PUT", &path, &sealed, NOW);
+    assert!(h.call_no_flush(&put).status < 300);
+    // Its bytes are still on the way to the bucket.
+    assert_eq!(h.store.take_staged().len(), 1);
+    let body = serde_json::json!({
+        "epoch": 2,
+        "remove": [device_fingerprint_text(&b.ed_pub)],
+        "keep": [device_fingerprint_text(&a.ed_pub)],
+        "after": 0,
+        "record": b64(&[9; 40]),
+    })
+    .to_string()
+    .into_bytes();
+    let removal = a.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+    assert_eq!(h.call(&removal).status, 201);
+    assert_eq!(h.store.commit_blob(&h.vault_id, &blob), None, "dropped");
+    // Sent again, it is refused for its old key.
+    let again = a.signed_at("PUT", &path, &sealed, NOW);
+    let resp = h.call(&again);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "stale_epoch")
+    );
+}

@@ -117,12 +117,15 @@ const KEY_RECORDS_TABLE: &str = "CREATE TABLE IF NOT EXISTS key_records (vault_i
 
 const RECOVERY_KEYS_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovery_keys (vault_id TEXT PRIMARY KEY, recovery_pub BLOB NOT NULL) WITHOUT ROWID";
 
+const HELD_TABLE: &str = "CREATE TABLE IF NOT EXISTS held (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID";
+
 const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS vaults (vault_id TEXT PRIMARY KEY, slot BLOB NOT NULL, enrol_pub BLOB NOT NULL, state_kind TEXT NOT NULL, since_ms INTEGER) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS devices (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, ed_pub BLOB NOT NULL, x_pub BLOB NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS revoked (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
     KEY_RECORDS_TABLE,
     RECOVERY_KEYS_TABLE,
+    HELD_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS seq_counter (vault_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL) WITHOUT ROWID",
@@ -216,7 +219,7 @@ impl<E: SqlExec> SqlStore<E> {
             )
             .is_ok_and(|rows| !rows.is_empty());
         let error = if ready {
-            [KEY_RECORDS_TABLE, RECOVERY_KEYS_TABLE]
+            [KEY_RECORDS_TABLE, RECOVERY_KEYS_TABLE, HELD_TABLE]
                 .iter()
                 .any(|table| exec.exec(table, &[]).is_err())
         } else {
@@ -535,6 +538,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             "devices",
             "revoked",
             "key_records",
+            "held",
             "blobs",
             "changes",
             "seq_counter",
@@ -679,6 +683,56 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 int(i64::from(epoch)),
                 blob(&record),
             ],
+        )?;
+        Ok(())
+    }
+
+    fn latest_manifest(&self, vault_id: &VaultId) -> u64 {
+        if !self.schema_ready.get() {
+            return 0;
+        }
+        self.one(
+            "SELECT MAX(seq) FROM changes WHERE vault_id = ? AND kind IN (2, 3)",
+            vec![text(&vault_id.to_string())],
+        )
+        .and_then(|row| row.first().and_then(as_int))
+        .and_then(|seq| u64::try_from(seq).ok())
+        .unwrap_or(0)
+    }
+
+    fn hold_device(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        until_ms: i64,
+    ) -> Result<(), StoreError> {
+        self.run(
+            "INSERT INTO held (vault_id, fingerprint, until_ms) VALUES (?, ?, ?) \
+             ON CONFLICT(vault_id, fingerprint) DO UPDATE SET until_ms = excluded.until_ms",
+            vec![
+                text(&vault_id.to_string()),
+                blob(fingerprint),
+                int(until_ms),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64> {
+        if !self.schema_ready.get() {
+            return None;
+        }
+        self.one(
+            "SELECT until_ms FROM held WHERE vault_id = ? AND fingerprint = ?",
+            vec![text(&vault_id.to_string()), blob(fingerprint)],
+        )
+        .and_then(|row| row.first().and_then(as_int))
+    }
+
+    fn drop_pending_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
+        self.run(
+            "DELETE FROM blobs WHERE vault_id = ? AND state = 'pending' AND kind IN (2, 3)",
+            vec![text(&vault_id.to_string())],
         )?;
         Ok(())
     }

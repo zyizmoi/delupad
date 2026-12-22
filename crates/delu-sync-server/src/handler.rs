@@ -40,8 +40,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::store::{
-    ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass, Store,
-    StoreError, VaultRecord, VaultState,
+    BlobState, ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass,
+    Store, StoreError, VaultRecord, VaultState,
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -511,6 +511,18 @@ fn authenticate<S: Store>(
     )
     .map_err(|_| bad_signature())?;
     verify_request(&record.ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
+    // A device being removed reads on, and writes nothing.
+    if req.method != "GET"
+        && store
+            .held_until(&vault_id, &fingerprint)
+            .is_some_and(|until| until > now_ms)
+    {
+        return Err(ApiError::new(
+            429,
+            "removal_pending",
+            "This device is being removed from this vault.",
+        ));
+    }
     if record.scope != "admin" {
         return Err(ApiError::new(
             403,
@@ -843,7 +855,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["epochs"] if req.method == "POST" => {
             let auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
-            start_epoch(store, req, vault_id, &auth)
+            start_epoch(store, req, vault_id, &auth, now_ms)
         }
         ["epochs"] if req.method == "GET" => {
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
@@ -860,8 +872,10 @@ fn handle_inner<S: Store, R: RandomSource>(
                 Some(text) => text.trim().parse().map_err(|_| bad_request())?,
                 None => 0,
             };
-            let records: Vec<serde_json::Value> = store
-                .key_records(&vault_id, since)
+            let mut found = store.key_records(&vault_id, since);
+            let has_more = found.len() > KEY_RECORD_PAGE;
+            found.truncate(KEY_RECORD_PAGE);
+            let records: Vec<serde_json::Value> = found
                 .into_iter()
                 .map(|(epoch, record)| {
                     serde_json::json!({ "epoch": epoch, "record": b64_encode(&record) })
@@ -869,7 +883,11 @@ fn handle_inner<S: Store, R: RandomSource>(
                 .collect();
             Ok(Response::json(
                 200,
-                serde_json::json!({ "epoch": store.epoch(&vault_id), "records": records }),
+                serde_json::json!({
+                    "epoch": store.epoch(&vault_id),
+                    "records": records,
+                    "has_more": has_more,
+                }),
             ))
         }
         ["pairings"] if req.method == "POST" => {
@@ -967,7 +985,10 @@ fn handle_inner<S: Store, R: RandomSource>(
             // device holds. Bytes already stored keep answering as before.
             let epoch = store.epoch(&vault_id);
             if epoch > 1
-                && store.blob_state(&vault_id, &blob_id).is_none()
+                && !matches!(
+                    store.blob_state(&vault_id, &blob_id),
+                    Some(BlobState::Stored { .. })
+                )
                 && !delu_crypt::parse_header(&req.body).is_ok_and(|header| header.epoch == epoch)
             {
                 return Err(stale_epoch());
@@ -1240,12 +1261,22 @@ struct EpochBody {
     epoch: u16,
     remove: Vec<String>,
     record: String,
+    /// The devices the record hands the new key to.
+    keep: Vec<String>,
+    /// The newest manifest the caller had read when it made the record.
+    after: u64,
 }
 
-/// The most bytes a key record may take.
-const MAX_KEY_RECORD_LEN: usize = 44 * 1024;
+/// The most bytes a key record may take: room for [`MAX_REMOVED_AT_ONCE`]
+/// devices kept (219 bytes each) and as many removed, with their last changes.
+const MAX_KEY_RECORD_LEN: usize = 160 * 1024;
 /// The most devices one removal names.
 const MAX_REMOVED_AT_ONCE: usize = 512;
+/// The most key records one reply carries.
+const KEY_RECORD_PAGE: usize = 16;
+/// How long devices being removed are refused writes after a removal had to
+/// be tried again.
+const HOLD_MS: i64 = 10 * 60 * 1000;
 
 fn enrol_error(error: StoreError) -> ApiError {
     match error {
@@ -1273,6 +1304,7 @@ fn start_epoch<S: Store>(
     req: &Request,
     vault_id: VaultId,
     auth: &Authed,
+    now_ms: i64,
 ) -> ApiResult<Response> {
     let parsed: EpochBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
     if store.epoch(&vault_id).checked_add(1) != Some(parsed.epoch) {
@@ -1301,11 +1333,43 @@ fn start_epoch<S: Store>(
         }
         remove.push(fingerprint);
     }
+    // The caller's view has to be the server's: every device that stays is one
+    // it made a wrap for, and it has read every change the removed ones sent.
+    let unnamed = store.devices(&vault_id).iter().any(|device| {
+        !remove.contains(&device.fingerprint)
+            && !parsed
+                .keep
+                .contains(&device_fingerprint_text(&device.ed_pub))
+    });
+    let stale = if unnamed {
+        Some("devices_changed")
+    } else if store.latest_manifest(&vault_id) > parsed.after {
+        Some("changes_arrived")
+    } else {
+        None
+    };
+    if let Some(code) = stale {
+        // So that the next try cannot be held off the same way: the devices
+        // being removed write nothing more meanwhile.
+        for fingerprint in &remove {
+            store
+                .hold_device(&vault_id, fingerprint, now_ms.saturating_add(HOLD_MS))
+                .map_err(|_| internal())?;
+        }
+        return Err(ApiError::new(
+            409,
+            code,
+            "The vault changed while this was being made. Try again.",
+        ));
+    }
     for fingerprint in &remove {
         store
             .remove_device(&vault_id, fingerprint)
             .map_err(|_| internal())?;
     }
+    store
+        .drop_pending_manifests(&vault_id)
+        .map_err(|_| internal())?;
     store
         .add_key_record(&vault_id, parsed.epoch, record)
         .map_err(|_| internal())?;

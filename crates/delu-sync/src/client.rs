@@ -22,14 +22,14 @@
 use std::collections::BTreeMap;
 
 use delu_crypt::{
-    ApproverHello, BlobId, JoinPayload, KeyChainLink, Kind, ManualPake, PairContext, PairingId,
-    RecoveryKey, SealedSlot, Spake2Pake, Spake2Responder, VaultId, VaultKey, WrapPayload,
-    b64_decode as crypt_b64_decode, b64_encode, canonical_request, device_fingerprint,
+    ApproverHello, BlobId, ChangeRef, JoinPayload, KeyChainLink, Kind, ManualPake, PairContext,
+    PairingId, RecoveryKey, SealedSlot, Spake2Pake, Spake2Responder, VaultId, VaultKey,
+    WrapPayload, b64_decode as crypt_b64_decode, b64_encode, canonical_request, device_fingerprint,
     device_fingerprint_text, generate_pairing_secret, generate_signing_key, generate_wrap_secret,
     nonce_text, normalize_manual_code, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
     open_wrap_manual, pair_key, recovery_wrap_secret, seal_join, seal_wrap, seal_wrap_manual,
-    sign_enrolment, sign_request, signing_public_bytes, unwrap_vault_key_self, wrap_public_bytes,
-    wrap_vault_key_self,
+    sign_change, sign_enrolment, sign_request, signing_public_bytes, unwrap_vault_key_self,
+    wrap_public_bytes, wrap_vault_key_self,
 };
 use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, RandomSource, SecretStore,
@@ -38,6 +38,7 @@ use delu_ports::{
 use x25519_dalek::StaticSecret;
 use zeroize::Zeroizing;
 
+use crate::graph::KeyTrust;
 use crate::manifest::{ManifestError, SnapshotManifest};
 use crate::qr::{PairingInvite, QrError};
 use crate::rotation::{Follow, Keys};
@@ -69,6 +70,9 @@ pub enum ClientError {
     /// A manifest would not decode.
     #[error(transparent)]
     Manifest(#[from] ManifestError),
+    /// A manifest the server sent carries no signature that holds.
+    #[error("the server sent a change that can't be traced to a device")]
+    UnsignedChange,
     /// The server refused the request with a protocol error code.
     #[error("server refused ({code})")]
     Rejected {
@@ -303,6 +307,8 @@ pub struct VaultSession {
     pub links: Vec<KeyChainLink>,
     /// SHA-256 hex of the key record that started `epoch`, once seen.
     pub record: Option<String>,
+    /// What the key records say about whose changes count.
+    pub trust: KeyTrust,
 }
 
 impl VaultSession {
@@ -313,6 +319,7 @@ impl VaultSession {
             key: std::mem::replace(&mut self.vault_key, keys.key.clone()),
             links: std::mem::replace(&mut self.links, keys.links.clone()),
             record: std::mem::replace(&mut self.record, keys.record.clone()),
+            trust: std::mem::replace(&mut self.trust, keys.trust.clone()),
             removed: Vec::new(),
             listed: Vec::new(),
         }
@@ -344,6 +351,82 @@ struct StoredKeys {
     recovery_from: Option<String>,
     links: Vec<String>,
     record: Option<String>,
+    #[serde(default)]
+    trust: StoredTrust,
+}
+
+/// [`KeyTrust`] as saved, with base64url fingerprints and hashes.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct StoredTrust {
+    members_epoch: u16,
+    members: Vec<String>,
+    removals: Vec<StoredRemoval>,
+}
+
+/// A removed device, the epoch of its removal and its last changes (id and
+/// hash).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredRemoval {
+    device: String,
+    epoch: u16,
+    tips: Vec<(String, String)>,
+}
+
+impl From<&KeyTrust> for StoredTrust {
+    fn from(trust: &KeyTrust) -> Self {
+        Self {
+            members_epoch: trust.members_epoch,
+            members: trust.members.iter().map(|fp| b64_encode(fp)).collect(),
+            removals: trust
+                .removals
+                .iter()
+                .map(|(gone, (epoch, tips))| {
+                    let tips = tips
+                        .iter()
+                        .map(|tip| (tip.blob_id.to_string(), b64_encode(&tip.hash)))
+                        .collect();
+                    StoredRemoval {
+                        device: b64_encode(gone),
+                        epoch: *epoch,
+                        tips,
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+impl StoredTrust {
+    fn open(&self) -> Result<KeyTrust, ClientError> {
+        let mut trust = KeyTrust {
+            members_epoch: self.members_epoch,
+            ..KeyTrust::default()
+        };
+        for member in &self.members {
+            trust.members.insert(decode_array(member)?);
+        }
+        for removal in &self.removals {
+            let signer = decode_array(&removal.device)?;
+            let tips = removal
+                .tips
+                .iter()
+                .map(|(blob_id, hash)| {
+                    Ok(ChangeRef {
+                        signer,
+                        blob_id: blob_id.parse().map_err(|_| ClientError::BadResponse)?,
+                        hash: decode_array(hash)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, ClientError>>()?;
+            trust.removals.insert(signer, (removal.epoch, tips));
+        }
+        Ok(trust)
+    }
+}
+
+/// Decodes base64url text of exactly `N` bytes.
+pub(crate) fn decode_array<const N: usize>(text: &str) -> Result<[u8; N], ClientError> {
+    <[u8; N]>::try_from(b64_decode(text)?.as_slice()).map_err(|_| ClientError::BadResponse)
 }
 
 impl core::fmt::Debug for VaultSession {
@@ -597,6 +680,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             session.recovery_from.as_deref(),
             &session.links,
             session.record.as_deref(),
+            &session.trust,
         )
         .await?;
         self.secrets.delete(&secret_key(vault_id, "roster")).await?;
@@ -633,6 +717,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         recovery_from: Option<&str>,
         links: &[KeyChainLink],
         record: Option<&str>,
+        trust: &KeyTrust,
     ) -> Result<(), ClientError> {
         let wrapped = wrap_vault_key_self(self.rng, vault_id, epoch, vault_key, &identity.x_pub())?;
         let stored = StoredKeys {
@@ -641,6 +726,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             recovery_from: recovery_from.map(str::to_owned),
             links: links.iter().map(|l| b64_encode(l.as_bytes())).collect(),
             record: record.map(str::to_owned),
+            trust: trust.into(),
         };
         let text = serde_json::to_string(&stored).map_err(|_| ClientError::BadResponse)?;
         self.secrets
@@ -674,6 +760,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         if keys.epoch != session.epoch
             || keys.record != session.record
             || keys.links != session.links
+            || keys.trust != session.trust
         {
             self.adopt_keys(session, keys).await?;
         }
@@ -827,6 +914,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             recovery_from: keys.recovery_from,
             links,
             record: keys.record,
+            trust: keys.trust.open()?,
         }))
     }
 
@@ -918,6 +1006,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             recovery_from: None,
             links: Vec::new(),
             record: None,
+            trust: KeyTrust::default(),
         };
         self.save_device(&session, Some(snapshot_blob_id)).await?;
         self.save_roster(vault_id, &session.roster).await?;
@@ -928,11 +1017,12 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             device: device_fingerprint_text(&session.identity.ed_pub()),
             device_name: self.config.device_name.clone(),
             parents: Vec::new(),
+            parent_hashes: BTreeMap::new(),
             files: BTreeMap::new(),
             roster: session.roster.clone(),
             extra: serde_json::Map::new(),
         };
-        let snapshot_sealed = delu_crypt::seal(
+        let envelope = delu_crypt::seal(
             self.rng,
             session.vault_key.as_bytes(),
             Kind::SnapshotManifest,
@@ -940,6 +1030,12 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             vault_id,
             snapshot_blob_id,
             &snapshot.encode(),
+        )?;
+        let (snapshot_sealed, _) = sign_change(
+            &session.identity.signing,
+            vault_id,
+            snapshot_blob_id,
+            envelope,
         )?;
         Ok(PreparedVault {
             session,
@@ -1117,6 +1213,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             recovery_from: None,
             links: Vec::new(),
             record: None,
+            trust: KeyTrust::default(),
         };
         let keys = self
             .follow_keys(
@@ -1305,6 +1402,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             recovery_from: Some(approver),
             links: Vec::new(),
             record: None,
+            trust: KeyTrust::default(),
         }
     }
 

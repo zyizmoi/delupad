@@ -298,7 +298,14 @@ fn qr_pair_converges() {
             && snapshot_roster.is_none()
         {
             let bytes = h.stored_blob(&vault_id, &blob);
-            if let Ok(opened) = open(key32, Kind::SnapshotManifest, vault_id, blob, &bytes) {
+            let signed = delu_crypt::verify_change(&bytes, vault_id, blob).expect("signed");
+            if let Ok(opened) = open(
+                key32,
+                Kind::SnapshotManifest,
+                vault_id,
+                blob,
+                signed.envelope,
+            ) {
                 let manifest = SnapshotManifest::decode(&opened.plaintext).expect("snapshot");
                 assert!(
                     manifest.files.contains_key("note.md"),

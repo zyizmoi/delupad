@@ -3,18 +3,25 @@
 //! Removing a device starts a new key epoch. The removing device makes a new
 //! vault key and one signed record holding it: the old key sealed under the
 //! new one, the new key wrapped to each device that stays and to the recovery
-//! public key, and who was removed. The server stores the record without
-//! reading it. Bytes:
+//! public key, who was removed, the last changes of those removed that were
+//! there at the removal, and a confirmation tag that only a holder of the new
+//! key can make. The server stores the record without reading it.
+//! Bytes:
 //!
 //! ```text
-//! version u8(1) | epoch u16 BE | signer_ed(32) | chain_link(75)
+//! version u8(2) | epoch u16 BE | signer_ed(32) | chain_link(75)
 //! | recovery_wrap(203) | removed_count u16 BE | fingerprint(16)*
-//! | wrap_count u16 BE | (fingerprint(16) | wrap(203))* | signature(64)
+//! | tip_count u16 BE | (fingerprint(16) | blob_id(16) | sha256(32))*
+//! | wrap_count u16 BE | (fingerprint(16) | wrap(203))* | confirm(32)
+//! | signature(64)
 //! ```
 //!
-//! The signature is Ed25519 over `"delu-sync-record-v1" || vault_id` and every
+//! The signature is Ed25519 over `"delu-sync-record-v2" || vault_id` and every
 //! byte before it. The chain link and the wraps are [`seal_key_chain_link`]
-//! and [`wrap_vault_key`], unchanged. [`KeyRecord::open`] is the only way to
+//! and [`wrap_vault_key`], unchanged. The confirmation tag is HMAC-SHA256 over
+//! `vault_id` and every byte before it, under a key derived from the new vault
+//! key: a removed device can sign a record again with other names in it, but
+//! never confirm one for an epoch it was removed at. [`KeyRecord::open`] is the only way to
 //! take the key out: it needs a signer the reader already trusts and the key
 //! the reader already holds, so neither a server (which never holds a key)
 //! nor a removed device (which is no longer a trusted signer) can make a
@@ -24,18 +31,23 @@ use delu_ports::RandomSource;
 use ed25519_dalek::SigningKey;
 use x25519_dalek::StaticSecret;
 
+use crate::change::ChangeRef;
 use crate::error::Error;
-use crate::ids::VaultId;
+use crate::hash::{ct_eq, hmac32};
+use crate::ids::{BlobId, VaultId};
 use crate::keychain::{
     KeyChainLink, LINK_LEN, ROTATION_WRAP_LEN, adopt_rotated_key, seal_key_chain_link,
     wrap_vault_key,
 };
-use crate::keys::{VaultKey, sign_bytes, signing_public_bytes, verify_bytes};
+use crate::keys::{VaultKey, device_fingerprint, sign_bytes, signing_public_bytes, verify_bytes};
 
 /// Record format version written by this build.
-pub const KEY_RECORD_VERSION: u8 = 1;
+pub const KEY_RECORD_VERSION: u8 = 2;
 /// Signature label for key records (§7.3 registry).
-pub const KEY_RECORD_LABEL: &[u8] = b"delu-sync-record-v1";
+pub const KEY_RECORD_LABEL: &[u8] = b"delu-sync-record-v2";
+/// HKDF info for the key behind a record's confirmation tag.
+const CONFIRM_INFO: &[u8] = b"delu-sync-record-confirm-v1";
+const CONFIRM_LEN: usize = 32;
 
 const SIGNATURE_LEN: usize = 64;
 
@@ -72,7 +84,7 @@ pub enum Reader {
 /// let (old, new) = (VaultKey::from_bytes([1; 32]), VaultKey::from_bytes([2; 32]));
 /// let recipient = Recipient { fingerprint: [7; 16], x25519_public: wrap_public_bytes(&stays) };
 /// let bytes = seal_key_record(&mut rng, vault, &signer, &old, &new, 2,
-///     &wrap_public_bytes(&recovery), &[recipient], &[[8; 16]])?;
+///     &wrap_public_bytes(&recovery), &[recipient], &[[8; 16]], &[])?;
 /// let record = KeyRecord::parse(&bytes)?;
 /// let trusted = [signing_public_bytes(&signer)];
 /// let opened = record.open(vault, 2, &trusted, &old, Reader::Device([7; 16]), &stays)?;
@@ -96,6 +108,7 @@ pub fn seal_key_record<R: RandomSource>(
     recovery_public: &[u8; 32],
     recipients: &[Recipient],
     removed: &[[u8; 16]],
+    tips: &[ChangeRef],
 ) -> Result<Vec<u8>, Error> {
     let count = |len: usize| u16::try_from(len).map_err(|_| Error::LengthOutOfRange);
     let link = seal_key_chain_link(rng, new_key, epoch, previous_key, vault_id)?;
@@ -110,6 +123,12 @@ pub fn seal_key_record<R: RandomSource>(
     for fingerprint in removed {
         out.extend_from_slice(fingerprint);
     }
+    out.extend_from_slice(&count(tips.len())?.to_be_bytes());
+    for tip in tips {
+        out.extend_from_slice(&tip.signer);
+        out.extend_from_slice(&tip.blob_id.as_bytes());
+        out.extend_from_slice(&tip.hash);
+    }
     out.extend_from_slice(&count(recipients.len())?.to_be_bytes());
     for recipient in recipients {
         let wrap = wrap_vault_key(
@@ -123,9 +142,15 @@ pub fn seal_key_record<R: RandomSource>(
         out.extend_from_slice(&recipient.fingerprint);
         out.extend_from_slice(&wrap);
     }
+    let confirm = confirmation(vault_id, new_key, &out)?;
+    out.extend_from_slice(&confirm);
     let signature = sign_bytes(signer, &signed_message(vault_id, &out));
     out.extend_from_slice(&signature);
     Ok(out)
+}
+
+fn confirmation(vault_id: VaultId, key: &VaultKey, body: &[u8]) -> Result<[u8; 32], Error> {
+    hmac32(&key.derive(CONFIRM_INFO)?, &[&vault_id.as_bytes(), body])
 }
 
 fn signed_message(vault_id: VaultId, body: &[u8]) -> Vec<u8> {
@@ -145,6 +170,7 @@ pub struct KeyRecord {
     link: KeyChainLink,
     recovery_wrap: Vec<u8>,
     removed: Vec<[u8; 16]>,
+    tips: Vec<ChangeRef>,
     wraps: Vec<([u8; 16], Vec<u8>)>,
     body: Vec<u8>,
     signature: [u8; SIGNATURE_LEN],
@@ -187,11 +213,20 @@ impl KeyRecord {
         for _ in 0..u16::from_be_bytes(take_array(&mut rest)?) {
             removed.push(take_array(&mut rest)?);
         }
+        let mut tips = Vec::new();
+        for _ in 0..u16::from_be_bytes(take_array(&mut rest)?) {
+            tips.push(ChangeRef {
+                signer: take_array(&mut rest)?,
+                blob_id: BlobId::from_bytes(take_array(&mut rest)?),
+                hash: take_array(&mut rest)?,
+            });
+        }
         let mut wraps = Vec::new();
         for _ in 0..u16::from_be_bytes(take_array(&mut rest)?) {
             let fingerprint = take_array(&mut rest)?;
             wraps.push((fingerprint, take(&mut rest, ROTATION_WRAP_LEN)?.to_vec()));
         }
+        take(&mut rest, CONFIRM_LEN)?;
         if !rest.is_empty() || link.epoch() != epoch {
             return Err(Error::LengthOutOfRange);
         }
@@ -201,6 +236,7 @@ impl KeyRecord {
             link,
             recovery_wrap,
             removed,
+            tips,
             wraps,
             body: body.to_vec(),
             signature,
@@ -225,6 +261,22 @@ impl KeyRecord {
         &self.removed
     }
 
+    /// The last changes of the removed devices that count: theirs built on
+    /// by these, and these.
+    #[must_use]
+    pub fn tips(&self) -> &[ChangeRef] {
+        &self.tips
+    }
+
+    /// The fingerprints the new key is wrapped to, and the signer's: the
+    /// devices of the epoch this record starts.
+    pub fn members(&self) -> impl Iterator<Item = [u8; 16]> + '_ {
+        self.wraps
+            .iter()
+            .map(|(fingerprint, _)| *fingerprint)
+            .chain(std::iter::once(device_fingerprint(&self.signer)))
+    }
+
     /// Whether one of `trusted` signed this record for this vault. A record's
     /// list of removed devices means nothing without this: whoever holds the
     /// bytes can write another.
@@ -239,10 +291,23 @@ impl KeyRecord {
             .is_ok()
     }
 
+    /// Whether the record was made by someone holding `key`, its epoch's key.
+    /// A record read after that key is held is believed only with this: its
+    /// signer alone may since have been removed.
+    #[must_use]
+    pub fn confirmed_by(&self, vault_id: VaultId, key: &VaultKey) -> bool {
+        self.body
+            .split_at_checked(self.body.len().wrapping_sub(CONFIRM_LEN))
+            .is_some_and(|(body, tag)| {
+                confirmation(vault_id, key, body).is_ok_and(|expected| ct_eq(&expected, tag))
+            })
+    }
+
     /// Takes the new key out, in one step so no check can be skipped:
     /// the record is for `epoch`; its signer is one of `trusted` and its
-    /// signature verifies; `reader`'s wrap opens with `secret`; and the chain
-    /// link opens under the new key to `current`, the key already held.
+    /// signature verifies; `reader`'s wrap opens with `secret`; the chain link
+    /// opens under the new key to `current`, the key already held; and the
+    /// confirmation tag is the new key's.
     ///
     /// # Errors
     /// [`Error::BadSignature`] for an untrusted or forged signer,
@@ -272,7 +337,11 @@ impl KeyRecord {
                 .map(|(_, wrap)| wrap)
                 .ok_or(Error::NotWrapped)?,
         };
-        adopt_rotated_key(secret, vault_id, epoch, trusted, current, &self.link, wrap)
+        let key = adopt_rotated_key(secret, vault_id, epoch, trusted, current, &self.link, wrap)?;
+        if !self.confirmed_by(vault_id, &key) {
+            return Err(Error::Authentication);
+        }
+        Ok(key)
     }
 }
 
@@ -306,10 +375,23 @@ mod tests {
             &wrap_public_bytes(&recovery),
             &[recipient],
             &[[8; 16]],
+            &[ChangeRef {
+                signer: [8; 16],
+                blob_id: BlobId::from_bytes([9; 16]),
+                hash: [10; 32],
+            }],
         )
         .expect("record");
         let record = KeyRecord::parse(&bytes).expect("parse");
         assert_eq!((record.epoch(), record.removed()), (2, &[[8u8; 16]][..]));
+        assert_eq!(record.tips()[0].hash, [10; 32]);
+        assert!(record.members().any(|member| member == [7; 16]));
+        assert!(record.confirmed_by(vault, &new));
+        assert!(
+            !record.confirmed_by(vault, &old),
+            "only the new key's holder"
+        );
+        assert!(!record.confirmed_by(VaultId::from_bytes([5; 16]), &new));
         let trusted = [signing_public_bytes(&signer)];
         let own = Reader::Device([7; 16]);
         assert_eq!(

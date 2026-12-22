@@ -15,6 +15,8 @@ use super::*;
 
 #[path = "rotation_attacks.rs"]
 mod attacks;
+#[path = "signed_changes.rs"]
+mod signed;
 
 /// What one device keeps between steps.
 struct Kept {
@@ -221,6 +223,7 @@ impl World {
             &new,
             epoch,
             &recovery_public,
+            &[],
             &[],
             &[],
         )

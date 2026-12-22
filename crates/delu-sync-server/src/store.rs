@@ -282,6 +282,28 @@ pub trait Store {
         record: Vec<u8>,
     ) -> Result<(), StoreError>;
 
+    /// The number of the newest manifest in the change feed, 0 with none.
+    fn latest_manifest(&self, vault_id: &VaultId) -> u64;
+    /// Takes no write from `fingerprint` until `until_ms`: a removal of it is
+    /// under way.
+    ///
+    /// # Errors
+    /// [`StoreError`] on a storage failure.
+    fn hold_device(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        until_ms: i64,
+    ) -> Result<(), StoreError>;
+    /// Until when `fingerprint` is held, if it ever was.
+    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64>;
+    /// Forgets manifests staged but not yet committed, so that none sealed
+    /// before a key change joins the feed after it.
+    ///
+    /// # Errors
+    /// [`StoreError`] on a storage failure.
+    fn drop_pending_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError>;
+
     /// Create-only blob store (§7.5): never overwrites existing bytes.
     fn put_blob(
         &mut self,
@@ -419,7 +441,13 @@ pub struct MemoryStore {
     used_challenges: HashMap<(VaultId, [u8; 32]), i64>,
     replay: ReplayLog,
     rate: HashMap<(VaultId, RateClass, i64), u32>,
+    held: HashMap<(VaultId, [u8; 16]), i64>,
     pairing_polls: HashMap<(VaultId, PairingId, i64), u32>,
+}
+
+/// Whether a blob of this envelope kind is a manifest, delta or snapshot.
+pub(crate) fn is_manifest_kind(kind: u8) -> bool {
+    kind == 2 || kind == 3
 }
 
 impl MemoryStore {
@@ -486,6 +514,7 @@ impl Store for MemoryStore {
         self.used_challenges.retain(|(v, _), _| v != vault_id);
         self.replay.retain(|(v, _), _| v != vault_id);
         self.rate.retain(|(v, _, _), _| v != vault_id);
+        self.held.retain(|(v, _), _| v != vault_id);
         self.pairing_polls.retain(|(v, _, _), _| v != vault_id);
     }
 
@@ -562,6 +591,34 @@ impl Store for MemoryStore {
             return Err(StoreError::EpochTaken);
         }
         self.key_records.entry(*vault_id).or_default().push(record);
+        Ok(())
+    }
+
+    fn latest_manifest(&self, vault_id: &VaultId) -> u64 {
+        self.changes
+            .get(vault_id)
+            .and_then(|rows| rows.iter().rev().find(|row| is_manifest_kind(row.kind)))
+            .map_or(0, |row| row.seq)
+    }
+
+    fn hold_device(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        until_ms: i64,
+    ) -> Result<(), StoreError> {
+        self.held.insert((*vault_id, *fingerprint), until_ms);
+        Ok(())
+    }
+
+    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64> {
+        self.held.get(&(*vault_id, *fingerprint)).copied()
+    }
+
+    fn drop_pending_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
+        self.blobs.retain(|(vault, _), record| {
+            vault != vault_id || record.stored || !is_manifest_kind(record.kind)
+        });
         Ok(())
     }
 

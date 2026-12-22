@@ -40,6 +40,9 @@ impl Clock for FakeClock {
     }
 }
 
+/// Something that happens on the server between two requests.
+type Hook = Box<dyn FnOnce(&mut MemoryStore) + Send>;
+
 struct FakeServer {
     store: MemoryStore,
     config: ServerConfig,
@@ -57,6 +60,10 @@ struct FakeServer {
     /// A dishonest server: these are shown as the key records, whatever the
     /// store holds.
     shown_records: Option<Vec<Vec<u8>>>,
+    /// Run once on the store just before the next removal reaches it.
+    before_removal: Option<Hook>,
+    /// Run once on the store just after the next reply with key records.
+    after_records: Option<Hook>,
     /// A server from before key records: its change feed names no key.
     old_server: bool,
     /// The next removal is carried out and its reply never arrives.
@@ -184,6 +191,10 @@ impl HttpClient for FakeHttp {
                     body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
                 });
             }
+            if method_is_removal && let Some(hook) = guard.before_removal.take() {
+                hook(&mut guard.store);
+            }
+            let records_read = method == "GET" && path.contains("/epochs?");
             let FakeServer {
                 store,
                 config,
@@ -218,6 +229,9 @@ impl HttpClient for FakeHttp {
                 now,
                 rng,
             );
+            if records_read && let Some(hook) = guard.after_records.take() {
+                hook(&mut guard.store);
+            }
             if method_is_removal && std::mem::take(&mut guard.lose_removal_reply) {
                 return Err(PortError::Io("the reply was lost".into()));
             }
@@ -281,6 +295,8 @@ impl Harness {
             shown_recovery: None,
             old_server: false,
             lose_removal_reply: false,
+            before_removal: None,
+            after_records: None,
             real: None,
         }));
         Self {
@@ -1454,6 +1470,13 @@ fn unknown_manifest_version_stops_push_and_rollback_is_refused() {
         br#"{"v":99,"parents":[],"key_epoch":1,"at":1,"device":"x","device_name":"x","upserts":{},"deletes":[]}"#,
     )
     .unwrap();
+    let (foreign, _) = delu_crypt::sign_change(
+        &ea.session().identity.signing,
+        vault_id,
+        foreign_blob,
+        foreign,
+    )
+    .unwrap();
     raw_put(
         &h,
         &ea.session().identity,
@@ -1496,6 +1519,8 @@ fn unknown_manifest_version_stops_push_and_rollback_is_refused() {
 }
 
 #[test]
+// Reason: one device's forged publish, then the other's, read back.
+#[allow(clippy::too_many_lines)]
 fn unknown_manifest_field_survives_next_publish() {
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
@@ -1548,6 +1573,7 @@ fn unknown_manifest_field_survives_next_publish() {
     let mut delta = delu_sync::manifest::DeltaManifest {
         v: 1,
         parents: vec![head.to_string()],
+        parent_hashes: std::collections::BTreeMap::new(),
         key_epoch: 1,
         at: NOW,
         device: delu_crypt::device_fingerprint_text(&ea.session().identity.ed_pub()),
@@ -1570,6 +1596,9 @@ fn unknown_manifest_field_survives_next_publish() {
         &delta.encode(),
     )
     .unwrap();
+    let (m_sealed, _) =
+        delu_crypt::sign_change(&ea.session().identity.signing, vault_id, m_blob, m_sealed)
+            .unwrap();
     raw_put(&h, &ea.session().identity, vault_id, m_blob, &m_sealed, NOW);
     let mut eb = engine(
         &h,
@@ -1592,7 +1621,9 @@ fn unknown_manifest_field_survives_next_publish() {
         Kind::Manifest,
         vault_id,
         published,
-        &bytes,
+        delu_crypt::verify_change(&bytes, vault_id, published)
+            .unwrap()
+            .envelope,
     )
     .unwrap();
     let decoded = delu_sync::manifest::DeltaManifest::decode(&opened.plaintext).unwrap();
@@ -1812,6 +1843,7 @@ fn bad_sz_skips_one_path_not_the_round() {
     let mut delta = delu_sync::manifest::DeltaManifest {
         v: 1,
         parents: vec![head.to_string()],
+        parent_hashes: std::collections::BTreeMap::new(),
         key_epoch: 1,
         at: NOW,
         device: delu_crypt::device_fingerprint_text(&ea.session().identity.ed_pub()),
@@ -1861,6 +1893,9 @@ fn bad_sz_skips_one_path_not_the_round() {
         &delta.encode(),
     )
     .unwrap();
+    let (m_sealed, _) =
+        delu_crypt::sign_change(&ea.session().identity.signing, vault_id, m_blob, m_sealed)
+            .unwrap();
     raw_put(&h, &ea.session().identity, vault_id, m_blob, &m_sealed, NOW);
     let mut eb = engine(
         &h,
@@ -1945,6 +1980,7 @@ fn unknown_data_version_skips_path_stops_push() {
     let delta = delu_sync::manifest::DeltaManifest {
         v: 1,
         parents: vec![head.to_string()],
+        parent_hashes: std::collections::BTreeMap::new(),
         key_epoch: 1,
         at: NOW,
         device: delu_crypt::device_fingerprint_text(&ea.session().identity.ed_pub()),
@@ -1965,6 +2001,9 @@ fn unknown_data_version_skips_path_stops_push() {
         &delta.encode(),
     )
     .unwrap();
+    let (m_sealed, _) =
+        delu_crypt::sign_change(&ea.session().identity.signing, vault_id, m_blob, m_sealed)
+            .unwrap();
     raw_put(&h, &ea.session().identity, vault_id, m_blob, &m_sealed, NOW);
     let mut eb = engine(
         &h,
@@ -2318,6 +2357,7 @@ fn snapshot_publish_prunes_sealed_ancestors() {
         let delta = delu_sync::manifest::DeltaManifest {
             v: 1,
             parents: vec![parent.to_string()],
+            parent_hashes: std::collections::BTreeMap::new(),
             key_epoch: 1,
             at: NOW + i64::from(i),
             device: delu_crypt::device_fingerprint_text(&ea.session().identity.ed_pub()),
@@ -2337,6 +2377,9 @@ fn snapshot_publish_prunes_sealed_ancestors() {
             &delta.encode(),
         )
         .unwrap();
+        let (m_sealed, _) =
+            delu_crypt::sign_change(&ea.session().identity.signing, vault_id, m_blob, m_sealed)
+                .unwrap();
         raw_put(&h, &ea.session().identity, vault_id, m_blob, &m_sealed, NOW);
         parent = m_blob;
     }
@@ -2349,7 +2392,9 @@ fn snapshot_publish_prunes_sealed_ancestors() {
         Kind::SnapshotManifest,
         vault_id,
         published,
-        &bytes,
+        delu_crypt::verify_change(&bytes, vault_id, published)
+            .unwrap()
+            .envelope,
     )
     .expect("snapshot opens");
     let snap = delu_sync::manifest::SnapshotManifest::decode(&opened.plaintext).unwrap();

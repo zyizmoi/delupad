@@ -3,17 +3,20 @@
 //! reach the newest key through [`Client::follow_keys`].
 //!
 //! A record is believed only if it opens: it is signed by a device named in a
-//! list sealed under a key already held, and it carries the previous key
-//! sealed under the new one. Nothing is saved until the whole chain has opened.
+//! list sealed under a key already held, it carries the previous key sealed
+//! under the new one, and its confirmation tag is the new key's. Nothing is
+//! saved until the whole chain has opened.
 
 use delu_crypt::{
-    BlobId, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultId, VaultKey, b64_encode,
-    device_fingerprint_text, open_key_chain_link, parse_header, seal_key_record, sha256_hex,
+    BlobId, ChangeRef, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultId, VaultKey,
+    b64_encode, device_fingerprint_text, open_key_chain_link, parse_header, seal_key_record,
+    sha256_hex, verify_change,
 };
 use delu_ports::{HttpMethod, RandomSource};
 use x25519_dalek::StaticSecret;
 
 use crate::client::{Client, ClientError, RemovedDevice, VaultSession, b64_decode};
+use crate::graph::KeyTrust;
 use crate::manifest::{RosterEntry, SnapshotManifest};
 
 /// What to follow from.
@@ -42,12 +45,16 @@ pub(crate) struct Keys {
     pub removed: Vec<String>,
     /// Devices named in the lists read on the way.
     pub listed: Vec<RosterEntry>,
+    /// What the records say about whose changes count.
+    pub trust: KeyTrust,
 }
 
-/// A device list as stored: a sealed snapshot manifest and its id.
+/// A device list as stored: a sealed snapshot manifest, its id and who
+/// signed it.
 struct SealedList {
     blob_id: BlobId,
     epoch: u16,
+    signer: String,
     sealed: Vec<u8>,
 }
 
@@ -63,14 +70,32 @@ impl<R: RandomSource + Send> Client<'_, R> {
     /// [`ClientError::Rollback`] when the server holds an older key than this
     /// device or another record for the same epoch; [`ClientError::Crypto`]
     /// when a record does not open ([`delu_crypt::Error::NotWrapped`] when it
-    /// holds no key for this device); transport errors.
-    // Reason: the checks on a record read best in the order they run.
-    #[allow(clippy::too_many_lines)]
+    /// holds no key for this device); [`ClientError::UnsignedChange`] for a
+    /// device list no signature holds for; transport errors.
     pub(crate) async fn follow_keys(
         &mut self,
         session: &VaultSession,
         follow: Follow<'_>,
     ) -> Result<Keys, ClientError> {
+        // A removal can land between reading the records and reading the
+        // lists, which then holds a list of an epoch no record names.
+        if let Some(keys) = self.follow_once(session, &follow).await? {
+            return Ok(keys);
+        }
+        self.follow_once(session, &follow)
+            .await?
+            .ok_or_else(rejected_epoch)
+    }
+
+    /// One reading of the records and lists; `None` when a list is newer than
+    /// the records read.
+    // Reason: the checks on a record read best in the order they run.
+    #[allow(clippy::too_many_lines)]
+    async fn follow_once(
+        &mut self,
+        session: &VaultSession,
+        follow: &Follow<'_>,
+    ) -> Result<Option<Keys>, ClientError> {
         let vault_id = session.vault_id;
         let records = self.key_records(session).await?;
         let server_epoch =
@@ -126,20 +151,31 @@ impl<R: RandomSource + Send> Client<'_, R> {
         links.truncate(usize::from(common.saturating_sub(1)));
 
         let newest = record_at(&records, server_epoch).map(|(_, hash)| hash.clone());
+        let mut trust = session.trust.clone();
         // Nothing to take: the records are not read for anything else.
         if !follow.rewind
             && server_epoch == session.epoch
             && links == session.links
             && newest == session.record
         {
-            return Ok(Keys {
+            return Ok(Some(Keys {
                 epoch: server_epoch,
                 key,
                 links,
                 record: newest,
                 removed: Vec::new(),
                 listed: Vec::new(),
-            });
+                trust,
+            }));
+        }
+        if follow.rewind {
+            // What the server holds now replaces what the lost records said
+            // about who the devices are; nobody removed comes back.
+            trust.members_epoch = 0;
+            trust.members.clear();
+            for (epoch, _) in trust.removals.values_mut() {
+                *epoch = (*epoch).min(common);
+            }
         }
 
         let mut listed = Vec::new();
@@ -153,10 +189,6 @@ impl<R: RandomSource + Send> Client<'_, R> {
             .map(|device| device.fingerprint)
             .collect();
         if server_epoch > 1 {
-            let lists = self.sealed_lists(session, follow.since).await?;
-            if lists.iter().any(|list| list.epoch > server_epoch) {
-                return Err(rejected_epoch());
-            }
             let own = session.identity.fingerprint();
             let (reader, secret) = match follow.recovery {
                 Some(secret) => (Reader::Recovery, secret),
@@ -170,8 +202,21 @@ impl<R: RandomSource + Send> Client<'_, R> {
                 )?);
             }
             keys.reverse();
-            for list in lists.iter().filter(|list| list.epoch <= common) {
-                listed.extend(open_list(vault_id, &keys, list)?);
+            // One list in memory at a time. One under a key still to come is
+            // fetched again when that key is here.
+            let mut later: Vec<(u16, BlobId)> = Vec::new();
+            for blob_id in self.list_ids(session, follow.since).await? {
+                let Some(list) = self.fetch_list(session, blob_id).await? else {
+                    continue;
+                };
+                if list.epoch > server_epoch {
+                    return Ok(None);
+                }
+                if list.epoch > common {
+                    later.push((list.epoch, blob_id));
+                } else if !barred.contains(&list.signer) {
+                    add_listed(&mut listed, open_list(vault_id, &keys, &list)?);
+                }
             }
             for epoch in 2..=server_epoch {
                 let (record, _) = record_at(&records, epoch).ok_or(ClientError::BadResponse)?;
@@ -212,25 +257,42 @@ impl<R: RandomSource + Send> Client<'_, R> {
                     };
                     links.push(record.link().clone());
                     keys.push(key.clone());
-                    for list in lists.iter().filter(|list| list.epoch == epoch) {
-                        listed.extend(open_list(vault_id, &keys, list)?);
-                    }
-                } else if !record.signed_by(vault_id, &trusted) {
+                } else {
                     // A record of an epoch already held carries no key to
-                    // check it by. Unsigned, it removes nobody.
-                    continue;
+                    // take. Its signer may since have been removed, so it
+                    // has to be made with that epoch's key too.
+                    let held = keys
+                        .get(usize::from(epoch) - 1)
+                        .ok_or_else(rejected_epoch)?;
+                    if !record.confirmed_by(vault_id, held) {
+                        return Err(rejected_epoch());
+                    }
+                    // Unsigned, it removes nobody.
+                    if !record.signed_by(vault_id, &trusted) {
+                        continue;
+                    }
                 }
                 removed.extend(record.removed().iter().map(|fp| b64_encode(fp)));
+                trust.take(record);
+                for (_, blob_id) in later.iter().filter(|(at, _)| *at == epoch) {
+                    if let Some(list) = self.fetch_list(session, *blob_id).await?
+                        && !removed.contains(&list.signer)
+                        && !barred.contains(&list.signer)
+                    {
+                        add_listed(&mut listed, open_list(vault_id, &keys, &list)?);
+                    }
+                }
             }
         }
-        Ok(Keys {
+        Ok(Some(Keys {
             epoch: server_epoch,
             key,
             links,
             record: newest,
             removed,
             listed,
-        })
+            trust,
+        }))
     }
 
     /// Saves `keys` as this device's and applies them to `session`. The keys
@@ -268,27 +330,36 @@ impl<R: RandomSource + Send> Client<'_, R> {
             session.recovery_from.as_deref(),
             &keys.links,
             keys.record.as_deref(),
+            &keys.trust,
         )
         .await?;
         session.epoch = keys.epoch;
         session.vault_key = keys.key;
         session.links = keys.links;
         session.record = keys.record;
+        session.trust = keys.trust;
         Ok(())
     }
 
     /// Posts the record that removes `remove` and starts the epoch after
-    /// `session`'s, under a new key wrapped to `recipients`. Returns the keys
-    /// to adopt.
+    /// `session`'s, under a new key wrapped to `recipients`; `left` are
+    /// devices that stay without it. `tips` are the
+    /// last changes of the removed devices, and `after` the feed number the
+    /// caller had read when it found them. Returns the keys to adopt.
     ///
     /// # Errors
     /// [`ClientError::Rejected`] with `stale_epoch` when another record got
-    /// there first; transport errors.
+    /// there first, `changes_arrived` when the feed holds newer changes than
+    /// `after` and `devices_changed` when the server has a device neither
+    /// removed nor given the key; transport errors.
     pub(crate) async fn post_key_record(
         &mut self,
         session: &VaultSession,
         recipients: &[Recipient],
         remove: &[[u8; 16]],
+        left: &[String],
+        tips: &[ChangeRef],
+        after: u64,
     ) -> Result<Keys, ClientError> {
         let epoch = session
             .epoch
@@ -305,12 +376,20 @@ impl<R: RandomSource + Send> Client<'_, R> {
             &session.recovery_public,
             recipients,
             remove,
+            tips,
         )?;
         let remove: Vec<String> = remove.iter().map(|fp| b64_encode(fp)).collect();
+        let keep: Vec<String> = recipients
+            .iter()
+            .map(|r| b64_encode(&r.fingerprint))
+            .chain(left.iter().cloned())
+            .collect();
         let body = serde_json::json!({
             "epoch": epoch,
             "remove": remove,
             "record": b64_encode(&record),
+            "keep": keep,
+            "after": after,
         })
         .to_string()
         .into_bytes();
@@ -323,8 +402,11 @@ impl<R: RandomSource + Send> Client<'_, R> {
             false,
         )
         .await?;
+        let parsed = KeyRecord::parse(&record)?;
         let mut links = session.links.clone();
-        links.push(KeyRecord::parse(&record)?.link().clone());
+        links.push(parsed.link().clone());
+        let mut trust = session.trust.clone();
+        trust.take(&parsed);
         Ok(Keys {
             epoch,
             key,
@@ -332,6 +414,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
             record: Some(sha256_hex(&record)),
             removed: remove,
             listed: Vec::new(),
+            trust,
         })
     }
 
@@ -356,41 +439,54 @@ impl<R: RandomSource + Send> Client<'_, R> {
         &mut self,
         session: &VaultSession,
     ) -> Result<Vec<(KeyRecord, String)>, ClientError> {
-        let path = format!("/v1/vaults/{}/epochs?since=0", session.vault_id);
-        let reply = self
-            .get_json(&path, session)
-            .await
-            .map_err(|error| match error {
-                // The answer to a route the server does not have. A vault
-                // it does not have answers `vault_not_found`.
-                ClientError::Rejected { code, .. } if code == "not_found" => ClientError::OldServer,
-                other => other,
-            })?;
-        let rows = reply["records"]
-            .as_array()
-            .ok_or(ClientError::BadResponse)?;
-        let mut out = Vec::with_capacity(rows.len());
-        for (epoch, row) in (2u16..).zip(rows) {
-            let text = row["record"].as_str().ok_or(ClientError::BadResponse)?;
-            let bytes = b64_decode(text)?;
-            let record = KeyRecord::parse(&bytes)?;
-            if record.epoch() != epoch || row["epoch"].as_u64() != Some(u64::from(epoch)) {
+        let mut out: Vec<(KeyRecord, String)> = Vec::new();
+        loop {
+            // The newest epoch read; 0 to begin with.
+            let since = if out.is_empty() { 0 } else { out.len() + 1 };
+            let path = format!("/v1/vaults/{}/epochs?since={since}", session.vault_id);
+            let reply = self
+                .get_json(&path, session)
+                .await
+                .map_err(|error| match error {
+                    // The answer to a route the server does not have. A vault
+                    // it does not have answers `vault_not_found`.
+                    ClientError::Rejected { code, .. } if code == "not_found" => {
+                        ClientError::OldServer
+                    }
+                    other => other,
+                })?;
+            let rows = reply["records"]
+                .as_array()
+                .ok_or(ClientError::BadResponse)?;
+            for row in rows {
+                let text = row["record"].as_str().ok_or(ClientError::BadResponse)?;
+                let bytes = b64_decode(text)?;
+                let record = KeyRecord::parse(&bytes)?;
+                let epoch = u64::try_from(out.len() + 2).map_err(|_| ClientError::BadResponse)?;
+                if u64::from(record.epoch()) != epoch || row["epoch"].as_u64() != Some(epoch) {
+                    return Err(ClientError::BadResponse);
+                }
+                out.push((record, sha256_hex(&bytes)));
+            }
+            if reply["has_more"].as_bool() != Some(true) {
+                return Ok(out);
+            }
+            if rows.is_empty() {
                 return Err(ClientError::BadResponse);
             }
-            out.push((record, sha256_hex(&bytes)));
         }
-        Ok(out)
     }
 
-    /// The device lists after feed number `since`: every snapshot manifest.
-    async fn sealed_lists(
+    /// The ids of the device lists after feed number `since`: every snapshot
+    /// manifest.
+    async fn list_ids(
         &mut self,
         session: &VaultSession,
         since: &str,
-    ) -> Result<Vec<SealedList>, ClientError> {
+    ) -> Result<Vec<BlobId>, ClientError> {
         let vault_id = session.vault_id;
         let mut cursor = since.to_owned();
-        let mut lists = Vec::new();
+        let mut ids = Vec::new();
         loop {
             let path = format!("/v1/vaults/{vault_id}/changes?since={cursor}&limit=500");
             let page = self.get_json(&path, session).await?;
@@ -399,35 +495,55 @@ impl<R: RandomSource + Send> Client<'_, R> {
                 if row["kind"].as_u64() != Some(u64::from(Kind::SnapshotManifest.byte())) {
                     continue;
                 }
-                let blob_id: BlobId = row["blob_id"]
-                    .as_str()
-                    .and_then(|text| text.parse().ok())
-                    .ok_or(ClientError::BadResponse)?;
-                let path = format!("/v1/vaults/{vault_id}/blobs/{blob_id}");
-                let sealed = self
-                    .call_for_engine(HttpMethod::Get, &path, b"", Some(&session.identity), false)
-                    .await?
-                    .body;
-                let Ok(header) = parse_header(&sealed) else {
-                    continue;
-                };
-                lists.push(SealedList {
-                    blob_id,
-                    epoch: header.epoch,
-                    sealed,
-                });
+                ids.push(
+                    row["blob_id"]
+                        .as_str()
+                        .and_then(|text| text.parse().ok())
+                        .ok_or(ClientError::BadResponse)?,
+                );
             }
             let next = page["next_cursor"]
                 .as_str()
                 .ok_or(ClientError::BadResponse)?;
             if page["has_more"].as_bool() != Some(true) {
-                return Ok(lists);
+                return Ok(ids);
             }
             if next == cursor || rows.is_empty() {
                 return Err(ClientError::BadResponse);
             }
             next.clone_into(&mut cursor);
         }
+    }
+
+    /// One device list, its signature checked. `None` for an envelope from a
+    /// newer version, which names nobody here.
+    async fn fetch_list(
+        &mut self,
+        session: &VaultSession,
+        blob_id: BlobId,
+    ) -> Result<Option<SealedList>, ClientError> {
+        let vault_id = session.vault_id;
+        let path = format!("/v1/vaults/{vault_id}/blobs/{blob_id}");
+        let mut bytes = self
+            .call_for_engine(HttpMethod::Get, &path, b"", Some(&session.identity), false)
+            .await?
+            .body;
+        let (epoch, signer, length) = match verify_change(&bytes, vault_id, blob_id) {
+            Ok(signed) => (
+                parse_header(signed.envelope)?.epoch,
+                device_fingerprint_text(&signed.signer),
+                signed.envelope.len(),
+            ),
+            Err(delu_crypt::Error::UnknownVersion(_)) => return Ok(None),
+            Err(_) => return Err(ClientError::UnsignedChange),
+        };
+        bytes.truncate(length);
+        Ok(Some(SealedList {
+            blob_id,
+            epoch,
+            signer,
+            sealed: bytes,
+        }))
     }
 
     async fn get_json(
@@ -447,6 +563,19 @@ impl<R: RandomSource + Send> Client<'_, R> {
 fn signer_of(entry: &RosterEntry) -> Option<(String, [u8; 32])> {
     let ed = <[u8; 32]>::try_from(b64_decode(&entry.ed_pub).ok()?.as_slice()).ok()?;
     Some((device_fingerprint_text(&ed), ed))
+}
+
+/// Adds what a list names to the devices named so far.
+fn add_listed(listed: &mut Vec<RosterEntry>, roster: Vec<RosterEntry>) {
+    for entry in roster {
+        match listed
+            .iter_mut()
+            .find(|r| r.ed_pub == entry.ed_pub && r.x25519_pub == entry.x25519_pub)
+        {
+            Some(held) => *held = entry,
+            None => listed.push(entry),
+        }
+    }
 }
 
 fn record_at(records: &[(KeyRecord, String)], epoch: u16) -> Option<&(KeyRecord, String)> {

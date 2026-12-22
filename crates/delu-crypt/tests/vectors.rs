@@ -6,13 +6,14 @@
 //! (§7), never silently. Reproduce by re-running the same fixed inputs.
 
 use delu_crypt::{
-    BlobId, JoinPayload, Kind, ManualPake, PairContext, PairingId, RecoveryKey, Spake2Pake,
-    VaultId, VaultKey, WrapPayload, adopt_rotated_key, canonical_request, content_hash,
-    device_fingerprint, device_fingerprint_text, enrol_public_bytes, generate_signing_key,
-    generate_wrap_secret, manual_pair_key, nonce_text, open, open_join, open_slot,
-    open_vault_key_at_epoch, open_wrap, pair_key, seal, seal_join, seal_key_chain_link, seal_slot,
-    seal_wrap, sign_enrolment, sign_request, signing_public_bytes, verify_enrolment,
-    verify_request, verify_wrap_signature, wrap_public_bytes, wrap_vault_key,
+    BlobId, CHANGE_TRAILER_LEN, ChangeRef, JoinPayload, KeyRecord, Kind, ManualPake, PairContext,
+    PairingId, Recipient, RecoveryKey, Spake2Pake, VaultId, VaultKey, WrapPayload,
+    adopt_rotated_key, canonical_request, content_hash, device_fingerprint,
+    device_fingerprint_text, enrol_public_bytes, generate_signing_key, generate_wrap_secret,
+    manual_pair_key, nonce_text, open, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
+    pair_key, seal, seal_join, seal_key_chain_link, seal_key_record, seal_slot, seal_wrap,
+    sign_change, sign_enrolment, sign_request, signing_public_bytes, verify_change,
+    verify_enrolment, verify_request, verify_wrap_signature, wrap_public_bytes, wrap_vault_key,
 };
 use delu_ports::SequenceRandomSource;
 
@@ -40,6 +41,10 @@ const PAKE_KEY: &str = "def0f3f3aa4cbd08b45f1429cede877bc465d2881b91952861e57035
 const CANONICAL: &str = "delu-sync-v1\nPUT\nhttps://sync.example\n/v1/vaults/v/blobs/b?x=1\n230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5\n1700000000000\nCQkJCQkJCQkJCQkJCQkJCQ\nxblA7T9lw5GWXegpX8XSXw";
 const REQ_SIG: &str = "d77f09a4660605d1ac5525eb140f220fd6195d90ff4942daea5da0cc43ff3819fc7f06b3028c7f6c5352196e71b3c6b01a89a0865a33993555fc729ab4f0a005";
 const REQ_PUB: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
+
+const CHANGE_HASH: &str = "da67c04999c810e3f323315412505b65ce5b363304964f7fc5ffc6eb65bb44be";
+const CHANGE_TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7ca9fa78984f98abb0c4ac3dc23954128a717f6839e504ad96b74b97175543b95b33cbbda388308903f3aed2267677a8489256944610da884a668a0dde59ab0800";
+const RECORD_SHA256: &str = "e1287f75b405abe574b9accb7f82ef280406b514b0e58b45d14fde645717bd50";
 
 #[test]
 fn envelope_vector() {
@@ -365,6 +370,58 @@ fn request_signing_vector() {
     let signature = sign_request(&key, &canonical);
     assert_eq!(hex_of(&signature), REQ_SIG);
     assert_eq!(verify_request(&public, &canonical, &signature), Ok(()));
+}
+
+#[test]
+fn signed_change_vector() {
+    let (vault, blob) = (VaultId::from_bytes([1; 16]), BlobId::from_bytes([2; 16]));
+    let device = generate_signing_key(&mut SequenceRandomSource::repeated(4)).unwrap();
+    let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
+    let envelope = seal(&mut rng, &[7u8; 32], Kind::Manifest, 1, vault, blob, b"{}").unwrap();
+    let (stored, hash) = sign_change(&device, vault, blob, envelope.clone()).unwrap();
+    assert_eq!(stored.len(), envelope.len() + CHANGE_TRAILER_LEN);
+    assert_eq!(hex_of(&hash), CHANGE_HASH);
+    assert_eq!(hex_of(&stored[envelope.len()..]), CHANGE_TRAILER);
+    assert_eq!(
+        verify_change(&stored, vault, blob).unwrap().signer,
+        signing_public_bytes(&device)
+    );
+}
+
+#[test]
+fn key_record_vector() {
+    let vault = VaultId::from_bytes([4; 16]);
+    let signer = generate_signing_key(&mut SequenceRandomSource::repeated(4)).unwrap();
+    let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(1024).collect::<Vec<u8>>());
+    let stays = generate_wrap_secret(&mut rng).unwrap();
+    let recovery = generate_wrap_secret(&mut rng).unwrap();
+    let record = seal_key_record(
+        &mut rng,
+        vault,
+        &signer,
+        &VaultKey::from_bytes([1; 32]),
+        &VaultKey::from_bytes([2; 32]),
+        2,
+        &wrap_public_bytes(&recovery),
+        &[Recipient {
+            fingerprint: [7; 16],
+            x25519_public: wrap_public_bytes(&stays),
+        }],
+        &[[8; 16]],
+        &[ChangeRef {
+            signer: [8; 16],
+            blob_id: BlobId::from_bytes([9; 16]),
+            hash: [10; 32],
+        }],
+    )
+    .unwrap();
+    // Version 2, epoch 2, then the signer.
+    assert_eq!(hex_of(&record[..3]), "020002");
+    assert_eq!(content_hash(&record).to_string(), RECORD_SHA256);
+    let parsed = KeyRecord::parse(&record).unwrap();
+    assert!(parsed.signed_by(vault, &[signing_public_bytes(&signer)]));
+    assert!(parsed.confirmed_by(vault, &VaultKey::from_bytes([2; 32])));
+    assert_eq!(parsed.tips()[0].hash, [10; 32]);
 }
 
 #[test]

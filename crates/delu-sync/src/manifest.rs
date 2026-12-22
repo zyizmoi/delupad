@@ -118,6 +118,10 @@ pub struct SnapshotManifest {
     /// a snapshot instead of forking it (§7.4 revision).
     #[serde(default)]
     pub parents: Vec<String>,
+    /// Each parent's id → the hex SHA-256 of its envelope, so no other bytes
+    /// can take a parent's place.
+    #[serde(default)]
+    pub parent_hashes: BTreeMap<String, String>,
     /// Full path → entry map.
     pub files: BTreeMap<String, ManifestEntry>,
     /// Full device roster (the list rotation wraps go to, §7.2).
@@ -155,6 +159,9 @@ pub struct DeltaManifest {
     pub v: u32,
     /// Head manifest ids this delta applies on top of.
     pub parents: Vec<String>,
+    /// Each parent's id → the hex SHA-256 of its envelope.
+    #[serde(default)]
+    pub parent_hashes: BTreeMap<String, String>,
     /// Key epoch the manifest was written under.
     pub key_epoch: u16,
     /// Writer clock in Unix milliseconds (informational).
@@ -202,6 +209,7 @@ mod tests {
             device: "AAAAAAAAAAAAAAAAAAAAAA".into(),
             device_name: "Laptop".into(),
             parents: Vec::new(),
+            parent_hashes: BTreeMap::new(),
             files: BTreeMap::from([(
                 "Essays/Plan.md".into(),
                 ManifestEntry::from_chunks(&[BlobId::from_bytes([3; 16])], b"# Plan\n"),
@@ -263,6 +271,7 @@ mod tests {
         let delta = DeltaManifest {
             v: MANIFEST_VERSION,
             parents: vec!["AAAAAAAAAAAAAAAAAAAAAAAAAA".into()],
+            parent_hashes: BTreeMap::from([("AAAAAAAAAAAAAAAAAAAAAAAAAA".into(), "0".repeat(64))]),
             key_epoch: 1,
             at: 42,
             device: "AAAAAAAAAAAAAAAAAAAAAA".into(),

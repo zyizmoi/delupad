@@ -719,9 +719,127 @@ fn epoch_body(epoch: u16, devices: &[&Client]) -> Vec<u8> {
         .iter()
         .map(|d| device_fingerprint_text(&d.ed_pub))
         .collect();
-    serde_json::json!({ "epoch": epoch, "remove": remove, "record": b64(&[epoch.to_be_bytes()[1]; 40]) })
+    // Every device a test makes stays unless removed, and the caller has read
+    // everything.
+    let keep: Vec<String> = (1..=9)
+        .map(|seed| device_fingerprint_text(&Client::new(seed).ed_pub))
+        .collect();
+    epoch_request(
+        epoch,
+        &remove,
+        &keep,
+        u64::MAX,
+        &[epoch.to_be_bytes()[1]; 40],
+    )
+}
+
+fn epoch_request(
+    epoch: u16,
+    remove: &[String],
+    keep: &[String],
+    after: u64,
+    record: &[u8],
+) -> Vec<u8> {
+    serde_json::json!({
+        "epoch": epoch,
+        "remove": remove,
+        "keep": keep,
+        "after": after,
+        "record": b64(record),
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn a_removal_made_from_a_stale_view_is_refused_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    let c = Client::new(3);
+    h.create_open(&mut a);
+    for other in [&b, &c] {
+        let body = serde_json::json!({
+            "ed_pub": b64(&other.ed_pub),
+            "x25519_pub": b64(&other.x_pub),
+        })
         .to_string()
-        .into_bytes()
+        .into_bytes();
+        let req = a.signed_at("POST", &h.vpath("/devices"), &body, h.now_ms);
+        assert_eq!(h.call(&req).status, 201);
+    }
+    let manifest = BlobId::from_bytes([70; 16]);
+    let sealed = h.seal_blob(manifest, Kind::Manifest, b"written by b");
+    let put = h.put(&mut b, manifest, &sealed);
+    assert_eq!(put.status, 201);
+    let seq = json(&put)["seq"].as_u64().expect("numbered");
+
+    let path = h.vpath("/epochs");
+    let [own, gone, third] = [&a, &b, &c].map(|d| device_fingerprint_text(&d.ed_pub));
+    let remove = [gone];
+    let everyone_else = [own.clone(), third];
+    let mut ask = |h: &mut Harness<S>, keep: &[String], after: u64| {
+        let body = epoch_request(2, &remove, keep, after, &[2; 40]);
+        let req = a.signed_at("POST", &path, &body, h.now_ms);
+        let resp = h.call(&req);
+        (resp.status, error_code(&resp))
+    };
+    // The caller has not read what the removed device sent.
+    assert_eq!(
+        ask(&mut h, &everyone_else, seq - 1),
+        (409, "changes_arrived".into())
+    );
+    // Held: it writes nothing more, so the next try cannot be raced again.
+    let late = BlobId::from_bytes([71; 16]);
+    let sealed = h.seal_blob(late, Kind::Manifest, b"one more");
+    let resp = h.put(&mut b, late, &sealed);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "removal_pending")
+    );
+    assert_eq!(
+        h.changes(&mut b, "since=0").status,
+        200,
+        "it may still read"
+    );
+    // A device that stays is not named: it would be left without the key.
+    let unnamed = [own];
+    assert_eq!(ask(&mut h, &unnamed, seq), (409, "devices_changed".into()));
+    assert_eq!(ask(&mut h, &everyone_else, seq), (201, String::new()));
+}
+
+fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/epochs");
+    let keep = [device_fingerprint_text(&a.ed_pub)];
+    let mut post = |h: &mut Harness<S>, epoch: u16, record: &[u8]| {
+        // A device the server never heard of: nothing to enrol first.
+        let gone = [b64(&[u8::try_from(epoch).unwrap(); 16])];
+        let body = epoch_request(epoch, &gone, &keep, 0, record);
+        assert!(body.len() <= delu_sync_server::adapter_support::body_cap_for("POST", &path));
+        let req = a.signed_at("POST", &path, &body, h.now_ms);
+        h.now_ms += 60_000;
+        h.call(&req).status
+    };
+    // A record for 512 devices kept, as many removed and their last changes.
+    let largest = 1 + 2 + 32 + 75 + 203 + 2 + 512 * 16 + 2 + 512 * 80 + 2 + 512 * 219 + 32 + 64;
+    assert_eq!(post(&mut h, 2, &vec![1; largest]), 201);
+    assert_eq!(post(&mut h, 3, &vec![1; 160 * 1024 + 1]), 400);
+    for epoch in 3..=20 {
+        assert_eq!(post(&mut h, epoch, &[1; 40]), 201);
+    }
+    let mut read = |h: &mut Harness<S>, since: u16| {
+        let listing = h.vpath(&format!("/epochs?since={since}"));
+        let req = a.signed_at("GET", &listing, b"", h.now_ms);
+        json(&h.call(&req))
+    };
+    let first = read(&mut h, 0);
+    assert_eq!(first["records"].as_array().map(Vec::len), Some(16));
+    assert_eq!(first["has_more"], true);
+    let rest = read(&mut h, 17);
+    assert_eq!(rest["records"].as_array().map(Vec::len), Some(3));
+    assert_eq!(rest["has_more"], false);
 }
 
 fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
@@ -1831,6 +1949,8 @@ conformance! {
     concurrent_manifests_both_sequence: concurrent_manifests_both_sequence_impl,
     revoke_then_reads_and_writes_stop: revoke_then_reads_and_writes_stop_impl,
     a_new_epoch_removes_and_refuses_old_keys: a_new_epoch_removes_and_refuses_old_keys_impl,
+    a_removal_made_from_a_stale_view_is_refused: a_removal_made_from_a_stale_view_is_refused_impl,
+    key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices: key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl,
     wrong_scope_device_is_refused: wrong_scope_device_is_refused_impl,
     pairing_happy_path_forged_wrap_and_wrong_secret: pairing_happy_path_forged_wrap_and_wrong_secret_impl,
     pairing_expires: pairing_expires_impl,
