@@ -4113,12 +4113,21 @@ impl Editor {
     /// ⌘V. Our own copies paste as DocxXML; other apps' HTML is converted;
     /// images win over their text fallback; plain text is read as Markdown.
     fn on_paste(&mut self, _: &k::Paste, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste(false, window, cx);
+        self.paste_action(false, window, cx);
     }
 
     /// ⌘⇧V 粘贴为纯文本: the characters as they are, no Markdown parsing.
     fn on_paste_plain(&mut self, _: &k::PastePlain, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste(true, window, cx);
+        self.paste_action(true, window, cx);
+    }
+
+    fn paste_action(&mut self, plain: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(target_family = "wasm") {
+            return crate::clipboard::web_paste(self, window, cx, move |e, item, window, cx| {
+                e.paste(Some(item), plain, window, cx);
+            });
+        }
+        self.paste(None, plain, window, cx);
     }
 
     /// The blocks a Copy as Markdown made here stands for, when `text` is that copy and the
@@ -4137,7 +4146,14 @@ impl Editor {
         })
     }
 
-    fn paste(&mut self, plain: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Pastes `given`, the item the platform handed over, or else what the clipboard holds.
+    fn paste(
+        &mut self,
+        given: Option<ClipboardItem>,
+        plain: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) {
             return;
         }
@@ -4147,7 +4163,7 @@ impl Editor {
         let item = if fake.is_some() {
             None
         } else {
-            cx.read_from_clipboard()
+            given.or_else(|| cx.read_from_clipboard())
         };
         let (text, meta, image) = match (&fake, &item) {
             (Some(f), _) => (
@@ -6287,21 +6303,18 @@ fn without_gone_pictures(blocks: Vec<Block>) -> Vec<Block> {
 }
 
 impl EntityInputHandler for Editor {
-    /// The web hands ⌘V here, text alone: a copy made here still comes back whole.
+    /// A paste the platform delivers itself (the web's `paste` event), read as ⌘V reads one.
+    /// Shift held with ⌘ or Ctrl is 粘贴为纯文本.
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = item.text() else {
+        if self.cd.dialog.is_some() {
             return;
-        };
-        if self.marked.is_none()
-            && self.guard(window, cx)
-            && let Some(blocks) = self.remembered(&text, cx)
-        {
-            self.core.paste_blocks(blocks);
-            self.slash = None;
-            self.changed(window, cx);
-        } else {
-            self.replace_text_in_range(None, &text, window, cx);
         }
+        if !keeps_carets(k::Paste.name()) {
+            self.core.clear_extras();
+        }
+        let m = window.modifiers();
+        let plain = m.shift && (m.platform || m.control);
+        self.paste(Some(item), plain, window, cx);
     }
 
     fn text_for_range(

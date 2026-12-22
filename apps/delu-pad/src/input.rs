@@ -634,17 +634,26 @@ impl TextField {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
-            if self.masked
-                && let Some(hook) = self.on_masked_paste.clone()
-                && hook(self, t.clone(), cx)
-            {
-                // the paste saved the key (or refused it): a send, once per press
-                crate::app::press_took(cx, window, crate::app::PressTook::Once);
-                return;
-            }
-            self.replace(self.sel.clone(), &t, cx);
+        if cfg!(target_family = "wasm") {
+            return crate::clipboard::web_paste(self, window, cx, |f, item, window, cx| {
+                EntityInputHandler::paste(f, item, window, cx);
+            });
         }
+        if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+            self.paste_text(&t, window, cx);
+        }
+    }
+
+    fn paste_text(&mut self, t: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.masked
+            && let Some(hook) = self.on_masked_paste.clone()
+            && hook(self, t.to_owned(), cx)
+        {
+            // the paste saved the key (or refused it): a send, once per press
+            crate::app::press_took(cx, window, crate::app::PressTook::Once);
+            return;
+        }
+        self.replace(self.sel.clone(), t, cx);
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
@@ -1034,18 +1043,15 @@ impl EntityInputHandler for TextField {
         self.replace_as(r, s, edit, cx);
     }
 
-    /// A paste the platform delivers itself (the web's `paste` event), not the Paste action.
+    /// A paste the platform delivers itself (the web's `paste` event): the Paste action's text,
+    /// the key field's hook included.
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = item.text() else {
             return;
         };
-        // the key field takes it as it takes a keyboard's whole-string commit
-        if self.masked {
-            return self.replace_text_in_range(None, &text, window, cx);
-        }
         self.pointer_hidden = true;
-        let r = compose_range(&self.text, &self.sel, self.marked.take(), None);
-        self.replace(r, &text, cx);
+        self.sel = compose_range(&self.text, &self.sel, self.marked.take(), None);
+        self.paste_text(&text, window, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -1401,6 +1407,26 @@ mod undo_tests {
             assert_eq!(configuration.input_action, action, "multiline {multiline}");
             assert_eq!(configuration.secret, masked);
         }
+    }
+
+    /// The key field takes the platform's own paste (the web's) as it takes ⌘V: the hook that
+    /// saves the key hears it, whatever the field held.
+    #[gpui::test]
+    fn the_platforms_paste_reaches_the_key_hook(cx: &mut gpui::TestAppContext) {
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+        let seen = got.clone();
+        field.update_in(cx, |f, window, cx| {
+            f.masked = true;
+            f.set_text("typed", cx);
+            f.on_masked_paste = Some(std::rc::Rc::new(move |_, key, _| {
+                seen.borrow_mut().push(key);
+                true
+            }));
+            let item = ClipboardItem::new_string("sk-pasted-1".into());
+            EntityInputHandler::paste(f, item, window, cx);
+        });
+        assert_eq!(*got.borrow(), ["sk-pasted-1"]);
     }
 
     /// Undo after typing over a selection and pasting, by real key presses: the paste is one

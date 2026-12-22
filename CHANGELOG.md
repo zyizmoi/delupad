@@ -32,13 +32,16 @@ the builds where it is on.
   how many differ. After "Not now", turning sync on shows the same sheet again.
 - **Shift+Return is saved as a plain Markdown line break** (a backslash at the
   end of the line) instead of `<br>`, so other apps read it the same way. Lines
-  that end in one open as one paragraph. Older files open as before.
+  that end in one open as one paragraph. Older files open as before, and their
+  `<br>` stays. 0.2.0 beta 5 and older show the new break as a backslash at the
+  end of a line.
 - **Markdown you copy or download holds nothing other apps cannot use.** Empty
   paragraphs are blank lines, not `&nbsp;`. Text-only downloads and Copy as
   Markdown keep a picture's caption as words and leave out the link to it;
   Delupad says when it did. Pasting the copy back into Delupad brings the picture.
 - **Front matter typed at the top of a note is kept as properties.** Type
-  `---`, your `key: value` lines and `---`; Undo takes it back.
+  `---`, your `key: value` lines and `---`, with each key starting in a small
+  letter (`title:`, not `Title:`); Undo takes it back.
 
 ### Fixed
 
@@ -60,8 +63,13 @@ the builds where it is on.
   any notes.
 - Formulas show `<`, `>` and `&` again. They were left out, so `$a < b$` was
   drawn as "a b".
+- Web: Cmd+V and Ctrl+V paste again, with formatting and pictures, in a note,
+  a text field and the key field. So do Paste in the right-click menu and the
+  key buttons in Settings, which may first ask the browser for the clipboard.
 - Copy as Markdown no longer writes where the library sits on your device into
-  the text.
+  the text. Copying a drawing (SVG) no longer puts its file's location in the
+  formatted copy.
+- Editing a line that ends in two spaces keeps that line break.
 - A formula saved next to Chinese or Japanese text, or with spaces inside its
   dollar signs, opens as a formula again.
 - The block menu opened on one of several selected blocks acts on all of them,

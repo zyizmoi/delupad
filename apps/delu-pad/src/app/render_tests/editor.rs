@@ -215,6 +215,48 @@ fn front_matter_typed_at_the_top_is_saved_as_properties(cx: &mut TestAppContext)
     );
 }
 
+/// A paste the platform delivers itself (the web's `paste` event) is read as ⌘V reads one:
+/// Markdown, formatted text and pictures, not characters typed in.
+#[gpui::test]
+fn the_platforms_own_paste_reads_what_a_paste_reads(cx: &mut TestAppContext) {
+    use delu_doc::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let paste = |item: gpui::ClipboardItem, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ed.update(cx, |e, cx| {
+                window.focus(&e.focus_handle(cx), cx);
+                gpui::EntityInputHandler::paste(e, item, window, cx);
+            })
+        });
+        draw(cx, &ws, (1440., 900.));
+    };
+    paste(
+        gpui::ClipboardItem::new_string("## A heading\n\n- **bold** item".into()),
+        cx,
+    );
+    ed.read_with(cx, |e, _| {
+        let blocks = &e.core.doc.blocks;
+        assert!(matches!(
+            blocks[0].kind,
+            BlockKind::Heading { level: 2, .. }
+        ));
+        assert_eq!(blocks[1].kind, BlockKind::Bullet);
+        assert_eq!(blocks[1].text.text, "bold item");
+    });
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\x0aIDATx\x9cc\0\x01\0\0\x05\0\x01\x0d\x0a\x2d\xb4\0\0\0\0IEND\xaeB\x60\x82";
+    let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.to_vec());
+    paste(gpui::ClipboardItem::new_image(&picture), cx);
+    ed.read_with(cx, |e, _| {
+        let mut pictures = 0;
+        e.core.doc.for_each_block(|b| {
+            pictures += usize::from(matches!(b.kind, BlockKind::Image { .. }));
+        });
+        assert_eq!(pictures, 1);
+    });
+}
+
 /// Copy as Markdown leaves a picture's words, never its path; pasted back here, the picture.
 #[gpui::test]
 fn copy_as_markdown_brings_the_picture_back_here_only(cx: &mut TestAppContext) {
