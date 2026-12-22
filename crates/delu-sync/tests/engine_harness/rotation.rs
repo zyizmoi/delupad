@@ -599,6 +599,15 @@ enum Step {
     Backup,
     /// The server goes back to the last backup.
     Restore,
+    /// A dishonest server takes what a removed device writes, on a copy from
+    /// before the removal, and shows it as its own.
+    PassOn {
+        which: usize,
+        /// Every device still here syncs first, so all have heard.
+        heard_first: bool,
+    },
+    /// The server shows again what it passed on before.
+    Replay(usize),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -612,6 +621,9 @@ fn step() -> impl Strategy<Value = Step> {
         1 => device().prop_map(Step::Add),
         1 => Just(Step::Backup),
         1 => Just(Step::Restore),
+        3 => (device(), any::<bool>())
+            .prop_map(|(which, heard_first)| Step::PassOn { which, heard_first }),
+        1 => device().prop_map(Step::Replay),
     ]
 }
 
@@ -725,15 +737,26 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     /// Edits, rounds, cut rounds, removals (some with the reply lost), new
-    /// devices and restored servers in any order: the devices left converge,
-    /// every line they wrote is on each of them, and what they write at the
-    /// end opens with nothing a removed device holds.
+    /// devices, restored servers and a server that passes on and replays what
+    /// removed devices write, in any order: the devices left converge, every
+    /// line they wrote is on each of them, what they write at the end opens
+    /// with nothing a removed device holds, and no line a removed device wrote
+    /// after every device had heard of its removal is on any of them.
+    // Reason: one list of steps and what must hold after any of them.
+    #[allow(clippy::too_many_lines)]
     #[test]
     fn removals_among_edits_lose_nothing(steps in prop::collection::vec(step(), 1..24)) {
         let mut w = World::new(3);
         let mut gone = vec![false; 3];
         let mut written: Vec<(usize, String)> = Vec::new();
         let mut backup = w.h.backup();
+        let mut removed_at_backup = gone.clone();
+        // Each removed device and the server as it was before its removal.
+        let mut forks: Vec<(usize, MemoryStore)> = Vec::new();
+        let mut shown = Vec::new();
+        // A restore from before its removal lets a device back in.
+        let mut back_in = std::collections::BTreeSet::new();
+        let mut late: Vec<(usize, String)> = Vec::new();
         for (n, step) in steps.into_iter().enumerate() {
             let count = gone.len();
             match step {
@@ -759,12 +782,48 @@ proptest! {
                     if by == target || gone[by] || gone[target] {
                         continue;
                     }
+                    let fork = w.h.backup();
                     w.h.server.lock().unwrap().lose_removal_reply = lost_reply;
                     let before = w.server_epoch();
                     let _ = w.try_remove(by, target);
                     w.h.server.lock().unwrap().lose_removal_reply = false;
                     // The server did it, heard or not.
                     gone[target] = w.server_epoch() > before;
+                    if gone[target] {
+                        forks.push((target, fork));
+                    }
+                }
+                Step::PassOn { which, heard_first } if !forks.is_empty() => {
+                    if heard_first {
+                        for h in (0..count).filter(|h| !gone[*h]) {
+                            let _ = w.round(h);
+                        }
+                    }
+                    let at = which % forks.len();
+                    let (d, fork) = (forks[at].0, forks[at].1.clone());
+                    let fingerprint = w.fingerprint(d);
+                    let heard = (0..count)
+                        .filter(|h| !gone[*h])
+                        .all(|h| w.noted_removed(h).contains(&fingerprint));
+                    let line = format!("late{n}from{d}");
+                    let written_now = w.pass_on(&fork, |w| {
+                        let text = format!("{}\n{line}\n", w.read(d, "shared.md"));
+                        w.write(d, "shared.md", &text);
+                        let _ = w.round(d);
+                        forks[at].1 = w.h.backup();
+                    });
+                    if !written_now.is_empty() {
+                        let rows = w.missing_from_server(&forks[at].1);
+                        w.inject(&rows);
+                        shown.push(rows);
+                        if heard {
+                            late.push((d, line));
+                        }
+                    }
+                }
+                Step::Replay(which) if !shown.is_empty() => {
+                    // Again, or after a restore took it away.
+                    w.inject(&shown[which % shown.len()]);
                 }
                 Step::Add(by) if count < MOST_DEVICES && !gone[by % count] => {
                     if w.round(by % count).is_ok() {
@@ -773,8 +832,20 @@ proptest! {
                         let _ = w.round(new);
                     }
                 }
-                Step::Backup => backup = w.h.backup(),
-                Step::Restore => w.h.restore(&backup),
+                Step::Backup => {
+                    backup = w.h.backup();
+                    removed_at_backup.clone_from(&gone);
+                }
+                Step::Restore => {
+                    w.h.restore(&backup);
+                    // What was written on top of the history now lost would
+                    // stop any device, whoever had written it.
+                    forks.clear();
+                    shown.clear();
+                    back_in.extend((0..count).filter(|d| {
+                        gone[*d] && !removed_at_backup.get(*d).copied().unwrap_or(false)
+                    }));
+                }
                 _ => {}
             }
         }
@@ -804,6 +875,12 @@ proptest! {
 
         for &d in &honest {
             let text = w.files_text(d);
+            for (by, line) in &late {
+                prop_assert!(
+                    back_in.contains(by) || !text.contains(line.as_str()),
+                    "{d} took {line} from a removed device: {text}"
+                );
+            }
             for (by, line) in &written {
                 if !gone[*by] {
                     prop_assert!(text.contains(line.as_str()), "{d} lost {line}: {text}");
