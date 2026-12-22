@@ -86,6 +86,9 @@ impl FsVault {
     fn list_now(&self, prefix: &str) -> Result<Vec<VaultPath>, PortError> {
         let prefix = prefix.trim_end_matches('/');
         if prefix.is_empty() {
+            // A folder that is gone (unmounted, moved) is not an empty vault: a caller would
+            // read "no files" as "every file was deleted".
+            fs::metadata(&self.root).map_err(|e| port_error("", &e))?;
             return files_under(&self.root, &self.root, "");
         }
         let folder = VaultPath::new(prefix)?;
@@ -336,6 +339,14 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let vault = FsVault::open(&dir).expect("vault");
         (dir, vault)
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_an_error_not_an_empty_vault() {
+        use futures::executor::block_on;
+        let (dir, vault) = vault();
+        std::fs::remove_dir_all(&dir).expect("remove");
+        assert!(block_on(vault.list("")).is_err());
     }
 
     #[test]
