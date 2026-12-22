@@ -93,22 +93,23 @@ pub(crate) fn word_filter(word: CardWord) -> Filter {
     }
 }
 
-/// The line types of a card's pair: its one home, and the kinds it is within it. A
-/// disagreement is its own home.
+/// The line types of a card's pair: its one home, and the kinds it is within it.
+/// Disagreeing is both the home and the kind, and a line that cites is a citation wherever
+/// it lives.
 pub(crate) fn card_bits(card: &Card) -> u16 {
+    let cites = if card.line().iter().any(|r| r.0 == EdgeType::Cites) {
+        Filter::Cites.bit()
+    } else {
+        0
+    };
     let home = match Group::of(card) {
-        Group::Tensions => return Filter::Pulls.bit(),
+        Group::Tensions => return Filter::Pulls.bit() | cites,
         Group::Similar => Filter::Similar,
         Group::Links => Filter::Links,
     };
     let kind = match word_filter(card.word()) {
         f if f.is_home() => 0,
         f => f.bit(),
-    };
-    let cites = if card.line().iter().any(|r| r.0 == EdgeType::Cites) {
-        Filter::Cites.bit()
-    } else {
-        0
     };
     home.bit() | kind | cites
 }
@@ -2425,6 +2426,8 @@ mod tests {
                 assert_eq!(under, [Some(home)], "{set:07b}");
                 // every bit of a line has to be on for it to show
                 let bits = card_bits(card);
+                let cites = card.line().iter().any(|r| r.0 == EdgeType::Cites);
+                assert_eq!(bits & Filter::Cites.bit() != 0, cites, "{set:07b}");
                 for f in Filter::ALL.into_iter().filter(|f| bits & f.bit() != 0) {
                     assert!(!in_filter(card, ALL_ON & !f.bit()), "{set:07b}: {f:?}");
                 }
