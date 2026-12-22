@@ -63,6 +63,8 @@ fn delu_prefs(on: bool, root: &std::path::Path) {
         p.delu_keep_both = false;
         p.delu_deleting = false;
         p.delu_server_own = String::new();
+        // The restored-server tests point the app at their server.
+        p.delu_vault_origin = String::new();
     });
 }
 
