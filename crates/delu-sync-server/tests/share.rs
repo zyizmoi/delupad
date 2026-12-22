@@ -537,14 +537,14 @@ async fn limits_refuse_and_leave_the_last_good_copy() {
 
     // Bytes a day: each manifest is a little over 16 KiB.
     server.pass(60_000);
-    let mut served = 0;
+    let mut opened = 0;
     loop {
         server.pass(60_000);
         if server.get(&path).await.status == 429 {
             break;
         }
-        served += 1;
-        assert!(served < 10, "no daily cap");
+        opened += 1;
+        assert!(opened < 10, "no daily cap");
     }
     server.pass(24 * 3_600_000);
     assert_eq!(server.get(&path).await.status, 200);

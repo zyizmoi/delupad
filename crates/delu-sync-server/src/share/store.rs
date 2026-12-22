@@ -420,7 +420,8 @@ impl ShareStore {
             record: next.record.clone(),
             pieces: next.pieces.clone(),
         };
-        let text = serde_json::to_vec(&current).map_err(|_| io::ErrorKind::InvalidData)?;
+        let text = serde_json::to_vec(&current)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
         create_private_dir(&self.dir(link))?;
         replace(&self.dir(link).join("current"), &text)?;
         // What only the old version used goes now. A reader caught in between asks again.

@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 delu-share.workspace = true
-wasm-bindgen.workspace = true
+wasm-bindgen = "0.2"
 
 # Its own table: what `wasm-bindgen` writes for an export is unsafe to the compiler.
 [lints.rust]
