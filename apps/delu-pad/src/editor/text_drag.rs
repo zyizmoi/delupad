@@ -4713,7 +4713,6 @@ impl Editor {
         };
         if let Some((p, row_end)) = self.pos_at(d.press) {
             self.set_caret_at(p, row_end, false);
-            self.goal_x = None;
         }
         self.drag_at = None;
         self.drag_scrolled = None;
@@ -4852,7 +4851,6 @@ impl Editor {
             if d.phase == Phase::Armed {
                 if let Some((p, row_end)) = self.pos_at(at) {
                     self.set_caret_at(p, row_end, false);
-                    self.goal_x = None;
                 }
             } else if let Some(target) = target {
                 let source = (d.source.anchor, d.source.head);

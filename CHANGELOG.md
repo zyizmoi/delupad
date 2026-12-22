@@ -27,6 +27,7 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Shift+click at the end of a wrapped line leaves the caret on that line.
 - Clicking a passage with a sync conflict no longer selects everything from the old caret to it.
 - After typing, deleting or undoing, the Up and Down keys start from where the caret is, not from an older column.
+- After a long press selects a word on a touch screen, the Up and Down keys move from that word.
 
 ### Added
 

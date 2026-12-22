@@ -2147,6 +2147,7 @@ impl Editor {
         self.core.clear_block_sel();
         self.core.cell_sel = None;
         self.caret_row_end = None;
+        self.goal_x = None;
         self.core.pending_marks = None;
         self.core.break_coalescing();
     }
@@ -3255,6 +3256,8 @@ impl Editor {
                 return;
             }
             let len = self.core.len_of(h.block);
+            // The block's edge is on the way, not a new place: the column stays.
+            let kept = self.goal_x;
             // At the edge of a block Shift+↑/↓ goes to the block edge first, then into block selection.
             if us[i].text && !down && h.offset > 0 {
                 self.set_caret(Pos::new(h.block, 0), true);
@@ -3263,6 +3266,7 @@ impl Editor {
             } else {
                 self.core.extend_into_blocks(down);
             }
+            self.goal_x = kept;
             return;
         }
         // In a 表格, ↑/↓ out of a cell keep its column instead of the reading order.
@@ -3286,7 +3290,6 @@ impl Editor {
                 drop(cache);
                 let id = self.core.trailing_line();
                 self.set_caret(Pos::new(id, 0), false);
-                self.goal_x = None;
                 return;
             }
             None if down => Pos::new(h.block, self.core.len_of(h.block)),
@@ -3298,7 +3301,6 @@ impl Editor {
     }
 
     fn line_edge(&mut self, end: bool, extend: bool) {
-        self.goal_x = None;
         let h = self.core.sel.head;
         let (o, at_row_end) = {
             let cache = self.cache.borrow();
@@ -3376,7 +3378,6 @@ impl Editor {
     /// ⌘↑ ⌘↓: the title's start, or the note's end.
     fn note_edge(&mut self, end: bool) {
         self.core.clear_block_sel();
-        self.goal_x = None;
         let to = if end {
             self.core
                 .units()
@@ -5098,7 +5099,6 @@ impl Editor {
             self.arm_text_drag(pos, ev.position, window, cx);
             return cx.notify();
         }
-        self.goal_x = None;
         if ev.modifiers.shift {
             self.set_caret_at(pos, at_row_end, true);
             self.cell_drag_to(ev.position, cx);
@@ -5258,7 +5258,6 @@ impl Editor {
                     return;
                 }
                 window.focus(&self.focus, cx);
-                self.goal_x = None;
                 self.slash = None;
                 self.marked = None;
                 self.select(self.word_around(pos, at_row_end, ev.position));
@@ -6220,7 +6219,6 @@ impl EntityInputHandler for Editor {
             anchor: Pos::new(block, anchor),
             head: Pos::new(block, head),
         };
-        self.goal_x = None;
         self.toolbar_hidden = anchor == head;
         self.changed(window, cx);
     }
