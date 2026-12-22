@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use super::dsync::platform_random;
 use delu_crypt::{PairContext, VaultId, device_fingerprint};
-use delu_sync::client::{Client, ClientConfig, DeviceIdentity};
+use delu_sync::client::{Client, ClientConfig, DeviceIdentity, RemovedDevice};
 use gpui::*;
 
-use super::dsync::{DeluFailure, Ports, ServerDevice};
+use super::dsync::{DeluFailure, EngineCall, Ports, ServerDevice};
 use super::model::{Item, ItemKind, Status};
 #[cfg(not(target_family = "wasm"))]
 use super::native::{shared_secrets, shared_secrets_if_opened};
@@ -631,11 +631,13 @@ impl Workspace {
                         format!("delu-remove-device-{}", dev.fingerprint),
                         "Remove\u{2026}",
                     )
-                    .on_click(cx.listener(move |_w, _, _, cx| {
+                    .on_click(cx.listener(move |w, _, _, cx| {
                         let ui2 = cx.global_mut::<SyncUi>();
                         ui2.remove_target = Some(target.clone());
+                        ui2.remove_unlisted = None;
                         ui2.sheet = DeluSheet::RemoveDevice;
                         ui2.delu_error = None;
+                        w.dsync_remove_check(cx);
                         cx.notify();
                     }))
                     .into_any_element()
@@ -751,42 +753,25 @@ impl Workspace {
     }
 
     /// The server went back in time: what happened, what the press does, and
-    /// any removed device to deal with before it.
+    /// which removed devices it removes again.
     fn dsync_went_back_row(
         &self,
         back: &[delu_sync::client::RemovedDevice],
         busy: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Merging sends what is new here, so it waits for a removal to end.
+        // A merge removes and sends, so it waits for a removal to end.
         let busy = busy || cx.global::<SyncUi>().busy;
         let names: Vec<&str> = back.iter().map(|d| d.name.as_str()).collect();
-        let mut buttons = Vec::new();
-        if !back.is_empty() {
-            buttons.push(
-                crate::settings::button(
-                    "delu-remove-again",
-                    if back.len() == 1 {
-                        "Remove it again"
-                    } else {
-                        "Remove them again"
-                    },
-                )
-                .debug_name("delu-remove-again")
-                .disabled(busy)
-                .on_click(cx.listener(|w, _, _, cx| w.dsync_remove_again(cx)))
-                .into_any_element(),
-            );
-        }
-        buttons.push(
+        let mut buttons = vec![
             crate::settings::button("delu-merge", "Merge and sync")
                 .debug_name("delu-merge")
                 .disabled(busy)
                 .on_click(cx.listener(|w, _, _, cx| {
-                    w.dsync_server_went_back(super::dsync::ServerCall::Merge, cx);
+                    w.dsync_server_went_back(EngineCall::Merge, cx);
                 }))
                 .into_any_element(),
-        );
+        ];
         if back.is_empty() {
             buttons.push(
                 Button::link("delu-see-devices")
@@ -921,18 +906,40 @@ impl Workspace {
                     target.name.clone()
                 };
                 let busy = ui.busy;
+                let waiting = ui.remove_unlisted.is_none() || self.sync.native.delu_running;
+                let add_again = ui
+                    .remove_unlisted
+                    .as_deref()
+                    .and_then(super::model::add_again_sentence);
+                let mut body = vec![ink(super::model::remove_sentence(&name)).into_any_element()];
+                body.extend(add_again.map(|line| ink(line).into_any_element()));
+                body.push(dim(super::model::RECOVERY_KEY_THERE).into_any_element());
+                body.push(err_el.unwrap_or_else(|| div().into_any_element()));
                 Some(DialogSpec {
                     title: format!("Remove {name}?"),
                     description: None,
                     width: 448.,
                     alert: true,
-                    body: vec![
-                        ink(format!("{name} can no longer sync, starting now. It keeps whatever it already downloaded. Removing it cannot reach into a device you do not have, and it can still read copies it already has. It cannot re-join by recovery: that needs your recovery key, which devices never store. Keep that key like a vault key.")).into_any_element(),
-                        err_el.unwrap_or_else(|| div().into_any_element()),
-                    ],
-                    footer: div().flex().items_center().gap(px(8.)).flex_wrap()
-                        .child(Button::ghost("delu-remove-cancel").sized(ButtonSize::Sm).label("Cancel").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                        .child(Button::destructive("delu-remove-confirm").sized(ButtonSize::Sm).label("Remove device").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_remove_confirm(cx))))
+                    body,
+                    footer: div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .flex_wrap()
+                        .child(
+                            Button::ghost("delu-remove-cancel")
+                                .sized(ButtonSize::Sm)
+                                .label("Cancel")
+                                .disabled(busy)
+                                .on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))),
+                        )
+                        .child(
+                            Button::destructive("delu-remove-confirm")
+                                .sized(ButtonSize::Sm)
+                                .label("Remove device")
+                                .disabled(busy || waiting)
+                                .on_click(cx.listener(|w, _, _, cx| w.dsync_remove_confirm(cx))),
+                        )
                         .into_any_element(),
                 })
             }
@@ -2321,9 +2328,8 @@ impl Workspace {
 
     /// Runs one of the two calls of a device whose server went back. A merge
     /// that lands lets rounds run again; the next one sends what is new here.
-    fn dsync_server_went_back(&mut self, call: super::dsync::ServerCall, cx: &mut Context<Self>) {
-        use super::dsync::ServerCall;
-        let merging = call == ServerCall::Merge;
+    fn dsync_server_went_back(&mut self, call: EngineCall, cx: &mut Context<Self>) {
+        let merging = call == EngineCall::Merge;
         if merging && (self.sync.native.delu_running || !self.flush(cx)) {
             return;
         }
@@ -2343,7 +2349,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
                 let state = super::dsync::platform_state_store();
-                super::dsync::server_went_back(
+                super::dsync::engine_call(
                     &ports,
                     secrets.as_ref(),
                     &state,
@@ -2386,55 +2392,6 @@ impl Workspace {
             });
         })
         .detach();
-    }
-
-    /// Removes again the devices a restored server let back in, before
-    /// anything is sent to it.
-    fn dsync_remove_again(&mut self, cx: &mut Context<Self>) {
-        let p = prefs::get();
-        let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
-            return;
-        };
-        let fingerprints: Vec<String> = self
-            .sync
-            .native
-            .delu_went_back
-            .iter()
-            .flatten()
-            .map(|d| d.fingerprint.clone())
-            .collect();
-        if fingerprints.is_empty() || cx.global::<SyncUi>().busy {
-            return;
-        }
-        cx.global_mut::<SyncUi>().busy = true;
-        let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
-        let config = self.dsync_config(None);
-        cx.spawn(async move |this, cx| {
-            let result = off_ui!(cx, async move {
-                super::dsync::remove_devices(
-                    &ports,
-                    secrets.as_ref(),
-                    &config,
-                    vault_id,
-                    &fingerprints,
-                )
-                .await
-            })
-            .await;
-            let _ = this.update(cx, |w, cx| {
-                cx.global_mut::<SyncUi>().busy = false;
-                if let Err(f) = result {
-                    let why = f.sentence(&prefs::get().delu_host());
-                    w.show_toast_kind(crate::ui::ToastKind::Error, &why, cx);
-                }
-                w.dsync_refresh_devices(cx);
-                w.dsync_server_went_back(super::dsync::ServerCall::ReturnedDevices, cx);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     /// Brings the device list to the top of the settings page.
@@ -2645,7 +2602,7 @@ impl Workspace {
             // may not have loaded it yet.
             super::ui::ensure_ui(cx);
             self.dsync_refresh_devices(cx);
-            self.dsync_server_went_back(super::dsync::ServerCall::ReturnedDevices, cx);
+            self.dsync_server_went_back(EngineCall::ReturnedDevices, cx);
         }
         self.dsync_arm_retry(cx);
         // A round may have pulled a new format.json: re-check the gate once.
@@ -3178,6 +3135,7 @@ impl Workspace {
                     name: "Pixel 9".into(),
                     is_own: false,
                 });
+                ui.remove_unlisted = Some(Vec::new());
             }
             14 => {
                 ui.sheet = DeluSheet::Consent;
@@ -3256,8 +3214,8 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let joined = off_ui!(cx, async move {
                 let mut rng = platform_random();
-                let identity =
-                    DeviceIdentity::load_or_create(secrets.as_ref(), &mut rng, vault_id).await?;
+                // New keys each join: a removed device's keys stay out.
+                let identity = DeviceIdentity::generate(&mut rng)?;
                 let mut client = Client::try_new(
                     ports.http.as_ref(),
                     secrets.as_ref(),
@@ -3498,53 +3456,132 @@ impl Workspace {
         cx.notify();
     }
 
-    fn dsync_remove_confirm(&mut self, cx: &mut Context<Self>) {
+    /// Finds which devices the open sheet's removal would leave without the
+    /// new key, to name them before the press.
+    fn dsync_remove_check(&mut self, cx: &mut Context<Self>) {
         let Some(target) = cx.global::<SyncUi>().remove_target.clone() else {
             return;
         };
-        if cx.global::<SyncUi>().busy {
-            return;
-        }
         let p = prefs::get();
-        let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
+        let (Some(root), Ok(vault_id)) = (
+            self.dsync_effective_root(),
+            p.delu_vault_id.parse::<VaultId>(),
+        ) else {
             return;
         };
-        cx.global_mut::<SyncUi>().busy = true;
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
-        let config = self.dsync_config(None);
-        let fingerprint = target.fingerprint.clone();
+        let gone = target.fingerprint.clone();
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
-                super::dsync::remove_devices(
+                let state = super::dsync::platform_state_store();
+                super::dsync::engine_call(
                     &ports,
                     secrets.as_ref(),
-                    &config,
+                    &state,
+                    &p,
+                    &root,
                     vault_id,
-                    &[fingerprint],
+                    EngineCall::Unlisted(vec![gone]),
                 )
                 .await
             })
             .await;
-            let _ = this.update(cx, |w, cx| match result {
-                Ok(()) => {
-                    let ui = cx.global_mut::<SyncUi>();
-                    ui.busy = false;
-                    ui.sheet = DeluSheet::None;
-                    ui.remove_target = None;
-                    cx.notify();
-                    w.dsync_refresh_devices(cx);
-                    if w.sync.native.delu_went_back.is_some() {
-                        w.dsync_server_went_back(super::dsync::ServerCall::ReturnedDevices, cx);
+            let _ = this.update(cx, |_w, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                if ui.remove_target.as_ref() != Some(&target) {
+                    return;
+                }
+                let names = result
+                    .unwrap_or_else(|e| {
+                        crate::logging::write(&format!("Delu Sync, device check: {e}"));
+                        Vec::new()
+                    })
+                    .into_iter()
+                    .map(|device| {
+                        ui.devices
+                            .iter()
+                            .find(|d| d.fingerprint == device.fingerprint && !d.name.is_empty())
+                            .map_or_else(
+                                || super::dsync::fingerprint_display(&device.fingerprint),
+                                |d| d.name.clone(),
+                            )
+                    })
+                    .collect();
+                ui.remove_unlisted = Some(names);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn dsync_remove_confirm(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = cx.global::<SyncUi>().remove_target.clone() else {
+            return;
+        };
+        if cx.global::<SyncUi>().busy || self.sync.native.delu_running || self.git_running() {
+            return;
+        }
+        let p = prefs::get();
+        let (Some(root), Ok(vault_id)) = (
+            self.dsync_effective_root(),
+            p.delu_vault_id.parse::<VaultId>(),
+        ) else {
+            return;
+        };
+        if !self.flush(cx) {
+            return;
+        }
+        cx.global_mut::<SyncUi>().busy = true;
+        self.sync.native.delu_running = true;
+        self.sync.status = Status::Syncing;
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let at = super::ui::now_secs_pub();
+        let gone = RemovedDevice {
+            fingerprint: target.fingerprint,
+            name: target.name,
+        };
+        cx.spawn(async move |this, cx| {
+            let (round, removed) = off_ui!(cx, async move {
+                // A round first: it publishes the device list the others
+                // check the removal against. One that cannot finish does not
+                // stop the removal.
+                let round =
+                    super::dsync::run_round(&ports, secrets.as_ref(), &p, &root, vault_id, false)
+                        .await;
+                let state = super::dsync::platform_state_store();
+                let removed = super::dsync::engine_call(
+                    &ports,
+                    secrets.as_ref(),
+                    &state,
+                    &p,
+                    &root,
+                    vault_id,
+                    EngineCall::Remove(vec![gone]),
+                )
+                .await;
+                (round, removed)
+            })
+            .await;
+            let _ = this.update(cx, |w, cx| {
+                w.dsync_round_done(round, at, cx);
+                let ui = cx.global_mut::<SyncUi>();
+                ui.busy = false;
+                match removed {
+                    Ok(_) => {
+                        ui.sheet = DeluSheet::None;
+                        ui.remove_target = None;
+                        w.dsync_refresh_devices(cx);
+                        // Publishes the list without it, under the new key.
+                        w.dsync_run(cx);
                     }
-                    w.dsync_run(cx);
+                    Err(e) => {
+                        let f = super::dsync::failure_of_engine(&e);
+                        ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
+                    }
                 }
-                Err(f) => {
-                    let ui = cx.global_mut::<SyncUi>();
-                    ui.busy = false;
-                    ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();

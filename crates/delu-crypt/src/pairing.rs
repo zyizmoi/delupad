@@ -17,11 +17,11 @@
 //!   Sealed form: `nonce(24) | ciphertext`, AAD `label || vault || pairing || 0x01`,
 //!   cipher key `HKDF(pair_key, label || 0x01)` — the `pair_key` itself is never a
 //!   cipher or MAC key directly (review M3).
-//! - Wrap plaintext: `VK(32) | key_epoch u16 | head_manifest_id(16)` (50 bytes).
+//! - Wrap plaintext: `VK(32) | key_epoch u16 | head_manifest_id(16) | recovery_public(32)` (82 bytes).
 //!   Wrap key: `HKDF(X25519(a_eph, joiner_eph) || X25519(a_eph, joiner_static), "delu-sync-pair-wrap-v1" || vault || pairing || joiner_eph_pub || joiner_x_pub || approver_eph_pub)`
 //!   — both Diffie-Hellman results, so a recorded wrap is useless once the joiner
 //!   drops its ephemeral secret (review I2).
-//!   Sealed form (347 bytes): `version u8(1) | approver_ed(32) | approver_eph(32) | joiner_ed(32) | joiner_x(32) | joiner_eph(32) | nonce(24) | ciphertext(66) | mac(32) | sig(64)`.
+//!   Sealed form (379 bytes): `version u8(2) | approver_ed(32) | approver_eph(32) | joiner_ed(32) | joiner_x(32) | joiner_eph(32) | nonce(24) | ciphertext(98) | mac(32) | sig(64)`.
 //!   The joiner public keys ride in the signed prefix: MAC and signature cover
 //!   exactly who was enrolled. MAC: `HMAC(HKDF(pair_key, wrap_label || 0x02), wrap_label || vault || pairing || prefix)`
 //!   where `prefix` is everything before the MAC. Signature: Ed25519 over
@@ -60,11 +60,12 @@ pub const PAIR_WRAP_LABEL: &[u8] = b"delu-sync-pair-wrap-v1";
 /// Join payload version.
 pub const JOIN_VERSION: u8 = 1;
 /// Wrap payload version.
-pub const WRAP_VERSION: u8 = 1;
+pub const WRAP_VERSION: u8 = 2;
 /// Longest device name a join message can carry, in bytes.
 pub const MAX_DEVICE_NAME_LEN: usize = 128;
-const WRAP_TRANSPORT_LEN: usize = 1 + 32 + 32 + 32 + 32 + 32 + 24 + 66 + 32 + 64;
-const WRAP_PREFIX_LEN: usize = 1 + 32 + 32 + 32 + 32 + 32 + 24 + 66;
+const WRAP_PLAINTEXT_LEN: usize = 32 + 2 + 16 + 32;
+const WRAP_PREFIX_LEN: usize = 1 + 32 + 32 + 32 + 32 + 32 + 24 + WRAP_PLAINTEXT_LEN + 16;
+const WRAP_TRANSPORT_LEN: usize = WRAP_PREFIX_LEN + 32 + 64;
 /// Approver-hello version (manual entry, review M4).
 pub const HELLO_VERSION: u8 = 1;
 
@@ -328,19 +329,22 @@ pub struct WrapPayload {
     pub epoch: u16,
     /// The head manifest the approver had applied (the joiner's rollback anchor).
     pub head_manifest_id: BlobId,
+    /// The recovery public key, which every later vault key is wrapped to.
+    pub recovery_public: [u8; 32],
 }
 
 impl WrapPayload {
     fn to_plaintext(&self) -> Zeroizing<Vec<u8>> {
-        let mut out = Vec::with_capacity(50);
+        let mut out = Vec::with_capacity(WRAP_PLAINTEXT_LEN);
         out.extend_from_slice(self.vault_key.as_bytes().as_slice());
         out.extend_from_slice(&self.epoch.to_be_bytes());
         out.extend_from_slice(&self.head_manifest_id.as_bytes());
+        out.extend_from_slice(&self.recovery_public);
         Zeroizing::new(out)
     }
 
     fn from_plaintext(plaintext: &[u8]) -> Result<Self, Error> {
-        if plaintext.len() != 50 {
+        if plaintext.len() != WRAP_PLAINTEXT_LEN {
             return Err(Error::BadPairingPayload);
         }
         let mut vk = Zeroizing::new([0u8; 32]);
@@ -349,10 +353,13 @@ impl WrapPayload {
         epoch_bytes.copy_from_slice(plaintext.get(32..34).ok_or(Error::BadPairingPayload)?);
         let mut head = [0u8; 16];
         head.copy_from_slice(plaintext.get(34..50).ok_or(Error::BadPairingPayload)?);
+        let mut recovery_public = [0u8; 32];
+        recovery_public.copy_from_slice(plaintext.get(50..).ok_or(Error::BadPairingPayload)?);
         Ok(Self {
             vault_key: VaultKey::from_zeroizing(vk),
             epoch: u16::from_be_bytes(epoch_bytes),
             head_manifest_id: BlobId::from_bytes(head),
+            recovery_public,
         })
     }
 }
@@ -891,6 +898,7 @@ mod tests {
             vault_key: VaultKey::from_bytes([9; 32]),
             epoch: 4,
             head_manifest_id: BlobId::from_bytes([8; 16]),
+            recovery_public: [7; 32],
         };
         Fixture {
             ctx,

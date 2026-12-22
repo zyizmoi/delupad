@@ -42,6 +42,9 @@ pub enum StoreError {
     /// A pairing session with this id already exists in the vault.
     #[error("pairing exists")]
     PairingExists,
+    /// The key record is not for the next epoch.
+    #[error("key epoch taken")]
+    EpochTaken,
 }
 
 /// A vault's lifecycle state (§7.5 deletion: soft-delete, then purge).
@@ -255,6 +258,23 @@ pub trait Store {
     /// Whether this fingerprint was revoked from this vault.
     fn is_revoked(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> bool;
 
+    /// The current key epoch: 1, plus one for every key record.
+    fn epoch(&self, vault_id: &VaultId) -> u16;
+    /// The key records that start epochs after `since`, oldest first, as
+    /// `(epoch, bytes)`.
+    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)>;
+    /// Stores the record that starts `epoch`, the one after the current.
+    ///
+    /// # Errors
+    /// [`StoreError::VaultNotFound`], or [`StoreError::EpochTaken`] if
+    /// `epoch` is not the next one.
+    fn add_key_record(
+        &mut self,
+        vault_id: &VaultId,
+        epoch: u16,
+        record: Vec<u8>,
+    ) -> Result<(), StoreError>;
+
     /// Create-only blob store (§7.5): never overwrites existing bytes.
     fn put_blob(
         &mut self,
@@ -383,6 +403,8 @@ pub struct MemoryStore {
     vaults: HashMap<VaultId, VaultRecord>,
     devices: HashMap<(VaultId, [u8; 16]), DeviceRecord>,
     revoked: HashSet<(VaultId, [u8; 16])>,
+    /// The record of epoch `n` at index `n - 2`.
+    key_records: HashMap<VaultId, Vec<Vec<u8>>>,
     blobs: HashMap<(VaultId, BlobId), BlobRecord>,
     last_seq: HashMap<VaultId, u64>,
     changes: HashMap<VaultId, Vec<ChangeEntry>>,
@@ -449,6 +471,7 @@ impl Store for MemoryStore {
         self.vaults.remove(vault_id);
         self.devices.retain(|(v, _), _| v != vault_id);
         self.revoked.retain(|(v, _)| v != vault_id);
+        self.key_records.remove(vault_id);
         self.blobs.retain(|(v, _), _| v != vault_id);
         self.last_seq.remove(vault_id);
         self.changes.remove(vault_id);
@@ -501,6 +524,38 @@ impl Store for MemoryStore {
 
     fn is_revoked(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> bool {
         self.revoked.contains(&(*vault_id, *fingerprint))
+    }
+
+    fn epoch(&self, vault_id: &VaultId) -> u16 {
+        let records = self.key_records.get(vault_id).map_or(0, Vec::len);
+        u16::try_from(records).map_or(u16::MAX, |n| n.saturating_add(1))
+    }
+
+    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)> {
+        let Some(records) = self.key_records.get(vault_id) else {
+            return Vec::new();
+        };
+        (2u16..)
+            .zip(records)
+            .filter(|(epoch, _)| *epoch > since)
+            .map(|(epoch, record)| (epoch, record.clone()))
+            .collect()
+    }
+
+    fn add_key_record(
+        &mut self,
+        vault_id: &VaultId,
+        epoch: u16,
+        record: Vec<u8>,
+    ) -> Result<(), StoreError> {
+        if !self.vaults.contains_key(vault_id) {
+            return Err(StoreError::VaultNotFound);
+        }
+        if self.epoch(vault_id).checked_add(1) != Some(epoch) {
+            return Err(StoreError::EpochTaken);
+        }
+        self.key_records.entry(*vault_id).or_default().push(record);
+        Ok(())
     }
 
     fn put_blob(

@@ -118,6 +118,9 @@ pub(crate) struct SyncUi {
     pub(crate) busy: bool,
     pub(crate) poll_gen: u64,
     pub(crate) remove_target: Option<super::dsync::ServerDevice>,
+    /// The devices the open Remove sheet's removal would leave without the
+    /// new key, by name; `None` while that is being checked.
+    pub(crate) remove_unlisted: Option<Vec<String>>,
     pub(crate) pairing_expiry_ms: i64,
     _subs: Vec<Subscription>,
 }
@@ -323,6 +326,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         busy: false,
         poll_gen: 0,
         remove_target: None,
+        remove_unlisted: None,
         pairing_expiry_ms: 0,
         _subs: subs,
     });

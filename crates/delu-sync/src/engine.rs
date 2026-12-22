@@ -20,7 +20,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use delu_crypt::{BlobId, Kind, content_hash, device_fingerprint_text};
+use delu_crypt::{
+    BlobId, Kind, OpenedEnvelope, Recipient, content_hash, device_fingerprint_text, parse_header,
+};
 use delu_ports::{
     Clock, HttpClient, HttpMethod, PortError, RandomSource, SecretStore, SyncStateStore, Vault,
     VaultPath,
@@ -28,7 +30,7 @@ use delu_ports::{
 use serde::{Deserialize, Serialize};
 
 use crate::client::{
-    Client, ClientConfig, ClientError, RemovedDevice, VaultSession, own_roster_entry,
+    Client, ClientConfig, ClientError, RemovedDevice, VaultSession, b64_decode, own_roster_entry,
 };
 use crate::graph::{
     FoldedGraph, GraphManifest, fold, merge_head_entries, reachable_from, snapshot_at,
@@ -38,6 +40,28 @@ use crate::planner::{
     FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, Side,
     TextLoader, plan_paths,
 };
+use crate::rotation::{Follow, Keys, entry_fingerprint};
+
+/// The server's code for a blob or approval sealed under a replaced key.
+const STALE_EPOCH: &str = "stale_epoch";
+
+fn is_stale_epoch(error: &EngineError) -> bool {
+    matches!(error, EngineError::Client(ClientError::Rejected { code, .. }) if code == STALE_EPOCH)
+}
+
+fn keys_error(error: ClientError) -> EngineError {
+    match error {
+        ClientError::Rollback => EngineError::Rollback,
+        other => other.into(),
+    }
+}
+
+/// Whether two device lists name the same devices.
+fn same_devices(a: &[RosterEntry], b: &[RosterEntry]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .all(|x| b.iter().any(|y| y.fingerprint == x.fingerprint))
+}
 
 /// The fewest deletes that pause a round for being most of the library
 /// (more than half of the synced files). Deleting every synced file
@@ -83,6 +107,10 @@ pub enum EngineError {
     /// word, carries on from that server.
     #[error("the server history is older than what this device last saw")]
     Rollback,
+    /// This device is in no device list yet, so the others could not check a
+    /// removal it made: a round has to finish first.
+    #[error("sync once before removing a device")]
+    NotListed,
     /// Fetched blob bytes do not hash to their manifest entry.
     #[error("blob content hash mismatch for {path}")]
     BlobHashMismatch {
@@ -262,6 +290,10 @@ pub struct JournalUpload {
     pub blob_ids: Vec<String>,
     /// Per-chunk acknowledgement flags, aligned with `blob_ids`.
     pub done_chunks: Vec<bool>,
+    /// The key epoch the chunks are sealed under: once the key changes, the
+    /// file is sealed and sent again.
+    #[serde(default)]
+    pub epoch: u16,
 }
 
 /// The upload/apply journal mirror (RC6, decision 1): durable state is
@@ -1078,24 +1110,14 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         expected: Kind,
     ) -> Result<Vec<u8>, EngineError> {
         if let Some(bytes) = self.blob_cache.get(&blob_id) {
-            let opened = delu_crypt::open(
-                self.session.vault_key.as_bytes(),
-                expected,
-                self.session.vault_id,
-                blob_id,
-                bytes,
-            )?;
-            return Ok(opened.plaintext.to_vec());
+            return Ok(self
+                .open_sealed(expected, blob_id, bytes)?
+                .plaintext
+                .to_vec());
         }
         let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
         let bytes = self.signed_get(&path).await?;
-        let opened = delu_crypt::open(
-            self.session.vault_key.as_bytes(),
-            expected,
-            self.session.vault_id,
-            blob_id,
-            &bytes,
-        )?;
+        let opened = self.open_sealed(expected, blob_id, &bytes)?;
         self.blob_cache.insert(blob_id, bytes);
         Ok(opened.plaintext.to_vec())
     }
@@ -1392,6 +1414,23 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         Ok(self.vault.read(&vault_path).await?)
     }
 
+    /// Opens an envelope with the key of the epoch its header names.
+    fn open_sealed(
+        &self,
+        expected: Kind,
+        blob_id: BlobId,
+        sealed: &[u8],
+    ) -> Result<OpenedEnvelope, EngineError> {
+        let key = self.session.key_for(parse_header(sealed)?.epoch)?;
+        Ok(delu_crypt::open(
+            key.as_bytes(),
+            expected,
+            self.session.vault_id,
+            blob_id,
+            sealed,
+        )?)
+    }
+
     /// Decodes one sealed manifest envelope from the feed.
     fn decode_manifest(
         &self,
@@ -1404,13 +1443,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         } else {
             Kind::Manifest
         };
-        let opened = delu_crypt::open(
-            self.session.vault_key.as_bytes(),
-            expected,
-            self.session.vault_id,
-            blob_id,
-            sealed,
-        )?;
+        let opened = self.open_sealed(expected, blob_id, sealed)?;
         let node = if kind_byte == 3 {
             GraphManifest::from_snapshot(SnapshotManifest::decode(&opened.plaintext)?)
         } else {
@@ -1672,6 +1705,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let has_more = page["has_more"].as_bool() == Some(true);
             if has_more && (changes.is_empty() || seen_cursors.contains(&page_next)) {
                 return Err(EngineError::BadState);
+            }
+            // The key changed, or the server went back: follow it before
+            // opening this page's rows.
+            let epoch = page["epoch"].as_u64().ok_or(EngineError::BadState)?;
+            if epoch != u64::from(self.session.epoch)
+                || page["record"].as_str() != self.session.record.as_deref()
+            {
+                self.catch_up(&folded_through.to_string(), &state.roster)
+                    .await?;
             }
             for change in changes {
                 let seq = change["seq"].as_u64().ok_or(EngineError::BadState)?;
@@ -2303,7 +2345,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut entry = match journal
             .uploads
             .iter()
-            .find(|u| u.path == path && u.hash == hash)
+            .find(|u| u.path == path && u.hash == hash && u.epoch == self.session.epoch)
         {
             Some(found) if found.blob_ids.len() == chunks.len() => found.clone(),
             _ => {
@@ -2316,6 +2358,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     hash: hash.clone(),
                     blob_ids,
                     done_chunks: vec![false; chunks.len()],
+                    epoch: self.session.epoch,
                 }
             }
         };
@@ -2347,9 +2390,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 )?;
                 match self.signed_put(blob_id, &sealed).await {
                     Ok(()) => break,
-                    Err(EngineError::Client(ClientError::Rejected { status: 409, .. }))
-                        if attempts < 3 =>
-                    {
+                    Err(EngineError::Client(ClientError::Rejected {
+                        status: 409, code, ..
+                    })) if attempts < 3 && code != STALE_EPOCH => {
                         // A send that landed before the process died is
                         // refused because sealing again gives other bytes.
                         if self
@@ -2438,6 +2481,61 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// # Errors
     /// [`EngineError`] on transport, graph, manifest, crypto or vault failure.
     pub async fn merge_with_server(&mut self) -> Result<(), EngineError> {
+        self.merge(true).await
+    }
+
+    /// [`Self::merge_with_server`]. `remove_again` is false for a join,
+    /// which sends nothing before the first round.
+    // Reason: one sequence; what is saved, and after what, is its point.
+    #[allow(clippy::too_many_lines)]
+    async fn merge(&mut self, remove_again: bool) -> Result<(), EngineError> {
+        // Keys first: a server restored to before a removal has an older key.
+        // Nothing is saved until the removed devices are gone again, so a
+        // refusal leaves the device where it stopped.
+        let listed = self.load_state().await?.roster;
+        let mut client = Client::try_new(
+            self.http,
+            self.secrets,
+            self.clock,
+            self.config.clone(),
+            self.rng,
+        )?;
+        let mut keys = client
+            .follow_keys(
+                &self.session,
+                Follow {
+                    since: "0",
+                    known: &listed,
+                    rewind: true,
+                    recovery: None,
+                },
+            )
+            .await
+            .map_err(keys_error)?;
+        let held = self.session.swap_keys(&keys);
+        if remove_again {
+            match self.remove_returned(&listed, &keys).await {
+                Ok(Some(mut new)) => {
+                    new.removed.append(&mut keys.removed);
+                    new.listed = std::mem::take(&mut keys.listed);
+                    self.session.swap_keys(&new);
+                    keys = new;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.session.swap_keys(&held);
+                    return Err(error);
+                }
+            }
+        }
+        let mut client = Client::try_new(
+            self.http,
+            self.secrets,
+            self.clock,
+            self.config.clone(),
+            self.rng,
+        )?;
+        client.adopt_keys(&mut self.session, keys).await?;
         self.blob_cache.clear();
         let mut state = self.load_state().await?;
         let journal = self.load_journal().await?;
@@ -2449,9 +2547,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .await?;
         let heads = fold(&graph)?.heads;
         let theirs = crate::graph::entry_merge_snapshot(&graph, &heads)?;
+        // This device's copies of manifests the server lost are sealed under
+        // the keys it held, which may not be the server's.
+        let current = self.session.swap_keys(&held);
         let common = self
             .common_manifests(state.applied.as_deref(), &graph)
-            .await?;
+            .await;
+        self.session.swap_keys(&current);
+        let common = common?;
         let shared = crate::graph::entry_merge_snapshot(&graph, &common)?;
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
@@ -2511,6 +2614,25 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         Ok(())
     }
 
+    /// Removes again whatever removed device the server has let back in.
+    async fn remove_returned(
+        &mut self,
+        listed: &[RosterEntry],
+        keys: &Keys,
+    ) -> Result<Option<Keys>, EngineError> {
+        let vault_id = self.session.vault_id;
+        let mut gone = self.client()?.removed_devices(vault_id).await?;
+        gone.extend(keys.removed.iter().map(|fingerprint| RemovedDevice {
+            fingerprint: fingerprint.clone(),
+            name: String::new(),
+        }));
+        if gone.is_empty() {
+            return Ok(None);
+        }
+        let listed: Vec<RosterEntry> = listed.iter().chain(&keys.listed).cloned().collect();
+        self.rotate(&gone, &listed).await
+    }
+
     /// The newest manifests the server holds that are, or came before, the
     /// state this device last held in full. Lost ones are followed back
     /// through this device's own copies.
@@ -2550,9 +2672,173 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         Ok(common)
     }
 
-    /// Devices this one removed that the server lists again, as a server
-    /// restored from an older backup does. Asks the server only when this
-    /// device has removed one.
+    /// Follows the server's keys (§7.2 "Removing a device"), saving them
+    /// before anything is sealed or opened with them.
+    async fn catch_up(&mut self, since: &str, known: &[RosterEntry]) -> Result<(), EngineError> {
+        let mut client = Client::try_new(
+            self.http,
+            self.secrets,
+            self.clock,
+            self.config.clone(),
+            self.rng,
+        )?;
+        client
+            .catch_up(&mut self.session, since, known)
+            .await
+            .map_err(keys_error)
+    }
+
+    /// The device list this device would publish over `listed`: those, the
+    /// ones it approved itself and itself, without any that were removed.
+    async fn list_to_publish(
+        &mut self,
+        listed: &[RosterEntry],
+    ) -> Result<Vec<RosterEntry>, EngineError> {
+        let vault_id = self.session.vault_id;
+        let removed = self.client()?.removed_devices(vault_id).await?;
+        let mut roster = listed.to_vec();
+        let own = own_roster_entry(&self.session.identity, &self.config.device_name);
+        for entry in self.session.roster.iter().chain(std::iter::once(&own)) {
+            match roster
+                .iter_mut()
+                .find(|r| r.fingerprint == entry.fingerprint)
+            {
+                Some(existing) => *existing = entry.clone(),
+                None => roster.push(entry.clone()),
+            }
+        }
+        roster.retain(|r| !removed.iter().any(|d| d.fingerprint == r.fingerprint));
+        Ok(roster)
+    }
+
+    /// The fingerprints of the devices the server lets in.
+    async fn server_devices(&mut self) -> Result<Vec<String>, EngineError> {
+        let path = format!("/v1/vaults/{}/devices", self.session.vault_id);
+        let body = self.signed_get(&path).await?;
+        let reply: serde_json::Value =
+            serde_json::from_slice(&body).map_err(|_| EngineError::BadState)?;
+        let rows = reply["devices"].as_array().ok_or(EngineError::BadState)?;
+        rows.iter()
+            .map(|row| {
+                row["fingerprint"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or(EngineError::BadState)
+            })
+            .collect()
+    }
+
+    /// The devices on the server that no list here names, `gone` aside: a
+    /// removal cannot give them the new key, so they would have to be added
+    /// again. To show before the person confirms.
+    ///
+    /// # Errors
+    /// [`EngineError`] on transport failure or a malformed reply.
+    pub async fn unlisted_devices(&mut self, gone: &[String]) -> Result<Vec<String>, EngineError> {
+        let listed = self.load_state().await?.roster;
+        let known = self.list_to_publish(&listed).await?;
+        let mut server = self.server_devices().await?;
+        server.retain(|fp| !gone.contains(fp) && !known.iter().any(|r| r.fingerprint == *fp));
+        Ok(server)
+    }
+
+    /// Removes devices (§7.2 "Removing a device"): the server drops them, and
+    /// everything saved from now on is sealed with a new key they never get.
+    ///
+    /// Run a round first. One that could not finish does not stop the
+    /// removal, unless this device is in no list yet: the others believe a
+    /// removal only from a device in a list they have opened.
+    ///
+    /// # Errors
+    /// [`EngineError`] on transport failure or a server refusal, and
+    /// [`EngineError::Rollback`] when the server went back. Nothing was
+    /// removed, unless saving the new key failed: then the next round
+    /// finds it on the server.
+    pub async fn remove_devices(&mut self, gone: &[RemovedDevice]) -> Result<(), EngineError> {
+        let state = self.load_state().await?;
+        let own = device_fingerprint_text(&self.session.identity.ed_pub());
+        if !state.roster.iter().any(|r| r.fingerprint == own) {
+            return Err(EngineError::NotListed);
+        }
+        // Keep a name to say later, when the caller had none.
+        let mut gone = gone.to_vec();
+        for device in gone.iter_mut().filter(|d| d.name.is_empty()) {
+            if let Some(entry) = state
+                .roster
+                .iter()
+                .find(|r| r.fingerprint == device.fingerprint)
+            {
+                device.name.clone_from(&entry.name);
+            }
+        }
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            self.catch_up(&state.cursor, &state.roster).await?;
+            match self.rotate(&gone, &state.roster).await {
+                Err(error) if is_stale_epoch(&error) && tries < 3 => {}
+                Err(error) => return Err(error),
+                Ok(keys) => {
+                    let mut client = Client::try_new(
+                        self.http,
+                        self.secrets,
+                        self.clock,
+                        self.config.clone(),
+                        self.rng,
+                    )?;
+                    if let Some(keys) = keys {
+                        client.adopt_keys(&mut self.session, keys).await?;
+                    }
+                    client.note_removed(&mut self.session, gone).await?;
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    /// Posts the record that removes those of `gone` the server still lets
+    /// in, wrapping the new key to every other device that both the server
+    /// and a list here name. `None` when the server has none of them.
+    async fn rotate(
+        &mut self,
+        gone: &[RemovedDevice],
+        listed: &[RosterEntry],
+    ) -> Result<Option<Keys>, EngineError> {
+        let server = self.server_devices().await?;
+        let is_gone = |fp: &str| gone.iter().any(|d| d.fingerprint == fp);
+        let remove = server
+            .iter()
+            .filter(|fp| is_gone(fp))
+            .map(|fp| {
+                <[u8; 16]>::try_from(b64_decode(fp)?.as_slice()).map_err(|_| EngineError::BadState)
+            })
+            .collect::<Result<Vec<_>, EngineError>>()?;
+        if remove.is_empty() {
+            return Ok(None);
+        }
+        let known = self.list_to_publish(listed).await?;
+        let recipients: Vec<Recipient> = known
+            .iter()
+            .filter(|r| server.contains(&r.fingerprint) && !is_gone(&r.fingerprint))
+            .filter_map(entry_fingerprint)
+            .map(|(_, recipient)| recipient)
+            .collect();
+        let mut client = Client::try_new(
+            self.http,
+            self.secrets,
+            self.clock,
+            self.config.clone(),
+            self.rng,
+        )?;
+        let keys = client
+            .post_key_record(&self.session, &recipients, &remove)
+            .await?;
+        Ok(Some(keys))
+    }
+
+    /// Devices this one knows were removed that the server lists again, as a
+    /// server restored from an older backup does. Asks the server only when
+    /// there is one.
     ///
     /// # Errors
     /// [`EngineError`] on transport failure or a malformed reply.
@@ -2562,22 +2848,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         if removed.is_empty() {
             return Ok(removed);
         }
-        let body = self
-            .signed_get(&format!("/v1/vaults/{vault_id}/devices"))
-            .await?;
-        let reply: serde_json::Value =
-            serde_json::from_slice(&body).map_err(|_| EngineError::BadState)?;
-        let listed = reply["devices"].as_array().ok_or(EngineError::BadState)?;
-        removed.retain(|device| {
-            listed
-                .iter()
-                .any(|row| row["fingerprint"].as_str() == Some(device.fingerprint.as_str()))
-                && !self
-                    .session
-                    .roster
-                    .iter()
-                    .any(|entry| entry.fingerprint == device.fingerprint)
-        });
+        let listed = self.server_devices().await?;
+        removed.retain(|device| listed.contains(&device.fingerprint));
         Ok(removed)
     }
 
@@ -2595,7 +2867,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     pub async fn join_preview(&mut self) -> Result<JoinPreview, EngineError> {
         match self.count_shared().await {
             Err(EngineError::Rollback) => {
-                self.merge_with_server().await?;
+                self.merge(false).await?;
                 self.count_shared().await
             }
             other => other,
@@ -2634,6 +2906,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         Ok(preview)
+    }
+
+    /// Ends a round whose key was replaced under it: what was pulled is
+    /// saved, and the next round follows the new key and pushes.
+    fn cut_short(&mut self, mut report: RoundReport, state: &SyncState) -> RoundReport {
+        report.pending_push = true;
+        report.head = state.head.as_ref().and_then(|h| h.parse().ok());
+        self.blob_cache.clear();
+        report
     }
 
     /// One sync round: resend pending, pull, merge, apply, pull commit,
@@ -2780,6 +3061,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                                 // stay pending; permanent ones (403/413/…)
                                 // surface instead of looping pending forever.
                                 match &error {
+                                    // Sealed before a device was removed and
+                                    // never stored: publish it afresh.
+                                    _ if is_stale_epoch(&error) => {
+                                        journal.sealed_manifest = None;
+                                    }
                                     EngineError::Client(ClientError::Rejected {
                                         status,
                                         code,
@@ -3752,7 +4038,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 }
                 Err(error) => return Err(error),
             };
-            let entry = self.upload_file(path, &bytes, &mut journal).await?;
+            let entry = match self.upload_file(path, &bytes, &mut journal).await {
+                Err(error) if is_stale_epoch(&error) => {
+                    return Ok(self.cut_short(report, &state));
+                }
+                other => other?,
+            };
             // No base text yet (RC2): it is stored only at the push
             // commit, after the manifest PUT succeeds.
             intended.insert(path.clone(), entry.clone());
@@ -3829,18 +4120,27 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         };
         let merge_needed = folded.heads.len() > 1 && !heads_snapshots_equal;
-        if !delta_upserts.is_empty() || !delta_deletes.is_empty() || merge_needed {
-            let (published, roster, since) = self
+        // A device joined or was removed: only a snapshot carries the list.
+        let roster = self.list_to_publish(&remote.roster).await?;
+        let list_differs = !same_devices(&roster, &remote.roster);
+        if !delta_upserts.is_empty() || !delta_deletes.is_empty() || merge_needed || list_differs {
+            let published = self
                 .publish_manifest(
                     &mut journal,
                     &folded,
-                    &remote,
+                    (&remote.roster, roster),
                     &reader_intended,
                     &delta_upserts,
                     &delta_deletes,
-                    prune_stalled,
+                    prune_stalled || list_differs,
                 )
-                .await?;
+                .await;
+            let (published, roster, since) = match published {
+                Err(error) if is_stale_epoch(&error) => {
+                    return Ok(self.cut_short(report, &state));
+                }
+                other => other?,
+            };
             report.published = Some(published);
             // Push commit (RC2): only now, after the manifest PUT
             // succeeded, do base texts advance to the published
@@ -3898,7 +4198,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         &mut self,
         journal: &mut UploadJournal,
         folded: &FoldedGraph,
-        remote: &ResolvedRemote,
+        (remote_roster, listed): (&[RosterEntry], Vec<RosterEntry>),
         new_snapshot: &BTreeMap<String, ManifestEntry>,
         changed: &BTreeMap<String, ManifestEntry>,
         deleted: &[String],
@@ -3911,21 +4211,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // every stored node and lets the next prune resume.
         let snapshot_needed = folded.since_snapshot >= SNAPSHOT_AFTER_DELTAS || force_snapshot;
         let (sealed, roster, since) = if snapshot_needed {
-            // Roster changes ride engine snapshots (RC8): the folded
-            // roster plus every entry this session itself verified
-            // (approvals append joiners there), own entry upserted last.
-            // Only the engine writes snapshots after creation.
-            let mut roster = remote.roster.clone();
-            let own = own_roster_entry(&self.session.identity, &self.config.device_name);
-            for entry in self.session.roster.iter().chain(std::iter::once(&own)) {
-                match roster
-                    .iter_mut()
-                    .find(|r| r.fingerprint == entry.fingerprint)
-                {
-                    Some(existing) => *existing = entry.clone(),
-                    None => roster.push(entry.clone()),
-                }
-            }
+            // Roster changes ride engine snapshots (RC8). Only the engine
+            // writes snapshots after creation.
+            let roster = listed;
             let snapshot = SnapshotManifest {
                 v: crate::manifest::MANIFEST_VERSION,
                 key_epoch: self.session.epoch,
@@ -3972,7 +4260,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 blob_id,
                 &delta.encode(),
             )?;
-            (sealed, remote.roster.clone(), folded.since_snapshot + 1)
+            (sealed, remote_roster.to_vec(), folded.since_snapshot + 1)
         };
         let key = sealed_key(self.session.vault_id, &blob_id.to_string());
         self.state_store.put(&key, &sealed).await?;

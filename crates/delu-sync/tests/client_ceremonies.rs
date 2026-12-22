@@ -518,6 +518,7 @@ fn forged_wrap_is_refused_by_joiner() {
         vault_key: created.session.vault_key.clone(),
         epoch: 1,
         head_manifest_id: created.session.head_manifest_id.expect("head"),
+        recovery_public: [7; 32],
     };
     let forged = delu_crypt::seal_wrap(
         &mut rng_b,

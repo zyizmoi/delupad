@@ -21,6 +21,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   row. Models that Ollama runs online are not offered and never sent to.
 - **A Delu Sync server you can run yourself.** One program and one folder, which
   keeps every library over a restart. [How to run it](docs/sync-server.md).
+- **Removing a device changes the key.** In Delu Sync (not yet switched on in
+  released builds), everything saved after a removal uses a new key that the
+  removed device never gets.
 
 ### Fixed
 

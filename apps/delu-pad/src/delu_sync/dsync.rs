@@ -1234,6 +1234,9 @@ pub(crate) fn failure_of_client(
             _ => DeluFailure::Other(format!("The server refused ({code}).")),
         },
         ClientError::Pending => DeluFailure::Expired,
+        ClientError::Crypto(delu_crypt::Error::BadSignature) => {
+            DeluFailure::Other("The server's key could not be checked, so it was not used.".into())
+        }
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -1261,6 +1264,7 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
             "Sync state on this device is damaged. Turn Delu Sync off and on again.".into(),
         ),
         EngineError::Rollback => DeluFailure::ServerWentBack,
+        EngineError::NotListed => DeluFailure::Other("Sync once, then remove the device.".into()),
         EngineError::MassDeletePaused { deletes, .. } => DeluFailure::MassDeletePaused(*deletes),
         other => DeluFailure::Other(other.to_string()),
     }
@@ -1539,26 +1543,30 @@ pub(crate) async fn restore_base_copy(
     engine.restore_from_base().await
 }
 
-/// What a stopped device can do about a server that went back: the two calls
-/// that need an engine. Neither writes a note.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ServerCall {
-    /// Carry on from the server as it is (the Merge and sync press).
+/// What needs an engine outside a round. None of these writes a note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EngineCall {
+    /// Carry on from a server that went back (the Merge and sync press).
     Merge,
-    /// Only list the devices this one removed that the server has back.
+    /// List the removed devices a server that went back lets in again.
     ReturnedDevices,
+    /// List the devices a removal of these fingerprints would leave without
+    /// the new key.
+    Unlisted(Vec<String>),
+    /// Remove these devices and start a new key (mockup section 4b). Run a
+    /// round first.
+    Remove(Vec<RemovedDevice>),
 }
 
-/// Runs `call` and returns the removed devices the server lists again (empty
-/// after a merge).
-pub(crate) async fn server_went_back(
+/// Runs `call` and returns the devices it lists (none for the other calls).
+pub(crate) async fn engine_call(
     ports: &Ports,
     secrets: &(dyn SecretStore + Send + Sync),
     state: &PlatformStateStore,
     prefs: &prefs::SyncPrefs,
     root: &Path,
     vault_id: VaultId,
-    call: ServerCall,
+    call: EngineCall,
 ) -> Result<Vec<RemovedDevice>, delu_sync::engine::EngineError> {
     let mut rng = platform_random();
     let config = client_config(prefs, None);
@@ -1593,37 +1601,19 @@ pub(crate) async fn server_went_back(
         false,
     );
     match call {
-        ServerCall::Merge => engine.merge_with_server().await.map(|()| Vec::new()),
-        ServerCall::ReturnedDevices => engine.returned_devices().await,
+        EngineCall::Merge => engine.merge_with_server().await.map(|()| Vec::new()),
+        EngineCall::ReturnedDevices => engine.returned_devices().await,
+        EngineCall::Unlisted(gone) => Ok(engine
+            .unlisted_devices(&gone)
+            .await?
+            .into_iter()
+            .map(|fingerprint| RemovedDevice {
+                fingerprint,
+                name: String::new(),
+            })
+            .collect()),
+        EngineCall::Remove(gone) => engine.remove_devices(&gone).await.map(|()| Vec::new()),
     }
-}
-
-/// Removes each of `fingerprints` from the server and from this device's list
-/// (mockup section 4b, and again after a server was restored).
-pub(crate) async fn remove_devices(
-    ports: &Ports,
-    secrets: &(dyn SecretStore + Send + Sync),
-    config: &ClientConfig,
-    vault_id: VaultId,
-    fingerprints: &[String],
-) -> Result<(), DeluFailure> {
-    let mut rng = platform_random();
-    let mut client = Client::try_new(
-        ports.http.as_ref(),
-        secrets,
-        &ports.clock,
-        config.clone(),
-        &mut rng,
-    )?;
-    let mut session = client
-        .load_session(vault_id)
-        .await?
-        .ok_or(delu_sync::client::ClientError::BadResponse)?;
-    for fingerprint in fingerprints {
-        remove_device(ports, &session.identity, config, vault_id, fingerprint).await?;
-        client.remove_from_roster(&mut session, fingerprint).await?;
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1735,24 +1725,6 @@ fn failure_for_status(status: u16, body: &[u8]) -> DeluFailure {
         },
         _ if status == 401 || status == 403 => DeluFailure::Revoked,
         _ => DeluFailure::Other(format!("The server refused ({status}).")),
-    }
-}
-
-/// Revokes one device (mockup section 4b). Effective at once server-side.
-pub(crate) async fn remove_device(
-    ports: &Ports,
-    identity: &DeviceIdentity,
-    config: &ClientConfig,
-    vault_id: VaultId,
-    fingerprint: &str,
-) -> Result<(), DeluFailure> {
-    let path = format!("/v1/vaults/{vault_id}/devices/{fingerprint}");
-    let (status, body) =
-        signed_call(ports, config, identity, HttpMethod::Delete, &path, b"").await?;
-    if (200..300).contains(&status) {
-        Ok(())
-    } else {
-        Err(failure_for_status(status, &body))
     }
 }
 
@@ -2984,20 +2956,27 @@ mod flow_tests {
         // the copy form is covered by the engine harness for unmergeable files.
 
         // Remove B: its next round fails revoked.
-        let session_a4 = futures::executor::block_on(
-            a.client(&h, &mut rng_a, None, "alpha")
-                .load_session(vault_id),
-        )
-        .expect("load a4")
-        .expect("a session");
-        let fp_b = device_fingerprint_text(&identity_b.ed_pub());
-        let status = signed_delete(
-            &h,
-            &session_a4.identity,
-            &mut rng_a,
-            &format!("/v1/vaults/{vault_id}/devices/{fp_b}"),
-        );
-        assert_eq!(status, 200);
+        let ports = super::Ports {
+            http: Arc::new(h.http.clone()),
+            clock: super::PlatformClock::default(),
+        };
+        let prefs = super::prefs::SyncPrefs {
+            delu_vault_origin: ORIGIN.into(),
+            ..Default::default()
+        };
+        futures::executor::block_on(super::engine_call(
+            &ports,
+            &a.secrets,
+            &a.state,
+            &prefs,
+            a.vault.root(),
+            vault_id,
+            super::EngineCall::Remove(vec![delu_sync::client::RemovedDevice {
+                fingerprint: device_fingerprint_text(&identity_b.ed_pub()),
+                name: "bravo".into(),
+            }]),
+        ))
+        .expect("remove b");
         let session_b2 = futures::executor::block_on(
             b.client(&h, &mut rng_b, None, "bravo")
                 .load_session(vault_id),
@@ -3098,7 +3077,7 @@ mod flow_tests {
             ..Default::default()
         };
         let press = |call| {
-            futures::executor::block_on(super::server_went_back(
+            futures::executor::block_on(super::engine_call(
                 &ports,
                 &a.secrets,
                 &a.state,
@@ -3109,11 +3088,11 @@ mod flow_tests {
             ))
         };
         assert!(
-            press(super::ServerCall::ReturnedDevices)
+            press(super::EngineCall::ReturnedDevices)
                 .expect("listed")
                 .is_empty()
         );
-        press(super::ServerCall::Merge).expect("merge");
+        press(super::EngineCall::Merge).expect("merge");
         round(&mut rng).expect("rounds run again");
         assert_eq!(
             a.read("Plan.md").as_deref(),
@@ -4265,6 +4244,9 @@ mod flow_tests {
             roster: session_a.roster.clone(),
             identity: session_a.identity.cloned(),
             vault_key: session_a.vault_key.clone(),
+            recovery_public: session_a.recovery_public,
+            links: session_a.links.clone(),
+            record: session_a.record.clone(),
         };
         a.round(&h, &mut rng_a, session_a_for_round)
             .expect("a round");

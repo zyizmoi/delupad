@@ -25,6 +25,8 @@ fn b64(bytes: &[u8]) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "engine_harness/real_server.rs"]
 mod real_server;
+#[path = "engine_harness/rotation.rs"]
+mod rotation;
 #[path = "engine_harness/server_restore.rs"]
 mod server_restore;
 
@@ -50,6 +52,8 @@ struct FakeServer {
     requests: usize,
     /// Manifest PUTs are answered with this status and code instead.
     refuse_manifests: Option<(u16, &'static str)>,
+    /// Removals (`POST /epochs`) fail while set.
+    refuse_removals: bool,
     /// When set, requests go there over loopback instead: a real server
     /// over its data folder.
     real: Option<std::net::SocketAddr>,
@@ -132,6 +136,13 @@ impl HttpClient for FakeHttp {
             }
             .to_string();
             let mut guard = server.lock().unwrap();
+            if guard.refuse_removals && method == "POST" && path.ends_with("/epochs") {
+                return Ok(HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
+                });
+            }
             let FakeServer {
                 store,
                 config,
@@ -198,6 +209,7 @@ impl Harness {
             full: Arc::new(AtomicBool::new(false)),
             requests: 0,
             refuse_manifests: None,
+            refuse_removals: false,
             real: None,
         }));
         Self {
@@ -235,6 +247,14 @@ impl Harness {
             .unwrap()
             .fail_manifest_put
             .store(true, Ordering::SeqCst);
+    }
+
+    fn disarm_manifest_failure(&self) {
+        self.server
+            .lock()
+            .unwrap()
+            .fail_manifest_put
+            .store(false, Ordering::SeqCst);
     }
 
     /// A copy of everything the server holds, as a backup of its folder is.

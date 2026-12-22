@@ -123,7 +123,7 @@ Each such device asks once, in any order.
 
 Check two things as well:
 
-- **A device you removed after the backup was made is back.** The device that removed it names it and offers **Remove it again**. Do that before you merge. On other devices, check the device list.
+- **A device you removed after the backup was made is back.** A device that knows of the removal names it, and **Merge and sync** removes it again with a new key before anything is sent. A device that knows of no removal points you at the device list.
 - **A device you added after the backup was made is unknown to the server.** It says so. Press **Add this device again**.
 
 If you did not restore the server, find out why it went back before you press anything.
@@ -139,7 +139,9 @@ git pull
 cargo build --release -p delu-sync-server --features axum
 ```
 
-A server never opens a folder made by a newer version, so keep the backup until you are happy.
+A server never opens a folder made by a newer version, so keep the backup until you are happy. The first start of this version marks an older folder as version 2.
+
+Update the server and the app together: an app that changes keys needs a server that keeps them.
 
 ## If something is wrong
 

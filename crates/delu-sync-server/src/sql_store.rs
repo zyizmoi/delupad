@@ -113,10 +113,13 @@ fn col(row: &Row, index: usize) -> Option<&SqlValue> {
 /// tables are keyed by their primary keys; a rowid index per table is
 /// pure write overhead — slice-5 review I7). Run lazily, once per
 /// database, from `create_vault` (see module docs).
+const KEY_RECORDS_TABLE: &str = "CREATE TABLE IF NOT EXISTS key_records (vault_id TEXT NOT NULL, epoch INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY (vault_id, epoch)) WITHOUT ROWID";
+
 const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS vaults (vault_id TEXT PRIMARY KEY, slot BLOB NOT NULL, enrol_pub BLOB NOT NULL, state_kind TEXT NOT NULL, since_ms INTEGER) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS devices (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, ed_pub BLOB NOT NULL, x_pub BLOB NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS revoked (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
+    KEY_RECORDS_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS seq_counter (vault_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL) WITHOUT ROWID",
@@ -198,8 +201,9 @@ pub struct SqlStore<E: SqlExec> {
 }
 
 impl<E: SqlExec> SqlStore<E> {
-    /// Opens the store. Probes (read-only) whether the schema exists;
-    /// writes nothing — schema creation waits for `create_vault`.
+    /// Opens the store. Probes whether the schema exists and writes nothing
+    /// for a new store (schema creation waits for `create_vault`); a store
+    /// made before key records gets their table.
     #[must_use]
     pub fn new(exec: E) -> Self {
         let ready = exec
@@ -208,10 +212,12 @@ impl<E: SqlExec> SqlStore<E> {
                 &[],
             )
             .is_ok_and(|rows| !rows.is_empty());
-        let error = !ready
-            && exec
-                .exec("SELECT name FROM sqlite_master LIMIT 0", &[])
-                .is_err();
+        let error = if ready {
+            exec.exec(KEY_RECORDS_TABLE, &[]).is_err()
+        } else {
+            exec.exec("SELECT name FROM sqlite_master LIMIT 0", &[])
+                .is_err()
+        };
         Self {
             exec,
             schema_ready: Cell::new(ready),
@@ -512,6 +518,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             "vaults",
             "devices",
             "revoked",
+            "key_records",
             "blobs",
             "changes",
             "seq_counter",
@@ -609,6 +616,59 @@ impl<E: SqlExec> Store for SqlStore<E> {
             vec![text(&vault_id.to_string()), blob(fingerprint)],
         )
         .is_some()
+    }
+
+    fn epoch(&self, vault_id: &VaultId) -> u16 {
+        if !self.schema_ready.get() {
+            return 1;
+        }
+        self.one(
+            "SELECT MAX(epoch) FROM key_records WHERE vault_id = ?",
+            vec![text(&vault_id.to_string())],
+        )
+        .and_then(|row| row.first().and_then(as_int))
+        .and_then(|epoch| u16::try_from(epoch).ok())
+        .unwrap_or(1)
+    }
+
+    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)> {
+        if !self.schema_ready.get() {
+            return Vec::new();
+        }
+        self.run(
+            "SELECT epoch, record FROM key_records WHERE vault_id = ? AND epoch > ? ORDER BY epoch",
+            vec![text(&vault_id.to_string()), int(i64::from(since))],
+        )
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| {
+            let epoch = u16::try_from(row.first().and_then(as_int)?).ok()?;
+            Some((epoch, row.get(1).and_then(as_bytes)?.clone()))
+        })
+        .collect()
+    }
+
+    fn add_key_record(
+        &mut self,
+        vault_id: &VaultId,
+        epoch: u16,
+        record: Vec<u8>,
+    ) -> Result<(), StoreError> {
+        if !self.vault_exists(vault_id) {
+            return Err(StoreError::VaultNotFound);
+        }
+        if self.epoch(vault_id).checked_add(1) != Some(epoch) {
+            return Err(StoreError::EpochTaken);
+        }
+        self.run(
+            "INSERT INTO key_records (vault_id, epoch, record) VALUES (?, ?, ?)",
+            vec![
+                text(&vault_id.to_string()),
+                int(i64::from(epoch)),
+                blob(&record),
+            ],
+        )?;
+        Ok(())
     }
 
     fn put_blob(

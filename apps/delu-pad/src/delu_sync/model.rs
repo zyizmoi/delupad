@@ -157,23 +157,53 @@ pub(crate) fn outcome_sentence(
 /// press that carries on from it.
 pub(crate) const MERGE_EXPLAINED: &str = "Nothing gets deleted. Notes changed in two places keep both versions, and deleted notes may come back. If you did not restore the server, check it first.";
 
-/// What that screen says about devices this one removed: a restore from
-/// before the removal lets them back in. `back` holds the names of those the
-/// server lists again.
-pub(crate) fn removed_back_sentence(back: &[&str]) -> String {
+/// "A", "A and B", "A, B and C". An unnamed device is "A device".
+fn name_list(names: &[&str]) -> String {
     let name = |n: &&str| if n.is_empty() { "A device" } else { n }.to_owned();
-    match back.split_last() {
-        None => "A device you removed may be back.".to_owned(),
-        Some((one, [])) => format!(
-            "{} was removed and is back. Remove it again first, or it can read what this device sends.",
-            name(one)
-        ),
+    match names.split_last() {
+        None => String::new(),
+        Some((one, [])) => name(one),
         Some((last, head)) => format!(
-            "{} and {} were removed and are back. Remove them again first, or they can read what this device sends.",
+            "{} and {}",
             head.iter().map(name).collect::<Vec<_>>().join(", "),
             name(last)
         ),
     }
+}
+
+/// What that screen says about removed devices: a restore from before the
+/// removal lets them back in. `back` holds the names of those the server
+/// lists again, which Merge and sync removes.
+pub(crate) fn removed_back_sentence(back: &[&str]) -> String {
+    match back.len() {
+        0 => "A device you removed may be back.".to_owned(),
+        1 => format!(
+            "{} was removed and is back. Merge and sync removes it again.",
+            name_list(back)
+        ),
+        _ => format!(
+            "{} were removed and are back. Merge and sync removes them again.",
+            name_list(back)
+        ),
+    }
+}
+
+/// The Remove sheet's first line.
+pub(crate) fn remove_sentence(name: &str) -> String {
+    format!(
+        "{name} can no longer sync, and cannot read anything you save from now on. It keeps what it already has."
+    )
+}
+
+/// The Remove sheet's smaller last line: the app cannot know where the
+/// recovery key was saved.
+pub(crate) const RECOVERY_KEY_THERE: &str = "If your recovery key is saved on that device, delete the synced copy and turn sync on again to get a new one.";
+
+/// The Remove sheet's line about devices this one cannot give the new key to.
+/// None when there are none.
+pub(crate) fn add_again_sentence(devices: &[String]) -> Option<String> {
+    let names: Vec<&str> = devices.iter().map(String::as_str).collect();
+    (!names.is_empty()).then(|| format!("{} will have to be added again.", name_list(&names)))
 }
 
 /// What the consent sheet says about the notes a joining device shares with the synced copy,
@@ -244,11 +274,20 @@ mod tests {
         );
         assert_eq!(
             removed_back_sentence(&["Pixel"]),
-            "Pixel was removed and is back. Remove it again first, or it can read what this device sends."
+            "Pixel was removed and is back. Merge and sync removes it again."
         );
         assert_eq!(
             removed_back_sentence(&["Pixel", "", "Studio"]),
-            "Pixel, A device and Studio were removed and are back. Remove them again first, or they can read what this device sends."
+            "Pixel, A device and Studio were removed and are back. Merge and sync removes them again."
+        );
+    }
+
+    #[test]
+    fn devices_to_add_again_are_named() {
+        assert_eq!(add_again_sentence(&[]), None);
+        assert_eq!(
+            add_again_sentence(&["Pixel".into(), "Studio".into()]).as_deref(),
+            Some("Pixel and Studio will have to be added again.")
         );
     }
 

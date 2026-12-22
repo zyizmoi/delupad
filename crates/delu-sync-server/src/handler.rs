@@ -842,19 +842,35 @@ fn handle_inner<S: Store, R: RandomSource>(
                 serde_json::json!({ "fingerprint": fingerprint }),
             ))
         }
-        ["devices", fingerprint_text] if req.method == "DELETE" => {
-            let fingerprint =
-                parse_fingerprint_text(fingerprint_text).map_err(|_| bad_request())?;
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
-            store
-                .remove_device(&vault_id, &fingerprint)
-                .map_err(|e| match e {
-                    StoreError::DeviceNotFound => not_found(),
-                    _ => internal(),
-                })?;
+        ["epochs"] if req.method == "POST" => {
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            start_epoch(store, req, vault_id, &auth)
+        }
+        ["epochs"] if req.method == "GET" => {
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            if let Some(limited) = rate_check(
+                store,
+                vault_id,
+                RateClass::Changes,
+                cfg.limits.changes_per_min,
+                now_ms,
+            ) {
+                return Ok(limited);
+            }
+            let since: u16 = match req.query_param("since") {
+                Some(text) => text.trim().parse().map_err(|_| bad_request())?,
+                None => 0,
+            };
+            let records: Vec<serde_json::Value> = store
+                .key_records(&vault_id, since)
+                .into_iter()
+                .map(|(epoch, record)| {
+                    serde_json::json!({ "epoch": epoch, "record": b64_encode(&record) })
+                })
+                .collect();
             Ok(Response::json(
                 200,
-                serde_json::json!({ "fingerprint": b64_encode(&fingerprint) }),
+                serde_json::json!({ "epoch": store.epoch(&vault_id), "records": records }),
             ))
         }
         ["pairings"] if req.method == "POST" => {
@@ -947,6 +963,16 @@ fn handle_inner<S: Store, R: RandomSource>(
             if req.body.len() > limit {
                 return Err(ApiError::new(413, "too_large", "That object is too large."));
             }
+            // Once the key has changed, a new object is taken only under the
+            // newest one, so no device can go on writing under a key a removed
+            // device holds. Bytes already stored keep answering as before.
+            let epoch = store.epoch(&vault_id);
+            if epoch > 1
+                && store.blob_state(&vault_id, &blob_id).is_none()
+                && !delu_crypt::parse_header(&req.body).is_ok_and(|header| header.epoch == epoch)
+            {
+                return Err(stale_epoch());
+            }
             let (status, seq) = match store.put_blob(
                 &vault_id,
                 blob_id,
@@ -1026,12 +1052,21 @@ fn handle_inner<S: Store, R: RandomSource>(
                     kind: row.kind,
                 })
                 .collect();
+            // The key epoch, and which record started it: a device sees from
+            // these that the key changed, or that the server went back.
+            let epoch = store.epoch(&vault_id);
+            let record = store
+                .key_records(&vault_id, epoch.saturating_sub(1))
+                .pop()
+                .map(|(_, bytes)| delu_crypt::sha256_hex(&bytes));
             Ok(Response::json(
                 200,
                 serde_json::json!({
                     "changes": serde_json::to_value(&changes).unwrap_or(serde_json::Value::Null),
                     "next_cursor": next_cursor.to_string(),
                     "has_more": has_more,
+                    "epoch": epoch,
+                    "record": record,
                 }),
             ))
         }
@@ -1197,6 +1232,76 @@ struct HelloBody {
 #[derive(Debug, Deserialize)]
 struct ApproveBody {
     sealed_wrap: String,
+    /// The epoch of the key inside the wrap.
+    #[serde(default = "first_epoch")]
+    epoch: u16,
+}
+
+const fn first_epoch() -> u16 {
+    1
+}
+
+#[derive(Debug, Deserialize)]
+struct EpochBody {
+    epoch: u16,
+    remove: Vec<String>,
+    record: String,
+}
+
+/// The most bytes a key record may take.
+const MAX_KEY_RECORD_LEN: usize = 44 * 1024;
+
+fn stale_epoch() -> ApiError {
+    ApiError::new(409, "stale_epoch", "This vault has a newer key.")
+}
+
+/// Removes devices and starts the next key epoch with the record that carries
+/// the new key: one call, so neither happens without the other. Every check
+/// comes before the first write.
+fn start_epoch<S: Store>(
+    store: &mut S,
+    req: &Request,
+    vault_id: VaultId,
+    auth: &Authed,
+) -> ApiResult<Response> {
+    let parsed: EpochBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    if store.epoch(&vault_id).checked_add(1) != Some(parsed.epoch) {
+        return Err(stale_epoch());
+    }
+    let record = b64_decode(&parsed.record)?;
+    if record.is_empty() || record.len() > MAX_KEY_RECORD_LEN || parsed.remove.is_empty() {
+        return Err(bad_request());
+    }
+    let mut remove = Vec::with_capacity(parsed.remove.len());
+    for text in &parsed.remove {
+        let fingerprint = parse_fingerprint_text(text).map_err(|_| bad_request())?;
+        if fingerprint == auth.record.fingerprint {
+            return Err(ApiError::new(
+                409,
+                "self_remove",
+                "A device cannot remove itself.",
+            ));
+        }
+        if remove.contains(&fingerprint) {
+            return Err(bad_request());
+        }
+        if store.device(&vault_id, &fingerprint).is_none() {
+            return Err(not_found());
+        }
+        remove.push(fingerprint);
+    }
+    for fingerprint in &remove {
+        store
+            .remove_device(&vault_id, fingerprint)
+            .map_err(|_| internal())?;
+    }
+    store
+        .add_key_record(&vault_id, parsed.epoch, record)
+        .map_err(|_| internal())?;
+    Ok(Response::json(
+        201,
+        serde_json::json!({ "epoch": parsed.epoch }),
+    ))
 }
 
 fn pairing_join<S: Store>(
@@ -1433,6 +1538,11 @@ fn pairing_approve<S: Store>(
         ));
     }
     let parsed: ApproveBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    // A wrap of an older key would let the joiner in with a key that no
+    // longer writes.
+    if parsed.epoch != store.epoch(&vault_id) {
+        return Err(stale_epoch());
+    }
     let wrap = b64_decode(&parsed.sealed_wrap)?;
     let ctx = PairContext {
         vault_id,

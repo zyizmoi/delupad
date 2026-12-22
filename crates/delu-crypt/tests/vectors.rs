@@ -181,6 +181,7 @@ fn pairing_join_and_wrap_vectors() {
         vault_key: VaultKey::from_bytes([9; 32]),
         epoch: 4,
         head_manifest_id: BlobId::from_bytes([8; 16]),
+        recovery_public: [7; 32],
     };
     // The recipient secrets are fixed-source draws (0xB2 static, 0xC3 ephemeral),
     // so the test reconstructs them exactly as the generator did.

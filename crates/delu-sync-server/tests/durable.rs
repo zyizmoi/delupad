@@ -255,13 +255,14 @@ fn everything_is_there_after_a_kill() {
     let bytes = blob_bytes(1, 1 << 20);
     let put = owner.signed("PUT", &blob_path(1), &bytes, wall_clock());
     assert_eq!(server.send(&put).status, 201);
-    let revoke = owner.signed(
-        "DELETE",
-        &path(&format!("/devices/{}", second.fingerprint())),
-        b"",
-        wall_clock(),
-    );
-    assert_eq!(server.send(&revoke).status, 200);
+    let body = serde_json::json!({
+        "epoch": 2,
+        "remove": [second.fingerprint()],
+        "record": b64_encode(&[9; 40]),
+    })
+    .to_string();
+    let revoke = owner.signed("POST", &path("/epochs"), body.as_bytes(), wall_clock());
+    assert_eq!(server.send(&revoke).status, 201);
     let opened = server.send(&owner.signed("POST", &path("/pairings"), b"{}", wall_clock()));
     let pairing = json(&opened)["pairing_id"].as_str().unwrap().to_owned();
     let log = server.log.clone();
@@ -284,6 +285,8 @@ fn everything_is_there_after_a_kill() {
     assert_eq!(json(&devices)["devices"].as_array().unwrap().len(), 1);
     let refused = get(&server, &mut second, &path("/changes"));
     assert_eq!(code(&refused), "revoked");
+    let records = get(&server, &mut owner, &path("/epochs?since=1"));
+    assert_eq!(json(&records)["records"][0]["record"], b64_encode(&[9; 40]));
     assert_eq!(code(&server.send(&revoke)), "replay");
     let session = get(&server, &mut owner, &path(&format!("/pairings/{pairing}")));
     assert_eq!(json(&session)["status"], "waiting");
@@ -399,9 +402,9 @@ fn a_folder_that_cannot_be_used_is_refused_plainly() {
     assert!(Server::refusal(&data).contains("already in use by another server"));
     drop(server);
 
-    std::fs::write(data.join("format"), "2\n").unwrap();
+    std::fs::write(data.join("format"), "3\n").unwrap();
     assert!(Server::refusal(&data).contains("made by a newer version"));
-    std::fs::write(data.join("format"), "1\n").unwrap();
+    std::fs::write(data.join("format"), "2\n").unwrap();
 
     for name in ["challenge-secret", "creation-secret"] {
         let kept = std::fs::read(data.join(name)).unwrap();

@@ -689,10 +689,10 @@ fn revoke_then_reads_and_writes_stop_impl<S: TestServer>() {
     let _ = &c;
 
     // Revoke B; B's reads and writes stop at once with `revoked`.
-    let fp = device_fingerprint_text(&b.ed_pub);
-    let path = h.vpath(&format!("/devices/{fp}"));
-    let req = a.signed_at("DELETE", &path, b"", h.now_ms);
-    assert_eq!(h.call(&req).status, 200);
+    let path = h.vpath("/epochs");
+    let body = epoch_body(2, &[&b]);
+    let req = a.signed_at("POST", &path, &body, h.now_ms);
+    assert_eq!(h.call(&req).status, 201);
     // Replaying the identical revoke request is refused as replay.
     let replay = h.call(&req);
     assert_eq!(
@@ -709,6 +709,107 @@ fn revoke_then_reads_and_writes_stop_impl<S: TestServer>() {
     let resp = h.put(&mut b, blob, &evil);
     assert_eq!(resp.status, 403);
     assert_eq!(h.get_blob(&mut a, blob).body, sealed);
+}
+
+/// The body that removes `devices` and starts `epoch`. The server keeps the
+/// record without reading it.
+fn epoch_body(epoch: u16, devices: &[&Client]) -> Vec<u8> {
+    let remove: Vec<String> = devices
+        .iter()
+        .map(|d| device_fingerprint_text(&d.ed_pub))
+        .collect();
+    serde_json::json!({ "epoch": epoch, "remove": remove, "record": b64(&[epoch as u8; 40]) })
+        .to_string()
+        .into_bytes()
+}
+
+fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    let mut c = Client::new(3);
+    h.create_open(&mut a);
+    for other in [&b, &c] {
+        let path = h.vpath("/devices");
+        let body = serde_json::json!({
+            "ed_pub": b64(&other.ed_pub),
+            "x25519_pub": b64(&other.x_pub),
+        })
+        .to_string()
+        .into_bytes();
+        let req = a.signed_at("POST", &path, &body, h.now_ms);
+        assert_eq!(h.call(&req).status, 201);
+    }
+    let before = BlobId::from_bytes([50; 16]);
+    let old = h.seal_blob(before, Kind::DataBlob, b"before");
+    assert_eq!(h.put(&mut a, before, &old).status, 201);
+    let feed = json(&h.changes(&mut a, "since=0"));
+    assert_eq!(
+        (feed["epoch"].as_u64(), feed["record"].is_null()),
+        (Some(1), true)
+    );
+
+    let path = h.vpath("/epochs");
+    let absent = Client::new(9);
+    let refused: [(Vec<u8>, u16, &str); 4] = [
+        // Not the next epoch.
+        (epoch_body(3, &[&b]), 409, "stale_epoch"),
+        // Removing itself, or nobody.
+        (epoch_body(2, &[&a]), 409, "self_remove"),
+        (epoch_body(2, &[]), 400, "bad_request"),
+        // One unknown device refuses the whole list.
+        (epoch_body(2, &[&b, &absent]), 404, "not_found"),
+    ];
+    for (body, status, code) in refused {
+        let req = a.signed_at("POST", &path, &body, h.now_ms);
+        let resp = h.call(&req);
+        assert_eq!((resp.status, error_code(&resp).as_str()), (status, code));
+    }
+    assert_eq!(
+        h.get_blob(&mut b, before).status,
+        200,
+        "nothing was removed"
+    );
+
+    let req = a.signed_at("POST", &path, &epoch_body(2, &[&b]), h.now_ms);
+    assert_eq!(h.call(&req).status, 201);
+    let got = h.get_blob(&mut b, before);
+    assert_eq!((got.status, error_code(&got).as_str()), (403, "revoked"));
+    // A second removal built on the old epoch is refused.
+    let req = c.signed_at("POST", &path, &epoch_body(2, &[&a]), h.now_ms);
+    assert_eq!(error_code(&h.call(&req)), "stale_epoch");
+
+    let listing = h.vpath("/epochs?since=1");
+    let req = c.signed_at("GET", &listing, b"", h.now_ms);
+    let records = json(&h.call(&req));
+    assert_eq!(records["epoch"], 2);
+    assert_eq!(records["records"][0]["epoch"], 2);
+    assert_eq!(records["records"][0]["record"], b64(&[2u8; 40]));
+    let feed = json(&h.changes(&mut c, "since=0"));
+    assert_eq!(feed["epoch"], 2);
+    assert_eq!(feed["record"], delu_crypt::sha256_hex(&[2u8; 40]));
+
+    // Under the old key only what is already stored is answered.
+    assert_eq!(h.put(&mut c, before, &old).status, 200);
+    let late = BlobId::from_bytes([51; 16]);
+    let stale = h.seal_blob(late, Kind::DataBlob, b"late");
+    let resp = h.put(&mut c, late, &stale);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "stale_epoch")
+    );
+    let mut rng = SequenceRandomSource::repeated(7);
+    let fresh = seal(
+        &mut rng,
+        h.vault_key.as_bytes(),
+        Kind::DataBlob,
+        2,
+        h.vault_id,
+        late,
+        b"late",
+    )
+    .unwrap();
+    assert_eq!(h.put(&mut c, late, &fresh).status, 201);
 }
 
 fn wrong_scope_device_is_refused_impl<S: TestServer>() {
@@ -792,6 +893,7 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestServer>() {
         vault_key: VaultKey::from_bytes([9; 32]),
         epoch: 1,
         head_manifest_id: BlobId::from_bytes([8; 16]),
+        recovery_public: [7; 32],
     };
     let impostor = Client::new(8);
     let forged = seal_wrap(
@@ -1498,10 +1600,9 @@ fn revoked_cannot_cancel_or_approve_and_wrong_state_approve_impl<S: TestServer>(
         (409, "invalid_state")
     );
     // Revoke B, then B can neither cancel a deletion nor approve a pairing.
-    let fp = device_fingerprint_text(&b.ed_pub);
-    let path = h.vpath(&format!("/devices/{fp}"));
-    let req = a.signed_at("DELETE", &path, b"", h.now_ms);
-    assert_eq!(h.call(&req).status, 200);
+    let path = h.vpath("/epochs");
+    let req = a.signed_at("POST", &path, &epoch_body(2, &[&b]), h.now_ms);
+    assert_eq!(h.call(&req).status, 201);
     let vault_path = h.vpath("");
     let req = a.signed_at("DELETE", &vault_path, b"", h.now_ms);
     assert_eq!(h.call(&req).status, 200);
@@ -1712,6 +1813,7 @@ conformance! {
     changes_cursor_paging: changes_cursor_paging_impl,
     concurrent_manifests_both_sequence: concurrent_manifests_both_sequence_impl,
     revoke_then_reads_and_writes_stop: revoke_then_reads_and_writes_stop_impl,
+    a_new_epoch_removes_and_refuses_old_keys: a_new_epoch_removes_and_refuses_old_keys_impl,
     wrong_scope_device_is_refused: wrong_scope_device_is_refused_impl,
     pairing_happy_path_forged_wrap_and_wrong_secret: pairing_happy_path_forged_wrap_and_wrong_secret_impl,
     pairing_expires: pairing_expires_impl,
