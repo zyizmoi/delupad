@@ -973,6 +973,7 @@ fn after_the_yes_or_not_now_back_to_note_has_the_keys(cx: &mut TestAppContext) {
             ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
             settle(cx, &ws, WIDE);
         } else {
+            super::read_the_sheet();
             click(cx, &ws, "consent-not-now");
         }
         ws.read_with(cx, |w, _| {

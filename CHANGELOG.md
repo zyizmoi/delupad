@@ -33,6 +33,10 @@ the builds where it is on.
 
 ### Fixed
 
+- **The permission sheet takes only a deliberate press.** A second quick tap
+  where the keyboard's Enter had been, or a held Enter, could turn Delu on. The
+  sheet now closes the keyboard, and takes a press only once it has stood still
+  for half a second.
 - **Phone: the keyboard toolbar's + no longer eats the word you are typing.** It
   put a "/" in place of a word the keyboard was still finishing. Right after a
   word it left a "/" and showed no menu; it now always opens the block menu.

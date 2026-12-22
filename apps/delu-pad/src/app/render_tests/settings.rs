@@ -2892,8 +2892,8 @@ fn remembered_models_survive_switching(cx: &mut TestAppContext) {
     );
     draw(cx, &ws, (1440., 2400.));
     draw(cx, &ws, (1440., 2400.));
-    // The first click after a switch's deferred sentence focus is
-    // swallowed in the harness; prime with the More row, then Use lands.
+    // The switch asks for permission: a press beside the sheet, once it has stood, closes it.
+    super::read_the_sheet();
     click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
     click_and_draw(cx, &ws, "reader-right-Anthropic", (1440., 2400.));
     assert_eq!(
