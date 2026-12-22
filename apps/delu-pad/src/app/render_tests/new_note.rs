@@ -882,7 +882,15 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
         crate::delu_graph::ui::scope::Scope::All,
         crate::delu_graph::ui::scope::Scope::EditedWithin { days: 30 },
     ];
-    let controls = ["graph-close", "tb-new-note", "gx-scope", "gx-pill-tb-tens"];
+    let controls = [
+        "graph-close",
+        "tb-new-note",
+        "gx-scope",
+        "gx-find-btn",
+        "gx-layout",
+        "gx-pill-tb-tens",
+        "gx-more",
+    ];
     for scope in scopes {
         for tens in [0, 1, 99] {
             ws.update(cx, |w, cx| {

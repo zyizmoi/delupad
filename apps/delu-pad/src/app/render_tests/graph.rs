@@ -3,9 +3,10 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    GraphNotice, GraphTopBar, SIZES, assert_inside, draw, draw_graph_until_ready, editor_focused,
-    note_place, open, open_files, open_files_with, open_library, open_with_a_tension,
-    open_with_note, open_with_text, open_with_two_notes, phone_graph_point, plain_frame,
+    GraphNotice, GraphTopBar, SIZES, assert_inside, draw, draw_graph_until_ready,
+    draw_until_graph_built, editor_focused, note_place, open, open_files, open_files_with,
+    open_library, open_with_a_tension, open_with_note, open_with_text, open_with_two_notes,
+    phone_graph_point, plain_frame,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -1124,6 +1125,84 @@ fn the_narrow_graph_bar_keeps_the_switch_and_find(cx: &mut TestAppContext) {
             "Esc closes it, {at}"
         );
         assert!(cx.debug_bounds("lay-table").is_some(), "{at}");
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A window too narrow for the whole bar shows Table as its icon and keeps Tensions in the
+/// three-dot menu, on by pointer or keyboard, with the dots filled while it is on. Nothing is
+/// squeezed: Find keeps its size and the scope its room.
+#[gpui::test]
+fn a_narrow_graph_bar_keeps_tensions_in_the_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.gx_open(Mode::Graph, cx);
+        w.gx_force_counts(99);
+    });
+    let mode = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.gx.mode);
+    for (touch, find) in [(false, 28.), (true, 44.)] {
+        cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, touch));
+        let narrow = (660., 900.);
+        let draws = |cx: &mut VisualTestContext, size| {
+            draw(cx, &ws, size);
+            draw(cx, &ws, size);
+        };
+        let click = |cx: &mut VisualTestContext, id: &'static str| {
+            let b = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+            draws(cx, narrow);
+        };
+        let width = |cx: &mut VisualTestContext, id: &'static str| {
+            f32::from(cx.debug_bounds(id).expect(id).size.width)
+        };
+        draws(cx, (1600., 900.));
+        let scope = width(cx, "gx-scope");
+        draws(cx, narrow);
+        assert!(cx.debug_bounds("gx-pill-tb-tens").is_none(), "no room");
+        assert_eq!(width(cx, "gx-find-btn"), find, "Find is not squeezed");
+        assert!(width(cx, "lay-table") < 40., "Table is its icon");
+        assert_eq!(width(cx, "gx-scope"), scope, "the scope keeps its name");
+        let close = cx.debug_bounds("graph-close").expect("Close");
+        assert!(close.right() <= px(narrow.0), "{close:?}");
+        assert!(cx.debug_bounds("gx-more-on").is_none(), "nothing is on");
+
+        click(cx, "gx-more");
+        click(cx, "gx-more-tens");
+        assert_eq!(mode(cx), Mode::Tensions);
+        assert!(cx.debug_bounds("gx-more-tens").is_none(), "the menu shuts");
+        assert!(cx.debug_bounds("gx-more-on").is_some(), "the dots say so");
+        click(cx, "gx-more");
+        click(cx, "gx-more-tens");
+        assert_eq!(mode(cx), Mode::Graph);
+        assert!(cx.debug_bounds("gx-more-on").is_none());
+
+        // the keyboard: the three dots, then the first row
+        let more = cx.debug_bounds("gx-more").expect("the dots");
+        let reached = (0..200).any(|_| {
+            cx.simulate_keystrokes("tab");
+            draw(cx, &ws, narrow);
+            cx.debug_bounds("focus-ring")
+                .is_some_and(|ring| ring.center() == more.center())
+        });
+        assert!(reached, "Tab reaches the dots");
+        for key in ["enter", "enter"] {
+            cx.simulate_keystrokes(key);
+            let keystroke = gpui::Keystroke::parse(key).expect("parses");
+            cx.update(|window, cx| {
+                use gpui::InputEvent as _;
+                window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+            });
+            cx.run_until_parked();
+            draws(cx, narrow);
+        }
+        assert_eq!(mode(cx), Mode::Tensions, "Enter, Enter");
+        ws.update(cx, |w, cx| w.gx_set_mode(Mode::Graph, cx));
+
+        // with room again the button is back on the bar, and the menu has no row for it
+        draws(cx, (1600., 900.));
+        assert!(cx.debug_bounds("gx-pill-tb-tens").is_some());
+        assert!(width(cx, "lay-table") > 40., "and Table its word");
     }
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
@@ -3759,8 +3838,7 @@ fn the_chip_the_heading_and_the_graph_filter_say_similar() {
 #[gpui::test]
 fn a_found_agreement_nobody_linked_is_under_similar(cx: &mut TestAppContext) {
     let (ws, cx) = open_panel_fixture_with(cx, ("supports", delu_graph::EdgeType::Supports));
-    draw_graph_until_ready(cx, &ws, (1440., 900.));
-    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    draw_until_graph_built(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| {
         w.gx.note_connections = true;
         cx.notify();
@@ -3874,7 +3952,7 @@ fn clamped_quotes_end_with_an_ellipsis(cx: &mut TestAppContext) {
             .expect("the note is listed")
     });
     ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
-    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    draw_until_graph_built(cx, &ws, (1440., 900.));
     for graph in [false, true] {
         drawn_quotes::take();
         ws.update(cx, |w, cx| {
@@ -3886,6 +3964,9 @@ fn clamped_quotes_end_with_an_ellipsis(cx: &mut TestAppContext) {
                 cx.notify();
             }
         });
+        if graph {
+            draw_graph_until_ready(cx, &ws, (1440., 900.));
+        }
         draw(cx, &ws, (1440., 900.));
         draw(cx, &ws, (1440., 900.));
         let cut: Vec<_> = drawn_quotes::take()
@@ -5747,7 +5828,7 @@ fn linked_pair(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestCo
             .expect("the note is listed")
     });
     ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
-    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    draw_until_graph_built(cx, &ws, (1440., 900.));
     cx.update(|window, cx| {
         let f = ws.read(cx).focus.clone();
         window.focus(&f, cx);
