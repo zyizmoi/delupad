@@ -30,12 +30,22 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod address;
+mod book;
+mod client;
 mod error;
 mod link;
 mod page;
+mod record;
+mod send;
 mod wire;
 
+pub use address::{BadAddress, ServerAddress};
+pub use book::{Book, GAP_MS, Kept, PAUSE_MS, Wait, holds_back, send_at};
+pub use client::{Auth, Client, Listed, Refusal};
 pub use error::Error;
 pub use link::{LinkId, ReadingKey, link_url};
 pub use page::{Opening, PIECE_PLAINTEXT, Page, Picture, Sealed, picture_ref, seal_page};
+pub use record::{Fingerprint, Record, SharingKey};
+pub use send::{Draft, Sent, Shared, send};
 pub use wire::{LINK_BYTES, MANIFEST_BYTES, PIECE_BYTES, Publish, RECORD_BYTES, signed_headers};

@@ -245,6 +245,12 @@ ring.workspace = true
 # server (no sockets); test builds only, never in the shipped graph.
 delu-sync-server.workspace = true
 
+[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dev-dependencies]
+# Tests only: the real share server on loopback (src/app/render_tests/share.rs).
+axum = { version = "0.8" }
+delu-sync-server = { workspace = true, features = ["axum"] }
+tokio = { version = "1", default-features = false, features = ["net", "rt-multi-thread"] }
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_platform_apple = { path = "../../vendor/gpui/crates/gpui_platform_apple", features = ["font-kit"] }
 # The Metal headless renderer for the offscreen pixel captures (src/app/offscreen_capture.rs).

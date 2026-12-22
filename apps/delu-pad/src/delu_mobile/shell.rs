@@ -2580,6 +2580,12 @@ impl Workspace {
                             )
                         }),
                     )
+                    .children(
+                        self.current
+                            .clone()
+                            .is_some_and(|id| self.share_marked(&id, cx))
+                            .then(|| crate::delu_shell::share_mark(48., cx)),
+                    )
                     .child(
                         crate::ui::header_icon("doc-more", "dots")
                             .debug_selector(|| "doc-more".into())

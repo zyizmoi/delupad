@@ -759,6 +759,12 @@ impl ParsedMap {
         (now == Some((*modified, *len))).then_some(parsed)
     }
 
+    /// `id`'s entry whatever its file says now: for picking candidates only
+    /// (`Store::may_carry_note_id`).
+    fn listed(&self, id: &str) -> Option<&Parsed> {
+        self.0.get(id).map(|(_, _, parsed)| parsed)
+    }
+
     fn insert(&mut self, id: String, (modified, len): Stamp, parsed: Parsed) {
         self.0.insert(id, (modified, len, parsed));
     }
@@ -6493,6 +6499,13 @@ impl Store {
         self.parse_doc(id, &self.read_doc_text(id)?)
     }
 
+    /// [`Self::load`] with the file text it was parsed from: one read, so the two agree.
+    pub fn load_with_text(&self, id: &str) -> Result<(String, Document)> {
+        let text = self.read_doc_text(id)?;
+        let doc = self.parse_doc(id, &text)?;
+        Ok((text, doc))
+    }
+
     /// Only opening an editor establishes a new save baseline; previews must
     /// not hide external changes from an already open editor.
     pub fn load_for_edit(&self, id: &str, shared: bool) -> Result<Document> {
@@ -7419,6 +7432,25 @@ impl Store {
             .is_empty()
     }
 
+    /// Whether the 回收站 holds a Markdown file whose note id is `note`. Links are not followed.
+    pub fn note_in_trash(&self, note: &str) -> bool {
+        fn holds(page: &Path, note: &str) -> bool {
+            let Ok(kind) = page.fs_symlink_metadata() else {
+                return false;
+            };
+            if kind.is_dir() {
+                crate::vfs::read_dir(page)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|e| holds(&e.path(), note))
+            } else {
+                kind.is_file() && note_id_in(page).as_deref() == Some(note)
+            }
+        }
+        holds(&self.internal().join("trash"), note)
+    }
+
     /// Sets (or, with `None`, removes) a Markdown note's `delu-id:` — the
     /// reader's durable note identity, the only frontmatter key that is
     /// ours — touching nothing else in the
@@ -7522,6 +7554,15 @@ impl Store {
         };
         crate::vfs::metadata(&path)
             .is_ok_and(|m| m.modified().is_ok_and(|t| t == want.0) && m.len() == want.1)
+    }
+
+    /// Whether `id`'s file may carry the note id `note`, by what `list` last read and with no
+    /// look at the disk: false only when that reading had another id or none. It picks
+    /// candidates out of a large library; [`Self::cached_note_id`] or the file itself says.
+    pub fn may_carry_note_id(&self, id: &str, note: &str) -> bool {
+        self.parsed
+            .listed(id)
+            .is_none_or(|p| p.delu_id.as_deref() == Some(note))
     }
 
     /// The note's `delu-id:` from the parsed cache: `None` (outer) when
@@ -11322,6 +11363,65 @@ mod tests {
             crate::markdown::parse_file(held, "Note？", None).title.text,
             "Note?"
         );
+    }
+
+    /// A share link stops when its note is in the Trash and not otherwise, so the two must be
+    /// told apart by the note id.
+    #[test]
+    fn a_trashed_note_is_found_by_its_note_id() {
+        let note = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let text = format!("---\ndelu-id: {note}\n---\n\nBody words.\n");
+        let (_lib, mut s) = lib_with("trash-note-id", &[("Note.md", text.as_str())]);
+        let id = id_of(&mut s, "Note.md");
+        let (read, doc) = s.load_with_text(&id).unwrap();
+        assert_eq!(read, text);
+        assert!(!doc.blocks.is_empty());
+        assert!(!s.note_in_trash(note), "still in the library");
+        s.delete(&id, None).unwrap();
+        assert!(s.note_in_trash(note));
+        assert!(!s.note_in_trash("01BX6F3KP00000000000000000"));
+        s.restore(&id).unwrap();
+        let id = id_of(&mut s, "Note.md");
+        assert!(s.may_carry_note_id(&id, note));
+        assert!(!s.may_carry_note_id(&id, "01BX6F3KP00000000000000000"));
+        assert!(
+            s.may_carry_note_id("never-listed", note),
+            "unknown is looked at"
+        );
+        assert!(!s.note_in_trash(note));
+    }
+
+    /// A duplicate is a note of its own. With the original's `delu-id:` the two would be one note
+    /// to its comments and to a share link.
+    #[test]
+    fn a_duplicate_does_not_carry_the_note_id() {
+        let note = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        for (name, front, kept) in [
+            (
+                "dup-own-id",
+                format!("tags: [x]\ndelu-id: {note}\n"),
+                "tags: [x]",
+            ),
+            (
+                "dup-legacy-id",
+                format!("tags: [y]\nid: {note}\n"),
+                "tags: [y]",
+            ),
+            ("dup-their-id", "id: mine-7\n".to_owned(), "id: mine-7"),
+        ] {
+            let text = format!("---\n{front}---\n\nBody words.\n");
+            let (_lib, mut s) = lib_with(name, &[("Note.md", text.as_str())]);
+            let id = id_of(&mut s, "Note.md");
+            let copy = s.duplicate(&id, "Copy").unwrap();
+            let copied = std::fs::read_to_string(s.file_path(&copy).unwrap()).unwrap();
+            assert!(!copied.contains(note), "{copied}");
+            assert!(
+                copied.contains(kept) && copied.contains("Body words."),
+                "{copied}"
+            );
+            let original = std::fs::read_to_string(s.file_path(&id).unwrap()).unwrap();
+            assert_eq!(original, text);
+        }
     }
 
     /// The reader's `id:` splice: only that line changes, the editor's next
