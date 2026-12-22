@@ -66,6 +66,9 @@ impl Workspace {
             Ok(id) => {
                 self.search_open = false;
                 self.doc_sheet = None;
+                // A phone's drawer, where a folder's menu is, never stays over the new note.
+                self.mobile.drawer = false;
+                self.mobile.notify_layer(cx);
                 self.entries.set(self.store.list());
                 self.sort();
                 self.reveal_in_tree(&id);

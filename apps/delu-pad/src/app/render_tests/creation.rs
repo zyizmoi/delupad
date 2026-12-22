@@ -68,10 +68,16 @@ fn new_note_in_a_folders_menu_writes_markdown(cx: &mut TestAppContext) {
     let (ws, cx, _) = open_in_subfolder(cx);
     draw(cx, &ws, PHONE);
     let essays = id_of(&ws, cx, "Essays");
+    // chosen from the open drawer
+    ws.update(cx, |w, _| w.mobile.drawer = true);
     makes_markdown(&ws, cx, "the folder's New note", |w, window, cx| {
         w.new_child(&essays, window, cx)
     });
     draw(cx, &ws, PHONE);
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is not left over the new note"
+    );
     assert!(
         ws.read_with(cx, |w, _| w.reader.path.is_some()),
         "Delu has the new note"
