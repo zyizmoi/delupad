@@ -26,6 +26,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 - A line break in front of a block id (`^abc` at the end of a line) is no longer
   lost when the note is saved, and nor is a tab there.
+- A comment whose quoted words run across a Shift+Return break no longer reads
+  Detached against the saved note.
 - Connections: every connection now sits under one heading and one filter chip,
   so the counts add up. Disagreements are Tensions; notes you linked or related
   yourself are Links; everything else is Similar. The Graph's Links, Similar and

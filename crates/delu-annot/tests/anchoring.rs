@@ -293,6 +293,24 @@ fn a_line_break_spelled_either_way_is_not_a_change() {
             }
         }
     }
+    // A quote across the break, anchored on either spelling, is found on the other.
+    for (old, new) in [
+        ("one<br>two\n", "one\\\ntwo\n"),
+        ("- one<br>two\n", "- one\\\n  two\n"),
+        ("> one<br>two\n", "> one\\\r\n> two\r\n"),
+    ] {
+        for (from, to) in [(old, new), (new, old)] {
+            let quote = &from[from.find("one").unwrap()..from.find("two").unwrap() + 3];
+            let mut x = ann("a", from, quote);
+            x.anchor = x.anchor.clone().with_block_hash(from);
+            let out = reanchor_all(std::slice::from_ref(&x), from, to);
+            assert_eq!(out[0].state, State::Open, "{quote:?} {to:?}");
+            assert_eq!(state_on(&x, to), State::Open, "{quote:?} {to:?}");
+            // Lost by an earlier build, it comes back.
+            x.state = State::Detached;
+            assert_eq!(state_on(&x, to), State::Open, "{quote:?} {to:?}");
+        }
+    }
     // A shell line's continuation hashed as it was written still matches its own text.
     let code = "```\nls \\\n  -l\n```\n";
     let mut x = ann("a", code, "ls");

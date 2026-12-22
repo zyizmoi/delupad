@@ -5275,6 +5275,27 @@ mod tests {
         }
     }
 
+    /// A comment across a Shift+Return break is anchored on the mirror (`<br>`), and checked
+    /// against the file (a backslash): it is the same words.
+    #[test]
+    fn a_comment_across_a_break_holds_against_the_saved_file() {
+        use delu_annot::{Anchor, Annotation, Author, Kind, State, reanchor_all};
+        for src in ["one<br>two\n", "- one<br>two\n", "> one<br>two\n"] {
+            let doc = parse_file(src, "t", None);
+            let (mirror, file) = (write_mirror(&doc, ""), write_file(&doc, "", None));
+            assert!(file.contains("\\\n"), "{file:?}");
+            let at = mirror.find("one").unwrap();
+            let end = mirror.find("two").unwrap() + 3;
+            let anchor = Anchor::from_range(&mirror, at, end).with_block_hash(&mirror);
+            let comment = Annotation::new("a", "n", Kind::Comment, Author::User, anchor, 0);
+            let out = reanchor_all(std::slice::from_ref(&comment), &mirror, &file);
+            assert_eq!(out[0].state, State::Open, "{file:?}");
+            let back = reanchor_all(&out, &file, &mirror);
+            assert_eq!(back[0].state, State::Open, "{mirror:?}");
+            assert_eq!(back[0].anchor.exact, comment.anchor.exact);
+        }
+    }
+
     /// A `<br>` before a block id is a break of the block: it was trimmed away with the id's space.
     #[test]
     fn a_break_before_a_block_id_stays() {
