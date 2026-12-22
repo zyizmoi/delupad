@@ -484,3 +484,31 @@ fn a_removal_that_meets_the_read_limit_gets_further_each_time() {
         "what it read on the way is let go"
     );
 }
+
+/// Nothing says who made a change from a newer version, so it is not kept: a
+/// later build, which reads kept bytes without checking them again, must be
+/// handed them and check them then.
+#[test]
+fn a_change_from_a_newer_version_is_not_kept_unchecked() {
+    let mut w = World::new(2);
+    let fork = w.h.backup();
+    let mut rows = w.pass_on(&fork, |w| {
+        w.write(0, "a.md", "real\n");
+        w.round(0).expect("sends");
+    });
+    rows.retain(|(_, kind, _)| *kind != 1);
+    let (_, kind, mut bytes) = rows.pop().expect("a manifest");
+    bytes[0] = 250;
+    let id = BlobId::from_bytes([202; 16]);
+    w.inject(&vec![(id, kind, bytes)]);
+    w.write(1, "mine.md", "kept\n");
+    for _ in 0..2 {
+        let report = w
+            .with(1, |e| futures::executor::block_on(e.sync_round()))
+            .expect("a round that stops short");
+        assert!(report.stopped_unknown_version);
+    }
+    let key = format!("sealed/{}/{id}", w.vault_id);
+    let kept = futures::executor::block_on(w.devices[1].state.get(&key)).expect("read");
+    assert!(kept.is_none(), "unchecked bytes were kept");
+}

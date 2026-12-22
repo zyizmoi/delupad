@@ -1518,11 +1518,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     /// Checks the signature on manifest bytes as the server hands them over,
-    /// before they are kept or read. Bytes from a newer version pass: reading
-    /// them stops the round.
-    fn check_arrived(&self, blob_id: BlobId, bytes: &[u8]) -> Result<(), EngineError> {
+    /// before they are read or kept. `false` for bytes from a newer version,
+    /// which nothing here can check: reading them stops the round, and they
+    /// are not kept, as what is kept is not checked again.
+    fn check_arrived(&self, blob_id: BlobId, bytes: &[u8]) -> Result<bool, EngineError> {
         match verify_change(bytes, self.session.vault_id, blob_id) {
-            Ok(_) | Err(delu_crypt::Error::UnknownVersion(_)) => Ok(()),
+            Ok(_) => Ok(true),
+            Err(delu_crypt::Error::UnknownVersion(_)) => Ok(false),
             Err(_) => Err(EngineError::UnsignedChange),
         }
     }
@@ -1592,7 +1594,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     let path = format!("/v1/vaults/{vault_id}/blobs/{blob_id}");
                     match self.signed_get(&path).await {
                         Ok(bytes) => {
-                            if self.check_arrived(blob_id, &bytes).is_ok() {
+                            if self
+                                .check_arrived(blob_id, &bytes)
+                                .is_ok_and(|checked| checked)
+                            {
                                 node = self.decode_manifest(blob_id, kind_byte, &bytes).ok();
                                 if node.is_some() {
                                     self.state_store.put(&key, &bytes).await?;
@@ -1659,8 +1664,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
         let bytes = self.signed_get(&path).await?;
-        self.check_arrived(blob_id, &bytes)?;
-        self.state_store.put(&key, &bytes).await?;
+        if self.check_arrived(blob_id, &bytes)? {
+            self.state_store.put(&key, &bytes).await?;
+        }
         Ok(bytes)
     }
 
@@ -1685,8 +1691,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 self.state_store.delete(&key).await?;
                 let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
                 let fresh = self.signed_get(&path).await?;
-                self.check_arrived(blob_id, &fresh)?;
-                self.state_store.put(&key, &fresh).await?;
+                if self.check_arrived(blob_id, &fresh)? {
+                    self.state_store.put(&key, &fresh).await?;
+                }
                 let kind_byte = if matches!(
                     delu_crypt::parse_header(&fresh),
                     Ok(h) if h.kind_byte == 3
