@@ -8,6 +8,19 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+Delu Sync is still switched off in beta and web builds; the sync entries change the builds where it is on.
+
+### Changed
+
+- **Delu Sync asks before it sends deletions that would empty a library.** It now
+  pauses whenever every synced file is gone from a folder, even a single note,
+  and when more than half of them (at least 3) are gone. It says how many, and
+  nothing is deleted anywhere until you answer. A renamed folder is not asked
+  about.
+- **A device that joins or recovers says what its first sync will do.** Before
+  anything is changed it counts the notes that are also in the synced copy and
+  how many differ. After "Not now", turning sync on shows the same sheet again.
+
 ### Fixed
 
 - A formula saved next to Chinese or Japanese text, or with spaces inside its
@@ -23,6 +36,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
   is a formula when you type it, paste it or open a file. Amounts such as
   `$5 and $10` stay as text.
+- Delu Sync: a synced folder that disappears while Delupad is open is an error,
+  not an empty library.
+- Sync: joining with a library already in the folder no longer mangles the file
+  that describes it, which stopped every later save.
 
 ## [0.2.0-beta.5] - 2026-12-21
 

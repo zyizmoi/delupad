@@ -4297,6 +4297,7 @@ fn after_remove_fires_once_when_the_delete_lands() {
     assert_eq!(read_text(&vault_b, "d.md"), "d v1\n");
     rm(&vault_a, "d.md");
     tick(&h, 5_000);
+    ea.set_allow_mass_delete(true); // deleting the only note is meant here
     round(&mut ea);
     tick(&h, 5_000);
     round(&mut eb);
@@ -4316,11 +4317,10 @@ fn after_remove_fires_once_when_the_delete_lands() {
     );
 }
 
-/// Spec §4 #12 (D2): an empty local scan over a base larger than
-/// the floor (8) pauses before applying anything; the override
-/// round then proceeds and the deletes sync.
+/// Spec §4 #12 (D2): an empty local scan over a synced base pauses before
+/// applying anything; the override round then proceeds and the deletes sync.
 #[test]
-fn mass_delete_guard_pauses_over_the_floor_and_override_proceeds() {
+fn mass_delete_guard_pauses_and_override_proceeds() {
     let _g = serial();
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
@@ -4392,69 +4392,6 @@ fn mass_delete_guard_pauses_over_the_floor_and_override_proceeds() {
     tick(&h, 5_000);
     round(&mut ea);
     assert!(ls(&vault_a).is_empty(), "the deletes landed on A too");
-}
-
-/// Spec §4 #12 (D2): at or under the floor an empty scan is a
-/// legitimate delete-everything and proceeds without pausing.
-#[test]
-fn mass_delete_at_the_floor_proceeds() {
-    let _g = serial();
-    let h = Harness::new();
-    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
-    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
-    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
-    let mut rng_a = LcgRandom::new(11);
-    let mut rng_b = LcgRandom::new(22);
-    for i in 0..3 {
-        seed(
-            &vault_a,
-            &format!("n{i}.md"),
-            format!("note {i}\n").as_bytes(),
-        );
-    }
-    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let mut created = create_sync(&mut client_a);
-    let session_b = pair_device(
-        &h,
-        &secrets_a,
-        &secrets_b,
-        &mut rng_a,
-        &mut rng_b,
-        &mut created.session,
-        "Phone",
-    );
-    let mut ea = eng(
-        &h,
-        &secrets_a,
-        &vault_a,
-        &state_a,
-        &mut rng_a,
-        RecordingHistory::default(),
-        "Laptop",
-        created.session,
-    );
-    round(&mut ea);
-    let mut eb = eng(
-        &h,
-        &secrets_b,
-        &vault_b,
-        &state_b,
-        &mut rng_b,
-        RecordingHistory::default(),
-        "Phone",
-        session_b,
-    );
-    round(&mut eb);
-    for i in 0..3 {
-        rm(&vault_b, &format!("n{i}.md"));
-    }
-    round(&mut eb);
-    tick(&h, 5_000);
-    round(&mut ea);
-    assert!(
-        ls(&vault_a).is_empty(),
-        "delete-everything under the floor syncs"
-    );
 }
 
 /// FI1 kill case: a kill between the history hook and the conditional

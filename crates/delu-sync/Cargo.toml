@@ -24,6 +24,7 @@ zeroize.workspace = true
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 delu-sync-server.workspace = true
 futures = { workspace = true, features = ["executor"] }
+proptest.workspace = true
 dhat = { version = "0.3", default-features = false }
 
 [lints]

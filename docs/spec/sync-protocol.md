@@ -60,56 +60,55 @@ When two devices changed the same note, the merge needs the last version both ha
 
 1. The note is split into Markdown blocks (heading, paragraph, list, quote, code, table, callout, and so on). A block changed on one side only is taken from that side. Blocks neither side touched keep their exact bytes.
 2. If both sides changed the same stretch of blocks, the text is merged word by word, so two edits that do not overlap, even inside one paragraph, both survive.
-3. Only overlapping edits are a conflict: the same words, a block deleted on one side and edited on the other, or different insertions at one spot.
-4. Frontmatter is merged key by key. List values such as `tags` merge as sets. A property both sides changed keeps this device's value in the frontmatter, and both values go into the callout below.
-5. If the three versions do not share one line-ending style, the merge runs on LF text and the result uses the line endings of this device's copy.
+3. Only overlapping edits are a clash: the same words changed differently, or a block deleted on one side and edited on the other. Different insertions at one spot are both kept.
+4. Frontmatter is merged key by key. List values such as `tags` merge as sets. A property both sides changed keeps one device's value (the first in device-name order) in the frontmatter, and the other's lines go into a clash pair right after the closing fence.
+5. Every line keeps its own bytes. Line endings are never normalised.
 
-### The conflict callout
+### The clash pair
 
-A conflict never puts tool markers in the note. Both versions stay in the note as an Obsidian callout, so the note is still valid Markdown in every editor:
+A clash keeps both versions inside the note, between three HTML comments:
 
 ```markdown
-> [!conflict] Edited on two devices
-> Keep the version you want, then delete the other one and this callout.
->
-> **This device**
->
-> Our paragraph.
->
-> **Other device**
->
-> Their paragraph.
+<!-- delu-clash -->
+One version of the paragraph.
+<!-- delu-clash-also -->
+The other version.
+<!-- /delu-clash -->
 ```
 
-The merge also reports where each callout is (byte range in the merged text), the base, and both versions, so the app can show a banner and a merge view.
+Editors that render Markdown hide the comments, so both versions read as ordinary text there and nothing is lost if the person never opens Delupad. Delupad shows each version under a label and lets the person keep one or both. When the clash is one sentence, the same three tokens sit inline. A frontmatter pair has no divider. The versions are ordered by device name, so every device writes the same bytes. No second file is made.
+
+The merge reports where each pair is (byte range in the merged text), the base and both versions, and the app reads them back with [`find_clashes`](../../crates/delu-sync/src/resolve.rs).
+
+**Old callouts.** Earlier versions marked a clash with a `> [!conflict]` callout and kept a conflict copy beside the note. Delupad still reads and clears those callouts, and new merges never write one.
 
 ### The conflict copy
 
-When a merge leaves a callout, the other device's whole note is also kept beside the original, so nothing is lost even if someone deletes the callout:
+A file that cannot hold both versions (not UTF-8 text, or one of Delupad's own files under `.delu/` with no rule in section 4) keeps this device's version at its path, and the other device's goes beside it:
 
 ```
 <folder>/<name> (conflict <YYYY-MM-DD> <device>).<ext>
 ```
 
-`<device>` names the device that made the other version, `<date>` is the day of the sync. Characters that file systems reject (`/ \ : * ? " < > |` and control characters) become `-`, and an empty device name becomes `device`. If that name is already taken, the device part gets a counter (`laptop 2`) so no earlier copy is overwritten. Example: `Essays/Plan (conflict 2026-12-04 laptop).md`. Implemented by [`conflict_copy_name`](../../crates/delu-sync/src/strategy.rs).
-
+`<device>` names the device that made the other version, `<date>` is the day of the sync. Characters that file systems reject (`/ \ : * ? " < > |` and control characters) become `-`, and an empty device name becomes `device`. If that name is already taken, the device part gets a counter (`laptop 2`) so no earlier copy is overwritten. Example: `Essays/Map (conflict 2026-12-04 laptop).png`. Implemented by [`conflict_copy_name`](../../crates/delu-sync/src/strategy.rs).
 
 ## 4. Rules per file, the same for every method
 
 | File | Rule |
 |---|---|
-| `.md` notes | Three-way merge (section 3). Conflict: callout in the note, plus a conflict copy of the other device's version |
+| `.md` notes | Three-way merge (section 3). A clash stays in the note as a clash pair |
 | `.delu/annotations/*.jsonl` | Union by `event_id`, lossless (section 2) |
 | `.delu/graph/relations.jsonl` | Union by `eid`, lossless, same rule (section 2) |
-| Anything else | Keep both: this device's file stays at its path, the other device's goes to a conflict copy beside it |
+| `.delu/format.json` | The larger epoch wins |
+| `.delu/library/format.json` | One device's file is taken whole, never merged: the newer `format`, else the synced one. Each device creates its own, and a mix of two would not parse |
+| Other UTF-8 text files | Merged by line and by word. Where both changed the same words, both versions of that line sit in a clash pair |
+| Files that are not UTF-8 text, and other files under `.delu/` | Keep both: this device's file stays at its path, the other device's goes to a conflict copy beside it |
 | One side deleted, the other edited | The edit wins and is kept. The person is told, nothing is deleted |
 | One side changed, the other did not | Take the changed side. A deletion counts as a change |
 | Both sides made the identical change | Take it |
 | No common ancestor (two vaults that started apart) | Merge as if both sides had added every file, with an empty base |
 
-A path is classified by [`classify`](../../crates/delu-sync/src/strategy.rs): `.md` (not a dot-file) is a note, `.jsonl` under `.delu/annotations/` is a log, everything else is "other".
-
-If a note is not valid UTF-8, or a file is binary, it is treated as "other".
+A path is classified by [`classify`](../../crates/delu-sync/src/strategy.rs): `.md` (not a dot-file) is a note, `.jsonl` under `.delu/annotations/` or `.delu/graph/` is a log, the two format files have their own rules, and everything else is "other". A note that is not valid UTF-8 is treated as not text.
 
 ### Conflict copies made by other tools
 
@@ -121,11 +120,11 @@ A folder-sync tool that cannot merge leaves a copy next to the original. Delu re
 | Dropbox | `name (conflicted copy).md` or `name (Ann's conflicted copy 2026-12-04).md` | `name.md` |
 | Delu | `name (conflict 2026-12-04 laptop).md` | `name.md` |
 
-[`detect_conflict_copy`](../../crates/delu-sync/src/detect.rs) does the recognising; `SyncBackend::conflict_copies` lists them in a git vault. The merge view itself belongs to the app (`apps/delu-pad/src/delu_sync/`; `delu_sync::find_conflicts` and `resolve_conflict` read and clear the callouts).
+[`detect_conflict_copy`](../../crates/delu-sync/src/detect.rs) does the recognising; `SyncBackend::conflict_copies` lists them in a git vault. The merge view itself belongs to the app (`apps/delu-pad/src/delu_sync/`; `delu_sync::find_clashes` and `apply_clash_action` read and clear the clash pairs).
 
 ## 5. Built-in git sync
 
-An optional switch. The app commits after 2 minutes without edits and on quit, then pulls and pushes to any remote the person chooses (GitHub, Gitea, Forgejo, a server of their own). The person never sees a git word: no "commit", "branch", "rebase" or conflict markers appear in the UI or in a note. Errors have plain-English messages (`Error::user_message`).
+An optional switch. The app commits after 2 minutes without edits and on quit, then pulls and pushes to any remote the person chooses (GitHub, Gitea, Forgejo, a server of their own). The person never sees a git word: no "commit", "branch" or "rebase" appears in the UI, and git's conflict markers never appear in a note. Errors have plain-English messages (`Error::user_message`).
 
 **Repository.** The vault folder itself is the repository (a repository further up the tree is never used). A fresh folder is initialised with branch `main` and remote `origin`. An existing repository keeps its current branch.
 
@@ -144,7 +143,7 @@ An optional switch. The app commits after 2 minutes without edits and on quit, t
 3. Integrate:
    - remote empty, or we are ahead: nothing to take;
    - the remote is ahead and we have nothing it lacks: fast-forward (files are updated);
-   - both sides have new commits: merge **with Delu's rules, path by path** (sections 3 and 4) on the trees of the two heads and their common ancestor. Git's own merge is never used, so there are no conflict markers. The result is a merge commit with both heads as parents, then the folder is updated;
+   - both sides have new commits: merge **with Delu's rules, path by path** (sections 3 and 4) on the trees of the two heads and their common ancestor. Git's own merge is never used, so there are no git conflict markers. The result is a merge commit with both heads as parents, then the folder is updated;
    - if the merge result equals the remote's version (our only change was already there, such as the attributes file on a new device), the remote head is taken as it is, with no merge commit.
 4. Push. If the remote moved in between (someone pushed), start again from step 2, up to 3 times, then report "changed while syncing".
 
@@ -195,8 +194,9 @@ The server sees blob sizes (padded to a multiple of 16 KiB; files over 1 MiB are
 | Recovery key (128-bit, generated) | Unwraps the recovery slot when no enrolled device remains | Shown once at vault creation. Never stored by the app |
 
 - **Creating a vault.** The first device generates `VK`, its key pairs and a recovery key, and shows the recovery key once, with print and save-as-file. Creation completes after the person confirms they kept it. The recovery slot is an XChaCha20-Poly1305 envelope of `VK` under `HKDF(Argon2id(recovery_key, salt), "delu-sync-slot-v1")` (64 MiB, 3 passes, 1 lane, bound into the AAD; clients refuse a slot outside 16–256 MiB or 1–4 passes), at most 4 KiB. The server stores the slot and `enrol_pub`, an Ed25519 public key derived from the recovery wrapping key (never from `VK`, so a removed device that kept `VK` cannot enrol again).
-- **Pairing a device.** No account, no email. Settings › Sync › Add a device opens a pairing session on the server (10-minute expiry) and shows a QR with the server, the vault and pairing ids, a fresh 256-bit pairing secret and the approving device's fingerprint. The new device seals its public keys to the session under a key from that secret. The approving device unseals them, shows the new device's name and fingerprint for the person to approve, and sends back a sealed wrap of `VK`, the key epoch and the head manifest id, signed with its Ed25519 key. The joiner checks the MAC and the signature against the fingerprint in the QR before unwrapping, and pins the head as its rollback anchor. A hostile server cannot plant its own key, because it can read, forge or retarget neither message. Without a camera, a typed 8-digit code runs SPAKE2 between the two devices to the same effect.
-- **Recovery.** With no enrolled device left, the person enters the recovery key. The new device unwraps `VK` from the public slot, signs a server challenge with the enrolment key, and enrols. Recovery has no rollback anchor, so its first round trusts the history the server presents.
+- **Pairing a device.** No account, no email. An enrolled device (Settings › Sync › Add a device) opens a pairing session on the server (10-minute expiry) and shows a typed 8-digit code, the vault id and the pairing id. On the new device the person types the server address and those three values. The two devices run SPAKE2 over the code, and the key that comes out seals the messages between them. The enrolled device shows the new device's name and fingerprint for the person to approve, then sends back a sealed, signed wrap of `VK`, the key epoch and the head manifest id, which the new device pins as its rollback anchor. The server never learns the code, so it cannot plant its own key. **There is no QR pairing in the app:** `delu-sync` still implements a QR exchange (a 256-bit secret and the approver's fingerprint in the code), but no screen draws or scans one.
+- **Recovery.** For when no enrolled device is left. The person types the server address, the vault id and the recovery key. The new device unwraps `VK` from the public slot, signs a server challenge with the enrolment key, and enrols. Recovery has no rollback anchor, so its first round trusts the history the server presents.
+- **The first round on a new device.** After pairing or recovery the app reads the synced copy without writing anything, says how many notes exist on both sides and how many of them differ, and waits for the person to turn sync on. Identical notes stay as they are. A note that differs gets the two-way merge of section 4, which keeps both versions inside it.
 - **Removing a device.** An enrolled device signs a revoke, and the server deletes the public keys at once; every call checks the device record, so reads and writes stop immediately. The removed device keeps any ciphertext and `VK` it already had, and the app's copy says so. Key rotation is specified in the formats (`key_epoch` in the envelope, a key chain) but has no screens yet.
 
 ### 7.3 Envelope
@@ -208,7 +208,7 @@ Every stored object is one envelope: a 28-byte plaintext header (version, kind, 
 - **Blobs.** A file of 1 MiB or less is one blob. A larger file is fixed 1 MiB chunks, each its own blob, at most 1,024 chunks (1 GiB per file). There is no deduplication.
 - **Manifests.** The state is a graph of immutable encrypted manifests. A delta manifest lists `upserts` (path → blob ids, plaintext size, SHA-256) and `deletes` against its parent. A snapshot manifest carries the full file map and the device roster, and a writer emits one after 100 deltas. The server never interprets a manifest.
 - **Heads and forks.** A head is a manifest no other manifest names as a parent. A device that sees more than one head merges them, with the same entry-merge rules on every device (parents in id order, a common ancestor chosen from the graph structure), before it writes any file, then publishes a merge manifest naming all of them. Delivery order and writer clocks never decide a merge.
-- **Merging.** A remote state is applied as a three-way merge per path against this device's last-synced snapshot, by the rules in section 4. Content hashes are compared first. A device with no base keeps both versions and never takes one side.
+- **Merging.** A remote state is applied as a three-way merge per path against this device's last-synced snapshot, by the rules in section 4. Content hashes are compared first. A device with no base keeps both versions and never takes one side, except for the two format files (section 4).
 - **Change log.** The server gives each committed blob a per-vault sequence number. `GET …/changes?since=&limit=500` returns `{seq, blob_id, size, kind}` rows and a `next_cursor`. v1 servers do not prune the log.
 - **Local state.** The cursor, head, snapshot map, base texts, upload journal and sealed-manifest store live in app data (`delu-sync-state/` in the settings folder; OPFS on the web), never inside the notes folder.
 
@@ -236,8 +236,8 @@ A round runs on app start, focus return, edits settling (120 s), backgrounding, 
 - **Pulling never overwrites typing.** The round hashes each local file when it plans, and again before replacing it. A changed file is skipped and left for the next round. Writes go through a temporary file and a rename, the history hook keeps the previous text as a version first, and an open note takes the merged text through the same path as the folder watcher.
 - **Two commits and a journal.** A sealed manifest is journaled before it is sent and is never silently replaced. The manifest PUT is the push's commit point, and data blobs uploaded before it are inert until it lands. A killed round resumes without repeating a conflict.
 - **Bounded work.** Files are skipped by recorded size and time (anything within two seconds of the last scan is rehashed), and a feed page that does not advance its cursor stops the loop. A manifest entry over the 1 GiB cap or with bytes that fail the hash costs that path and not the round.
-- **Mass-delete guard.** A scan that finds no synced files while the base holds more than 8 (`MASS_DELETE_FLOOR`) is almost certainly a wiped or unmounted library, so the round is refused until the person confirms.
-- **Web.** The same client runs over the `HttpClient` port with `fetch` and an OPFS vault. The server answers CORS only to its configured origins, and the page's CSP gets a sync origin at build time ([network.md](../architecture/network.md)).
+- **Mass-delete guard.** A round that would delete every synced file from the other devices, whatever the count, or more than half of them and at least 3 (`MOST_DELETES_FLOOR`), is refused before anything is sent. The app says how many are gone, and the person restores them from the synced copy or confirms the deletions. The files a person sees are judged on their own first, then all synced files: notes removed in a file manager leave the hidden folders (`.delu/`, `.assets/`) behind, and those do not make up for the notes. A rename or a folder move (the same bytes at a new path) is not a delete. A folder that is missing or cannot be read fails the round and is never read as empty.
+- **Web.** The web build ships with Delu Sync switched off ([`gate.rs`](../../apps/delu-pad/src/delu_sync/gate.rs)): its rows are greyed out and no round runs. The client itself compiles for wasm over the `HttpClient` port and an OPFS vault; a server would answer CORS only to its configured origins, and the page's CSP gets a sync origin at build time ([network.md](../architecture/network.md)).
 
 ### 7.7 Not in v1
 
@@ -247,5 +247,5 @@ Live notifications over a socket, change-log pruning, a server read cache, clien
 
 1. Never rewrite a note you were not asked to edit. Change only the bytes of the block that changed.
 2. Never delete a line from an annotation log. Append events; merge by union.
-3. Never write conflict markers into a note. Use the callout and a conflict copy.
+3. Never write git-style conflict markers into a note. Keep both versions in the note between the three clash comments (section 3); make a second file only for a file that is not text.
 4. When in doubt keep both.
