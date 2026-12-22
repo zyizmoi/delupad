@@ -1060,10 +1060,11 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             let Some(frame) = c.plan_move_frame((a, b), to) else {
                 return format!("plan_move_frame({a:?}, {b:?}, {to:?}) = None");
             };
-            let typed = rng.chance(30);
-            if typed {
+            let was = c.doc.clone();
+            if rng.chance(30) {
                 c.insert_text("x");
             }
+            let typed = c.doc != was;
             let moved = c.commit_move_frame(&frame);
             format!(
                 "commit_move_frame({a:?}, {b:?}, {to:?}, typed: {typed}) = {}",
@@ -1933,13 +1934,30 @@ fn diff(a: &str, b: &str) -> String {
     )
 }
 
-/// Non-space characters in every block, folded or not: a move can change
-/// which blocks a fold hides, so counting visible units alone misleads.
-fn nonspace_chars(c: &Core) -> usize {
-    let count = |t: &RichText| t.text.chars().filter(|c| !c.is_whitespace()).count();
-    let mut n = count(&c.doc.title);
-    c.doc.for_each_block(|b| n += count(&b.text));
-    n
+/// Every non-blank character of the note with its styles, link and inline
+/// object (a formula's source is there, not in the text), every picture or
+/// other block without text, and every `^id`, nested and folded-away ones too,
+/// sorted: a move has each of them exactly once, before and after.
+pub(super) fn solid_chars(doc: &Document) -> Vec<String> {
+    fn add(t: &RichText, out: &mut Vec<String>) {
+        for (range, marks) in t.spans() {
+            let run = t.text[range].chars().filter(|c| !c.is_whitespace());
+            out.extend(run.map(|c| format!("{c}{marks:?}")));
+        }
+    }
+    let mut out = Vec::new();
+    add(&doc.title, &mut out);
+    doc.for_each_block(|b| {
+        add(&b.text, &mut out);
+        if !b.kind.has_text() && !b.kind.is_container() && !matches!(b.kind, BlockKind::Table(_)) {
+            out.push(format!("block {:?}", b.kind));
+        }
+        if let Some(id) = &b.md_id {
+            out.push(format!("^{id}"));
+        }
+    });
+    out.sort_unstable();
+    out
 }
 
 fn run(seed: u64, steps: usize) {
@@ -2020,25 +2038,50 @@ fn run(seed: u64, steps: usize) {
                 "the document changed without bumping `generation`".into(),
             );
         }
-        if log[i].starts_with("move_range(") && log[i].ends_with("= true") {
-            let mut undone = c.clone();
-            if !undone.undo() || undone.doc != before {
+        // A move has every character once and one undo takes it back; a
+        // refused one changes nothing. A step that typed while the drag was
+        // held changed the note itself.
+        let moves = ["move_range(", "move_range_inline(", "commit_move_frame("];
+        if log[i].contains("typed: true") {
+            if log[i].ends_with("= true") {
                 fail(
                     &log,
                     &c,
-                    "one undo does not restore the document before move_range".into(),
+                    "a frame planned before an edit was dropped".into(),
                 );
             }
-            let before_chars = nonspace_chars(&Core::new(before.clone()));
-            let after_chars = nonspace_chars(&c);
-            if before_chars != after_chars {
-                fail(
-                    &log,
-                    &c,
-                    format!(
-                        "move_range changed the non-space characters: {before_chars} -> {after_chars}"
-                    ),
-                );
+        } else if moves.iter().any(|m| log[i].starts_with(m)) {
+            if log[i].ends_with("= true") {
+                let mut undone = c.clone();
+                if !undone.undo() || unfolded(&undone.doc) != unfolded(&before) {
+                    fail(&log, &c, "one undo does not restore the note".into());
+                }
+                let (mut had, mut has) = (solid_chars(&before), solid_chars(&c.doc));
+                // `move_range` pastes, and a paste carries the `^id` (`Block::fresh_ids`).
+                if log[i].starts_with("move_range(") {
+                    had.retain(|x| !x.starts_with('^'));
+                    has.retain(|x| !x.starts_with('^'));
+                }
+                if had != has {
+                    let only = |a: &[String], b: &[String]| {
+                        let mut rest = b.to_vec();
+                        a.iter()
+                            .filter(|x| match rest.iter().position(|y| y == *x) {
+                                Some(i) => rest.swap_remove(i) != **x,
+                                None => true,
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    };
+                    let (lost, new) = (only(&had, &has), only(&has, &had));
+                    fail(
+                        &log,
+                        &c,
+                        format!("the move lost {lost:?} and added {new:?}"),
+                    );
+                }
+            } else if c.doc != before || c.undo_len() != undo_before {
+                fail(&log, &c, "a refused move changed the note".into());
             }
         }
         // Editor::changed, after every command.

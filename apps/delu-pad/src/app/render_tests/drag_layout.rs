@@ -148,9 +148,10 @@ fn text_drag_multi_block_drop_leaves_no_blank_band(cx: &mut TestAppContext) {
             .map(|u| u.id)
             .collect()
     });
-    assert!(
-        !ids.contains(&a),
-        "the fully moved source paragraph must not leave an empty band"
+    assert_ne!(
+        ids.get(2),
+        Some(&a),
+        "the fully moved source paragraph left its place, as itself"
     );
     assert!(
         text_blocks(&ws, cx).iter().all(|(_, len)| *len > 0),
