@@ -66,4 +66,10 @@ public final class NativeBridge {
      * an implausible value is ignored.
      */
     public static native void setDisplayMaxRefreshRate(float hz);
+
+    /**
+     * One call the keyboard made on {@link ImeActivity}'s connection (delu 0188), queued for
+     * the app thread. `field` is the field the call was made on and `seq` numbers the calls.
+     */
+    static native void onImeCall(int kind, String text, int a, int b, int c, int field, long seq);
 }

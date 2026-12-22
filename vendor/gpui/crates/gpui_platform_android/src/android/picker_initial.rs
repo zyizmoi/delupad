@@ -1,6 +1,6 @@
 //! Pure helpers for the SAF directory picker's starting location (delu): the URI
 //! `ACTION_OPEN_DOCUMENT_TREE` opens on. No Android or GPUI types, so the tests
-//! here build and run on the host, like `ime_edit.rs`:
+//! here build and run on the host:
 //! `rustc --edition 2024 --test picker_initial.rs -o target/ime-host/picker_initial && target/ime-host/picker_initial`.
 //! `pickers.rs` drives them from `launch_open_document_tree`.
 

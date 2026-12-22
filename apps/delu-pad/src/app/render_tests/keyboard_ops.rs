@@ -264,6 +264,46 @@ fn the_plus_button_over_a_chosen_word_keeps_the_space(cx: &mut TestAppContext) {
 }
 
 /// The web and iOS send the selection they were told about straight back, low end first.
+/// What is typed never reaches a log (CONSTITUTION Article 6): no log call of the Android
+/// keyboard's Rust names anything that holds text, and its Java side logs nothing at all.
+#[test]
+fn the_keyboard_code_logs_no_typed_text() {
+    let rust = [
+        include_str!(
+            "../../../../../vendor/gpui/crates/gpui_platform_android/src/android/window.rs"
+        ),
+        include_str!(
+            "../../../../../vendor/gpui/crates/gpui_platform_android/src/android/ime_queue.rs"
+        ),
+    ];
+    for source in rust {
+        for call in source.split("log::").skip(1) {
+            let Some(end) = call.find(");") else { continue };
+            // The arguments, without the words of the message itself.
+            let arguments: String = call[..end].split('"').step_by(2).collect();
+            let inline = ["{text", "{typed", "{shown", "{queued", "{press"];
+            let named = arguments
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| matches!(word, "text" | "typed" | "shown" | "queued" | "press"));
+            assert!(!named, "a log call names typed text: {}", &call[..end]);
+            assert!(
+                !inline.iter().any(|name| call[..end].contains(name)),
+                "{}",
+                &call[..end]
+            );
+        }
+    }
+    let java = include_str!(
+        "../../../../../platforms/android/app/src/main/java/dev/zed/gpui/ImeActivity.java"
+    );
+    for logging in ["Log.", "System.out", "System.err", "printStackTrace"] {
+        assert!(
+            !java.contains(logging),
+            "the keyboard's Java side logs: {logging}"
+        );
+    }
+}
+
 #[gpui::test]
 fn a_selection_echoed_back_changes_nothing(cx: &mut TestAppContext) {
     fn echo<V: EntityInputHandler>(view: &Entity<V>, cx: &mut VisualTestContext) {
