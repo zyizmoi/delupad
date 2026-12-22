@@ -6,7 +6,7 @@
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use delu_sync_server::adapter_support::ADAPTER_BODY_CAP;
+use delu_sync_server::adapter_support::{ADAPTER_BODY_CAP, SMALL_BODY_CAP};
 use delu_sync_server::http_axum::{AxumState, router};
 use delu_sync_server::{CreationGate, Limits, ServerConfig};
 use tower::ServiceExt;
@@ -254,6 +254,55 @@ async fn unsigned_calls_on_a_signed_route_are_refused_before_the_store_and_throt
     assert!(
         saw_throttle,
         "unsigned signed-route calls from one source must throttle"
+    );
+}
+
+/// An unsigned blob upload of two chunks, and how many of them were read.
+async fn refused_upload(app: &axum::Router, length: usize) -> (StatusCode, usize) {
+    use futures::StreamExt as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let read = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = read.clone();
+    let chunks = [vec![b'x'; length / 2], vec![b'x'; length - length / 2]];
+    let body = Body::from_stream(futures::stream::iter(chunks).map(move |chunk| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, std::io::Error>(chunk)
+    }));
+    let (status, _) = call(
+        app,
+        Request::builder()
+            .method("PUT")
+            .uri(format!("/v1/vaults/{}/blobs/x", vault_text()))
+            .header("content-length", length.to_string())
+            .body(body)
+            .unwrap(),
+    )
+    .await;
+    (status, read.load(Ordering::SeqCst))
+}
+
+#[tokio::test]
+async fn a_refusal_reads_the_short_body_so_the_answer_is_not_lost() {
+    // A connection closed with unread bytes is reset, and the caller sees
+    // a broken connection instead of the refusal.
+    let app = app();
+    let mut last = StatusCode::OK;
+    while last != StatusCode::TOO_MANY_REQUESTS {
+        let (status, read) = refused_upload(&app, 100).await;
+        assert!(
+            status == StatusCode::UNAUTHORIZED || status == StatusCode::TOO_MANY_REQUESTS,
+            "{status}"
+        );
+        assert_eq!(read, 2, "{status} left the body unread");
+        last = status;
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_does_not_read_a_long_body() {
+    assert_eq!(
+        refused_upload(&app(), SMALL_BODY_CAP + 1).await,
+        (StatusCode::UNAUTHORIZED, 0)
     );
 }
 

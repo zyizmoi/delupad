@@ -224,10 +224,10 @@ fn table(t: &Table, dir: &Path, out: &mut String) {
 /// Inline images up to this size; a larger one is left out of the copy.
 const INLINE_IMAGE: u64 = 10 * 1024 * 1024;
 
-/// Remote and inline images as they are; a library image as a data URI
-/// (online documents upload it), or a `file:` URL when it is no picture we show (an SVG).
-/// One too big to inline, or unreadable, is left out: its `file:` URL would hand the
-/// computer's paths (`/Users/<name>/…`) to wherever the copy is pasted (C06-13).
+/// Remote and inline images as they are; a library image (an SVG too) as a data URI (online
+/// documents upload it). One too big to inline, unreadable or of no picture's kind is left out:
+/// a `file:` URL would hand the computer's paths (`/Users/<name>/…`) to wherever the copy is
+/// pasted (C06-13).
 fn image_url(src: &str, dir: &Path) -> Option<String> {
     use base64::Engine;
     if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:image/") {
@@ -235,28 +235,14 @@ fn image_url(src: &str, dir: &Path) -> Option<String> {
     }
     let path = crate::store::export_path_in(dir, src)?;
     let bytes = crate::store::read_bounded(&path, INLINE_IMAGE).ok()?;
-    if let Some(mime) = crate::data_images::image_mime(&bytes) {
-        return Some(format!(
-            "data:{mime};base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        ));
-    }
-    let p = path.to_string_lossy().replace('\\', "/");
-    let p = p.strip_prefix("//?/").unwrap_or(&p);
-    let enc: String = p
-        .bytes()
-        .map(|c| match c {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' | b':' => {
-                (c as char).to_string()
-            }
-            _ => format!("%{c:02X}"),
-        })
-        .collect();
-    Some(if enc.starts_with('/') {
-        format!("file://{enc}")
-    } else {
-        format!("file:///{enc}")
-    })
+    let svg = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    let mime = crate::data_images::image_mime(&bytes).or(svg.then_some("image/svg+xml"))?;
+    Some(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
 }
 
 /// A copy that is only pictures (empty lines aside): the first library picture's bytes and MIME
@@ -529,9 +515,10 @@ mod tests {
             html.contains("<img src=\"data:image/png;base64,iVBORw0KGgpyZXN0\" width=\"300\">"),
             "{html}"
         );
-        // Not an image we show: a link to the file.
+        // An SVG goes inside the text too: no `file:` URL names this computer's folders.
         assert!(
-            html.contains("<img src=\"file://") && html.contains("b.svg"),
+            html.contains("<img src=\"data:image/svg+xml;base64,PHN2Zy8+\">")
+                && !html.contains("file:"),
             "{html}"
         );
         assert!(html.contains("<img src=\"https://x/y.png\">"), "{html}");

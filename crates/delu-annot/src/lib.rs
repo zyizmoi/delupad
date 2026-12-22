@@ -41,4 +41,4 @@ pub use model::{
     NoteId, Reply, ReplyId, Severity, SourceQuote, State,
 };
 pub use raw::{IdField, merge_jsonl};
-pub use text::{block_hash, quote_in_text};
+pub use text::{block_hash, quote_in_text, quote_spans, same_block};

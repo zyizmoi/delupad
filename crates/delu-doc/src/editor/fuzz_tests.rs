@@ -190,7 +190,7 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
     }
     let us = c.units();
     let any = |rng: &mut Rng| rng.pick(&us).id;
-    match rng.below(31) {
+    match rng.below(32) {
         0..=2 => {
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
@@ -383,6 +383,21 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
             let to = random_pos(c, &ids, rng);
             let moved = c.move_range((a, b), to);
             format!("move_range({a:?}, {b:?}, {to:?}) = {}", moved.is_some())
+        }
+        31 => {
+            // Front matter typed at the top of the page, over whatever is there.
+            let first = c.doc.blocks[0].id;
+            if c.text_of(first).is_none() {
+                return "front matter(no words first)".into();
+            }
+            c.sel = Selection::caret(Pos::new(first, 0));
+            for line in ["---", "k: v", "---"] {
+                c.insert_text(line);
+                if !(line == "---" && c.markdown_divider()) {
+                    c.enter();
+                }
+            }
+            format!("front matter = {}", c.take_front_matter())
         }
         _ => {
             c.trailing_line();

@@ -34,9 +34,9 @@ use futures::StreamExt as _;
 
 use crate::adapter_support::{
     BAD_SIG_PER_SOURCE_PER_MIN, CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CORS_EXPOSE_HEADERS,
-    SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for, canonical_vault_id, cors_allowed_origin,
-    default_cors_origins, is_bad_signature, is_creation, signature_shape_ok, signed_route,
-    source_key, unauth_class, vault_segment,
+    SMALL_BODY_CAP, SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for, canonical_vault_id,
+    cors_allowed_origin, default_cors_origins, is_bad_signature, is_creation, signature_shape_ok,
+    signed_route, source_key, unauth_class, vault_segment,
 };
 use crate::disk::DataDir;
 use crate::{MemoryStore, Request, Response, ServerConfig, handle};
@@ -542,13 +542,23 @@ async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) ->
     let source = source_key(&source_ip.to_string());
     let now = (state.clock)();
     let cap = body_cap_for(&method, &path);
-    if is_creation(&method, &path) {
-        return dispatch_creation(&state, &mut req, method, path, headers, &source, cap, now).await;
-    }
-    if signed_route(&method, &path) {
-        return dispatch_signed(&state, &mut req, method, path, headers, &source, cap, now).await;
-    }
-    dispatch_other(&state, &mut req, method, path, headers, source, cap, now).await
+    let response = if is_creation(&method, &path) {
+        dispatch_creation(&state, &mut req, method, path, headers, &source, cap, now).await
+    } else if signed_route(&method, &path) {
+        dispatch_signed(&state, &mut req, method, path, headers, &source, cap, now).await
+    } else {
+        dispatch_other(&state, &mut req, method, path, headers, source, cap, now).await
+    };
+    discard_unread_body(&mut req).await;
+    response
+}
+
+/// Reads and drops a short body that a refusal left unread. A connection
+/// closed with unread bytes is reset, and the caller can lose the answer
+/// (RFC 9112 §9.6). A body over [`SMALL_BODY_CAP`] is left unread: a refused
+/// caller does not get to send megabytes.
+async fn discard_unread_body(req: &mut HttpRequest<Body>) {
+    let _ = read_capped(req, SMALL_BODY_CAP).await;
 }
 
 /// Vault creation: rare and gated in the core, but attempted floods
