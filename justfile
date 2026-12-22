@@ -117,7 +117,7 @@ evals *args:
 sync-worker port="8841":
     sh crates/delu-sync-server/scripts/workerd-conformance.sh {{port}}
 
-# Everything .github/workflows/ci.yml checks, in its order (needs cargo-nextest and cargo-deny; the app's tests are left to 'just test -p delu-pad').
+# Everything .github/workflows/ci.yml checks, in its order (needs cargo-nextest and cargo-deny; left out: the app's tests, 'just test -p delu-pad', and the Windows cross-check, 'cargo xtask windows-clippy', about 3 minutes).
 check:
     cargo xtask fmt --check
     for g in brand network no-keychain-dev no-hotpatch no-perf-hud no-mock no-test-flush no-updater no-voice no-trial-ledger patches secrets version size screenshots english no-nucleo; do cargo xtask guard "$g" || exit 1; done
