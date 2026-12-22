@@ -2405,6 +2405,13 @@ pub(crate) fn write_file_with_layout(
     }
 }
 
+/// Takes the line-break backslash off the line of `out` that ends at `end`.
+fn drop_break(out: &mut String, end: usize) {
+    if let Some(i) = out[..end].rfind('\\') {
+        out.remove(i);
+    }
+}
+
 /// The body of `original` (a whole file) rewritten to `pieces`: a piece
 /// that matches one of the file's blocks (same text when written) is that
 /// block's lines as they are; between two such neighbours the file's own
@@ -2627,6 +2634,11 @@ fn preserve(
     };
     let mut out = String::new();
     let mut last_eol = default_eol;
+    // Whether the file's block `k` is a line it broke from the next with a backslash.
+    let broken =
+        |k: usize| old[k].2 && crate::paste::before_hard_break(&lines, old[k].1.1 - 1).is_some();
+    // Whether the last piece written was the file's own lines.
+    let mut kept = false;
     for (j, p) in pieces.iter().enumerate() {
         let m = matched[j];
         // A changed paragraph after a paragraph, where the file's are tight:
@@ -2649,6 +2661,7 @@ fn preserve(
         };
         let written_eol = at[j].map_or(last_eol, eol_before);
         let sep_written = sep.replace('\n', written_eol);
+        let sep_at = out.len();
         match (j, at[j]) {
             (0, Some(0)) => {
                 for i in 0..old[0].1.0 {
@@ -2689,6 +2702,26 @@ fn preserve(
             }
             _ => out.push_str(&sep_written),
         }
+        // A backslash break belongs between a line and the paragraph after it: written again
+        // where a rewritten one stands there, dropped where none follows.
+        let verbatim = m.is_some() && !is_fresh(j);
+        if let Some(prev) = at[..j].iter().rev().find_map(|a| *a) {
+            let has = kept && at[j - 1].is_some_and(broken);
+            let want = broken(prev)
+                && at[j].is_none_or(|k| k == prev + 1)
+                && pieces[j - 1].para
+                && p.para
+                && crate::paste::continues_paragraph(&p.text)
+                && matches!(&out[sep_at..], "\n" | "\r\n");
+            // (between two of the file's lines left as they were, it is theirs)
+            let theirs = kept && verbatim && at[j] == at[j - 1].map(|k| k + 1);
+            match (has, want) {
+                (false, true) if !theirs => out.insert(sep_at, '\\'),
+                (true, false) if !theirs => drop_break(&mut out, sep_at),
+                _ => {}
+            }
+        }
+        kept = verbatim;
         match m {
             Some(k) if !is_fresh(j) => {
                 out.push_str(&text_of(old[k].1));
@@ -2726,6 +2759,10 @@ fn preserve(
             }
             None => out.push_str(&p.text.replace('\n', written_eol)),
         }
+    }
+    if kept && at.last().copied().flatten().is_some_and(broken) {
+        let end = out.len();
+        drop_break(&mut out, end);
     }
     // The file's own ending when its last block is still last.
     match (at.last().copied().flatten(), old.last()) {
@@ -4928,6 +4965,66 @@ mod tests {
             "{out}"
         );
         out
+    }
+
+    /// A file's backslash at the end of a line is its line break (CommonMark): not a character
+    /// of the line, kept in the file when the lines round it are rewritten.
+    #[test]
+    fn a_backslash_line_break_is_not_shown_and_stays_in_the_file() {
+        let texts = |src: &str| {
+            parse_file(src, "t", None)
+                .blocks
+                .iter()
+                .map(|b| b.text.text.clone())
+                .collect::<Vec<_>>()
+        };
+        let src = "one\\\ntwo \\\nthree\n";
+        assert_eq!(texts(src), ["one", "two", "three"]);
+        // With nothing after it in the paragraph, or escaped, it is a character.
+        assert_eq!(texts("C:\\\n\nend\\\n"), ["C:\\", "end\\"]);
+        assert_eq!(texts("a\\\\\nb\n"), ["a\\", "b"]);
+        assert_eq!(texts("a\\\n- b\n")[0], "a\\");
+        assert_eq!(preserved(src, |_| {}), src);
+        let type_z = |at: &'static [usize]| {
+            move |d: &mut Document| {
+                for &i in at {
+                    let end = d.blocks[i].text.len();
+                    d.blocks[i].text.replace(end..end, &RichText::plain("Z"));
+                }
+            }
+        };
+        let src = "one\\\ntwo\\\nthree\n";
+        assert_eq!(preserved(src, type_z(&[0])), "oneZ\\\ntwo\\\nthree\n");
+        assert_eq!(preserved(src, type_z(&[1])), "one\\\ntwoZ\\\nthree\n");
+        assert_eq!(preserved(src, type_z(&[2])), "one\\\ntwo\\\nthreeZ\n");
+        assert_eq!(
+            preserved(src, type_z(&[0, 1, 2])),
+            "oneZ\\\ntwoZ\\\nthreeZ\n"
+        );
+        let crlf = "one\\\r\ntwo\r\n";
+        assert_eq!(preserved(crlf, type_z(&[0, 1])), "oneZ\\\r\ntwoZ\r\n");
+        // A line split in two: both halves stay broken, as they are shown.
+        let out = preserved("one\\\ntwo\n", |d| {
+            d.blocks[0].text = RichText::plain("on");
+            d.blocks.insert(1, Block::text("e"));
+        });
+        assert_eq!(out, "on\\\ne\\\ntwo\n");
+        // A line put between them is broken from both.
+        let out = preserved("one\\\ntwo\n", |d| d.blocks.insert(1, Block::text("new")));
+        assert_eq!(out, "one\\\nnew\\\ntwo\n");
+        // A heading after it: no paragraph to break from.
+        let out = preserved("one\\\ntwo\n", |d| {
+            d.blocks[1].kind = BlockKind::Heading {
+                level: 2,
+                seq_auto: false,
+            };
+        });
+        assert_eq!(out, "one\n## two\n");
+        // Nothing left after it: the break goes too, and the lines above keep their syntax.
+        let out = preserved("__a__\n\none\\\ntwo\n", |d| {
+            d.blocks.remove(2);
+        });
+        assert_eq!(out, "__a__\n\none\n");
     }
 
     /// An `<img>` line is a picture like `![](…)`: relative paths resolve

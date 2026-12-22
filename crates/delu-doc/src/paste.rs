@@ -1746,7 +1746,11 @@ fn md_blocks(
             continue;
         }
         // Leading spaces stay literal; so do a file's tabs (a paste's runs of them are one space).
-        let line = line.trim_end();
+        // A file's backslash at the end of a line breaks it from the next: no character of it.
+        // (top level only: in a quote or a list the whole block is rewritten, breaks and all)
+        let line = before_hard_break(lines, i)
+            .filter(|_| off.file && depth == 0)
+            .unwrap_or_else(|| line.trim_end());
         out.push(Block::new(
             BlockKind::Text,
             md_inline(&if off.file {
@@ -1758,6 +1762,35 @@ fn md_blocks(
         i += 1;
     }
     out
+}
+
+/// `lines[i]` without the backslash that breaks it from the next line of its paragraph
+/// (CommonMark's hard line break), when it ends in one. At a paragraph's end it is a character,
+/// as is an escaped one (`\\\\`).
+pub(crate) fn before_hard_break<'a>(lines: &[&'a str], i: usize) -> Option<&'a str> {
+    let line = lines.get(i)?.trim_end();
+    let slashes = line.len() - line.trim_end_matches('\\').len();
+    let words = line.strip_suffix('\\')?.trim_end();
+    (slashes % 2 == 1
+        && !words.trim().is_empty()
+        && lines.get(i + 1).is_some_and(|n| continues_paragraph(n)))
+    .then_some(words)
+}
+
+/// Whether `line` carries on the paragraph above it: words, not indented, that start no block.
+pub(crate) fn continues_paragraph(line: &str) -> bool {
+    let body = line.trim();
+    !(body.is_empty()
+        || line.starts_with([' ', '\t'])
+        || body == crate::markdown::BLANK
+        || body.starts_with(['#', '|'])
+        || body.starts_with("$$")
+        || body.starts_with("<!--")
+        || divider(body)
+        || fence(body).is_some()
+        || quote_line(body).is_some()
+        || list_item(body).is_some()
+        || todo_prefix(body).is_some())
 }
 
 /// `![alt](src "title")` filling the whole line: its alt and src.
