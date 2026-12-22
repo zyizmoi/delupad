@@ -15,7 +15,8 @@ use crate::app::Workspace;
 use crate::install_source::{self, InstallSource};
 use crate::settings::Page;
 use crate::shared_store::SharedStore;
-use crate::ui::{self, CaptionButtons};
+use crate::ui::{self, ALL_CAPTION_BUTTONS, CaptionButtons, NO_CAPTION_BUTTONS};
+use gpui::WindowButton;
 // No `gpui::*` here: it re-exports a `test` attribute, which would shadow the built-in one.
 use gpui::{AnyWindowHandle, AppContext, HeadlessAppContext, px};
 
@@ -27,25 +28,34 @@ const SOURCES: [(&str, InstallSource); 5] = [
     ("unknown", InstallSource::Unknown),
 ];
 
-const STRIPS: [(&str, CaptionButtons); 4] = [
-    ("all-three", CaptionButtons::ALL),
+const STRIPS: [(&str, CaptionButtons); 5] = [
+    ("all-three", ALL_CAPTION_BUTTONS),
     (
         "minimise-and-close",
         CaptionButtons {
-            minimize: true,
-            maximize: false,
-            close: true,
+            left: [None; 3],
+            right: [
+                Some(WindowButton::Minimize),
+                Some(WindowButton::Close),
+                None,
+            ],
         },
     ),
     (
         "close-only",
         CaptionButtons {
-            minimize: false,
-            maximize: false,
-            close: true,
+            left: [None; 3],
+            right: [Some(WindowButton::Close), None, None],
         },
     ),
-    ("none", CaptionButtons::NONE),
+    (
+        "all-three-left",
+        CaptionButtons {
+            left: ALL_CAPTION_BUTTONS.right,
+            right: [None; 3],
+        },
+    ),
+    ("none", NO_CAPTION_BUTTONS),
 ];
 
 #[test]
@@ -167,10 +177,13 @@ fn about_update_offscreen() {
         for (name, buttons) in STRIPS {
             ui::set_caption_buttons_for_test(Some(buttons));
             shot(&mut cx, format!("top-bar-{name}-{look}.png"));
-            let strip = cx
-                .update_window(any, |_, window, _| window.debug_bounds("window-controls"))
+            let drawn = cx
+                .update_window(any, |_, window, _| {
+                    window.debug_bounds("window-controls").is_some()
+                        || window.debug_bounds("window-controls-left").is_some()
+                })
                 .expect("the window");
-            assert_eq!(strip.is_some(), buttons != CaptionButtons::NONE, "{name}");
+            assert_eq!(drawn, buttons != NO_CAPTION_BUTTONS, "{name}");
         }
         ui::set_caption_buttons_for_test(None);
     }
