@@ -267,6 +267,8 @@ Every authenticated call carries `X-Delu-Device` (a fingerprint), `X-Delu-Timest
 | `GET …/changes?since=&limit=` | The sequenced feed, at most 500 rows |
 | `DELETE /v1/vaults/{id}`, `POST …/cancel-delete` | Soft-delete with a 7-day grace, then purge |
 
+**Limits**, per vault and minute: 120 blob PUTs, 6,000 blob GETs returning at most 1 GiB, 60 feed reads; past one, 429 `rate_limited` with `Retry-After`. A new device reads one small blob for every change there is, so reads are bounded by their bytes, with a count high enough that 10,000 changes take about a minute of waiting and not 17. Storage services limit requests and bytes apart in the same way ([Azure Storage targets](https://learn.microsoft.com/en-us/azure/storage/common/scalability-targets-standard-account)). Each read is still one request, one after another; fetching several in a reply would save the round trips and is left as its own step.
+
 There is no socket, no log pruning and no server read cache in v1. Replay protection beyond the clock window covers enrol, removal, approve and delete.
 
 ### 7.6 Client rounds

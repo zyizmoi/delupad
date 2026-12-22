@@ -1535,6 +1535,48 @@ fn clock_skew_answer_shape_and_order_impl<S: TestServer>() {
     );
 }
 
+fn a_long_history_is_read_at_once_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([80; 16]);
+    let sealed = h.seal_blob(blob, Kind::Manifest, b"one change");
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    // A new device reads every change there is: thousands of small blobs.
+    for read in 0..6_000 {
+        assert_eq!(h.get_blob(&mut a, blob).status, 200, "read {read}");
+    }
+    let resp = h.get_blob(&mut a, blob);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+}
+
+fn reads_are_limited_by_their_bytes_too_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([81; 16]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, &[7; 100_000]);
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    h.config.limits.get_blob_bytes_per_min = u32::try_from(sealed.len() * 2).unwrap();
+    for _ in 0..2 {
+        assert_eq!(h.get_blob(&mut a, blob).status, 200);
+    }
+    let resp = h.get_blob(&mut a, blob);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    assert!(resp.header("Retry-After").is_some());
+    // An id that is not there costs no bytes, and the next minute starts over.
+    let missing = BlobId::from_bytes([82; 16]);
+    assert_eq!(h.get_blob(&mut a, missing).status, 404);
+    h.now_ms += 60_000;
+    assert_eq!(h.get_blob(&mut a, blob).status, 200);
+}
+
 fn rate_limit_and_oversize_codes_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     h.config.limits.put_per_min = 2;
@@ -1989,6 +2031,8 @@ conformance! {
     pairing_expires: pairing_expires_impl,
     recovery_flow_slot_holder_enrols_nobody: recovery_flow_slot_holder_enrols_nobody_impl,
     clock_skew_answer_shape_and_order: clock_skew_answer_shape_and_order_impl,
+    a_long_history_is_read_at_once: a_long_history_is_read_at_once_impl,
+    reads_are_limited_by_their_bytes_too: reads_are_limited_by_their_bytes_too_impl,
     rate_limit_and_oversize_codes: rate_limit_and_oversize_codes_impl,
     vault_delete_grace_cancel_and_purge: vault_delete_grace_cancel_and_purge_impl,
     unknown_and_later_endpoints_answer_not_found: unknown_and_later_endpoints_answer_not_found_impl,

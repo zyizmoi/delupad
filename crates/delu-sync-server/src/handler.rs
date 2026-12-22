@@ -216,8 +216,12 @@ impl core::fmt::Debug for CreationGate {
 pub struct Limits {
     /// Blob PUTs per vault per minute.
     pub put_per_min: u32,
-    /// Blob GETs per vault per minute.
+    /// Blob GETs per vault per minute: high, as a new device reads one small
+    /// blob for every change there is.
     pub get_blob_per_min: u32,
+    /// Bytes those reads return per vault per minute: what bounds the
+    /// traffic. No more than 600 of the largest file blobs.
+    pub get_blob_bytes_per_min: u32,
     /// Changes polls per vault per minute.
     pub changes_per_min: u32,
     /// Pairing-session creations per vault per minute.
@@ -236,7 +240,8 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             put_per_min: 120,
-            get_blob_per_min: 600,
+            get_blob_per_min: 6_000,
+            get_blob_bytes_per_min: 1 << 30,
             changes_per_min: 60,
             pairings_per_min: 10,
             data_envelope_max: 2 * 1024 * 1024,
@@ -568,10 +573,11 @@ fn rate_check<S: Store>(
     store: &mut S,
     vault_id: VaultId,
     class: RateClass,
+    cost: u32,
     limit: u32,
     now_ms: i64,
 ) -> Option<Response> {
-    if store.rate_allow(&vault_id, class, now_ms, limit) {
+    if store.rate_allow(&vault_id, class, now_ms, cost, limit) {
         return None;
     }
     Some(rate_limited(retry_after_secs(now_ms)))
@@ -868,6 +874,7 @@ fn handle_inner<S: Store, R: RandomSource>(
                 store,
                 vault_id,
                 RateClass::Changes,
+                1,
                 cfg.limits.changes_per_min,
                 now_ms,
             ) {
@@ -906,6 +913,7 @@ fn handle_inner<S: Store, R: RandomSource>(
                 store,
                 vault_id,
                 RateClass::Pairing,
+                1,
                 cfg.limits.pairings_per_min,
                 now_ms,
             ) {
@@ -968,6 +976,7 @@ fn handle_inner<S: Store, R: RandomSource>(
                 store,
                 vault_id,
                 RateClass::Put,
+                1,
                 cfg.limits.put_per_min,
                 now_ms,
             ) {
@@ -1040,9 +1049,24 @@ fn handle_inner<S: Store, R: RandomSource>(
                 store,
                 vault_id,
                 RateClass::GetBlob,
+                1,
                 cfg.limits.get_blob_per_min,
                 now_ms,
             ) {
+                return Ok(limited);
+            }
+            // And by what is read, so that many small reads are not the
+            // same as many large ones.
+            if let Some(BlobState::Stored { size, .. }) = store.blob_state(&vault_id, &blob_id)
+                && let Some(limited) = rate_check(
+                    store,
+                    vault_id,
+                    RateClass::GetBytes,
+                    u32::try_from(size).unwrap_or(u32::MAX),
+                    cfg.limits.get_blob_bytes_per_min,
+                    now_ms,
+                )
+            {
                 return Ok(limited);
             }
             let bytes = store.get_blob(&vault_id, &blob_id).ok_or_else(not_found)?;
@@ -1054,6 +1078,7 @@ fn handle_inner<S: Store, R: RandomSource>(
                 store,
                 vault_id,
                 RateClass::Changes,
+                1,
                 cfg.limits.changes_per_min,
                 now_ms,
             ) {

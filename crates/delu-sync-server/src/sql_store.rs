@@ -286,7 +286,7 @@ impl<E: SqlExec> SqlStore<E> {
     /// Lazily persists a counter from a quarter of its limit on,
     /// then at most every 10% of the limit (V2/R2): a handful of
     /// rows per abusive window, zero for normal use.
-    fn persist_count(&self, key: &str, bucket: i64, count: u32, limit: u32) {
+    fn persist_count(&self, key: &str, bucket: i64, before: u32, count: u32, limit: u32) {
         if !self.schema_ready.get() || limit == 0 {
             return;
         }
@@ -294,8 +294,9 @@ impl<E: SqlExec> SqlStore<E> {
         if count < threshold {
             return;
         }
+        // A count of bytes jumps, so what matters is that a step was passed.
         let step = (limit / 10).max(1);
-        if !(count - threshold).is_multiple_of(step) {
+        if before >= threshold && (before - threshold) / step == (count - threshold) / step {
             return;
         }
         let _ = self.run(
@@ -333,6 +334,7 @@ impl<E: SqlExec> SqlStore<E> {
         self.persist_count(
             &format!("bad:{source}"),
             bucket,
+            count.saturating_sub(1),
             count,
             crate::adapter_support::BAD_SIG_PER_SOURCE_PER_MIN,
         );
@@ -1057,7 +1059,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             *count += 1;
             *count
         };
-        self.persist_count(&key, bucket, current, limit);
+        self.persist_count(&key, bucket, current.saturating_sub(1), current, limit);
         true
     }
     fn replay_seen(
@@ -1118,6 +1120,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
         vault_id: &VaultId,
         class: RateClass,
         now_ms: i64,
+        cost: u32,
         limit: u32,
     ) -> bool {
         let _ = vault_id;
@@ -1128,11 +1131,12 @@ impl<E: SqlExec> Store for SqlStore<E> {
         let key = match class {
             RateClass::Put => "put",
             RateClass::GetBlob => "get_blob",
+            RateClass::GetBytes => "get_bytes",
             RateClass::Changes => "changes",
             RateClass::Pairing => "pairing",
         };
         let stored = self.stored_count(key, bucket);
-        let current = {
+        let (before, current) = {
             let mut rate = lock(&self.counters.rate);
             rate.retain(|(_, b), _| *b + 1 >= bucket);
             let count = rate.entry((class, bucket)).or_insert(0);
@@ -1140,10 +1144,11 @@ impl<E: SqlExec> Store for SqlStore<E> {
             if *count >= limit {
                 return false;
             }
-            *count += 1;
-            *count
+            let before = *count;
+            *count = count.saturating_add(cost);
+            (before, *count)
         };
-        self.persist_count(key, bucket, current, limit);
+        self.persist_count(key, bucket, before, current, limit);
         true
     }
 }

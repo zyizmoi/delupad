@@ -448,12 +448,12 @@ fn rate_window_reloads_persisted_count_after_instance_reset() {
         })
         .expect("create vault");
     for _ in 0..35 {
-        assert!(first.rate_allow(&vault, RateClass::Changes, NOW, 60));
+        assert!(first.rate_allow(&vault, RateClass::Changes, NOW, 1, 60));
     }
     drop(first);
     let mut second = SqlStore::new(exec.clone());
     let mut allowed = 0;
-    while second.rate_allow(&vault, RateClass::Changes, NOW, 60) {
+    while second.rate_allow(&vault, RateClass::Changes, NOW, 1, 60) {
         allowed += 1;
         assert!(allowed <= 100, "runaway window");
     }

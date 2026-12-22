@@ -210,8 +210,10 @@ impl BlobState {
 pub enum RateClass {
     /// Blob PUTs (120/min hosted default).
     Put,
-    /// Blob GETs (600/min).
+    /// Blob GETs (6,000/min).
     GetBlob,
+    /// Bytes read by blob GETs (1 GiB/min).
+    GetBytes,
     /// Change-feed polls (60/min).
     Changes,
     /// Pairing-session creation (10/min hosted default).
@@ -406,10 +408,17 @@ pub trait Store {
         now_ms: i64,
     );
 
-    /// Counts one hit in the current fixed window for `class`; returns false
-    /// (and does not count further) when `limit` is already reached.
-    fn rate_allow(&mut self, vault_id: &VaultId, class: RateClass, now_ms: i64, limit: u32)
-    -> bool;
+    /// Counts `cost` (one hit, or a number of bytes) in the current fixed
+    /// window for `class`; returns false (and does not count further) when
+    /// `limit` is already reached. The last cost allowed may pass it.
+    fn rate_allow(
+        &mut self,
+        vault_id: &VaultId,
+        class: RateClass,
+        now_ms: i64,
+        cost: u32,
+        limit: u32,
+    ) -> bool;
     // (Recovery attempts have no core counter: throttling unauthenticated
     // callers is the adapter's per-source job, verification N2.)
 }
@@ -841,6 +850,7 @@ impl Store for MemoryStore {
         vault_id: &VaultId,
         class: RateClass,
         now_ms: i64,
+        cost: u32,
         limit: u32,
     ) -> bool {
         let bucket = now_ms.div_euclid(MINUTE_MS);
@@ -854,7 +864,7 @@ impl Store for MemoryStore {
         if *count >= limit {
             return false;
         }
-        *count += 1;
+        *count = count.saturating_add(cost);
         true
     }
 }
@@ -1047,10 +1057,10 @@ mod tests {
     fn rate_windows_roll() {
         let mut store = MemoryStore::new();
         let vid = VaultId::from_bytes([1; 16]);
-        assert!(store.rate_allow(&vid, RateClass::Put, 0, 2));
-        assert!(store.rate_allow(&vid, RateClass::Put, 1_000, 2));
-        assert!(!store.rate_allow(&vid, RateClass::Put, 2_000, 2));
-        assert!(store.rate_allow(&vid, RateClass::Put, 60_000, 2));
+        assert!(store.rate_allow(&vid, RateClass::Put, 0, 1, 2));
+        assert!(store.rate_allow(&vid, RateClass::Put, 1_000, 1, 2));
+        assert!(!store.rate_allow(&vid, RateClass::Put, 2_000, 1, 2));
+        assert!(store.rate_allow(&vid, RateClass::Put, 60_000, 1, 2));
         // Per-pairing poll budgets are independent of the vault's (N1).
         let pairing = PairingId::from_bytes([3; 16]);
         assert!(store.pairing_poll_allow(&vid, &pairing, 0, 1));
