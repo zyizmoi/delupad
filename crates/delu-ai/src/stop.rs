@@ -25,8 +25,10 @@ pub enum StopReason {
     Quota,
     /// A subscription plan refused the call.
     Plan,
-    /// The key was refused.
+    /// There was no usable key or sign-in to send.
     Auth,
+    /// The provider refused the key it was sent.
+    KeyRefused,
     /// The provider asked Delu to slow down.
     RateLimit,
     /// The provider no longer offers the model.
@@ -41,6 +43,7 @@ impl StopReason {
             Self::Quota => "quota",
             Self::Plan => "plan",
             Self::Auth => "auth",
+            Self::KeyRefused => "key-refused",
             Self::RateLimit => "rate-limit",
             Self::ModelGone => "model-gone",
         }
@@ -53,6 +56,7 @@ impl StopReason {
             "quota" => Self::Quota,
             "plan" => Self::Plan,
             "auth" => Self::Auth,
+            "key-refused" => Self::KeyRefused,
             "rate-limit" => Self::RateLimit,
             "model-gone" => Self::ModelGone,
             _ => Self::Unknown,
@@ -296,6 +300,10 @@ mod tests {
     #[test]
     fn an_unknown_reason_holds_nothing_and_parses_leniently() {
         assert_eq!(StopReason::from_name("quota"), StopReason::Quota);
+        assert_eq!(
+            StopReason::from_name(StopReason::KeyRefused.as_str()),
+            StopReason::KeyRefused
+        );
         assert_eq!(
             StopReason::from_name("from-a-newer-build"),
             StopReason::Unknown

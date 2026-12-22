@@ -311,7 +311,7 @@ fn open_app(
 ) {
     let prefs = crate::settings::prefs().reader;
     let provider = named.unwrap_or(prefs.provider);
-    // A provider on the internet, or (local AI builds only) a model on this computer.
+    // A provider on the internet, or a model on this computer.
     let asks = provider.is_remote()
         || (named.is_none() && crate::delu_settings::effective_provider(&prefs).is_local());
     if !asks || (prefs.is_confirmed() && !stale_yes) {
@@ -763,7 +763,9 @@ impl Workspace {
             .flex_col()
             .gap(px(10.));
         if local {
-            body = body.child(line("consent-local").child(LOCAL_BODY));
+            let found = crate::delu_settings::local_found_for(cx, provider);
+            let app = crate::delu_settings::sentence_provider_name(provider, prefs, found.as_ref());
+            body = body.child(line("consent-local").child(local_body(&app)));
         } else {
             body = body
                 .child(goes("consent-writing", WRITING_LEAD, WRITING_REST))
@@ -1188,11 +1190,19 @@ const WRITING_LEAD: &str = "What you are writing.";
 const WRITING_REST: &str = "The paragraphs Delu asks about, with the note\u{2019}s title.";
 const PASSAGES_LEAD: &str = "Passages from your other notes.";
 const PASSAGES_REST: &str = "A few short ones at a time, to see which agree and which disagree.";
-const LOCAL_TITLE: &str = "Delu stays on this computer";
-const LOCAL_BODY: &str = "It reads what you write and compares it with your other notes. Nothing \
-     is sent anywhere.";
+// A local app may pass text on itself (docs/architecture/network.md), so the sheet claims only
+// what Delupad does.
+const LOCAL_TITLE: &str = "Delu uses an app on this computer";
 const DOWNLOAD_LINE: &str = "Downloads 30 MB once to find similar notes on this device.";
 const SWITCH_OFF_LINE: &str = "You can switch off any part in Settings.";
+
+/// What the sheet says for a model on this computer, naming the app it goes to.
+fn local_body(app: &str) -> String {
+    format!(
+        "It reads what you write and compares it with your other notes. Delupad sends it only to \
+         {app}, on this computer."
+    )
+}
 
 /// The folders Delu skips, then what stops it by itself: the day's limit, or for a plan
 /// sign-in the plan.
@@ -1237,7 +1247,7 @@ fn voice_line(routing: bool, titles: bool) -> String {
 mod copy_tests {
     // Not a glob: the module's `gpui::*` would hand `#[test]` to gpui's macro.
     use super::{
-        LOCAL_BODY, PASSAGES_LEAD, PASSAGES_REST, WRITING_REST, limit_line, skip_words,
+        PASSAGES_LEAD, PASSAGES_REST, WRITING_REST, limit_line, local_body, skip_words,
         skipped_here, voice_line,
     };
 
@@ -1300,7 +1310,7 @@ mod copy_tests {
     fn the_sheet_names_what_is_sent() {
         assert!(WRITING_REST.contains("paragraphs") && WRITING_REST.contains("title"));
         assert!(PASSAGES_LEAD.contains("other notes") && PASSAGES_REST.contains("disagree"));
-        assert!(LOCAL_BODY.contains("Nothing is sent anywhere."));
+        assert!(local_body("LM Studio").ends_with("only to LM Studio, on this computer."));
         assert!(voice_line(false, true).contains("transcript"));
         assert!(voice_line(true, false).contains("eight note titles"));
         assert!(voice_line(false, false).is_empty());

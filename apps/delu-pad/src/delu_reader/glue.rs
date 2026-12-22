@@ -1610,10 +1610,10 @@ impl Workspace {
         // runs must record no dollars from the first read on.
         self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
         // A saved server with no model yet (saved pick empty, no probe answer
-        // this session): ask it, so the shown default is the one used. With no
-        // server saved, the ports are looked at only from the setting.
+        // this session): ask it once, so the shown default is the one used. With
+        // no server saved, the ports are looked at only from the setting.
         if choice.model.is_empty() && choice.provider.is_local() && choice.local_kind.is_some() {
-            self.reader_fetch_local_models(cx);
+            self.reader_ask_saved_server(cx);
         }
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
@@ -3538,6 +3538,14 @@ impl Workspace {
         let live = self.entries.iter().any(|e| e.id == key);
         if let Err(e) = &result {
             self.reader_note_model_refused(e, cx);
+        }
+        // Only an answer or a refusal says anything about the key itself.
+        match &result {
+            Ok(_) => self.reader_note_key_answer(&run.request().model.provider, false, cx),
+            Err(delu_ai::LlmError::KeyRefused) => {
+                self.reader_note_key_answer(&run.request().model.provider, true, cx);
+            }
+            Err(_) => {}
         }
         let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
         // A used-up plan, a refused key or a gone model leaves a stop in the
@@ -7233,6 +7241,7 @@ fn llm_error_label(e: &super::bridge::BridgeError) -> &'static str {
             delu_reader::ReaderError::Llm(LlmError::InvalidResponse(_)) => "unreadable",
             delu_reader::ReaderError::Llm(LlmError::Truncated) => "truncated",
             delu_reader::ReaderError::Llm(LlmError::Auth) => "auth",
+            delu_reader::ReaderError::Llm(LlmError::KeyRefused) => "key_refused",
             delu_reader::ReaderError::Llm(LlmError::Network(_)) => "network",
             delu_reader::ReaderError::Llm(LlmError::ModelLoading) => "loading",
             delu_reader::ReaderError::Llm(LlmError::QuotaExceeded(_)) => "quota",
@@ -7242,6 +7251,7 @@ fn llm_error_label(e: &super::bridge::BridgeError) -> &'static str {
             delu_reader::ReaderError::Llm(LlmError::ReasoningRefused) => "reasoning_refused",
             delu_reader::ReaderError::Llm(LlmError::Unavailable { .. }) => "unavailable",
             delu_reader::ReaderError::Llm(LlmError::ModelRefused { .. }) => "model_refused",
+            delu_reader::ReaderError::Llm(LlmError::ModelOnline { .. }) => "model_online",
             delu_reader::ReaderError::Llm(LlmError::Unsupported(_)) => "unsupported",
             delu_reader::ReaderError::Engine(_) => "engine",
             _ => "other",

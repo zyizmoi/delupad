@@ -369,9 +369,15 @@ pub enum LlmError {
     /// Transport failure.
     #[error("network error: {0}")]
     Network(String),
-    /// Missing or rejected credentials.
+    /// No credential to send, or a sign-in that cannot be used (nobody is signed in, the
+    /// refresh was refused). A key the provider turned down is [`LlmError::KeyRefused`].
     #[error("authentication failed")]
     Auth,
+    /// The provider answered the key with a 401 or 403: it looked at the key and refused it.
+    /// Distinct from [`LlmError::Auth`], where there was nothing to send, so the words can say
+    /// which of the two happened.
+    #[error("the provider refused the key")]
+    KeyRefused,
     /// The provider is overloaded or failing (HTTP 5xx, 529); retrying later may help.
     #[error("provider unavailable (status {status})")]
     Unavailable {
@@ -435,6 +441,13 @@ pub enum LlmError {
     /// is a different request.
     #[error("provider refused the reasoning setting")]
     ReasoningRefused,
+    /// The model named runs online, although its server is on this computer (an Ollama
+    /// cloud model): nothing was sent to it.
+    #[error("model runs online: {model}")]
+    ModelOnline {
+        /// The model id that was asked for.
+        model: String,
+    },
     /// A server on this computer was still loading its model when the call's time limit
     /// ran out: it is there and answering, so this is never reported as unreachable.
     #[error("the model was still loading")]

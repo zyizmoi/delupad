@@ -66,6 +66,15 @@ thread_local! {
     static KBD_REQUESTS: Cell<u32> = const { Cell::new(0) };
 }
 
+/// A gesture that means to type in the page asks for the on-screen keyboard: one put away by
+/// the system Back, or by the keyboard toolbar, comes back only when asked for. Desktop
+/// backends make it a no-op.
+pub(crate) fn ask_for_keyboard(window: &Window) {
+    window.request_virtual_keyboard();
+    #[cfg(test)]
+    KBD_REQUESTS.with(|n| n.set(n.get() + 1));
+}
+
 /// Tests: virtual-keyboard requests since the last call.
 #[cfg(test)]
 pub(crate) fn take_keyboard_requests() -> u32 {
@@ -2214,15 +2223,27 @@ impl Editor {
         let text = &self.core.text_of(h.block).unwrap().text;
         let before = &text[..trigger];
         if before.is_empty() || before.ends_with(char::is_whitespace) {
-            self.slash = Some(Slash {
-                block: h.block,
-                trigger,
-                start: h.offset,
-                selected: 0,
-                pick: false,
-            });
-            self.slash_scroll.set_offset(Point::default());
+            self.open_slash(trigger_len);
         }
+    }
+
+    /// The menu for the "/" just before the caret, whatever stands before it.
+    pub(super) fn open_slash(&mut self, trigger_len: usize) {
+        let h = self.core.sel.head;
+        let Some(trigger) = h.offset.checked_sub(trigger_len) else {
+            return;
+        };
+        if h.block == TITLE || !self.core.kind_of(h.block).is_some_and(|k| k.has_text()) {
+            return;
+        }
+        self.slash = Some(Slash {
+            block: h.block,
+            trigger,
+            start: h.offset,
+            selected: 0,
+            pick: false,
+        });
+        self.slash_scroll.set_offset(Point::default());
     }
 
     /// A keystroke for the open list that holds the keys (the "+" panel, a clash's choices):
@@ -3699,7 +3720,7 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_enter(&mut self, _: &k::Enter, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_enter(&mut self, _: &k::Enter, window: &mut Window, cx: &mut Context<Self>) {
         self.pointer_hidden = true;
         if !self.guard(window, cx) || self.list_menu_key(ListKey::Enter, window, cx) {
             return;
@@ -5087,9 +5108,7 @@ impl Editor {
         // the keyboard toolbar, leaves the editor focused without an IME, and repainting alone
         // must not reopen it (`gpui::EntityInputHandler`). Android needs the request inside the
         // gesture; desktop backends make it a no-op.
-        window.request_virtual_keyboard();
-        #[cfg(test)]
-        KBD_REQUESTS.with(|n| n.set(n.get() + 1));
+        ask_for_keyboard(window);
         // A press inside a commented phrase opens its card only on a
         // release without movement (see `margin_press`): remembered here,
         // emitted in `end_drag`.

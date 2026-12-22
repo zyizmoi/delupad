@@ -280,16 +280,16 @@ function list(){const a=seen();
 function toast(){const t=S.toast;if(!t)return '';return '<div class="toast" role="status">'+(t.bad?'':ic.ck)+'<span>'+t.m+'</span><button class="lk" data-do="'+(t.bad?'retry':'undo')+'">'+(t.bad?'Try again':'Undo')+'</button></div>'}
 
 /* Settings, Delu AI, as the app has it: the only place with the providers */
-const PR=()=>[['ChatGPT','C','Sign in with your ChatGPT plan','Sign in'],['OpenAI','O','Your own API key','Add key'],['Anthropic','A','Your own API key','Add key'],['OpenCode Zen','Z','Your own key, pay as you go','Add key'],['OpenCode Go','Oc','Your Go plan','Add key']].concat(loc()?[['Local model','L','Runs on this computer','Choose']]:[]);
+const PR=()=>[['ChatGPT','C','Sign in with your ChatGPT plan','Sign in'],['OpenAI','O','Your own API key','Add key'],['Anthropic','A','Your own API key','Add key'],['OpenCode Zen','Z','Your own key, pay as you go','Add key'],['OpenCode Go','Oc','Your Go plan','Add key']].concat(loc()?[['Local model','L','An app on this computer','Choose']]:[]);
 const prov=()=>{const L=S.prov==='Local model',on=S.ai!=='none';
- return '<div class="st">Delu AI</div><p>Delu asks questions about your writing. It never writes for you.</p><div class="su">'+(!on?'Delu isn’t connected yet':S.ai==='on'?'Delu uses '+(L?'a local model':S.prov):L?'Your local model is connected':S.prov+' is connected')+'</div><p>'+(!on?'Choose a provider. Until then, nothing is sent.':S.ai==='off'||L?'Nothing is sent.':'It sends the paragraphs it checks to '+S.prov+'.')+'</p><div class="pl">'+
+ return '<div class="st">Delu AI</div><p>Delu asks questions about your writing. It never writes for you.</p><div class="su">'+(!on?'Delu isn’t connected yet':S.ai==='on'?'Delu uses '+(L?'a local model':S.prov):L?'Your local model is connected':S.prov+' is connected')+'</div><p>'+(!on?'Choose a provider. Until then, nothing is sent.':S.ai==='off'?'Nothing is sent.':L?'Delupad talks only to Ollama on this computer.':'It sends the paragraphs it checks to '+S.prov+'.')+'</p><div class="pl">'+
  PR().map(([p,l,s,w])=>'<div class="pr"><i aria-hidden="true">'+l+'</i><span><b>'+p+'</b><small>'+s+'</small></span>'+(on&&S.prov===p?'<span class="use">'+ic.ck+(S.ai==='on'?'In use':'Connected')+'</span>':'<button class="btn" data-do="prov" data-v="'+p+'" aria-label="'+p+': '+w+'">'+w+'</button>')+(S.pick===p?'<div class="key"><input type="password" autocomplete="off" aria-label="'+p+' key" placeholder="Paste your key"><button class="btn" data-do="connect">Connect and use</button></div>':'')+'</div>').join('')+'</div>'};
 const page=()=>'<nav class="rail" aria-label="Settings"><span class="h">Settings</span><span>General</span><span>Appearance</span><span class="on" aria-current="page">Delu AI</span><span>Shortcuts</span><span>About</span></nav><section class="sp" aria-label="Settings, Delu AI"><div class="sb"><button class="back" data-do="back">'+ic.dn+'Back to note</button><span>Settings › <b>Delu AI</b></span></div><div class="sbody"><div id="prov"></div><div class="set" id="setIn"></div></div></section>';
 
 /* the one yes */
 function sheet(){if(!S.sheet)return '';let h;
  {const L=S.prov==='Local model',dl=S.files||!(simOn()||S.press||S.auto)?'':'<div>Downloads 30 MB once to find similar notes on this device.</div>';
-  h='<h4>'+(L?'Delu stays on this computer':'What Delu sends to '+S.prov)+'</h4>'+(L?'<div class="sent"><span>It reads what you write and compares it with your other notes. Nothing is sent anywhere.</span></div>':'<div class="sent"><b>What you are writing</b><span>The paragraphs Delu asks about, with the note’s title.</span></div><div class="sent"><b>Passages from your other notes</b><span>A few short ones at a time, to see which agree and which disagree.</span></div>')+
+  h='<h4>'+(L?'Delu uses an app on this computer':'What Delu sends to '+S.prov)+'</h4>'+(L?'<div class="sent"><span>It reads what you write and compares it with your other notes. Delupad sends it only to Ollama, on this computer.</span></div>':'<div class="sent"><b>What you are writing</b><span>The paragraphs Delu asks about, with the note’s title.</span></div><div class="sent"><b>Passages from your other notes</b><span>A few short ones at a time, to see which agree and which disagree.</span></div>')+
   '<div class="fine"><div>Skips your Journal folder unless you press Check me there. '+(L?'':S.prov==='ChatGPT'?'Counts toward your plan.':'Delu stops by itself at $1.00 a day.')+'</div>'+dl+'<div>You can switch off any part in Settings.</div></div><div class="row"><button class="btn p" data-do="yes">Turn on Delu</button><button class="btn" data-do="notnow">Not now</button></div>'}
  return '<div class="veil"><div class="sheet" role="dialog" tabindex="-1" aria-modal="true" aria-label="What Delu sends">'+h+'</div></div>'}
 function showSheet(){$('#veil').innerHTML=sheet();$$('.note,.pn,.gr,.rail,.sp').forEach(e=>e.inert=!!S.sheet);if(!shot())$('.sheet')?.focus({preventScroll:S.device!=='phone'&&innerWidth>=640})}
@@ -431,7 +431,7 @@ const CAP={wideA:{full:['You picked Disagrees, and the card, the Graph and the m
   s1:['Set up opens the Delu AI page in Settings, with Back to note at the top.'],
   s3:['Before it sends anything, Delu shows what it will send and asks you once.'],
   s2:['After your key and your yes, you press Back to note and the list is at work.'],
-  s4:['With a local model, your notes stay on your computer.'],
+  s4:['With a local model, Delupad talks only to the app on your computer.'],
   s7:['This is the same page on a phone in the dark.'],
   s6:['Before version 0.3.0 the line does not mention local models.']},
  picsD:{d0:['Without an AI or similar notes, the list shows your links and one offer.'],

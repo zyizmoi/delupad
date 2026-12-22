@@ -52,7 +52,7 @@ Bugs and questions: [open an issue](https://github.com/zyizmoi/delupad/issues). 
 
 ## Status
 
-Delupad is in beta. The beta has no sync, and the AI features stay off until you add an AI provider in Settings › Delu AI. Changes are listed in the [CHANGELOG](CHANGELOG.md).
+Delupad is in beta. The beta has no sync, and the AI features stay off until you add an AI provider, or choose a model on your own computer, in Settings › Delu AI. Changes are listed in the [CHANGELOG](CHANGELOG.md).
 
 ## Features
 
@@ -67,6 +67,7 @@ Delupad is in beta. The beta has no sync, and the AI features stay off until you
 ### Questions about your writing
 
 - Delu, the AI in Delupad, reads the note you have open and adds short comments beside your text. A comment might raise a counterargument, point out an assumption you didn't state, flag a hole in your reasoning, or notice that you said the opposite in an earlier note.
+- Use your own AI account, or a model on your own computer through Ollama, LM Studio, llama.cpp and others (Mac and Linux). A model on your computer asks questions; it doesn't look for tensions between notes yet.
 - Ask for comments with the Check me button, or let Delu read after each paragraph, every five minutes, or only when you ask.
 - Reply to a comment: agree with it, argue back, dismiss it, or pin it to keep it. You can also highlight your own words and write your own comment.
 - Delu can suggest that two notes are about the same thing. You decide whether to link them.
@@ -89,7 +90,7 @@ Delupad is in beta. The beta has no sync, and the AI features stay off until you
 
 Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Keys live in the OS keychain (in memory only on the web). Nothing leaves the device unless you turn it on:
 
-- **The AI** sends the paragraphs it reads to the AI provider you pick, plus up to five short passages from earlier notes when it checks whether you contradict yourself. Before it reads for the first time, Delupad shows you where the text will go.
+- **The AI** sends the paragraphs it reads to the AI provider you pick, or to the AI app on your computer that you choose, plus up to five short passages from earlier notes when it checks whether you contradict yourself. Before it reads for the first time, Delupad shows you where the text will go.
 - **Sync** sends the notes folder, including its hidden `.delu/` folder, to a git repository you choose, or encrypted to a Delu Sync server you choose (Delupad runs no server of its own). Both are off by default and not available in the beta. Git sync is not in the web build.
 - **Finding related notes** uses a 30 MB model, downloaded once from huggingface.co, that then runs on your device. Passages it finds can be sent along when the AI reads.
 - **Images from the web** in your notes stay unloaded until you click one.
