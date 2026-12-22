@@ -2577,10 +2577,13 @@ impl Workspace {
     pub(super) fn gx_status(
         &self,
         scene: Option<&super::scene::Scene>,
+        pane_w: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let st = self.graph.read(cx).status();
         let mut left: Vec<String> = Vec::new();
+        // where the focused note's name stands in `left`
+        let mut name_at = None;
         // The hold is the one thing the strip says while it lasts: the reader is waiting for the
         // consent sheet, not counting relations.
         if self.reader.consent_held {
@@ -2630,6 +2633,7 @@ impl Workspace {
                 } else {
                     None
                 };
+                name_at = (focus.is_some() && !self.gx_touch_phone()).then_some(left.len());
                 left.extend(status_line(&StatusLineState {
                     notes: st.notes,
                     areas: st.areas,
@@ -2647,8 +2651,22 @@ impl Workspace {
         }
         /// The strip's one line of text.
         const LINE: f32 = 16.;
+        const AREA_LINKS_ONLY: &str = "Showing area links only";
         let guard = frame.as_ref().is_some_and(|f| f.guard);
         let phone = self.gx_touch_phone();
+        // Whether the whole line fits, the area links' reason included. The strip's face has one
+        // advance, 0.6 of its 11 px, and its items stand 16 px apart inside 34 px of padding.
+        let explain = guard && {
+            let words = left
+                .iter()
+                .map(String::as_str)
+                .chain(hidden.iter().flat_map(|w| [w.as_str(), "Show all"]))
+                .chain([AREA_LINKS_ONLY, "Show all links"]);
+            34. + words
+                .map(|w| w.chars().count() as f32 * 6.6 + 16.)
+                .sum::<f32>()
+                <= pane_w
+        };
         // a phone's line is one run that ends in an ellipsis: what is hidden leads it
         if phone && let Some(words) = &hidden {
             left.insert(0, words.clone());
@@ -2704,15 +2722,27 @@ impl Workspace {
                         .child(left.join("  ")),
                 )
             })
-            // where the window is short the counts are cut, and what comes after them stays
+            // Where the window is short the words are cut, never what comes after them. With a note
+            // focused, its two figures stand; the scope's line goes first, then its name.
             .when(!phone && !left.is_empty(), |d| {
-                d.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .debug_selector(|| "gx-strip-text".into())
-                        .child(left.join("   ")),
-                )
+                let cut = |words: &[String]| {
+                    (!words.is_empty()).then(|| div().min_w_0().truncate().child(words.join("   ")))
+                };
+                match name_at.filter(|at| at + 3 <= left.len()) {
+                    Some(at) => {
+                        let (before, rest) = left.split_at(at);
+                        let (name, rest) = rest.split_at(1);
+                        let (figures, after) = rest.split_at(2);
+                        d.children(cut(before))
+                            .children(cut(name))
+                            .child(div().flex_none().child(figures.join("   ")))
+                            .children(cut(after).map(|mut tail| {
+                                tail.style().flex_shrink = Some(1000.);
+                                tail
+                            }))
+                    }
+                    None => d.children(cut(&left)),
+                }
             });
         // never a modal: a failure is one plain line in the strip (spec 6.5, Error;
         // the shared plain mapping, never a provider body)
@@ -2747,13 +2777,15 @@ impl Workspace {
         }
         if guard {
             row = row
-                .when(!phone, |d| {
+                // the link says enough on its own: the reason is left out whole where it would
+                // cut into the rest
+                .when(!phone && explain, |d| {
                     d.child(
                         div()
-                            .min_w_0()
-                            .truncate()
+                            .flex_none()
+                            .debug_selector(|| "st-guard".into())
                             .text_color(c(Token::Ink2))
-                            .child("Showing area links only"),
+                            .child(AREA_LINKS_ONLY),
                     )
                 })
                 .child(focusable(

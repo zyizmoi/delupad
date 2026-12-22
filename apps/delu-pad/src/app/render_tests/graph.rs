@@ -6077,6 +6077,10 @@ fn tab_takes_the_graph_page_in_the_order_it_is_seen(cx: &mut TestAppContext) {
         "gx-chip-8",
         "gx-chip-more",
         "gx-chip-only",
+        "gx-notice-btn",
+        "gx-notice-x",
+        "ob-tens",
+        "ob-ok",
         "gx-loose-title",
         "gx-lrow-0",
         "gx-loose-pill",
@@ -6252,6 +6256,8 @@ fn a_narrow_graph_strip_keeps_show_all_on_screen(cx: &mut TestAppContext) {
     let (ws, cx) = open_hub(cx, 3);
     pick_hub(cx, &ws);
     ws.update(cx, |w, cx| {
+        // the scope adds its own line to the strip, the longest there is
+        w.gx.scope.scope = crate::delu_graph::ui::scope::Scope::EditedWithin { days: 30 };
         w.gx.toggle(crate::delu_graph::ui::scene::Filter::Similar);
         cx.notify();
     });
