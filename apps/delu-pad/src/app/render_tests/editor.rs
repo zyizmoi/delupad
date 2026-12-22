@@ -2765,7 +2765,7 @@ fn code_mode_smart_punctuation_reaches_every_caret(cx: &mut TestAppContext) {
 fn a_new_note_takes_title_then_body_keys_without_a_frame(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
-    ws.update_in(cx, |w, window, cx| w.create_doc(false, None, window, cx));
+    ws.update_in(cx, |w, window, cx| w.create_doc(None, window, cx));
     // Dispatch exactly as `selftest::type_text`/`key` do.
     cx.update(|window, cx| {
         for ch in "Self-test needle".chars() {
