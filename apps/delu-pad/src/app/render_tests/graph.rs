@@ -3035,10 +3035,10 @@ fn open_panel_fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
 }
 
 /// The same, with the relation Delu found for Heavy boots, which nobody linked, as given.
-fn open_panel_fixture_with(
-    cx: &mut TestAppContext,
+fn open_panel_fixture_with<'a>(
+    cx: &'a mut TestAppContext,
     heavy: (&str, delu_graph::EdgeType),
-) -> (Entity<Workspace>, &mut VisualTestContext) {
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let ann = |event: &str, id: &str, exact: &str, src: &str, quote: &str| {
         format!(
             r#"{{"type":"created","event_id":"{event}","at":1,"annotation":{{"id":"{id}","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{{"exact":"{exact}","prefix":"","suffix":"","start":36,"end":{}}},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{{"note_id":"{src}","block_id":"b1","quote":"{quote}"}}]}}}}"#,
