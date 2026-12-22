@@ -31,6 +31,17 @@ It reads the diff of the working tree against the base (committed, staged, unsta
 - A stuck test gets a timeout and its log. Never attach a debugger or a profiler to a test process.
 - Tests and CI never make live AI calls. They use `MockLlm` behind delu-ai's test-only `mock` feature, cassette replay, or fake upstreams on loopback.
 
+## Whole flows in a browser
+
+`tests/e2e` drives the web build in a real Chromium with real mouse, touch and key events: notes and their files, comments, consent and provider errors, settings, two tabs, and the phone layout by touch. Every flow also fails on a page error, a panic or a console error, and on any note it did not mean to change (CONSTITUTION Article 7). It builds nothing and is not in CI:
+
+```sh
+FAST=1 platforms/web/build.sh target/e2e-web
+tests/e2e/run.sh target/e2e-web
+```
+
+Setup, what each flow covers and the rules for writing one are in [tests/e2e/README.md](../../tests/e2e/README.md). Put here only what a Rust test cannot prove: the browser's input, clipboard and storage, and several parts working together.
+
 ## Time in a test
 
 `crate::clock` (`apps/delu-pad/src/clock.rs`) is the one clock the app's logic reads: `now`, `since` and `unix_ms`. In a build it is the system clock. In a test it is GPUI's test clock (`crate::test_state::fresh` binds it), so:
