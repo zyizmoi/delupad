@@ -176,7 +176,7 @@ With Syncthing, iCloud, Dropbox and the like, the app does not merge anything it
 
 ## 7. Delu Sync
 
-Optional end-to-end encrypted sync of **whole encrypted files**. It carries the same files with the same merge rules (sections 1 to 6), and the merge happens on the devices, never on the server. The server is a deliberately dumb store: encrypted blobs in, sequenced change list out. Anyone can write one, and the reference server (`crates/delu-sync-server`) is MIT and self-hostable. The app has no built-in server: the person types the address in Settings › Sync, as for a git remote. A beta build shows the sync rows greyed out. The code is the reference for every detail below: `delu-crypt` (envelopes, keys, pairing, slot), `delu-sync` (manifests, planner, engine), `delu-sync-server` (the handler and its stores) and `apps/delu-pad/src/delu_sync/`.
+Optional end-to-end encrypted sync of **whole encrypted files**. It carries the same files with the same merge rules (sections 1 to 6), and the merge happens on the devices, never on the server. The server is a deliberately dumb store: encrypted blobs in, sequenced change list out. Anyone can write one, and the reference server (`crates/delu-sync-server`) is MIT and self-hostable ([how to run it](../sync-server.md)). The app has no built-in server: the person types the address in Settings › Sync, as for a git remote. A beta build shows the sync rows greyed out. The code is the reference for every detail below: `delu-crypt` (envelopes, keys, pairing, slot), `delu-sync` (manifests, planner, engine), `delu-sync-server` (the handler and its stores) and `apps/delu-pad/src/delu_sync/`.
 
 ### 7.1 What it promises
 
