@@ -601,7 +601,7 @@ mod restored_server {
     use crate::delu_sync::model::Status;
     use crate::delu_sync::ui::SyncUi;
 
-    const ORIGIN: &str = "https://sync.example";
+    const ORIGIN: &str = "https://sync.example.com";
 
     fn server() -> FakeHttp {
         let now = i64::try_from(crate::time::now_ms()).expect("now");
