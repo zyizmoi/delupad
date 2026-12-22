@@ -1738,9 +1738,32 @@ fn image_line(s: &str) -> Option<(&str, &str)> {
         .find(|&k| !escaped(rest.as_bytes(), k))?;
     let (alt, tail) = (&rest[..at], &rest[at + 2..]);
     let inner = tail.strip_suffix(')')?;
-    let src = inner.split_once([' ', '\t']).map_or(inner, |(a, _)| a);
-    let src = src.trim_start_matches('<').trim_end_matches('>');
-    (!src.is_empty() && !inner.contains(')')).then_some((alt, src))
+    let src = if let Some(angled) = inner.strip_prefix('<') {
+        // `<…>`: everything up to the `>`, then nothing but a title.
+        let (src, after) = angled.split_once('>')?;
+        let title = after.trim();
+        let title_alone = title.is_empty()
+            || after.starts_with([' ', '\t'])
+                && ['"', '\''].into_iter().any(|q| {
+                    title
+                        .strip_prefix(q)
+                        .and_then(|t| t.strip_suffix(q))
+                        .is_some_and(|t| !t.contains(q))
+                });
+        (!src.contains('<') && title_alone).then_some(src)?
+    } else {
+        // (parentheses in pairs: a `)` of its own ends this link and another starts)
+        let mut open = 0usize;
+        for c in inner.chars() {
+            match c {
+                '(' => open += 1,
+                ')' => open = open.checked_sub(1)?,
+                _ => {}
+            }
+        }
+        inner.split_once([' ', '\t']).map_or(inner, |(a, _)| a)
+    };
+    (!src.is_empty()).then_some((alt, src))
 }
 
 /// Obsidian's `![alt|300](…)` / `![alt|300x200](…)`: the alt without its size, and the width.
@@ -3089,6 +3112,47 @@ mod tests {
             })
             .collect();
         assert_eq!(equations, vec!["x / 2", "7", "a \\\\ b"]);
+    }
+
+    /// CommonMark's `<…>` destination holds spaces and parentheses; a bare one holds
+    /// parentheses in pairs.
+    #[test]
+    fn a_picture_path_in_angle_brackets_is_read_whole() {
+        use crate::model::BlockKind;
+        let off = super::Off {
+            file: true,
+            alt: true,
+            ..Default::default()
+        };
+        let src = |line: &str| match super::markdown_to_blocks(line, off).as_slice() {
+            [b] => match &b.kind {
+                BlockKind::Image { src, .. } => Some(src.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        for (line, want) in [
+            (
+                "![Image](<./My Images/example.png>)",
+                "./My Images/example.png",
+            ),
+            ("![a](<shots/shot (2).png> \"title\")", "shots/shot (2).png"),
+            ("![a](<b.png>)", "b.png"),
+            ("![a](shots/shot%20(2).png)", "shots/shot%20(2).png"),
+            ("![a](b.png 'title')", "b.png"),
+        ] {
+            assert_eq!(src(line).as_deref(), Some(want), "{line}");
+        }
+        // Not one picture alone on its line.
+        for line in [
+            "![a](<b.png)",
+            "![a](<b.png>x)",
+            "![a](<b.png>) ![c](<d.png>)",
+            "![a](<b.png> \"t\") and ![c](d.png \"u\")",
+            "![a](b.png) ![c](d.png)",
+        ] {
+            assert_eq!(src(line), None, "{line}");
+        }
     }
 
     #[test]
