@@ -1142,6 +1142,52 @@ mod tests {
         }
     }
 
+    /// Wherever a sync merge puts its clash marks, the note is refused: the other version,
+    /// its properties among them, never goes.
+    #[test]
+    fn what_a_sync_merge_could_not_settle_is_not_shared() {
+        for (base, word) in [
+            ("Intro.\n\nOne two.\n", "two"),
+            ("Some <!-- one two --> words.\n", "two"),
+            ("---\nmood: two\n---\n\nBody.\n", "two"),
+            ("# A two day plan\n\nBody.\n", "two"),
+            ("![A two day walk](walk.png)\n", "two"),
+            ("```\nlet two = 1;\n```\n", "two"),
+            ("$$\na + two\n$$\n", "two"),
+            ("> one two\n", "two"),
+            ("- one two\n- three\n", "two"),
+            ("> [!note] Title\n> one two\n", "two"),
+            ("| a | b |\n|---|---|\n| one two | 3 |\n", "two"),
+        ] {
+            let merged = delu_sync::merge_markdown(
+                base,
+                &base.replace(word, "red"),
+                &base.replace(word, "blue"),
+                ("a", "b"),
+            )
+            .text;
+            assert!(merged.contains(delu_sync::CLASH_OPEN), "{merged}");
+            let doc = delu_doc::markdown::parse_file(&merged, "T", None);
+            let shared = share_page(&doc).map(|out| out.page.html);
+            assert_eq!(shared.unwrap_err(), ShareRefused::Clash, "{merged}");
+        }
+    }
+
+    #[test]
+    fn an_equation_adds_no_link_and_no_picture() {
+        let markdown = "$$\n\\text{</annotation></math><img src=x>}\n$$\n\n\
+            $\\href{javascript:alert(1)}{a}$ $\\url{https://e.x/u}$ \
+            $\\includegraphics{https://e.x/i.png}$ $\\htmlData{x=y}{b}$\n";
+        let html = share_page(&delu_doc::markdown::parse_file(markdown, "T", None))
+            .unwrap()
+            .page
+            .html;
+        assert!(html.contains("<math"), "{html}");
+        for made in ["<img", "<a ", " href=\"", " src=\"", "data-x="] {
+            assert!(!html.contains(made), "{made}: {html}");
+        }
+    }
+
     #[test]
     fn a_script_in_a_note_stays_words() {
         let html = shared(vec![
@@ -1172,8 +1218,8 @@ mod tests {
     fn a_shared_note_full_of_secrets_gives_none_away() {
         use delu_share::{LinkId, Opening, ReadingKey, seal_page};
         let markdown = "---\nid: DECOY-ID\nclient: DECOY-PROPERTY\ntags: [DECOY-TAG]\n---\n\
-            Some [[DECOY-TARGET|shown words]] and [a file](../DECOY-FOLDER/other.md), \
-            [another](file:///Users/DECOY-USER/x) and [a script](javascript:DECOY). ^DECOY-BLOCK\n\n\
+            Some [[DECOY-TARGET|shown words]] and [a file](../DECOY-FOLDER/other.md). ^DECOY-BLOCK\n\n\
+            A link no app follows, [typed](file:///typed/x), shows as typed.\n\n\
             ![web](https://e.x/DECOY-WEB.png?token=DECOY-TOKEN)\n";
         let mut doc = delu_doc::markdown::parse_file(markdown, "T", None);
         doc.blocks.extend(
@@ -1226,7 +1272,13 @@ mod tests {
         let read = opening.page().unwrap();
 
         let decoy = |bytes: &[u8]| bytes.windows(5).any(|w| w == b"DECOY");
-        for said in ["shown words", "a file", "a note", "report.pdf"] {
+        for said in [
+            "shown words",
+            "a file",
+            "a note",
+            "report.pdf",
+            "[typed](file:///typed/x)",
+        ] {
             assert!(read.contains(said), "{said}: {read}");
         }
         assert!(!decoy(read.as_bytes()), "{read}");
