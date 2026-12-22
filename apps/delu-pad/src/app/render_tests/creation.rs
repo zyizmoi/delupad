@@ -1,0 +1,213 @@
+//! Every way of making a note writes a Markdown file, which Delu reads. A note still in the
+//! old format says why Delu is not there and offers Convert to Markdown.
+
+use super::{draw, open_files, open_in_subfolder};
+use crate::app::Workspace;
+use gpui::{Context, Entity, Modifiers, TestAppContext, VisualTestContext, Window};
+use std::collections::BTreeSet;
+
+const PHONE: (f32, f32) = (390., 844.);
+const DESK: (f32, f32) = (1280., 800.);
+
+/// An old-format note file: its title and one paragraph.
+fn old_note(title: &str, block: delu_doc::model::Block) -> String {
+    delu_doc::docxml::serialize(&delu_doc::model::Document {
+        title: delu_doc::model::RichText::plain(title),
+        blocks: vec![block],
+        ..Default::default()
+    })
+}
+
+fn files(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> BTreeSet<String> {
+    ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none())
+            .map(|e| e.meta.rel.clone())
+            .collect()
+    })
+}
+
+fn id_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str) -> String {
+    ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == rel)
+            .map(|e| e.id.clone())
+            .expect("listed")
+    })
+}
+
+fn act(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>),
+) {
+    cx.update(|window, app| ws.update(app, |w, cx| f(w, window, cx)));
+    cx.run_until_parked();
+}
+
+/// The files `f` makes are all Markdown.
+fn makes_markdown(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    what: &str,
+    f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>),
+) {
+    let before = files(ws, cx);
+    act(ws, cx, f);
+    let made: Vec<String> = files(ws, cx).difference(&before).cloned().collect();
+    assert!(
+        !made.is_empty() && made.iter().all(|r| r.ends_with(".md")),
+        "{what} made {made:?}"
+    );
+}
+
+#[gpui::test]
+fn new_note_in_a_folders_menu_writes_markdown(cx: &mut TestAppContext) {
+    let (ws, cx, _) = open_in_subfolder(cx);
+    draw(cx, &ws, PHONE);
+    let essays = id_of(&ws, cx, "Essays");
+    // chosen from the open drawer
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    makes_markdown(&ws, cx, "the folder's New note", |w, window, cx| {
+        w.new_child(&essays, window, cx)
+    });
+    draw(cx, &ws, PHONE);
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is not left over the new note"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.path.is_some()),
+        "Delu has the new note"
+    );
+}
+
+#[gpui::test]
+fn a_child_of_an_old_format_note_is_markdown(cx: &mut TestAppContext) {
+    let old = old_note("Plan", delu_doc::model::Block::text("Words."));
+    let (ws, cx) = open_files(cx, &[("Plan.xml".into(), old)]);
+    let plan = id_of(&ws, cx, "Plan.xml");
+    act(&ws, cx, |w, window, cx| w.new_child(&plan, window, cx));
+    let child = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("a note is open");
+        assert_ne!(id, plan);
+        w.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.meta.rel.clone())
+    });
+    assert!(
+        child.as_deref().is_some_and(|r| r.ends_with(".md")),
+        "{child:?}"
+    );
+}
+
+#[gpui::test]
+fn save_a_copy_and_an_old_version_opened_as_a_copy_are_markdown(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Parking".into(), "# Parking\n\nWords.\n".into())]);
+    draw(cx, &ws, DESK);
+    let id = id_of(&ws, cx, "Parking.md");
+    act(&ws, cx, |w, window, cx| w.open(&id, window, cx));
+    makes_markdown(&ws, cx, "Save a copy", |w, window, cx| {
+        w.save_failed_copy(window, cx)
+    });
+    act(&ws, cx, |w, window, cx| w.open(&id, window, cx));
+    act(&ws, cx, |w, window, cx| {
+        assert!(w.store.save_version_now(&id).expect("a version"));
+        w.open_history(&id, window, cx);
+        let first = w.store.versions(&id)[0].name.clone();
+        w.history.as_mut().expect("history").selected = Some(first);
+    });
+    makes_markdown(&ws, cx, "an old version as a copy", |w, window, cx| {
+        w.version_as_copy(window, cx)
+    });
+}
+
+/// A new note that takes the name of a deleted one is the note Delu reads, not the old one.
+#[gpui::test]
+fn a_new_note_that_takes_a_deleted_notes_name_is_read(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Parking".into(), "# Parking\n\nWords.\n".into()),
+            ("Ideas".into(), "# Ideas\n\nOld words.\n".into()),
+        ],
+    );
+    draw(cx, &ws, DESK);
+    let ideas = id_of(&ws, cx, "Ideas.md");
+    let parking = id_of(&ws, cx, "Parking.md");
+    act(&ws, cx, |w, window, cx| w.open(&parking, window, cx));
+    act(&ws, cx, |w, window, cx| w.delete_docs(&[ideas], window, cx));
+    super::ai::pump_clock(cx, 20);
+    act(&ws, cx, |w, window, cx| w.new_doc(window, cx));
+    draw(cx, &ws, DESK);
+    cx.simulate_input("Ideas");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("Brand new words.");
+    super::ai::pump_clock(cx, 50);
+    let (path, text) = ws.read_with(cx, |w, _| {
+        let path = w.reader.path.clone();
+        let text = path
+            .as_deref()
+            .and_then(|p| w.reader.bridge.as_ref()?.note_text(p));
+        (path, text)
+    });
+    assert_eq!(path.as_deref(), Some("Ideas.md"));
+    assert!(
+        text.as_deref().is_some_and(|t| t.contains("Brand new")),
+        "{text:?}"
+    );
+}
+
+/// Where the Delu controls would be, a note in the old format says why they are not and
+/// converts on the person's press, keeping its title.
+#[gpui::test]
+fn an_old_format_note_says_why_and_converts_on_a_press(cx: &mut TestAppContext) {
+    let old = old_note(
+        "random rant",
+        delu_doc::model::Block::text("Cities should ban cars."),
+    );
+    let (ws, cx) = open_files(cx, &[("random rant.xml".into(), old)]);
+    let id = id_of(&ws, cx, "random rant.xml");
+    act(&ws, cx, |w, window, cx| w.open(&id, window, cx));
+    draw(cx, &ws, PHONE);
+    assert!(
+        cx.debug_bounds("old-note-line").is_some(),
+        "the line is shown"
+    );
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    let toasts = cx.update(|_, app| crate::design::toast::titles(app));
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t == "Delu can\u{2019}t read this older note. Convert it to Markdown first."),
+        "{toasts:?}"
+    );
+    assert!(
+        files(&ws, cx).contains("random rant.xml"),
+        "Check me converts nothing"
+    );
+    draw(cx, &ws, DESK);
+    assert!(cx.debug_bounds("status-words").is_some());
+    assert!(
+        cx.debug_bounds("status-format").is_none(),
+        "an old-format note is not called Markdown"
+    );
+    draw(cx, &ws, PHONE);
+    let button = cx.debug_bounds("old-note-convert").expect("the button");
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, PHONE);
+    assert!(
+        files(&ws, cx).contains("random rant.md"),
+        "{:?}",
+        files(&ws, cx)
+    );
+    assert!(cx.debug_bounds("old-note-line").is_none());
+    assert!(ws.read_with(cx, |w, _| w.reader.path.is_some()));
+    draw(cx, &ws, DESK);
+    assert!(cx.debug_bounds("status-format").is_some());
+}

@@ -3266,6 +3266,7 @@ impl Workspace {
             (_, Some(e)) => e.meta.rel.clone(),
             _ => String::new(),
         };
+        let markdown = entry.is_some_and(|e| e.meta.markdown);
         // counted once per (note, entries generation), not on every frame
         let words = entry.map_or(0, |e| {
             let key = (e.id.as_str(), self.entries.generation());
@@ -3361,7 +3362,9 @@ impl Workspace {
                         .when(cfg!(test), |d| d.debug_selector(|| "status-words".into()))
                         .child(crate::plural::counted(words, "word")),
                 )
-                .child(
+            })
+            .when(markdown, |d| {
+                d.child(
                     div()
                         .when(cfg!(test), |d| d.debug_selector(|| "status-format".into()))
                         .child("Markdown"),
