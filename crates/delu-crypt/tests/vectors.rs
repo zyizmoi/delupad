@@ -392,6 +392,25 @@ fn signed_change_vector() {
     );
 }
 
+/// With the identity point as a key, `R` the identity and `s` zero satisfy the
+/// plain Ed25519 equation for every message. The strict check refuses keys of
+/// small order, so one trailer cannot sign everything.
+#[test]
+fn a_key_of_small_order_signs_nothing() {
+    let (vault, blob) = (VaultId::from_bytes([1; 16]), BlobId::from_bytes([2; 16]));
+    let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
+    let mut stored = seal(&mut rng, &[7u8; 32], Kind::Manifest, 1, vault, blob, b"{}").unwrap();
+    let mut identity = [0u8; 32];
+    identity[0] = 1;
+    stored.extend_from_slice(&identity); // the signer
+    stored.extend_from_slice(&identity); // R
+    stored.extend_from_slice(&[0; 32]); // s
+    assert_eq!(
+        verify_change(&stored, vault, blob),
+        Err(delu_crypt::Error::BadSignature)
+    );
+}
+
 #[test]
 fn wrap_key_signature_vector() {
     let device = generate_signing_key(&mut SequenceRandomSource::repeated(4)).unwrap();
