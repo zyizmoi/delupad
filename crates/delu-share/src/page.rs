@@ -319,7 +319,7 @@ mod tests {
     fn a_big_picture_is_cut_and_the_same_one_is_kept_once() {
         let (link, key) = link_and_key();
         let big: Vec<u8> = (0..PIECE_PLAINTEXT * 2 + 5)
-            .map(|i| (i % 251) as u8 ^ (i / PIECE_PLAINTEXT) as u8)
+            .map(|i| u8::try_from((i % 251) ^ (i / PIECE_PLAINTEXT)).unwrap())
             .collect();
         let page = Page {
             html: "<img src=\"delu:0\"><img src=\"delu:1\">".into(),

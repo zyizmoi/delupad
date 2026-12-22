@@ -446,6 +446,7 @@ fn link_of(text: &str) -> Result<LinkId, HttpResponse> {
     text.parse().map_err(|_| gone())
 }
 
+#[allow(clippy::unused_async, reason = "an axum handler")]
 async fn page(State(ctx): State<Ctx>, Path(link): Path<String>) -> Answer {
     link_of(&link)?;
     Ok(respond(
@@ -455,6 +456,7 @@ async fn page(State(ctx): State<Ctx>, Path(link): Path<String>) -> Answer {
     ))
 }
 
+#[allow(clippy::unused_async, reason = "an axum handler")]
 async fn asset(State(ctx): State<Ctx>, Path(file): Path<String>) -> Answer {
     let (content_type, body): (_, &'static [u8]) = match file.as_str() {
         "boot.js" => ("text/javascript; charset=utf-8", BOOT.as_bytes()),
@@ -616,6 +618,7 @@ async fn add_key(State(ctx): State<Ctx>, req: HttpRequest<Body>) -> Answer {
 
 /// What every share answer says about itself: nothing from elsewhere, no referrer, not for
 /// search engines, not kept.
+#[allow(clippy::unused_async, reason = "an axum layer")]
 async fn guard(State(ctx): State<Ctx>, mut response: HttpResponse) -> HttpResponse {
     let mut set = |name: &'static str, value: &'static str| {
         response.headers_mut().insert(
