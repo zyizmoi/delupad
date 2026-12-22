@@ -124,6 +124,10 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 /// the folder will not open or flush, the rename is left to the file
 /// system as before, never failing the write over it.
 #[cfg(windows)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Unix signature; errors are dropped here on purpose"
+)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
     if let Ok(dir) = File::open(dir) {
         let _ = dir.sync_all();

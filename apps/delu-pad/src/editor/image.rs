@@ -2605,8 +2605,10 @@ impl Editor {
             .ok()
             .and_then(|r| r.with_guessed_format().ok())
             .and_then(|r| r.format());
+        // (the web's files are in memory, where this reader cannot look: the name's own ending)
         let ext = fmt
             .and_then(|f| f.extensions_str().first().copied())
+            .or_else(|| path.extension().and_then(|e| e.to_str()))
             .unwrap_or("png");
         let place = crate::save::ask(&format!("image.{ext}"), cx);
         let bg = cx.background_executor().clone();
@@ -2900,6 +2902,7 @@ impl Editor {
                     f: fn(&mut Editor, &mut Window, &mut Context<Editor>)| {
             div()
                 .id(key)
+                .debug_selector(move || key.into())
                 .size(px(28.))
                 .mx(px(4.))
                 .rounded(px(ROW_RADIUS))
@@ -3517,6 +3520,10 @@ fn download(url: &str, dest: &Path) -> Fetched {
 
 /// `download` without the public-address policy: loopback servers in tests only.
 #[cfg(test)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "only the Unix loopback tests call it")
+)]
 fn download_any(url: &str, dest: &Path) -> Fetched {
     download_with(url, dest, Reach::Any)
 }
@@ -4642,6 +4649,7 @@ mod tests {
     }
 
     /// A loopback server answering `n` requests with `reply`; its port.
+    #[cfg_attr(not(unix), allow(dead_code, reason = "only the Unix tests call it"))]
     fn serve(n: usize, reply: impl Fn(usize) -> String + Send + 'static) -> u16 {
         use std::io::{Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

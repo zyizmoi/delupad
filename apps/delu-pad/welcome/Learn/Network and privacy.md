@@ -7,6 +7,7 @@ Delupad has no account, no telemetry and no server of its own. Your notes are pl
 - Nothing leaves the device until you turn it on.
 - Delu sends part of your draft to the model provider you pick. A sheet names the provider and the host before the first read, and nothing is sent until you choose.
 - Sync sends this folder to the git host you name, including `.delu/`.
+- A share link sends one note, locked, to your own server, and keeps sending your edits to it until you stop the link.
 - Earlier-note search downloads its model once from huggingface.co, then runs on the device.
 - Web images are off by default.
 - The beta download site counts each download by file, version, country and whether it came from curl or a browser. It keeps no IP address. The app itself sends nothing.
@@ -48,6 +49,14 @@ Earlier-note search finds passages in earlier notes that may contradict the draf
 ## Sync
 
 Sync is off by default. When you turn it on and name a remote, this folder is sent to that git host after two idle minutes and when you quit. The folder includes `.delu/`: Delu's notes and the relation log. The host receives all of it. The access token lives in your system keychain and is sent only to that host, over HTTPS. The web build has no sync in v1.
+
+## Share links
+
+A share link lets anyone who has it read one note. It needs a server you run yourself, named in Settings › Sharing with its publish password. Nothing is sent until you press **Make link** on a note.
+
+Then the note's title, text and pictures are locked on this device and sent to your server. The key that opens them is in the link and is not sent there. Comments, properties, linked notes and attached files are not sent. The link shows your later edits too: they go a few seconds after you stop typing, or when you leave the note or the app.
+
+To stop a link, use **Stop sharing** in the note's Share panel, or Settings › Sharing. Deleting the note stops it as well. Making the first link adds one `delu-id` line to the top of the note's file, so the link can follow the note when you rename or move it. The web build makes no share links.
 
 ## Dictation
 

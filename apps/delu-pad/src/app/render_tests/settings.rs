@@ -1679,6 +1679,7 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
+        Page::Sharing,
         Page::Voice,
         Page::Shortcuts,
     ];
@@ -1687,6 +1688,7 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
+        Page::Sharing,
         Page::Shortcuts,
     ];
     assert_eq!(&pages[..expected.len()], &expected, "the pages, in order");

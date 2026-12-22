@@ -68,6 +68,7 @@ enum Item {
     Connections,
     Note,
     Move,
+    Share,
     Download,
     Delete,
     Rule,
@@ -80,17 +81,12 @@ fn items_with(outline: bool) -> Vec<Item> {
     if outline {
         list.push(Outline);
     }
-    list.extend([
-        Rule,
-        Find,
-        Connections,
-        Note,
-        Move,
-        Rule,
-        Download,
-        Rule,
-        Delete,
-    ]);
+    list.extend([Rule, Find, Connections, Note, Move]);
+    // The web build makes no share links.
+    if cfg!(not(target_family = "wasm")) {
+        list.push(Share);
+    }
+    list.extend([Rule, Download, Rule, Delete]);
     list
 }
 
@@ -619,8 +615,8 @@ impl Workspace {
         }
     }
 
-    /// 复制为 Markdown with nothing selected: a Markdown note's own text, as saved and as it
-    /// leaves the library (`leaving`), on the clipboard.
+    /// 复制为 Markdown with nothing selected: the title, then a Markdown note's own text, as
+    /// saved and as it leaves the library (`leaving`), on the clipboard.
     pub(crate) fn copy_note_markdown(&mut self, say: bool, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else {
             return;
@@ -641,19 +637,21 @@ impl Workspace {
             .ok()
             .flatten();
         let pictures = match (out, self.editor.clone()) {
-            (Some(out), ed) => {
-                match ed.filter(|_| out.pictures > 0) {
-                    Some(ed) => {
-                        let blocks = ed.read(cx).core.doc.blocks.clone();
-                        crate::clipboard::remember(&out.text, blocks, cx);
-                    }
-                    None => crate::clipboard::forget(cx),
+            (Some(out), Some(ed)) => {
+                let doc = &ed.read(cx).core.doc;
+                let title = doc.title.plain_text();
+                let text = crate::leaving::copied(&out.text, &title);
+                if out.pictures > 0 {
+                    let blocks = crate::clipboard::titled(doc.blocks.clone(), &title);
+                    crate::clipboard::remember(&text, blocks, cx);
+                } else {
+                    crate::clipboard::forget(cx);
                 }
-                cx.write_to_clipboard(ClipboardItem::new_string(out.text));
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
                 out.pictures
             }
             (None, Some(ed)) => ed.update(cx, |e, cx| e.copy_blocks_as_markdown(cx)),
-            (None, None) => return,
+            (_, None) => return,
         };
         self.copied_markdown(pictures, say, cx);
     }
@@ -1053,6 +1051,11 @@ impl Workspace {
                         }
                     }))
                     .into_any_element(),
+                    Item::Share => menu_item("dm-share", "link-chain", "Share link…", false, false)
+                        .debug_selector(|| "dm-share".into())
+                        .on_hover(hover_sub(None))
+                        .on_click(cx.listener(|w, _, window, cx| w.open_share_panel(window, cx)))
+                        .into_any_element(),
                     Item::Delete => menu_item(
                         "dm-delete",
                         "bin",
@@ -1398,7 +1401,7 @@ mod tests {
     /// and the palette). Move is in the menu so a phone (no sidebar row menu) can
     /// reach it (sanity P10).
     #[test]
-    fn the_menu_is_seven_rows_with_move() {
+    fn the_menu_is_eight_rows_with_move_and_share() {
         let rows = |outline: bool| -> Vec<Item> {
             items_with(outline)
                 .into_iter()
@@ -1413,6 +1416,7 @@ mod tests {
                 Item::Connections,
                 Item::Note,
                 Item::Move,
+                Item::Share,
                 Item::Download,
                 Item::Delete
             ]
@@ -1426,6 +1430,7 @@ mod tests {
                 Item::Connections,
                 Item::Note,
                 Item::Move,
+                Item::Share,
                 Item::Download,
                 Item::Delete
             ]

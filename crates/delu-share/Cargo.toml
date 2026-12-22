@@ -21,5 +21,13 @@ zeroize.workspace = true
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 proptest.workspace = true
 
+# The sharer is tested against the real server on loopback.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+axum = { version = "0.8" }
+delu-sync-server = { workspace = true, features = ["axum"] }
+futures = { workspace = true, features = ["executor"] }
+tempfile.workspace = true
+tokio = { version = "1", features = ["net", "rt-multi-thread"] }
+
 [lints]
 workspace = true

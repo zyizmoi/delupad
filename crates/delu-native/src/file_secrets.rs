@@ -300,6 +300,10 @@ fn owner_only(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Unix signature; there is no mode to set here"
+)]
 fn owner_only(_path: &Path) -> std::io::Result<()> {
     // The per-user profile folder is already private on Windows.
     Ok(())

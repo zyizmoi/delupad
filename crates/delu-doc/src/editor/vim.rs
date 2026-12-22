@@ -134,6 +134,8 @@ pub enum VimViewCmd {
     },
     /// Scroll roughly half a viewport up/down.
     HalfPage { down: bool },
+    /// Move the cursor `count` pages down or up (`Ctrl+f` / `Ctrl+b`).
+    Page { down: bool, count: usize },
     /// Open built-in Find bar (`/`).
     OpenFind,
     /// Jump to next/prev Find match (`n` / `N`).
@@ -681,6 +683,14 @@ impl VimState {
             "u" => {
                 self.clear_pending();
                 VimOutcome::cmd(VimViewCmd::HalfPage { down: false })
+            }
+            "f" | "b" => {
+                let count = self.count1();
+                self.clear_pending();
+                VimOutcome::cmd(VimViewCmd::Page {
+                    down: key.key == "f",
+                    count,
+                })
             }
             "o" if self.mode == VimMode::Normal && self.pending_op.is_none() => {
                 self.clear_pending();
@@ -3286,6 +3296,28 @@ mod tests {
         let res = vim.handle_flash_key(&mut core, &VimKey::char(third_label));
         assert_eq!(res, FlashKeyResult::Jumped { changed: true });
         assert_eq!(core.sel.head, Pos::new(id, 12)); // "apricot"
+    }
+
+    /// Vim's page keys ask the view to move the cursor, by the count typed before them.
+    #[test]
+    fn ctrl_f_and_ctrl_b_ask_for_pages() {
+        let mut core = doc_with(&["abcdef"]);
+        let mut vim = VimState::default();
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::ctrl_char('f')).view_cmd,
+            Some(VimViewCmd::Page {
+                down: true,
+                count: 1
+            })
+        );
+        vim.handle_key(&mut core, VimKey::char('3'));
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::ctrl_char('b')).view_cmd,
+            Some(VimViewCmd::Page {
+                down: false,
+                count: 3
+            })
+        );
     }
 
     #[test]

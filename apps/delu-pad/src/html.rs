@@ -84,6 +84,8 @@ body { max-width: 720px; margin: 0 auto; padding: 40px 24px 64px; font-family: -
 .scroll { overflow-x: auto; margin: 16px 0; }
 .scroll table { max-width: none; margin: 0; }
 .mathb { overflow-x: auto; }
+/* Code scrolls sideways as in the app: a printed page has to break its lines, a screen does not. */
+pre { white-space: pre; word-break: normal; overflow-x: auto; }
 footer { margin-top: 64px; font-size: 13px; line-height: 20px; color: #737477; text-align: center; }
 @media (max-width: 600px) {
   body { padding: 20px 16px 48px; }
@@ -102,10 +104,6 @@ pub fn to_html(doc: &Document, opts: &Options) -> String {
 }
 
 /// Why a note cannot be shared as it is.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the Share link screen calls this next")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShareRefused {
     /// It still holds two clashing versions from sync.
@@ -114,31 +112,46 @@ pub(crate) enum ShareRefused {
 
 /// A note as a share link sends it.
 #[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the Share link screen calls this next")
+    target_family = "wasm",
+    allow(dead_code, reason = "share links are not in the web build")
 )]
 #[derive(Debug)]
 pub(crate) struct Shareable {
     pub page: delu_share::Page,
-    /// Pictures that show a placeholder: not on this device, or not readable.
-    pub missing: usize,
+    /// Pictures on this device that cannot be read, by file name: each shows a placeholder.
+    pub unread: Vec<String>,
+    /// Pictures on the web that show a placeholder: the reader's browser fetches nothing.
+    pub web: usize,
+    /// The bytes of the picture files on this device, in order: what a new version is told
+    /// apart by, the same on every device that holds the files.
+    pub files: Vec<Vec<u8>>,
 }
 
 /// The note and its pictures, and nothing else: no list of sub-pages (it names other notes),
 /// no address of a picture on the web (the reader's browser fetches nothing), and pictures
 /// only as [`page_picture`](crate::page_picture) lets them out. Properties and comments are
-/// not part of a [`Document`], so they cannot get in.
+/// not part of a [`Document`], so they cannot get in. `root` is the folder the note is in, which
+/// its picture paths start from.
 #[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the Share link screen calls this next")
+    target_family = "wasm",
+    allow(dead_code, reason = "share links are not in the web build")
 )]
-pub(crate) fn share_page(doc: &Document) -> Result<Shareable, ShareRefused> {
-    let shared = RefCell::new(Shared::default());
+pub(crate) fn share_page(
+    doc: &Document,
+    root: &std::path::Path,
+) -> Result<Shareable, ShareRefused> {
+    let shared = RefCell::new(Shared {
+        root: root.to_path_buf(),
+        ..Shared::default()
+    });
     let opts = Options { sub_pages: &[] };
     let html = crate::theme::light(|| page(doc, &opts, Some(&shared)));
     let Shared {
+        root: _,
         pictures,
-        missing,
+        unread,
+        web,
+        files,
         clash,
     } = shared.into_inner();
     if clash {
@@ -146,15 +159,20 @@ pub(crate) fn share_page(doc: &Document) -> Result<Shareable, ShareRefused> {
     }
     Ok(Shareable {
         page: delu_share::Page { html, pictures },
-        missing,
+        unread,
+        web,
+        files,
     })
 }
 
 /// What a shared page gathers while it is written.
 #[derive(Default)]
 struct Shared {
+    root: std::path::PathBuf,
     pictures: Vec<delu_share::Picture>,
-    missing: usize,
+    unread: Vec<String>,
+    web: usize,
+    files: Vec<Vec<u8>>,
     clash: bool,
 }
 
@@ -225,12 +243,27 @@ impl Writer<'_> {
             return data_uri(src, crop, &self.budget);
         };
         let mut shared = shared.borrow_mut();
-        let cleaned = match picture_source(src) {
-            Source::Bytes(bytes) => crate::page_picture::for_page(&bytes, crop),
+        let source = picture_source(src, Some(&shared.root));
+        let cleaned = match &source {
+            Source::Bytes(bytes) => crate::page_picture::for_page(bytes, crop),
             Source::Web | Source::Gone => None,
         };
+        let inline = src.starts_with("data:");
+        if let Source::Bytes(bytes) = source
+            && !inline
+            && !on_the_web(src)
+        {
+            shared.files.push(bytes);
+        }
         let Some((mime, bytes)) = cleaned else {
-            shared.missing += 1;
+            if on_the_web(src) {
+                shared.web += 1;
+            } else {
+                let name = picture_name(src);
+                if !shared.unread.contains(&name) {
+                    shared.unread.push(name);
+                }
+            }
             return None;
         };
         let picture = delu_share::Picture {
@@ -643,7 +676,24 @@ enum Source {
     Gone,
 }
 
-fn picture_source(src: &str) -> Source {
+fn on_the_web(src: &str) -> bool {
+    src.starts_with("http://") || src.starts_with("https://")
+}
+
+/// What to call a picture in a sentence: its file's name.
+fn picture_name(src: &str) -> String {
+    if src.starts_with("data:") {
+        return "a pasted picture".to_owned();
+    }
+    src.rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(src)
+        .to_owned()
+}
+
+/// `root`: the folder a path in the note starts from; `None`, the folder in front.
+fn picture_source(src: &str, root: Option<&std::path::Path>) -> Source {
     use base64::Engine;
     if src.starts_with("data:") {
         let decoded = [
@@ -664,9 +714,11 @@ fn picture_source(src: &str) -> Source {
         });
         return decoded.map_or(Source::Gone, Source::Bytes);
     }
-    let remote = src.starts_with("http://") || src.starts_with("https://");
+    let remote = on_the_web(src);
     let path = if remote {
         crate::editor::image::cached_remote(src)
+    } else if let Some(root) = root {
+        crate::store::export_path_in(root, src)
     } else {
         crate::store::export_path(src)
     };
@@ -682,7 +734,7 @@ fn picture_source(src: &str) -> Source {
 /// in) unless cropped, since a link cannot be cut. `budget` is the page's remaining inlined
 /// bytes: past it, `None` (the caller shows the placeholder).
 fn data_uri(src: &str, crop: Option<[f32; 4]>, budget: &std::cell::Cell<usize>) -> Option<String> {
-    match picture_source(src) {
+    match picture_source(src, None) {
         Source::Bytes(bytes) => inline_picture(&bytes, crop, budget),
         Source::Web => crate::editor::image::valid_crop(crop)
             .is_none()
@@ -1019,8 +1071,13 @@ mod tests {
         );
     }
 
+    /// `share_page` for a note whose pictures are all inside it or on the web.
+    fn page_of(doc: &Document) -> Result<Shareable, ShareRefused> {
+        share_page(doc, &std::env::temp_dir())
+    }
+
     fn shared(blocks: Vec<Block>) -> Shareable {
-        share_page(&Document {
+        page_of(&Document {
             title: RichText::plain("T"),
             blocks,
             ..Default::default()
@@ -1042,6 +1099,22 @@ mod tests {
         )
     }
 
+    /// Code on a narrow screen scrolls; breaking it anywhere split words in two. The printed
+    /// page still breaks, since it cannot scroll.
+    #[test]
+    fn a_shared_page_scrolls_code_and_a_printed_one_breaks_it() {
+        let scrolls = "pre { white-space: pre; word-break: normal; overflow-x: auto; }";
+        assert!(shared(Vec::new()).page.html.contains(scrolls));
+        let printed = to_html(
+            &Document {
+                title: RichText::plain("T"),
+                ..Document::default()
+            },
+            &Options { sub_pages: &[] },
+        );
+        assert!(!printed.contains(scrolls));
+    }
+
     #[test]
     fn a_shared_page_names_no_other_notes() {
         let out = shared(vec![Block::new(
@@ -1055,10 +1128,78 @@ mod tests {
         );
     }
 
+    /// A picture file is found from the note's own folder, not from whichever is in front; one
+    /// that cannot be read is named.
+    #[test]
+    fn a_shared_page_reads_pictures_from_the_notes_folder_and_names_what_it_cannot() {
+        let root = std::env::temp_dir().join(format!("delu-share-page-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join(".assets")).unwrap();
+        let png = two_colours(image::ImageFormat::Png);
+        std::fs::write(root.join(".assets/here.png"), &png).unwrap();
+        let out = share_page(
+            &Document {
+                title: RichText::plain("T"),
+                blocks: vec![
+                    picture_block(".assets/here.png", None),
+                    picture_block(".assets/gone.png", None),
+                    picture_block(".assets/gone.png", None),
+                ],
+                ..Default::default()
+            },
+            &root,
+        )
+        .unwrap();
+        assert_eq!(out.page.pictures.len(), 1);
+        assert_eq!(out.files, [png]);
+        assert_eq!(out.unread, ["gone.png"]);
+        assert_eq!(out.web, 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A path in a note cannot reach outside the library: not by `..`, not by a full path or a
+    /// `file:` address, not through a link file.
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_page_takes_no_picture_from_outside_the_library() {
+        let base = std::env::temp_dir().join(format!("delu-share-out-{}", uuid::Uuid::new_v4()));
+        let root = base.join("library");
+        std::fs::create_dir_all(root.join(".assets")).unwrap();
+        let outside = base.join("secret.png");
+        std::fs::write(&outside, two_colours(image::ImageFormat::Png)).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(".assets/link.png")).unwrap();
+        let full = outside.to_str().unwrap().to_owned();
+        let blocks = [
+            "../secret.png".to_owned(),
+            ".assets/../../secret.png".to_owned(),
+            ".assets/link.png".to_owned(),
+            format!("file://{full}"),
+            full,
+        ]
+        .iter()
+        .map(|src| picture_block(src, None))
+        .collect();
+        let out = share_page(
+            &Document {
+                title: RichText::plain("T"),
+                cover: Some(Cover {
+                    src: "../secret.png".into(),
+                    x: 0.,
+                    y: 0.,
+                }),
+                blocks,
+                ..Default::default()
+            },
+            &root,
+        )
+        .unwrap();
+        assert!(out.page.pictures.is_empty() && out.files.is_empty());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     /// The reader's browser is never sent to another server for a picture.
     #[test]
     fn a_shared_page_fetches_no_picture_from_the_web() {
-        let out = share_page(&Document {
+        let out = page_of(&Document {
             title: RichText::plain("T"),
             cover: Some(Cover {
                 src: "https://e.x/cover.png".into(),
@@ -1074,7 +1215,8 @@ mod tests {
             out.page.html.contains("Image unavailable") || out.page.html.contains("图片不可用")
         );
         assert!(out.page.html.contains("img-src data:;"));
-        assert_eq!((out.missing, out.page.pictures.len()), (2, 0));
+        assert_eq!((out.web, out.page.pictures.len()), (2, 0));
+        assert!(out.unread.is_empty() && out.files.is_empty());
     }
 
     #[test]
@@ -1138,7 +1280,7 @@ mod tests {
                 blocks,
                 ..Default::default()
             };
-            assert_eq!(share_page(&doc).unwrap_err(), ShareRefused::Clash);
+            assert_eq!(page_of(&doc).unwrap_err(), ShareRefused::Clash);
         }
     }
 
@@ -1168,7 +1310,7 @@ mod tests {
             .text;
             assert!(merged.contains(delu_sync::CLASH_OPEN), "{merged}");
             let doc = delu_doc::markdown::parse_file(&merged, "T", None);
-            let shared = share_page(&doc).map(|out| out.page.html);
+            let shared = page_of(&doc).map(|out| out.page.html);
             assert_eq!(shared.unwrap_err(), ShareRefused::Clash, "{merged}");
         }
     }
@@ -1178,7 +1320,7 @@ mod tests {
         let markdown = "$$\n\\text{</annotation></math><img src=x>}\n$$\n\n\
             $\\href{javascript:alert(1)}{a}$ $\\url{https://e.x/u}$ \
             $\\includegraphics{https://e.x/i.png}$ $\\htmlData{x=y}{b}$\n";
-        let html = share_page(&delu_doc::markdown::parse_file(markdown, "T", None))
+        let html = page_of(&delu_doc::markdown::parse_file(markdown, "T", None))
             .unwrap()
             .page
             .html;
@@ -1260,7 +1402,7 @@ mod tests {
             Some([0., 0., 0.5, 1.]),
         ));
 
-        let out = share_page(&doc).unwrap();
+        let out = page_of(&doc).unwrap();
         let mut rng = delu_ports::SequenceRandomSource::new((0..=250).collect());
         let link = LinkId::random(&mut rng).unwrap();
         let key = ReadingKey::random(&mut rng).unwrap();

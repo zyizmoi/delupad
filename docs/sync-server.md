@@ -117,7 +117,7 @@ Delu Sync is switched off in every build given out, and the format of what it st
 
 ## Read-only share links
 
-The server can also keep notes that are shared by a link: one note, locked on the writer's device, read in a browser. **The app cannot make these links yet.** The server side is here first.
+The server can also keep notes that are shared by a link: one note, locked on the writer's device, read in a browser. The desktop and Android apps make these links: in **Settings › Sharing** type the server's address and the publish password, then open a note and choose **Share link…** in its menu. The web app cannot make them yet.
 
 Build it with share links turned on. You also need `wasm-bindgen-cli`; the script says which version:
 

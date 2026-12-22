@@ -74,7 +74,7 @@ pub fn typewriter() -> bool {
     }
 }
 
-fn set_typewriter(on: bool) {
+pub(crate) fn set_typewriter(on: bool) {
     #[cfg(test)]
     {
         TEST_TYPEWRITER.with(|f| f.set(on));
@@ -1545,6 +1545,9 @@ pub enum Page {
     General,
     Appearance,
     Reader,
+    /// Read-only links to notes, from the person's own server.
+    #[cfg(not(target_family = "wasm"))]
+    Sharing,
     #[cfg(feature = "voice")]
     Voice,
     Shortcuts,
@@ -1563,6 +1566,8 @@ impl Page {
             Page::General => "General",
             Page::Appearance => "Appearance",
             Page::Reader => "Delu AI",
+            #[cfg(not(target_family = "wasm"))]
+            Page::Sharing => "Sharing",
             #[cfg(feature = "voice")]
             Page::Voice => "Voice",
             Page::Shortcuts => "Shortcuts",
@@ -1577,6 +1582,10 @@ impl Page {
             Page::General => "Opening, saving, searching, writing and your folders.",
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
             Page::Reader => "Delupad asks questions about your writing. It never writes for you.",
+            #[cfg(not(target_family = "wasm"))]
+            Page::Sharing => {
+                "Links to your notes, from your own server. Anyone with a link can read the note."
+            }
             #[cfg(feature = "voice")]
             Page::Voice => "Speak a note instead of typing it.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
@@ -1594,6 +1603,8 @@ pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::General),
     Some(Page::Appearance),
     Some(Page::Reader),
+    #[cfg(not(target_family = "wasm"))]
+    Some(Page::Sharing),
     #[cfg(feature = "voice")]
     Some(Page::Voice),
     // a page for a keyboard: not on a phone
@@ -4226,6 +4237,10 @@ impl Workspace {
                 .reset_recheck();
         }
         self.cancel_shortcut_recording(cx);
+        #[cfg(not(target_family = "wasm"))]
+        if page == Page::Sharing {
+            self.share_page_opened(cx);
+        }
         // a page asked for inside Settings is a browser entry of its own on the web, so Back
         // lands on the list (the phone) or the page before it (QA 48 A12, QA 49 D1)
         #[cfg(target_family = "wasm")]
@@ -4289,6 +4304,8 @@ impl Workspace {
                 Page::General => self.general_page(cx),
                 Page::Appearance => self.appearance_page(cx),
                 Page::Shortcuts => self.shortcut_settings(cx),
+                #[cfg(not(target_family = "wasm"))]
+                Page::Sharing => self.sharing_page(cx),
                 #[cfg(feature = "perf-hud")]
                 Page::Developer => self.developer_page(cx),
                 Page::About => self.about_page(cx),

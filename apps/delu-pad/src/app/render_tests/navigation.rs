@@ -2,14 +2,16 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
+#[cfg(unix)]
+use super::PermGuard;
 #[cfg_attr(
     not(feature = "voice"),
     allow(unused_imports, reason = "WORDS serves only the voice filing tests")
 )]
 use super::{
-    PermGuard, SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused,
-    long_note, note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled,
-    open_with_note, open_with_text, open_with_two_notes, set_note_place, touch_device,
+    SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused, long_note,
+    note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled, open_with_note,
+    open_with_text, open_with_two_notes, set_note_place, touch_device,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -1453,6 +1455,126 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
         });
         assert!(kept, "the unsaved tail is in version history");
     });
+}
+
+/// The open note's title and words.
+fn note_words(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, cx| {
+        crate::docinfo::doc_text(&w.editor.as_ref().expect("the note").read(cx).core.doc)
+    })
+}
+
+/// Restore this version, from History, of the oldest version kept.
+fn restore_oldest(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
+    ws.update_in(cx, |w, window, cx| {
+        w.open_history(&id, window, cx);
+        let oldest = w.store.versions(&id).pop().expect("a version").name;
+        w.preview_version(&oldest, window, cx);
+        w.restore_selected(window, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// A note with "First." kept as a version and "More." typed after it.
+fn note_with_a_version(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst.\n");
+    ws.update(cx, |w, _| {
+        let id = w.current.clone().expect("the note is open");
+        assert!(w.store.save_version_now(&id).expect("a version"));
+    });
+    cx.simulate_input(" More.");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |w, cx| w.flush(cx)), "the edit saves");
+    (ws, cx)
+}
+
+/// Restore this version is an edit: ⌘Z and the message's Undo take it back. A
+/// save leaves the message up.
+#[gpui::test]
+fn a_restore_is_taken_back_by_cmd_z_and_by_its_message(cx: &mut TestAppContext) {
+    let (ws, cx) = note_with_a_version(cx);
+    let before = note_words(&ws, cx);
+    restore_oldest(&ws, cx);
+    assert!(!note_words(&ws, cx).contains("More."), "restored");
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(note_words(&ws, cx), before, "⌘Z took it back");
+
+    restore_oldest(&ws, cx);
+    assert!(ws.update(cx, |w, cx| w.flush(cx)));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo")),
+        "the message still offers Undo after a save"
+    );
+    cx.run_until_parked();
+    assert_eq!(note_words(&ws, cx), before, "Undo took it back");
+}
+
+/// Typing on after a restore takes the message away, so its Undo cannot take
+/// the typing. ⌘Z still walks back the typing, then the restore.
+#[gpui::test]
+fn typing_after_a_restore_takes_its_message_away(cx: &mut TestAppContext) {
+    let (ws, cx) = note_with_a_version(cx);
+    let before = note_words(&ws, cx);
+    restore_oldest(&ws, cx);
+    let restored = note_words(&ws, cx);
+    cx.simulate_input(" Typed.");
+    cx.run_until_parked();
+    assert!(
+        !cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo")),
+        "no Undo left to press"
+    );
+    assert!(note_words(&ws, cx).contains("Typed."));
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(note_words(&ws, cx), restored);
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(note_words(&ws, cx), before);
+}
+
+/// Beside the drawer the version bar ends where the drawer begins, and every
+/// button stays inside it, the main one in full.
+#[gpui::test]
+fn the_version_bar_ends_where_the_drawer_begins(cx: &mut TestAppContext) {
+    let (ws, cx) = note_with_a_version(cx);
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
+    ws.update_in(cx, |w, window, cx| w.open_history(&id, window, cx));
+    for size in [(1024., 800.), (1280., 800.), (1352., 800.), (1920., 1080.)] {
+        draw(cx, &ws, size);
+        let drawer = cx.debug_bounds("history-drawer").expect("the drawer");
+        let bar = cx.debug_bounds("history-banner").expect("the bar");
+        assert!(bar.right() <= drawer.left(), "{size:?}: {bar:?} {drawer:?}");
+        for button in ["history-pick", "history-restore"] {
+            assert_inside(cx, "history-banner", button);
+        }
+    }
+}
+
+/// A note that fits on the page whole opens at its top whatever place was
+/// remembered; one that does not fit opens at that place.
+#[gpui::test]
+fn a_note_that_fits_opens_at_its_top(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst.\n");
+    // The place is applied as the rows are rebuilt, which a new height does.
+    let mut reopened_in = |height: f32| {
+        ws.update(cx, |w, cx| {
+            let editor = w.editor.clone().expect("the note");
+            editor.update(cx, |e, cx| {
+                e.restore_top = Some((1, 0.));
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, (1280., height));
+        draw(cx, &ws, (1280., height));
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).scroll_top()
+        })
+    };
+    assert_eq!(reopened_in(150.), Some((1, 0.)), "too tall for the page");
+    assert_eq!(reopened_in(800.), None, "it fits");
 }
 
 /// Removing the top-level folder from the sidebar (A16-09): the folder leaves
@@ -3153,14 +3275,14 @@ fn the_view_submenu_shows_the_checked_preset_at_both_widths(cx: &mut TestAppCont
     }
 }
 
-/// UX slice 8 (B1) + P10: the ⋯ menu is seven rows — View ▸, Find, Connections, Note…,
-/// Move to folder…, Download as, Delete — plus Outline on a phone when the note has
+/// UX slice 8 (B1) + P10: the ⋯ menu is eight rows — View ▸, Find, Connections, Note…,
+/// Move to folder…, Share link…, Download as, Delete — plus Outline on a phone when the note has
 /// headings. Move returned so a phone (no sidebar row menu) can move a note; pin,
 /// duplicate, child, new window, copy as Markdown, print and shortcuts stay out;
 /// Copy as Markdown and Print live inside Download ▸ now (PDF/Print only where
 /// printing runs).
 #[gpui::test]
-fn the_doc_menu_is_seven_rows_with_move_at_both_widths(cx: &mut TestAppContext) {
+fn the_doc_menu_is_eight_rows_with_move_and_share_at_both_widths(cx: &mut TestAppContext) {
     use crate::docmenu::DocSub;
     let (ws, cx) = open_with_text(cx, "# Parking\n\n## Head\n\nWords here.\n");
     for (w, h) in [(1440., 900.), (390., 844.)] {
@@ -3178,10 +3300,11 @@ fn the_doc_menu_is_seven_rows_with_move_at_both_widths(cx: &mut TestAppContext) 
             "dm-connections",
             "dm-note",
             "dm-move",
+            "dm-share",
             "dm-download",
             "dm-delete",
         ] {
-            assert!(cx.debug_bounds(row).is_some(), "{w}: {row} in the seven");
+            assert!(cx.debug_bounds(row).is_some(), "{w}: {row} in the eight");
         }
         if w < 500. {
             assert!(

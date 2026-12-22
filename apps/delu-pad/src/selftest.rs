@@ -29,9 +29,9 @@ const TIMEOUT_ENV: &str = "DELU_SELF_TEST_TIMEOUT";
 /// Words the scenarios look for; unique enough not to occur in the demo library.
 const TITLE: &str = "Self-test 自检";
 const BODY: &str = "Quick brown fox 敏捷的狐狸 selftestneedle";
-/// What 复制为 Markdown makes of that (Markdown) document: the body only —
-/// a Markdown file's title is its file name, not a line in it.
-const MARKDOWN: &str = "Quick brown fox 敏捷的狐狸 selftestneedle\n";
+/// What 复制为 Markdown makes of that (Markdown) document: the title as a heading, then the
+/// body.
+const MARKDOWN: &str = "# Self-test 自检\n\nQuick brown fox 敏捷的狐狸 selftestneedle\n";
 
 /// This run's launch (1 or 2), when it is one.
 fn phase() -> Option<u8> {

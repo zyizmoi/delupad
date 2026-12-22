@@ -397,7 +397,7 @@ impl Store {
         }
         let new = if m.markdown {
             // A Markdown file copies as Markdown, into the library even from a 本机文件.
-            let front = self.front_matter_of(id);
+            let front = without_identity(self.front_matter_of(id));
             self.create_markdown_in(&doc, &front, parent)?
         } else if copies.is_empty() {
             self.create_copy(&doc, false, parent)?
@@ -646,4 +646,14 @@ impl Store {
         self.record_tree_changes(&previous);
         Ok(())
     }
+}
+
+/// `front` without the line that says which note this is (`delu-id:`, or beta.2's `id:`): a copy
+/// is another note, and with it the two would share one comment log and one share link.
+fn without_identity(front: String) -> String {
+    let front = match delu_md::legacy_note_id(&front) {
+        Some(_) => delu_md::frontmatter_remove(&front, "id"),
+        None => front,
+    };
+    delu_md::frontmatter_remove(&front, "delu-id")
 }

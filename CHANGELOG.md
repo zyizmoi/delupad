@@ -17,6 +17,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   catches up on a long history in minutes. A library synced by a build from source
   has to be set up again, and the server updated with the app.
 
+- **Copy as Markdown gives the title and the text.** The title is a heading at the top, and
+  the note's properties are left behind. A copied selection is still only the selection.
+- A note that fits on screen opens at its top.
 - **The sidebar's notes are one Tab stop.** Tab used to stop at every row's + and …,
   and never at a note or a folder. Now it lands once, on the open note; arrows move,
   Right and Left open and close a folder, a letter jumps, Return opens, and Shift+F10
@@ -28,6 +31,17 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- The source builds for Windows again. No Windows version is given out, and this one has not
+  been run on Windows.
+- **Restore this version can be undone**, with Undo on its message or with Cmd+Z (Ctrl+Z).
+- The buttons over an earlier version are no longer hidden under Version history.
+- Pasting a whole copied note into a new note gives its title and text, with no `#` in
+  the title.
+- **In the web version, Markdown export and saving a picture or file now download it.**
+- **Dragging a selection next to its own place changes nothing.** Holding words from
+  several paragraphs just beside where they were could cut a paragraph in two and stay
+  stuck like that. Now the note moves only when the words would change order, and the
+  pointer back where you pressed puts everything back.
 - Wide and Full width now widen the page in a window too narrow for them beside the
   comments: the comments fold to marks in the margin and open under their paragraph.
 - In a narrower window the space beside the text gives way before the text does.
@@ -51,6 +65,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - After typing, deleting or undoing, the Up and Down keys start from where the caret is, not from an older column.
 - After a long press selects a word on a touch screen, the Up and Down keys move from that word.
 - Closing find no longer leaves selected table cells highlighted over the match.
+- **Page Up and Page Down work in a note.** On a Mac they scroll and leave the caret where
+  it is, and with Option they move it a page; elsewhere they move it a page. Shift selects.
+  In Vim mode, Ctrl+F and Ctrl+B move a page, so off the Mac use / to find.
 - **Android: emoji show.** On Android 13 and later they were empty space, and country
   flags did not show.
 - **A phone on its side: you see what you type.** While the on-screen keyboard is up,
@@ -58,9 +75,13 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
-- **Read-only share links, server side.** A sync server built with
-  `crates/delu-sync-server/scripts/build.sh` can keep them. The app cannot make
-  links yet.
+- **Share a note by a read-only link.** With your own server (a sync server built
+  with `crates/delu-sync-server/scripts/build.sh`), **Share link…** in a note's
+  menu makes a link anyone can read. The link shows your later edits and lasts
+  until you stop it, or for 1, 7 or 30 days. Settings › Sharing keeps the server
+  and lists your links. A link that could not be stopped yet says so, and what
+  to do. Comments, properties and linked notes are not sent. Not in the web app
+  yet.
 
 - **Whole words in Chinese and Japanese.** A double-click or a long press takes the
   whole word instead of one character, and dragging on takes whole words. Option or
@@ -86,6 +107,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- A duplicated note is a note of its own: it no longer shows the Delu comments of
+  the note it was copied from.
 - **Linux: the window resizes.** Where Delupad draws its own window frame (GNOME,
   and X11), drag any edge or corner. The window now has rounded corners and a
   shadow there; a tiled side, and a maximised or full-screen window, stay flat.

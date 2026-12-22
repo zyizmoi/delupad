@@ -2291,6 +2291,26 @@ impl Core {
         self.break_coalescing();
     }
 
+    /// [`Self::replace_document`] for an earlier version put back: one Undo step.
+    ///
+    /// A note's properties live in its file, not in the document, so each side of
+    /// the step says which the file is to hold. `before` and `after` are the
+    /// file's front matter around the restore, as
+    /// [`own_front`](crate::store::own_front) gives it.
+    pub fn restore_document(&mut self, mut doc: Document, before: String, after: String) {
+        if before != after {
+            self.doc.front = Some(TypedFront {
+                was: after.clone(),
+                now: before.clone(),
+            });
+            doc.front = Some(TypedFront {
+                was: before,
+                now: after,
+            });
+        }
+        self.replace_document(doc);
+    }
+
     pub fn redo(&mut self) -> bool {
         self.typed_in_equation = None;
         let Some(s) = self.redo.pop() else {
@@ -3134,12 +3154,53 @@ impl Core {
         if !before && !after {
             return None;
         }
+        // Nothing but blank space between the place and the run: every word
+        // keeps its order, so this is the run's own place too. One such edit is
+        // kept: a run inside one paragraph may join the paragraph beside it.
+        let (from, till) = if before { (to, s) } else { (e, to) };
+        if (from.block == till.block || s.block != e.block) && self.blank_between(&us, from, till) {
+            return None;
+        }
         let mapped = if ti == ei && to.offset > e.offset {
             Pos::new(s.block, s.offset + (to.offset - e.offset))
         } else {
             to
         };
         Some((s, e, mapped))
+    }
+
+    /// Whether only blank space and paragraph breaks lie from `from` to
+    /// `till`, which follows it, among neighbours of one container. A line
+    /// break, a picture, a code block or the edge of a quote, a callout, a
+    /// column or a nested list is something a run can be moved across.
+    fn blank_between(&self, us: &[Unit], from: Pos, till: Pos) -> bool {
+        let (Some(i), Some(j)) = (
+            self.unit_index(us, from.block),
+            self.unit_index(us, till.block),
+        ) else {
+            return false;
+        };
+        let Some(home) = self.path(from.block) else {
+            return false;
+        };
+        us.get(i..=j).unwrap_or_default().iter().all(|u| {
+            let neighbour = self
+                .path(u.id)
+                .is_some_and(|p| parent_path(&p) == parent_path(&home));
+            let Some(t) = self.text_of(u.id).filter(|_| u.text && neighbour) else {
+                return false;
+            };
+            let a = if u.id == from.block { from.offset } else { 0 };
+            let b = if u.id == till.block {
+                till.offset
+            } else {
+                t.len()
+            };
+            !self.is_code(u.id)
+                && t.text
+                    .get(a..b)
+                    .is_some_and(|gap| gap.chars().all(|c| c.is_whitespace() && c != '\n'))
+        })
     }
 
     /// Validate a move and extract what it carries, without touching the
@@ -3196,28 +3257,18 @@ impl Core {
         };
         self.delete_selection_inner();
         let mut mapped = mapped;
-        // The blanks around the source, before its join closes them up.
-        let (from, till) = self.text_of(s.block).map_or((s.offset, s.offset), |t| {
-            let (left, right) = t.text.split_at(s.offset.min(t.len()));
-            let after = right.len() - right.trim_start_matches(' ').len();
-            (left.trim_end_matches(' ').len(), left.len() + after)
-        });
-        // A target is an offset in that text. One before the blanks keeps its
-        // byte, one after them shifts with what the join added or removed
-        // (QA 71 X1, QA 75 N34), and one among them stays among what is left.
+        // A target is an offset in the closed-up text. One before the source
+        // keeps its byte; one after it shifts with what the join added or
+        // removed (QA 71 X1, QA 75 N34). None lies among the blanks the join
+        // closes up: that is the run's own place.
         let source_shift = self.join_seam(s.block, s.offset, op.source_seam, true);
         if mapped.block == s.block
-            && mapped.offset > from
+            && mapped.offset > s.offset
             && let Some(t) = self.text_of(s.block)
         {
             let text = t.text.as_str();
             let len = text.len();
-            let shifted = if mapped.offset >= till {
-                mapped.offset as isize + source_shift
-            } else {
-                let left = ((till - from) as isize + source_shift).max(0);
-                from as isize + left.min((mapped.offset - from) as isize)
-            };
+            let shifted = mapped.offset as isize + source_shift;
             let mut off = shifted.clamp(0, len as isize) as usize;
             while off > 0 && !text.is_char_boundary(off) {
                 off -= 1;
@@ -3873,17 +3924,16 @@ impl Core {
         if self.clash_maybe.get() && us[si..=ei].iter().any(|u| self.in_clash_pair_block(u.id)) {
             return false;
         }
+        // Several paragraphs step over an empty line: moving into it is no move.
+        let stop =
+            |u: &&Unit| u.text && u.id != TITLE && (s.block == e.block || self.len_of(u.id) > 0);
         let target = if down {
             us[ei + 1..]
                 .iter()
-                .find(|u| u.text && u.id != TITLE)
+                .find(stop)
                 .map(|u| Pos::new(u.id, self.len_of(u.id)))
         } else {
-            us[..si]
-                .iter()
-                .rev()
-                .find(|u| u.text && u.id != TITLE)
-                .map(|u| Pos::new(u.id, 0))
+            us[..si].iter().rev().find(stop).map(|u| Pos::new(u.id, 0))
         };
         let Some(target) = target else {
             return false;
@@ -8907,7 +8957,8 @@ impl Core {
     }
 
     /// Paste plain text as Markdown (behavior-spec §2.5): nothing is parsed
-    /// in code or the title, a non-empty target only gets the inline rules
+    /// in code or the title (but a whole copied note gives an empty title its
+    /// heading), a non-empty target only gets the inline rules
     /// (one paragraph per line), and the target disables the rules for its
     /// own kind.
     pub fn paste_markdown(&mut self, s: &str) {
@@ -8917,6 +8968,17 @@ impl Core {
         }
         let s = neutralise_clash_tokens(&s);
         let id = self.sel.head.block;
+        // A whole copied note pasted into a new note's title: its heading is the title, the
+        // rest the body.
+        if id == TITLE && self.len_of(TITLE) == 0 && s.starts_with("# ") {
+            let blocks = crate::paste::markdown_to_blocks(&s, crate::paste::Off::default());
+            if matches!(
+                blocks.first().map(|b| &b.kind),
+                Some(BlockKind::Heading { level: 1, .. })
+            ) {
+                return self.paste_blocks(blocks);
+            }
+        }
         if id == TITLE || self.is_code(id) {
             return self.paste_text(&s);
         }
@@ -12552,32 +12614,126 @@ mod tests {
         })
     }
 
-    /// A drop between two blanks that the move is about to close up still lands there: no
-    /// panic in Chinese, and no word cut in two.
+    /// Only blanks between the place and the run: every word keeps its order,
+    /// so it is the run's own place and no drop there edits anything.
     #[test]
-    fn a_drop_between_two_blanks_cuts_nothing() {
+    fn a_place_that_reorders_no_word_is_the_runs_own() {
+        let note = "<p>Alpha one two.</p><p>Bravo three four.</p><p>Charlie five six.</p>";
         let mut wrong = vec![];
-        for (text, run, at, want) in [
-            ("我  に", "に", "我 ", "我に"),
-            ("ab  cd", "cd", "ab ", "ab cd"),
-            ("abc X   def", "X", "abc X ", "abc X def"),
-            ("abc X   def", "X", "abc X  ", "abc X def"),
-            ("abc   X def", "X", "abc ", "abc X def"),
-            ("abc   X def", "X", "abc  ", "abc X def"),
+        for (run, to) in [
+            // Several paragraphs: the space before, the space after, the end of
+            // the paragraph before and the start of the one after.
+            (((1, 6), (2, 11)), (1, 5)),
+            (((1, 6), (2, 11)), (2, 12)),
+            (((2, 0), (3, 7)), (1, 14)),
+            (((1, 6), (2, 17)), (3, 0)),
+            // One paragraph: the spaces on both sides.
+            (((2, 6), (2, 11)), (2, 5)),
+            (((2, 6), (2, 11)), (2, 12)),
+        ] {
+            let mut c = doc(note);
+            let at = |c: &Core, (n, o): (usize, usize)| Pos::new(id(c, n), o);
+            let source = (at(&c, run.0), at(&c, run.1));
+            let to_pos = at(&c, to);
+            let was = c.doc.clone();
+            let planned = c.can_move_range(source, to_pos)
+                || c.plan_move_frame(source, to_pos).is_some()
+                || c.move_range_inline(source, to_pos).is_some();
+            if planned || c.doc != was || c.undo() {
+                wrong.push(format!("{run:?} to {to:?}"));
+            }
+        }
+        // Blanks a move would only close up, in any script.
+        for (text, run, at) in [
+            ("我  に", "に", "我 "),
+            ("abc X   def", "X", "abc X  "),
+            ("abc   X def", "X", "abc  "),
         ] {
             let mut c = doc(&format!("<p>{text}</p>"));
             let a = id(&c, 1);
             let s = text.find(run).unwrap();
             let source = (Pos::new(a, s), Pos::new(a, s + run.len()));
-            let _ = c.move_range(source, Pos::new(a, at.len()));
-            let got = &c.text_of(a).unwrap().text;
-            if got != want {
-                wrong.push(format!(
-                    "{run} to {at:?} in {text:?}: {got:?}, not {want:?}"
-                ));
+            if c.move_range(source, Pos::new(a, at.len())).is_some() {
+                wrong.push(format!("{run} to {at:?} in {text:?}"));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The break may still move past a run inside one paragraph, and a run may
+    /// cross a picture, a divider or the edge of a callout.
+    #[test]
+    fn a_move_that_keeps_the_word_order_but_changes_the_page_stays() {
+        let three = "<p>Alpha.</p><p>Bravo three. Four.</p><p>Charlie.</p>";
+        let two = "<p>one</p><p>two</p>";
+        for (note, run, to, want) in [
+            (
+                three,
+                ((2, 0), (2, 12)),
+                (1, 6),
+                "Alpha. Bravo three.|Four.|Charlie.",
+            ),
+            (
+                three,
+                ((2, 13), (2, 18)),
+                (3, 0),
+                "Alpha.|Bravo three.|Four. Charlie.",
+            ),
+            (
+                three,
+                ((2, 0), (2, 18)),
+                (1, 6),
+                "Alpha. Bravo three. Four.|Charlie.",
+            ),
+            (
+                &format!("{two}<hr/><p>three</p>"),
+                ((1, 0), (2, 3)),
+                (4, 0),
+                "one|two|three",
+            ),
+            (
+                &format!("{two}<callout emoji=\"💡\"><p>three</p></callout>"),
+                ((1, 0), (2, 3)),
+                (3, 0),
+                "one|two|three",
+            ),
+        ] {
+            let mut c = doc(note);
+            let at = |c: &Core, (n, o): (usize, usize)| Pos::new(id(c, n), o);
+            let source = (at(&c, run.0), at(&c, run.1));
+            let to_pos = at(&c, to);
+            let was = c.doc.clone();
+            assert!(
+                c.move_range_inline(source, to_pos).is_some(),
+                "{note} {run:?}"
+            );
+            assert!(c.doc != was, "{note} {run:?}");
+            let got: Vec<&str> = c
+                .units()
+                .iter()
+                .filter(|u| u.text && u.id != TITLE)
+                .map(|u| c.text_of(u.id).unwrap().text.as_str())
+                .filter(|t| !t.is_empty())
+                .collect();
+            assert_eq!(got.join("|"), want, "{note} {run:?}");
+        }
+    }
+
+    /// The keyboard move of several paragraphs does not stop at an empty line.
+    #[test]
+    fn a_selection_over_paragraphs_moves_past_an_empty_line() {
+        let mut c = doc("<p>one</p><p></p><p>two</p><p>three</p>");
+        c.sel = Selection {
+            anchor: Pos::new(id(&c, 3), 0),
+            head: Pos::new(id(&c, 4), 5),
+        };
+        assert!(c.move_selection_paragraph(false));
+        let text = c
+            .units()
+            .iter()
+            .filter_map(|u| c.text_of(u.id))
+            .fold(String::new(), |all, t| all + &t.text + " ");
+        assert!(text.find("two") < text.find("one"), "{text}");
     }
 
     #[test]
@@ -13098,6 +13254,10 @@ mod tests {
                 next() % si
             };
             let tw = next() % spans[ti].len();
+            // The start of the paragraph right after the run is its own place.
+            if ti == ei + 1 && tw == 0 && ew + 1 == spans[ei].len() {
+                continue;
+            }
             let mut c = doc(&format!(
                 "<title>T</title>{}",
                 paras
@@ -13149,7 +13309,8 @@ mod tests {
             let source = ((rng >> 33) as usize) % words.len();
             rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
             let target = ((rng >> 33) as usize) % words.len();
-            if source == target {
+            // The next word's start is the run's own place too.
+            if source == target || target == source + 1 {
                 continue;
             }
             let starts: Vec<usize> = words

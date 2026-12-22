@@ -1751,6 +1751,7 @@ dependencies = [
  "android_logger",
  "anyhow",
  "async-lock",
+ "axum",
  "base64 0.22.1",
  "block2 0.6.2",
  "core-foundation 0.10.0",
@@ -1862,14 +1863,19 @@ dependencies = [
 name = "delu-share"
 version = "0.2.0-beta.4"
 dependencies = [
+ "axum",
  "base64 0.22.1",
  "delu-crypt",
  "delu-ports",
+ "delu-sync-server",
  "ed25519-dalek",
+ "futures",
  "proptest",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "zeroize",
 ]
 
