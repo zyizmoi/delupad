@@ -239,7 +239,7 @@ impl Render for MarginView {
         // each note wants the top of its quote's first line, else the top of its block
         // A card being written, or holding the keys, stays on screen when its words scroll away
         // or are gone: what has the keys is always what can be seen.
-        let pane_h = (f32::from(window.bounds().size.height) - 84.).max(120.);
+        let pane_h = (f32::from(crate::window_frame::content(window).size.height) - 84.).max(120.);
         let written = |id: &str| editing.as_deref() == Some(id) || replying.as_deref() == Some(id);
         let placed: Vec<(&Card, f32, bool)> = cards
             .iter()

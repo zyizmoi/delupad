@@ -3,6 +3,7 @@
 //! Shared by the web build and Android: it reads only [`Env`] (layout, safe insets, input).
 
 use crate::nav_history::BackLayer;
+use crate::window_frame::RoundWindow as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -1236,7 +1237,7 @@ impl Workspace {
     /// rows draw at (phone rows carry the mono sub-line; tablet rows `m.height`).
     fn drawer_fit(window: &Window, m: Rows, compact: bool) -> usize {
         let unit = if compact { 60. } else { m.height };
-        let room = (f32::from(window.viewport_size().height) - 176.).max(unit);
+        let room = (f32::from(crate::window_frame::content(window).size.height) - 176.).max(unit);
         (room / unit).floor() as usize
     }
 
@@ -1368,6 +1369,7 @@ impl Workspace {
             .pt(px(8.))
             .pb(px(super::insets::page_foot(8.)))
             .bg(c(Token::Paper2))
+            .round_window_bottom()
             .border_t_1()
             .border_color(c(Token::Rule))
             .child(
@@ -1591,6 +1593,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
+            .round_window()
             .child(crate::design::chrome::titlebar_row())
             .child(head)
             .children(sync)
@@ -1704,7 +1707,8 @@ impl Workspace {
                     div()
                         .id("sb-settings")
                         .debug_selector(|| "sb-settings".into())
-                        .no_drag_on_linux()
+                        // Its click opens a page with a bar of its own: never the bar's press.
+                        .no_drag()
                         .size(px(48.))
                         .flex()
                         .items_center()
@@ -2097,7 +2101,7 @@ impl Workspace {
         // The touch drawer's list reveals the current note itself (`drawer_list`); this
         // offset is for the mouse drawer's scroller.
         if opening && let Some(y) = self.mobile.active_y {
-            let room = f32::from(window.viewport_size().height) * 0.3;
+            let room = f32::from(crate::window_frame::content(window).size.height) * 0.3;
             self.list_scroll
                 .set_offset(gpui::point(px(0.), px(-(y - room).max(0.))));
             // The cached sidebar replays its last prepaint when its bounds are unchanged,
@@ -2245,6 +2249,7 @@ impl Workspace {
                         .inset_0()
                         .occlude()
                         .bg(c(Token::Ink).opacity(0.28 * p))
+                        .round_window()
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|w, _, _, _| {

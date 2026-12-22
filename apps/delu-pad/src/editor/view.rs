@@ -5635,7 +5635,7 @@ impl Editor {
     fn autoscroll_edges(&self, window: &Window, cx: &Context<Self>) -> (Pixels, Pixels) {
         let v = self.page.viewport_bounds();
         let env = crate::delu_mobile::env(cx);
-        let win_h = f32::from(window.viewport_size().height);
+        let win_h = f32::from(crate::window_frame::content(window).bottom());
         let bottom = f32::from(v.bottom()).min(win_h - env.keyboard.max(env.safe.bottom));
         let top = f32::from(v.top()).max(env.safe.top);
         (px(top), px(bottom))

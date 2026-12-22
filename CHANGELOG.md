@@ -66,6 +66,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Linux: the window resizes.** Where Delupad draws its own window frame (GNOME,
+  and X11), drag any edge or corner. The window now has rounded corners and a
+  shadow there; a tiled side, and a maximised or full-screen window, stay flat.
+- A double-click on the Delu mark no longer maximises or zooms the window after
+  opening Settings.
 - **Dragged paragraphs show where they will land.** While you hold several
   paragraphs, or parts of them, the note shows them in their new place, as letting
   go leaves it. Words dropped into a folded section open it, and a moved word stays

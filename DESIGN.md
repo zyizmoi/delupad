@@ -266,6 +266,8 @@ Phone and tablet sizes are in §10. The page type itself is set by the "Delu" do
 
 Window corners follow the OS. Inner radius = outer radius − padding between them.
 
+Where the app draws the window's frame itself (Linux under GNOME, and on X11), the frame follows Zed's: corners of radius 10, a 1 px `--rule-2` edge, and a shadow in the pop shadow's ink, even around the window, in 10 px of room that is also the strip that resizes (`window_frame.rs`). The pop shadow's own drop and blur do not fit that room. A tiled side has none of it, nor has a maximised or full-screen window.
+
 **Borders.** Three strengths, all 1 px and opaque.
 
 - `--rule`: dividers between regions and between rows.
@@ -280,7 +282,7 @@ Window corners follow the OS. Inner radius = outer radius − padding between th
 | Note | 1 px `--rule-2` border + `0 1px 2px` ink at 7 % (dark 40 %) | The one open note, in-flow card, selected segment |
 | Pop | 1 px `--rule-2` border + `0 16px 40px -16px` ink at 34 % (dark 70 %) | Palette, menus, sheet, drawer, selection bar, lifted block, peek card |
 
-Only transient layers cast the pop shadow. The scrim is a flat tint. The inherited component library has a five-step ladder (`design::shadow`); see the discrepancies.
+Only transient layers cast the pop shadow (the window's own frame on Linux takes its ink, above). The scrim is a flat tint. The inherited component library has a five-step ladder (`design::shadow`); see the discrepancies.
 
 ---
 
