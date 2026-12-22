@@ -59,7 +59,7 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 - State facts, not feelings: "read to ¶5 · 4 notes · 1 open point", "saved", "266 words".
 - Status is lower case and set in mono: "reader idle · reads again when you finish a paragraph", "edited 2 min ago".
 - Separate facts with a middle dot and spaces (" · ").
-- Say where data is and where it goes, by platform: "Your key lives in the macOS Keychain, never in your notes folder." On Android it says "Android Keystore". On the web it says the key is kept for this session.
+- Say where data is and where it goes, by platform: "Your key lives in the macOS Keychain, never in your notes folder." On Android it says "Android Keystore". On the web it says the key is kept for this session. A key or sign-in that goes at quit says so where it is typed ("Key kept until you quit") and on its provider's closed row (" · kept until you quit", or "Kept until you quit" on a second line on a phone; it stays whole while the model name shortens). An open row leaves it to the card.
 - Be honest about mocks and limits: "Key works (mock check: no network call was made)." "Battery status is not available here, so it counts as plugged in."
 - Never use git terms, model jargon or blame in user-facing text.
 - Dates are short: "2 min ago", "yesterday", "3 days ago", "14 Mar", "Dec 2026".

@@ -1087,6 +1087,7 @@ fn a_withdrawn_model_is_marked_on_the_row_and_in_the_menu(cx: &mut TestAppContex
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
     super::ready_remote(&ws, cx);
+    use_a_keyring(cx);
     // the first recommended model, so unmarked it would head the menu
     let model = "claude-haiku-5-5";
     ws.update(cx, |w, cx| {
@@ -1226,14 +1227,64 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
         "an unchecked key offers Try again"
     );
     assert!(
-        cx.debug_bounds("Saved. Couldn't check it from the browser.")
+        cx.debug_bounds("Couldn't check it from the browser.")
             .is_some(),
-        "an unchecked key says it is saved but could not be checked from the browser"
+        "an unchecked key says it could not be checked from the browser"
     );
     assert!(
-        cx.debug_bounds("No internet. The key is saved.").is_none(),
+        cx.debug_bounds("No internet.").is_none(),
         "an unchecked key never reads as no internet"
     );
+}
+
+/// A check's answer claims a save only where a key outlives the app: held in
+/// memory, the line beside "Key kept until you quit" drops the claim.
+#[gpui::test]
+fn a_key_held_only_in_memory_is_never_called_saved(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    const AT: (f32, f32) = (1440., 900.);
+    const LINES: [(KeyCheck, &str, &str); 3] = [
+        (
+            KeyCheck::NoNetwork,
+            "No internet.",
+            "No internet. The key is saved.",
+        ),
+        (
+            KeyCheck::Unconfirmed,
+            "Delupad could not confirm this key.",
+            "Saved, but Delupad could not confirm this key.",
+        ),
+        (
+            KeyCheck::Unchecked,
+            "Couldn't check it from the browser.",
+            "Saved. Couldn't check it from the browser.",
+        ),
+    ];
+    let (ws, cx) = open_with_text(cx, &long_note());
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, AT);
+    click_and_draw(cx, &ws, "OpenAI", AT);
+    for saved_store in [false, true] {
+        if saved_store {
+            use_a_keyring(cx);
+        }
+        for (check, held, saved) in LINES {
+            ws.update(cx, |_, cx| {
+                crate::delu_settings::seed_test_key_check(cx, Provider::OpenAi, check);
+                cx.notify();
+            });
+            draw(cx, &ws, AT);
+            let (shown, hidden) = if saved_store {
+                (saved, held)
+            } else {
+                (held, saved)
+            };
+            assert!(cx.debug_bounds(shown).is_some(), "{shown}");
+            assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+        }
+    }
 }
 
 /// More at 390: a line that wraps keeps the padding of its one-line
@@ -1321,6 +1372,7 @@ fn the_model_menu_draws_at_touch_size_on_a_phone(cx: &mut TestAppContext) {
 fn a_refused_key_is_said_once(cx: &mut TestAppContext) {
     use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
     let (ws, cx) = open_with_text(cx, &long_note());
+    use_a_keyring(cx);
     draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
@@ -2531,6 +2583,15 @@ fn a_touch_that_wanders_off_and_ends_home_still_taps(cx: &mut TestAppContext) {
 }
 
 /// The once-ever consent answered yes, before a test saves its first key.
+/// The key store as a release build with a keyring has it: a debug build's keeps keys until
+/// quit, and its rows say so.
+fn use_a_keyring(cx: &mut VisualTestContext) {
+    cx.update(|_, app| {
+        let ring = std::sync::Arc::new(delu_ports::MemorySecretStore::new());
+        crate::delu_settings::use_secrets_for_test(app, crate::delu_settings::Secrets::over(ring));
+    });
+}
+
 fn confirm_consent() {
     let mut prefs = crate::settings::prefs();
     prefs.reader.confirm();
@@ -2656,6 +2717,8 @@ fn sentence_names_in_use_and_use_switches_with_undo(cx: &mut TestAppContext) {
 fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
+    // a model on this computer sends only after the yes, like every provider
+    confirm_consent();
     draw(cx, &ws, (1440., 1200.));
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1440., 1200.));
@@ -4295,4 +4358,162 @@ fn settings_pages_fit_the_largest_text_size(cx: &mut TestAppContext) {
     }
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
     assert!(over.is_empty(), "{}", over.join("\n"));
+}
+
+/// A model on this computer that has not had its yes is held like any other provider: Settings
+/// says so and Review opens its sheet. It said paragraphs were being sent, and offered nothing.
+#[gpui::test]
+#[cfg(not(target_family = "wasm"))]
+fn without_a_keyring_each_key_entry_says_it_is_kept_until_quit(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, OpenFailure, Provider, Secrets};
+    const AT: (f32, f32) = (1440., 1200.);
+    const MODEL: &str = "gpt-test-model";
+    let (ws, cx) = open_with_note(cx);
+    confirm_consent();
+    cx.update(|_, app| {
+        let none = Secrets::opening(|| Err(OpenFailure::NoService));
+        crate::delu_settings::use_secrets_for_test(app, none);
+    });
+    draw(cx, &ws, AT);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.set_model_for(Provider::OpenAi, MODEL), cx);
+        w.open_settings(Page::Reader, cx);
+    });
+    super::getting_started::set_fake_local(
+        cx,
+        &super::getting_started::FakeLocal::new(true, false, 0),
+    );
+    draw(cx, &ws, AT);
+    cx.run_until_parked();
+    draw(cx, &ws, AT);
+
+    // opening the page is enough to know: nothing was typed or read
+    click_and_draw(cx, &ws, "OpenAI", AT);
+    assert!(
+        cx.debug_bounds("Key kept until you quit \u{b7} paragraphs go to api.openai.com")
+            .is_some(),
+        "said before a key is typed"
+    );
+    click_and_draw(cx, &ws, "reader-key", AT);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("sk-made-up-0001".into()));
+    cx.simulate_keystrokes("cmd-v");
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            KeyCheck::Works(MODEL.into()),
+        );
+    });
+    ws.update(cx, |_, cx| cx.notify());
+    draw(cx, &ws, AT);
+    let connected: &str = format!("Connected \u{b7} {}", Provider::OpenAi.label_for(MODEL)).leak();
+    let inline: &str = format!("{connected} \u{b7} kept until you quit").leak();
+    assert!(
+        cx.debug_bounds("Key kept until you quit").is_some(),
+        "the open row says it where the next key would be typed"
+    );
+    assert!(cx.debug_bounds(connected).is_some());
+    assert!(
+        cx.debug_bounds(inline).is_none() && cx.debug_bounds("Kept until you quit").is_none(),
+        "and not a second time on its own line"
+    );
+
+    click_and_draw(cx, &ws, "Anthropic", AT);
+    assert!(cx.debug_bounds(inline).is_some(), "on the closed row");
+
+    // a phone has no room for both on one line
+    const PHONE: (f32, f32) = (390., 844.);
+    draw(cx, &ws, PHONE);
+    draw(cx, &ws, PHONE);
+    let first = cx.debug_bounds(connected).expect("the model line");
+    let second = cx
+        .debug_bounds("Kept until you quit")
+        .expect("a second line");
+    assert!(
+        second.top() >= first.bottom() && second.left() == first.left(),
+        "{second:?} under {first:?}"
+    );
+    assert!(cx.debug_bounds(inline).is_none());
+    draw(cx, &ws, AT);
+
+    click_and_draw(cx, &ws, "ChatGPT", AT);
+    assert!(
+        cx.debug_bounds("Sign-in kept until you quit").is_some(),
+        "the sign-in too"
+    );
+    click_and_draw(cx, &ws, "On this computer", AT);
+    cx.run_until_parked();
+    draw(cx, &ws, AT);
+    click_and_draw(cx, &ws, "reader-local-custom-toggle", AT);
+    assert!(
+        cx.debug_bounds("Key kept until you quit").is_some(),
+        "a server's own key too"
+    );
+}
+
+#[gpui::test]
+fn a_local_model_without_permission_offers_review(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+    const AT: (f32, f32) = (1440., 1200.);
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, AT);
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::OnThisComputer;
+                p.reader.local_kind = LocalKind::Ollama;
+                p.reader.set_model_for(Provider::OnThisComputer, "qwen3:4b");
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, AT);
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "qwen3:4b".into(),
+                    size_bytes: None,
+                    context_length: None,
+                    chat: None,
+                }],
+                online: Vec::new(),
+            }),
+        );
+    });
+    ws.update(cx, |_, cx| cx.notify());
+    draw(cx, &ws, AT);
+    let sends = "It sends the paragraphs it checks to Ollama, on this computer.";
+    assert!(
+        cx.debug_bounds(sends).is_none(),
+        "nothing is sent before the yes, so the page does not say it is"
+    );
+    assert!(cx.debug_bounds("reader-status-review").is_some(), "Review");
+    assert!(
+        cx.debug_bounds("cadence-lock").is_some(),
+        "the choice of when is held"
+    );
+
+    click_and_draw(cx, &ws, "reader-status-review", AT);
+    let id = ws.entity_id();
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::named_provider(app, id)),
+        Some(Provider::OnThisComputer),
+        "Review opens the sheet for this computer"
+    );
+    click_and_draw(cx, &ws, "consent-turn-on", AT);
+    draw(cx, &ws, AT);
+    assert!(
+        cx.debug_bounds("reader-status-review").is_none(),
+        "answered"
+    );
+    assert!(
+        cx.debug_bounds(sends).is_some(),
+        "now the page says what is sent"
+    );
 }
