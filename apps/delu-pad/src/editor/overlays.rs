@@ -15,6 +15,7 @@ use crate::design::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
 use crate::editor_ui::{TipExt, icon};
 use crate::feishu_theme::{self as theme, Theme};
 use crate::model::*;
+use crate::window_frame::RoundWindow as _;
 use gpui::{prelude::FluentBuilder, *};
 
 const SLASH_W: f32 = 312.;
@@ -612,6 +613,7 @@ impl Editor {
             || self.selecting.is_some()
             || self.slash.is_some()
             || self.block_drag.as_ref().is_some_and(|d| d.started)
+            || self.text_drag_is_moving()
         {
             return None;
         }
@@ -822,9 +824,10 @@ impl Editor {
             (SLASH_W, 32., 24., 22., 13.5, 11.5, 12.)
         };
         // the bottom of what the menu may use: over the keyboard toolbar on touch layouts
-        let vh_full = f32::from(window.viewport_size().height);
+        let content = crate::window_frame::content(window);
+        let vh_full = f32::from(content.bottom());
         let limit = if touch {
-            env.size.1
+            f32::from(content.top()) + env.size.1
                 - env.keyboard.max(env.safe.bottom)
                 - if env.keyboard > 0. {
                     crate::delu_mobile::toolbar::HEIGHT
@@ -1049,7 +1052,7 @@ impl Editor {
                     deferred(
                         anchored()
                             .position_mode(AnchoredPositionMode::Local)
-                            .position(self.rel(point(px(0.), px(top))))
+                            .position(self.rel(crate::window_frame::at(window, 0., top)))
                             .anchor(Anchor::TopLeft)
                             .child(el),
                     )
@@ -1059,7 +1062,9 @@ impl Editor {
         } else if let Some(p) = beside {
             // The panel's padding lines up with the row's top, inside the window; right next to the
             // block menu, or on its left when the right has no room.
-            let top = (f32::from(p.y) - PAD).min(vh - 8. - view_h).max(8.);
+            let top = (f32::from(p.y) - PAD)
+                .min(vh - 8. - view_h)
+                .max(f32::from(content.top()) + 8.);
             at_beside(
                 Bounds::new(
                     self.rel(point(p.x - px(MENU_W), px(top))),
@@ -1184,6 +1189,7 @@ impl Editor {
                 .border_t_1()
                 .border_color(rule2)
                 .rounded_t(px(22.))
+                .round_window_bottom()
                 .px(px(20.))
                 .pt(px(10.))
                 .pb(px(18.))
@@ -1319,7 +1325,7 @@ impl Editor {
             return Some(self.owned_list(el, cx).into_any_element());
         }
         let rect = self.clash_bounds.borrow().get(&ordinal).copied()?;
-        let vw = f32::from(window.viewport_size().width);
+        let vw = f32::from(crate::window_frame::content(window).right());
         let lx = (f32::from(rect.left()) - 2.).min((vw - 260.).max(8.));
         let hover = |idx: usize| {
             cx.listener(move |e: &mut Editor, _: &MouseMoveEvent, _, cx| {
@@ -2155,7 +2161,7 @@ impl Editor {
         let h = px(2. * PAD + 38. + (langs.len().max(1) as f32 * ROW_H).min(288.));
         let x = b.right() - px(267.);
         let below = b.top() + px(34.);
-        let (pos, corner) = if below + h > window.viewport_size().height - px(8.)
+        let (pos, corner) = if below + h > crate::window_frame::content(window).bottom() - px(8.)
             && b.top() + px(4.) - h >= px(8.)
         {
             (point(x, b.top() + px(4.)), Anchor::BottomLeft)
@@ -2327,13 +2333,15 @@ impl Editor {
         let hover = |m: Menu| {
             cx.listener(move |e: &mut Editor, h: &bool, _, cx| e.tb_drop_over(m.clone(), 0, *h, cx))
         };
-        let turn_below = (window.viewport_size().height - pos.y - px(52.)).max(px(0.));
-        let turn_above = (pos.y - px(8.)).max(px(0.));
+        let content_top = crate::window_frame::content(window).top();
+        let bottom = crate::window_frame::content(window).bottom();
+        let turn_below = (bottom - pos.y - px(52.)).max(px(0.));
+        let turn_above = (pos.y - content_top - px(8.)).max(px(0.));
         let turn_up = turn_below < px(338.) && turn_above > turn_below;
         let turn_height = if turn_up { turn_above } else { turn_below }.min(px(338.));
         let more_height = px(2. * PAD + 2. * ROW_H);
         let more_above = (pos.y - px(10.)).max(px(0.));
-        let more_below = (window.viewport_size().height - pos.y - px(52.)).max(px(0.));
+        let more_below = (bottom - pos.y - px(52.)).max(px(0.));
         // Down unless it doesn't fit there, like the other dropdowns.
         let more_up = more_below < more_height && more_above > more_below;
         let drop = |m: Menu, x: f32| {
@@ -2906,8 +2914,8 @@ impl Editor {
         let hover = |m: Menu| {
             cx.listener(move |e: &mut Editor, h: &bool, _, cx| e.tb_drop_over(m.clone(), 0, *h, cx))
         };
-        let turn_below = (window.viewport_size().height - y - px(52.)).max(px(0.));
-        let turn_above = (y - px(8.)).max(px(0.));
+        let turn_below = (crate::window_frame::content(window).bottom() - y - px(52.)).max(px(0.));
+        let turn_above = (y - crate::window_frame::content(window).top() - px(8.)).max(px(0.));
         let turn_up = turn_below < px(338.) && turn_above > turn_below;
         let turn_height = if turn_up { turn_above } else { turn_below }.min(px(338.));
         let drop = |m: Menu, x: f32| {

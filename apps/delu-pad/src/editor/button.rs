@@ -686,7 +686,7 @@ impl Editor {
             .as_ref()
             .filter(|p| p.at == Pos::new(block, offset))?;
         let r = self.probed(Probe::Button(p.at))?;
-        let vh = f32::from(window.viewport_size().height);
+        let vh = f32::from(crate::window_frame::content(window).bottom());
         let view_top = f32::from(self.page.viewport_bounds().top());
         let below = vh - f32::from(r.bottom());
         let above = f32::from(r.top()) - view_top;
@@ -923,7 +923,7 @@ impl Editor {
             );
         }
         let h = 2. * dmenu::PAD + dmenu::ROW_H * ACTIONS.len() as f32;
-        let vh = f32::from(window.viewport_size().height);
+        let vh = f32::from(crate::window_frame::content(window).bottom());
         let below = f32::from(a.bottom()) + 4.;
         let y = if below + h > vh - 8. {
             f32::from(a.top()) - 4. - h

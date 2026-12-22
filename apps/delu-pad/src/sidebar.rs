@@ -167,7 +167,7 @@ impl Workspace {
     /// Sidebar width for the current window: the dragged width, kept between
     /// 268 and min(800, window − 540).
     pub(crate) fn sidebar_w(&self, window: &Window) -> f32 {
-        let vw = f32::from(window.viewport_size().width);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         let max = theme::SIDEBAR_MAX
             .min(vw - theme::SIDEBAR_MIN_CONTENT)
             .max(theme::SIDEBAR_MIN);
@@ -212,7 +212,7 @@ impl Workspace {
             "sidebar-resize-overlay",
             |_, _, _| {},
             |ws, x, window, cx| {
-                ws.sidebar_width = x;
+                ws.sidebar_width = x - f32::from(crate::window_frame::content(window).left());
                 ws.sidebar_width = ws.sidebar_w(window);
                 cx.notify();
             },

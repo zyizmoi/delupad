@@ -17,6 +17,7 @@
 //! key.
 
 use crate::design::focus::HoldsFocus as _;
+use crate::window_frame::RoundWindow as _;
 use delu_annot::Kind;
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
 use gpui::prelude::FluentBuilder;
@@ -4630,13 +4631,15 @@ fn key_stop(e: Stateful<Div>, window: &mut Window, cx: &mut App) -> Stateful<Div
     crate::design::focus::control(e, r, false, false, true, window, cx)
 }
 
-/// Opens the key field for `p` and puts the caret in it.
+/// Opens the key field for `p`, puts the caret in it and asks for the keyboard: focus alone
+/// does not bring back a phone keyboard that was put away.
 fn type_key(p: Provider, window: &mut Window, cx: &mut App) {
     let ui = cx.global_mut::<ReaderUi>();
     ui.editing = true;
     ui.key_provider = Some(p);
     let field = ui.field.clone();
     window.focus(&field.focus_handle(cx), cx);
+    crate::editor::view::ask_for_keyboard(window);
 }
 
 /// The one button face of Settings › Delu AI: "Add key" on a provider row, and every other
@@ -5147,6 +5150,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(ink(Token::Paper2))
+            .round_window_left()
             .border_r_1()
             .border_color(ink(Token::Rule))
             .pl(px(8. + delu_mobile::insets::safe().left))
@@ -5489,6 +5493,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(theme::Theme::bg_body())
+            .round_page()
             .font_family(theme::UI_FONT)
             // tests: the phone's list of pages, not one page
             .when(cfg!(test), |d| {
@@ -5530,27 +5535,22 @@ impl Workspace {
         self.open_settings(crate::settings::Page::Reader, cx);
         if key {
             ensure_ui(cx);
-            let field = {
+            let provider = {
                 let prefs_now = crate::settings::prefs().reader;
                 let viewed = viewed_provider(cx, &prefs_now);
                 // The field under a Free ChatGPT sign-in is OpenAI's: it
                 // opens for OpenAI there too, never for ChatGPT itself.
-                let provider = if viewed == Provider::ChatGpt {
-                    if prefs_now.chatgpt_account().is_some() && prefs_now.chatgpt_is_free() {
-                        Provider::OpenAi
-                    } else {
-                        viewed
-                    }
+                if viewed == Provider::ChatGpt
+                    && prefs_now.chatgpt_account().is_some()
+                    && prefs_now.chatgpt_is_free()
+                {
+                    Provider::OpenAi
                 } else {
                     viewed
-                };
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.editing = true;
-                ui.removing = false;
-                ui.key_provider = Some(provider);
-                ui.field.clone()
+                }
             };
-            window.focus(&field.focus_handle(cx), cx);
+            cx.global_mut::<ReaderUi>().removing = false;
+            type_key(provider, window, cx);
         }
         cx.notify();
     }
@@ -5630,15 +5630,10 @@ impl Workspace {
                         radius,
                     )
                     .on_click(cx.listener(move |_, _, window, cx| {
-                        let field = {
-                            let ui = cx.global_mut::<ReaderUi>();
-                            ui.viewed = Some(u);
-                            ui.editing = true;
-                            ui.key_provider = Some(u);
-                            ui.removing = false;
-                            ui.field.clone()
-                        };
-                        window.focus(&field.focus_handle(cx), cx);
+                        let ui = cx.global_mut::<ReaderUi>();
+                        ui.viewed = Some(u);
+                        ui.removing = false;
+                        type_key(u, window, cx);
                         cx.notify();
                     })),
                 )
@@ -5666,10 +5661,8 @@ impl Workspace {
                     .child(look_again)
                     .into_any_element()
             }
-            StatusState::Offline => {
-                row_text("You're offline. Delu checks again when you're back.").into_any_element()
-            }
-            StatusState::Fine if held => div()
+            // Offline too: with no yes yet, coming back online checks nothing.
+            StatusState::Fine | StatusState::Offline if held => div()
                 .flex()
                 .items_center()
                 .flex_wrap()
@@ -5684,6 +5677,9 @@ impl Workspace {
                     .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
                 )
                 .into_any_element(),
+            StatusState::Offline => {
+                row_text("You're offline. Delu checks again when you're back.").into_any_element()
+            }
             StatusState::Fine if u.is_local() => {
                 // A named address on another machine is never called "on
                 // this computer": it gets the cloud line with its own name.
@@ -5760,7 +5756,8 @@ impl Workspace {
         let held = settings_consent_held(&prefs);
         let layout = delu_mobile::metrics::current();
         let narrow_medium = layout == Layout::Overlay
-            && f32::from(window.viewport_size().width) < delu_mobile::TWO_COLUMN_MIN;
+            && f32::from(crate::window_frame::content(window).size.width)
+                < delu_mobile::TWO_COLUMN_MIN;
         let compact = layout == Layout::Compact || narrow_medium;
         let t = td();
         let heading = div()
@@ -5859,12 +5856,14 @@ impl Workspace {
         let shape = crate::delu_ai_page::PageShape {
             ai: in_use_p.is_some(),
             compact,
-            narrow: f32::from(window.viewport_size().width) < 900.,
+            narrow: f32::from(crate::window_frame::content(window).size.width) < 900.,
             providers: sentence_focus_handle(window, cx),
         };
         let stopped = self.spent_to_the_limit(in_use_p);
         let nothing = prefs.daily_cap_cents == 0;
-        let notice = stopped.then(|| self.stopped_notice(nothing, cx));
+        // The notice speaks of reading again and of Check me: neither happens with questions off.
+        // The line under "When Delu checks" still says comparing is paused.
+        let notice = (stopped && prefs.questions_enabled).then(|| self.stopped_notice(nothing, cx));
         let rows_group = self.ai_rows(&shape, cx);
         // Why the choice of when cannot be changed right now. It serves both AI rows, so
         // either one being on keeps it usable.
@@ -5952,7 +5951,7 @@ impl Workspace {
                 "reader-page",
                 &reader_scroll,
                 0.,
-                crate::design::scroll::WINDOW_R,
+                crate::design::scroll::window_r(),
             ))
             .font_family(theme::UI_FONT)
             .text_color(ink(Token::Ink))
@@ -6363,19 +6362,12 @@ impl Workspace {
                         cx.stop_propagation();
                         // Open this row's detail (and, for a key row, its
                         // field) without touching what is in use.
-                        let field = {
-                            let ui = cx.global_mut::<ReaderUi>();
-                            ui.viewed = Some(q);
-                            ui.model_open = false;
-                            ui.removing = false;
-                            if q.caps().auth == Auth::ApiKey {
-                                ui.editing = true;
-                                ui.key_provider = Some(q);
-                            }
-                            ui.field.clone()
-                        };
+                        let ui = cx.global_mut::<ReaderUi>();
+                        ui.viewed = Some(q);
+                        ui.model_open = false;
+                        ui.removing = false;
                         if q.caps().auth == Auth::ApiKey {
-                            window.focus(&field.focus_handle(cx), cx);
+                            type_key(q, window, cx);
                         }
                         cx.notify();
                     })),
@@ -7327,13 +7319,7 @@ impl Workspace {
                                             // Clicking into the field only
                                             // types: it never activates OpenAI
                                             // (a saved key does, on save).
-                                            let f = {
-                                                let ui = cx.global_mut::<ReaderUi>();
-                                                ui.editing = true;
-                                                ui.key_provider = Some(Provider::OpenAi);
-                                                ui.field.clone()
-                                            };
-                                            window.focus(&f.focus_handle(cx), cx);
+                                            type_key(Provider::OpenAi, window, cx);
                                             cx.notify();
                                         }))
                                 })
@@ -9706,8 +9692,9 @@ impl Workspace {
             }
             // Row padding either side, the gap, and the tick's 16pt slot.
             let row_extras = geo.menu_pad * 2. + geo.menu_row_px * 2. + geo.menu_gap + 16.;
-            let avail =
-                (f32::from(window.viewport_size().width) - 2. * crate::design::menu::EDGE).max(0.);
+            let avail = (f32::from(crate::window_frame::content(window).size.width)
+                - 2. * crate::design::menu::EDGE)
+                .max(0.);
             let wrap_labels = widest + row_extras > avail;
             let mut menu = Popover::new("reader-model-menu")
                 .menu()
@@ -10071,10 +10058,13 @@ impl Workspace {
             .child(crate::delu_ai_page::group_head("When Delu checks"))
             .child(div().when(off, |d| d.opacity(0.5)).child(seg))
             .child({
-                let line = why.unwrap_or(
+                // Check me reads nothing with questions switched off, so it is not promised.
+                let line = why.unwrap_or(if prefs.questions_enabled {
                     "One choice for questions and for agreeing or disagreeing notes. \
-                     Check me always works.",
-                );
+                     Check me always works."
+                } else {
+                    "One choice for questions and for agreeing or disagreeing notes."
+                });
                 div()
                     .debug_selector(move || line.to_owned())
                     .text_size(px(12.))

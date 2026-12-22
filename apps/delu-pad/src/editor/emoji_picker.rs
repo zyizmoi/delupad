@@ -508,8 +508,8 @@ impl Editor {
 
         // bottomLeft, else right-start, whichever overflows the window less,
         // then shifted inside it (`boundaryPadding: 20`).
-        let vp = window.viewport_size();
-        let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
+        let vp = crate::window_frame::content(window);
+        let (vw, vh) = (f32::from(vp.right()), f32::from(vp.bottom()));
         let (l, t, r, b) = (
             f32::from(a.left()),
             f32::from(a.top()),

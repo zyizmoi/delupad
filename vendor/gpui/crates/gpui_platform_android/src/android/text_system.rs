@@ -27,6 +27,8 @@ pub(crate) struct AndroidTextSystem {
     cjk_checked: AtomicBool,
     /// Set before the colour emoji face is read (patch 0148), for the same reason.
     emoji_checked: AtomicBool,
+    /// And the flag face's.
+    flags_checked: AtomicBool,
 }
 
 impl AndroidTextSystem {
@@ -34,10 +36,12 @@ impl AndroidTextSystem {
     pub(crate) fn new() -> Self {
         let inner = gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Roboto");
         fonts::load_system_fonts(&inner);
+        inner.set_color_glyph_painter(super::emoji::painter());
         Self {
             inner,
             cjk_checked: AtomicBool::new(false),
             emoji_checked: AtomicBool::new(false),
+            flags_checked: AtomicBool::new(false),
         }
     }
 
@@ -57,17 +61,20 @@ impl AndroidTextSystem {
         }
     }
 
-    /// Load the colour emoji face once, when a line first needs it (patch 0148).
+    /// Load the colour emoji face once, when a line first needs it (patch 0148), and the flag
+    /// face once, when a line first has a flag.
     fn load_emoji_if_needed(&self, text: &str) {
-        if self.emoji_checked.load(Ordering::Relaxed) || !fonts::is_emoji_text(text) {
-            return;
+        if !self.emoji_checked.load(Ordering::Relaxed)
+            && fonts::is_emoji_text(text)
+            && !self.emoji_checked.swap(true, Ordering::Relaxed)
+        {
+            fonts::load_emoji_fonts(&self.inner);
         }
-        if self.emoji_checked.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let loaded = fonts::load_emoji_fonts(&self.inner);
-        if loaded == 0 {
-            log::info!("Emoji text has no Android colour emoji face");
+        if !self.flags_checked.load(Ordering::Relaxed)
+            && fonts::is_flag_text(text)
+            && !self.flags_checked.swap(true, Ordering::Relaxed)
+        {
+            fonts::load_flag_fonts(&self.inner);
         }
     }
 }

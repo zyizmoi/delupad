@@ -2,6 +2,7 @@
 //! grouped, with the keys shown on every command and a footer that teaches the keyboard. It is
 //! the dialog Delupad called search, restyled; its rows share `Workspace::search_sel` with the keys.
 
+use crate::window_frame::RoundWindow as _;
 use std::ops::Range;
 
 use gpui::prelude::FluentBuilder;
@@ -1365,8 +1366,8 @@ impl Workspace {
         };
         let rows = self.palette_rows(cx);
         let sel = self.search_sel.filter(|s| *s < rows.len());
-        let vh = f32::from(window.viewport_size().height);
-        let vw = f32::from(window.viewport_size().width);
+        let vh = f32::from(crate::window_frame::content(window).size.height);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         let now = crate::time::now();
         let env = delu_mobile::env(cx);
         let pm = Pm::of(&env);
@@ -1659,6 +1660,7 @@ impl Workspace {
                         .inset_0()
                         .occlude()
                         .when(!pm.compact(), |d| d.bg(scrim_color()))
+                        .round_window()
                         .flex()
                         .justify_center()
                         .items_start()

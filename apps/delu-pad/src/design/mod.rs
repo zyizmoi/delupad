@@ -596,6 +596,18 @@ pub mod shadow {
     pub fn sheet() -> Vec<BoxShadow> {
         note()
     }
+    /// Around a window the app frames itself (`window_frame`), `room` wide: the pop shadow's ink.
+    /// Its 16 px drop and 40 px blur would not fit the strip that resizes, so it sits even
+    /// around the window at half the room, as Zed's does.
+    pub fn window(room: f32) -> Vec<BoxShadow> {
+        let mut v = pop();
+        for shadow in &mut v {
+            shadow.offset.y = px(0.);
+            shadow.blur_radius = px(room / 2.);
+            shadow.spread_radius = px(0.);
+        }
+        v
+    }
     /// The note plane's left edge over the sidebar: nothing casts a shadow there.
     pub fn plane() -> Vec<BoxShadow> {
         vec![]

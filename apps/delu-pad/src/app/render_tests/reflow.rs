@@ -454,7 +454,8 @@ fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext)
     let (end_text, end_cards) = one(cx);
     for (i, card) in end_cards.iter().enumerate() {
         assert!(
-            (card.left() - (end_text.right() + px(52.))).abs() < px(1.),
+            // The gap has given way to the text at this width: 52 to 32 (DESIGN.md §10).
+            (card.left() - (end_text.right() + px(32.))).abs() < px(1.),
             "card {i} did not land on the text's new right edge: {card:?} against {end_text:?}"
         );
         assert!(

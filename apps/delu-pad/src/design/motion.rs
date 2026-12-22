@@ -5,6 +5,7 @@
 //! length, so a window asks for frames only while one runs and for none at rest; state changes
 //! first and motion plays on top, so nothing here delays input.
 
+use crate::window_frame::RoundWindow as _;
 #[cfg(test)]
 use std::cell::Cell;
 #[cfg(not(test))]
@@ -1767,7 +1768,8 @@ pub fn veil(window: &mut Window) -> Option<gpui::Div> {
             .top_0()
             .left_0()
             .size_full()
-            .bg(color.opacity(opacity)),
+            .bg(color.opacity(opacity))
+            .round_window(),
     )
 }
 

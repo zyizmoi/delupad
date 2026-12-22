@@ -26,9 +26,33 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- Wide and Full width now widen the page in a window too narrow for them beside the
+  comments: the comments fold to marks in the margin and open under their paragraph.
+- In a narrower window the space beside the text gives way before the text does.
+- Web: when the first of two tabs on a library closes, the second takes over and
+  shows what the first one saved. It used to stay read-only and say it had unsaved
+  edits.
+- Web: the second tab says it is read-only and no longer lets you make, rename, move
+  or delete a note, or reply to a comment, which it could never save.
+- **The Graph and Tensions no longer say Delu reads your notes before it may.** Sorting
+  your notes for links happens on your device and now says "Indexing your notes on this
+  device". An empty Tensions page, the Graph's first card, the status line and Settings
+  only promise what Delu will really do: nothing before you say yes, or with AI off.
+- **Tab no longer skips Check me.** It and the other buttons it passed by (the folder name,
+  the status words, the permission line's ×, Back, the phone's bars and comment buttons)
+  can now be reached and pressed from the keyboard.
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.
+- Shift+click at the end of a wrapped line leaves the caret on that line.
+- Clicking a passage with a sync conflict no longer selects everything from the old caret to it.
+- After typing, deleting or undoing, the Up and Down keys start from where the caret is, not from an older column.
+- After a long press selects a word on a touch screen, the Up and Down keys move from that word.
+- Closing find no longer leaves selected table cells highlighted over the match.
+- **Android: emoji show.** On Android 13 and later they were empty space, and country
+  flags did not show.
+- **A phone on its side: you see what you type.** While the on-screen keyboard is up,
+  the title bar hides; it comes back when the keyboard closes.
 
 ### Added
 
@@ -60,6 +84,17 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Linux: the window resizes.** Where Delupad draws its own window frame (GNOME,
+  and X11), drag any edge or corner. The window now has rounded corners and a
+  shadow there; a tiled side, and a maximised or full-screen window, stay flat.
+- A double-click on the Delu mark no longer maximises or zooms the window after
+  opening Settings.
+- **Dragged paragraphs show where they will land.** While you hold several
+  paragraphs, or parts of them, the note shows them in their new place, as letting
+  go leaves it. Words dropped into a folded section open it, and a moved word stays
+  selected.
+- **Duplicating a code block's last line selects the copy,** and ⌘D with a second
+  caret inside the word no longer deletes twice.
 - Every button on the Graph can be reached with Tab, in the order you see them, and
   pressed with Return or Space. The arrow keys move between Links and Table, and
   between the side card's depths. Loose notes and the Table's rows are one Tab stop
@@ -182,6 +217,17 @@ the builds where it is on.
 
 ### Fixed
 
+- **Android: what you type is what lands.** After a correction, Enter could split
+  the word just typed ("Recei" and "ve"). Delupad now answers the keyboard
+  itself, and typed text no longer goes to the system log. It also asks the
+  keyboard to learn nothing from a key field, and composing over two chosen
+  paragraphs puts the word where the selection began.
+- **The permission sheet takes only a deliberate press.** A second quick tap
+  where the keyboard's Enter had been, or a held Enter, could turn Delu on. The
+  sheet now closes the keyboard, and takes a press only once it has stood still
+  for half a second.
+- **Phone: one press on a key field opens the keyboard.** After the keyboard
+  had been put away, the field took the cursor but no keyboard came up.
 - **Android: swiping back from the screen's edge no longer slides the sidebar
   in.** Only what Back is about to close moves with your finger.
 - **Check me always answers.** On a page Delu cannot read, it now says why in

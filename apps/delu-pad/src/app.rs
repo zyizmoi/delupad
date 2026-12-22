@@ -11,6 +11,7 @@ use crate::shared_store::SharedStore;
 use crate::store::Entry;
 use crate::theme::{self, Theme};
 use crate::ui::ToastKind;
+use crate::window_frame::RoundWindow as _;
 #[cfg(not(target_family = "wasm"))]
 use futures::StreamExt as _;
 use gpui::{prelude::FluentBuilder, *};
@@ -24,6 +25,21 @@ use web_time::Instant;
 /// SAVE_MAX_DELAY after the oldest change not yet on disk.
 pub(crate) const SAVE_DELAY: Duration = Duration::from_millis(500);
 const SAVE_MAX_DELAY: Duration = Duration::from_secs(2);
+
+/// What a second tab on the same library says (web).
+pub(crate) const READ_ONLY_TAB: &str = "Read-only here. This library is open in another tab.";
+
+/// Whether this tab is the web build's second one on a library: it saves nothing.
+pub(crate) fn tab_follower() -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        crate::web::storage::tab_read_only()
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        false
+    }
+}
 
 /// What a save brings back for the entry's row: title, icon, plain body, reminders, mentions and
 /// `[[…]]` links (the last for the sidebar's "Linked here" until the library lists the note again).
@@ -1248,8 +1264,9 @@ pub struct Workspace {
     widen_from: Option<f32>,
     /// The layout last frame: a drawer or the phone's note sheet does not survive a change of it.
     pub(crate) layout_seen: crate::delu_mobile::Layout,
-    /// The keyboard's height last frame (iOS): when it grows, the caret is scrolled back into view.
-    keyboard_inset: f32,
+    /// The window's height above the on-screen keyboard last frame: when that shrinks (the
+    /// keyboard opening or growing, the screen turning under it), the caret is scrolled back into view.
+    room_above_keyboard: f32,
     /// Narrowing the window hid the sidebar (not the user): widening it until
     /// the sidebar fits shows it again.
     pub(crate) sidebar_auto_hidden: bool,
@@ -1532,7 +1549,7 @@ impl Workspace {
                 // not change on the toggle's frame, only as the room lands (with the page)
                 crate::delu_mobile::pane_width(
                     layout,
-                    f32::from(window.viewport_size().width),
+                    f32::from(crate::window_frame::content(window).size.width),
                     self.sidebar_progress.shown(),
                     self.sidebar_w(window),
                 ),
@@ -2046,7 +2063,7 @@ impl Workspace {
             reminders_wake: None,
             widen_from: None,
             layout_seen: crate::delu_mobile::Layout::Docked,
-            keyboard_inset: 0.,
+            room_above_keyboard: f32::MAX,
             sidebar_auto_hidden: false,
             for_files: false,
             sidebar_drag: false,
@@ -3251,7 +3268,7 @@ impl Workspace {
                 }
                 EditorEvent::MarginSelect(None) => this.reader_select(None, window, cx),
                 EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
-                EditorEvent::Info(info) => this.set_info_row(*info),
+                EditorEvent::Info(info) => this.set_info_row(*info, cx),
                 EditorEvent::Save => {
                     if this.flush(cx) {
                         this.reader_after_save(cx);
@@ -3592,6 +3609,9 @@ impl Workspace {
 
     /// Move documents to the trash; if the open one goes, open the next.
     pub fn delete_docs(&mut self, ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.store.file_task_busy() || self.file_history.busy {
             return;
         }
@@ -3857,6 +3877,9 @@ impl Workspace {
     }
 
     pub fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let mut on = false;
         // A new pin goes on top of 置顶 (`delu_doc::pins`).
         let key = delu_doc::pins::top_key(&delu_doc::pins::sorted(self.entries.iter()));
@@ -4051,6 +4074,9 @@ impl Workspace {
 
     /// 重命名: the row's title turns into an input; Enter or clicking away saves, Esc cancels.
     pub fn start_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         // A top-level folder's row renames its folder on disk (2.11), where that is allowed.
         if crate::shared_store::top_of_row(id).is_some_and(|k| !self.store.can_rename_folder_top(k))
         {
@@ -4833,28 +4859,20 @@ impl Workspace {
         cx.notify();
     }
 
-    /// M3 (web): this tab lost the library Web Lock, so its editors are
-    /// read-only and saving is off (the web saver refuses to write).
+    /// M3 (web): another tab holds the library, so this one changes nothing.
     pub(crate) fn tab_follower_read_only(&self) -> bool {
-        #[cfg(target_family = "wasm")]
-        {
-            crate::web::storage::tab_read_only()
-        }
-        #[cfg(not(target_family = "wasm"))]
-        {
-            false
-        }
+        tab_follower()
     }
 
-    /// Applies the follower read-only state to the open editor (M3),
-    /// called by the web storage saver when the lock decision lands.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn apply_tab_read_only(&mut self, cx: &mut Context<Self>) {
-        if self.tab_follower_read_only()
-            && let Some(ed) = &self.editor
-        {
-            ed.update(cx, |e, cx| e.set_read_only(true, cx));
+    /// True, with [`READ_ONLY_TAB`] said, when another tab holds the library. Every way of
+    /// changing the library or its comments asks first, so a tab that takes over by reloading
+    /// loses nothing the person did here.
+    pub(crate) fn tab_refuses(&mut self, cx: &mut Context<Self>) -> bool {
+        let refuses = tab_follower();
+        if refuses {
+            self.show_toast_kind(ToastKind::Info, READ_ONLY_TAB, cx);
         }
+        refuses
     }
 
     /// Write the open document to disk if it has unsaved changes. False when
@@ -5444,7 +5462,9 @@ impl Render for Workspace {
         // callback is enabled exactly while Back has in-app work and the IME is down.
         #[cfg(target_os = "android")]
         self.sync_android_back_enabled(window, cx);
-        crate::hot::call(|| self.render_root(window, cx).into_any_element())
+        crate::window_frame::frame(window, |window| {
+            crate::hot::call(|| self.render_root(window, cx).into_any_element())
+        })
     }
 }
 
@@ -5898,15 +5918,17 @@ impl Workspace {
         // narrowing the window below that (half-screen snapping) hides the
         // sidebar instead of being refused. The window's own minimum is DOC_MIN_W.
         let vs = window.viewport_size();
-        let vw = f32::from(vs.width);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         // iOS: the status bar, the home indicator and the keyboard cover the window's
         // edges (zero elsewhere). The window shrinks above the keyboard; the sidebar
         // and the note's contents keep clear of the bars while the note's page runs
-        // under them. A taller keyboard scrolls the caret back above it.
+        // under them. Less room above the keyboard scrolls the caret back into it.
         let mobile_env = crate::delu_mobile::env(cx);
         let (inset_top, inset_bottom) = (mobile_env.safe.top, mobile_env.safe.bottom);
         let keyboard = mobile_env.keyboard;
-        if keyboard > self.keyboard_inset + 0.5
+        let room = f32::from(vs.height) - keyboard;
+        if keyboard > 0.
+            && room < self.room_above_keyboard - 0.5
             && let Some(ed) = &self.editor
         {
             ed.update(cx, |e, cx| {
@@ -5914,7 +5936,7 @@ impl Workspace {
                 cx.notify();
             });
         }
-        self.keyboard_inset = keyboard;
+        self.room_above_keyboard = room;
         if self.widen_from.is_some_and(|w| (w - vw).abs() > 0.5) {
             self.widen_from = None;
         }
@@ -5927,7 +5949,10 @@ impl Workspace {
             let need = DOC_MIN_W + self.sidebar_w(window);
             if self.sidebar_open && vw < need - 0.5 {
                 if !self.sidebar_was_open {
-                    window.resize(size(px(need), vs.height));
+                    window.resize(size(
+                        crate::window_frame::outer_width(window, need),
+                        vs.height,
+                    ));
                     self.widen_from = Some(vw);
                 } else if self.widen_from.is_none() {
                     self.sidebar_open = false;
@@ -6133,6 +6158,8 @@ impl Workspace {
                 (None, None)
             }
         };
+        // with no column beside it, the page reaches the window's left corners
+        crate::window_frame::set_page_at_left(sidebar_flow.is_none());
         // Closing, the page spans the window under the panel, inset by the room so its content
         // keeps the layout it had; the paper is what the panel uncovers. At rest, and while the
         // room opens, the page is laid out for the room it has.
@@ -6272,6 +6299,11 @@ impl Workspace {
             pane_w,
             // the panel draws only over the note it reads; without one it takes no room
             self.view == View::Doc && self.gx.note_connections && self.reader.path.is_some(),
+            // a finger screen keeps the column whatever the page width (design-notes 11.2)
+            self.editor
+                .as_ref()
+                .filter(|_| self.view == View::Doc && !crate::delu_mobile::touch_density())
+                .and_then(|e| e.read(cx).wider_than_default()),
         );
         // A viewport change can be one frame behind in the editor (its cached view may lay out
         // from the width its prepaint reported before the resize): ask for the frame after it,
@@ -6316,18 +6348,34 @@ impl Workspace {
         // Title travels: advance or cancel the copy before the editor element is
         // built, so this frame's header paint already hides the travelling prefix.
         let travel_overlay = self.title_travel_step(window, cx);
+        // Typing on a phone on its side: the title bar and status strip give way, and the page
+        // ends where the keyboard toolbar starts, so the caret is revealed above it.
+        let typing_short = !drawer_up && mobile_env.typing_in_short_window();
+        let toolbar_room = if typing_short
+            && self.editor.as_ref().is_some_and(|e| {
+                mobile_env
+                    .input
+                    .keyboard_toolbar(e.read(cx).touch_typing(window))
+            }) {
+            crate::delu_mobile::toolbar::HEIGHT
+        } else {
+            0.
+        };
         // the cached regions are made before the elements that borrow `self` for the bars' fades
-        let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
-            .then(|| self.cached_top_bar(layout, cx));
+        let mut top_cached =
+            (self.view == View::Doc && !self.focus_mode.on() && !compact && !typing_short)
+                .then(|| self.cached_top_bar(layout, cx));
         let mut status_cached =
-            (self.view == View::Doc && !compact && !self.focus_mode.on()).then(|| {
-                let under = if touch {
-                    crate::delu_mobile::insets::under_page()
-                } else {
-                    0.
-                };
-                self.cached_status_bar(under, cx)
-            });
+            (self.view == View::Doc && !compact && !self.focus_mode.on() && !typing_short).then(
+                || {
+                    let under = if touch {
+                        crate::delu_mobile::insets::under_page()
+                    } else {
+                        0.
+                    };
+                    self.cached_status_bar(under, cx)
+                },
+            );
         let main = match self.view {
             View::Doc => div()
                 .flex_1()
@@ -6335,7 +6383,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child({
+                .children((!typing_short).then(|| {
                     // entering focus mode: the desktop bar does not vanish, it fades out as the focus strip
                     // fades in (design/motion.md, "Focus mode")
                     let out = crate::design::motion::presence(
@@ -6370,7 +6418,7 @@ impl Workspace {
                             },
                         ))
                         .children(ghost)
-                })
+                }))
                 .children(self.note_banner(window, cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
@@ -6452,7 +6500,9 @@ impl Workspace {
                             .children(self.render_shortcuts(cx)),
                     )
                 })
-                .child(if compact {
+                .child(if typing_short {
+                    div().flex_none().h(px(toolbar_room)).into_any_element()
+                } else if compact {
                     // The drawer is a layer over this page: the dock stays out of it, and out of
                     // the frame that follows the keyboard away.
                     if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() && !drawer_up
@@ -6561,6 +6611,7 @@ impl Workspace {
             .pr(px(mobile_env.safe.right))
             .flex()
             .bg(page)
+            .round_page()
             .shadow(crate::design::shadow::plane())
             .child(main)
             // A click on the page, the keys on the sidebar and nothing in the page taking them itself (its
@@ -6649,6 +6700,7 @@ impl Workspace {
             .pb(px(keyboard_pad))
             .flex()
             .bg(Theme::window())
+            .round_window()
             .font_family(theme::ui_family())
             .text_color(Theme::text())
             // Window keys act on the window they were pressed in, not on

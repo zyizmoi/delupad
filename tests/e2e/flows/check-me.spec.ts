@@ -1,4 +1,4 @@
-import { checkMe, click, comments, newNote, note } from '../support/app';
+import { answerSheet, checkMe, click, comments, newNote, note } from '../support/app';
 import { expect, open, test } from '../support/test';
 
 test('Check me shows a comment that can be answered and accepted', async ({ page, ai, library }) => {
@@ -17,7 +17,7 @@ test('Check me shows a comment that can be answered and accepted', async ({ page
   await newNote(page, 'Rain on the ferry', paragraph);
 
   await checkMe(page);
-  await click(page, 'consent-turn-on');
+  await answerSheet(page, 'consent-turn-on');
   await expect.poll(() => comments(page)).toMatchObject([
     { state: 'Open', title: comment.title, quote: comment.quote, body: comment.body },
   ]);

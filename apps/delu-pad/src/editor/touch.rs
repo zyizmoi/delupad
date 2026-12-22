@@ -129,27 +129,17 @@ impl Editor {
         let Some((pos, at_row_end)) = self.pos_at(p) else {
             return false;
         };
-        let Some(text) = self.core.text_of(pos.block).map(|t| t.text.clone()) else {
-            return false;
-        };
-        if text.is_empty() {
+        if self.core.text_of(pos.block).is_none_or(|t| t.is_empty()) {
             return false;
         }
-        let offset = pos.offset.min(text.len());
-        let r = if at_row_end {
-            super::text::word_ending_row_at(&text, offset)
-        } else {
-            self.word_under_pointer(&text, pos, p)
-        };
-        if r.is_empty() {
+        let word = self.word_around(pos, at_row_end, p);
+        if word.is_collapsed() {
             return false;
         }
         window.focus(&self.focus, cx);
         // A fresh word selection: no earlier drag is still running.
         self.sel_drag = None;
-        self.core.clear_block_sel();
-        self.set_caret(Pos::new(pos.block, r.start), false);
-        self.core.sel.head = Pos::new(pos.block, r.end);
+        self.select(word);
         // the app draws its own bar on touch; the desktop's floating toolbar stays out of the way
         self.toolbar_hidden = true;
         self.restart_blink(window, cx);
@@ -170,7 +160,6 @@ impl Editor {
         self.core.text_of(pos.block)?;
         window.focus(&self.focus, cx);
         self.sel_drag = None;
-        self.core.clear_block_sel();
         self.set_caret(pos, false);
         self.toolbar_hidden = true;
         self.restart_blink(window, cx);
@@ -357,6 +346,11 @@ impl Editor {
                 .core
                 .kind_of(self.core.sel.head.block)
                 .is_some_and(|k| k.has_text())
+    }
+
+    /// Whether the keyboard is typing into this note: the caret in its text, its focus.
+    pub(crate) fn touch_typing(&self, window: &Window) -> bool {
+        self.touch_caret_in_text() && self.focus.is_focused(window)
     }
 
     /// The selected ranges per block, in document order (a selection across paragraphs gives one each).

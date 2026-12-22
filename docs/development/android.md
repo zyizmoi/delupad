@@ -1,9 +1,11 @@
 # Android build
 
-**Android is experimental.** There is no release file for it, so you build it yourself. Known problems, both being fixed:
+**Android is experimental.** There is no release file for it, so you build it yourself. Known problems:
 
-- The text you type, including an API key typed in Settings, is written to the phone's system log. Other apps cannot read that log, but a computer connected with USB debugging can, and an Android bug report includes it.
-- When the keyboard corrects a word as you press Enter, the word can be split over two lines. Undo puts it back.
+- With Gboard, Ctrl+Z on an attached keyboard may undo Gboard's own last edit, not Delupad's. The toolbar's Undo and Redo are right.
+- A keyboard's own cut, copy and select-all buttons probably do nothing.
+- An accent (dead) key on an attached keyboard types the bare mark.
+- A symbol such as © chosen as an emoji draws as a plain symbol.
 
 A native Android app: the same GPUI program (`apps/delu-pad/src/main.rs`, built as the `delu_pad` cdylib from `src/android_lib.rs`) on the `gpui_android` backend (vendor patch 0061), loaded by a GameActivity host (platforms/android/, package `app.delu.pad`). The library is app-private storage (`files/Demo`), seeded on first launch from the demo bundle in the APK's assets (`assets/demo.qmdb`, packed from `platforms/web/delu-demo` by `platforms/web/demo_bundle.py`; src/bundle.rs, src/welcome.rs, src/android.rs). The desktop build embeds the same bundle for its first launch.
 
@@ -18,6 +20,8 @@ adb shell am start -n app.delu.pad/.MainActivity
 The Rust side builds with `--profile android` (opt-level 2, no LTO, about a minute) and Gradle only packages it. Logs: `adb logcat -s delu:V RustStdoutStderr:V AndroidRuntime:E`. The debug APK is 74.9 MB (the stored `libdelu_pad.so` is 71.2 MB). `VARIANT=release scripts/android-build.sh` builds the size variant (profile `android-release`: opt-level s, fat LTO, one codegen unit, symbols stripped, panic=abort; the library deflated in the APK): 23.5 MB (`.so` 45.7 MB), measured 4 Dec 2026. It takes about 20 minutes with the machine free. A release build needs a signing properties file (`DELU_SIGNING_PROPS=<file>`; Gradle reads the key from it), and the script refuses a release file signed with the debug key. `ALLOW_UNSIGNED=1 VARIANT=release scripts/android-build.sh` builds an unsigned release file for the size gate only, and that file must not be installed or published. `scripts/size-gate.py apk` checks it against the 60 MB budget.
 
 Choices: targetSdk 34 and `WindowCompat.setDecorFitsSystemWindows(true)` keep the surface inside the system bars; `src/delu_mobile/` handles the keyboard height and safe-area insets, so the bars sit above the on-screen keyboard and clear the notch and gesture zone; `adjustResize` shrinks the surface when the keyboard opens; the activity handles configuration changes itself, so rotation resizes the window without recreating it.
+
+Typing: `dev.zed.gpui.ImeActivity` (MainActivity's base class) is the app's own `InputConnection`, not games-activity's GameTextInput, which hands over the whole field without the keyboard's caret. It keeps the focused field's text, sends every call and key to Rust in the order made (`ime_queue.rs`), where `gpui::ImeSession` applies them, and hears back what the field then holds; the keyboard is restarted only when that differs from what it expects ([InputConnection](https://developer.android.com/reference/android/view/inputmethod/InputConnection)). A hidden field (a key) is a password field to the keyboard. Nothing typed is logged; keep it that way.
 
 Folders, git, power: "Open folder…" opens the Storage Access Framework tree picker (`MainActivity.java`, `Saf.java`, `src/android/saf.rs`). A picked folder is mirrored into `files/shared/<name>` and rescanned when the app opens, returns to the foreground and leaves it (a SAF tree cannot be watched); the three-way plan (shared folder, mirror, last-sync manifest; a conflict keeps both files) is `delu_sync::shared`. Git sync is the same `delu-git` over libgit2 with OpenSSL built for the NDK; its CA certificates are loaded from the system store from memory (that OpenSSL has no file I/O), and the token is kept by the Keystore secret store. Battery and Battery Saver feed the reader's power gates over JNI (`src/android/power.rs`). A developer can check git on a device by creating `files/probe-git` (first line may be an https URL to clone); the result is logged.
 

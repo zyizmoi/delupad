@@ -112,7 +112,7 @@ impl Workspace {
                             let on = f.read(cx).is_focused(window);
                             let pane = crate::delu_mobile::pane_width(
                                 crate::delu_mobile::metrics::current(),
-                                f32::from(window.viewport_size().width),
+                                f32::from(crate::window_frame::content(window).size.width),
                                 w.sidebar_open,
                                 w.sidebar_w(window),
                             );
@@ -148,7 +148,7 @@ impl Workspace {
                             let ready = w.graph.read(cx).status().notes >= 2;
                             let pane = crate::delu_mobile::pane_width(
                                 crate::delu_mobile::metrics::current(),
-                                f32::from(window.viewport_size().width),
+                                f32::from(crate::window_frame::content(window).size.width),
                                 w.sidebar_open,
                                 w.sidebar_w(window),
                             );
@@ -197,7 +197,7 @@ impl Workspace {
                             let scene = w.gx.scene.clone();
                             let pane = crate::delu_mobile::pane_width(
                                 crate::delu_mobile::metrics::current(),
-                                f32::from(window.viewport_size().width),
+                                f32::from(crate::window_frame::content(window).size.width),
                                 w.sidebar_open,
                                 w.sidebar_w(window),
                             );

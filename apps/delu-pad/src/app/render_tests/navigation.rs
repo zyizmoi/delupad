@@ -2220,6 +2220,145 @@ fn tab_reaches_every_row_above_the_tree(cx: &mut TestAppContext) {
     }
 }
 
+/// A paragraph the mock reader has something to say about.
+const CLAIM: &str =
+    "# Parking\n\nEveryone always loves this parking quota and nobody disagrees with it at all.\n";
+
+/// Tab from the window's own focus until the ring is round `id`: forwards, then backwards, as
+/// the note keeps a Tab that reaches it.
+fn reaches(cx: &mut VisualTestContext, ws: &Entity<Workspace>, id: &'static str, size: (f32, f32)) {
+    for key in ["tab", "shift-tab"] {
+        ws.update_in(cx, |w, window, cx| window.focus(&w.focus.clone(), cx));
+        for _ in 0..40 {
+            cx.simulate_keystrokes(key);
+            draw(cx, ws, size);
+            let control = cx.debug_bounds(id).expect("drawn");
+            if cx
+                .debug_bounds("focus-ring")
+                .is_some_and(|ring| ring.center() == control.center())
+            {
+                return;
+            }
+        }
+    }
+    panic!("Tab never reached {id}");
+}
+
+/// The top bar's buttons Tab passed by (it went from Connections to More): the crumb's folder,
+/// the status words and Check me.
+#[gpui::test]
+fn tab_reaches_the_top_bars_buttons(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    draw(cx, &ws, (1440., 900.));
+    for button in ["top-bar-crumb", "reader-status", "reader-check"] {
+        reaches(cx, &ws, button, (1440., 900.));
+    }
+}
+
+/// One press, not two: a second would stop the run before it says anything.
+#[gpui::test]
+fn return_on_check_me_runs_the_check(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, CLAIM);
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (1440., 900.));
+    super::mock_bridge(&ws, cx);
+    reaches(cx, &ws, "reader-check", (1440., 900.));
+    super::graph::activate(cx, &ws, "enter");
+    for _ in 0..50 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.cards.is_empty()),
+        "the check ran"
+    );
+}
+
+const PHONE: (f32, f32) = (390., 844.);
+
+/// A phone with two notes, the second opened from the first (so Back is drawn), with a comment.
+fn phone_with_a_comment(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Parking".to_owned(), CLAIM.to_owned()),
+            ("Newsletter".to_owned(), CLAIM.to_owned()),
+        ],
+    );
+    draw(cx, &ws, PHONE);
+    ws.update_in(cx, |w, window, cx| {
+        let other = w
+            .entries
+            .iter()
+            .find(|e| Some(&e.id) != w.current.as_ref())
+            .map(|e| e.id.clone())
+            .expect("a second note");
+        w.open(&other, window, cx);
+        w.reader.window_active = true;
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, PHONE);
+    super::mock_bridge(&ws, cx);
+    super::a_card(&ws, cx);
+    draw(cx, &ws, PHONE);
+    (ws, cx)
+}
+
+#[gpui::test]
+fn tab_reaches_the_phones_bar_buttons(cx: &mut TestAppContext) {
+    let (ws, cx) = phone_with_a_comment(cx);
+    // the comments pill had its stop already, with a ring of its own
+    for button in [
+        "phone-back",
+        "phone-conn",
+        "phone-count",
+        "bb-search",
+        "bb-check",
+    ] {
+        reaches(cx, &ws, button, PHONE);
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+#[gpui::test]
+fn tab_reaches_the_comment_sheets_buttons(cx: &mut TestAppContext) {
+    let (ws, cx) = phone_with_a_comment(cx);
+    ws.update_in(cx, |w, window, cx| {
+        let id = w.reader.cards.first().map(|c| c.id.clone());
+        w.reader_select(id, window, cx);
+    });
+    for _ in 0..10 {
+        draw(cx, &ws, PHONE);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    for button in [
+        "act-fair",
+        "act-dismiss",
+        "card-pin",
+        "reply-pill",
+        "sheet-close",
+    ] {
+        reaches(cx, &ws, button, PHONE);
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+#[gpui::test]
+fn tab_reaches_the_phone_librarys_buttons(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, PHONE);
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    draw(cx, &ws, PHONE);
+    for button in ["lib-settings", "lib-folder", "lib-new"] {
+        reaches(cx, &ws, button, PHONE);
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// ↩ on a note in the drawer closes it: the keys do not land on a page behind the scrim.
 #[gpui::test]
 fn return_in_the_drawer_closes_it_over_the_note(cx: &mut TestAppContext) {
