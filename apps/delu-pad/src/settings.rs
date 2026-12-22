@@ -3715,6 +3715,18 @@ impl Workspace {
         let old = prefs();
         let mut p = old.clone();
         f(&mut p);
+        // The theme, font and text size are the library's (save): a second tab changes none.
+        let look = |p: &Preferences| {
+            (
+                p.theme.clone(),
+                p.feishu,
+                p.doc_family.clone(),
+                p.doc_size.clone(),
+            )
+        };
+        if look(&p) != look(&old) && self.tab_refuses(cx) {
+            return;
+        }
         if let Err(e) = save(&p) {
             self.show_toast_kind(
                 ui::ToastKind::Error,
@@ -5039,6 +5051,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let next = (self.store.history_limit() as i32 + delta).clamp(1, 30) as u32;
         if self.store.set_history_limit(next).is_err() {
             return;

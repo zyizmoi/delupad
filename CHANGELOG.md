@@ -21,6 +21,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- Wide and Full width now widen the page in a window too narrow for them beside the
+  comments: the comments fold to marks in the margin and open under their paragraph.
+- In a narrower window the space beside the text gives way before the text does.
+- Web: when the first of two tabs on a library closes, the second takes over and
+  shows what the first one saved. It used to stay read-only and say it had unsaved
+  edits.
+- Web: the second tab says it is read-only and no longer lets you make, rename, move
+  or delete a note, or reply to a comment, which it could never save.
 - **The Graph and Tensions no longer say Delu reads your notes before it may.** Sorting
   your notes for links happens on your device and now says "Indexing your notes on this
   device". An empty Tensions page, the Graph's first card, the status line and Settings
