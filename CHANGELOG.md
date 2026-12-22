@@ -21,9 +21,16 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   row. Models that Ollama runs online are not offered and never sent to.
 - **A Delu Sync server you can run yourself.** One program and one folder, which
   keeps every library over a restart. [How to run it](docs/sync-server.md).
+- **You see when syncing has stopped.** "Not syncing" appears in the status bar, or
+  as a strip on a phone, when Delu Sync waits for you: a removed device, a full
+  server, an older copy of the server and so on. Press it for the reason and what
+  to do in Settings. It goes away once syncing works again.
 
 ### Fixed
 
+- When the synced copy was deleted from another device, Delupad no longer keeps
+  retrying with "The server refused (vault_deleting)". It says what happened, and
+  keeps saying so after a restart until you turn Delu Sync on again or off.
 - Settings → Delu AI: a model on your computer that you haven't allowed yet now
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.

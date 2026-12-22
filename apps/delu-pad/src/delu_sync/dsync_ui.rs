@@ -459,20 +459,28 @@ impl Workspace {
             field("delu-device", &device_f, 160.),
         ));
 
-        if self.sync.native.delu_removed {
-            rows.push(super::ui::row_pub(
+        // What waits for the person here; the sign outside Settings reads the
+        // same record and scrolls to the first row below that it gets.
+        let stop = self.dsync_stop();
+        if stop == Some(DeluFailure::Revoked) {
+            let row = super::ui::row_pub(
                 "This device was removed",
                 format!(
                     "Another device removed this device from Delu Sync. It can no longer sync with {host}. Files already on this device are unchanged, and this device can still read them. To sync again, pair this device from a device that is still in, or recover with the recovery key."
                 ),
-                crate::settings::button("delu-removed-off", "Turn Delu Sync off on this device").on_click(
-                    cx.listener(|w, _, _, cx| w.dsync_turn_off(cx)),
-                ),
-            ));
+                crate::settings::button("delu-removed-off", "Turn Delu Sync off on this device")
+                    .debug_name("delu-removed-off")
+                    .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_off(cx))),
+            );
+            rows.push(self.dsync_stop_anchor(row, cx));
         }
 
         if on_here {
-            let failed = self.sync.native.delu_failed.clone();
+            // The stop outlasts a restart, which forgets the last round's line.
+            let failed = stop
+                .as_ref()
+                .map(|why| why.sentence(&host))
+                .or_else(|| self.sync.native.delu_failed.clone());
             let line = if self.sync.native.delu_running {
                 "Syncing\u{2026}".to_owned()
             } else if let Some(why) = &failed {
@@ -486,29 +494,26 @@ impl Workspace {
                 "Not synced yet.".to_owned()
             };
             let busy = self.sync.native.delu_running || self.git_running();
-            let stopped = self.sync.native.delu_stopped;
-            if let Some(back) = self
-                .sync
-                .native
-                .delu_went_back
-                .as_deref()
-                .filter(|_| stopped)
-            {
-                rows.push(self.dsync_went_back_row(back, busy || p.delu_paused, cx));
-            } else if stopped && self.sync.native.delu_unknown_device {
-                let again = crate::settings::button("delu-add-again", "Add this device again")
-                    .debug_name("delu-add-again")
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.dsync_turn_off(cx);
-                        w.dsync_join_open(cx);
-                    }));
-                rows.push(stop_row(
-                    DeluFailure::UnknownDevice.sentence(&host),
-                    None,
-                    vec![again.into_any_element()],
-                ));
-            } else {
-                rows.push(super::ui::row_pub(
+            let row = match stop {
+                Some(DeluFailure::ServerWentBack) => self.dsync_went_back_row(
+                    &self.sync.native.delu_returned,
+                    busy || p.delu_paused,
+                    cx,
+                ),
+                Some(DeluFailure::UnknownDevice) => {
+                    let again = crate::settings::button("delu-add-again", "Add this device again")
+                        .debug_name("delu-add-again")
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.dsync_turn_off(cx);
+                            w.dsync_join_open(cx);
+                        }));
+                    stop_row(
+                        DeluFailure::UnknownDevice.sentence(&host),
+                        None,
+                        vec![again.into_any_element()],
+                    )
+                }
+                _ => super::ui::row_pub(
                     "Sync now",
                     line,
                     Button::outline("delu-sync-now")
@@ -516,9 +521,16 @@ impl Workspace {
                         .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
                         .disabled(busy || p.delu_paused)
                         .on_click(cx.listener(|w, _, _, cx| w.dsync_run(cx))),
-                ));
-            }
-            if let Some(gone) = self.sync.native.delu_mass_paused.filter(|_| !busy) {
+                ),
+            };
+            // A removed device's own row, above, is the one the sign goes to.
+            rows.push(match &stop {
+                Some(why) if *why != DeluFailure::Revoked => self.dsync_stop_anchor(row, cx),
+                _ => row,
+            });
+            if let Some(DeluFailure::MassDeletePaused(gone)) = stop
+                && !busy
+            {
                 let files = if gone == 1 {
                     "1 synced file is".to_owned()
                 } else {
@@ -530,7 +542,6 @@ impl Workspace {
                     div().flex().flex_col().gap(px(6.)).items_end()
                         .child(crate::settings::button("delu-mass-intended", "These deletions are intended").on_click(cx.listener(|w, _, _, cx| {
                             w.sync.native.delu_allow_mass_next = true;
-                            w.sync.native.delu_mass_paused = None;
                             w.dsync_run(cx);
                         })))
                         .child(crate::settings::button("delu-mass-restore", "Restore from the synced copy").on_click(cx.listener(|w, _, _, cx| w.dsync_restore_mass(cx)))),
@@ -669,6 +680,20 @@ impl Workspace {
                 ),
             ));
         } else {
+            // The vault went while Delu Sync was on: say so until the person
+            // starts a new one or keeps it off.
+            if stop == Some(DeluFailure::VaultGone) {
+                let off =
+                    crate::settings::button("delu-gone-off", "Turn Delu Sync off on this device")
+                        .debug_name("delu-gone-off")
+                        .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_off(cx)));
+                let row = stop_row(
+                    DeluFailure::VaultGone.sentence(&host),
+                    None,
+                    vec![off.into_any_element()],
+                );
+                rows.push(self.dsync_stop_anchor(row, cx));
+            }
             rows.push(super::ui::row_pub(
                 "Add this device\u{2026}",
                 "Join a library that is already on Delu Sync, by typed code.",
@@ -1690,12 +1715,13 @@ impl Workspace {
     }
 
     fn dsync_turn_off(&mut self, cx: &mut Context<Self>) {
-        let _ = prefs::update(|p| p.delu_enabled = false);
+        let _ = prefs::update(|p| {
+            p.delu_enabled = false;
+            p.delu_stop = None;
+        });
         self.sync.native.delu_failed = None;
-        self.sync.native.delu_removed = false;
         self.sync.native.delu_stopped = false;
-        self.sync.native.delu_went_back = None;
-        self.sync.native.delu_unknown_device = false;
+        self.sync.native.delu_returned.clear();
         self.sync.native.delu_failures = 0;
         self.sync.native.delu_debounce = delu_ports::CommitDebounce::default();
         let ui = cx.global_mut::<SyncUi>();
@@ -1735,8 +1761,10 @@ impl Workspace {
                 self.dsync_ask_first_sync(p.delu_consent_pending, cx);
                 return;
             }
-            let _ = prefs::update(|q| q.delu_enabled = true);
-            self.sync.native.delu_removed = false;
+            let _ = prefs::update(|q| {
+                q.delu_enabled = true;
+                q.delu_stop = None;
+            });
             self.sync.native.delu_stopped = false;
             self.sync.native.delu_failures = 0;
             self.sync
@@ -1845,8 +1873,8 @@ impl Workspace {
                         let _ = prefs::update(|q| {
                             q.delu_deleting = false;
                             q.delu_enabled = true;
+                            q.delu_stop = None;
                         });
-                        w.sync.native.delu_removed = false;
                         w.sync.native.delu_stopped = false;
                         w.sync.native.delu_failures = 0;
                         w.sync.native.delu_debounce.edited(
@@ -1950,12 +1978,12 @@ impl Workspace {
             ui.consent_return = 0;
             let _ = prefs::update(|q| {
                 q.delu_enabled = true;
+                q.delu_stop = None;
                 q.delu_consent_pending = 0;
             });
             self.sync.native.delu_stopped = false;
             self.sync.native.delu_failures = 0;
             self.sync.native.delu_failed = None;
-            self.sync.native.delu_removed = false;
             match consent_return {
                 1 => {
                     ui.sheet = DeluSheet::Join;
@@ -2073,6 +2101,7 @@ impl Workspace {
                         let origin = prefs::get().delu_server_origin();
                         let _ = prefs::update(|q| {
                             q.delu_enabled = true;
+                            q.delu_stop = None;
                             if let Some(r) = &root {
                                 q.delu_root = r.to_string_lossy().into_owned();
                             }
@@ -2080,7 +2109,6 @@ impl Workspace {
                             q.delu_vault_origin = origin;
                         });
                         w.sync.native.delu_failed = None;
-                        w.sync.native.delu_removed = false;
                         w.sync.native.delu_stopped = false;
                         w.sync.native.delu_failures = 0;
                         w.dsync_refresh_devices(cx);
@@ -2293,7 +2321,6 @@ impl Workspace {
             return;
         };
         self.sync.native.delu_running = true;
-        self.sync.native.delu_mass_paused = None;
         self.sync.status = Status::Syncing;
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
@@ -2356,22 +2383,24 @@ impl Workspace {
             })
             .await;
             let _ = this.update(cx, |w, cx| {
+                // Turned off while the call ran: nothing left to show.
+                let stopped_here = w.dsync_went_back();
                 let n = &mut w.sync.native;
                 if merging {
                     n.delu_running = false;
                 }
-                // Turned off while the call ran: nothing left to show.
-                if n.delu_went_back.is_none() {
+                if !stopped_here {
                     return;
                 }
                 match result {
                     Ok(_) if merging => {
-                        n.delu_went_back = None;
+                        n.delu_returned.clear();
                         n.delu_stopped = false;
                         n.delu_failures = 0;
+                        w.dsync_set_stop(None, cx);
                         w.dsync_run(cx);
                     }
-                    Ok(returned) => n.delu_went_back = Some(returned),
+                    Ok(returned) => n.delu_returned = returned,
                     Err(e) => {
                         crate::logging::write(&format!("Delu Sync, older server: {e}"));
                         if merging {
@@ -2398,9 +2427,8 @@ impl Workspace {
         let fingerprints: Vec<String> = self
             .sync
             .native
-            .delu_went_back
+            .delu_returned
             .iter()
-            .flatten()
             .map(|d| d.fingerprint.clone())
             .collect();
         if fingerprints.is_empty() || cx.global::<SyncUi>().busy {
@@ -2443,12 +2471,7 @@ impl Workspace {
         let Some(row) = cx.global::<SyncUi>().devices_row.get() else {
             return;
         };
-        let scroll = &self.settings_scroll;
-        let mut offset = scroll.offset();
-        let max = scroll.max_offset().y.max(px(0.));
-        offset.y = (offset.y + scroll.bounds().top() - row.top()).clamp(-max, px(0.));
-        scroll.set_offset(offset);
-        cx.notify();
+        self.scroll_settings_to(row.top(), cx);
     }
 
     fn dsync_round_done(
@@ -2551,16 +2574,13 @@ impl Workspace {
                     n.delu_debounce = delu_ports::CommitDebounce::default();
                     n.delu_failures = 0;
                 }
-                n.delu_mass_paused = None;
-                n.delu_went_back = None;
-                n.delu_unknown_device = false;
                 if unknown {
                     // M2: an un-understood vault version stops rounds (and
                     // signed requests) until the person toggles sync off/on.
                     n.delu_stopped = true;
                 }
                 n.delu_failed = if unknown {
-                    Some("Update this device to keep syncing.".to_owned())
+                    Some(DeluFailure::UpdateNeeded.sentence(""))
                 } else {
                     waiting
                         .as_ref()
@@ -2572,6 +2592,7 @@ impl Workspace {
                     let _ = prefs::update(|q| q.delu_last_sync_secs = at);
                     self.sync.status = Status::Synced(at);
                 }
+                self.dsync_after_round(unknown, waiting, cx);
                 if report.pulled > 0 || !report.clashes.is_empty() {
                     self.entries.set(self.store.list());
                     self.sort();
@@ -2584,14 +2605,11 @@ impl Workspace {
             Err(e) => {
                 crate::logging::write(&format!("Delu Sync failed: {e}"));
                 let f = super::dsync::failure_of_engine(&e);
-                if matches!(f, DeluFailure::Revoked) {
-                    n.delu_removed = true;
-                }
-                if let DeluFailure::MassDeletePaused(gone) = f {
-                    n.delu_mass_paused = Some(gone);
-                }
                 n.delu_failed = Some(f.sentence(&prefs::get().delu_host()));
                 self.sync.status = Status::Failed(n.delu_failed.clone().unwrap_or_default());
+                // Before a dead vault's binding is cleared below.
+                self.dsync_after_failed_round(&f, cx);
+                let n = &mut self.sync.native;
                 // M2 + rate-limit advice: terminal failures never re-arm,
                 // 429 holds the backoff and retries at Retry-After, other
                 // transient failures back off exponentially.
@@ -2604,8 +2622,9 @@ impl Workspace {
                 ) {
                     n.delu_stopped = true;
                 }
-                n.delu_unknown_device = f == DeluFailure::UnknownDevice;
-                n.delu_went_back = (f == DeluFailure::ServerWentBack).then(Vec::new);
+                if f == DeluFailure::ServerWentBack {
+                    n.delu_returned.clear();
+                }
                 if matches!(f, DeluFailure::VaultGone) {
                     // H5: clear the dead binding and this vault's sync state
                     // (never library files) so the next Turn on reaches fresh
@@ -2640,7 +2659,7 @@ impl Workspace {
                 }
             }
         }
-        if self.sync.native.delu_went_back.is_some() {
+        if self.dsync_went_back() {
             // The device list is part of the stopped screen, and a restart
             // may not have loaded it yet.
             super::ui::ensure_ui(cx);
@@ -3534,7 +3553,7 @@ impl Workspace {
                     ui.remove_target = None;
                     cx.notify();
                     w.dsync_refresh_devices(cx);
-                    if w.sync.native.delu_went_back.is_some() {
+                    if w.dsync_went_back() {
                         w.dsync_server_went_back(super::dsync::ServerCall::ReturnedDevices, cx);
                     }
                     w.dsync_run(cx);
@@ -3592,6 +3611,7 @@ impl Workspace {
                     let _ = prefs::update(|q| {
                         q.delu_enabled = false;
                         q.delu_deleting = true;
+                        q.delu_stop = None;
                     });
                     cx.notify();
                 }

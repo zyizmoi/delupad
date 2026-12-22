@@ -983,6 +983,9 @@ impl Workspace {
             && !self.focus_mode.on()
             && self.reader.consent_held
             && !banner_hidden(cx, id)
+            // The banners above it in order (`note_banner`).
+            && self.history.is_none()
+            && !self.dsync_strip_up()
     }
 
     /// The sentence and helping button the bar's popover and the phone's
@@ -1015,45 +1018,17 @@ impl Workspace {
         let phone = delu_mobile::metrics::current() == Layout::Compact;
         let text = crate::delu_reader::state::say::PERMISSION;
         Some(
-            div()
+            crate::delu_sync::notice::banner_strip(phone)
                 .id("consent-banner")
                 .debug_selector(|| "consent-banner".into())
-                .flex_none()
-                .h(px(if phone { 56. } else { 36. }))
-                .px(px(if phone { 14. } else { 20. }))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .bg(c(Token::Paper2))
-                .border_b_1()
-                .border_color(c(Token::Rule))
-                .font_family(crate::theme::ui_family())
-                .text_size(px(if phone { 13.5 } else { 12.5 }))
-                .line_height(px(17.5))
-                .text_color(c(Token::Ink2))
                 .child(div().flex_1().min_w_0().child(text))
                 .child(crate::design::focus::focusable(
-                    div()
-                        .id("consent-banner-review")
-                        .debug_selector(|| "consent-banner-review".into())
-                        .role(Role::Button)
-                        .aria_label("Review")
-                        .relative()
-                        .flex_none()
-                        .h(px(if phone { 32. } else { 24. }))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(c(Token::Rule2))
-                        .bg(c(Token::Raised))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight(650.))
-                        .text_color(c(Token::Ink))
-                        .cursor_pointer()
-                        .child("Review")
-                        .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
+                    crate::delu_sync::notice::banner_button(
+                        "consent-banner-review",
+                        "Review",
+                        if phone { 32. } else { 24. },
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
                     6.,
                 ))
                 .child(

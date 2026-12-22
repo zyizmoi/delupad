@@ -1575,6 +1575,7 @@ impl Workspace {
             cx,
         );
         let _ = window;
+        let sync = self.dsync_strip(cx);
         div()
             .size_full()
             .flex()
@@ -1582,6 +1583,7 @@ impl Workspace {
             .bg(c(Token::Paper2))
             .child(crate::design::chrome::titlebar_row())
             .child(head)
+            .children(sync)
             .child(search)
             .child(div().flex_1().min_h_0().child(list))
             .child(footer)
