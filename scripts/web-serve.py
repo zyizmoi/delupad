@@ -34,6 +34,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
+class Server(http.server.ThreadingHTTPServer):
+    # The default is 5: when several browsers start at once on a busy machine, macOS resets every
+    # connection past that before the server has taken it.
+    request_queue_size = 128
+
+
 def main():
     parser = argparse.ArgumentParser(description="Dev server for a Delupad web build, no cache.")
     parser.add_argument("--directory", default=".", help="the build to serve")
@@ -43,7 +49,7 @@ def main():
     directory = os.path.abspath(args.directory)
     if not os.path.isdir(directory):
         sys.exit(f"web-serve: no directory {directory}")
-    server = http.server.ThreadingHTTPServer(
+    server = Server(
         (args.bind, args.port), functools.partial(Handler, directory=directory)
     )
     print(f"web-serve: {directory} on http://{args.bind}:{args.port}/ (no cache)", flush=True)
