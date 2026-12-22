@@ -1487,10 +1487,9 @@ impl MenuItem {
     pub fn new(id: impl Into<ElementId>) -> Self {
         let id: ElementId = id.into();
         // The row's id is its debug selector, so a test can click it (tests/e2e). A selector the
-        // caller sets after this wins, and a release build calls neither.
-        let name = id.clone();
+        // caller sets after this wins, and a shipped build never runs the closure.
         MenuItem {
-            base: div().id(id).debug_selector(move || name.to_string()),
+            base: div().debug_selector(|| id.to_string()).id(id),
             icon: None,
             editor_icon: false,
             leading: None,

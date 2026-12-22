@@ -625,12 +625,9 @@ impl Workspace {
             let key = SharedString::from(format!("trash-row-{}", t.id));
             list = list.child(
                 div()
-                    .id(key.clone())
                     // tests/e2e right-clicks the row
-                    .debug_selector({
-                        let name = key.clone();
-                        move || name.to_string()
-                    })
+                    .debug_selector(|| key.to_string())
+                    .id(key.clone())
                     .when(phone, |d| d.min_h(px(64.)).py(px(6.)))
                     .when(!phone, |d| d.h(px(56.)))
                     .flex()
