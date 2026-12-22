@@ -1709,9 +1709,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
 }
 
 /// A change this device took before it learned that it does not count stays in
-/// its notes: the merge base goes back to what counted changes say, so the
-/// device sends what it holds as its own change and every other merges it
-/// (§7.2 "Who a change counts from"). `held` are the manifests it had taken.
+/// its notes: the paths it touched lose their merge base, so the device sends
+/// what it holds as its own change and every other merges it (§7.2 "Who a
+/// change counts from"). With no base, nothing a counted change holds is
+/// deleted or replaced by it: a note it deleted comes back, and text it took
+/// out is merged back in. `held` are the manifests it had taken.
 fn keep_as_own(
     state: &mut SyncState,
     held: &[String],
@@ -1742,10 +1744,7 @@ fn keep_as_own(
             if was != now.get(path).map(|entry| &entry.h)
                 && state.snapshot.get(path).map(|entry| &entry.h) == was
             {
-                match now.get(path) {
-                    Some(entry) => state.snapshot.insert(path.clone(), entry.clone()),
-                    None => state.snapshot.remove(path),
-                };
+                state.snapshot.remove(path);
             }
         }
     }

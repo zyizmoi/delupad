@@ -182,6 +182,42 @@ pub fn judge(graph: &mut BTreeMap<String, GraphManifest>, rule: CountRule<'_>) {
             node.epoch >= rule.epoch || members.is_empty()
         };
     }
+    refuse_summaries(graph, rule);
+}
+
+/// A device that had not heard of a removal writes a snapshot from all it
+/// holds, what the removed device did afterwards included, deletions and all.
+/// So a snapshot sealed before a removal does not count once it builds on a
+/// change that removal refuses. The deltas under it still do, and its writer
+/// sends its own work again when it hears.
+fn refuse_summaries(graph: &mut BTreeMap<String, GraphManifest>, rule: CountRule<'_>) {
+    // The refused changes of removed devices, with the epoch that removed each.
+    let refused: BTreeMap<&String, u16> = graph
+        .iter()
+        .filter(|(_, node)| !node.counted && rule.removed.contains(&node.signer))
+        .map(|(id, node)| {
+            let removed = rule.trust.removals.get(&node.signer);
+            (id, removed.map_or(rule.epoch, |(epoch, _)| *epoch))
+        })
+        .collect();
+    let Some(newest) = refused.values().copied().max() else {
+        return;
+    };
+    let stale: Vec<String> = graph
+        .iter()
+        .filter(|(_, node)| node.counted && node.snapshot.is_some() && node.epoch < newest)
+        .filter(|(id, node)| {
+            built_on(graph, [(*id).clone()])
+                .iter()
+                .any(|below| refused.get(below).is_some_and(|epoch| *epoch > node.epoch))
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in stale {
+        if let Some(node) = graph.get_mut(&id) {
+            node.counted = false;
+        }
+    }
 }
 
 /// The manifests `from` build on, following only parents that are what they

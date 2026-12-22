@@ -201,12 +201,14 @@ fn what_a_removed_device_never_sent_stays_on_it_alone() {
 }
 
 /// The server hides the removal from two devices while it passes the removed
-/// one's later changes to them.
+/// one's later changes to them. What they add stays; what the removed device
+/// deleted or took out of a note comes back.
 #[test]
 fn a_change_taken_before_the_news_is_kept_and_sent_as_ones_own() {
     let mut w = World::new(4);
     w.write(0, "gone.md", "to be deleted\n");
     w.write(0, "top.md", "start\n");
+    w.write(0, "cut.md", "# Plan\n\nfirst part\n\nsecond part\n");
     for device in [0, 1, 2, 3] {
         w.round(device).expect("shared");
     }
@@ -221,10 +223,12 @@ fn a_change_taken_before_the_news_is_kept_and_sent_as_ones_own() {
         )
         .expect("deleted");
         w.write(1, "top.md", "start\nfrom the phone\n");
+        w.write(1, "cut.md", "# Plan\n\nfirst part\n");
         w.round(1).expect("sends");
         for device in [2, 3] {
             w.round(device).expect("takes it");
             assert!(w.has(device, "new.md"), "device {device}");
+            assert!(!w.has(device, "gone.md"), "device {device}");
         }
         w.write(2, "top.md", "start\nfrom the phone\non top of it\n");
         w.round(2).expect("sends");
@@ -236,7 +240,12 @@ fn a_change_taken_before_the_news_is_kept_and_sent_as_ones_own() {
     w.round(added).expect("reads");
     for device in [0, 2, 3, added] {
         assert_eq!(w.read(device, "new.md"), "new from the phone\n", "{device}");
-        assert!(!w.has(device, "gone.md"), "device {device}");
+        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
+        assert_eq!(
+            w.read(device, "cut.md"),
+            "# Plan\n\nfirst part\n\nsecond part\n",
+            "device {device}"
+        );
         assert_eq!(
             w.read(device, "top.md"),
             "start\nfrom the phone\non top of it\n",
@@ -511,4 +520,49 @@ fn a_change_from_a_newer_version_is_not_kept_unchecked() {
     let key = format!("sealed/{}/{id}", w.vault_id);
     let kept = futures::executor::block_on(w.devices[1].state.get(&key)).expect("read");
     assert!(kept.is_none(), "unchecked bytes were kept");
+}
+
+/// A device that has not heard goes on writing, and every hundred changes it
+/// writes down the whole library, which then lacks what the removed device
+/// deleted. That summary is not taken by those who had heard.
+#[test]
+fn a_summary_from_a_device_that_had_not_heard_deletes_nothing() {
+    let mut w = World::new(4);
+    for n in 0..8 {
+        w.write(0, &format!("other{n}.md"), "stays\n");
+    }
+    w.write(0, "gone.md", "to be deleted\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        let gone = VaultPath::new("gone.md").unwrap();
+        futures::executor::block_on(w.devices[1].vault.remove(&gone)).expect("deleted");
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+        for n in 0..110 {
+            w.write(2, "long.md", &format!("edit {n}\n"));
+            w.h.wait_a_minute();
+            w.round(2).expect("sends");
+        }
+    });
+    assert!(rows.iter().any(|(_, kind, _)| *kind == 3), "a summary");
+    w.inject(&rows);
+    for device in [0, 3] {
+        w.h.wait_a_minute();
+        w.round(device).expect("reads");
+        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
+    }
+    let added = w.add(0);
+    w.h.wait_a_minute();
+    w.round(added).expect("reads");
+    assert_eq!(w.read(added, "gone.md"), "to be deleted\n");
+    // Once it hears, what was in the summary and was its own is sent again.
+    w.settle(&[2, 3, 0, added]).expect("settles");
+    for device in [0, 2, 3, added] {
+        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
+        assert_eq!(w.read(device, "long.md"), "edit 109\n", "{device}");
+    }
 }
