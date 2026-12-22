@@ -3862,7 +3862,11 @@ fn held_line(line: &str) -> String {
     let line = hold_start(hold_lead(line.to_string(), true));
     // (`===` under words is a heading to other readers; `|` could start a table; `[^1]:` a
     // footnote's definition)
-    if line.starts_with('=') || line.starts_with('|') || line.starts_with("[^") {
+    let footnote = line
+        .strip_prefix("[^")
+        .and_then(|rest| rest.split_once(']'))
+        .is_some_and(|(label, after)| !label.is_empty() && after.starts_with(':'));
+    if line.starts_with('=') || line.starts_with('|') || footnote {
         format!("\\{line}")
     } else {
         line
@@ -5277,6 +5281,9 @@ mod tests {
         );
         let back = parse_file(&md, "t", None);
         assert_eq!(back.blocks[0].text.text, "a\n[^1]: x", "{md:?}");
+        // A link whose words open "^" is no footnote: it stays a link.
+        let src = "a\\\n[^](mailto:a@b.c)\n";
+        assert_eq!(write_file(&parse_file(src, "t", None), "", None), src);
     }
 
     /// Two spaces at a line's end are a line break to other apps: an edit of the line keeps them.
