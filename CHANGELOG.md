@@ -8,6 +8,23 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Changed
+
+- **The sidebar's notes are one Tab stop.** Tab used to stop at every row's + and …,
+  and never at a note or a folder. Now it lands once, on the open note; arrows move,
+  Right and Left open and close a folder, a letter jumps, Return opens, and Shift+F10
+  opens the row's menu. In a narrow window, Return on a note also closes the sidebar.
+- **Tab reaches the rows above the notes.** The library's name, Today, Inbox, Pinned and
+  Graph are Tab stops now.
+- **Tensions says its order in plain words.** "Most recent first" looked like a menu
+  and did nothing.
+
+### Fixed
+
+- In a narrow window, Tab stays inside the open sidebar instead of walking the page
+  behind it.
+- New note shows its ring when you reach it with Tab.
+
 ### Added
 
 - **Read-only share links, server side.** A sync server built with
