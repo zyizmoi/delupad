@@ -174,7 +174,7 @@ fn shot(w: &mut Win, what: &str) -> Shot {
                 assert!(!typing, "{what}: the keys are in a field this test does not know: {stack:?}");
                 if r.focus.is_focused(window) {
                     "card".to_owned()
-                } else if ws.focus.is_focused(window) {
+                } else if ws.tree_has_keys(window) {
                     "window".to_owned()
                 } else {
                     "elsewhere".to_owned()

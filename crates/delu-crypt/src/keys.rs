@@ -21,6 +21,9 @@ use crate::ids::VaultId;
 /// HKDF info label for the enrolment key (§7.2).
 pub const ENROL_LABEL: &[u8] = b"delu-enrol-v1";
 
+/// HKDF info label for the recovery key pair (§7.2).
+pub const RECOVERY_WRAP_LABEL: &[u8] = b"delu-sync-recovery-wrap-v1";
+
 /// The vault key `VK`: 256 bits of randomness, one per key epoch (§7.2).
 ///
 /// The key is zeroized on drop and never shown by `Debug`.
@@ -224,6 +227,23 @@ pub fn enrol_public_bytes(
         wrapping_key,
         vault_id,
     )?))
+}
+
+/// The recovery X25519 secret for a recovery wrapping key. Devices keep its
+/// public half only, so that a new vault key can be wrapped to whoever holds
+/// the recovery key without the key being typed again (§7.2).
+///
+/// # Errors
+/// [`Error::Kdf`] if the derivation fails (an internal-lengths error).
+pub fn recovery_wrap_secret(
+    wrapping_key: &crate::slot::RecoveryWrappingKey,
+    vault_id: VaultId,
+) -> Result<StaticSecret, Error> {
+    let mut info = Vec::with_capacity(RECOVERY_WRAP_LABEL.len() + 16);
+    info.extend_from_slice(RECOVERY_WRAP_LABEL);
+    info.extend_from_slice(&vault_id.as_bytes());
+    let seed = Zeroizing::new(hkdf32(wrapping_key.as_bytes(), &info)?);
+    Ok(StaticSecret::from(*seed))
 }
 
 /// The fixed recovery-enrolment message (§7.2, review M2):

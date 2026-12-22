@@ -386,21 +386,32 @@ pub fn seal_slot<R: RandomSource>(
     .0)
 }
 
-/// Builds the recovery slot and the matching `enrol_pub` in one draw, so
-/// the salt used for the slot is the salt the enrolment key derives from.
-/// `enrol_pub` is the public half of the enrolment key derived from the
-/// recovery wrapping key (§7.2 review I1) — never from the vault key.
+/// A new slot and the two public keys that go with it, each derived from the
+/// recovery key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedSlot {
+    /// The slot bytes.
+    pub slot: Vec<u8>,
+    /// Checks a recovery enrolment (`enrol_pub`); the server keeps it.
+    pub enrol_public: [u8; 32],
+    /// New vault keys are wrapped to this; the devices keep it.
+    pub recovery_public: [u8; 32],
+}
+
+/// Builds the recovery slot and its public keys in one draw, so the salt used
+/// for the slot is the salt those keys derive from. They come from the
+/// recovery wrapping key (§7.2 review I1), never from the vault key.
 ///
 /// # Errors
 /// [`Error::Random`] if the entropy source fails, [`Error::Kdf`] on
 /// derivation failure.
-pub fn seal_slot_with_enrol_pub<R: RandomSource>(
+pub fn seal_slot_with_public_keys<R: RandomSource>(
     rng: &mut R,
     vault_id: VaultId,
     epoch: u16,
     recovery: &RecoveryKey,
     vault_key: &VaultKey,
-) -> Result<(Vec<u8>, [u8; 32]), Error> {
+) -> Result<SealedSlot, Error> {
     let (slot, wrapping) = seal_with_params(
         rng,
         vault_id,
@@ -409,9 +420,14 @@ pub fn seal_slot_with_enrol_pub<R: RandomSource>(
         vault_key,
         SlotParams::CREATION,
     )?;
-    let enrol_pub =
-        crate::keys::enrol_public_bytes(&RecoveryWrappingKey::from_zeroizing(wrapping), vault_id)?;
-    Ok((slot, enrol_pub))
+    let wrapping = RecoveryWrappingKey::from_zeroizing(wrapping);
+    Ok(SealedSlot {
+        slot,
+        enrol_public: crate::keys::enrol_public_bytes(&wrapping, vault_id)?,
+        recovery_public: crate::keys::wrap_public_bytes(&crate::keys::recovery_wrap_secret(
+            &wrapping, vault_id,
+        )?),
+    })
 }
 
 struct ParsedSlot {

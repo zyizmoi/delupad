@@ -1493,8 +1493,11 @@ impl ParentElement for MenuItem {
 
 impl MenuItem {
     pub fn new(id: impl Into<ElementId>) -> Self {
+        let id: ElementId = id.into();
+        // The row's id is its debug selector, so a test can click it (tests/e2e). A selector the
+        // caller sets after this wins, and a shipped build never runs the closure.
         MenuItem {
-            base: div().id(id),
+            base: div().debug_selector(|| id.to_string()).id(id),
             icon: None,
             editor_icon: false,
             leading: None,

@@ -8,6 +8,23 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Changed
+
+- **The sidebar's notes are one Tab stop.** Tab used to stop at every row's + and …,
+  and never at a note or a folder. Now it lands once, on the open note; arrows move,
+  Right and Left open and close a folder, a letter jumps, Return opens, and Shift+F10
+  opens the row's menu. In a narrow window, Return on a note also closes the sidebar.
+- **Tab reaches the rows above the notes.** The library's name, Today, Inbox, Pinned and
+  Graph are Tab stops now.
+- **Tensions says its order in plain words.** "Most recent first" looked like a menu
+  and did nothing.
+
+### Fixed
+
+- In a narrow window, Tab stays inside the open sidebar instead of walking the page
+  behind it.
+- New note shows its ring when you reach it with Tab.
+
 ### Added
 
 - **Read-only share links, server side.** A sync server built with
@@ -25,6 +42,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   row. Models that Ollama runs online are not offered and never sent to.
 - **A Delu Sync server you can run yourself.** One program and one folder, which
   keeps every library over a restart. [How to run it](docs/sync-server.md).
+- **Removing a device changes the key.** In Delu Sync (not yet switched on in
+  released builds), everything saved after a removal uses a new key that the
+  removed device never gets. A device that cannot be given the new key is
+  named before you press and removed with it, and can be added again. An
+  app used with a sync server that is older than it says to update the
+  server.
 - **You see when syncing has stopped.** "Not syncing" appears in the status bar, or
   as a strip on a phone, when Delu Sync waits for you: a removed device, a full
   server, an older copy of the server and so on. Press it for the reason and what

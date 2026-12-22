@@ -2415,7 +2415,8 @@ pub(super) fn gone_strip(id: &str, deleted: bool, cx: &mut Context<MarginView>) 
                 } else {
                     ButtonSize::Xs
                 })
-                .when(cfg!(test), |b| b.debug_selector(|| "note-undo".into()))
+                // tests/e2e clicks it too
+                .debug_selector(|| "note-undo".into())
                 .label("Undo")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();

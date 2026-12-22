@@ -64,6 +64,8 @@ fn delu_prefs(on: bool, root: &std::path::Path) {
         p.delu_keep_both = false;
         p.delu_deleting = false;
         p.delu_server_own = String::new();
+        // The restored-server tests point the app at their server.
+        p.delu_vault_origin = String::new();
         p.delu_stop = None;
     });
 }
@@ -393,7 +395,7 @@ fn section8_git_warning_and_removed(cx: &mut TestAppContext) {
 }
 
 /// The stops of a restored server: the message with its press, the same with
-/// a removed device to deal with first, and the device the server forgot.
+/// a removed device named, and the device the server forgot.
 #[gpui::test]
 fn restored_server_stops_draw(cx: &mut TestAppContext) {
     let _serial = serial_guard();
@@ -611,7 +613,8 @@ mod restored_server {
     use crate::app::render_tests::{draw, open_files, open_page};
     use crate::delu_sync::dsync::test_server::{FakeHttp, FakeServer, ORIGIN};
     use crate::delu_sync::dsync::{
-        DeluFailure, PlatformClock, Ports, delete_vault, platform_random, remove_devices,
+        DeluFailure, EngineCall, PlatformClock, Ports, delete_vault, engine_call, platform_random,
+        platform_state_store,
     };
     use crate::delu_sync::model::Status;
     use crate::delu_sync::ui::SyncUi;
@@ -833,7 +836,7 @@ mod restored_server {
     }
 
     #[gpui::test]
-    fn remove_it_again_then_merge(cx: &mut TestAppContext) {
+    fn merge_and_sync_removes_a_device_that_came_back(cx: &mut TestAppContext) {
         let _serial = serial_guard();
         let mut app = App::open(cx);
         let mut session = create(&app.http, &app.secrets);
@@ -854,31 +857,33 @@ mod restored_server {
             http: Arc::new(app.http.clone()),
             clock: PlatformClock::default(),
         };
-        block_on(remove_devices(
+        block_on(engine_call(
             &ports,
             app.secrets.as_ref(),
-            &config("Laptop"),
+            &platform_state_store(),
+            &crate::delu_sync::prefs::get(),
+            &app.root,
             session.vault_id,
-            std::slice::from_ref(&phone),
+            EngineCall::Remove(vec![delu_sync::client::RemovedDevice {
+                fingerprint: phone.clone(),
+                name: "Pixel 9".into(),
+            }]),
         ))
         .expect("removed");
         app.write("Other.md", "not for the phone\n");
         app.sync();
         app.restore(backup);
         app.sync();
-        let back = |app: &mut App<'_>| {
-            app.ws
-                .read_with(app.cx, |w, _| w.sync.native.delu_returned.clone())
-        };
-        assert_eq!(back(&mut app).len(), 1, "the phone is back");
-        // Nothing is sent while the removal is still under way.
+        let back = app
+            .ws
+            .read_with(app.cx, |w, _| w.sync.native.delu_returned.clone());
+        assert_eq!(back.len(), 1, "the phone is back");
+        // Nothing is sent while a removal is still under way.
         app.cx.update(|_, cx| cx.global_mut::<SyncUi>().busy = true);
         app.press("delu-merge");
         app.assert_stopped();
         app.cx
             .update(|_, cx| cx.global_mut::<SyncUi>().busy = false);
-        app.press("delu-remove-again");
-        assert!(back(&mut app).is_empty());
         app.press("delu-merge");
         app.assert_synced();
         let listed = app.ws.read_with(app.cx, |_, cx| {
@@ -888,6 +893,26 @@ mod restored_server {
                 .any(|d| d.fingerprint == phone)
         });
         assert!(!listed, "the phone stays removed");
+    }
+
+    /// Once the server is seen to, "Sync now" tries again: the stop after an
+    /// unchecked key does not wait for a restart.
+    #[gpui::test]
+    fn sync_now_tries_again_after_an_unchecked_key(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        // As a round leaves it after a key it could not check.
+        set_stop(Some(DeluFailure::UncheckedKey), &app.root);
+        app.ws
+            .update(app.cx, |w, _| w.sync.native.delu_stopped = true);
+        app.write("Other.md", "written since\n");
+        app.press("delu-sync-now");
+        app.assert_synced();
+        assert_eq!(app.ws.read_with(app.cx, |w, _| w.dsync_stop()), None);
     }
 
     #[gpui::test]
@@ -1154,6 +1179,9 @@ mod restored_server {
                 DeluFailure::UpdateNeeded,
                 DeluFailure::DamagedState,
                 DeluFailure::Unreachable,
+                DeluFailure::UncheckedKey,
+                DeluFailure::LeftOut,
+                DeluFailure::NewSigner,
             ] {
                 set_stop(Some(why.clone()), &app.root);
                 app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
@@ -1199,11 +1227,22 @@ mod restored_server {
         let _serial = serial_guard();
         let mut app = App::open(cx);
         app.bind(VaultId::from_bytes([9; 16]));
-        set_stop(Some(DeluFailure::ServerFull), &app.root);
-        for (size, sign) in [
-            ((1100., 820.), "sync-sign"),
-            ((390., 844.), "sync-strip-why"),
-        ] {
+        // A full server's row, the Sync now row under an unchecked key, and the
+        // row that offers to add a left-out device again.
+        for (why, size, sign) in [
+            DeluFailure::ServerFull,
+            DeluFailure::UncheckedKey,
+            DeluFailure::LeftOut,
+            DeluFailure::NewSigner,
+        ]
+        .into_iter()
+        .flat_map(|why| {
+            [
+                (why.clone(), (1100., 820.), "sync-sign"),
+                (why, (390., 844.), "sync-strip-why"),
+            ]
+        }) {
+            set_stop(Some(why.clone()), &app.root);
             app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
             draw(app.cx, &app.ws, size);
             let at = app.cx.debug_bounds(sign).expect("the sign").center();
@@ -1219,6 +1258,18 @@ mod restored_server {
                 row.top() >= px(0.) && row.bottom() <= px(size.1),
                 "{sign}: the row is at {row:?}"
             );
+            let add_again = app.cx.debug_bounds("delu-add-again");
+            assert_eq!(
+                add_again.is_some(),
+                matches!(why, DeluFailure::LeftOut | DeluFailure::NewSigner),
+                "{why:?}, {sign}"
+            );
+            if let Some(button) = add_again {
+                assert!(
+                    row.contains(&button.center()),
+                    "{sign}: the button is in the row"
+                );
+            }
         }
     }
 

@@ -1377,6 +1377,8 @@ pub struct Workspace {
     /// The sidebar tree's keyboard cursor (`tree_keys`), and the row its ring is on this frame.
     pub(crate) tree_cursor: Option<String>,
     pub(crate) tree_lit: Option<String>,
+    /// The sidebar tree's one focus, its Tab stop.
+    pub(crate) tree_focus: FocusHandle,
     /// A folder page's items from the keyboard (`page_keys`).
     pub(crate) page_nav: crate::page_keys::PageNav,
     pub view: View,
@@ -1745,7 +1747,16 @@ impl Workspace {
             quick_field("YYYY/MM", &p.quick_note_path, cx),
             quick_field("YYYYMMDD", &p.quick_note_name, cx),
         );
+        let tree_focus = cx.focus_handle().tab_stop(true);
         let subs = vec![
+            // the keys came to the sidebar's tree: its cursor row is in sight
+            cx.on_focus(&tree_focus, window, |this, window, cx| {
+                let rows = this.tree_rows();
+                if let Some(i) = this.tree_cursor_row(&rows, window) {
+                    this.tree_reveal(i);
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&settings_filter, |_, _, ev: &TextFieldEvent, cx| {
                 if matches!(ev, TextFieldEvent::Changed) {
                     cx.notify();
@@ -2107,6 +2118,7 @@ impl Workspace {
             parts: crate::regions::Parts::new(cx),
             tree_cursor: None,
             tree_lit: None,
+            tree_focus,
             page_nav: crate::page_keys::PageNav::new(cx),
             view: View::Doc,
             folder_page: Default::default(),
@@ -2840,7 +2852,7 @@ impl Workspace {
     ) {
         self.open(id, window, cx);
         if sidebar_keys {
-            window.focus(&self.focus, cx);
+            self.focus_tree(window, cx);
         }
     }
 
@@ -2872,9 +2884,9 @@ impl Workspace {
     /// The keys are on the sidebar or a folder's page (the window itself), not in a page or a field.
     /// Under a confirmation (删除), where they were before it.
     pub(crate) fn sidebar_keys(&self, window: &Window, cx: &App) -> bool {
-        self.focus.is_focused(window)
+        self.tree_has_keys(window)
             || (self.confirm_focus.contains_focused(window, cx)
-                && matches!(&self.confirm_return, Some(Some(f)) if f.upgrade().is_some_and(|f| f == self.focus)))
+                && matches!(&self.confirm_return, Some(Some(f)) if f.upgrade().is_some_and(|f| f == self.focus || f == self.tree_focus)))
     }
 
     /// Shows 正在从 iCloud 下载, reads `path` in the background (the system
@@ -4134,7 +4146,7 @@ impl Workspace {
         }
         // the keys back to the sidebar, as VS Code's Explorer keeps them: ⌘Z right away undoes the rename
         if refocus {
-            window.focus(&self.focus, cx);
+            self.focus_tree(window, cx);
         }
         self.sync_sub_pages(cx);
         cx.notify();
@@ -6622,6 +6634,13 @@ impl Workspace {
             // A press on what takes no input (title bar, page margins, the sidebar's blank
             // space) moves no keys, also the one that brings the window back (#59).
             .holds(&self.focus)
+            // Tab coming to the tree from elsewhere lands on the open page's row, not on one the
+            // arrows walked to earlier (APG: a tree focuses its selected node).
+            .capture_key_down(cx.listener(|w, ev: &KeyDownEvent, window, _| {
+                if ev.keystroke.key == "tab" && !w.tree_focus.is_focused(window) {
+                    w.tree_cursor = None;
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|w, ev: &MouseDownEvent, window, cx| {
@@ -6852,11 +6871,13 @@ impl Workspace {
                 }
                 // the keys on the sidebar: its tree's cursor (`tree_keys`)
                 // ↩ in the Graph opens the note in focus there, not the sidebar cursor's row
-                let graph_enter =
-                    w.view == View::Graph && ev.keystroke.key == "enter" && w.gx.selected.is_some();
+                let graph_enter = w.view == View::Graph
+                    && ev.keystroke.key == "enter"
+                    && w.gx.selected.is_some()
+                    && !w.tree_focus.is_focused(window);
                 if w.view != View::Settings
                     && !graph_enter
-                    && w.focus.is_focused(window)
+                    && w.tree_has_keys(window)
                     && w.tree_key(&ev.keystroke, window, cx)
                 {
                     press_list_key(cx, window, &ev.keystroke.key);

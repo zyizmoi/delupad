@@ -114,6 +114,7 @@ pub struct Button {
     kbd: Option<SharedString>,
     debug: Option<&'static str>,
     report: bool,
+    pointer_only: bool,
 }
 element!(Button, parent);
 
@@ -136,6 +137,7 @@ impl Button {
             kbd: None,
             debug: None,
             report: false,
+            pointer_only: false,
         }
     }
     pub fn primary(id: impl Into<ElementId>) -> Self {
@@ -220,6 +222,12 @@ impl Button {
         self.disabled = on;
         self
     }
+    /// No Tab stop: a tree row's own "+" and "…", which the keyboard reaches from the row (its
+    /// menu), so the tree stays one stop (WAI-ARIA APG, tree view).
+    pub fn pointer_only(mut self) -> Self {
+        self.pointer_only = true;
+        self
+    }
     /// Report this button's painted bounds under its focus handle for scroll-into-view
     /// (`focus::bounds_of`): a scroll container scrolls the focused button into view.
     pub fn report_bounds(mut self) -> Self {
@@ -269,12 +277,13 @@ impl RenderOnce for Button {
             self.editor,
             self.has_popup,
         );
-        let (optical, autofocus, kbd, debug, report) = (
+        let (optical, autofocus, kbd, debug, report, pointer_only) = (
             self.optical,
             self.autofocus,
             self.kbd,
             self.debug,
             self.report,
+            self.pointer_only,
         );
         // a ghost's fills: `muted` (`muted/50` under the pointer in the dark); on a raised surface in the dark, a step up
         let (ghost_hover, ghost_on) = if self.on_wash {
@@ -365,6 +374,8 @@ impl RenderOnce for Button {
             // in the tab order with its ring; a disabled button leaves it (as `disabled` does in a browser)
             let d = if disabled {
                 d
+            } else if pointer_only {
+                super::focus::touch_target(d)
             } else {
                 super::focus::control(
                     d,
@@ -425,7 +436,9 @@ impl RenderOnce for Button {
         });
         // one that shows on hover only (a row's 「…」 and "+", faded by the caller) shows while it has the keys
         match id {
-            Some(id) if !disabled && super::focus::showing(&id, window, cx) => out.opacity(1.),
+            Some(id) if !disabled && !pointer_only && super::focus::showing(&id, window, cx) => {
+                out.opacity(1.)
+            }
             _ => out,
         }
     }

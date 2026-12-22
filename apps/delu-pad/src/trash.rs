@@ -625,6 +625,8 @@ impl Workspace {
             let key = SharedString::from(format!("trash-row-{}", t.id));
             list = list.child(
                 div()
+                    // tests/e2e right-clicks the row
+                    .debug_selector(|| key.to_string())
                     .id(key.clone())
                     .when(phone, |d| d.min_h(px(64.)).py(px(6.)))
                     .when(!phone, |d| d.h(px(56.)))
@@ -1477,6 +1479,7 @@ impl Workspace {
             Button::primary("confirm-ok")
         }
         .label(action)
+        .debug_name("confirm-ok")
         .relative()
         .children(crate::devtools::anchor_probe("confirm-ok"))
         .when(!danger, |b| b.autofocus());

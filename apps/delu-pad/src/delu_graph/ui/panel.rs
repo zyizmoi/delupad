@@ -2324,11 +2324,12 @@ impl Workspace {
                                     .gap(px(2.))
                                     .child(show_el)
                                     .child(keyed(
-                                        icon_btn("cx-close", "dl-x").size(px(40.)).on_click(
-                                            cx.listener(|w, _, window, cx| {
+                                        icon_btn("cx-close", "dl-x")
+                                            .size(px(40.))
+                                            .debug_selector(|| "cx-close".into())
+                                            .on_click(cx.listener(|w, _, window, cx| {
                                                 w.gx_close_panel(window, cx)
-                                            }),
-                                        ),
+                                            })),
                                     )),
                             ),
                     )
