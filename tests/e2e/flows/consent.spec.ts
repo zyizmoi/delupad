@@ -1,4 +1,4 @@
-import { checkMe, click, newNote, spot, state } from '../support/app';
+import { answerSheet, checkMe, newNote, spot, state } from '../support/app';
 import { expect, open, test } from '../support/test';
 
 // Flow 13. No words are sent until the person says yes.
@@ -12,7 +12,7 @@ test('nothing is sent before the yes on the consent sheet', async ({ page, ai, l
   // The sheet is up and unanswered: nothing has left.
   await spot(page, 'consent-not-now');
   expect([...ai.asked, ...ai.cut]).toEqual([]);
-  await click(page, 'consent-not-now');
+  await answerSheet(page, 'consent-not-now');
   // The sheet closes over a few frames; wait for it to be gone before asking again.
   await page.waitForFunction(() => window.__delu!.bounds('consent-sheet') === '');
   await expect.poll(async () => (await state(page)).held).toBe('consent');
@@ -22,7 +22,7 @@ test('nothing is sent before the yes on the consent sheet', async ({ page, ai, l
   await checkMe(page);
   await spot(page, 'consent-turn-on');
   expect([...ai.asked, ...ai.cut]).toEqual([]);
-  await click(page, 'consent-turn-on');
+  await answerSheet(page, 'consent-turn-on');
   await expect.poll(() => ai.asked.length).toBe(1);
   expect(ai.asked[0]).toContain(paragraph);
 });
