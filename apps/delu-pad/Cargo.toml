@@ -194,7 +194,7 @@ wasm-bindgen = "0.2"
 # `hotpatch` on the web: joins the dx dev server's websocket, as dioxus-web does (GPUI's own hot reload is desktop only).
 dioxus-devtools-types = { version = "=0.7.10", optional = true }
 dioxus-cli-config = { version = "=0.7.10", optional = true }
-web-sys = { version = "0.3", features = ["Window", "Navigator", "Location", "Document", "Element", "Request", "Response", "Url", "UrlSearchParams"] }
+web-sys = { version = "0.3", features = ["Window", "Navigator", "Location", "Document", "Element", "Request", "Response", "Url", "UrlSearchParams", "Blob", "BlobPropertyBag", "HtmlElement", "HtmlAnchorElement"] }
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 # Delu Sync QA preview (`__delu.dsyncOpen`, debug-api only): the in-memory
