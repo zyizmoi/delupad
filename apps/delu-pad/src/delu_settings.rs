@@ -4531,7 +4531,6 @@ pub(crate) fn reveal_field_above_keyboard(
     });
 }
 
-/// Scrolls the least amount that shows `b` whole (or its top, when it is taller than the view).
 /// "$1.00" for a limit in cents.
 pub(crate) fn dollars(cents: u32) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)

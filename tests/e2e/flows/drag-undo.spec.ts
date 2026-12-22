@@ -1,10 +1,9 @@
-import { expect, test } from '@playwright/test';
-import { newNote, note, open, words } from '../support/app';
-import { fakeAi } from '../support/fake-ai';
+import { newNote, note, words } from '../support/app';
+import { expect, open, test } from '../support/test';
 
-test('a dragged word moves, and undo puts it back', async ({ page, context, baseURL }) => {
-  await fakeAi(context, new URL(baseURL!).origin);
+test('a dragged word moves, and undo puts it back', async ({ page, library }) => {
   await open(page);
+  library.touched('Essays/Ferry.md');
   const before = 'I walked home slowly after the late train.';
   const after = 'I slowly walked home after the late train.';
   await newNote(page, 'Ferry', before);
