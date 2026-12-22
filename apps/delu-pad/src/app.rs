@@ -2374,16 +2374,16 @@ impl Workspace {
     ) {
         // A note opened before its listing came back (a folder just added opens its first note
         // at once, and the listing is off the main thread) found no row to bind: the rows are
-        // here now, so the open note is bound to its row as it is for any open.
-        let unlisted = self
-            .current
-            .as_ref()
-            .is_some_and(|id| !self.entries.iter().any(|e| &e.id == id));
+        // here now, so the open note is bound to its row as it is for any open. Another path may
+        // have listed it in the meantime, so the reader is asked too, not only the rows.
+        let unbound = self.current.as_ref().is_some_and(|id| {
+            !self.entries.iter().any(|e| &e.id == id) || self.reader.doc.as_ref() != Some(id)
+        });
         self.entries.set(entries);
         self.sort();
         self.refresh_refusals(cx);
         self.load_page_view();
-        if unlisted {
+        if unbound {
             self.bind_listed_row(window, cx);
         }
         self.load_cover = matches!(self.view, View::Default | View::Folder);
@@ -5273,7 +5273,11 @@ impl Workspace {
             doc.title.text,
             crate::settings::tr("（恢复副本）", " (recovered copy)")
         ));
-        match self.store.create_from(&doc) {
+        let from_markdown = self
+            .current
+            .as_ref()
+            .is_some_and(|id| self.store.is_markdown(id));
+        match self.store.create_copy(&doc, from_markdown) {
             Ok(_) => {
                 self.entries.set(self.store.list());
                 self.sort();
@@ -6325,6 +6329,7 @@ impl Workspace {
                 .children(self.render_history_banner(window, cx))
                 .children(self.consent_banner(cx))
                 .children(self.skip_notice(cx))
+                .children(self.old_format_line(cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
                     // sidebar's room while the pane keeps the width it had; layout stays put until the
@@ -7266,7 +7271,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
         cx.spawn(async move |cx| {
             let mut windows = vec![];
             for name in ["A", "B", "C"] {
-                let id = store.create_from(&doc(name)).unwrap();
+                let id = store.create_copy(&doc(name), false).unwrap();
                 let open_id = id.clone();
                 let opened = cx.update(|cx| {
                     cx.open_window(
