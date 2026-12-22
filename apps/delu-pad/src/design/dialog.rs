@@ -9,6 +9,7 @@
 use super::base::{element, under};
 use super::{color, geo, shadow};
 use crate::delu_mobile::insets;
+use crate::window_frame::RoundWindow as _;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -26,6 +27,7 @@ pub fn scrim() -> Div {
         .pl(px(safe.left))
         .pr(px(safe.right))
         .bg(color::overlay())
+        .round_window()
         .flex()
         .items_center()
         .justify_center()
@@ -152,7 +154,7 @@ impl RenderOnce for Dialog {
         let close = close.filter(|_| !alert);
         // A dialog never wider than the window it sits in (UI audit F16: at phone widths the
         // fixed 448/512 card ran off the edge and its text with it).
-        let vp = window.viewport_size();
+        let vp = crate::window_frame::content(window).size;
         let safe = insets::safe();
         let max_w = (f32::from(vp.width) - safe.left - safe.right - 24.).max(240.);
         let max_h = (f32::from(vp.height) - safe.top - safe.bottom - 32.).max(240.);

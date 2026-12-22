@@ -181,14 +181,14 @@ fn page_header_impl(
     let gap0 = f32::from(chrome::gap());
     let show_search = search && !beside && !phone;
     let search_w = if show_search {
-        let pw = f32::from(window.viewport_size().width)
+        let pw = f32::from(crate::window_frame::content(window).size.width)
             - if beside { ws.sidebar_w(window) } else { 0. };
         (if pw >= 1000. { 216. } else { 28. }) + gap0
     } else {
         0.
     };
     let search_el = show_search.then(|| {
-        let pw = f32::from(window.viewport_size().width)
+        let pw = f32::from(crate::window_frame::content(window).size.width)
             - if beside { ws.sidebar_w(window) } else { 0. };
         if pw >= 1000. {
             crate::folder_page::header::palette_trigger(
@@ -215,7 +215,7 @@ fn page_header_impl(
     let new_note_el = show_new.then(|| {
         let touch = crate::delu_mobile::touch_targets();
         let bh = if touch { 44. } else { 28. };
-        let pane_w = f32::from(window.viewport_size().width)
+        let pane_w = f32::from(crate::window_frame::content(window).size.width)
             - if beside { ws.sidebar_w(window) } else { 0. };
         let left_w = page_header_left_w();
         let word = crate::delu_shell::bar_text_w(
@@ -380,7 +380,7 @@ impl Workspace {
         } else {
             let gap = f32::from(crate::shell::chrome::gap());
             let beside = crate::delu_mobile::sidebar_beside(self.layout_seen, self.sidebar_open);
-            let pane_w = f32::from(window.viewport_size().width)
+            let pane_w = f32::from(crate::window_frame::content(window).size.width)
                 - if beside { self.sidebar_w(window) } else { 0. };
             let title_w = crate::delu_shell::bar_text_w(
                 window,
@@ -761,7 +761,7 @@ impl Workspace {
                     "trash-list",
                     &scroll,
                     0.,
-                    crate::design::scroll::WINDOW_R,
+                    crate::design::scroll::window_r(),
                 )),
             ));
         page.into_any_element()
@@ -875,6 +875,9 @@ impl Workspace {
                       _: &ClickEvent,
                       _: &mut Window,
                       cx: &mut Context<Workspace>| {
+                    if w.tab_refuses(cx) {
+                        return;
+                    }
                     if w.store.set_trash_days(n).is_err() {
                         w.show_toast(
                             crate::settings::tr("设置保存失败", "Saving the setting failed"),
@@ -985,6 +988,9 @@ impl Workspace {
     }
 
     pub(crate) fn restore_doc(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         // As `purge_trash`: a restore waits behind a file task or pending tree
         // writes instead of blocking the window thread on their lock (A07-06).
         if self.store.file_task_busy() || self.file_history.busy {
@@ -1051,6 +1057,9 @@ impl Workspace {
     }
 
     fn purge_trash(&mut self, ids: Vec<String>, success: &'static str, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.store.file_task_busy() || self.file_history.busy || ids.is_empty() {
             return;
         }

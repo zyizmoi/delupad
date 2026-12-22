@@ -1409,10 +1409,9 @@ impl Workspace {
                 .text_color(Theme::text())
                 .child(crate::sidebar_drag::row_face(&e).pl(px(10.)))
         });
-        let layer = div()
+        // the card is placed at the pointer: window coordinates
+        let layer = crate::window_frame::window_space(div(), window)
             .id("page-drag-overlay")
-            .absolute()
-            .inset_0()
             .occlude()
             .cursor(CursorStyle::ClosedHand)
             .on_mouse_move(cx.listener(|w, ev: &MouseMoveEvent, _, cx| {
@@ -1426,8 +1425,7 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|w, ev: &MouseUpEvent, window, cx| {
                     let p = ev.position;
-                    let size = window.viewport_size();
-                    if p.x < px(0.) || p.y < px(0.) || p.x >= size.width || p.y >= size.height {
+                    if !crate::window_frame::content(window).contains(&p) {
                         w.cancel_card_drag(cx);
                         return;
                     }

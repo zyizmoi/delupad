@@ -3238,6 +3238,19 @@ impl Editor {
         base.max(crate::delu_mobile::metrics::tail_room())
     }
 
+    /// Where the caret at `p` was painted: its line, or a picture's box.
+    pub(super) fn caret_rect(&self, p: Pos) -> Option<Bounds<Pixels>> {
+        let text = self.cache.borrow().get(&p.block).map(|l| {
+            let at = if self.caret_row_end == Some((p.block, p.offset)) {
+                l.position_at_row_end(p.offset)
+            } else {
+                l.position_for(p.offset)
+            };
+            Bounds::new(at, size(px(2.), l.line_height))
+        });
+        text.or_else(|| self.img.boxes.borrow().get(&p.block).copied())
+    }
+
     /// Applies the pending scroll request against this frame's layout. A
     /// target outside the rendered items is first brought on screen by its
     /// item and refined on the next frame.
@@ -3246,29 +3259,16 @@ impl Editor {
             return;
         };
         let view = self.page.viewport_bounds();
-        let caret_rect = |p: Pos| {
-            self.cache.borrow().get(&p.block).map(|l| {
-                let at = if self.caret_row_end == Some((p.block, p.offset)) {
-                    l.position_at_row_end(p.offset)
-                } else {
-                    l.position_for(p.offset)
-                };
-                Bounds::new(at, size(px(2.), l.line_height))
-            })
-        };
         let (block, target) = match req {
             Reveal::Caret | Reveal::At(_) => match self.core.block_sel {
                 Some(b) => (b.head, self.block_bounds.borrow().get(&b.head).copied()),
                 // A selected image has no text layout: keep its box in view.
                 None => {
                     let h = self.core.sel.head;
-                    (
-                        h.block,
-                        caret_rect(h).or_else(|| self.img.boxes.borrow().get(&h.block).copied()),
-                    )
+                    (h.block, self.caret_rect(h))
                 }
             },
-            Reveal::Find(p) => (p.block, caret_rect(p)),
+            Reveal::Find(p) => (p.block, self.caret_rect(p)),
             Reveal::Block(id) => (id, self.block_bounds.borrow().get(&id).copied()),
         };
         let Some(t) = target else {
@@ -3457,7 +3457,7 @@ impl Editor {
         {
             self.autoscroll = true;
         }
-        if std::mem::take(&mut self.autoscroll) && self.reveal.is_none() {
+        if std::mem::take(&mut self.autoscroll) && self.reveal.is_none() && !self.paging() {
             self.reveal = Some((Reveal::Caret, 0));
         }
         // 打字机模式: a page resized (the window, the sidebar, 专注模式) under a
@@ -3831,6 +3831,10 @@ impl Editor {
                             .detach();
                     }
                     ed.apply_reveal(window);
+                    ed.visible = ed.autoscroll_edges(window, cx);
+                    if ed.page_move.is_some() {
+                        cx.defer_in(window, Editor::land_pages);
+                    }
                 });
             },
         )
@@ -3988,8 +3992,8 @@ impl Render for Editor {
             })
             .map(|(id, _)| *id);
         self.caption_editing = (!self.read_only).then_some(editing).flatten();
-        self.phone =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        self.phone = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
         self.refresh_clash_pairs();
         if let Some((ordinal, first)) = self.clash_open_request.take() {
             self.toggle_clash_menu(ordinal, first, cx);

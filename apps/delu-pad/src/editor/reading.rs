@@ -27,7 +27,9 @@ impl Editor {
     /// 版本历史 snapshot has no editing to switch to, only 返回当前; a file the library cannot
     /// read has no editing to offer at all.
     pub(super) fn read_only_toast(&mut self, cx: &mut Context<Self>) {
-        let t = if self.preview {
+        let t = if crate::app::tab_follower() {
+            crate::design::Toast::new(ToastKind::Info, crate::app::READ_ONLY_TAB)
+        } else if self.preview {
             crate::design::Toast::new(
                 ToastKind::Info,
                 crate::settings::tr("正在查看历史版本", "Viewing an earlier version"),
@@ -72,6 +74,9 @@ impl Editor {
     }
 
     pub fn set_read_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        // A second tab's editor never becomes writable: not from reading mode, history or a
+        // file that reads as text again.
+        let on = on || crate::app::tab_follower();
         if self.read_only == on {
             return;
         }

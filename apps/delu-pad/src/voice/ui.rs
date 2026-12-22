@@ -297,7 +297,10 @@ impl Workspace {
             let (pos, corner) = match self.voice.mic.get() {
                 Some(b) => crate::design::hang(b, crate::design::Align::End, None),
                 None => (
-                    gpui::point(window.viewport_size().width - px(16.), px(52.)),
+                    gpui::point(
+                        crate::window_frame::content(window).right() - px(16.),
+                        crate::window_frame::content(window).top() + px(52.),
+                    ),
                     gpui::Anchor::TopRight,
                 ),
             };

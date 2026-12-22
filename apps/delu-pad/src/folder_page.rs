@@ -1105,11 +1105,11 @@ impl Default for FolderPage {
             // both run down to the window's bottom corner
             grid_scrollbar: Rc::new(crate::design::ScrollBar::corners(
                 0.,
-                crate::design::scroll::WINDOW_R,
+                crate::design::scroll::window_r(),
             )),
             list_scrollbar: Rc::new(crate::design::ScrollBar::corners(
                 0.,
-                crate::design::scroll::WINDOW_R,
+                crate::design::scroll::window_r(),
             )),
             // Manual: the sidebar's order (`Meta::place`), so both lists read the same.
             sort: PageSort::Manual,
@@ -2103,7 +2103,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let grid_scroll = &self.folder_page.folder_grid_scroll;
-        let main_w = f32::from(window.viewport_size().width)
+        let main_w = f32::from(crate::window_frame::content(window).size.width)
             - if self.sidebar_open {
                 self.sidebar_w(window)
             } else {

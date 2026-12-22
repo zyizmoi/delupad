@@ -43,12 +43,13 @@ export async function claimLibraryLock() {
   });
 }
 
-// M3 hand-off: queue for the lock without ifAvailable. When the leader
-// tab goes away the callback runs: `canTake()` (the Rust side's answer,
-// false while this tab holds unsaved edits) decides — a tab that cannot
-// take it releases the lock to the next in line and stays read-only; a
-// clean tab reloads the page, which loads the leader's saved tree and
-// claims the lock as the new leader.
+// M3 hand-off: queue for the lock without ifAvailable. A waiting request is
+// granted once the holder releases it, which closing, reloading or crashing its
+// tab does (https://www.w3.org/TR/web-locks/#termination-of-locks). `canTake()`
+// (the Rust side's answer, false while this tab holds words the person typed)
+// decides — a tab that cannot take it releases the lock to the next in line and
+// stays read-only; a clean tab reloads the page, which loads the leader's saved
+// tree and claims the lock as the new leader.
 export function queueLibraryLeadership(canTake) {
   if (!navigator.locks) return;
   navigator.locks

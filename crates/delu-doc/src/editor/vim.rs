@@ -2,7 +2,8 @@
 //! Flash jump target allocation, operating solely through [`Core`].
 
 use super::core::{
-    Core, DropPlace, EditKind, Pos, Seg, Selection, TITLE, next_grapheme, prev_grapheme, swap_case,
+    Core, DropPlace, EditKind, Pos, Seg, Selection, TITLE, line_bounds, next_grapheme,
+    prev_grapheme, swap_case,
 };
 use crate::model::{Block, BlockKind, RichText};
 use std::ops::Range;
@@ -133,6 +134,8 @@ pub enum VimViewCmd {
     },
     /// Scroll roughly half a viewport up/down.
     HalfPage { down: bool },
+    /// Move the cursor `count` pages down or up (`Ctrl+f` / `Ctrl+b`).
+    Page { down: bool, count: usize },
     /// Open built-in Find bar (`/`).
     OpenFind,
     /// Jump to next/prev Find match (`n` / `N`).
@@ -296,9 +299,9 @@ impl VimState {
         if !self.is_visual() {
             return None;
         }
-        let (a, b) = order_pair_in(units, core.sel.anchor, core.sel.head);
+        let (a, b) = core.ordered_in(units);
         let (start, end) = match self.mode {
-            VimMode::VisualChar => (a, inclusive_visual_end(core, a, b)),
+            VimMode::VisualChar => (a, inclusive_visual_end(core, b)),
             VimMode::VisualLine => (line_start_pos(core, a), line_end_pos(core, b)),
             _ => return None,
         };
@@ -681,6 +684,14 @@ impl VimState {
                 self.clear_pending();
                 VimOutcome::cmd(VimViewCmd::HalfPage { down: false })
             }
+            "f" | "b" => {
+                let count = self.count1();
+                self.clear_pending();
+                VimOutcome::cmd(VimViewCmd::Page {
+                    down: key.key == "f",
+                    count,
+                })
+            }
             "o" if self.mode == VimMode::Normal && self.pending_op.is_none() => {
                 self.clear_pending();
                 VimOutcome::cmd(VimViewCmd::JumpHistory { forward: false })
@@ -771,7 +782,7 @@ impl VimState {
                     }
                     if matches!(self.mode, VimMode::VisualChar | VimMode::VisualLine) {
                         self.mode = VimMode::VisualChar;
-                        let head = prev_pos_in_block(core, range.1);
+                        let head = step_motion(core, range.1, &Motion::Left, false);
                         core.sel = Selection {
                             anchor: range.0,
                             head,
@@ -1127,7 +1138,7 @@ impl VimState {
                 let (start, end) = if linewise {
                     (line_start_pos(core, a), line_end_pos(core, b))
                 } else {
-                    (a, inclusive_visual_end(core, a, b))
+                    (a, inclusive_visual_end(core, b))
                 };
                 let region = visual_region(core, a, b, linewise);
                 self.cmd_buf.clear();
@@ -1326,7 +1337,7 @@ impl VimState {
         range: (Pos, Pos),
         linewise: bool,
     ) -> bool {
-        let (a, b) = order_pair(core, range.0, range.1);
+        let (a, b) = core.order(range.0, range.1);
         match op {
             Operator::Indent | Operator::Outdent => {
                 let indent = op == Operator::Indent;
@@ -1860,7 +1871,7 @@ impl VimState {
             Region::Span { lines, end_col } => {
                 let e = clamp_scope(core, h, down(h, lines));
                 let e = chars(line_start_pos(core, e), end_col);
-                ((h, inclusive_visual_end(core, e, e)), false)
+                ((h, inclusive_visual_end(core, e)), false)
             }
         };
         let changed = self.apply_operator_range(core, op, range, linewise);
@@ -1956,7 +1967,7 @@ impl VimState {
         let dest = Pos::new(target.block, target.range.start);
         if let Some(op) = op {
             let start = core.sel.head;
-            let range = order_pair(core, start, clamp_scope(core, start, dest));
+            let range = core.order(start, clamp_scope(core, start, dest));
             let changed = self.apply_operator_range(core, op, range, false);
             if op == Operator::Change {
                 self.begin_insert(Opener::Keys(vec![]), false);
@@ -2125,13 +2136,6 @@ pub fn compute_flash_targets(
 
 // ------------------------------------------------------------------ helpers
 
-pub fn line_bounds(text: &str, offset: usize) -> (usize, usize) {
-    let off = offset.min(text.len());
-    let start = text[..off].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[off..].find('\n').map_or(text.len(), |i| off + i);
-    (start, end)
-}
-
 fn line_start_pos(core: &Core, p: Pos) -> Pos {
     let Some(t) = core.text_of(p.block) else {
         return Pos::new(p.block, 0);
@@ -2148,20 +2152,7 @@ fn line_end_pos(core: &Core, p: Pos) -> Pos {
     Pos::new(p.block, le)
 }
 
-fn prev_pos_in_block(core: &Core, p: Pos) -> Pos {
-    let Some(t) = core.text_of(p.block) else {
-        return p;
-    };
-    let (ls, _) = line_bounds(&t.text, p.offset);
-    if p.offset > ls {
-        Pos::new(p.block, prev_grapheme(&t.text, p.offset).max(ls))
-    } else {
-        p
-    }
-}
-
-fn inclusive_visual_end(core: &Core, a: Pos, b: Pos) -> Pos {
-    let _ = a;
+fn inclusive_visual_end(core: &Core, b: Pos) -> Pos {
     let Some(t) = core.text_of(b.block) else {
         return b;
     };
@@ -2650,20 +2641,6 @@ fn clamp_scope(core: &Core, from: Pos, p: Pos) -> Pos {
     }
 }
 
-fn order_pair_in(units: &[crate::editor::core::Unit], a: Pos, b: Pos) -> (Pos, Pos) {
-    let ai = units.iter().position(|u| u.id == a.block).unwrap_or(0);
-    let bi = units.iter().position(|u| u.id == b.block).unwrap_or(0);
-    if (ai, a.offset) <= (bi, b.offset) {
-        (a, b)
-    } else {
-        (b, a)
-    }
-}
-
-fn order_pair(core: &Core, a: Pos, b: Pos) -> (Pos, Pos) {
-    order_pair_in(&core.units(), a, b)
-}
-
 /// An operator's range from its motion, and whether it is linewise. An exclusive motion that ends
 /// at the start of a later line ends at the end of the line before instead, and is linewise when
 /// it starts at or before its line's first non-blank (`:help o_v`'s "exclusive-linewise": `d}`,
@@ -2675,7 +2652,7 @@ fn operator_range(
     inclusive: bool,
     linewise: bool,
 ) -> ((Pos, Pos), bool) {
-    let (a, mut b) = order_pair(core, start, end);
+    let (a, mut b) = core.order(start, end);
     if !linewise
         && !inclusive
         && b != a
@@ -2691,7 +2668,7 @@ fn operator_range(
                 .filter(|&i| i > 1)
                 .map(|i| Pos::new(us[i - 1].id, core.len_of(us[i - 1].id)))
         };
-        if let Some(prev) = prev.filter(|p| order_pair(core, a, *p).0 == a) {
+        if let Some(prev) = prev.filter(|p| core.order(a, *p).0 == a) {
             let lw = a.offset <= first_non_blank(core, a).offset;
             return if lw {
                 ((line_start_pos(core, a), line_end_pos(core, prev)), true)
@@ -2728,10 +2705,7 @@ fn visual_region(core: &Core, a: Pos, b: Pos, linewise: bool) -> Region {
     };
     match (linewise, lines) {
         (true, n) => Region::Lines(n),
-        (false, 1) => Region::Chars(graphemes(
-            a,
-            a.offset..inclusive_visual_end(core, b, b).offset,
-        )),
+        (false, 1) => Region::Chars(graphemes(a, a.offset..inclusive_visual_end(core, b).offset)),
         (false, n) => Region::Span {
             lines: n,
             end_col: graphemes(b, bs.offset..b.offset),
@@ -2879,7 +2853,7 @@ fn expand_linewise_delete_in_block(
 }
 
 fn indent_code_lines(core: &mut Core, a: Pos, b: Pos, indent: bool) {
-    let (a, b) = order_pair(core, a, b);
+    let (a, b) = core.order(a, b);
     let Some(t) = core.text_of(a.block).map(|r| r.text.clone()) else {
         return;
     };
@@ -3322,6 +3296,28 @@ mod tests {
         let res = vim.handle_flash_key(&mut core, &VimKey::char(third_label));
         assert_eq!(res, FlashKeyResult::Jumped { changed: true });
         assert_eq!(core.sel.head, Pos::new(id, 12)); // "apricot"
+    }
+
+    /// Vim's page keys ask the view to move the cursor, by the count typed before them.
+    #[test]
+    fn ctrl_f_and_ctrl_b_ask_for_pages() {
+        let mut core = doc_with(&["abcdef"]);
+        let mut vim = VimState::default();
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::ctrl_char('f')).view_cmd,
+            Some(VimViewCmd::Page {
+                down: true,
+                count: 1
+            })
+        );
+        vim.handle_key(&mut core, VimKey::char('3'));
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::ctrl_char('b')).view_cmd,
+            Some(VimViewCmd::Page {
+                down: false,
+                count: 3
+            })
+        );
     }
 
     #[test]

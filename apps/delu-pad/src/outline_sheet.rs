@@ -8,6 +8,7 @@ use crate::design::motion;
 use crate::editor::catalogue::CatEntry;
 use crate::editor::core::TITLE;
 use crate::model::BlockId;
+use crate::window_frame::RoundWindow as _;
 use gpui::{
     Anchor, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
     Styled, div, prelude::FluentBuilder, px,
@@ -86,8 +87,8 @@ impl Workspace {
             return None;
         }
         let leaving = pres.leaving();
-        let vh = f32::from(window.viewport_size().height);
-        let vw = f32::from(window.viewport_size().width);
+        let vh = f32::from(crate::window_frame::content(window).size.height);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         let header_h = 24. + 15.5 * 1.3 + 8.;
         let content_h = header_h + entries.len() as f32 * ROW_H;
         let max_h = vh * MAX_FRACTION;
@@ -119,6 +120,7 @@ impl Workspace {
             .border_t_1()
             .border_color(ink(Token::Rule2))
             .rounded_t(px(crate::delu_mobile::sheet::RADIUS))
+            .round_window_bottom()
             .shadow(crate::design::shadow::popover())
             .overflow_hidden()
             .px(px(18.))
@@ -176,9 +178,10 @@ impl Workspace {
                 .child(
                     gpui::deferred(
                         gpui::anchored()
-                            .position(gpui::point(
-                                px(0.),
-                                px(f32::from(window.viewport_size().height)),
+                            .position(crate::window_frame::at(
+                                window,
+                                0.,
+                                f32::from(crate::window_frame::content(window).size.height),
                             ))
                             .anchor(Anchor::BottomLeft)
                             .child(sheet),

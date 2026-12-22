@@ -388,6 +388,9 @@ fn absent_here(action: &str) -> bool {
         || (action == "voice::Speak" && !cfg!(feature = "voice"))
         || (matches!(action, "workspace::HideApp" | "workspace::Minimize")
             && !cfg!(target_os = "macos"))
+        // only a Mac's Page keys scroll without the caret
+        || (matches!(action, "editor::ScrollPageUp" | "editor::ScrollPageDown")
+            && !cfg!(target_vendor = "apple"))
 }
 
 #[gpui::test]
@@ -608,7 +611,10 @@ fn held_repeating_keys_go_on(cx: &mut TestAppContext) {
         "held, these stop after once: {stopped:?}"
     );
     // every repeating action was tried somewhere
-    let repeating = TABLE.iter().filter(|(a, d)| repeats(a, *d)).count();
+    let repeating = TABLE
+        .iter()
+        .filter(|(a, d)| repeats(a, *d) && !absent_here(a))
+        .count();
     assert_eq!(tried, repeating, "each repeating action was pressed once");
 }
 

@@ -405,6 +405,9 @@ impl Workspace {
     /// 文档), or 新建子文档 under a document or a document with children (#357),
     /// which puts a document without children in a folder of its name first.
     pub fn new_child(&mut self, parent: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some(e) = self.entries.iter().find(|e| e.id == parent) else {
             return;
         };
@@ -500,6 +503,9 @@ impl Workspace {
     /// destination, else at the top level), keep the dialog open, and choose
     /// the new folder as the destination.
     pub(crate) fn move_new_folder(&mut self, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some(parent) = self.move_dlg.as_ref().map(|d| d.target.clone().flatten()) else {
             return;
         };
@@ -545,6 +551,9 @@ impl Workspace {
         target: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         use crate::tree_writes::{PendingMove, TreeWrite};
         let ids: Vec<String> = ids.iter().map(|id| self.row_of(id)).collect();
         let tree = Tree::new(&self.entries);

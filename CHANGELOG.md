@@ -21,6 +21,18 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Dragging a selection next to its own place changes nothing.** Holding words from
+  several paragraphs just beside where they were could cut a paragraph in two and stay
+  stuck like that. Now the note moves only when the words would change order, and the
+  pointer back where you pressed puts everything back.
+- Wide and Full width now widen the page in a window too narrow for them beside the
+  comments: the comments fold to marks in the margin and open under their paragraph.
+- In a narrower window the space beside the text gives way before the text does.
+- Web: when the first of two tabs on a library closes, the second takes over and
+  shows what the first one saved. It used to stay read-only and say it had unsaved
+  edits.
+- Web: the second tab says it is read-only and no longer lets you make, rename, move
+  or delete a note, or reply to a comment, which it could never save.
 - **The Graph and Tensions no longer say Delu reads your notes before it may.** Sorting
   your notes for links happens on your device and now says "Indexing your notes on this
   device". An empty Tensions page, the Graph's first card, the status line and Settings
@@ -31,6 +43,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.
+- Shift+click at the end of a wrapped line leaves the caret on that line.
+- Clicking a passage with a sync conflict no longer selects everything from the old caret to it.
+- After typing, deleting or undoing, the Up and Down keys start from where the caret is, not from an older column.
+- After a long press selects a word on a touch screen, the Up and Down keys move from that word.
+- Closing find no longer leaves selected table cells highlighted over the match.
+- **Page Up and Page Down work in a note.** On a Mac they scroll and leave the caret where
+  it is, and with Option they move it a page; elsewhere they move it a page. Shift selects.
+  In Vim mode, Ctrl+F and Ctrl+B move a page, so off the Mac use / to find.
 - **Android: emoji show.** On Android 13 and later they were empty space, and country
   flags did not show.
 - **A phone on its side: you see what you type.** While the on-screen keyboard is up,
@@ -71,6 +91,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Linux: the window resizes.** Where Delupad draws its own window frame (GNOME,
+  and X11), drag any edge or corner. The window now has rounded corners and a
+  shadow there; a tiled side, and a maximised or full-screen window, stay flat.
+- A double-click on the Delu mark no longer maximises or zooms the window after
+  opening Settings.
 - **Dragged paragraphs show where they will land.** While you hold several
   paragraphs, or parts of them, the note shows them in their new place, as letting
   go leaves it. Words dropped into a folded section open it, and a moved word stays

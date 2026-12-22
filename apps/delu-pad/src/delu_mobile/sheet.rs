@@ -4,6 +4,7 @@
 //! 60 % of the viewport) and full height; swiping down closes it, but from full height it first
 //! drops to content height.
 
+use crate::window_frame::RoundWindow as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -242,6 +243,7 @@ impl RenderOnce for BottomSheet {
             .border_t_1()
             .border_color(delu::color(Token::Rule2))
             .rounded_t(px(RADIUS))
+            .round_window_bottom()
             .shadow(crate::design::shadow::popover())
             .overflow_hidden()
             .pb(px(super::insets::foot(6.)))

@@ -5,6 +5,7 @@
 
 use crate::design::focus::HoldsFocus as _;
 use crate::nav_history::BackLayer;
+use crate::window_frame::RoundWindow as _;
 use delu_graph::{EdgeType, Endpoint, Hop, NoteKey};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -2301,7 +2302,11 @@ impl Workspace {
                     .border_l_1()
                     .border_color(c(Token::Rule))
             })
-            .when(sheet, |d| d.h_full())
+            .when(sheet, |d| d.h_full().round_window_bottom())
+            // focus mode has no status bar under the column: it reaches the window's corner
+            .when(!sheet && self.focus_mode.on(), |d| {
+                d.round_window_at([false, false, false, true])
+            })
             .child(
                 div()
                     .flex_none()
@@ -2388,7 +2393,7 @@ impl Workspace {
         let back_top = if sheet && crate::design::motion::animating() {
             self.back_follow(BackLayer::Connections, window, cx)
                 .map(|p| {
-                    let vh = f32::from(window.viewport_size().height);
+                    let vh = f32::from(crate::window_frame::content(window).size.height);
                     vh * (1. - 0.62) + crate::delu_mobile::sheet::back_dy(p, vh * 0.62)
                 })
         } else {
@@ -2430,7 +2435,7 @@ impl Workspace {
     /// or where even the minimum panel would take room from the text measure (B2-12).
     pub(crate) fn gx_panel_is_sheet(&self, window: &Window) -> bool {
         let layout = crate::delu_mobile::metrics::current();
-        let vw = f32::from(window.viewport_size().width);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         let pane_w =
             crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
         layout == crate::delu_mobile::Layout::Compact || pane_w - PANEL_MIN_W < PANEL_MIN_CONTENT
@@ -2448,7 +2453,7 @@ impl Workspace {
     /// The Graph side panel's width: the same dragged width, clamped to the Graph's pane.
     pub(crate) fn gx_side_w(&self, window: &Window) -> f32 {
         let layout = crate::delu_mobile::metrics::current();
-        let vw = f32::from(window.viewport_size().width);
+        let vw = f32::from(crate::window_frame::content(window).size.width);
         let pane =
             crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
         self.gx_panel_w(pane)
@@ -2819,8 +2824,8 @@ impl Workspace {
                 }
             },
             |ws, x, window, cx| {
-                let vw = f32::from(window.viewport_size().width);
-                ws.connections_width = (vw - x).clamp(PANEL_MIN_W, PANEL_MAX_W);
+                let right = f32::from(crate::window_frame::content(window).right());
+                ws.connections_width = (right - x).clamp(PANEL_MIN_W, PANEL_MAX_W);
                 cx.notify();
             },
             |ws, cx| {

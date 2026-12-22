@@ -4,6 +4,7 @@
 //! Argue-back thread, the reply field and the four actions.
 
 use crate::nav_history::BackLayer;
+use crate::window_frame::RoundWindow as _;
 use delu_annot::State;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -1092,6 +1093,7 @@ impl MarginView {
             .border_t_1()
             .border_color(ink(Token::Rule2))
             .rounded_t(px(22.))
+            .round_window_bottom()
             .shadow(crate::design::shadow::popover())
             .px(px(SHEET_PAD))
             .pt(px(8.))
@@ -1155,7 +1157,7 @@ impl MarginView {
             });
         let el = deferred(
             anchored()
-                .position(point(px(0.), px(vh)))
+                .position(crate::window_frame::at(window, 0., vh))
                 .anchor(Anchor::BottomLeft)
                 .fit_none()
                 .child(
@@ -1381,6 +1383,7 @@ impl MarginView {
                 .border_t_1()
                 .border_color(ink(Token::Rule2))
                 .rounded_t(px(22.))
+                .round_window_bottom()
                 .shadow(crate::design::shadow::popover())
                 .px(px(SHEET_PAD))
                 .pt(px(8.))
@@ -1479,12 +1482,13 @@ impl MarginView {
             };
             let el = deferred(
                 anchored()
-                    .position(point(
-                        px(0.),
+                    .position(crate::window_frame::at(
+                        window,
+                        0.,
                         if full {
-                            px(env.safe.top + 6. + back_dy)
+                            env.safe.top + 6. + back_dy
                         } else {
-                            px(vh + back_dy)
+                            vh + back_dy
                         },
                     ))
                     .anchor(if full {
@@ -1522,7 +1526,7 @@ impl MarginView {
             Some((f32::from(b.top()) - oy, f32::from(b.bottom()) - oy))
         });
         // A card being written stays on screen when its words scroll away or are gone.
-        let pane_h = (f32::from(window.bounds().size.height) - 84.).max(120.);
+        let pane_h = (f32::from(crate::window_frame::content(window).size.height) - 84.).max(120.);
         let writing = replying || (editing && c.is_own());
         let away =
             writing && placed.is_none_or(|(_, bottom)| bottom < 0. || bottom + 12. > pane_h - 40.);

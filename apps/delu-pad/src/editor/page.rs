@@ -62,8 +62,13 @@ struct PageInner {
     measured: usize,
     /// The row at the page's top and the offset into it; `None` is the page's top.
     top: Option<ListOffset>,
+    /// The page's top in the frame last laid out: a reveal moves `top` after its frame.
+    drawn: Option<ListOffset>,
     /// A remeasure's offset, applied once its row is measured.
     pending: Option<Pending>,
+    /// A page key's scroll, applied by the next prepaint: it measures the rows it passes,
+    /// which [`PageState::scroll_by`] would count as nothing.
+    step: Pixels,
     /// The page's bounds in the window, from the last prepaint (zeros before the first).
     viewport: Bounds<Pixels>,
     /// The content width the heights were measured at.
@@ -110,6 +115,12 @@ impl PageState {
         })))
     }
 
+    /// Rows measured at the current width.
+    #[cfg(test)]
+    pub fn measured_rows(&self) -> usize {
+        self.0.borrow().measured
+    }
+
     /// The number of rows.
     pub fn item_count(&self) -> usize {
         self.0.borrow().heights.len()
@@ -118,6 +129,11 @@ impl PageState {
     /// The row at the page's top and the offset into it.
     pub fn logical_scroll_top(&self) -> ListOffset {
         self.0.borrow().top.unwrap_or_default()
+    }
+
+    /// The top the rows on screen were laid out at, which their positions go with.
+    pub fn drawn_top(&self) -> ListOffset {
+        self.0.borrow().drawn.unwrap_or_default()
     }
 
     /// The page's scroll offset in pixels: the rows above the top, and the offset into it.
@@ -175,6 +191,7 @@ impl PageState {
         }
         state.top = Some(top);
         state.pending = None;
+        state.step = px(0.);
     }
 
     /// Scrolls by `distance` pixels, from the page's top as it stands.
@@ -187,6 +204,24 @@ impl PageState {
         let y = (state.prefix(top.item_ix).0 + top.offset_in_item + distance).max(px(0.));
         state.top = Some(state.at_y(y));
         state.pending = None;
+    }
+
+    /// Scrolls by `distance` at the next prepaint, through rows not measured yet. Calls before
+    /// that frame add up.
+    pub fn step(&self, distance: Pixels) {
+        self.0.borrow_mut().step += distance;
+    }
+
+    /// Whether a [`PageState::step`] waits for the next prepaint.
+    pub fn stepping(&self) -> bool {
+        self.0.borrow().step != px(0.)
+    }
+
+    /// The pixels from `from` to `to`, over rows measured since [`PageState::step`].
+    pub fn distance(&self, from: ListOffset, to: ListOffset) -> Pixels {
+        let state = self.0.borrow();
+        let at = |o: ListOffset| state.prefix(o.item_ix).0 + o.offset_in_item;
+        at(to) - at(from)
     }
 
     /// Body text's line height this frame (the editor sets it in its render): a page step
@@ -634,6 +669,21 @@ fn row_space(width: Pixels) -> Size<AvailableSpace> {
     size(AvailableSpace::Definite(width), AvailableSpace::MinContent)
 }
 
+impl NotePageElement {
+    /// Row `ix`'s height at `width`, measuring it when it is not known.
+    fn height_of(&mut self, ix: usize, width: Pixels, window: &mut Window, cx: &mut App) -> Pixels {
+        // The borrow ends before measuring, which needs `borrow_mut`.
+        let known = self.state.0.borrow().known(ix);
+        if let Some(h) = known {
+            return h;
+        }
+        let mut el = (self.render_item)(ix, window, cx);
+        let size = el.layout_as_root(row_space(width), window, cx);
+        self.state.0.borrow_mut().set_height(ix, Some(size.height));
+        size.height
+    }
+}
+
 impl Element for NotePageElement {
     type RequestLayoutState = ();
     type PrepaintState = PagePrepaint;
@@ -690,6 +740,31 @@ impl Element for NotePageElement {
             };
         }
 
+        // A page key's step, through rows that may never have been on screen. The end is held
+        // below, where the page fills from the rows above.
+        let step = std::mem::take(&mut state.0.borrow_mut().step);
+        if step != px(0.) {
+            let mut ix = top.item_ix.min(count);
+            let mut y = top.offset_in_item + step;
+            while y < px(0.) && ix > 0 {
+                ix -= 1;
+                y += self.height_of(ix, width, window, cx);
+            }
+            while ix < count {
+                let h = self.height_of(ix, width, window, cx);
+                if y < h {
+                    break;
+                }
+                y -= h;
+                ix += 1;
+            }
+            top = ListOffset {
+                item_ix: ix,
+                offset_in_item: y.max(px(0.)),
+            };
+            pending = None;
+        }
+
         // Measure the rows just above the page's top, so scrolling back up finds their heights
         // ready (the List measured its leading overdraw the same way).
         {
@@ -697,18 +772,7 @@ impl Element for NotePageElement {
             let mut ix = top.item_ix.min(count);
             while lead < overdraw && ix > 0 {
                 ix -= 1;
-                // The borrow ends before the arm: measuring needs `borrow_mut`.
-                let known = state.0.borrow().known(ix);
-                let h = match known {
-                    Some(h) => h,
-                    None => {
-                        let mut el = (self.render_item)(ix, window, cx);
-                        let size = el.layout_as_root(row_space(width), window, cx);
-                        state.0.borrow_mut().set_height(ix, Some(size.height));
-                        size.height
-                    }
-                };
-                lead += h;
+                lead += self.height_of(ix, width, window, cx);
             }
         }
 
@@ -960,6 +1024,7 @@ impl PageInner {
 
     fn end(&mut self, top: ListOffset, bounds: Bounds<Pixels>) {
         self.top = Some(top);
+        self.drawn = Some(top);
         self.viewport = bounds;
         self.pending = None;
     }

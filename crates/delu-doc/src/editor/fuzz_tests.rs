@@ -2315,7 +2315,7 @@ fn run_vim(seed: u64, keys: usize) {
         }
         if vim.mode == super::vim::VimMode::Normal
             && c.text_of(c.sel.head.block).is_some_and(|t| {
-                let (ls, le) = super::vim::line_bounds(&t.text, c.sel.head.offset);
+                let (ls, le) = super::core::line_bounds(&t.text, c.sel.head.offset);
                 le > ls && c.sel.head.offset >= le
             })
         {
