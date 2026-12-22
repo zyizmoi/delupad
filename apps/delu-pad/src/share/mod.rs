@@ -12,9 +12,6 @@ mod panel;
 mod send;
 mod words;
 
-#[cfg(test)]
-mod tests;
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -159,6 +156,12 @@ impl Sharing {
         }
         cx.notify();
         cx.refresh_windows();
+    }
+
+    /// Sends requests through `http`: a test's wire to its own server.
+    #[cfg(test)]
+    pub(crate) fn set_http(&mut self, http: Http) {
+        self.http = Some(http);
     }
 
     /// The server in use.

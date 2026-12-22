@@ -102,6 +102,8 @@ mod safe_areas;
 mod region_counts;
 
 mod settings;
+#[cfg(not(target_os = "android"))]
+mod share;
 
 mod sidebar;
 mod similar_load;
