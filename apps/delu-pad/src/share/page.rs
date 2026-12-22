@@ -259,7 +259,7 @@ impl Workspace {
         let server_rows = match &server {
             None => vec![
                 row("Address", None, field("share-address", &address_field)).into_any_element(),
-                password_row("The one your server was set up with.", cx),
+                password_row("Your server says where to find it when it starts.", cx),
             ],
             Some(address) => {
                 let mut rows = vec![

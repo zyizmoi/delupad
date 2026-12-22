@@ -252,10 +252,11 @@ impl Workspace {
         }
         let days = panel.days;
         let pictures = panel.holds.as_ref().map_or(0, |h| h.pictures);
+        // Said before the press: what goes, then what stays.
         let sent = match pictures {
-            0 => "Sent: the title and text.".to_owned(),
-            1 => "Sent: the title, text and 1 picture.".to_owned(),
-            n => format!("Sent: the title, text and {n} pictures."),
+            0 => "Sends the title and text.".to_owned(),
+            1 => "Sends the title, text and 1 picture.".to_owned(),
+            n => format!("Sends the title, text and {n} pictures."),
         };
         let unread = panel
             .holds
@@ -280,13 +281,14 @@ impl Workspace {
                     .gap(px(4.))
                     .child(muted(sent))
                     .child(muted(
-                        "Not sent: comments, properties, linked notes and attached files.",
+                        "Does not send comments, properties, linked notes or attached files.",
                     ))
                     .when(web, |d| {
                         d.child(muted("Pictures from the web show as a placeholder."))
                     })
                     .when_some(unread, |d, s| d.child(text(s))),
             )
+            .child(muted("How long the link works"))
             .child(
                 Segmented::new()
                     .named("share-days")
