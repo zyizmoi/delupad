@@ -1,6 +1,6 @@
 # Delupad beta: tester guide
 
-Thank you for testing Delupad. The beta runs on **macOS, Linux and Android**. These are tester builds from outside the app stores (ad-hoc signed on Mac, not notarized), so your device may ask you to confirm the first launch or the install. That is expected.
+Thank you for testing Delupad. The beta runs on **macOS and Linux**. Android is experimental: you [build it from source](../development/android.md). The Mac and Linux files are tester builds from outside the app stores (ad-hoc signed on Mac, not notarized), so your computer may ask you to confirm the first launch. That is expected.
 
 Your build stamp looks like `0.2.0-beta.3+20261217T0600Z`: the version, then the build time. It is in **Settings → About**. Include it in every bug report.
 
@@ -8,7 +8,7 @@ Your build stamp looks like `0.2.0-beta.3+20261217T0600Z`: the version, then the
 
 - Test with a **copy** of a notes folder, or a fresh folder. Keep your original backed up until you trust the build.
 - A new install suggests a `Documents/Delupad/notes` folder. On a Mac that is inside the app's own space (`~/Library/Containers/app.delu.pad/Data/Documents/Delupad/notes`), not the Documents folder you see in Finder. The first screen lets you **Choose another place…** or **Use a folder I already have…**.
-- On a Mac or on Linux, use the one-line installer below. For Android, download the `.apk` from the [GitHub releases page](https://github.com/zyizmoi/delupad/releases).
+- On a Mac or on Linux, use the one-line installer below. For Android, see [Android](#android-experimental).
 
 ## Install on macOS or Linux (one line, recommended)
 
@@ -31,7 +31,7 @@ To install a particular release instead of the latest, set `DELU_BETA_TAG` to it
 There is no in-app updater, so updating means installing the new build over the old one. Quit Delupad first.
 
 - **Mac and Linux:** run the one-line installer again.
-- **Android:** download the new `.apk` from the GitHub releases page and install it over the old app. If Android refuses, [open an issue](https://github.com/zyizmoi/delupad/issues) and wait for an answer **before** you uninstall anything, because uninstalling deletes the notes kept inside the app.
+- **Android:** build the new version and install it over the old one. If Android refuses, [open an issue](https://github.com/zyizmoi/delupad/issues) and wait for an answer **before** you uninstall anything, because uninstalling deletes the notes kept inside the app.
 
 Then check the stamp in **Settings → About**.
 
@@ -63,13 +63,11 @@ If it cannot mount (no FUSE), extract it and run the extracted app:
 ./squashfs-root/AppRun
 ```
 
-## Install on Android
+## Android (experimental)
 
-You need Android 8 or newer on a 64-bit ARM processor.
+There is no Android download for now. [Build it from source](../development/android.md) for a device with Android 8 or newer and a 64-bit ARM processor. Read the known problems at the top of that page first.
 
-1. On the device, download the `.apk` from the [GitHub releases page](https://github.com/zyizmoi/delupad/releases) and open it.
-2. Android asks you to allow installs from the app you opened it with. Allow it, go back and choose **Install**. Play Protect may also ask you to confirm.
-3. Open Delupad.
+If you installed the Android app from 0.2.0-beta.5, your own build cannot install over it, because it is signed with a different key. Export your notes before you uninstall the old app.
 
 Your notes are kept inside the app, so **uninstalling Delupad on Android deletes them**. To work with a folder that stays on the device, use **Add folder**.
 
