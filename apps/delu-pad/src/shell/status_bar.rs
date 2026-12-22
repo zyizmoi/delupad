@@ -43,7 +43,7 @@ pub(crate) fn pulse(elapsed: Duration) -> Option<Pulse> {
 pub(super) fn build(
     w: &mut Workspace,
     window: &mut Window,
-    _: &mut Context<Workspace>,
+    cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let touch = crate::delu_mobile::touch_targets();
     let safe = if touch {
@@ -59,7 +59,7 @@ pub(super) fn build(
         .overflow_hidden()
         .bg(crate::editor_theme::Theme::bg_body())
         .debug_selector(|| "region-status-bar".into())
-        .child(w.delu_status_bar(safe, window))
+        .child(w.delu_status_bar(safe, window, cx))
         .into_any_element()
 }
 

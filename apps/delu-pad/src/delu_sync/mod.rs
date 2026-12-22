@@ -22,6 +22,7 @@ pub(crate) mod capability;
 pub(crate) mod gate;
 pub(crate) mod link;
 pub(crate) mod model;
+pub(crate) mod notice;
 pub(crate) mod prefs;
 pub(crate) mod similar_model;
 
@@ -183,25 +184,18 @@ pub(crate) struct Native {
     pub(crate) delu_ports: Option<dsync::Ports>,
     /// The library Delu Sync already opened a round for this run.
     pub(crate) delu_started_for: Option<std::path::PathBuf>,
-    /// The server refused this device as removed (mockup section 8 panel).
-    pub(crate) delu_removed: bool,
     /// Terminal stop until the person toggles Delu Sync off and on: set when
     /// the server reports this device removed, or the vault's version is
     /// newer than this build understands. No rounds (and no signed requests)
     /// run while set (M2).
     pub(crate) delu_stopped: bool,
-    /// Stopped because the server went back in time: the removed devices it
-    /// lists again. The Settings block offers Merge and sync.
-    pub(crate) delu_went_back: Option<Vec<delu_sync::client::RemovedDevice>>,
-    /// Stopped until this device is added again: the server has no record of
-    /// it, or it was left out of a key change.
-    pub(crate) delu_unknown_device: bool,
+    /// While stopped on a server that went back in time: the removed devices
+    /// it lists again.
+    pub(crate) delu_returned: Vec<delu_sync::client::RemovedDevice>,
     /// Consecutive failed rounds, for the retry backoff (reset on success).
     pub(crate) delu_failures: u32,
-    /// H2: the last round paused on a mass delete (empty-looking folder),
-    /// with the number of files it would have deleted; the Settings block
-    /// offers restore / confirm-intended until then.
-    pub(crate) delu_mass_paused: Option<usize>,
+    /// Whether the phone's "Not syncing" strip is up (`notice`).
+    pub(crate) delu_strip: notice::StripLatch,
     /// H2: the person confirmed this round's deletions are intended; taken
     /// by the next round only (one round, never a standing disarm).
     pub(crate) delu_allow_mass_next: bool,
