@@ -4,7 +4,6 @@ use delu_graph::{EdgeId, EdgeType, Endpoint, Tension};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use super::Mode;
 use super::atoms::{btn, btn_primary, c, kbd_s, mono, sample};
 use super::compare::Side;
 use super::paint::plum;
@@ -161,7 +160,7 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    /// The view row of Tensions: scope, sort, move keys (spec 6.12).
+    /// The view row of Tensions: scope, the order, move keys (spec 6.12).
     pub(crate) fn gx_view_row(&self, cx: &mut Context<Self>) -> Div {
         let only = self.gx.only_this;
         let one = |label: &'static str, on: bool, v: bool, cx: &mut Context<Self>| {
@@ -201,29 +200,13 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        let dd = |label: &str| {
-            div()
-                .h(px(26.))
-                .pl(px(10.))
-                .pr(px(6.))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .rounded_full()
-                .border_1()
-                .border_color(c(Token::Rule2))
-                .text_size(px(12.))
-                .font_weight(FontWeight(550.))
-                .child(label.to_owned())
-                .child(icon("dl-chev-d", 16., c(Token::Ink3)))
-        };
         let plain = |s: &str| {
             div()
                 .text_size(px(12.))
                 .text_color(c(Token::Ink3))
                 .child(s.to_owned())
         };
-        let mut row = div()
+        let row = div()
             .h(px(36.))
             .flex_none()
             .flex()
@@ -249,16 +232,10 @@ impl Workspace {
                         .child(one("Only this note", only, true, cx)),
                 )
                 .picks(),
-            );
-        row = if self.gx.mode == Mode::Tensions {
-            row.child(div().w(px(10.)))
-                .child(plain("Sorted"))
-                .child(dd("Most recent first"))
-        } else {
-            row.child(div().w(px(10.)))
-                .child(plain("Connection"))
-                .child(dd("All"))
-        };
+            )
+            .child(div().w(px(10.)))
+            // one order, so plain words: the design's chip had no other to offer
+            .child(plain("Sorted: most recent first"));
         row.child(div().flex_1()).child(
             div()
                 .flex()
