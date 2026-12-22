@@ -24,6 +24,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- A line break in front of a block id (`^abc` at the end of a line) is no longer
+  lost when the note is saved, and nor is a tab there.
 - Connections: every connection now sits under one heading and one filter chip,
   so the counts add up. Disagreements are Tensions; notes you linked or related
   yourself are Links; everything else is Similar. The Graph's Links, Similar and
