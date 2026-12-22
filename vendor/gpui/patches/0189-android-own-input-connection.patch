@@ -27,7 +27,7 @@ index 268f0b2390002f2701c498a65fb5bba6a9d6af70..bd0342b1eb16a7d28872237bbb935e14
  mod performance_hint;
 diff --git a/crates/gpui_platform_android/src/android/ime_queue.rs b/crates/gpui_platform_android/src/android/ime_queue.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..de678aebae0cf274386a721ad502e0e0631c6f50
+index 0000000000000000000000000000000000000000..ea7ca95e295c1c5928f09c83df3193123cd51d43
 --- /dev/null
 +++ b/crates/gpui_platform_android/src/android/ime_queue.rs
 @@ -0,0 +1,186 @@
@@ -218,7 +218,7 @@ index 0000000000000000000000000000000000000000..de678aebae0cf274386a721ad502e0e0
 +    }
 +}
 diff --git a/crates/gpui_platform_android/src/android/input.rs b/crates/gpui_platform_android/src/android/input.rs
-index d72338b1f11f8b1a89052c1f80c93f6e6f050702..88f0e47016308e1a82ad6ad75b64dce8037a4536 100644
+index d72338b1f11f8b1a89052c1f80c93f6e6f050702..96fbc7a50ac09a5f4a7249a8966ea32a38b4b606 100644
 --- a/crates/gpui_platform_android/src/android/input.rs
 +++ b/crates/gpui_platform_android/src/android/input.rs
 @@ -7,7 +7,7 @@
@@ -457,7 +457,7 @@ index bedda72b91d4b64f4e1e950879edecd1fcea997c..edef6c5ac852ba6205319c187b047a56
                  due = true;
                  drew_since_vsync = false;
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f2b79bf28 100644
+index ba9b3fec0d5a557341dc98489edf4ec25831ed00..0215189c3fabb2e0dc526e775fcb3c8c2153c191 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
 @@ -8,11 +8,11 @@ use std::{
@@ -580,7 +580,27 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
              }),
              callbacks: RefCell::new(WindowCallbacks::default()),
              gpu_context,
-@@ -571,16 +558,176 @@ impl AndroidWindow {
+@@ -521,6 +508,19 @@ impl AndroidWindow {
+             if state.insets == insets {
+                 return;
+             }
++            // delu 0189: the system also raises the keyboard by itself (Gboard does when a key
++            // event reaches it). The inset is the ground truth both ways, as in
++            // `note_system_keyboard`: without this, a later hide or a focus that left found
++            // `keyboard_visible` false and the keyboard stayed on screen.
++            if !state.keyboard_visible
++                && state.insets.ime.bottom <= px(0.)
++                && insets.ime.bottom > px(0.)
++            {
++                state.keyboard_visible = true;
++                state.keyboard_dismissed = false;
++                state.ime_inset_seen = true;
++                state.ime_hidden_ticks = 0;
++            }
+             state.insets = insets.clone();
+         log::info!(
+             "window insets: safe={:?} ime={:?}",
+@@ -571,16 +571,176 @@ impl AndroidWindow {
                      self.dispatch_input(event);
                  }
              }
@@ -760,7 +780,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
      /// The system Back action no longer arrives as a key event: the host
      /// Activity's `OnBackPressedCallback` owns it (delu 0151, queued through
      /// `back_dispatch` and run by [`Self::drain_back_events`]). A Back key
-@@ -655,187 +802,6 @@ impl AndroidWindow {
+@@ -655,187 +815,6 @@ impl AndroidWindow {
          });
      }
  
@@ -948,7 +968,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
      /// Whether GPUI has another frame to draw. The platform loop arms the display's frame clock
      /// while it is true; `schedule_frame` and the platform waker set it.
      pub(crate) fn has_frame_demand(&self) -> bool {
-@@ -904,11 +870,6 @@ impl AndroidWindow {
+@@ -904,11 +883,6 @@ impl AndroidWindow {
      }
  
      pub(crate) fn take_input_handler_inner(&self) -> Option<PlatformInputHandler> {
@@ -960,7 +980,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
          self.state.borrow_mut().input_handler.take()
      }
  
-@@ -936,7 +897,7 @@ impl AndroidWindow {
+@@ -936,7 +910,7 @@ impl AndroidWindow {
              if state.ime_hidden_ticks >= 2 {
                  state.keyboard_visible = false;
                  state.keyboard_dismissed = true;
@@ -969,7 +989,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
                  state.ime_inset_seen = false;
                  state.ime_hidden_ticks = 0;
              }
-@@ -984,7 +945,7 @@ impl AndroidWindow {
+@@ -984,7 +958,7 @@ impl AndroidWindow {
              && self.state.borrow().input_handler.is_some()
          {
              self.state.borrow_mut().ime_needs_push = false;
@@ -978,7 +998,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
          }
          let want_visible = self.state.borrow().input_handler.is_some()
              && !self.state.borrow().keyboard_dismissed;
-@@ -1007,7 +968,7 @@ impl AndroidWindow {
+@@ -1007,7 +981,7 @@ impl AndroidWindow {
          }
          if want_visible == already_visible {
              if want_visible {
@@ -987,7 +1007,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
              }
              return;
          }
-@@ -1023,81 +984,52 @@ impl AndroidWindow {
+@@ -1023,81 +997,52 @@ impl AndroidWindow {
                  state.ime_hidden_ticks = 0;
                  state.ime_needs_push = false;
              }
@@ -1097,7 +1117,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
          }
      }
  }
-@@ -1108,7 +1040,13 @@ impl AndroidWindow {
+@@ -1108,7 +1053,13 @@ impl AndroidWindow {
      pub(crate) fn set_text_input_configuration_inner(&self, configuration: &TextInputConfiguration) {
          use android_activity::input::{InputType, TextInputAction};
          use gpui::{Autocapitalize, TextInputAction as Action};
@@ -1112,7 +1132,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
          if configuration.autocorrect {
              input_type |= InputType::TYPE_TEXT_FLAG_AUTO_CORRECT;
          }
-@@ -1130,40 +1068,12 @@ impl AndroidWindow {
+@@ -1130,40 +1081,12 @@ impl AndroidWindow {
              Action::Send => TextInputAction::Send,
              _ => TextInputAction::None,
          };
@@ -1156,7 +1176,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..e56ee1f34665a7eab36688a2fcc2017f
  /// Invoke a callback on the window's `WindowCallbacks` while making sure no
  /// `state` borrow is live. The user-supplied callback may re-enter the
  /// window's `PlatformWindow` methods, which all read `self.state`; without
-@@ -1471,7 +1381,7 @@ impl PlatformWindow for AndroidWindow {
+@@ -1471,7 +1394,7 @@ impl PlatformWindow for AndroidWindow {
              let mut state = self.state.borrow_mut();
              state.keyboard_dismissed = true;
              state.ime_hide_pending = state.keyboard_visible;

@@ -508,6 +508,19 @@ impl AndroidWindow {
             if state.insets == insets {
                 return;
             }
+            // delu 0189: the system also raises the keyboard by itself (Gboard does when a key
+            // event reaches it). The inset is the ground truth both ways, as in
+            // `note_system_keyboard`: without this, a later hide or a focus that left found
+            // `keyboard_visible` false and the keyboard stayed on screen.
+            if !state.keyboard_visible
+                && state.insets.ime.bottom <= px(0.)
+                && insets.ime.bottom > px(0.)
+            {
+                state.keyboard_visible = true;
+                state.keyboard_dismissed = false;
+                state.ime_inset_seen = true;
+                state.ime_hidden_ticks = 0;
+            }
             state.insets = insets.clone();
         log::info!(
             "window insets: safe={:?} ime={:?}",
