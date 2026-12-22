@@ -1,0 +1,127 @@
+web: the browser paste keys reach the page, and the paste carries its HTML
+
+A handled keydown is cancelled, and a cancelled Cmd+V or Ctrl+V fires no paste event, the only
+way a page is handed the clipboard without asking. An app that binds Paste got nothing. The paste
+keys now keep their default, and both the paste event and the async read set the text/html flavour
+on the string entry.
+
+diff --git a/crates/gpui_platform_web/src/events.rs b/crates/gpui_platform_web/src/events.rs
+index 84a2a2c020737618418a2c3bac40314f5bb60bea..258bd6b745852b5bb4457068f763b15681832438 100644
+--- a/crates/gpui_platform_web/src/events.rs
++++ b/crates/gpui_platform_web/src/events.rs
+@@ -778,7 +778,11 @@ impl WebWindowInner {
+ 
+             if let Some(result) = result {
+                 if !result.propagate {
+-                    event.prevent_default();
++                    // delu: the browser's paste keys keep their default: cancelled, no `paste`
++                    // event fires, the only way the page is handed the clipboard without asking.
++                    if !is_paste_keys(&event, &modifiers) {
++                        event.prevent_default();
++                    }
+                     this.schedule_ime_mirror_sync();
+                     return;
+                 }
+@@ -1099,6 +1103,15 @@ impl WebWindowInner {
+                 .get_data("text/plain")
+                 .ok()
+                 .filter(|text| !text.is_empty());
++            // delu: the formatted flavour beside the text
++            let text = text.map(|text| {
++                let mut string = ClipboardString::new(text);
++                string.html = clipboard_data
++                    .get_data("text/html")
++                    .ok()
++                    .filter(|html| !html.is_empty());
++                string
++            });
+ 
+             // File handles must be collected synchronously: the browser
+             // clears `clipboardData`'s item list once this handler returns,
+@@ -1128,7 +1141,9 @@ impl WebWindowInner {
+             if image_files.is_empty() {
+                 if let Some(text) = text {
+                     this.with_input_handler(|handler| {
+-                        handler.paste(ClipboardItem::new_string(text));
++                        handler.paste(ClipboardItem {
++                            entries: vec![ClipboardEntry::String(text)],
++                        });
+                     });
+                 }
+                 return;
+@@ -1138,7 +1153,7 @@ impl WebWindowInner {
+             wasm_bindgen_futures::spawn_local(async move {
+                 let mut entries = Vec::new();
+                 if let Some(text) = text {
+-                    entries.push(ClipboardEntry::String(ClipboardString::new(text)));
++                    entries.push(ClipboardEntry::String(text));
+                 }
+                 for (format, file) in image_files {
+                     match crate::platform::read_blob_bytes(&file).await {
+@@ -1410,6 +1425,15 @@ fn is_modifier_only_key(key: &str) -> bool {
+ /// or accented characters), so only Command and Control disqualify. Elsewhere,
+ /// plain Alt is a shortcut modifier, but AltGr is reported by browsers as
+ /// control+alt and `event.key()` then carries the composed character.
++/// delu: ⌘V or Ctrl+V (with or without Shift), and Shift+Insert.
++fn is_paste_keys(event: &web_sys::KeyboardEvent, modifiers: &Modifiers) -> bool {
++    let key = dom_key_to_gpui_key(event);
++    if key == "insert" {
++        return modifiers.shift && !modifiers.control && !modifiers.platform && !modifiers.alt;
++    }
++    key == "v" && (modifiers.control != modifiers.platform) && !modifiers.alt
++}
++
+ fn keystroke_inserts_text(modifiers: &Modifiers, is_mac: bool) -> bool {
+     if is_mac {
+         !modifiers.platform && !modifiers.control
+diff --git a/crates/gpui_platform_web/src/platform.rs b/crates/gpui_platform_web/src/platform.rs
+index b4da5976f40d38f5a8660545e80ec2af831760ca..b9d4cdc5c88f2825bceccccfe6cb89b63059a474 100644
+--- a/crates/gpui_platform_web/src/platform.rs
++++ b/crates/gpui_platform_web/src/platform.rs
+@@ -659,14 +659,16 @@ impl Platform for WebPlatform {
+             let mut saw_unsupported_type = false;
+             for item in js_sys::Array::from(&items).iter() {
+                 let item: web_sys::ClipboardItem = item.unchecked_into();
++                // delu: the formatted flavour, set on the text once both are read
++                let mut html = None;
+                 for mime_type in item.types().iter() {
+                     let Some(mime_type) = mime_type.as_string() else {
+                         continue;
+                     };
+                     // Only fetch blobs for types we can convert; copies from
+-                    // other web apps routinely carry `text/html` and
+-                    // `web application/...` custom formats whose `getType`
+-                    // fetches would be wasted or rejected.
++                    // other web apps routinely carry `web application/...`
++                    // custom formats whose `getType` fetches would be wasted or
++                    // rejected.
+                     if mime_type == "text/plain" {
+                         match read_clipboard_item_text(&item, &mime_type).await {
+                             Ok(text) if !text.is_empty() => {
+@@ -675,6 +677,11 @@ impl Platform for WebPlatform {
+                             Ok(_) => {}
+                             Err(error) => log_clipboard_entry_error(&mime_type, &error),
+                         }
++                    } else if mime_type == "text/html" {
++                        match read_clipboard_item_text(&item, &mime_type).await {
++                            Ok(page) => html = Some(page).filter(|page| !page.is_empty()),
++                            Err(error) => log_clipboard_entry_error(&mime_type, &error),
++                        }
+                     } else if let Some(format) = ImageFormat::from_mime_type(&mime_type) {
+                         match read_clipboard_item_bytes(&item, &mime_type).await {
+                             Ok(bytes) => {
+@@ -687,6 +694,14 @@ impl Platform for WebPlatform {
+                         saw_unsupported_type = true;
+                     }
+                 }
++                if let Some(page) = html
++                    && let Some(ClipboardEntry::String(text)) = entries
++                        .iter_mut()
++                        .rev()
++                        .find(|entry| matches!(entry, ClipboardEntry::String(_)))
++                {
++                    text.html = Some(page);
++                }
+             }
+             if !entries.is_empty() {
+                 Ok(Some(ClipboardItem { entries }))

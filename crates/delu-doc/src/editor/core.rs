@@ -8151,6 +8151,88 @@ impl Core {
         true
     }
 
+    /// `---`, `key: value` lines and `---` typed at the top of the page: taken out of it as the
+    /// note's front matter, with one Undo step that brings them back. To be asked just after
+    /// `markdown_divider` made the closing one, and only for a note with no front matter yet.
+    pub fn take_front_matter(&mut self) -> bool {
+        let Some((end, now)) = self.typed_front_matter() else {
+            return false;
+        };
+        let was = self.doc.front.take().map_or_else(String::new, |f| f.was);
+        // Every step before this one holds the lines in the page: none in the file.
+        let undone = TypedFront {
+            was: now.clone(),
+            now: String::new(),
+        };
+        for step in &mut self.undo {
+            std::sync::Arc::make_mut(step).doc.front = Some(undone.clone());
+        }
+        self.doc.front = Some(undone);
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        self.doc.blocks.drain(..=end);
+        self.doc.front = Some(TypedFront { was, now });
+        self.sel = Selection::caret(Pos::new(self.doc.blocks[0].id, 0));
+        true
+    }
+
+    /// The index of the divider the caret sits under and the front matter the page opens with,
+    /// when every line between the first block's divider and that one reads as YAML.
+    fn typed_front_matter(&self) -> Option<(usize, String)> {
+        // One front matter to a note.
+        if self.doc.front.as_ref().is_some_and(|f| !f.now.is_empty()) {
+            return None;
+        }
+        let blocks = &self.doc.blocks;
+        let caret = blocks.iter().position(|b| b.id == self.sel.head.block)?;
+        let end = caret.checked_sub(1)?;
+        let divider = |b: &Block| b.kind == BlockKind::Divider && b.children.is_empty();
+        if end < 2 || !divider(&blocks[0]) || !divider(&blocks[end]) {
+            return None;
+        }
+        // Words as typed: no styles, no objects, no links but an address shown as itself.
+        let plain = |b: &Block| {
+            b.children.is_empty()
+                && b.text.spans().all(|(r, m)| {
+                    m.link.as_deref().is_none_or(|l| l == &b.text.text[r])
+                        && Marks {
+                            link: None,
+                            ..m.clone()
+                        } == Marks::default()
+                })
+        };
+        let key_line = |line: &str| {
+            let (key, value) = line.split_once(':')?;
+            // (a key starts with a small letter: `Note: this matters` is a sentence)
+            let key_ok = key.starts_with(|c: char| c.is_ascii_lowercase())
+                && key
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+            (key_ok && (value.is_empty() || value.starts_with(' ')))
+                .then(|| value.trim().is_empty())
+        };
+        let mut lines = vec![];
+        // Whether a list item may come next: under a key with no value of its own.
+        let mut open = false;
+        for b in &blocks[1..end] {
+            match &b.kind {
+                BlockKind::Text if b.text.is_empty() && b.children.is_empty() => {}
+                BlockKind::Text if plain(b) => {
+                    for line in b.text.text.split('\n') {
+                        let line = line.trim_end();
+                        open = key_line(line)?;
+                        lines.push(line.to_string());
+                    }
+                }
+                BlockKind::Bullet if open && plain(b) && !b.text.text.contains('\n') => {
+                    lines.push(format!("  - {}", b.text.text.trim()));
+                }
+                _ => return None,
+            }
+        }
+        (!lines.is_empty()).then(|| (end, format!("---\n{}\n---\n", lines.join("\n"))))
+    }
+
     /// A URL followed by a typed space becomes a link (`http(s)://…`, `www.…`).
     pub fn autolink(&mut self) -> bool {
         let p = self.sel.head;
@@ -11040,6 +11122,61 @@ mod tests {
                 c.markdown_divider();
             }
             c.markdown_inline_shortcut();
+        }
+    }
+
+    /// `---`, `key: value` lines and `---` typed at the top of a note are its front matter.
+    #[test]
+    fn front_matter_typed_at_the_top_is_kept() {
+        let mut c = doc("<title>T</title><p></p>");
+        let first = c.doc.blocks[0].id;
+        c.sel = Selection::caret(Pos::new(first, 0));
+        typed(&mut c, "---");
+        typed(&mut c, "title: Front matter test");
+        c.enter();
+        typed(&mut c, "tags: qa");
+        c.enter();
+        typed(&mut c, "---");
+        let typed_blocks = c.doc.blocks.clone();
+        assert!(c.take_front_matter());
+        let front = "---\ntitle: Front matter test\ntags: qa\n---\n";
+        let kept = c.doc.front.clone().unwrap();
+        assert_eq!((kept.was.as_str(), kept.now.as_str()), ("", front));
+        assert_eq!(c.doc.blocks.len(), 1);
+        assert_eq!(c.sel, Selection::caret(Pos::new(c.doc.blocks[0].id, 0)));
+        // One Undo: exactly what was typed, and nothing for the file.
+        c.undo();
+        assert_eq!(c.doc.blocks, typed_blocks);
+        let back = c.doc.front.clone().unwrap();
+        assert_eq!((back.was.as_str(), back.now.as_str()), (front, ""));
+        c.redo();
+        assert_eq!(c.doc.front.clone().unwrap().now, front);
+    }
+
+    /// A divider, ordinary words and another divider are what they look like.
+    #[test]
+    fn a_thematic_break_and_words_are_not_front_matter() {
+        for lines in [
+            &["Some words."][..],
+            &["title: x", "and then words"],
+            &["no space:here"],
+            &["two words: x"],
+            &["Note: this matters"],
+            &["tags: qa", "Then: we left"],
+            &["注意: 这很重要"],
+            &["2026: the year"],
+            &[""],
+        ] {
+            let mut c = doc("<title>T</title><p></p>");
+            c.sel = Selection::caret(Pos::new(c.doc.blocks[0].id, 0));
+            typed(&mut c, "---");
+            for line in lines {
+                typed(&mut c, line);
+                c.enter();
+            }
+            typed(&mut c, "---");
+            assert!(!c.take_front_matter(), "{lines:?}");
+            assert_eq!(c.doc.front, None);
         }
     }
 

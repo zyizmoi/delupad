@@ -9,7 +9,7 @@
 use delu_annot::{
     Anchor, Annotation, Author, Event, Kind, Located, Reply, State, block_hash, fold, locate,
     locate_with, merge_logs, parse_jsonl, quote_in_text, reanchor_all, reanchor_events, remap,
-    to_jsonl,
+    state_on, to_jsonl,
 };
 
 const ESSAY: &str = "# Parking\n\nScrap the mandates and developers will build exactly as much parking as their tenants are willing to pay for.\n\nCities that tried this saw rents fall.\n";
@@ -260,6 +260,52 @@ fn empty_and_degenerate_inputs_do_not_panic() {
     assert_eq!(locate("axb", &b), Located::Exact { start: 1, end: 2 });
     assert!(remap(&b, "", "").is_none());
     assert!(reanchor_all(&[], "a", "b").is_empty());
+}
+
+/// A line break is one thing whether the text has it as `<br>` or as a backslash.
+#[test]
+fn a_line_break_spelled_either_way_is_not_a_change() {
+    for (old, new) in [
+        (
+            "The rent is the bill.<br>Nobody checks.\n",
+            "The rent is the bill.\\\nNobody checks.\n",
+        ),
+        (
+            "- The rent is the bill.<br>Nobody checks.\n",
+            "- The rent is the bill.\\\n    Nobody checks.\n",
+        ),
+        (
+            "> The rent is the bill.<br>Nobody checks.\n",
+            "> The rent is the bill.\\\r\n> Nobody checks.\r\n",
+        ),
+    ] {
+        for quote in ["The rent is", "Nobody checks."] {
+            let mut x = ann("a", old, quote);
+            x.anchor = x.anchor.clone().with_block_hash(old);
+            for (from, to) in [(old, new), (new, old)] {
+                let mut y = x.clone();
+                if from == new {
+                    y.anchor = anchor_of(new, quote).with_block_hash(new);
+                }
+                let out = reanchor_all(std::slice::from_ref(&y), from, to);
+                assert_eq!(out[0].state, State::Open, "{quote:?} {from:?} {to:?}");
+                assert_eq!(state_on(&y, to), State::Open, "{quote:?} {to:?}");
+            }
+        }
+    }
+    // A shell line's continuation hashed as it was written still matches its own text.
+    let code = "```\nls \\\n  -l\n```\n";
+    let mut x = ann("a", code, "ls");
+    // fnv1a of the block's own bytes, as earlier builds stored it.
+    x.anchor.block_hash = Some(fnv1a(code.trim()));
+    assert_eq!(state_on(&x, code), State::Open);
+}
+
+fn fnv1a(s: &str) -> String {
+    let h = s.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("fnv1a:{h:016x}")
 }
 
 #[test]

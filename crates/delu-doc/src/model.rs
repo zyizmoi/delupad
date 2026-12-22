@@ -1210,6 +1210,19 @@ pub struct Document {
     pub icon: Option<String>,
     pub cover: Option<Cover>,
     pub blocks: Vec<Block>,
+    /// Front matter typed into the page (`Core::take_front_matter`), for the store to write above
+    /// the body; None: the file keeps its own.
+    pub front: Option<TypedFront>,
+}
+
+/// What typed front matter does to a note's file. A file that holds anything else (another writer's
+/// front matter) is left as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypedFront {
+    /// What the file may still hold from before this step (empty: none).
+    pub was: String,
+    /// What it is to hold now (empty: taken back out, by Undo).
+    pub now: String,
 }
 
 /// 封面: a local image plus `offset_ratio_x/y` (0 = centred).
@@ -1227,6 +1240,7 @@ impl Default for Document {
             icon: None,
             cover: None,
             blocks: vec![Block::text("")],
+            front: None,
         }
     }
 }

@@ -659,20 +659,27 @@ impl Platform for WebPlatform {
             let mut saw_unsupported_type = false;
             for item in js_sys::Array::from(&items).iter() {
                 let item: web_sys::ClipboardItem = item.unchecked_into();
+                // delu: the formatted flavour, set on the text once both are read
+                let mut html = None;
                 for mime_type in item.types().iter() {
                     let Some(mime_type) = mime_type.as_string() else {
                         continue;
                     };
                     // Only fetch blobs for types we can convert; copies from
-                    // other web apps routinely carry `text/html` and
-                    // `web application/...` custom formats whose `getType`
-                    // fetches would be wasted or rejected.
+                    // other web apps routinely carry `web application/...`
+                    // custom formats whose `getType` fetches would be wasted or
+                    // rejected.
                     if mime_type == "text/plain" {
                         match read_clipboard_item_text(&item, &mime_type).await {
                             Ok(text) if !text.is_empty() => {
                                 entries.push(ClipboardEntry::String(ClipboardString::new(text)));
                             }
                             Ok(_) => {}
+                            Err(error) => log_clipboard_entry_error(&mime_type, &error),
+                        }
+                    } else if mime_type == "text/html" {
+                        match read_clipboard_item_text(&item, &mime_type).await {
+                            Ok(page) => html = Some(page).filter(|page| !page.is_empty()),
                             Err(error) => log_clipboard_entry_error(&mime_type, &error),
                         }
                     } else if let Some(format) = ImageFormat::from_mime_type(&mime_type) {
@@ -686,6 +693,14 @@ impl Platform for WebPlatform {
                     } else {
                         saw_unsupported_type = true;
                     }
+                }
+                if let Some(page) = html
+                    && let Some(ClipboardEntry::String(text)) = entries
+                        .iter_mut()
+                        .rev()
+                        .find(|entry| matches!(entry, ClipboardEntry::String(_)))
+                {
+                    text.html = Some(page);
                 }
             }
             if !entries.is_empty() {
