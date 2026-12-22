@@ -49,6 +49,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   longer shown as saved after a restart or a reload.
 - Linux: a keyring that starts while Delupad is open is used, unless a key is
   already being kept until you quit.
+- Linux: the window buttons follow the system's button layout: which ones show,
+  on which side and in what order (stock GNOME shows only close). Full screen
+  shows none.
+- Linux: the window's close button closes the window from Settings, the Graph
+  and Trash too, instead of only going back.
 
 ### Changed
 
