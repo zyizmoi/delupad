@@ -4373,3 +4373,77 @@ fn the_drawers_second_line_ends_with_an_ellipsis(cx: &mut TestAppContext) {
         "cut with an ellipsis where it does not: {narrow:?}"
     );
 }
+
+/// Android's predictive Back: the progress of a gesture in flight, set as the platform reports
+/// it, and a frame drawn with it.
+fn back_gesture(ws: &Entity<Workspace>, cx: &mut VisualTestContext, progress: Option<f32>) {
+    ws.update(cx, |w, cx| {
+        w.mobile.test_back_progress = progress;
+        cx.notify();
+    });
+    draw(cx, ws, (390., 844.));
+}
+
+/// An edge swipe on a note starts a Back gesture. With the drawer shut it draws nothing, at any
+/// point of the gesture, cancelled or committed: the edge never opens the drawer.
+#[gpui::test]
+fn a_back_gesture_never_draws_the_shut_drawer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let shut = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, when: &str| {
+        assert!(cx.debug_bounds("mobile-drawer").is_none(), "{when}");
+        assert!(!ws.read_with(cx, |w, _| w.mobile.drawer), "{when}");
+    };
+    // started, moved both ways, cancelled
+    for progress in [Some(0.), Some(0.4), Some(1.), Some(0.1), None] {
+        back_gesture(&ws, cx, progress);
+        shut(&ws, cx, &format!("at {progress:?}"));
+    }
+    // and committed
+    back_gesture(&ws, cx, Some(0.3));
+    cx.update(|window, app| ws.update(app, |w, cx| w.android_back(window, cx)));
+    back_gesture(&ws, cx, None);
+    shut(&ws, cx, "after the commit");
+}
+
+/// The open drawer is the layer Back closes: it follows the gesture, comes back when the gesture
+/// is cancelled, and closes when it is committed. A menu over it is the layer instead.
+#[gpui::test]
+fn the_open_drawer_follows_the_back_gesture(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+    let settle = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            crate::clock::advance(std::time::Duration::from_millis(500));
+            draw(cx, ws, (390., 844.));
+        }
+    };
+    let p = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| w.mobile.drawer_flow.p())
+    };
+    settle(&ws, cx);
+    assert_eq!(p(&ws, cx), 1.);
+
+    back_gesture(&ws, cx, Some(0.25));
+    assert_eq!(p(&ws, cx), 0.75, "it follows");
+    back_gesture(&ws, cx, None);
+    settle(&ws, cx);
+    assert_eq!(p(&ws, cx), 1., "cancelled, it comes back");
+
+    // a menu over the drawer is what Back closes first: the drawer holds still
+    ws.update(cx, |w, _| w.shell.lib_open = true);
+    back_gesture(&ws, cx, Some(0.5));
+    assert_eq!(p(&ws, cx), 1., "the layer under the menu does not move");
+    ws.update(cx, |w, _| w.shell.lib_open = false);
+
+    back_gesture(&ws, cx, Some(0.6));
+    cx.update(|window, app| ws.update(app, |w, cx| w.android_back(window, cx)));
+    back_gesture(&ws, cx, None);
+    settle(&ws, cx);
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "committed, it closes"
+    );
+    assert!(cx.debug_bounds("mobile-drawer").is_none());
+}

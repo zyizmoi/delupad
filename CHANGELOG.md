@@ -58,6 +58,23 @@ the builds where it is on.
 
 ### Fixed
 
+- **Android: swiping back from the screen's edge no longer slides the sidebar
+  in.** Only what Back is about to close moves with your finger.
+- **Check me always answers.** On a page Delu cannot read, it now says why in
+  one line instead of doing nothing.
+- A note opened while its folder was still loading could stay without Delu.
+- **New note in a folder's menu gets Delu.** The folder's "…" menu (and a
+  folder card's +) made a note in the old format, which Delu never reads. It
+  makes a Markdown note now.
+- On a phone, New note from a folder's menu closes the sidebar, so you see
+  the new note.
+- A note already in the old format says so, with a **Convert to Markdown**
+  button in the note. Nothing changes until you press it.
+- Child notes, copies and rescued text are Markdown too. An old-format note
+  keeps its format only where Markdown would drop something of it.
+- A new note named like a deleted or renamed one keeps Delu.
+- One oddly named file no longer turns Delu off for the whole library.
+- When a note cannot be created, the app says so, on a phone too.
 - **Android and iOS: buttons keep clear of the bottom gesture bar.** The dock, the
   sidebar's foot, sheets, Getting started, the history panel and menus now stand
   above it, with three-button navigation too.
