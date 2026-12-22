@@ -1386,7 +1386,7 @@ fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestApp
     );
 }
 
-/// Slice 11 (E1): ⌘⇧C has one destination — with a note open it toggles the per-note panel
+/// Slice 11 (E1): the Connections toggle has one destination — with a note open it toggles the per-note panel
 /// from the note and from a list view alike, never the full Graph.
 #[gpui::test]
 fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
@@ -1423,7 +1423,7 @@ fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
     );
 }
 
-/// Slice 11 (E1): with no note open, ⌘⇧C opens the Graph — the panel has nothing to show.
+/// Slice 11 (E1): with no note open, the Connections toggle opens the Graph — the panel has nothing to show.
 #[gpui::test]
 fn toggle_connections_without_a_note_opens_the_graph(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
@@ -5883,11 +5883,20 @@ fn tab_reaches_the_connections_panel_and_esc_returns_to_the_note(cx: &mut TestAp
     assert!(editor_focused(&ws, cx), "the keys are back on the note");
 }
 
-/// Opened from the keyboard the panel takes the keys, and F6 goes to it from the note.
+/// Opened from the keyboard (its button, or the command palette) the panel takes the keys, and F6
+/// goes to it from the note. ⌘⇧C is Copy as Markdown's alone.
 #[gpui::test]
 fn the_panel_opened_by_keyboard_takes_the_keys(cx: &mut TestAppContext) {
     let (ws, cx) = linked_pair(cx);
-    cx.dispatch_action(crate::app::ToggleConnections);
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("cmd-shift-c");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.gx.note_connections),
+        "no key of its own"
+    );
+    tab_to(cx, &ws, "tb-conn");
+    activate(cx, &ws, "enter");
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     assert!(keys_in_panel(&ws, cx));
@@ -5904,4 +5913,428 @@ fn the_panel_opened_by_keyboard_takes_the_keys(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("f6");
     draw(cx, &ws, (1440., 900.));
     assert!(keys_in_panel(&ws, cx), "F6 from the note");
+}
+
+/// Which of `ids` Tab (or ⇧Tab) lands on, in the order it takes them, over one round of the window
+/// from the workspace's own handle. The Find field shows the caret in place of a ring.
+fn tab_round(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    at: (f32, f32),
+    key: &'static str,
+    ids: &[&'static str],
+) -> Vec<&'static str> {
+    cx.update(|window, cx| {
+        let root = ws.read(cx).focus.clone();
+        window.focus(&root, cx);
+    });
+    draw(cx, ws, at);
+    let mut seen: Vec<&'static str> = Vec::new();
+    for _ in 0..200 {
+        cx.simulate_keystrokes(key);
+        draw(cx, ws, at);
+        let ring = cx.debug_bounds("focus-ring");
+        let find = cx.update(|window, cx| ws.read(cx).gx_find_focused(window, cx));
+        let hit = ids.iter().copied().find(|id| {
+            if *id == "gx-find" {
+                return find;
+            }
+            cx.debug_bounds(id)
+                .zip(ring)
+                .is_some_and(|(b, r)| b.center() == r.center())
+        });
+        if let Some(id) = hit {
+            if seen.len() > 1 && seen.first() == Some(&id) {
+                break;
+            }
+            seen.push(id);
+        }
+    }
+    seen
+}
+
+/// Tab until the ring is inside `list`, a list that is one tab stop.
+fn tab_into(cx: &mut VisualTestContext, ws: &Entity<Workspace>, list: &'static str) {
+    for _ in 0..200 {
+        cx.simulate_keystrokes("tab");
+        draw(cx, ws, (1440., 900.));
+        let area = cx.debug_bounds(list).expect("drawn");
+        if cx
+            .debug_bounds("focus-ring")
+            .is_some_and(|ring| area.contains(&ring.center()))
+        {
+            return;
+        }
+    }
+    panic!("Tab never reached {list}");
+}
+
+/// A hub note linked with `others` notes, and one note linked with none, on the Graph.
+fn open_hub(cx: &mut TestAppContext, others: usize) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let mut files: Vec<(String, String)> = (0..others)
+        .map(|i| {
+            (
+                format!("Spoke {i}"),
+                format!("# Spoke {i}\n\nOne line. See [[Hub]].\n"),
+            )
+        })
+        .collect();
+    files.insert(0, ("Hub".to_owned(), "# Hub\n\nThe middle.\n".to_owned()));
+    files.push(("Alone".to_owned(), "# Alone\n\nNo links.\n".to_owned()));
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.gx.onboarding_dismissed = true;
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    (ws, cx)
+}
+
+fn pick_hub(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    ws.update(cx, |w, cx| {
+        let hub = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Hub")
+            .map(|e| e.meta.rel.clone())
+            .expect("the hub");
+        w.gx_select(Some(hub), cx);
+    });
+    draw(cx, ws, (1440., 900.));
+    draw(cx, ws, (1440., 900.));
+}
+
+/// Tab and ⇧Tab take every control of the Graph's bar in the order they are seen, with a ring on
+/// each (the field has its caret). Links and Table are one stop, as the app's other switches are.
+#[gpui::test]
+fn tab_takes_the_graph_bar_in_the_order_it_is_seen(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 3);
+    for (width, bar) in [
+        (
+            1440.,
+            &[
+                "sidebar-toggle",
+                "nav-back",
+                "gx-scope",
+                "gx-find",
+                "lay-links",
+                "gx-pill-tb-tens",
+                "tb-new-note",
+                "gx-more",
+                "graph-close",
+            ][..],
+        ),
+        (
+            660.,
+            &[
+                "sidebar-toggle",
+                "nav-back",
+                "gx-scope",
+                "gx-find-btn",
+                "lay-links",
+                "tb-new-note",
+                "gx-more",
+                "graph-close",
+            ][..],
+        ),
+    ] {
+        draw(cx, &ws, (width, 900.));
+        draw(cx, &ws, (width, 900.));
+        assert_eq!(
+            tab_round(cx, &ws, (width, 900.), "tab", bar),
+            bar,
+            "{width}"
+        );
+        let mut back = tab_round(cx, &ws, (width, 900.), "shift-tab", bar);
+        back.reverse();
+        assert_eq!(back, bar, "⇧Tab at {width}");
+    }
+}
+
+/// Past the bar, Tab takes the chips, what lies on the canvas, the side card and the strip.
+#[gpui::test]
+fn tab_takes_the_graph_page_in_the_order_it_is_seen(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 3);
+    pick_hub(cx, &ws);
+    ws.update(cx, |w, cx| {
+        w.gx.depth = 1;
+        w.gx.toggle(crate::delu_graph::ui::scene::Filter::Similar);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let page: Vec<&'static str> = [
+        "graph-close",
+        "gx-chip-1",
+        "gx-chip-2",
+        "gx-chip-3",
+        "gx-chip-4",
+        "gx-chip-5",
+        "gx-chip-6",
+        "gx-chip-7",
+        "gx-chip-8",
+        "gx-chip-more",
+        "gx-chip-only",
+        "gx-notice-btn",
+        "gx-notice-x",
+        "ob-tens",
+        "ob-ok",
+        "gx-loose-title",
+        "gx-lrow-0",
+        "gx-loose-pill",
+        "z-in",
+        "z-out",
+        "z-fit",
+        "sp-open",
+        "sp-focus",
+        "sp-path",
+        "dp-1",
+        "st-all",
+    ]
+    .into_iter()
+    .filter(|id| cx.debug_bounds(id).is_some())
+    .collect();
+    for id in [
+        "gx-chip-1",
+        "gx-chip-only",
+        "z-in",
+        "sp-open",
+        "dp-1",
+        "st-all",
+    ] {
+        assert!(page.contains(&id), "{id} is drawn: {page:?}");
+    }
+    assert_eq!(tab_round(cx, &ws, (1440., 900.), "tab", &page), page);
+}
+
+#[gpui::test]
+fn the_keyboard_works_the_graphs_switches_and_chips(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::{ALL_ON, Filter};
+    let (ws, cx) = open_hub(cx, 3);
+    let mode = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.gx.mode);
+    let ringed = |cx: &mut VisualTestContext, id: &'static str| {
+        let control = cx.debug_bounds(id).expect(id);
+        cx.debug_bounds("focus-ring")
+            .is_some_and(|ring| ring.center() == control.center())
+    };
+
+    tab_to(cx, &ws, "lay-links");
+    cx.simulate_keystrokes("right");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(mode(cx), Mode::Table, "the arrow picks Table");
+    assert!(ringed(cx, "lay-table"));
+    cx.simulate_keystrokes("left");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(mode(cx), Mode::Graph);
+
+    tab_to(cx, &ws, "gx-pill-tb-tens");
+    activate(cx, &ws, "enter");
+    assert_eq!(mode(cx), Mode::Tensions, "Return presses Tensions");
+    activate(cx, &ws, "space");
+    assert_eq!(mode(cx), Mode::Graph, "and Space");
+
+    activate(cx, &ws, "space");
+    tab_to(cx, &ws, "vr-All notes");
+    cx.simulate_keystrokes("right");
+    draw(cx, &ws, (1440., 900.));
+    assert!(ws.read_with(cx, |w, _| w.gx.only_this), "Only this note");
+    tab_to(cx, &ws, "gx-crumb-graph");
+    activate(cx, &ws, "enter");
+    assert_eq!(mode(cx), Mode::Graph, "back by its crumb");
+
+    let similar = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| w.gx.mask & Filter::Similar.bit() != 0)
+    };
+    assert!(similar(cx));
+    tab_to(cx, &ws, "gx-chip-2");
+    activate(cx, &ws, "space");
+    assert!(!similar(cx), "Space presses a chip");
+    tab_to(cx, &ws, "st-all");
+    activate(cx, &ws, "enter");
+    assert_eq!(ws.read_with(cx, |w, _| w.gx.mask), ALL_ON);
+}
+
+/// Loose notes and the Table's rows are each one tab stop, so Return opens a row even after the
+/// keyboard has been on a button.
+#[gpui::test]
+fn the_keyboard_opens_a_loose_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 3);
+    let opener = if cx.debug_bounds("gx-loose-title").is_some() {
+        "gx-loose-title"
+    } else {
+        "gx-loose-pill"
+    };
+    tab_to(cx, &ws, opener);
+    activate(cx, &ws, "enter");
+    assert!(ws.read_with(cx, |w, _| w.gx.loose_open));
+    tab_into(cx, &ws, "gx-loose-rows");
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1440., 900.));
+    assert!(ws.read_with(cx, |w, _| w.view == View::Doc), "it is open");
+}
+
+#[gpui::test]
+fn the_keyboard_sorts_the_table_and_opens_a_row(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 3);
+    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Table, cx));
+    draw(cx, &ws, (1440., 900.));
+    tab_to(cx, &ws, "th-0");
+    let sort = ws.read_with(cx, |w, _| w.gx.sort);
+    activate(cx, &ws, "enter");
+    assert_ne!(
+        ws.read_with(cx, |w, _| w.gx.sort),
+        sort,
+        "the header's Return"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.view == View::Graph),
+        "opens no row"
+    );
+    tab_into(cx, &ws, "gx-table-rows");
+    cx.simulate_keystrokes("down");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(ws.read_with(cx, |w, _| w.gx.table_row), 1);
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1440., 900.));
+    assert!(ws.read_with(cx, |w, _| w.view == View::Doc), "it is open");
+}
+
+#[gpui::test]
+fn the_keyboard_works_the_side_card(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 3);
+    pick_hub(cx, &ws);
+    ws.update(cx, |w, cx| {
+        w.gx.depth = 1;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    tab_to(cx, &ws, "dp-1");
+    cx.simulate_keystrokes("right");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(ws.read_with(cx, |w, _| w.gx.depth), 2);
+    tab_to(cx, &ws, "sp-path");
+    activate(cx, &ws, "space");
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.path.is_some()),
+        "a path starts"
+    );
+    tab_to(cx, &ws, "pp-cancel");
+    activate(cx, &ws, "enter");
+    assert!(ws.read_with(cx, |w, _| w.gx.path.is_none()));
+}
+
+/// A card below the fold of the side card is scrolled into sight as the keyboard reaches it.
+#[gpui::test]
+fn the_side_card_scrolls_to_what_the_keyboard_is_on(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 14);
+    pick_hub(cx, &ws);
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.list_scroll.max_offset().y > px(0.)),
+        "the list is longer than the card"
+    );
+    cx.update(|window, cx| {
+        let root = ws.read(cx).focus.clone();
+        window.focus(&root, cx);
+    });
+    // back from the window's start: its last control, the last card's
+    cx.simulate_keystrokes("shift-tab");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let ring = cx.debug_bounds("focus-ring").expect("a ring");
+    let card = cx.debug_bounds("gx-side").expect("the side card");
+    assert!(
+        card.contains(&ring.center()) && ring.bottom() <= card.bottom() + px(4.),
+        "in sight: {ring:?} in {card:?}"
+    );
+}
+
+/// Where the window is short the strip's words are cut, and "Show all" stays on it.
+#[gpui::test]
+fn a_narrow_graph_strip_keeps_show_all_on_screen(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 3);
+    pick_hub(cx, &ws);
+    ws.update(cx, |w, cx| {
+        // the scope adds its own line to the strip, the longest there is
+        w.gx.scope.scope = crate::delu_graph::ui::scope::Scope::EditedWithin { days: 30 };
+        w.gx.toggle(crate::delu_graph::ui::scene::Filter::Similar);
+        cx.notify();
+    });
+    draw(cx, &ws, (600., 900.));
+    draw(cx, &ws, (600., 900.));
+    let link = cx.debug_bounds("st-all").expect("Show all");
+    assert!(link.right() <= px(600.), "{link:?}");
+}
+
+/// A set from the Graph's row that is no chip's leaves no chip on: the figures then say what is
+/// listed, so a kind switched off is not counted.
+#[gpui::test]
+fn connections_counts_what_is_listed_with_tensions_off(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::{ALL_ON, Filter};
+    let (ws, cx) = open_with_a_tension(cx);
+    draw_until_graph_built(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let me = ws.read_with(cx, |w, _| w.reader.path.clone().expect("a note"));
+    let (all, off) = ws.read_with(cx, |w, cx| {
+        (
+            w.gx_counts_under(ALL_ON, &me, cx),
+            w.gx_counts_under(ALL_ON & !Filter::Pulls.bit(), &me, cx),
+        )
+    });
+    assert!(all.tensions > 0, "the fixture has a tension: {all:?}");
+    assert_eq!(off.tensions, 0, "{off:?}");
+    assert_eq!(off.all, all.all - all.tensions, "{all:?} {off:?}");
+    assert_eq!((off.similar, off.links), (all.similar, all.links));
+}
+
+#[gpui::test]
+fn a_shared_tag_in_connections_is_one_line(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = ["Parking", "Newsletter"]
+        .into_iter()
+        .map(|n| {
+            (
+                n.to_owned(),
+                format!("---\ntags: [everything-about-cities-and-their-streets]\n---\n# {n}\n\nOne line.\n"),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw_until_graph_built(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let tag = cx.debug_bounds("gx-tag-2").expect("the shared tag");
+    assert!(
+        tag.size.height < px(26.),
+        "name and count side by side: {tag:?}"
+    );
+}
+
+/// The strip's last words are the first to go where it is short; they never push a link off.
+#[gpui::test]
+fn the_graph_strip_keeps_its_last_words_only_where_they_fit(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    assert_inside(cx, "gx-strip", "st-device");
+    ws.update(cx, |w, cx| {
+        w.gx.toggle(crate::delu_graph::ui::scene::Filter::Similar);
+        cx.notify();
+    });
+    draw(cx, &ws, (600., 900.));
+    draw(cx, &ws, (600., 900.));
+    let strip = cx.debug_bounds("gx-strip").expect("the strip");
+    let link = cx.debug_bounds("st-all").expect("Show all");
+    let words = cx.debug_bounds("st-device").expect("laid out");
+    assert!(link.right() <= strip.right(), "{link:?}");
+    assert!(
+        words.right() <= strip.right() && words.left() >= link.right(),
+        "whole, or wrapped out of the line: {words:?} {link:?}"
+    );
 }

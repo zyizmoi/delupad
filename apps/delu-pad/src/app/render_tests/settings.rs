@@ -2214,7 +2214,8 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
     // Tab through the stops; whenever focus is on the Connect list, Down + Enter
     // views the row below the stop (viewing an unconnected row never activates
     // it). Other stops (cadence) ignore the provider, so the loop walks on
-    // until OpenAI is viewed. No click is used.
+    // until OpenAI is viewed. No click is used. The window's own buttons are
+    // stops too (Close, Back, the sidebar's): they are passed, not pressed.
     let probe =
         |ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext, key: &str, want: Provider| {
             for _ in 0..48 {
@@ -2226,6 +2227,18 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
                 }
                 cx.simulate_keystrokes("tab");
                 cx.run_until_parked();
+                draw(cx, ws, (1440., 1200.));
+                let page = cx.debug_bounds("reader-page").expect("the Delu AI page");
+                let at = cx.update(|window, app| {
+                    window
+                        .focused(app)
+                        .and_then(|h| crate::design::focus::bounds_of(&h))
+                });
+                if at.is_none_or(|b| b.left() < page.left())
+                    || at.is_some_and(|b| b.bottom() < page.top())
+                {
+                    continue;
+                }
                 cx.simulate_keystrokes(key);
                 cx.run_until_parked();
                 cx.simulate_keystrokes("enter");

@@ -11,6 +11,10 @@ use super::atoms::{c, kbd, mono};
 use super::scene::Scene;
 use crate::app::Workspace;
 use crate::delu_theme::Token;
+use crate::design::focus::{HoldsFocus as _, focusable};
+
+/// The list's notes as a tab stop: up, down and Return are the page's keys (`gx_loose_key`).
+const LOOSE_ROWS: &str = "gx-loose-rows";
 
 /// A loose note as the list shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,7 +212,7 @@ impl Workspace {
                 cx.notify();
                 true
             }
-            "enter" => match rows.get(self.gx.loose_sel) {
+            "enter" | "space" => match rows.get(self.gx.loose_sel) {
                 Some(r) => {
                     let path = r.path.clone();
                     self.gx_open_note(&path, window, cx);
@@ -224,9 +228,11 @@ impl Workspace {
     pub(crate) fn gx_loose_panel(
         &mut self,
         scene: &Scene,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let keys = crate::design::focus::handle(&LOOSE_ROWS.into(), window, cx);
+        let ringed = crate::design::focus::visible() && keys.is_focused(window);
         let side_w = self.gx_side_w(window);
         let rows = self.gx_loose_rows(scene);
         let ls = Rc::new(lines(&rows, now_secs()));
@@ -245,7 +251,7 @@ impl Workspace {
                 let (rows, ls) = (rows.clone(), ls.clone());
                 move |w, range: std::ops::Range<usize>, _, cx| {
                     range
-                        .map(|i| w.gx_loose_line(&rows, &ls, i, row_h, cx))
+                        .map(|i| w.gx_loose_line(&rows, &ls, i, row_h, ringed, cx))
                         .collect::<Vec<_>>()
                 }
             }),
@@ -308,14 +314,15 @@ impl Workspace {
                             .child(n.to_string()),
                     )
                     .child(div().flex_1())
-                    .child(
-                        super::atoms::icon_btn("gx-loose-x", "dl-x").on_click(cx.listener(
-                            |w, _, _, cx| {
+                    .child(focusable(
+                        super::atoms::icon_btn("gx-loose-x", "dl-x")
+                            .debug_selector(|| "gx-loose-x".into())
+                            .on_click(cx.listener(|w, _, _, cx| {
                                 w.gx.loose_open = false;
                                 cx.notify();
-                            },
-                        )),
-                    ),
+                            })),
+                        6.,
+                    )),
             )
             .child(
                 div()
@@ -349,7 +356,17 @@ impl Workspace {
                             ),
                     ),
             )
-            .child(list)
+            .child(
+                div()
+                    .id(LOOSE_ROWS)
+                    .debug_selector(|| LOOSE_ROWS.into())
+                    .holds(&keys)
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(list),
+            )
             .child(
                 div()
                     .h(px(28.))
@@ -373,6 +390,7 @@ impl Workspace {
         ls: &[Line],
         i: usize,
         row_h: f32,
+        ringed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match &ls[i] {
@@ -413,6 +431,9 @@ impl Workspace {
                     .cursor_pointer()
                     .when(on, |d| d.bg(c(Token::Paper3)))
                     .when(!on, |d| d.hover(|s| s.bg(c(Token::Paper2))))
+                    .when(on && ringed, |d| {
+                        d.relative().child(crate::design::focus::inset_ring(6.))
+                    })
                     .child(ring(12.))
                     .child(
                         div()
@@ -459,14 +480,20 @@ impl Workspace {
             .flex_col()
             .gap(px(8.))
             .child(
-                div()
-                    .id("gx-loose-title")
-                    .font_family(mono())
-                    .text_size(px(11.))
-                    .text_color(c(Token::Ink3))
-                    .cursor_pointer()
-                    .child(format!("Loose notes \u{b7} {}", super::fmt_n(total)))
-                    .on_click(open),
+                // as wide as its words, not the row: the ring goes round them
+                div().flex().child(focusable(
+                    div()
+                        .id("gx-loose-title")
+                        .debug_selector(|| "gx-loose-title".into())
+                        .rounded(px(4.))
+                        .font_family(mono())
+                        .text_size(px(11.))
+                        .text_color(c(Token::Ink3))
+                        .cursor_pointer()
+                        .child(format!("Loose notes \u{b7} {}", super::fmt_n(total)))
+                        .on_click(open),
+                    4.,
+                )),
             )
             .child(div().h(px(1.)).bg(c(Token::Rule)))
             .child(
@@ -476,8 +503,10 @@ impl Workspace {
                     .items_center()
                     .children(rows.iter().take(fit).enumerate().map(|(i, r)| {
                         let path = r.path.clone();
-                        div()
+                        let row = div()
                             .id(SharedString::from(format!("gx-lrow-{i}")))
+                            .debug_selector(move || format!("gx-lrow-{i}"))
+                            .rounded(px(6.))
                             .w(px(250.))
                             .flex_none()
                             .h_full()
@@ -500,30 +529,30 @@ impl Workspace {
                             )
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx_open_note(&path, window, cx)
-                            }))
-                            .into_any_element()
+                            }));
+                        focusable(row, 6.).into_any_element()
                     }))
                     .when(total > fit, |d| {
-                        d.child(
-                            div()
-                                .id("gx-loose-more")
-                                .h(px(24.))
-                                .px(px(10.))
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(c(Token::Rule2))
-                                .bg(c(Token::Raised))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight(600.))
-                                .text_color(c(Token::Ink2))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(c(Token::Paper3)))
-                                .child(format!("+{} more", super::fmt_n(total - fit)))
-                                .on_click(open2),
-                        )
+                        let more = div()
+                            .id("gx-loose-more")
+                            .debug_selector(|| "gx-loose-more".into())
+                            .h(px(24.))
+                            .px(px(10.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(c(Token::Rule2))
+                            .bg(c(Token::Raised))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight(600.))
+                            .text_color(c(Token::Ink2))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(c(Token::Paper3)))
+                            .child(format!("+{} more", super::fmt_n(total - fit)))
+                            .on_click(open2);
+                        d.child(focusable(more, 6.))
                     }),
             )
             .into_any_element()

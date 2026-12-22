@@ -119,7 +119,8 @@ impl Workspace {
     ) -> AnyElement {
         let name = self.back_name();
         let touch = size >= 44.;
-        div()
+        let r = if touch { 10. } else { 6. };
+        let button = div()
             .id(id)
             .debug_selector(move || id.to_string())
             .no_drag()
@@ -129,14 +130,14 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(if touch { 10. } else { 6. }))
+            .rounded(px(r))
             .cursor_pointer()
             .hover(|s| s.bg(c(Token::Paper3)))
             .active(|s| s.top(px(1.)))
             .child(icon("x", 18., c(Token::Ink2)))
             .tip(&format!("Back to {name}"), Some("Esc"))
-            .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
-            .into_any_element()
+            .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)));
+        crate::design::focus::focusable(button, r).into_any_element()
     }
 
     fn nav_arrow(&self, dir: Dir, touch: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -177,7 +178,7 @@ impl Workspace {
         let ws = cx.entity().downgrade();
         let held = self.nav_menu == Some(dir);
         let size = if touch { 44. } else { 28. };
-        div()
+        let button = div()
             .id(id)
             .when(cfg!(test), |d| d.debug_selector(move || id.into()))
             // first, so the press handlers below run before it stops the title bar's drag
@@ -260,16 +261,18 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|w, _, _, _| w.nav_press = None),
             )
-            .on_click(cx.listener(move |w, _, window, cx| {
+            .on_click(cx.listener(move |w, ev: &ClickEvent, window, cx| {
                 w.nav_press = None;
-                if std::mem::take(&mut w.nav_swallow) {
+                // only the pointer's release ends a hold that opened the list
+                if std::mem::take(&mut w.nav_swallow) && !matches!(ev, ClickEvent::Keyboard(_)) {
                     return;
                 }
                 if enabled {
                     w.go(dir, window, cx);
                 }
             }))
-            .tip(&tip, Some(crate::shortcuts::hint(key, hint)))
+            .tip(&tip, Some(crate::shortcuts::hint(key, hint)));
+        crate::design::focus::focusable(button, 6.).disabled(!enabled)
     }
 
     /// The history list: up to twelve places, nearest first, the nearest selected.
