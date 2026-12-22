@@ -119,12 +119,14 @@ fn behaves_as_a_title_bar(cx: &mut VisualTestContext, p: Point<Pixels>) {
 
 type Gesture = fn(&mut VisualTestContext, Point<Pixels>) -> Vec<TitleBarAct>;
 
-/// The control `sel` keeps all three: the window is asked nothing.
+/// The control `sel` keeps all three: the window is asked nothing. `show` puts its page back before
+/// each, as a click on the one before may have left it.
 fn keeps_its_presses(
     cx: &mut VisualTestContext,
     ws: &Entity<Workspace>,
     size: (f32, f32),
     sel: &'static str,
+    show: impl Fn(&mut VisualTestContext),
 ) {
     let gestures: [(&str, Gesture); 3] = [
         ("right click", right_click),
@@ -132,6 +134,8 @@ fn keeps_its_presses(
         ("double click", double_click),
     ];
     for (name, gesture) in gestures {
+        show(cx);
+        draw(cx, ws, size);
         draw(cx, ws, size);
         let b = cx
             .debug_bounds(sel)
@@ -222,11 +226,12 @@ fn controls_on_the_bar_keep_their_presses(cx: &mut TestAppContext) {
         "doc-more",
         "reader-check",
     ] {
-        keeps_its_presses(cx, &ws, SIZE, sel);
+        keeps_its_presses(cx, &ws, SIZE, sel, |cx| open_page(&ws, cx, "note", true));
     }
     // a folder header's search field, with the sidebar away
-    open_page(&ws, cx, "trash", false);
-    keeps_its_presses(cx, &ws, SIZE, "palette-trigger");
+    keeps_its_presses(cx, &ws, SIZE, "palette-trigger", |cx| {
+        open_page(&ws, cx, "trash", false)
+    });
 }
 
 /// The phone-width drawer's head is a title bar too.
@@ -236,12 +241,13 @@ fn controls_on_the_drawers_head_keep_their_presses(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     client_frame(cx);
     for sel in ["lib-switch", "sb-settings"] {
-        ws.update(cx, |w, cx| {
-            w.view = View::Doc;
-            w.mobile.drawer = true;
-            cx.notify();
+        keeps_its_presses(cx, &ws, (390., 844.), sel, |cx| {
+            ws.update(cx, |w, cx| {
+                w.show_view(View::Doc, cx);
+                w.mobile.drawer = true;
+                cx.notify();
+            })
         });
-        keeps_its_presses(cx, &ws, (390., 844.), sel);
     }
 }
 
@@ -256,7 +262,9 @@ fn focus_modes_top_strip_is_a_title_bar(cx: &mut TestAppContext) {
     }
     assert!(cx.debug_bounds("focus-bar").is_some(), "focus mode's strip");
     behaves_as_a_title_bar(cx, at((300., 4.)));
-    keeps_its_presses(cx, &ws, SIZE, "focus-exit");
+    keeps_its_presses(cx, &ws, SIZE, "focus-exit", |cx| {
+        ws.update(cx, |w, cx| w.enter_focus(cx))
+    });
 }
 
 #[gpui::test]
