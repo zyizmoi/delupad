@@ -579,7 +579,8 @@ impl Workspace {
             .gx
             .card_focus
             .entry(at.clone())
-            .or_insert_with(|| cx.focus_handle())
+            // a tab stop of its own: `tab_index` does nothing to a handle it is given
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone();
         let ringed = focus.is_focused(window) && crate::design::focus::visible();
         let anchors = self.gx.card_anchors.clone();
@@ -618,7 +619,6 @@ impl Workspace {
             line = line
                 .track_focus(&focus)
                 .key_context("Button")
-                .tab_index(0)
                 .cursor_pointer()
                 .hover(|s| s.bg(c(Token::Paper3)))
                 .when(menu_open, |d| d.bg(c(Token::Paper3)))

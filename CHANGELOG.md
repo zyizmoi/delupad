@@ -37,8 +37,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   Tensions count the same way.
 - Back from Tensions returns to the Graph as you left it.
 - Phones: the Loose notes list fits the screen.
-- A narrower Graph window keeps both Links and Table, and Find as a button.
-- Tab reaches the Connections panel, and Escape returns to the note.
+- A narrower Graph window keeps Links, Table and Find, and Close stays on screen.
+  Where the bar has no room, Table shows as its icon and Tensions moves into the
+  three-dot menu.
+- Tab reaches the Connections panel, its cards' menus included, and Escape returns
+  to the note.
 - With no AI set up, Delu says so in the same words everywhere, and **Argue back**
   leads to Set up.
 - Long quotes end with an ellipsis instead of running past the edge.

@@ -7452,7 +7452,20 @@ fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
 fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
 
-    let (ws, cx) = open_with_text(cx, &long_note());
+    // and a note in the old format, the only kind that takes notes under it
+    let old = super::creation::old_note("Plan", delu_doc::model::Block::text("Words."));
+    let (ws, cx) = open_files(
+        cx,
+        &[("Parking".into(), long_note()), ("Plan.xml".into(), old)],
+    );
+    let note_id = |cx: &mut VisualTestContext, rel: &str| {
+        ws.read_with(cx, |w, _| {
+            let e = w.entries.iter().find(|e| e.meta.rel == rel);
+            e.map(|e| e.id.clone()).expect("the note is listed")
+        })
+    };
+    let (parking, plan) = (note_id(cx, "Parking.md"), note_id(cx, "Plan.xml"));
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
     draw(cx, &ws, (1360., 1700.));
     ready_remote(&ws, cx);
     // a second remote with a key: picking it must hold too, not drop the sheet
@@ -7621,6 +7634,10 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             continue;
         }
         ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
+        // New child note is offered on a note in the old format only
+        if cmd.act == crate::delu_palette::Act::Child {
+            ws.update_in(cx, |w, window, cx| w.open(&plan, window, cx));
+        }
         draw(cx, &ws, (1360., 1700.));
         let ran = cx.update(|window, cx| {
             ws.update(cx, |w, cx| {
