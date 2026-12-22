@@ -37,7 +37,8 @@ the builds where it is on.
   drawn as "a b".
 - A formula saved next to Chinese or Japanese text, or with spaces inside its
   dollar signs, opens as a formula again.
-- The block menu opened on one of several selected blocks acts on all of them.
+- The block menu opened on one of several selected blocks acts on all of them,
+  also when you selected them by dragging over their text.
 - A picture whose path has spaces, written in angle brackets, now shows.
 - Pasting no longer turns ordinary text into a code block because of one word
   of code or a stray line of backticks.
