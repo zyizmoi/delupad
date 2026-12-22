@@ -25,6 +25,7 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   behind it.
 - New note shows its ring when you reach it with Tab.
 - Shift+click at the end of a wrapped line leaves the caret on that line.
+- Clicking a passage with a sync conflict no longer selects everything from the old caret to it.
 
 ### Added
 

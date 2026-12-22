@@ -2127,7 +2127,11 @@ impl Editor {
     /// Selects `s`, a word or a paragraph: the caret goes to its start, then stretches.
     pub(super) fn select(&mut self, s: Selection) {
         self.set_caret(s.anchor, false);
-        self.core.sel.head = s.head;
+        // A conflict passage takes the press for its menu and leaves the selection alone.
+        if self.clash_open_request.is_none() {
+            // All of `s`: set_caret may have stepped its start out of a conflict passage.
+            self.core.sel = s;
+        }
     }
 
     /// What a new caret or selection leaves behind: a landing drop, the other carets, a cell or
@@ -5099,6 +5103,11 @@ impl Editor {
             self.select(self.paragraph_around(pos.block));
         } else {
             self.set_caret_at(pos, at_row_end, false);
+        }
+        // A conflict passage took the press for its menu: the release must not select into it.
+        if self.clash_open_request.is_some() {
+            self.selecting = None;
+            return cx.notify();
         }
         // A click out of a `$x$` typed delimiters first makes it an equation.
         if self.core.equation_on_leave() {
