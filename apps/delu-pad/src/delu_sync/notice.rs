@@ -335,7 +335,8 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // Not `super::*`: it would bring `gpui::test` in over the built-in `#[test]`.
+    use super::StripLatch;
 
     #[test]
     fn the_strip_waits_for_typing_to_pause() {
