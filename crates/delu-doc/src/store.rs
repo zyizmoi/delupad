@@ -11369,6 +11369,39 @@ mod tests {
         assert!(!s.note_in_trash(note));
     }
 
+    /// A duplicate is a note of its own. With the original's `delu-id:` the two would be one note
+    /// to its comments and to a share link.
+    #[test]
+    fn a_duplicate_does_not_carry_the_note_id() {
+        let note = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        for (name, front, kept) in [
+            (
+                "dup-own-id",
+                format!("tags: [x]\ndelu-id: {note}\n"),
+                "tags: [x]",
+            ),
+            (
+                "dup-legacy-id",
+                format!("tags: [y]\nid: {note}\n"),
+                "tags: [y]",
+            ),
+            ("dup-their-id", "id: mine-7\n".to_owned(), "id: mine-7"),
+        ] {
+            let text = format!("---\n{front}---\n\nBody words.\n");
+            let (_lib, mut s) = lib_with(name, &[("Note.md", text.as_str())]);
+            let id = id_of(&mut s, "Note.md");
+            let copy = s.duplicate(&id, "Copy").unwrap();
+            let copied = std::fs::read_to_string(s.file_path(&copy).unwrap()).unwrap();
+            assert!(!copied.contains(note), "{copied}");
+            assert!(
+                copied.contains(kept) && copied.contains("Body words."),
+                "{copied}"
+            );
+            let original = std::fs::read_to_string(s.file_path(&id).unwrap()).unwrap();
+            assert_eq!(original, text);
+        }
+    }
+
     /// The reader's `id:` splice: only that line changes, the editor's next
     /// save keeps it (and does not refuse over the baseline moving), and
     /// removing it restores the author's bytes.

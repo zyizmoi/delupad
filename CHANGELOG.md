@@ -35,6 +35,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- A duplicated note is a note of its own: it no longer shows the Delu comments of
+  the note it was copied from.
 - Every button on the Graph can be reached with Tab, in the order you see them, and
   pressed with Return or Space. The arrow keys move between Links and Table, and
   between the side card's depths. Loose notes and the Table's rows are one Tab stop
