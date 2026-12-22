@@ -2,23 +2,16 @@
 //! navigation bars are transparent over the app's paper (styles.xml), so their icons must be
 //! dark on a light page and light on a dark one. The theme's `windowLightStatusBar` alone
 //! leaves dark icons on a dark page, invisible in the dark look (paper-mode spec §10 Q11).
-//! One JNI call per change; the last value is remembered so a repeated look writes nothing.
-
-use std::sync::Mutex;
+//!
+//! Every call is passed on. The system recreates the Activity while the process lives on (a
+//! change of navigation mode does it), and the new window starts with the theme's dark icons:
+//! a value remembered for the process would leave them unreadable on a dark page.
 
 use gpui_platform_android::{android_app, with_activity};
 use jni::{jni_sig, jni_str, objects::JValue};
 
 /// Sets the system bar icons light (`true`) or dark (`false`) to match the page under them.
 pub(crate) fn set_light_icons(light: bool) {
-    static LAST: Mutex<Option<bool>> = Mutex::new(None);
-    {
-        let Ok(mut last) = LAST.lock() else { return };
-        if *last == Some(light) {
-            return;
-        }
-        *last = Some(light);
-    }
     let Some(app) = android_app() else {
         return;
     };
