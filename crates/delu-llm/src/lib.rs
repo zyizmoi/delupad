@@ -64,6 +64,10 @@ pub use models::{
     retain_chat_models,
 };
 
+/// How long Ollama gets to say what a model is, before a send to it (read from its manifest,
+/// with no model loaded).
+const LOCAL_CHECK_MS: u64 = 5_000;
+
 /// Per-call timeout for a cloud provider's reply that is not streamed (the gate, a key check, a
 /// model list), and the silence allowed in a streamed reply once its first word has arrived. (Not
 /// applied on wasm: tokio has no timer in the browser; the page's `fetch` and the user's cancel
@@ -260,6 +264,7 @@ impl LlmClient for RigClient {
         req: CompletionRequest,
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
         Box::pin(async move {
+            self.ensure_runs_here(&req.model).await?;
             let first = req.clone();
             // This local endpoint refused a schema before: do not offer it again.
             let req = if first.json_schema.is_some()
@@ -369,11 +374,26 @@ impl LlmClient for RigClient {
         {
             req.no_reasoning_effort = true;
         }
-        self.stream(&req, sink)
+        Box::pin(async move {
+            self.ensure_runs_here(&req.model).await?;
+            self.stream(&req, sink).await
+        })
     }
 }
 
 impl RigClient {
+    /// Refuses, unsent, a model that would leave this computer through a server on it (an
+    /// Ollama cloud model). Asked before every send, since a model can change under its
+    /// name. Providers on the internet are not asked.
+    async fn ensure_runs_here(&self, model: &delu_ai::ModelRef) -> Result<(), LlmError> {
+        if !model.provider.is_local() {
+            return Ok(());
+        }
+        let ollama = matches!(model.provider, delu_ai::ProviderKind::Ollama)
+            .then(|| self.auth.base_url.as_deref().unwrap_or(OLLAMA_ROOT));
+        models::ensure_runs_here(&FetchHttp::no_proxy(), ollama, &model.model, LOCAL_CHECK_MS).await
+    }
+
     /// One call on `req`, keeping whether the provider refused the model itself beside the
     /// mapped error, so the caller can retry once on the fallback model. The usage rides
     /// along on a truncated reply (billed, though dropped) for the retry's accounting.

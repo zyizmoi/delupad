@@ -31,7 +31,9 @@ It does not send your own notes or your highlights. Your key goes only to the pr
 | Vercel AI Gateway | ai-gateway.vercel.sh | the maker of the model you pick |
 | OpenCode Go | opencode.ai | its model provider |
 | ChatGPT subscription | api.openai.com | sign-in uses auth.openai.com |
-| Ollama, LM Studio | 127.0.0.1 on this machine | nothing leaves the device |
+| Ollama, LM Studio, llama.cpp and others | 127.0.0.1 on this machine | nothing further from Delupad |
+
+A model on your own computer (Mac and Linux) needs no key. Delupad looks for one only after you choose **On this computer**. It never sends to a model that Ollama runs online. An app can still pass text on by itself: LM Studio with LM Link on runs a model on another of your devices. That is set in the app.
 
 With no provider connected, Delu makes no network call and makes no reads.
 

@@ -8,6 +8,18 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Added
+
+- **A model on your own computer.** Settings → Delu AI and Getting started offer
+  Ollama, LM Studio, llama.cpp and other apps running on this computer (Mac and
+  Linux). No key is needed, and Delupad looks for them only after you choose that
+  row. Models that Ollama runs online are not offered and never sent to.
+
+### Fixed
+
+- Settings → General → Getting started → Open now shows the tour before you have
+  any notes.
+
 ## [0.2.0-beta.5] - 2026-12-21
 
 *This build replaces `0.2.0-beta.4` (its stamp in Settings → About should read `0.2.0-beta.5` followed by the build time; please include it in every bug report).*

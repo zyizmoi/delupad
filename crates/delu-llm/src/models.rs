@@ -489,8 +489,11 @@ pub struct DiscoveredLocalServer {
     pub kind: LocalServerKind,
     /// The root that was probed, without a trailing slash.
     pub root: String,
-    /// The models it offers, in the server's order.
+    /// The models it runs on this computer, in the server's order.
     pub models: Vec<LocalModelInfo>,
+    /// Ids it lists that run online (Ollama's cloud models). Never in `models`: a send to
+    /// one would leave this computer.
+    pub online: Vec<String>,
 }
 
 /// Ollama's well-known loopback root.
@@ -582,8 +585,8 @@ async fn get_json(
 /// POSTs `body` as JSON to `url` through `http`, mapping failures as [`get_json`].
 /// Used for Ollama's `/api/show` (a model name, nothing else; it does not
 /// load the model).
-async fn post_json(
-    http: &dyn HttpClient,
+async fn post_json<H: HttpClient + ?Sized>(
+    http: &H,
     url: &str,
     api_key: Option<&str>,
     timeout_ms: u64,
@@ -599,7 +602,10 @@ async fn post_json(
     send_json(http, request).await
 }
 
-async fn send_json(http: &dyn HttpClient, request: HttpRequest) -> Result<Value, LlmError> {
+async fn send_json<H: HttpClient + ?Sized>(
+    http: &H,
+    request: HttpRequest,
+) -> Result<Value, LlmError> {
     let response = http
         .send(request)
         .await
@@ -631,7 +637,7 @@ async fn enrich_ollama_caps(
     models: &mut [LocalModelInfo],
     api_key: Option<&str>,
     timeout_ms: u64,
-) {
+) -> Vec<String> {
     let url = format!("{bare}/api/show");
     let url = url.as_str();
     let asks = models
@@ -649,17 +655,21 @@ async fn enrich_ollama_caps(
         .buffer_unordered(PARALLEL_DETAILS)
         .collect()
         .await;
+    let mut online = Vec::new();
     for (i, v) in answers {
-        if let Some(caps) = v
-            .as_ref()
-            .and_then(|v| v.get("capabilities"))
-            .and_then(Value::as_array)
+        let (Some(v), Some(m)) = (v, models.get_mut(i)) else {
+            continue;
+        };
+        if marked_online(&v) {
+            online.push(m.id.clone());
+        }
+        if let Some(caps) = v.get("capabilities").and_then(Value::as_array)
             && !caps.is_empty()
-            && let Some(m) = models.get_mut(i)
         {
             m.chat = Some(caps.iter().any(|c| c.as_str() == Some("completion")));
         }
     }
+    online
 }
 
 /// A model `/api/show` did not answer about in time stays unknown and offered, except one
@@ -678,6 +688,82 @@ fn mark_embedders(list: &Value, models: &mut [LocalModelInfo]) {
         {
             m.chat = Some(false);
         }
+    }
+}
+
+/// Whether Ollama marks this list row or `/api/show` answer as a model that runs elsewhere
+/// (`remote_host`, `remote_model`: `server/model_list.go` in Ollama).
+fn marked_online(model: &Value) -> bool {
+    ["remote_host", "remote_model"].iter().any(|k| {
+        model
+            .get(k)
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+    })
+}
+
+/// Ollama's tag for a cloud model (`name:cloud`, `name:120b-cloud`), for where no mark says.
+fn cloud_name(id: &str) -> bool {
+    id.rsplit_once(':')
+        .is_some_and(|(_, tag)| tag == "cloud" || tag.ends_with("-cloud"))
+}
+
+/// The ids Ollama's native list marks as running online.
+fn online_marks(list: &Value) -> Vec<String> {
+    let items = list.get("models").and_then(Value::as_array);
+    items
+        .into_iter()
+        .flatten()
+        .filter(|m| marked_online(m))
+        .filter_map(|m| m.get("name").or_else(|| m.get("model"))?.as_str())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Moves every model that runs online out of `models`: those the server marked (already
+/// named in `online`) and, failing a mark, those with a cloud model's name.
+fn set_aside_online(mut server: DiscoveredLocalServer) -> DiscoveredLocalServer {
+    let marked = std::mem::take(&mut server.online);
+    let (online, here): (Vec<_>, Vec<_>) = server
+        .models
+        .into_iter()
+        .partition(|m| marked.contains(&m.id) || cloud_name(&m.id));
+    server.models = here;
+    server.online = online.into_iter().map(|m| m.id).collect();
+    server
+}
+
+/// Asked right before a send to a server on this computer, so a model that runs online is
+/// never sent to: by Ollama's mark when `ollama_root` names an Ollama to ask (`POST
+/// /api/show`, a model name and nothing else), else by the cloud name.
+///
+/// # Errors
+/// [`LlmError::ModelOnline`] for a model that runs online; [`get_json`]'s errors when
+/// Ollama did not answer, so nothing is sent unchecked.
+pub(crate) async fn ensure_runs_here<H: HttpClient + ?Sized>(
+    http: &H,
+    ollama_root: Option<&str>,
+    model: &str,
+    timeout_ms: u64,
+) -> Result<(), LlmError> {
+    let online = || LlmError::ModelOnline {
+        model: model.to_owned(),
+    };
+    if cloud_name(model) {
+        return Err(online());
+    }
+    let Some(root) = ollama_root else {
+        return Ok(());
+    };
+    let root = root.trim().trim_end_matches('/');
+    let bare = root.strip_suffix("/v1").unwrap_or(root);
+    let body = serde_json::json!({ "model": model }).to_string();
+    let url = format!("{bare}/api/show");
+    match post_json(http, &url, None, timeout_ms, body.as_bytes()).await {
+        Ok(v) if marked_online(&v) => Err(online()),
+        // A model or a question this server does not have: the send itself says so.
+        Ok(_) | Err(LlmError::ProviderRefused { .. }) => Ok(()),
+        Err(e) => Err(e),
     }
 }
 
@@ -922,7 +1008,9 @@ pub async fn probe_local_server(
     api_key: Option<&str>,
     timeout_ms: u64,
 ) -> Result<DiscoveredLocalServer, LlmError> {
-    probe(http, root, hint, api_key, timeout_ms, false).await
+    probe(http, root, hint, api_key, timeout_ms, false)
+        .await
+        .map(set_aside_online)
 }
 
 /// [`probe_local_server`]. With `own_answer`, a port's app is named only when its own
@@ -948,6 +1036,7 @@ async fn probe(
         kind,
         root: root.clone(),
         models,
+        online: Vec::new(),
     };
     match hint {
         LocalServerKind::Ollama => {
@@ -955,18 +1044,25 @@ async fn probe(
                 && v.get("models").is_some()
             {
                 let mut models = tags_infos(&v);
-                enrich_ollama_caps(http, &bare, &mut models, None, timeout_ms).await;
+                let mut online = online_marks(&v);
+                online.extend(enrich_ollama_caps(http, &bare, &mut models, None, timeout_ms).await);
                 mark_embedders(&v, &mut models);
-                return Ok(found(LocalServerKind::Ollama, models));
+                return Ok(DiscoveredLocalServer {
+                    online,
+                    ..found(LocalServerKind::Ollama, models)
+                });
             }
             if own_answer {
                 return listed(http, &root, LocalServerKind::Custom, timeout_ms).await;
             }
             let v = get_json(http, &format!("{bare}/v1/models"), None, timeout_ms).await?;
             let mut models = data_infos(&v);
-            enrich_ollama_caps(http, &bare, &mut models, None, timeout_ms).await;
+            let online = enrich_ollama_caps(http, &bare, &mut models, None, timeout_ms).await;
             mark_embedders(&v, &mut models);
-            Ok(found(LocalServerKind::Ollama, models))
+            Ok(DiscoveredLocalServer {
+                online,
+                ..found(LocalServerKind::Ollama, models)
+            })
         }
         LocalServerKind::LmStudio => {
             let v = get_json(http, &format!("{bare}/v1/models"), api_key, timeout_ms).await?;
@@ -1040,12 +1136,16 @@ async fn probe(
                     && v.get("models").is_some()
                 {
                     let mut models = tags_infos(&v);
-                    enrich_ollama_caps(http, b, &mut models, api_key, timeout_ms).await;
+                    let mut online = online_marks(&v);
+                    online.extend(
+                        enrich_ollama_caps(http, b, &mut models, api_key, timeout_ms).await,
+                    );
                     mark_embedders(&v, &mut models);
                     return Ok(DiscoveredLocalServer {
                         kind: LocalServerKind::Ollama,
                         root: b.clone(),
                         models,
+                        online,
                     });
                 }
             }
@@ -1070,6 +1170,7 @@ async fn probe(
                             kind: signed_by(&v).unwrap_or(LocalServerKind::Custom),
                             root: b.clone(),
                             models,
+                            online: Vec::new(),
                         });
                     }
                     Err(e) => last_err = Some(e),
@@ -1095,6 +1196,7 @@ async fn listed(
         kind,
         root: root.to_owned(),
         models,
+        online: Vec::new(),
     };
     let signed = signed_by(&v);
     if signed == Some(LocalServerKind::LlamaCpp) {
@@ -1162,6 +1264,7 @@ pub async fn discover_local_servers(
         .await
         .into_iter()
         .filter_map(Result::ok)
+        .map(set_aside_online)
         .collect()
 }
 

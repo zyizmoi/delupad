@@ -420,8 +420,6 @@ fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
         "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
     );
     draw(cx, &ws, (1360., 900.));
-    // Local AI is on for this test (the suite default is off).
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -545,7 +543,6 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
         "# Zebra crossings\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
     );
     draw(cx, &ws, (1360., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -929,7 +926,6 @@ fn a_local_models_thinking_never_becomes_a_comment(cx: &mut TestAppContext) {
         "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
     );
     draw(cx, &ws, (1360., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -983,7 +979,6 @@ fn open_on_ollama<'a>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let (ws, cx) = open_with_text(cx, text);
     draw(cx, &ws, (1360., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -1107,7 +1102,6 @@ fn a_missing_saved_model_press_rechecks_the_server_once(cx: &mut TestAppContext)
         "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
     );
     draw(cx, &ws, (1360., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -1275,7 +1269,6 @@ fn missing_model_gated_setup_files<'a>(
 
     let (ws, cx) = open_files(cx, files);
     draw(cx, &ws, (1360., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -1372,6 +1365,7 @@ fn a_replaced_look_drops_the_waiting_press(cx: &mut TestAppContext) {
                     context_length: None,
                     chat: None,
                 }],
+                online: Vec::new(),
             }),
         );
     });
@@ -7371,19 +7365,19 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
 
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1360., 1500.));
+    draw(cx, &ws, (1360., 1700.));
     ready_remote(&ws, cx);
     // a second remote with a key: picking it must hold too, not drop the sheet
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
     });
-    draw(cx, &ws, (1360., 1500.));
+    draw(cx, &ws, (1360., 1700.));
     let (mock, http) = fake_bridge_http(&ws, cx);
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });
     for _ in 0..2 {
-        draw(cx, &ws, (1360., 1500.));
+        draw(cx, &ws, (1360., 1700.));
     }
 
     let held = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.reader.consent_held);
@@ -7405,7 +7399,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             .unwrap_or_else(|| panic!("{at}: {name} is drawn"));
         cx.simulate_click(b.center(), gpui::Modifiers::none());
         // Tall: the provider list and the rows push When and More below a 900 fold.
-        draw(cx, &ws, (1360., 1500.));
+        draw(cx, &ws, (1360., 1700.));
     };
 
     let cadence_before = stored();
@@ -7431,18 +7425,18 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         );
         assert_still_held(cx, at);
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1360., 1500.));
+        draw(cx, &ws, (1360., 1700.));
         assert_still_held(cx, at);
     }
 
     // The sheet's Not now writes nothing and leaves the hold.
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    draw(cx, &ws, (1360., 1500.));
+    draw(cx, &ws, (1360., 1700.));
     click(cx, "consent-not-now", "sheet Not now");
     assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
     assert_still_held(cx, "sheet Not now");
     // The caps and battery rows live behind More now.
-    draw(cx, &ws, (1360., 1500.));
+    draw(cx, &ws, (1360., 1700.));
     click(
         cx,
         "reader-advanced",
@@ -7463,7 +7457,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     assert!(consent_open(&ws, cx), "Review opens the sheet");
     assert_still_held(cx, "status Review");
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    draw(cx, &ws, (1360., 1500.));
+    draw(cx, &ws, (1360., 1700.));
     assert_still_held(cx, "status Review, dismissed");
 
     // Every listed provider row: a keyed remote keeps the hold; a local or keyless one has
@@ -7484,13 +7478,13 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         let at = format!("provider {}", p.name());
         click(cx, p.name(), &at);
         clicked += 1;
-        draw(cx, &ws, (1360., 1500.));
+        draw(cx, &ws, (1360., 1700.));
         assert_eq!(mock.calls(), 0, "{at}: nothing sent");
         assert!(http.seen().is_empty(), "{at}: nothing sent");
         assert!(held(cx), "{at}: the keyed remote in use still holds");
         if consent_open(&ws, cx) {
             ws.update(cx, |w, cx| w.consent_dismiss(cx));
-            draw(cx, &ws, (1360., 1500.));
+            draw(cx, &ws, (1360., 1700.));
         }
         assert_eq!(
             crate::settings::prefs().reader.provider,
@@ -7510,11 +7504,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         .debug_bounds(Provider::OpenAi.name())
         .expect("OpenAI row");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1360., 1500.));
+    draw(cx, &ws, (1360., 1700.));
     assert!(held(cx), "the keyed remote holds again");
     if consent_open(&ws, cx) {
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1360., 1500.));
+        draw(cx, &ws, (1360., 1700.));
     }
     let _ = fake_bridge_http(&ws, cx);
 
@@ -7539,7 +7533,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             continue;
         }
         ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
-        draw(cx, &ws, (1360., 1500.));
+        draw(cx, &ws, (1360., 1700.));
         let ran = cx.update(|window, cx| {
             ws.update(cx, |w, cx| {
                 w.open_search(window, cx);
@@ -7553,12 +7547,12 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
                 true
             })
         });
-        draw(cx, &ws, (1360., 1500.));
+        draw(cx, &ws, (1360., 1700.));
         assert!(ran, "{at}: the command is in the palette");
         if consent_open(&ws, cx) {
             assert_still_held(cx, &at);
             ws.update(cx, |w, cx| w.consent_dismiss(cx));
-            draw(cx, &ws, (1360., 1500.));
+            draw(cx, &ws, (1360., 1700.));
         } else {
             assert_still_held(cx, &at);
         }
@@ -9684,7 +9678,6 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
 
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });
@@ -9713,6 +9706,7 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
                     info("llama3.1:8b", Some(4_661_222_400)),
                     info("qwen2.5:7b", None),
                 ],
+                online: Vec::new(),
             }),
             LocalKind::Ollama,
             "llama3.1:8b",
@@ -9725,6 +9719,7 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
                 kind: delu_llm::LocalServerKind::LmStudio,
                 root: delu_llm::LMSTUDIO_ROOT.into(),
                 models: vec![],
+                online: Vec::new(),
             }),
             LocalKind::LmStudio,
             "",
@@ -9736,6 +9731,7 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
                 kind: delu_llm::LocalServerKind::Custom,
                 root: "http://127.0.0.1:8080/v1".into(),
                 models: vec![info("local-model", Some(2_000_000_000))],
+                online: Vec::new(),
             }),
             LocalKind::Custom,
             "local-model",
@@ -9854,6 +9850,7 @@ fn first_open_local_states(cx: &mut TestAppContext) {
             context_length: None,
             chat: None,
         }],
+        online: Vec::new(),
     };
     for (name, seed) in [
         ("nothing running", None),
@@ -9913,7 +9910,6 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
 
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });
@@ -9940,6 +9936,7 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
                     context_length: None,
                     chat: None,
                 }],
+                online: Vec::new(),
             }),
         );
     });
@@ -10013,7 +10010,6 @@ fn open_local_page(
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
     let (ws, cx) = open_with_text(cx, "# Parking\n\nEveryone always agrees about parking.\n");
     draw(cx, &ws, (1360., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -10168,7 +10164,6 @@ fn outside_the_setting_only_the_saved_server_is_asked(cx: &mut TestAppContext) {
     // A server at an address of its own, so nothing here ever names an app's port.
     let (ws, cx) = open_with_text(cx, "# Parking\n\nEveryone always agrees about parking.\n");
     draw(cx, &ws, (1360., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -10407,7 +10402,6 @@ fn a_saved_local_server_without_a_mock_is_never_connected_to(cx: &mut TestAppCon
         "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
     );
     draw(cx, &ws, (1360., 900.));
-    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -11692,6 +11686,7 @@ fn a_local_model_that_is_gone_stops_until_the_server_lists_it_again(cx: &mut Tes
                     context_length: None,
                     chat: None,
                 }],
+                online: Vec::new(),
             }),
         );
     });

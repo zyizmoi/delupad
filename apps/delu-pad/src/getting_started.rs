@@ -731,11 +731,26 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The flow before any library exists: it shows over the empty state, over no note, and
+    /// the notes folder is created when the person goes on, picks one or closes it.
+    fn gs_open_without_library(&mut self, cx: &mut Context<Self>) {
+        self.gs_open_at(0, true, cx);
+        self.getting_started.awaiting_create = true;
+        self.gs_refresh_folder_line();
+        cx.notify();
+    }
+
     /// Reopen (palette, Settings › General): the intro, then from Write on, current
     /// preferences preselected (they are read live at draw), `getting_started_seen` untouched. From Settings the note
     /// is one Back away, as the tour's replay did; from the library there is no note under
     /// the card (it is shown over a note only), so the latest note opens first (QA 17).
     pub(crate) fn gs_reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // With no library there is no note to show it over: it opens as a first run does,
+        // over the empty state, with the folder screen.
+        if self.store.shown_tops().is_empty() {
+            self.gs_open_without_library(cx);
+            return;
+        }
         // The card is shown over a note only, so land on one first. From Settings, peek
         // where Back would go and open that note ourselves: stepping Back is deferred
         // (and on the web it is a browser-history step), so a step followed by an open
@@ -1402,16 +1417,10 @@ impl Workspace {
             self.getting_started.auto_offered = true;
             // Resume where the person left the tour (item 89); a first run
             // with no library yet still starts at the folder choice.
-            let resume = if pending {
-                0
-            } else {
-                step_of_saved(prefs().getting_started_step)
-            };
-            self.gs_open_at(resume, true, cx);
             if pending {
-                self.getting_started.awaiting_create = true;
-                self.gs_refresh_folder_line();
-                cx.notify();
+                self.gs_open_without_library(cx);
+            } else {
+                self.gs_open_at(step_of_saved(prefs().getting_started_step), true, cx);
             }
         }
     }
