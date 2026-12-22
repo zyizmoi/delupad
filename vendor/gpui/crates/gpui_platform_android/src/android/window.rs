@@ -1060,6 +1060,11 @@ impl AndroidWindow {
         if matches!(configuration.input_action, Action::Unspecified | Action::Enter) {
             input_type |= InputType::TYPE_TEXT_FLAG_MULTI_LINE;
         }
+        // A key or password: the keyboard learns nothing from a password field.
+        // <https://developer.android.com/reference/android/text/InputType#TYPE_TEXT_VARIATION_PASSWORD>
+        if configuration.secret {
+            input_type |= InputType::TYPE_TEXT_VARIATION_PASSWORD;
+        }
         if configuration.autocorrect {
             input_type |= InputType::TYPE_TEXT_FLAG_AUTO_CORRECT;
         }

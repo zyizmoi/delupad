@@ -115,7 +115,9 @@ the builds where it is on.
 
 - **Android: what you type is what lands.** After a correction, Enter could split
   the word just typed ("Recei" and "ve"). Delupad now answers the keyboard
-  itself, and typed text no longer goes to the system log.
+  itself, and typed text no longer goes to the system log. It also asks the
+  keyboard to learn nothing from a key field, and composing over two chosen
+  paragraphs puts the word where the selection began.
 - **The permission sheet takes only a deliberate press.** A second quick tap
   where the keyboard's Enter had been, or a held Enter, could turn Delu on. The
   sheet now closes the keyboard, and takes a press only once it has stood still

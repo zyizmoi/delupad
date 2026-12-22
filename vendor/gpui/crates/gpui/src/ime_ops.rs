@@ -118,9 +118,20 @@ pub enum ImeOutcome {
 }
 
 /// What an input method holds between calls that the field does not: the composing region.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ImeSession {
     composing: Option<Range<usize>>,
+    /// The field's text after the last call: a composing region says nothing about other text.
+    seen: Option<String>,
+}
+
+/// Lengths only, as for [`ImeOp`].
+impl fmt::Debug for ImeSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImeSession")
+            .field("composing", &self.composing)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ImeSession {
@@ -147,18 +158,70 @@ impl ImeSession {
             window,
             cx,
         };
-        let Some(selection) = field.selection() else {
-            return ImeOutcome::Applied;
+        let outcome = match field.selection() {
+            Some(selection) => {
+                // The app changed the text (sync, undo): the region now names something else.
+                if self.seen.take().is_some_and(|seen| seen != field.text()) {
+                    self.composing = None;
+                    if field.marked().is_some() {
+                        field.handler.unmark_text(field.window, field.cx);
+                    }
+                }
+                self.apply_at(&mut field, selection, op)
+            }
+            None => self.apply_without_caret(&mut field, op),
         };
+        self.seen = field.selection().map(|_| field.text());
+        outcome
+    }
+
+    /// A caret that is in no text (on a picture or a divider): what is typed goes where the
+    /// field puts typing, and a delete is the Backspace key.
+    fn apply_without_caret(&mut self, field: &mut Field<'_>, op: ImeOp) -> ImeOutcome {
+        self.composing = None;
+        match op {
+            ImeOp::CommitText { text, .. } => {
+                field
+                    .handler
+                    .replace_text_in_range(None, &text, field.window, field.cx);
+            }
+            ImeOp::SetComposingText { text, .. } => {
+                let len = len16(&text);
+                field.handler.replace_and_mark_text_in_range(
+                    None,
+                    &text,
+                    Some(len..len),
+                    field.window,
+                    field.cx,
+                );
+                self.composing = field.marked();
+            }
+            ImeOp::DeleteSurrounding { before, .. }
+            | ImeOp::DeleteSurroundingCodePoints { before, .. }
+                if before > 0 =>
+            {
+                return ImeOutcome::Backspace;
+            }
+            _ => {}
+        }
+        ImeOutcome::Applied
+    }
+
+    fn apply_at(
+        &mut self,
+        field: &mut Field<'_>,
+        selection: Range<usize>,
+        op: ImeOp,
+    ) -> ImeOutcome {
         match op {
             ImeOp::CommitText { text, new_cursor } => {
-                let target = self.target(&mut field, &selection);
+                let target = self.target(field, &selection);
                 self.composing = None;
                 field.replace(target, &text, new_cursor);
             }
             ImeOp::SetComposingText { text, new_cursor } => {
-                let target = self.target(&mut field, &selection);
-                field.select_if_not(&target);
+                let target = self.target(field, &selection);
+                field.select_unless_marked(&target);
                 let len = len16(&text);
                 field.handler.replace_and_mark_text_in_range(
                     Some(target.clone()),
@@ -195,11 +258,11 @@ impl ImeSession {
                 field.select(start..end);
             }
             ImeOp::DeleteSurrounding { before, after } => {
-                return self.delete_surrounding(&mut field, selection, before, after);
+                return self.delete_surrounding(field, selection, before, after);
             }
             ImeOp::DeleteSurroundingCodePoints { before, after } => {
                 let text = field.text();
-                let keep = self.kept(&mut field, &selection);
+                let keep = self.kept(field, &selection);
                 let mut units = 0;
                 let mut head = 0;
                 let mut tail = 0;
@@ -225,7 +288,7 @@ impl ImeSession {
                 if before > head {
                     before_units += 1;
                 }
-                return self.delete_surrounding(&mut field, selection, before_units, tail);
+                return self.delete_surrounding(field, selection, before_units, tail);
             }
             ImeOp::ReplaceText {
                 start,
@@ -350,8 +413,20 @@ impl Field<'_> {
         }
     }
 
+    /// The same, except for text the field itself has marked: it takes that range as it is, and
+    /// moving the selection there would end the undo step the composed letters share.
+    fn select_unless_marked(&mut self, target: &Range<usize>) {
+        if self.marked().as_ref() != Some(target) {
+            self.select_if_not(target);
+        }
+    }
+
     fn replace(&mut self, target: Range<usize>, text: &str, new_cursor: i32) {
-        self.select_if_not(&target);
+        if matches!(text, "\n" | "\r" | "\r\n") {
+            self.select_if_not(&target);
+        } else {
+            self.select_unless_marked(&target);
+        }
         if !(text.is_empty() && target.is_empty()) {
             self.handler.replace_text_in_range(
                 Some(target.clone()),

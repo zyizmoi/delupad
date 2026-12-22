@@ -24,10 +24,10 @@ index d0e226d3a3af03be20385e327f3d2e1d126b5d5f..966ea46bc9667f13a5743f8d6a71e317
  pub use interactive::*;
 diff --git a/crates/gpui/src/ime_ops.rs b/crates/gpui/src/ime_ops.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a438ce23c33b2de473e6ddf497dd31ff010ec0f5
+index 0000000000000000000000000000000000000000..ecd7bf6a5626b04b8cfb5e3c08ddfc7dbfd29677
 --- /dev/null
 +++ b/crates/gpui/src/ime_ops.rs
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,464 @@
 +//! An input method's calls as ordered operations, applied one at a time to the focused
 +//! [`InputHandler`]: what Android's `InputConnection` asks of an editor, in the order it asks.
 +//! The meaning of each call follows `BaseInputConnection`:
@@ -148,9 +148,20 @@ index 0000000000000000000000000000000000000000..a438ce23c33b2de473e6ddf497dd31ff
 +}
 +
 +/// What an input method holds between calls that the field does not: the composing region.
-+#[derive(Debug, Default)]
++#[derive(Default)]
 +pub struct ImeSession {
 +    composing: Option<Range<usize>>,
++    /// The field's text after the last call: a composing region says nothing about other text.
++    seen: Option<String>,
++}
++
++/// Lengths only, as for [`ImeOp`].
++impl fmt::Debug for ImeSession {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("ImeSession")
++            .field("composing", &self.composing)
++            .finish_non_exhaustive()
++    }
 +}
 +
 +impl ImeSession {
@@ -177,18 +188,70 @@ index 0000000000000000000000000000000000000000..a438ce23c33b2de473e6ddf497dd31ff
 +            window,
 +            cx,
 +        };
-+        let Some(selection) = field.selection() else {
-+            return ImeOutcome::Applied;
++        let outcome = match field.selection() {
++            Some(selection) => {
++                // The app changed the text (sync, undo): the region now names something else.
++                if self.seen.take().is_some_and(|seen| seen != field.text()) {
++                    self.composing = None;
++                    if field.marked().is_some() {
++                        field.handler.unmark_text(field.window, field.cx);
++                    }
++                }
++                self.apply_at(&mut field, selection, op)
++            }
++            None => self.apply_without_caret(&mut field, op),
 +        };
++        self.seen = field.selection().map(|_| field.text());
++        outcome
++    }
++
++    /// A caret that is in no text (on a picture or a divider): what is typed goes where the
++    /// field puts typing, and a delete is the Backspace key.
++    fn apply_without_caret(&mut self, field: &mut Field<'_>, op: ImeOp) -> ImeOutcome {
++        self.composing = None;
++        match op {
++            ImeOp::CommitText { text, .. } => {
++                field
++                    .handler
++                    .replace_text_in_range(None, &text, field.window, field.cx);
++            }
++            ImeOp::SetComposingText { text, .. } => {
++                let len = len16(&text);
++                field.handler.replace_and_mark_text_in_range(
++                    None,
++                    &text,
++                    Some(len..len),
++                    field.window,
++                    field.cx,
++                );
++                self.composing = field.marked();
++            }
++            ImeOp::DeleteSurrounding { before, .. }
++            | ImeOp::DeleteSurroundingCodePoints { before, .. }
++                if before > 0 =>
++            {
++                return ImeOutcome::Backspace;
++            }
++            _ => {}
++        }
++        ImeOutcome::Applied
++    }
++
++    fn apply_at(
++        &mut self,
++        field: &mut Field<'_>,
++        selection: Range<usize>,
++        op: ImeOp,
++    ) -> ImeOutcome {
 +        match op {
 +            ImeOp::CommitText { text, new_cursor } => {
-+                let target = self.target(&mut field, &selection);
++                let target = self.target(field, &selection);
 +                self.composing = None;
 +                field.replace(target, &text, new_cursor);
 +            }
 +            ImeOp::SetComposingText { text, new_cursor } => {
-+                let target = self.target(&mut field, &selection);
-+                field.select_if_not(&target);
++                let target = self.target(field, &selection);
++                field.select_unless_marked(&target);
 +                let len = len16(&text);
 +                field.handler.replace_and_mark_text_in_range(
 +                    Some(target.clone()),
@@ -225,11 +288,11 @@ index 0000000000000000000000000000000000000000..a438ce23c33b2de473e6ddf497dd31ff
 +                field.select(start..end);
 +            }
 +            ImeOp::DeleteSurrounding { before, after } => {
-+                return self.delete_surrounding(&mut field, selection, before, after);
++                return self.delete_surrounding(field, selection, before, after);
 +            }
 +            ImeOp::DeleteSurroundingCodePoints { before, after } => {
 +                let text = field.text();
-+                let keep = self.kept(&mut field, &selection);
++                let keep = self.kept(field, &selection);
 +                let mut units = 0;
 +                let mut head = 0;
 +                let mut tail = 0;
@@ -255,7 +318,7 @@ index 0000000000000000000000000000000000000000..a438ce23c33b2de473e6ddf497dd31ff
 +                if before > head {
 +                    before_units += 1;
 +                }
-+                return self.delete_surrounding(&mut field, selection, before_units, tail);
++                return self.delete_surrounding(field, selection, before_units, tail);
 +            }
 +            ImeOp::ReplaceText {
 +                start,
@@ -380,8 +443,20 @@ index 0000000000000000000000000000000000000000..a438ce23c33b2de473e6ddf497dd31ff
 +        }
 +    }
 +
++    /// The same, except for text the field itself has marked: it takes that range as it is, and
++    /// moving the selection there would end the undo step the composed letters share.
++    fn select_unless_marked(&mut self, target: &Range<usize>) {
++        if self.marked().as_ref() != Some(target) {
++            self.select_if_not(target);
++        }
++    }
++
 +    fn replace(&mut self, target: Range<usize>, text: &str, new_cursor: i32) {
-+        self.select_if_not(&target);
++        if matches!(text, "\n" | "\r" | "\r\n") {
++            self.select_if_not(&target);
++        } else {
++            self.select_unless_marked(&target);
++        }
 +        if !(text.is_empty() && target.is_empty()) {
 +            self.handler.replace_text_in_range(
 +                Some(target.clone()),
@@ -418,10 +493,10 @@ index 0000000000000000000000000000000000000000..a438ce23c33b2de473e6ddf497dd31ff
 +    text.encode_utf16().count()
 +}
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index 73828561d190a2c6620be4b0f9f6cc263ce22079..e04d054b3af9d4997e53f182901e3aa75fc6f22f 100644
+index 22fc558c309c6fa9ac115728028e8cbc0ef4fb4a..1d088598a3a514da559a5cbb2568635b22ee4621 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
-@@ -2515,6 +2515,17 @@ impl PlatformInputHandler {
+@@ -2521,6 +2521,17 @@ impl PlatformInputHandler {
              .ok();
      }
  

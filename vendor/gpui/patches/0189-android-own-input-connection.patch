@@ -457,7 +457,7 @@ index bedda72b91d4b64f4e1e950879edecd1fcea997c..edef6c5ac852ba6205319c187b047a56
                  due = true;
                  drew_since_vsync = false;
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index ba9b3fec0d5a557341dc98489edf4ec25831ed00..0215189c3fabb2e0dc526e775fcb3c8c2153c191 100644
+index ba9b3fec0d5a557341dc98489edf4ec25831ed00..c8f49b805e93e23fefc0f7db432547d04a3de8d1 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
 @@ -8,11 +8,11 @@ use std::{
@@ -1117,7 +1117,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..0215189c3fabb2e0dc526e775fcb3c8c
          }
      }
  }
-@@ -1108,7 +1053,13 @@ impl AndroidWindow {
+@@ -1108,7 +1053,18 @@ impl AndroidWindow {
      pub(crate) fn set_text_input_configuration_inner(&self, configuration: &TextInputConfiguration) {
          use android_activity::input::{InputType, TextInputAction};
          use gpui::{Autocapitalize, TextInputAction as Action};
@@ -1129,10 +1129,15 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..0215189c3fabb2e0dc526e775fcb3c8c
 +        if matches!(configuration.input_action, Action::Unspecified | Action::Enter) {
 +            input_type |= InputType::TYPE_TEXT_FLAG_MULTI_LINE;
 +        }
++        // A key or password: the keyboard learns nothing from a password field.
++        // <https://developer.android.com/reference/android/text/InputType#TYPE_TEXT_VARIATION_PASSWORD>
++        if configuration.secret {
++            input_type |= InputType::TYPE_TEXT_VARIATION_PASSWORD;
++        }
          if configuration.autocorrect {
              input_type |= InputType::TYPE_TEXT_FLAG_AUTO_CORRECT;
          }
-@@ -1130,40 +1081,12 @@ impl AndroidWindow {
+@@ -1130,40 +1086,12 @@ impl AndroidWindow {
              Action::Send => TextInputAction::Send,
              _ => TextInputAction::None,
          };
@@ -1176,7 +1181,7 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..0215189c3fabb2e0dc526e775fcb3c8c
  /// Invoke a callback on the window's `WindowCallbacks` while making sure no
  /// `state` borrow is live. The user-supplied callback may re-enter the
  /// window's `PlatformWindow` methods, which all read `self.state`; without
-@@ -1471,7 +1394,7 @@ impl PlatformWindow for AndroidWindow {
+@@ -1471,7 +1399,7 @@ impl PlatformWindow for AndroidWindow {
              let mut state = self.state.borrow_mut();
              state.keyboard_dismissed = true;
              state.ime_hide_pending = state.keyboard_visible;
@@ -1185,3 +1190,19 @@ index ba9b3fec0d5a557341dc98489edf4ec25831ed00..0215189c3fabb2e0dc526e775fcb3c8c
              state.ime_inset_seen = false;
              state.ime_hidden_ticks = 0;
              state.ime_needs_push = false;
+diff --git a/crates/gpui_platform_android/src/gpui_platform_android.rs b/crates/gpui_platform_android/src/gpui_platform_android.rs
+index 1f9a8b1e9653722c239d83f6ebb9c9d346ff5991..381c20a84fb7345d43f74f257f7de16acd8ff061 100644
+--- a/crates/gpui_platform_android/src/gpui_platform_android.rs
++++ b/crates/gpui_platform_android/src/gpui_platform_android.rs
+@@ -26,8 +26,9 @@
+ //!   [`PlatformInput::MouseDown`], [`MouseMove`] and [`MouseUp`] with
+ //!   [`MouseButton::Left`], so any GPUI element that already responds to a
+ //!   click handler responds to a finger tap. Hardware keys translate via a
+-//!   keycode table; soft-keyboard input flows through the IME's
+-//!   `TextInputState` straight into the focused [`PlatformInputHandler`].
++//!   keycode table; soft-keyboard calls arrive in order from
++//!   the host Activity's own `InputConnection` and are applied to the focused
++//!   [`PlatformInputHandler`].
+ //! - **Fonts.** `fontdb` 0.23 has no Android branch in
+ //!   `load_system_fonts()`, so [`AndroidPlatform`] walks `/system/fonts/`,
+ //!   `/data/fonts/` and `/product/fonts/` itself: a small allowlist at

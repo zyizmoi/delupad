@@ -264,6 +264,121 @@ fn the_plus_button_over_a_chosen_word_keeps_the_space(cx: &mut TestAppContext) {
 }
 
 /// The web and iOS send the selection they were told about straight back, low end first.
+/// Sync or another window can change the note while a word is composing. The keyboard's marked
+/// region then names other text, which its next call must not replace.
+#[gpui::test]
+fn a_note_changed_under_a_composition_loses_nothing(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let ed = editor(&ws, cx);
+    let mut keys = Keyboard::connect(&ed);
+    keys.letters(cx, "one two ");
+    keys.send(cx, compose("thr"));
+    ed.update(cx, |e, cx| {
+        let mut next = e.core.clone();
+        next.replace_in_block(next.sel.head.block, 0..0, "New ");
+        e.receive_document(&next, cx);
+    });
+    keys.send(cx, compose("three"));
+    // It goes in at the caret, and everything that was there stays.
+    assert_eq!(
+        body(&ws, cx).join("\n").replacen("three", "", 1),
+        "New one two thr"
+    );
+}
+
+/// A picture or a divider holds no text: the keyboard types into a new paragraph after it, as
+/// an attached keyboard does, and its Backspace is the key.
+#[gpui::test]
+fn a_keyboard_types_and_deletes_with_the_caret_on_a_divider(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "above\n\n---\n\nbelow\n");
+    draw(cx, &ws, (390., 844.));
+    let ed = editor(&ws, cx);
+    let divider = ed.read_with(cx, |e, _| {
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| !u.text)
+            .expect("a divider")
+            .id
+    });
+    let on_divider = |cx: &mut VisualTestContext| {
+        ed.update_in(cx, |e, window, cx| {
+            window.focus(&e.focus, cx);
+            e.core.sel = Selection::caret(Pos::new(divider, 0));
+        });
+    };
+    on_divider(cx);
+    let mut keys = Keyboard::connect(&ed);
+    keys.send(cx, commit("a"));
+    assert_eq!(body(&ws, cx), ["above", "a", "below"]);
+    on_divider(cx);
+    keys.session.reset();
+    keys.send(cx, compose("n"));
+    assert_eq!(body(&ws, cx), ["above", "n", "a", "below"]);
+    on_divider(cx);
+    keys.session.reset();
+    let delete = ImeOp::DeleteSurrounding {
+        before: 1,
+        after: 0,
+    };
+    assert_eq!(keys.send(cx, delete), ImeOutcome::Backspace);
+}
+
+/// One word composed letter by letter is one thing to undo, as typed letters are.
+#[gpui::test]
+fn a_composed_word_undoes_in_one_step(cx: &mut TestAppContext) {
+    let composed = |keys: &mut Keyboard<Editor>, cx: &mut VisualTestContext| {
+        for so_far in ["n", "ni", "nih", "nihao"] {
+            keys.send(cx, compose(so_far));
+        }
+        keys.send(cx, commit("\u{4f60}\u{597d}"));
+    };
+    let (ws, cx) = empty_paragraph(cx);
+    let ed = editor(&ws, cx);
+    ed.update(cx, |e, _| e.core.break_coalescing());
+    let mut keys = Keyboard::connect(&ed);
+    composed(&mut keys, cx);
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(body(&ws, cx), [""]);
+
+    let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+    let mut keys = Keyboard::connect(&field);
+    for so_far in ["n", "ni", "nih", "nihao"] {
+        keys.send(cx, compose(so_far));
+    }
+    keys.send(cx, commit("\u{4f60}\u{597d}"));
+    cx.update(|window, cx| {
+        crate::input::bind_keys(cx);
+        window.focus(&gpui::Focusable::focus_handle(&field, cx), cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(field.read_with(cx, |f, _| f.text.clone()), "");
+}
+
+/// Composing over a selection that spans two paragraphs replaces it where it starts.
+#[gpui::test]
+fn composing_over_two_chosen_paragraphs_lands_where_they_join(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let ed = editor(&ws, cx);
+    let mut keys = Keyboard::connect(&ed);
+    keys.letters(cx, "first");
+    keys.send(cx, commit("\n"));
+    keys.session.reset();
+    keys.letters(cx, "second");
+    let first = block_with_text(&ws, cx, "first");
+    let second = block_with_text(&ws, cx, "second");
+    ed.update(cx, |e, _| {
+        e.core.sel = Selection {
+            anchor: Pos::new(first, 2),
+            head: Pos::new(second, 4),
+        };
+    });
+    keys.session.reset();
+    keys.send(cx, compose("x"));
+    assert_eq!(body(&ws, cx), ["fixnd"]);
+}
+
 /// What is typed never reaches a log (CONSTITUTION Article 6): no log call of the Android
 /// keyboard's Rust names anything that holds text, and its Java side logs nothing at all.
 #[test]

@@ -6639,10 +6639,13 @@ impl EntityInputHandler for Editor {
         if self.core.in_block_mode() {
             return;
         }
+        let mut range = range;
         if self.core.text_of(self.core.sel.head.block).is_none()
             || self.core.sel.head.block != self.core.sel.anchor.block
         {
-            // Atomic caret or a cross-block selection: clear it first.
+            // Atomic caret or a cross-block selection: clear it first. A range the platform
+            // sent counted in the block as it was, so the composition starts at the caret.
+            range = None;
             if !self.core.sel.is_collapsed() {
                 self.core.delete_selection();
             }
