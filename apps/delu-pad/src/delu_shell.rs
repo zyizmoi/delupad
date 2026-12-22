@@ -336,6 +336,21 @@ const STATUS_GAP: f32 = 8.;
 const COUNTER_W: f32 = 48.;
 /// What "12 notes" takes beyond the counter's digit: kept in the bar's fixed side so the title stays whole.
 const COUNTER_TEXT: f32 = 24.;
+/// The Connections button's name (its tooltip and screen-reader label): how many there are,
+/// and, while it wears its dot, what the dot is for.
+pub(crate) fn connections_name(count: usize, dot: bool) -> SharedString {
+    let name = match count {
+        0 => "Connections".to_owned(),
+        1 => "1 connection".to_owned(),
+        n => format!("{n} connections"),
+    };
+    if dot {
+        format!("{name} \u{b7} a note is near this paragraph").into()
+    } else {
+        name.into()
+    }
+}
+
 /// The accessible name of the bar's status: Delu, the state when there is one, and how
 /// many comments the note holds.
 pub(crate) fn status_name(state: &str, comments: usize) -> String {
@@ -1463,10 +1478,19 @@ impl Workspace {
             .text_size(px(UI))
             .text_color(ink3)
             .child(glyph("dl-search", ink3))
-            .child(div().child("Search or do anything\u{2026}"))
+            // the words give way, never the key hint: "Ctrl+K" is wider than "⌘K"
             .child(
                 div()
-                    .ml_auto()
+                    .debug_selector(|| "dl-search-words".into())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child("Search or do anything\u{2026}"),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "dl-search-keys".into())
+                    .flex_none()
                     .px(px(5.))
                     .py(px(3.))
                     .rounded(px(4.))
@@ -2846,14 +2870,11 @@ impl Workspace {
             let icon_only = !plan.links;
             // One name in both forms, the count included when there is one:
             // the tooltip and the screen-reader label never change with
-            // the fold. No count is drawn (slice D: a dot, no badge).
+            // the fold. No count is drawn (slice D: a dot, no badge), and the
+            // name says what the dot is there for.
             // One name with the panel it opens (PO-FINDINGS 6): the button
             // says "Connections", as the panel at its head does.
-            let name: SharedString = match links_count {
-                0 => "Connections".into(),
-                1 => "1 connection".into(),
-                n => format!("{n} connections").into(),
-            };
+            let name = connections_name(links_count, self.gx_live_dot());
             let el = div()
                 .id("tb-conn")
                 .debug_selector(|| "tb-conn".into())
@@ -2922,7 +2943,13 @@ impl Workspace {
                             .border_color(c(Token::Rule3)),
                     )
                 })
-                .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)));
+                .on_click(cx.listener(|w, ev: &gpui::ClickEvent, window, cx| {
+                    if matches!(ev, gpui::ClickEvent::Keyboard(_)) {
+                        w.gx_toggle_panel_by_key(window, cx)
+                    } else {
+                        w.gx_toggle_panel(window, cx)
+                    }
+                }));
             // The same focus ring in both forms (the glyph alone is a full
             // button: tab stop, ring, 28 px target, tooltip and name).
             crate::design::focus::control(
@@ -3523,7 +3550,18 @@ impl crate::editor::view::Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{chips, status_name};
+    use super::{chips, connections_name, status_name};
+
+    /// The dot never stands unexplained: the button's name says what it is for.
+    #[test]
+    fn the_connections_name_explains_its_dot() {
+        assert_eq!(connections_name(0, false), "Connections");
+        assert_eq!(connections_name(1, false), "1 connection");
+        assert_eq!(
+            connections_name(12, true),
+            "12 connections \u{b7} a note is near this paragraph"
+        );
+    }
 
     /// QA 21: a note renamed by its title is still listed in the sidebar after a reload, where the
     /// `Essays/*` line of `.delu/folder-order` shows only the children it names.

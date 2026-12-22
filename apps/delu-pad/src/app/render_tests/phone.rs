@@ -1823,7 +1823,7 @@ fn the_notes_pill_opens_the_sheet_when_there_is_nothing(cx: &mut TestAppContext)
     assert_eq!(
         ws.read_with(cx, |w, cx| w.reader.sentence(cx, ws.entity_id())),
         Some((
-            "Connect an AI and Delu can read this note.".to_owned(),
+            "Set up an AI and Delu can read this note.".to_owned(),
             Some(crate::delu_reader::state::SentenceAction::SetUp)
         )),
     );

@@ -160,13 +160,12 @@ fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
                     "{row} {r:?} is no wider than the window, {at}"
                 );
                 for id in pills {
-                    // a pill is drawn when its row is (the Proposed pill needs proposals, the Table one a wider screen,
+                    // a pill is drawn when its row is (the Proposed pill needs proposals,
                     // and a relation chip that does not fit whole waits behind "More")
                     let Some(b) = cx.debug_bounds(id) else {
                         assert!(
                             !must
                                 || id.ends_with("props")
-                                || id.ends_with("table")
                                 || (id.starts_with("gx-chip-") && !id.ends_with("only")),
                             "{id} drawn, {at}"
                         );
@@ -178,7 +177,7 @@ fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
             // the phone (under 600) keeps its view switch in the filters sheet, not the bar
             pair(
                 "gx-top",
-                &["gx-pill-tb-tens", "gx-pill-tb-props", "gx-pill-table"],
+                &["gx-pill-tb-tens", "gx-pill-tb-props", "gx-layout"],
                 w >= 600.,
             );
             pair(
@@ -380,7 +379,6 @@ fn a_chip_row_that_overflows_shows_whole_chips_and_more(cx: &mut TestAppContext)
         "gx-chip-5",
         "gx-chip-6",
         "gx-chip-7",
-        "gx-chip-8",
     ]
     .into_iter()
     .enumerate()
@@ -394,8 +392,12 @@ fn a_chip_row_that_overflows_shows_whole_chips_and_more(cx: &mut TestAppContext)
         }
     }
     assert!(
-        cx.debug_bounds("gx-chip-8").is_none(),
+        cx.debug_bounds("gx-chip-7").is_none(),
         "the chips that do not fit wait behind More"
+    );
+    assert!(
+        cx.debug_bounds("gx-chip-8").is_none(),
+        "Tags counts nothing here, so it has no chip"
     );
     // Paging forward drops the first chip from the row.
     ws.update(cx, |w, cx| {
@@ -408,7 +410,7 @@ fn a_chip_row_that_overflows_shows_whole_chips_and_more(cx: &mut TestAppContext)
         "More paged past the first chip"
     );
     assert!(
-        cx.debug_bounds("gx-chip-8").is_some(),
+        cx.debug_bounds("gx-chip-7").is_some(),
         "the last chip is whole in the paged row"
     );
 }

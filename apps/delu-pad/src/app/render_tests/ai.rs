@@ -5283,7 +5283,7 @@ fn no_provider_ready_the_status_says_automatic_reads_are_paused(cx: &mut TestApp
         "the evaluate named the hold"
     );
     assert!(
-        status.contains("Connect an AI and Delu can read this note."),
+        status.contains("Set up an AI and Delu can read this note."),
         "the bar says why Enter read nothing, in plain words: {status}"
     );
 }
@@ -5305,7 +5305,7 @@ fn the_status_popover_names_the_state_and_the_fix(cx: &mut TestAppContext) {
         w.reader.wake_at = None;
     });
     let (line, act) = pop(&ws, cx);
-    assert_eq!(line, "Connect an AI and Delu can read this note.");
+    assert_eq!(line, "Set up an AI and Delu can read this note.");
     assert_eq!(act, Some(StatusAction::OpenAiSettings));
     ws.update(cx, |w, _| w.reader.consent_held = true);
     let (line, act) = pop(&ws, cx);
@@ -6565,6 +6565,37 @@ fn reply_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     })
 }
 
+/// With no AI, Argue back leads to Set up: there is nobody to answer in a reply field. On the
+/// margin's button and on the narrower card's reply pill.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn argue_back_with_no_ai_leads_to_set_up(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    let id = a_card(&ws, cx);
+    for (w, h) in [(1440., 900.), (820., 1100.)] {
+        ws.update_in(cx, |w, window, cx| {
+            w.show_view(View::Doc, cx);
+            w.reader.refusal = Some("Set up an AI".into());
+            w.reader_select(None, window, cx);
+            w.reader_select(Some(id.clone()), window, cx);
+        });
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        let opener = cx
+            .debug_bounds("note-argue")
+            .or_else(|| cx.debug_bounds("reply-pill"))
+            .unwrap_or_else(|| panic!("{w}: Argue back is drawn"));
+        cx.simulate_click(opener.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        ws.read_with(cx, |w, _| {
+            assert_eq!(w.view, View::Settings);
+            assert_eq!(w.settings_page, crate::settings::Page::Reader);
+            assert_eq!(w.reader.replying, None, "no reply field was opened");
+        });
+    }
+}
+
 /// QA 50 P2-2: a pointer on Argue back opened nothing: the card's own click toggled it shut and
 /// took the caret back to the note. It opens the reply field, that field keeps the card open, and
 /// a held reply opens the sheet; Turn on Delu sends it once.
@@ -7769,7 +7800,10 @@ fn a_fresh_workspace_with_no_provider_makes_no_read(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1280., 900.));
     let refusal = ws.read_with(cx, |w, _| w.reader.refusal.clone());
-    assert_eq!(refusal.as_deref(), Some("Connect AI in Settings › Delu AI"));
+    assert_eq!(
+        refusal.as_deref(),
+        Some("Set up an AI in Settings › Delu AI")
+    );
     assert!(!ws.read_with(cx, |w, _| w.reader.test_double));
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     for _ in 0..6 {
@@ -7785,7 +7819,7 @@ fn a_fresh_workspace_with_no_provider_makes_no_read(cx: &mut TestAppContext) {
     assert!(
         titles
             .iter()
-            .any(|t| t == "Connect AI in Settings › Delu AI"),
+            .any(|t| t == "Set up an AI in Settings › Delu AI"),
         "Check me shows the connect state: {titles:?}"
     );
 }
@@ -7811,7 +7845,7 @@ fn argue_back_with_no_provider_toasts_the_refusal(cx: &mut TestAppContext) {
     assert!(
         titles
             .iter()
-            .any(|t| t == "Connect AI in Settings › Delu AI"),
+            .any(|t| t == "Set up an AI in Settings › Delu AI"),
         "Argue back shows the refusal: {titles:?}"
     );
     assert!(
@@ -11257,7 +11291,7 @@ fn a_refused_press_with_no_ai_never_says_reading(cx: &mut TestAppContext) {
     assert!(
         titles
             .iter()
-            .any(|t| t == "Connect AI in Settings › Delu AI"),
+            .any(|t| t == "Set up an AI in Settings › Delu AI"),
         "the toast says it: {titles:?}"
     );
     let shown = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
@@ -11278,7 +11312,7 @@ fn a_refused_press_with_no_ai_never_says_reading(cx: &mut TestAppContext) {
         ("", false, false),
         "{line}"
     );
-    assert_eq!(line, "Connect an AI and Delu can read this note.");
+    assert_eq!(line, "Set up an AI and Delu can read this note.");
     assert_eq!(held, Hold::NoProvider);
     // the Connections footer names the same hold, whatever else would hold the reader
     crate::delu_reader::env::set_power_for_test(Some((Some(true), Some(true))));
@@ -11493,7 +11527,7 @@ fn the_bar_says_reading_only_while_a_retry_can_run(cx: &mut TestAppContext) {
             let key = w.reader.note_key().expect("a note is open").to_owned();
             w.reader.held = hold;
             w.reader.consent_held = hold == Hold::Consent;
-            w.reader.refusal = (hold == Hold::NoProvider).then(|| "Connect AI".into());
+            w.reader.refusal = (hold == Hold::NoProvider).then(|| "Set up an AI".into());
             w.reader.stopped = (hold == Hold::Stopped).then(|| Stopped {
                 line: "plan limit reached".into(),
                 action: delu_reader::FailureAction::ChangeModel,
@@ -11576,7 +11610,7 @@ fn lose_the_saved_model(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
 }
 
 /// A connected cloud provider that no longer offers the saved model: the status line, its
-/// sentence, the popover and the bar's tip name the model; "Connect an AI" is for no AI at all.
+/// sentence, the popover and the bar's tip name the model; "Set up an AI" is for no AI at all.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_saved_model_the_provider_lacks_is_named_not_connect_an_ai(cx: &mut TestAppContext) {
