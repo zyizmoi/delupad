@@ -414,7 +414,7 @@ impl Workspace {
         }
         // In a folder it is a new note like any other.
         if plain_folder {
-            return self.create_doc(true, Some(parent.to_string()), window, cx);
+            return self.create_doc(Some(parent.to_string()), window, cx);
         }
         let p = parent.to_string();
         if !self.save_before(cx, move |w, window, cx| w.new_child(&p, window, cx)) {

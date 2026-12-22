@@ -268,23 +268,27 @@ pub trait TipExt: Sized {
     fn tip_label(self, label: String, side: TipSide) -> Self;
 }
 
-/// Window chrome above the page's top line works like a native title bar: a
-/// press drags the window, a double press zooms it (per the system setting).
-/// Controls on it opt out with `no_drag`, so double-clicking them doesn't zoom.
+/// Window chrome above the page's top line works like a native title bar: it drags the window and
+/// takes the title bar's double click. Controls on it opt out with `no_drag`, so only its empty
+/// parts do either.
+///
+/// Windows has its caption area. The Mac acts on the press, and the system's setting says what a
+/// double press does. Linux follows Zed
+/// (`zed:crates/platform_title_bar/src/platform_title_bar.rs`, `render`): the move starts once the
+/// pointer moves with the button down, so a click stays a click (on Wayland an early move request
+/// can swallow the second one), a double click maximises and a right click opens the window menu.
 pub trait TitleBarExt: InteractiveElement + Sized {
     fn title_bar(self) -> Self {
         // Keep the workspace's focus handler from preventing the native caption action.
         if cfg!(target_os = "windows") {
             return self.occlude().window_control_area(WindowControlArea::Drag);
         }
-        let this = if cfg!(target_os = "linux") {
-            self.window_control_area(WindowControlArea::Drag)
-        } else {
-            self
-        };
-        this.on_mouse_down(MouseButton::Left, |ev, window, _| match ev.click_count {
+        if linux_title_bar() {
+            return linux_title_bar_presses(self.window_control_area(WindowControlArea::Drag));
+        }
+        self.on_mouse_down(MouseButton::Left, |ev, window, _| match ev.click_count {
             1 => title_bar_act(window, TitleBarAct::Move),
-            2 => title_bar_act(window, TitleBarAct::Zoom),
+            2 => title_bar_act(window, TitleBarAct::DoubleClick),
             _ => {}
         })
     }
@@ -292,18 +296,107 @@ pub trait TitleBarExt: InteractiveElement + Sized {
         let element = if cfg!(target_os = "windows") {
             self.occlude()
         } else {
-            self
+            self.no_drag_on_linux()
         };
         element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+    /// [`Self::no_drag`] on Linux alone, for a control the other platforms' bars are left as they
+    /// are under. Call it before the element's own press handlers, which then still run.
+    fn no_drag_on_linux(self) -> Self {
+        if !linux_title_bar() {
+            return self;
+        }
+        self.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
     }
 }
 
 impl<E: InteractiveElement> TitleBarExt for E {}
 
+thread_local! {
+    /// Linux: the bar holds a left press that has neither moved (a window move) nor lifted (a
+    /// click). One for every strip, as there is one pointer.
+    static TITLE_BAR_PRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The Linux title bar's presses, as Zed's (see [`TitleBarExt`]).
+fn linux_title_bar_presses<E: InteractiveElement>(bar: E) -> E {
+    bar.on_mouse_down_out(|_, _, _| TITLE_BAR_PRESS.set(false))
+        .on_mouse_down(MouseButton::Left, |_, _, _| TITLE_BAR_PRESS.set(true))
+        .on_mouse_move(|ev, window, _| {
+            // A move with the button up ends a press whose release landed elsewhere.
+            if TITLE_BAR_PRESS.replace(false) && ev.dragging() {
+                title_bar_act(window, TitleBarAct::Move);
+            }
+        })
+        .on_mouse_up(MouseButton::Left, |ev, window, _| {
+            if TITLE_BAR_PRESS.replace(false)
+                && ev.click_count == 2
+                && linux_maximizes(window.window_controls(), window.is_resizable())
+            {
+                title_bar_act(window, TitleBarAct::Maximize);
+            }
+        })
+        .on_mouse_down(MouseButton::Right, |ev, window, cx| {
+            if linux_window_menu(
+                window.window_decorations(),
+                window.window_controls(),
+                window.is_fullscreen(),
+            ) {
+                title_bar_act(window, TitleBarAct::Menu(ev.position));
+                // The caption strip lies over the header's strip: ask once.
+                cx.stop_propagation();
+            }
+        })
+}
+
+/// A double click on the bar maximises where the compositor can and the window can be resized.
+pub(crate) fn linux_maximizes(controls: WindowControls, resizable: bool) -> bool {
+    controls.maximize && resizable
+}
+
+/// A right click on the bar opens the window menu where the compositor offers one and the app draws
+/// its own frame (a compositor's frame has its own), outside full screen.
+pub(crate) fn linux_window_menu(
+    decorations: Decorations,
+    controls: WindowControls,
+    fullscreen: bool,
+) -> bool {
+    matches!(decorations, Decorations::Client { .. }) && controls.window_menu && !fullscreen
+}
+
+/// Whether the bar takes Linux's rules: a Linux build, or a test that asks.
+fn linux_title_bar() -> bool {
+    #[cfg(test)]
+    if let Some(forced) = TEST_LINUX_TITLE_BAR.get() {
+        return forced;
+    }
+    cfg!(target_os = "linux")
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LINUX_TITLE_BAR: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests: the bar takes Linux's rules or not, whatever the host (`None` reads the platform).
+#[cfg(test)]
+pub(crate) fn set_linux_title_bar_for_test(on: Option<bool>) {
+    TEST_LINUX_TITLE_BAR.set(on);
+}
+
+/// What the bar asks of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TitleBarAct {
+    /// Start the system's window move.
     Move,
-    Zoom,
+    /// The Mac's title bar double click, as the system's setting has it.
+    DoubleClick,
+    /// Linux: maximise, or restore.
+    Maximize,
+    /// Linux: the system's window menu, at this point of the window.
+    #[cfg_attr(target_family = "wasm", allow(dead_code, reason = "no window to ask"))]
+    Menu(Point<Pixels>),
 }
 
 // The web has no window to move.
@@ -314,7 +407,9 @@ fn title_bar_act(_: &mut Window, _: TitleBarAct) {}
 fn title_bar_act(window: &mut Window, act: TitleBarAct) {
     match act {
         TitleBarAct::Move => window.start_window_move(),
-        TitleBarAct::Zoom => window.titlebar_double_click(),
+        TitleBarAct::DoubleClick => window.titlebar_double_click(),
+        TitleBarAct::Maximize => window.zoom_window(),
+        TitleBarAct::Menu(at) => window.show_window_menu(at),
     }
 }
 

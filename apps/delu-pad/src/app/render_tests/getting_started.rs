@@ -5615,3 +5615,32 @@ fn the_first_screen_close_button_is_clear_of_the_screen_and_closes(cx: &mut Test
     }
     crate::design::motion::set_test_level(None);
 }
+
+/// Tab from an open provider card goes on into its key field, not past it to Skip.
+#[gpui::test]
+fn tab_from_an_open_provider_card_reaches_its_key_field(cx: &mut TestAppContext) {
+    const AT: (f32, f32) = (1440., 1400.);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, AT);
+    click(cx, "OpenAI");
+    draw(cx, &ws, AT);
+    assert!(cx.debug_bounds("reader-key").is_some(), "the card is open");
+    assert!(!typed_key_state(cx).0, "nothing has the key field yet");
+    for _ in 0..24 {
+        tab_n(cx, 1);
+        draw(cx, &ws, AT);
+        if typed_key_state(cx).0 {
+            break;
+        }
+    }
+    cx.simulate_input("sk-tabbed");
+    cx.run_until_parked();
+    assert_eq!(
+        typed_key_state(cx).1,
+        "sk-tabbed",
+        "Tab reached the key field"
+    );
+    crate::design::motion::set_test_level(None);
+}

@@ -211,3 +211,77 @@ fn an_old_format_note_says_why_and_converts_on_a_press(cx: &mut TestAppContext) 
     draw(cx, &ws, DESK);
     assert!(cx.debug_bounds("status-format").is_some());
 }
+
+/// The folders' Undo names what a folder's New note made.
+#[gpui::test]
+fn undo_after_a_folders_new_note_says_new_note(cx: &mut TestAppContext) {
+    let (ws, cx, _) = open_in_subfolder(cx);
+    draw(cx, &ws, DESK);
+    let essays = id_of(&ws, cx, "Essays");
+    act(&ws, cx, |w, window, cx| w.new_child(&essays, window, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.file_history.next_undo()),
+        Some("New note")
+    );
+}
+
+/// Only a note in the old format takes notes under it, so "New child note" is offered there
+/// and nowhere it would do nothing.
+#[gpui::test]
+fn new_child_note_is_offered_only_where_it_works(cx: &mut TestAppContext) {
+    use crate::delu_palette::{Act, COMMANDS, Row};
+    let old = old_note("Plan", delu_doc::model::Block::text("Words."));
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Parking".into(), "# Parking\n\nWords.\n".into()),
+            ("Plan.xml".into(), old),
+        ],
+    );
+    draw(cx, &ws, DESK);
+    for (rel, offered) in [
+        ("Parking.md", false),
+        ("Plan.xml", true),
+        ("Parking.md", false),
+    ] {
+        let id = id_of(&ws, cx, rel);
+        act(&ws, cx, |w, window, cx| {
+            w.open(&id, window, cx);
+            w.search_open = true;
+            w.search.update(cx, |f, cx| f.set_text(">New child", cx));
+        });
+        let listed = ws.read_with(cx, |w, cx| {
+            w.palette_rows(cx)
+                .iter()
+                .any(|r| matches!(r, Row::Command(c) if COMMANDS[*c].act == Act::Child))
+        });
+        assert_eq!(listed, offered, "{rel}");
+    }
+}
+
+/// The Delu button on a note in the old format points at the line that is already there, for a
+/// moment, and says nothing more.
+#[gpui::test]
+fn the_delu_button_on_an_old_note_lights_its_line(cx: &mut TestAppContext) {
+    let old = old_note("Plan", delu_doc::model::Block::text("Words."));
+    let (ws, cx) = open_files(cx, &[("Plan.xml".into(), old)]);
+    let id = id_of(&ws, cx, "Plan.xml");
+    act(&ws, cx, |w, window, cx| w.open(&id, window, cx));
+    draw(cx, &ws, PHONE);
+    assert!(cx.debug_bounds("old-note-flash").is_none(), "at rest");
+    let delu = cx.debug_bounds("bb-notes").expect("the Delu button");
+    cx.simulate_click(delu.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, PHONE);
+    assert!(cx.debug_bounds("old-note-flash").is_some(), "lit");
+    assert!(
+        cx.update(|_, app| crate::design::toast::titles(app))
+            .is_empty()
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    cx.run_until_parked();
+    draw(cx, &ws, PHONE);
+    assert!(cx.debug_bounds("old-note-flash").is_none(), "and out again");
+    assert!(cx.debug_bounds("old-note-line").is_some());
+}
