@@ -873,6 +873,9 @@ impl Workspace {
                       _: &ClickEvent,
                       _: &mut Window,
                       cx: &mut Context<Workspace>| {
+                    if w.tab_refuses(cx) {
+                        return;
+                    }
                     if w.store.set_trash_days(n).is_err() {
                         w.show_toast(
                             crate::settings::tr("设置保存失败", "Saving the setting failed"),
@@ -978,6 +981,9 @@ impl Workspace {
     }
 
     pub(crate) fn restore_doc(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         // As `purge_trash`: a restore waits behind a file task or pending tree
         // writes instead of blocking the window thread on their lock (A07-06).
         if self.store.file_task_busy() || self.file_history.busy {
@@ -1044,6 +1050,9 @@ impl Workspace {
     }
 
     fn purge_trash(&mut self, ids: Vec<String>, success: &'static str, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.store.file_task_busy() || self.file_history.busy || ids.is_empty() {
             return;
         }

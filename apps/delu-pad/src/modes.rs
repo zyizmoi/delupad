@@ -330,6 +330,9 @@ impl Workspace {
     }
 
     pub fn set_mode(&mut self, reading: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         cx.notify();
         let Some(id) = self.current.clone() else {
             return;
@@ -367,7 +370,10 @@ impl Workspace {
         );
     }
 
-    pub fn set_info_row(&mut self, info: crate::store::InfoRow) {
+    pub fn set_info_row(&mut self, info: crate::store::InfoRow, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some(id) = self.current.clone() else {
             return;
         };

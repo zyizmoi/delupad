@@ -1715,6 +1715,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         use crate::editor::view::ClashChoice;
         if matches!(choice, ClashChoice::Review) {
             return self.open_clash_review(ordinal, window, cx);
@@ -1826,6 +1829,9 @@ impl Workspace {
     /// A note changed on disk writes nothing and re-lines the picks up
     /// against the new text.
     pub fn save_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some(mut pick) = self.history.as_mut().and_then(|h| h.pick.take()) else {
             return;
         };
@@ -2047,6 +2053,9 @@ impl Workspace {
 
     /// 保存当前版本: bypasses the interval; identical text still adds nothing.
     pub fn save_version_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if !self.flush(cx) {
             return;
         }
@@ -2124,6 +2133,9 @@ impl Workspace {
     }
 
     pub fn restore_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some((id, name)) = self
             .history
             .as_ref()
@@ -2182,6 +2194,9 @@ impl Workspace {
     }
 
     pub fn version_as_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some((id, name)) = self
             .history
             .as_ref()
@@ -2226,6 +2241,9 @@ impl Workspace {
     }
 
     pub fn delete_selected_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some((id, name)) = self
             .history
             .as_ref()
@@ -2301,6 +2319,9 @@ impl Workspace {
         let Some(r) = self.version_rename.take() else {
             return;
         };
+        if save && self.tab_refuses(cx) {
+            return;
+        }
         let Some(h) = self.history.as_ref() else {
             return;
         };
