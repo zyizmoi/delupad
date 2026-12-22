@@ -4114,6 +4114,10 @@ fn text_drag_several_paragraphs_held_rows_are_the_dropped_rows(cx: &mut TestAppC
             held, rows,
             "{from:?} to {aim:?}: the held rows show the move"
         );
+        assert!(
+            cx.debug_bounds("block-handle").is_none(),
+            "{from:?} to {aim:?}: no handle rides on a held row"
+        );
         cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
         draw(cx, &ws, (1200., 900.));
         assert_eq!(

@@ -2393,27 +2393,6 @@ fn run_held(seed: u64) {
             continue;
         };
         let held = c.after_move(&frame).expect("a fresh frame");
-        if std::env::var("FDL_FUZZ_TRACE").is_ok() {
-            eprintln!(
-                "{at}\nBEFORE\n{}\nHELD\n{}",
-                serialize(&c.doc),
-                serialize(&held.doc)
-            );
-            eprintln!(
-                "{:?}",
-                c.units()
-                    .iter()
-                    .map(|u| (u.id, c.text_of(u.id).map(|t| t.text.clone())))
-                    .collect::<Vec<_>>()
-            );
-            eprintln!(
-                "{:?}",
-                held.units()
-                    .iter()
-                    .map(|u| (u.id, held.text_of(u.id).map(|t| t.text.clone())))
-                    .collect::<Vec<_>>()
-            );
-        }
         for u in held.units().iter().filter(|u| u.text && u.id != TITLE) {
             let text = &held.text_of(u.id).expect("a text unit").text;
             for (o, ch) in text.char_indices() {
