@@ -1266,3 +1266,109 @@ fn clash_page_frames_stay_cheap(cx: &mut TestAppContext) {
         "a clash page frame stays cheap (cpu median {median:?}, wall min {wall_min:?})"
     );
 }
+
+/// A press into a conflict passage opens its menu and leaves the selection alone: the release
+/// used to select from the old caret into the passage.
+#[gpui::test]
+fn a_press_in_a_conflict_passage_leaves_the_selection(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    let (ws, cx, _id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let (local, tail) = ed.read_with(cx, |e, _| {
+        let of = |start: &str| {
+            e.core
+                .units()
+                .iter()
+                .find(|u| {
+                    e.core
+                        .text_of(u.id)
+                        .is_some_and(|t| t.text.starts_with(start))
+                })
+                .map(|u| u.id)
+                .expect("the paragraph")
+        };
+        (of("Local"), of("Tail"))
+    });
+    let before = Selection::caret(Pos::new(tail, 0));
+    let set = |sel: Selection, cx: &mut gpui::VisualTestContext| {
+        ed.update(cx, |e, cx| {
+            e.core.sel = sel;
+            cx.notify();
+        });
+        draw(cx, &ws, (1280., 800.));
+    };
+    set(before, cx);
+    let at = super::caret_point(&ws, cx, local, 2) + gpui::point(gpui::px(1.), gpui::px(6.));
+    let click = |click_count: usize, cx: &mut gpui::VisualTestContext| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count,
+        });
+        draw(cx, &ws, (1280., 800.));
+    };
+    click(1, cx);
+    assert!(
+        cx.debug_bounds("clash-keep-mine").is_some(),
+        "the press is inside the passage: its menu opens"
+    );
+    assert_eq!(ed.read_with(cx, |e, _| e.core.sel), before, "one click");
+    click(2, cx);
+    assert_eq!(ed.read_with(cx, |e, _| e.core.sel), before, "double click");
+}
+
+/// With the caret already inside a conflict passage, a double click takes exactly the word under
+/// it, also the passage's first: it used to reach back to the line before.
+#[gpui::test]
+fn a_double_click_takes_the_first_word_of_a_conflict_passage(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    let (ws, cx, _id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let local = ed.read_with(cx, |e, _| {
+        e.core
+            .units()
+            .iter()
+            .find(|u| {
+                e.core
+                    .text_of(u.id)
+                    .is_some_and(|t| t.text.starts_with("Local"))
+            })
+            .map(|u| u.id)
+            .expect("the paragraph")
+    });
+    ed.update(cx, |e, cx| {
+        e.core.sel = Selection::caret(Pos::new(local, 8));
+        cx.notify();
+    });
+    draw(cx, &ws, (1280., 800.));
+    let at = super::caret_point(&ws, cx, local, 2) + gpui::point(gpui::px(1.), gpui::px(6.));
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count,
+        });
+        draw(cx, &ws, (1280., 800.));
+    }
+    assert_eq!(ed.read_with(cx, |e, _| e.core.selected_text()), "Local");
+}

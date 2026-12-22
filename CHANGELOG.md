@@ -31,6 +31,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.
+- Shift+click at the end of a wrapped line leaves the caret on that line.
+- Clicking a passage with a sync conflict no longer selects everything from the old caret to it.
+- After typing, deleting or undoing, the Up and Down keys start from where the caret is, not from an older column.
+- After a long press selects a word on a touch screen, the Up and Down keys move from that word.
+- Closing find no longer leaves selected table cells highlighted over the match.
 - **Android: emoji show.** On Android 13 and later they were empty space, and country
   flags did not show.
 - **A phone on its side: you see what you type.** While the on-screen keyboard is up,
