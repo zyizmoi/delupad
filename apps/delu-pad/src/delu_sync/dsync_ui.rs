@@ -1032,7 +1032,6 @@ impl Workspace {
     ) -> AnyElement {
         let vh = f32::from(window.viewport_size().height);
         let vw = f32::from(window.viewport_size().width);
-        let safe_b = crate::delu_mobile::env(cx).safe.bottom;
         // Frame 2's shorter words: no path, no sidecar list (the desktop box
         // keeps both). Key phrases bold, as the mockup's `.lede2 b`.
         let from_words = format!("format version {from}");
@@ -1116,7 +1115,7 @@ impl Workspace {
                     .gap(px(8.))
                     .px(px(20.))
                     .pt(px(18.))
-                    .pb(px(safe_b + 20.))
+                    .pb(px(crate::delu_mobile::insets::foot(20.)))
                     .child(
                         Button::primary("epoch-raise-update")
                             .sized(ButtonSize::Touch)
@@ -1269,7 +1268,6 @@ impl Workspace {
     ) -> AnyElement {
         let vh = f32::from(window.viewport_size().height);
         let vw = f32::from(window.viewport_size().width);
-        let safe_b = crate::delu_mobile::env(cx).safe.bottom;
         let mut body_col = div()
             .id("delu-sync-sheet-body")
             .flex_1()
@@ -1339,7 +1337,7 @@ impl Workspace {
                 div()
                     .flex_none()
                     .px(px(20.))
-                    .pb(px(safe_b + 12.))
+                    .pb(px(crate::delu_mobile::insets::foot(12.)))
                     .child(spec.footer),
             );
         let scrim = div()

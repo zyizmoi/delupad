@@ -583,7 +583,7 @@ impl Workspace {
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .px(px(24.))
-            .pb(px(24.));
+            .pb(px(crate::delu_mobile::insets::page_foot(24.)));
         for (i, t) in self.trash.iter().enumerate() {
             let (id, id2) = (t.id.clone(), t.id.clone());
             let menu_open = self.trash_menu.as_ref().is_some_and(|(m, _, _)| *m == t.id);
@@ -848,7 +848,7 @@ impl Workspace {
                     anchored()
                         .anchor(corner)
                         .position(pos)
-                        .snap_to_window_with_margin(px(8.))
+                        .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                         .child(menu.fit(crate::design::room(pos, corner))),
                 )
                 .with_priority(2)
@@ -967,7 +967,7 @@ impl Workspace {
                 anchored()
                     .anchor(corner)
                     .position(pos)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                     .child(menu.fit(crate::design::room(pos, corner))),
             )
             .with_priority(2)

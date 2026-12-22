@@ -780,17 +780,21 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     // that the dock (48 px controls + insets) could grow past.
     let phone_bottom = if vw < px(600.) {
         let env = crate::delu_mobile::env(cx);
-        let above_dock = 8. + 48. + 8.;
+        // the dock: its 48 px controls between 8 px above and the room below them
+        let above_controls = 48. + 8.;
         if env.keyboard > 0. {
-            env.keyboard + above_dock
+            env.keyboard + 8. + above_controls
         } else {
-            env.safe.bottom + above_dock
+            crate::delu_mobile::insets::foot(8.) + above_controls
         }
     } else {
-        BOTTOM
+        crate::delu_mobile::insets::foot(BOTTOM)
     };
     let (anchor, pos) = if super::focus::layer_open(window) {
-        (Anchor::TopLeft, point(px(0.), px(TOP)))
+        (
+            Anchor::TopLeft,
+            point(px(0.), px(TOP + crate::delu_mobile::insets::safe().top)),
+        )
     } else {
         (
             Anchor::BottomLeft,

@@ -172,7 +172,7 @@ fn touch_sidebar_build(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    w.render_touch_sidebar(crate::delu_mobile::TOUCH_SIDEBAR_W, false, window, cx)
+    w.render_touch_sidebar(crate::delu_mobile::touch_sidebar_w(), false, window, cx)
 }
 
 fn folder_build(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {

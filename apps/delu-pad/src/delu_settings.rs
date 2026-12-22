@@ -5012,7 +5012,7 @@ impl Workspace {
                 .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)))
         });
         div()
-            .w(px(crate::settings::NAV_W))
+            .w(px(crate::settings::nav_w()))
             .h_full()
             .flex_none()
             .flex()
@@ -5020,7 +5020,8 @@ impl Workspace {
             .bg(ink(Token::Paper2))
             .border_r_1()
             .border_color(ink(Token::Rule))
-            .px(px(8.))
+            .pl(px(8. + delu_mobile::insets::safe().left))
+            .pr(px(8.))
             .font_family(theme::UI_FONT)
             .child(head)
             .child(
@@ -5382,7 +5383,9 @@ impl Workspace {
                             .text_color(ink(Token::Ink))
                             .child("Settings"),
                     )
-                    .children(rows),
+                    .children(rows)
+                    // the last row scrolls clear of the navigation bar
+                    .child(div().flex_none().h(px(delu_mobile::insets::page_foot(0.)))),
             )
             .into_any_element()
     }
@@ -5821,7 +5824,7 @@ impl Workspace {
             } else {
                 26.
             }))
-            .pb(px(24.))
+            .pb(px(delu_mobile::insets::page_foot(24.)))
             .child(
                 div()
                     .debug_selector(|| "reader-column".into())
@@ -9716,7 +9719,7 @@ impl Workspace {
                 anchored()
                     .anchor(corner)
                     .position(pos)
-                    .snap_to_window_with_margin(px(crate::design::menu::EDGE))
+                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                     .child(menu.fit(crate::design::room(pos, corner))),
             )
             .with_priority(layer)

@@ -5938,9 +5938,9 @@ impl Workspace {
         let sb_p = self.sidebar_progress.p();
         // the sidebar's painted width, which is the room the pane gives up
         let sb_w = if settings_view {
-            crate::settings::NAV_W
+            crate::settings::nav_w()
         } else if crate::delu_mobile::touch_density() {
-            crate::delu_mobile::TOUCH_SIDEBAR_W
+            crate::delu_mobile::touch_sidebar_w()
         } else {
             self.sidebar_w(window)
         };
@@ -6270,8 +6270,15 @@ impl Workspace {
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
-        let mut status_cached = (self.view == View::Doc && !compact && !self.focus_mode.on())
-            .then(|| self.cached_status_bar(if touch { mobile_env.safe.bottom } else { 0. }, cx));
+        let mut status_cached =
+            (self.view == View::Doc && !compact && !self.focus_mode.on()).then(|| {
+                let under = if touch {
+                    crate::delu_mobile::insets::under_page()
+                } else {
+                    0.
+                };
+                self.cached_status_bar(under, cx)
+            });
         let main = match self.view {
             View::Doc => div()
                 .flex_1()
@@ -6497,7 +6504,14 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .pt(px(inset_top))
-            .when_some(page_room, |d, room| d.pl(px(room)))
+            // the page's paper runs to the screen's edges; what is on it stays clear of a cutout or
+            // a side bar (a sidebar beside it takes the left one)
+            .pl(px(page_room.unwrap_or(if sidebar_flow.is_some() {
+                0.
+            } else {
+                mobile_env.safe.left
+            })))
+            .pr(px(mobile_env.safe.right))
             .flex()
             .bg(page)
             .shadow(crate::design::shadow::plane())

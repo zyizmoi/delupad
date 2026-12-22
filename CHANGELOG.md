@@ -33,6 +33,18 @@ the builds where it is on.
 
 ### Fixed
 
+- **Android and iOS: buttons keep clear of the bottom gesture bar.** The dock, the
+  sidebar's foot, sheets, Getting started, the history panel and menus now stand
+  above it, with three-button navigation too.
+- **Phone on its side: the page keeps clear of the camera and the side button
+  bar**, and search stays above the keyboard.
+- **Phone: the keyboard no longer covers** the two answers on the "What Delu
+  sends" sheet.
+- **Android: dragging the history timeline no longer starts the back gesture.**
+- **Android: the clock and navigation buttons stay readable** in the dark look
+  after you change the navigation mode, or when Android rebuilds the screen.
+- **Phone: the comment sheet reaches the bottom of the screen** instead of
+  floating above the gesture bar.
 - **Phone: the keyboard toolbar's + no longer eats the word you are typing.** It
   put a "/" in place of a word the keyboard was still finishing. Right after a
   word it left a "/" and showed no menu; it now always opens the block menu.
