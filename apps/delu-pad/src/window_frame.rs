@@ -17,8 +17,8 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Corners, CursorStyle, Decorations, Edges, HitboxBehavior,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
-    ResizeEdge, Size, Styled, Tiling, Window, WindowBackgroundAppearance, canvas, div, point, px,
-    size,
+    ResizeEdge, Size, Styled, Tiling, Window, WindowBackgroundAppearance, WindowBounds, canvas,
+    div, point, px, size,
 };
 use std::cell::Cell;
 
@@ -46,6 +46,21 @@ pub(crate) fn window_background() -> WindowBackgroundAppearance {
         return WindowBackgroundAppearance::Transparent;
     }
     crate::theme::window_background()
+}
+
+/// The window's bounds as a later window should ask for them, so that one opened at this size is
+/// this size again.
+///
+/// On X11 the window manager keeps the visible frame and grows the window around it by the
+/// shadow: its own bounds would grow at every start, so the frame's are kept, as Zed does
+/// (`zed:crates/workspace/src/workspace.rs`, `inner_window_bounds`). On Wayland a window opens with
+/// its surface at the size asked for, shadow and all, so it is the outer bounds that come back.
+pub(crate) fn restore_bounds(window: &Window) -> WindowBounds {
+    #[cfg(target_os = "linux")]
+    if gpui::guess_compositor() == "X11" {
+        return window.inner_window_bounds();
+    }
+    window.window_bounds()
 }
 
 /// The sides the app's frame is on.
