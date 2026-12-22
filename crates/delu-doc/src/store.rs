@@ -6493,6 +6493,13 @@ impl Store {
         self.parse_doc(id, &self.read_doc_text(id)?)
     }
 
+    /// [`Self::load`] with the file text it was parsed from: one read, so the two agree.
+    pub fn load_with_text(&self, id: &str) -> Result<(String, Document)> {
+        let text = self.read_doc_text(id)?;
+        let doc = self.parse_doc(id, &text)?;
+        Ok((text, doc))
+    }
+
     /// Only opening an editor establishes a new save baseline; previews must
     /// not hide external changes from an already open editor.
     pub fn load_for_edit(&self, id: &str, shared: bool) -> Result<Document> {
@@ -7417,6 +7424,25 @@ impl Store {
             .fold(front, |f, key| delu_md::frontmatter_remove(&f, key))
             .trim()
             .is_empty()
+    }
+
+    /// Whether the 回收站 holds a Markdown file whose note id is `note`. Links are not followed.
+    pub fn note_in_trash(&self, note: &str) -> bool {
+        fn holds(page: &Path, note: &str) -> bool {
+            let Ok(kind) = page.fs_symlink_metadata() else {
+                return false;
+            };
+            if kind.is_dir() {
+                crate::vfs::read_dir(page)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|e| holds(&e.path(), note))
+            } else {
+                kind.is_file() && note_id_in(page).as_deref() == Some(note)
+            }
+        }
+        holds(&self.internal().join("trash"), note)
     }
 
     /// Sets (or, with `None`, removes) a Markdown note's `delu-id:` — the
@@ -11322,6 +11348,25 @@ mod tests {
             crate::markdown::parse_file(held, "Note？", None).title.text,
             "Note?"
         );
+    }
+
+    /// A share link stops when its note is in the Trash and not otherwise, so the two must be
+    /// told apart by the note id.
+    #[test]
+    fn a_trashed_note_is_found_by_its_note_id() {
+        let note = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let text = format!("---\ndelu-id: {note}\n---\n\nBody words.\n");
+        let (_lib, mut s) = lib_with("trash-note-id", &[("Note.md", text.as_str())]);
+        let id = id_of(&mut s, "Note.md");
+        let (read, doc) = s.load_with_text(&id).unwrap();
+        assert_eq!(read, text);
+        assert!(!doc.blocks.is_empty());
+        assert!(!s.note_in_trash(note), "still in the library");
+        s.delete(&id, None).unwrap();
+        assert!(s.note_in_trash(note));
+        assert!(!s.note_in_trash("01BX6F3KP00000000000000000"));
+        s.restore(&id).unwrap();
+        assert!(!s.note_in_trash(note));
     }
 
     /// The reader's `id:` splice: only that line changes, the editor's next

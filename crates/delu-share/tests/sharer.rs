@@ -310,6 +310,9 @@ fn nothing_is_sent_for_the_same_text_and_a_new_title_goes_out() {
     let same = device.send(&server, &mut shared, &draft("Plan", "one"));
     assert_eq!(same, Ok(Sent::Unchanged));
     assert_eq!(device.wire.take(), Vec::<String>::new());
+    // The app asks this before it reads a key.
+    assert!(shared.shows(&draft("Plan", "one").built));
+    assert!(!shared.shows(&draft("Plan", "two").built));
 
     let renamed = device.send(&server, &mut shared, &draft("Plans", "one"));
     assert_eq!(renamed, Ok(Sent::Done));

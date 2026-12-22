@@ -91,6 +91,13 @@ impl Shared {
         })
     }
 
+    /// Whether readers already see what `built` was made from: nothing to send, and no key to
+    /// read for it.
+    #[must_use]
+    pub fn shows(&self, built: &Fingerprint) -> bool {
+        self.shown.as_ref() == Some(built)
+    }
+
     /// The address to hand out.
     ///
     /// # Errors
