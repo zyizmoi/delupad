@@ -1383,6 +1383,9 @@ pub struct Workspace {
     pub view: View,
     pub folder_page: crate::folder_page::FolderPage,
     pub settings_scroll: ScrollHandle,
+    /// The settings field last brought above the on-screen keyboard, and at what height
+    /// ([`crate::delu_settings::reveal_field_above_keyboard`]).
+    pub(crate) revealed_field: std::cell::RefCell<Option<(gpui::FocusHandle, u32)>>,
     /// Settings › About › Acknowledgements: the third-party notices are shown under the row.
     pub(crate) about_notices_open: bool,
     /// 回收站 rows, refreshed when the page opens or changes.
@@ -2129,6 +2132,7 @@ impl Workspace {
             view: View::Doc,
             folder_page: Default::default(),
             settings_scroll: ScrollHandle::new(),
+            revealed_field: Default::default(),
             about_notices_open: false,
             trash: vec![],
             trash_menu: None,

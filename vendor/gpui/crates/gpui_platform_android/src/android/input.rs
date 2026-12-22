@@ -64,7 +64,10 @@ pub(crate) enum Translated {
     /// IME state delivered via `MainEvent::InputAvailable` + `TextEvent`.
     /// Routed to `PlatformInputHandler` instead of the input callback.
     TextState(android_activity::input::TextInputState),
-    /// No-op event (text-action button, unrecognized variants, etc.).
+    /// The keyboard's action key (Done, Go, Search, Send), which a field with an input action
+    /// shows where Enter would be.
+    EditorAction,
+    /// No-op event (unrecognized variants, etc.).
     None,
 }
 
@@ -94,6 +97,7 @@ pub(crate) fn translate(
             }
         }
         InputEvent::TextEvent(state) => Translated::TextState(state.clone()),
+        InputEvent::TextAction(_) => Translated::EditorAction,
         // android-activity adds new variants over time; fall back to no-op.
         _ => Translated::None,
     }
@@ -189,6 +193,24 @@ fn translate_mouse(
         })],
         _ => Vec::new(),
     }
+}
+
+/// The keyboard's action key as the app hears it: a press of Enter, which is what a one-line
+/// field submits on.
+pub(crate) fn enter_press() -> [PlatformInput; 2] {
+    let keystroke = Keystroke {
+        modifiers: Modifiers::default(),
+        key: "enter".to_owned(),
+        key_char: None,
+    };
+    [
+        PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }),
+        PlatformInput::KeyUp(KeyUpEvent { keystroke }),
+    ]
 }
 
 fn translate_key(event: &KeyEvent, held: Modifiers) -> Option<PlatformInput> {

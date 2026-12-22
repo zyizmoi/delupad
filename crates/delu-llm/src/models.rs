@@ -123,7 +123,7 @@ pub async fn list_models(
         });
     }
     if response.status == 401 || response.status == 403 {
-        return Err(LlmError::Auth);
+        return Err(LlmError::KeyRefused);
     }
     if !response.is_success() {
         return Err(LlmError::ProviderRefused {
@@ -196,7 +196,7 @@ impl std::error::Error for KeyCheckError {}
 impl From<LlmError> for KeyCheckError {
     fn from(err: LlmError) -> Self {
         match err {
-            LlmError::Auth => Self::Refused,
+            LlmError::Auth | LlmError::KeyRefused => Self::Refused,
             LlmError::Unavailable { .. } => Self::Unavailable,
             LlmError::Network(msg) => {
                 if is_timeout(&msg) {
@@ -378,7 +378,7 @@ pub async fn list_opencode_go_models(
         });
     }
     if response.status == 401 || response.status == 403 {
-        return Err(LlmError::Auth);
+        return Err(LlmError::KeyRefused);
     }
     if !response.is_success() {
         return Err(LlmError::ProviderRefused {
@@ -616,7 +616,7 @@ async fn send_json<H: HttpClient + ?Sized>(
         });
     }
     if response.status == 401 || response.status == 403 {
-        return Err(LlmError::Auth);
+        return Err(LlmError::KeyRefused);
     }
     if !response.is_success() {
         return Err(LlmError::ProviderRefused {
@@ -1400,7 +1400,7 @@ mod tests {
         ))
         .expect_err("blocked organization");
         assert!(matches!(err, LlmError::Network(_)), "{err:?}");
-        assert_ne!(err, LlmError::Auth);
+        assert_ne!(err, LlmError::KeyRefused);
     }
 
     #[test]
@@ -1477,7 +1477,7 @@ mod tests {
             &Auth::api_key("bad"),
         ))
         .expect_err("401");
-        assert_eq!(err, LlmError::Auth);
+        assert_eq!(err, LlmError::KeyRefused);
     }
 
     #[test]

@@ -42,6 +42,27 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// Where the focused text field was last painted (there is one focus, so one box).
+    static FIELD_BOUNDS: RefCell<Option<(FocusHandle, Bounds<Pixels>)>> =
+        const { RefCell::new(None) };
+}
+
+/// A focused text field saying where it is, for [`field_bounds_of`].
+pub fn report_field(handle: &FocusHandle, bounds: Bounds<Pixels>) {
+    FIELD_BOUNDS.with(|m| *m.borrow_mut() = Some((handle.clone(), bounds)));
+}
+
+/// The painted bounds of the text field `handle` focuses, if it was the last one painted.
+pub fn field_bounds_of(handle: &FocusHandle) -> Option<Bounds<Pixels>> {
+    FIELD_BOUNDS.with(|m| {
+        m.borrow()
+            .as_ref()
+            .filter(|(h, _)| h == handle)
+            .map(|(_, b)| *b)
+    })
+}
+
 /// The last painted bounds a reporting control (`control`/`member` with `report`)
 /// left under its handle, if it is still drawn.
 pub fn bounds_of(handle: &FocusHandle) -> Option<Bounds<Pixels>> {

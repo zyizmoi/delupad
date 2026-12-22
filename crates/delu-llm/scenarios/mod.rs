@@ -561,7 +561,7 @@ pub fn scenarios() -> Vec<Scenario> {
         ("openrouter", P::OpenRouter, "openai/gpt-6.1-terra"),
     ] {
         for (kind, expect) in [
-            ("401", LlmError::Auth),
+            ("401", LlmError::KeyRefused),
             (
                 "429",
                 LlmError::RateLimited {

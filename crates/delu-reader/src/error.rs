@@ -83,6 +83,7 @@ impl ReaderError {
 /// ```
 /// use delu_reader::friendly_llm;
 /// assert!(friendly_llm(&delu_ai::LlmError::Auth).contains("Settings \u{203a} Delu AI"));
+/// assert!(friendly_llm(&delu_ai::LlmError::KeyRefused).contains("refused your key"));
 /// assert!(friendly_llm(&delu_ai::LlmError::ModelRefused { model: "m".into() }).contains("Pick another"));
 /// assert!(friendly_llm(&delu_ai::LlmError::KeyUnreachable).contains("try again"));
 /// let refused = friendly_llm(&delu_ai::LlmError::ProviderRefused { status: 400 });
@@ -94,6 +95,9 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
     match e {
         E::Auth => {
             "Delu couldn't sign in to the model. Add a key, or continue with ChatGPT, in Settings \u{203a} Delu AI.".into()
+        }
+        E::KeyRefused => {
+            "The provider refused your key. Replace it in Settings \u{203a} Delu AI.".into()
         }
         E::KeyUnreachable => {
             "Delu couldn't open your saved key. Allow access when your computer asks, then try again.".into()
@@ -229,6 +233,7 @@ pub fn stop_for_failure(
         E::QuotaExceeded(_) => StopReason::Quota,
         E::PlanRefused(_) => StopReason::Plan,
         E::Auth => StopReason::Auth,
+        E::KeyRefused => StopReason::KeyRefused,
         E::RateLimited { .. } => StopReason::RateLimit,
         E::ModelGone { .. } => StopReason::ModelGone,
         _ => return None,
@@ -600,6 +605,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
             FailureAction::ChangeModel,
             None,
         ),
+        E::KeyRefused => plain(
+            "the provider refused your key",
+            FailureAction::ChangeModel,
+            None,
+        ),
         E::KeyUnreachable => plain(
             "couldn't open your saved key",
             FailureAction::TryAgain,
@@ -652,8 +662,8 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
 #[cfg(test)]
 mod tests {
     use super::{
-        FailureAction, day_month, gate_refusal_until, plain_llm_failure, quota_reset_ms,
-        reset_from_body, stop_for_failure, stopped_until_ms,
+        FailureAction, day_month, friendly_llm, gate_refusal_until, plain_llm_failure,
+        quota_reset_ms, reset_from_body, stop_for_failure, stopped_until_ms,
     };
 
     const NOW: u64 = 1_766_105_600_000; // 2025-12-15T00:00:00Z
@@ -798,5 +808,33 @@ mod tests {
             FailureAction::TryAgain
         );
         assert_eq!(quota_reset_ms(&delu_ai::LlmError::Auth, NOW), None);
+    }
+
+    /// A key the provider turned down says so, in every place a failed call is worded. The words
+    /// for "nothing to send" ("Add a key, or continue with `ChatGPT`") stay for the case where
+    /// there was no key, and the two never read alike.
+    #[test]
+    fn a_refused_key_says_the_provider_refused_it() {
+        use delu_ai::LlmError as E;
+        let refused = friendly_llm(&E::KeyRefused);
+        assert_eq!(
+            refused,
+            "The provider refused your key. Replace it in Settings \u{203a} Delu AI."
+        );
+        assert!(!refused.contains("Add a key"), "{refused}");
+        assert!(friendly_llm(&E::Auth).contains("Add a key"));
+        assert_ne!(friendly_llm(&E::KeyRefused), friendly_llm(&E::Auth));
+        let f = plain_llm_failure(&E::KeyRefused, NOW, 0);
+        assert_eq!(f.line, "the provider refused your key");
+        assert_eq!(f.action, FailureAction::ChangeModel);
+        assert_ne!(f, plain_llm_failure(&E::Auth, NOW, 0));
+        // It is a stop on the key, with its own reason so the status line can say which.
+        let model = delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::OpenAi,
+            model: "m".into(),
+        };
+        let stop = stop_for_failure(&E::KeyRefused, &model, "fingerprint", NOW).expect("a stop");
+        assert_eq!(stop.reason, delu_ai::StopReason::KeyRefused);
+        assert_eq!(quota_reset_ms(&E::KeyRefused, NOW), None);
     }
 }

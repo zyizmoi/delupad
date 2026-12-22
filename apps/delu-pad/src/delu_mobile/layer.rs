@@ -367,7 +367,7 @@ impl TouchLayer {
     fn press(&mut self, key: ToolKey, window: &mut Window, cx: &mut Context<Self>) {
         let ed = self.ed.clone();
         match key {
-            ToolKey::AddBlock => ed.update(cx, |e, cx| e.touch_insert("/", window, cx)),
+            ToolKey::AddBlock => ed.update(cx, |e, cx| e.touch_add_block(window, cx)),
             ToolKey::WikiLink => ed.update(cx, |e, cx| e.open_note_link(window, cx)),
             ToolKey::TurnInto => ed.update(cx, |e, cx| e.touch_turn_into(cx)),
             ToolKey::Bold => window.dispatch_action(Box::new(k::Bold), cx),
