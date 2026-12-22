@@ -1974,6 +1974,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An edit ends the column ↑ ↓ were keeping. Read before the unfold below, which dirties
+        // the note on a mere move.
+        if self.core.dirty {
+            self.goal_x = None;
+        }
         self.core.clamp_caret_out_of_tokens();
         if let Some((ordinal, first)) = self.clash_open_request.take() {
             self.toggle_clash_menu(ordinal, first, cx);
@@ -5997,7 +6002,6 @@ impl Editor {
             self.chipify_wiki();
         }
         self.toolbar_hidden = true;
-        self.goal_x = None;
         self.changed(window, cx);
     }
 
@@ -6272,7 +6276,6 @@ impl EntityInputHandler for Editor {
             self.note_typographic(kind, window, cx);
         }
         self.toolbar_hidden = true;
-        self.goal_x = None;
         self.changed(window, cx);
     }
 

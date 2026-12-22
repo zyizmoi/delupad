@@ -3451,3 +3451,36 @@ fn windowed_long_block_paints_its_last_rows(cx: &mut TestAppContext) {
         "the last line's glyphs paint (max painted byte index {max_painted}, text {last_byte} bytes)"
     );
 }
+
+/// ↑ ↓ keep the column they started from only until the text changes: after Backspace they used
+/// to jump back to it.
+#[gpui::test]
+fn an_edit_ends_the_column_up_and_down_keep(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    let line = "alpha bravo charlie delta echo foxtrot";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{line}\n\n{line}\n"));
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (first, second) = (blocks[0].0, blocks[1].0);
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(first, 29));
+            window.focus(&e.focus_handle(cx), cx);
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    // → ends any column, so ↓ takes it from offset 30.
+    cx.simulate_keystrokes("right down");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(ed.read_with(cx, |e, _| e.core.sel.head.block), second);
+    for _ in 0..15 {
+        cx.simulate_keystrokes("backspace");
+    }
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("up");
+    draw(cx, &ws, (1440., 900.));
+    let head = ed.read_with(cx, |e, _| e.core.sel.head);
+    assert_eq!(head.block, first);
+    assert!(head.offset <= 17, "the caret's own column: {}", head.offset);
+}
