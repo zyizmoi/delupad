@@ -211,9 +211,19 @@ pub fn export(doc: &Document, opts: &Options) -> Export {
     }
 }
 
+/// A heading's words as written: `#`s at their end after a space (or alone) would be read as the
+/// heading's closing ones, so the first is escaped.
+pub(crate) fn heading_words(mut text: String) -> String {
+    let words = text.trim_end_matches('#').len();
+    if words < text.len() && (words == 0 || text[..words].ends_with([' ', '\t'])) {
+        text.insert(words, '\\')
+    }
+    text
+}
+
 /// A text opening with a `---` line (a divider first) would read back as front matter
 /// when a second `---` line follows: the first is written `***`. Both EOLs are recognised.
-fn not_front_matter(text: String) -> String {
+pub(crate) fn not_front_matter(text: String) -> String {
     let (eol, rest) = if let Some(rest) = text.strip_prefix("---\r\n") {
         ("\r\n", rest)
     } else if let Some(rest) = text.strip_prefix("---\n") {
@@ -369,7 +379,7 @@ pub fn clipboard(title: Option<&str>, blocks: &[Block], library_dir: &Path) -> S
     let mut out = title
         .map(str::trim)
         .filter(|t| !t.is_empty())
-        .map(|t| format!("# {}\n\n", escape(t)))
+        .map(|t| format!("# {}\n\n", heading_words(escape(t))))
         .unwrap_or_default();
     out.push_str(&w.blocks(blocks));
     let trimmed = out.trim_end().len();
@@ -620,12 +630,7 @@ impl Writer<'_> {
         let s = match &b.kind {
             BlockKind::Text => nested(self, format!("{text}{id_suffix}")),
             BlockKind::Heading { level, .. } => {
-                // `#`s at its end after a space (or alone) would be the heading's closing ones: escaped.
-                let mut text = text;
-                let words = text.trim_end_matches('#').len();
-                if words < text.len() && (words == 0 || text[..words].ends_with([' ', '\t'])) {
-                    text.insert(words, '\\')
-                }
+                let text = heading_words(text);
                 nested(
                     self,
                     format!(

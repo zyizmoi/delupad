@@ -10,6 +10,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Changed
 
+- **Copy as Markdown gives the title and the text.** The title is a heading at the top, and
+  the note's properties are left behind. A copied selection is still only the selection.
+- A note that fits on screen opens at its top.
 - **The sidebar's notes are one Tab stop.** Tab used to stop at every row's + and …,
   and never at a note or a folder. Now it lands once, on the open note; arrows move,
   Right and Left open and close a folder, a letter jumps, Return opens, and Shift+F10
@@ -23,6 +26,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 - The source builds for Windows again. No Windows version is given out, and this one has not
   been run on Windows.
+- **Restore this version can be undone**, with Undo on its message or with Cmd+Z (Ctrl+Z).
+- The buttons over an earlier version are no longer hidden under Version history.
+- Pasting a whole copied note into a new note gives its title and text, with no `#` in
+  the title.
+- **In the web version, Markdown export and saving a picture or file now download it.**
 - **Dragging a selection next to its own place changes nothing.** Holding words from
   several paragraphs just beside where they were could cut a paragraph in two and stay
   stuck like that. Now the note moves only when the words would change order, and the

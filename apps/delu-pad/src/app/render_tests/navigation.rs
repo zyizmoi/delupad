@@ -1457,6 +1457,126 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
     });
 }
 
+/// The open note's title and words.
+fn note_words(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, cx| {
+        crate::docinfo::doc_text(&w.editor.as_ref().expect("the note").read(cx).core.doc)
+    })
+}
+
+/// Restore this version, from History, of the oldest version kept.
+fn restore_oldest(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
+    ws.update_in(cx, |w, window, cx| {
+        w.open_history(&id, window, cx);
+        let oldest = w.store.versions(&id).pop().expect("a version").name;
+        w.preview_version(&oldest, window, cx);
+        w.restore_selected(window, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// A note with "First." kept as a version and "More." typed after it.
+fn note_with_a_version(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst.\n");
+    ws.update(cx, |w, _| {
+        let id = w.current.clone().expect("the note is open");
+        assert!(w.store.save_version_now(&id).expect("a version"));
+    });
+    cx.simulate_input(" More.");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |w, cx| w.flush(cx)), "the edit saves");
+    (ws, cx)
+}
+
+/// Restore this version is an edit: ⌘Z and the message's Undo take it back. A
+/// save leaves the message up.
+#[gpui::test]
+fn a_restore_is_taken_back_by_cmd_z_and_by_its_message(cx: &mut TestAppContext) {
+    let (ws, cx) = note_with_a_version(cx);
+    let before = note_words(&ws, cx);
+    restore_oldest(&ws, cx);
+    assert!(!note_words(&ws, cx).contains("More."), "restored");
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(note_words(&ws, cx), before, "⌘Z took it back");
+
+    restore_oldest(&ws, cx);
+    assert!(ws.update(cx, |w, cx| w.flush(cx)));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo")),
+        "the message still offers Undo after a save"
+    );
+    cx.run_until_parked();
+    assert_eq!(note_words(&ws, cx), before, "Undo took it back");
+}
+
+/// Typing on after a restore takes the message away, so its Undo cannot take
+/// the typing. ⌘Z still walks back the typing, then the restore.
+#[gpui::test]
+fn typing_after_a_restore_takes_its_message_away(cx: &mut TestAppContext) {
+    let (ws, cx) = note_with_a_version(cx);
+    let before = note_words(&ws, cx);
+    restore_oldest(&ws, cx);
+    let restored = note_words(&ws, cx);
+    cx.simulate_input(" Typed.");
+    cx.run_until_parked();
+    assert!(
+        !cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo")),
+        "no Undo left to press"
+    );
+    assert!(note_words(&ws, cx).contains("Typed."));
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(note_words(&ws, cx), restored);
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(note_words(&ws, cx), before);
+}
+
+/// Beside the drawer the version bar ends where the drawer begins, and every
+/// button stays inside it, the main one in full.
+#[gpui::test]
+fn the_version_bar_ends_where_the_drawer_begins(cx: &mut TestAppContext) {
+    let (ws, cx) = note_with_a_version(cx);
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
+    ws.update_in(cx, |w, window, cx| w.open_history(&id, window, cx));
+    for size in [(1024., 800.), (1280., 800.), (1352., 800.), (1920., 1080.)] {
+        draw(cx, &ws, size);
+        let drawer = cx.debug_bounds("history-drawer").expect("the drawer");
+        let bar = cx.debug_bounds("history-banner").expect("the bar");
+        assert!(bar.right() <= drawer.left(), "{size:?}: {bar:?} {drawer:?}");
+        for button in ["history-pick", "history-restore"] {
+            assert_inside(cx, "history-banner", button);
+        }
+    }
+}
+
+/// A note that fits on the page whole opens at its top whatever place was
+/// remembered; one that does not fit opens at that place.
+#[gpui::test]
+fn a_note_that_fits_opens_at_its_top(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst.\n");
+    // The place is applied as the rows are rebuilt, which a new height does.
+    let mut reopened_in = |height: f32| {
+        ws.update(cx, |w, cx| {
+            let editor = w.editor.clone().expect("the note");
+            editor.update(cx, |e, cx| {
+                e.restore_top = Some((1, 0.));
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, (1280., height));
+        draw(cx, &ws, (1280., height));
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).scroll_top()
+        })
+    };
+    assert_eq!(reopened_in(150.), Some((1, 0.)), "too tall for the page");
+    assert_eq!(reopened_in(800.), None, "it fits");
+}
+
 /// Removing the top-level folder from the sidebar (A16-09): the folder leaves
 /// the store and the rows, its files stay on disk untouched, and the window
 /// that asked is left on the library list, not on a note from the folder.

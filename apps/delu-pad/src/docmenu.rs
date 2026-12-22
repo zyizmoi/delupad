@@ -615,8 +615,8 @@ impl Workspace {
         }
     }
 
-    /// 复制为 Markdown with nothing selected: a Markdown note's own text, as saved and as it
-    /// leaves the library (`leaving`), on the clipboard.
+    /// 复制为 Markdown with nothing selected: the title, then a Markdown note's own text, as
+    /// saved and as it leaves the library (`leaving`), on the clipboard.
     pub(crate) fn copy_note_markdown(&mut self, say: bool, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else {
             return;
@@ -637,19 +637,21 @@ impl Workspace {
             .ok()
             .flatten();
         let pictures = match (out, self.editor.clone()) {
-            (Some(out), ed) => {
-                match ed.filter(|_| out.pictures > 0) {
-                    Some(ed) => {
-                        let blocks = ed.read(cx).core.doc.blocks.clone();
-                        crate::clipboard::remember(&out.text, blocks, cx);
-                    }
-                    None => crate::clipboard::forget(cx),
+            (Some(out), Some(ed)) => {
+                let doc = &ed.read(cx).core.doc;
+                let title = doc.title.plain_text();
+                let text = crate::leaving::copied(&out.text, &title);
+                if out.pictures > 0 {
+                    let blocks = crate::clipboard::titled(doc.blocks.clone(), &title);
+                    crate::clipboard::remember(&text, blocks, cx);
+                } else {
+                    crate::clipboard::forget(cx);
                 }
-                cx.write_to_clipboard(ClipboardItem::new_string(out.text));
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
                 out.pictures
             }
             (None, Some(ed)) => ed.update(cx, |e, cx| e.copy_blocks_as_markdown(cx)),
-            (None, None) => return,
+            (_, None) => return,
         };
         self.copied_markdown(pictures, say, cx);
     }

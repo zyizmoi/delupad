@@ -5,7 +5,7 @@
 //! - A picture that is not carried leaves its caption as words, an attached file its name. Web
 //!   addresses stay. No path of this device is ever named.
 
-use crate::markdown::{BLANK, escape, hold_start, percent_decode};
+use crate::markdown::{BLANK, escape, heading_words, hold_start, percent_decode};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
@@ -49,6 +49,59 @@ pub fn leaving(md: &str, carried: Carried<'_>) -> Left {
         text: format!("{front}{text}"),
         pictures,
     }
+}
+
+/// A whole note as Copy as Markdown gives it: `title` as `# Title`, then `md` (already through
+/// [`leaving`]) without its front matter.
+///
+/// A note that already starts with that heading gets no second one, and an empty title none.
+///
+/// ```
+/// use delu_doc::leaving::copied;
+/// assert_eq!(copied("---\ntags: [a]\n---\n\nWords.\n", "Tea"), "# Tea\n\nWords.\n");
+/// assert_eq!(copied("# Tea\n\nWords.\n", "Tea"), "# Tea\n\nWords.\n");
+/// ```
+pub fn copied(md: &str, title: &str) -> String {
+    let body = crate::markdown::front_matter(md).1;
+    let body = body
+        .strip_prefix('\u{feff}')
+        .unwrap_or(body)
+        .trim_start_matches(['\r', '\n']);
+    let title = title.trim();
+    if title.is_empty() || first_heading(body).is_some_and(|h| h.trim() == title) {
+        // Without the heading on top, a rule at the start would read as front matter.
+        return crate::markdown::not_front_matter(body.to_string());
+    }
+    let eol = if md.contains("\r\n") { "\r\n" } else { "\n" };
+    let heading = format!("# {}{eol}", heading_words(escape(title)));
+    if body.is_empty() {
+        heading
+    } else {
+        format!("{heading}{eol}{body}")
+    }
+}
+
+/// The words of the level-1 heading `md` starts with.
+fn first_heading(md: &str) -> Option<String> {
+    let mut events = Parser::new(md);
+    if !matches!(
+        events.next(),
+        Some(Event::Start(Tag::Heading {
+            level: pulldown_cmark::HeadingLevel::H1,
+            ..
+        }))
+    ) {
+        return None;
+    }
+    let mut words = String::new();
+    for event in events {
+        match event {
+            Event::Text(t) | Event::Code(t) => words.push_str(&t),
+            Event::End(TagEnd::Heading(_)) => break,
+            _ => {}
+        }
+    }
+    Some(words)
 }
 
 /// An address something elsewhere can follow: a web or mail one, or a picture held in the text.
@@ -456,6 +509,8 @@ fn pass(text: &str, carried: Carried<'_>) -> Option<(String, usize)> {
 #[cfg(test)]
 mod tests {
     use super::{alone, leaving};
+    use crate::editor::core::{Core, Pos, Selection, TITLE};
+    use crate::model::Document;
 
     fn text(md: &str) -> String {
         leaving(md, &alone).text
@@ -474,6 +529,39 @@ mod tests {
             "[s](www.example.com) [[Meeting 3.5]] [v](notes/v1.2) ![c](//cdn.example.com/a.png)\n",
         ] {
             assert_eq!(text(md), md, "{md:?}");
+        }
+    }
+
+    #[test]
+    fn a_copy_is_the_title_then_the_text() {
+        use super::copied;
+        let md = "---\r\nmine: 1\r\n---\r\n\r\nWords.\r\n";
+        assert_eq!(copied(md, "Tea"), "# Tea\r\n\r\nWords.\r\n");
+        assert_eq!(copied("\u{feff}Words.\n", "Tea"), "# Tea\n\nWords.\n");
+        assert_eq!(copied("", "Tea"), "# Tea\n");
+        // A note that starts with its own title as a heading gets no second one.
+        assert_eq!(copied("# Tea\n\nWords.\n", "Tea"), "# Tea\n\nWords.\n");
+        assert_eq!(copied("# Milk\n", "Tea"), "# Tea\n\n# Milk\n");
+        // No title, no heading, and a rule at the top stays a rule.
+        let md = "---\nmine: 1\n---\n\n---\n\na\n\n---\n";
+        assert_eq!(copied(md, " "), "***\n\na\n\n---\n");
+    }
+
+    #[test]
+    fn a_title_that_looks_like_markdown_pastes_back_as_typed() {
+        for title in [
+            "C #",
+            "#",
+            "a # b ##",
+            "*not* bold",
+            "1. one",
+            "a\\",
+            "[[link]]",
+        ] {
+            let mut note = Core::new(Document::default());
+            note.sel = Selection::caret(Pos::new(TITLE, 0));
+            note.paste_markdown(&super::copied("Words.\n", title));
+            assert_eq!(note.doc.title.plain_text(), title);
         }
     }
 
@@ -536,6 +624,27 @@ mod tests {
     }
 
     proptest::proptest! {
+        /// The heading a copy starts with reads back as the very title, whatever it holds: pasted
+        /// into a new note's title it is the title once, and no front matter comes along.
+        #[test]
+        fn a_copy_pasted_into_a_new_note_has_the_title_once(
+            title in "[a-zA-Z0-9 #*_`\\[\\]()<>&;:!|~=$.+\"'{}^%@/?,é中-]{1,40}",
+            body in proptest::sample::select(vec!["", "words\n", "---\n\nwords\n", "- item\n"]),
+            front in proptest::bool::ANY,
+        ) {
+            proptest::prop_assume!(!title.trim().is_empty());
+            let md = if front { format!("---\ntags: [a]\n---\n\n{body}") } else { body.to_string() };
+            let copy = super::copied(&md, &title);
+            proptest::prop_assert!(!copy.contains("tags:"), "{copy:?}");
+
+            let mut note = Core::new(Document::default());
+            note.sel = Selection::caret(Pos::new(TITLE, 0));
+            note.paste_markdown(&copy);
+            proptest::prop_assert_eq!(note.doc.title.plain_text(), title.trim(), "{:?}", copy);
+            let again = note.doc.blocks.iter().filter(|b| b.text.plain_text() == title.trim()).count();
+            proptest::prop_assert!(again == 0 || body.contains(title.trim()), "{:?}", copy);
+        }
+
         /// Whatever blocks a note is made of, what leaves names no private path and no
         /// `&nbsp;`, and reads as the same words.
         #[test]
