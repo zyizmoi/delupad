@@ -1,6 +1,7 @@
 //! Attacks on the key change: what a removed device and a dishonest or
 //! restored server try, alone and together.
 
+use delu_crypt::b64_encode;
 use delu_ports::SecretStore;
 
 use super::*;
@@ -25,12 +26,54 @@ impl World {
         let key = format!("delu-sync/{}/removed", self.vault_id);
         futures::executor::block_on(self.devices[device].secrets.get(&key))
             .expect("read")
-            .map(|value| value.expose().to_owned())
-            .unwrap_or_default()
+            .map_or_else(String::new, |value| value.expose().to_owned())
     }
 
     fn fingerprint_bytes(&mut self, device: usize) -> [u8; 16] {
         self.session(device).identity.fingerprint()
+    }
+
+    /// A removed device's changed client: its stored device list names its
+    /// own wrap key as `victim`'s.
+    fn poison_list(&mut self, device: usize, victim: usize) {
+        let own = b64_encode(&self.session(device).identity.x_pub());
+        let victim = self.fingerprint(victim);
+        let key = format!("delu-sync/{}/roster", self.vault_id);
+        let secrets = &self.devices[device].secrets;
+        let stored = futures::executor::block_on(secrets.get(&key))
+            .expect("read")
+            .expect("a list");
+        let mut list: serde_json::Value = serde_json::from_str(stored.expose()).expect("list");
+        let entry = list
+            .as_array_mut()
+            .expect("entries")
+            .iter_mut()
+            .find(|e| e["fingerprint"] == victim.as_str())
+            .expect("the victim is listed");
+        entry["x25519_pub"] = own.into();
+        futures::executor::block_on(secrets.set(&key, SecretValue::new(list.to_string())))
+            .expect("poisoned");
+    }
+
+    /// The removal as the app makes it: the devices it names before the
+    /// press go too.
+    fn remove_as_shown(&mut self, by: usize, gone: usize) -> Vec<String> {
+        let target = self.removed(gone);
+        self.round(by).expect("round");
+        let ask = vec![target.fingerprint.clone()];
+        let named = self
+            .with(by, |e| {
+                futures::executor::block_on(e.unlisted_devices(&ask))
+            })
+            .expect("asked");
+        let mut all = vec![target];
+        all.extend(named.iter().map(|fingerprint| RemovedDevice {
+            fingerprint: fingerprint.clone(),
+            name: String::new(),
+        }));
+        self.with(by, |e| futures::executor::block_on(e.remove_devices(&all)))
+            .expect("removed");
+        named
     }
 
     fn merge(&mut self, device: usize) -> Result<(), EngineError> {
@@ -119,4 +162,59 @@ fn after_a_restore_a_removed_device_cannot_sign_under_a_new_name() {
     assert!(matches!(w.round(0), Err(EngineError::Rollback)));
     assert!(w.merge(0).is_err(), "its second identity was believed");
     assert_ne!(w.session(0).vault_key, theirs);
+}
+
+/// The device that approved another puts its own wrap key in that device's
+/// place in the list, then is removed.
+#[test]
+fn a_removed_device_is_not_wrapped_to_under_another_devices_name() {
+    let mut w = World::new(2);
+    let second = w.add(1);
+    w.poison_list(1, second);
+    w.round(1).expect("publishes the poisoned list");
+    let held = w.session(1);
+    let victim = w.fingerprint_bytes(second);
+    let signer = w.session(0).identity.ed_pub();
+    w.remove_as_shown(0, 1);
+    let record = w.server_records().remove(0);
+    let opened = KeyRecord::parse(&record).expect("record").open(
+        w.vault_id,
+        2,
+        &[signer],
+        &held.vault_key,
+        Reader::Device(victim),
+        &held.identity.x_secret,
+    );
+    assert!(opened.is_err(), "the removed device opened the new key");
+}
+
+/// A device puts its own entry right as soon as it syncs.
+#[test]
+fn a_device_restores_its_own_entry_in_the_list() {
+    let mut w = World::new(2);
+    let second = w.add(1);
+    w.poison_list(1, second);
+    w.round(1).expect("publishes the poisoned list");
+    w.round(second).expect("publishes its own entry again");
+    assert_eq!(w.remove_as_shown(0, 1), Vec::<String>::new());
+    w.round(second).expect("got the new key");
+    assert_eq!(w.session(second).epoch, 2);
+}
+
+/// A device that was only paired, and has not synced, cannot be given the new
+/// key. It is named first, then removed with the other: it does not stay on
+/// the server, able to delete the synced copy.
+#[test]
+fn a_removal_names_every_device_it_would_leave_without_the_key() {
+    let mut w = World::new(3);
+    let new = w.add(2);
+    let fingerprint = w.fingerprint(new);
+    let refused = w.remove(0, 1);
+    assert!(
+        matches!(refused, Err(EngineError::UnnamedDevices)),
+        "{refused:?}"
+    );
+    assert_eq!(w.server_epoch(), 1, "nothing was removed");
+    assert_eq!(w.remove_as_shown(0, 1), vec![fingerprint]);
+    assert!(is_revoked(&w.round(new)));
 }

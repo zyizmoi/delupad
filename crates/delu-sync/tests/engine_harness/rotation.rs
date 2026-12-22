@@ -520,9 +520,15 @@ fn a_device_no_list_here_names_is_reported_before_a_removal() {
 #[test]
 fn a_device_left_out_of_a_key_change_is_told_so() {
     let mut w = World::new(3);
-    // Added by the third device, which the removing one has not heard from.
-    let new = w.add(2);
+    let backup = w.h.backup();
     w.remove(0, 1).expect("removed");
+    w.h.restore(&backup);
+    // Added to the restored server by the third device, which the one that
+    // merges has not heard from.
+    let new = w.add(2);
+    assert!(matches!(w.round(0), Err(EngineError::Rollback)));
+    w.with(0, |e| futures::executor::block_on(e.merge_with_server()))
+        .expect("merge");
     let left_out = w.round(new);
     assert!(
         matches!(

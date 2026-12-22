@@ -92,6 +92,8 @@ struct FakeHttp {
 }
 
 impl HttpClient for FakeHttp {
+    // Reason: the faults a test asks for, one after another.
+    #[allow(clippy::too_many_lines)]
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
         let server = self.server.clone();
         Box::pin(async move {

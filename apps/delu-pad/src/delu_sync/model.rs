@@ -199,11 +199,19 @@ pub(crate) fn remove_sentence(name: &str) -> String {
 /// recovery key was saved.
 pub(crate) const RECOVERY_KEY_THERE: &str = "If your recovery key is saved on that device, delete the synced copy and turn sync on again to get a new one.";
 
-/// The Remove sheet's line about devices this one cannot give the new key to.
-/// None when there are none.
-pub(crate) fn add_again_sentence(devices: &[String]) -> Option<String> {
-    let names: Vec<&str> = devices.iter().map(String::as_str).collect();
-    (!names.is_empty()).then(|| format!("{} will have to be added again.", name_list(&names)))
+/// The Remove sheet's line about devices this one cannot give the new key to,
+/// which go with the removal. None when there are none.
+pub(crate) fn removed_too_sentence(names: &[&str]) -> Option<String> {
+    let list = name_list(names);
+    match names.len() {
+        0 => None,
+        1 => Some(format!(
+            "{list} will be removed too: your device list does not have it yet, so it cannot get the new key. Nothing on it is deleted, and you can add it again."
+        )),
+        _ => Some(format!(
+            "{list} will be removed too: your device list does not have them yet, so they cannot get the new key. Nothing on them is deleted, and you can add them again."
+        )),
+    }
 }
 
 /// What the consent sheet says about the notes a joining device shares with the synced copy,
@@ -283,11 +291,18 @@ mod tests {
     }
 
     #[test]
-    fn devices_to_add_again_are_named() {
-        assert_eq!(add_again_sentence(&[]), None);
+    fn devices_removed_along_are_named() {
+        assert_eq!(removed_too_sentence(&[]), None);
         assert_eq!(
-            add_again_sentence(&["Pixel".into(), "Studio".into()]).as_deref(),
-            Some("Pixel and Studio will have to be added again.")
+            removed_too_sentence(&["Pixel"]).as_deref(),
+            Some(
+                "Pixel will be removed too: your device list does not have it yet, so it cannot get the new key. Nothing on it is deleted, and you can add it again."
+            )
+        );
+        let two = removed_too_sentence(&["Pixel", "Studio"]).expect("a line");
+        assert!(
+            two.starts_with("Pixel and Studio will be removed too"),
+            "{two}"
         );
     }
 

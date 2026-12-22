@@ -122,7 +122,7 @@ pub(crate) struct SyncUi {
     pub(crate) remove_target: Option<super::dsync::ServerDevice>,
     /// The devices the open Remove sheet's removal would leave without the
     /// new key, by name; `None` while that is being checked.
-    pub(crate) remove_unlisted: Option<Vec<String>>,
+    pub(crate) remove_unlisted: Option<Vec<delu_sync::client::RemovedDevice>>,
     pub(crate) pairing_expiry_ms: i64,
     _subs: Vec<Subscription>,
 }

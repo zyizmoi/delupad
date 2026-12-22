@@ -936,10 +936,13 @@ impl Workspace {
                 };
                 let busy = ui.busy;
                 let waiting = ui.remove_unlisted.is_none() || self.sync.native.delu_running;
-                let add_again = ui
+                let names: Vec<&str> = ui
                     .remove_unlisted
-                    .as_deref()
-                    .and_then(super::model::add_again_sentence);
+                    .iter()
+                    .flatten()
+                    .map(|device| device.name.as_str())
+                    .collect();
+                let add_again = super::model::removed_too_sentence(&names);
                 let mut body = vec![ink(super::model::remove_sentence(&name)).into_any_element()];
                 body.extend(add_again.map(|line| ink(line).into_any_element()));
                 body.push(dim(super::model::RECOVERY_KEY_THERE).into_any_element());
@@ -3517,23 +3520,25 @@ impl Workspace {
                 if ui.remove_target.as_ref() != Some(&target) {
                     return;
                 }
-                let names = result
+                let unlisted = result
                     .unwrap_or_else(|e| {
                         crate::logging::write(&format!("Delu Sync, device check: {e}"));
                         Vec::new()
                     })
                     .into_iter()
                     .map(|device| {
-                        ui.devices
+                        let name = ui
+                            .devices
                             .iter()
                             .find(|d| d.fingerprint == device.fingerprint && !d.name.is_empty())
                             .map_or_else(
                                 || super::dsync::fingerprint_display(&device.fingerprint),
                                 |d| d.name.clone(),
-                            )
+                            );
+                        RemovedDevice { name, ..device }
                     })
                     .collect();
-                ui.remove_unlisted = Some(names);
+                ui.remove_unlisted = Some(unlisted);
                 cx.notify();
             });
         })
@@ -3563,10 +3568,18 @@ impl Workspace {
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let at = super::ui::now_secs_pub();
-        let gone = RemovedDevice {
+        // The device asked for, and those the sheet named with it.
+        let mut gone = vec![RemovedDevice {
             fingerprint: target.fingerprint,
             name: target.name,
-        };
+        }];
+        gone.extend(
+            cx.global::<SyncUi>()
+                .remove_unlisted
+                .iter()
+                .flatten()
+                .cloned(),
+        );
         cx.spawn(async move |this, cx| {
             let (round, removed) = off_ui!(cx, async move {
                 // A round first: it publishes the device list the others
@@ -3583,7 +3596,7 @@ impl Workspace {
                     &p,
                     &root,
                     vault_id,
-                    EngineCall::Remove(vec![gone]),
+                    EngineCall::Remove(gone),
                 )
                 .await;
                 (round, removed)
@@ -3604,6 +3617,11 @@ impl Workspace {
                     Err(e) => {
                         let f = super::dsync::failure_of_engine(&e);
                         ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
+                        // Name the device that turned up before the next press.
+                        if matches!(e, delu_sync::engine::EngineError::UnnamedDevices) {
+                            ui.remove_unlisted = None;
+                            w.dsync_remove_check(cx);
+                        }
                     }
                 }
                 cx.notify();
