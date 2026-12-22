@@ -596,12 +596,10 @@ mod restored_server {
     use super::{delu_prefs, serial_guard};
     use crate::app::Workspace;
     use crate::app::render_tests::{draw, open_files, open_page};
-    use crate::delu_sync::dsync::test_server::{FakeHttp, FakeServer};
+    use crate::delu_sync::dsync::test_server::{FakeHttp, FakeServer, ORIGIN};
     use crate::delu_sync::dsync::{PlatformClock, Ports, platform_random, remove_devices};
     use crate::delu_sync::model::Status;
     use crate::delu_sync::ui::SyncUi;
-
-    const ORIGIN: &str = "https://sync.example.com";
 
     fn server() -> FakeHttp {
         let now = i64::try_from(crate::time::now_ms()).expect("now");

@@ -2462,7 +2462,7 @@ pub(crate) mod test_server {
     };
     use delu_sync_server::{MemoryStore, ServerConfig, handle};
 
-    const ORIGIN: &str = "https://sync.example";
+    pub(crate) const ORIGIN: &str = "https://sync.example.com";
 
     pub(crate) struct FakeServer {
         pub(crate) store: MemoryStore,
@@ -2557,10 +2557,9 @@ mod flow_tests {
     use delu_sync::engine::{NoopHistory, SyncEngine};
     use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store};
 
-    use super::test_server::{FakeHttp, FakeServer};
+    use super::test_server::{FakeHttp, FakeServer, ORIGIN};
     use super::{DeluFailure, FileSyncStateStore, failure_of_client, failure_of_engine};
 
-    const ORIGIN: &str = "https://sync.example";
     const NOW: i64 = 1_700_000_000_000;
 
     #[derive(Clone)]
