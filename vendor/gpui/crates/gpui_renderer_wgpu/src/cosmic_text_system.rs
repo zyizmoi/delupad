@@ -24,9 +24,11 @@ use unicode_segmentation::UnicodeSegmentation;
 pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
 
 // delu: swash draws COLR version 1 (the emoji font of Android 13 and later)
-// as nothing, so a platform with its own renderer for it takes those glyphs.
-/// Draws a colour glyph the built-in rasterizer cannot, given the face's
-/// PostScript name, the glyph and the size in device pixels.
+// as nothing and places sbix bitmaps without the glyph box, so a platform with
+// its own colour glyph renderer draws them.
+/// Draws a colour glyph in place of the built-in rasterizer, given the face's
+/// PostScript name, the glyph and the size in device pixels. `None` leaves the
+/// glyph to the rasterizer.
 pub type ColorGlyphPainter =
     Arc<dyn Fn(&str, GlyphId, f32) -> Option<ColorGlyphImage> + Send + Sync>;
 
@@ -604,6 +606,13 @@ impl CosmicTextSystemState {
         let loaded_font = &self.loaded_fonts[params.font_id.0];
         let font_ref = loaded_font.font.as_swash();
         let pixel_size = f32::from(params.font_size);
+        // delu: a platform with its own colour glyph renderer goes first; the
+        // rasterizer below draws what it declines.
+        if params.is_emoji
+            && let Some(painted) = self.paint_color_glyph(params, pixel_size * params.scale_factor)
+        {
+            return Ok(Some(painted));
+        }
 
         let subpixel_offset = Vector::new(
             params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
@@ -639,15 +648,6 @@ impl CosmicTextSystemState {
 
         let glyph_id: u16 = params.glyph_id.0.try_into()?;
         let image = renderer.render(&mut scaler, glyph_id);
-        let empty = image
-            .as_ref()
-            .is_none_or(|image| image.placement.width == 0 || image.placement.height == 0);
-        if params.is_emoji
-            && empty
-            && let Some(painted) = self.paint_color_glyph(params, pixel_size * params.scale_factor)
-        {
-            return Ok(Some(painted));
-        }
         Ok(image)
     }
 
@@ -1407,7 +1407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_glyph_that_comes_out_empty_is_drawn_by_the_painter() -> Result<()> {
+    fn a_platform_painter_draws_colour_glyphs_before_the_rasterizer() -> Result<()> {
         let platform_text_system = CosmicTextSystem::new_without_system_fonts("GpuiTestColor");
         platform_text_system.add_fonts(vec![Cow::Borrowed(include_bytes!(
             "../../gpui/test_fonts/GpuiTestColor.ttf"
@@ -1415,9 +1415,10 @@ mod tests {
         let font_id = platform_text_system.font_id(&gpui::font("GpuiTestColor"))?;
         let asked = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let log = asked.clone();
+        // Draws at 32 px and declines every other size.
         platform_text_system.set_color_glyph_painter(Arc::new(move |face, glyph, size| {
             log.lock().push((face.to_string(), glyph.0, size));
-            Some(ColorGlyphImage {
+            (size == 32.0).then(|| ColorGlyphImage {
                 left: 1,
                 top: -20,
                 width: 2,
@@ -1425,36 +1426,38 @@ mod tests {
                 rgba: vec![10, 20, 30, 255, 40, 50, 60, 128],
             })
         }));
-        let params = |glyph_id| RenderGlyphParams {
+        let params = |glyph_id, scale_factor| RenderGlyphParams {
             font_id,
             glyph_id: GlyphId(glyph_id),
             font_size: gpui::px(16.0),
             subpixel_variant: Default::default(),
-            scale_factor: 2.0,
+            scale_factor,
             is_emoji: true,
             subpixel_rendering: false,
             dilation: 0,
         };
 
-        // Glyph 1 has ink the rasterizer can draw: the painter is not asked.
-        assert!(
-            !platform_text_system
-                .glyph_raster_bounds(&params(1))?
-                .is_zero()
-        );
-        assert!(asked.lock().is_empty());
-
-        // Glyph 3 comes out empty, as every COLR version 1 glyph does.
-        let bounds = platform_text_system.glyph_raster_bounds(&params(3))?;
+        // Glyph 1 has ink the rasterizer can draw, as a flag bitmap has: the
+        // painter's picture and place win.
+        let bounds = platform_text_system.glyph_raster_bounds(&params(1, 2.0))?;
         assert_eq!(bounds.origin, point(DevicePixels(1), DevicePixels(-20)));
         assert_eq!(bounds.size, size(DevicePixels(2), DevicePixels(1)));
-        let (_, pixels) = platform_text_system.rasterize_glyph(&params(3), bounds)?;
+        let (_, pixels) = platform_text_system.rasterize_glyph(&params(1, 2.0), bounds)?;
         assert_eq!(pixels, [30, 20, 10, 255, 60, 50, 40, 128]);
-        assert_eq!(asked.lock().len(), 1, "one draw per glyph");
         assert_eq!(
             asked.lock()[0],
-            ("GpuiTestColor-Regular".to_string(), 3, 32.0)
+            ("GpuiTestColor-Regular".to_string(), 1, 32.0)
         );
+
+        // Glyph 3 comes out empty from the rasterizer, as every COLR version 1
+        // glyph does.
+        let empty = platform_text_system.glyph_raster_bounds(&params(3, 2.0))?;
+        assert_eq!(empty, bounds);
+
+        // Declined: the rasterizer draws it.
+        let own = platform_text_system.glyph_raster_bounds(&params(1, 3.0))?;
+        assert!(!own.is_zero());
+        assert_ne!(own, bounds);
         Ok(())
     }
 

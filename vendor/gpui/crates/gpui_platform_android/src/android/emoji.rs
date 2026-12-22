@@ -1,8 +1,9 @@
-//! Emoji that the app's rasterizer cannot draw, drawn by Android (delu 0190).
+//! Emoji, drawn by Android (delu 0190).
 //!
-//! Since Android 13 the system emoji face is COLR version 1, which swash draws as nothing.
-//! cosmic-text still shapes it (skin tones, joined families, keycaps), so only the drawing is
-//! handed over: `ImeActivity.drawEmoji` paints the shaped glyph id from the same file with
+//! Since Android 13 the system emoji face is COLR version 1, which swash draws as nothing, and
+//! the flags' own face is sbix bitmaps, which swash puts on the baseline without the glyph box,
+//! half a letter too high. cosmic-text still shapes both (skin tones, joined families, keycaps,
+//! flags), so only the drawing is handed over: `ImeActivity.drawEmoji` paints the shaped glyph id from the same file with
 //! `Canvas.drawGlyphs`. The bitmap goes to the glyph atlas like any other; nothing is kept here.
 
 use std::sync::Arc;
