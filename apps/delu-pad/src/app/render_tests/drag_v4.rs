@@ -4001,3 +4001,313 @@ fn text_drag_v4_cross_landing_and_cancel(cx: &mut TestAppContext) {
         motion::set_test_level(None);
     }
 }
+
+/// The rows as the last frame painted them, top to bottom: each block's id and laid text.
+fn painted_rows(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<(delu_doc::model::BlockId, String)> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        let mut rows: Vec<_> = e
+            .block_bounds
+            .borrow()
+            .iter()
+            .filter(|(id, _)| **id != delu_doc::editor::core::TITLE)
+            .map(|(id, b)| (*id, *b))
+            .collect();
+        rows.sort_by(|a, b| {
+            (f32::from(a.1.top()), f32::from(a.1.left()))
+                .partial_cmp(&(f32::from(b.1.top()), f32::from(b.1.left())))
+                .expect("finite bounds")
+        });
+        rows.into_iter()
+            .map(|(id, _)| {
+                let text = cache.get(&id).map_or_else(String::new, |l| {
+                    let lines: Vec<&str> = l.lines.iter().map(|(_, l)| l.text.as_ref()).collect();
+                    lines.join("\n")
+                });
+                (id, text)
+            })
+            .collect()
+    })
+}
+
+/// What the note holds: its generation and its whole document.
+fn note_state(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (u64, String) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.generation, delu_doc::docxml::serialize(&e.core.doc))
+    })
+}
+
+/// Selects from `from` to `to`, takes the words in hand, and aims just inside `aim`.
+/// Each place is a block's opening words and a byte offset in that block.
+fn hold_paragraphs<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    note: &str,
+    from: (&str, usize),
+    to: (&str, usize),
+    aim: (&str, usize),
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    Vec<(delu_doc::model::BlockId, String)>,
+    gpui::Point<gpui::Pixels>,
+) {
+    // A note of its own for every hold: an earlier one's drop was saved.
+    let (ws, cx) = open_files(cx, &[(name.to_owned(), note.to_owned())]);
+    draw(cx, &ws, (1200., 900.));
+    let a = block_with_text(&ws, cx, from.0);
+    let b = block_with_text(&ws, cx, to.0);
+    let target = block_with_text(&ws, cx, aim.0);
+    select_across(&ws, cx, (a, from.1), (b, to.1));
+    draw(cx, &ws, (1200., 900.));
+    let rows = painted_rows(&ws, cx);
+    let press = caret_point(&ws, cx, a, from.1 + 1) + point(px(1.), px(6.));
+    let aim = caret_point(&ws, cx, target, aim.1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 900.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    (ws, cx, rows, aim)
+}
+
+/// Whole paragraphs, part ends, list items, headings, a picture between two paragraphs and
+/// the last block: the held rows are the dropped rows, the note is untouched until the drop,
+/// and Escape or a refused place puts every row back.
+#[gpui::test]
+fn text_drag_several_paragraphs_held_rows_are_the_dropped_rows(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note = "# N\n\nalpha one two\n\nbravo three four\n\ncharlie five six\n\n\
+                ![p](missing.png)\n\n## Delta head words\n\n- echo item\n- foxtrot item\n\n\
+                golf seven eight\n\nhotel nine ten\n";
+    let cases: [((&str, usize), (&str, usize), (&str, usize)); 6] = [
+        // Part ends around a whole paragraph, down.
+        (("alpha", 6), ("charlie", 7), ("golf", 6)),
+        // Whole paragraphs, down, to the last block.
+        (("alpha", 0), ("bravo", 16), ("hotel", 14)),
+        // Upward.
+        (("golf", 0), ("hotel", 14), ("bravo", 6)),
+        // Upward across the picture, from a heading into a list.
+        (("Delta", 6), ("echo", 4), ("alpha", 6)),
+        // List items.
+        (("echo", 0), ("foxtrot", 12), ("alpha", 6)),
+        // Into a list item.
+        (("alpha", 6), ("bravo", 5), ("echo", 5)),
+    ];
+    for (case, (from, to, aim)) in cases.into_iter().enumerate() {
+        let name = format!("drop-{case}");
+        let (ws, cx, rows, at) = hold_paragraphs(cx, &name, note, from, to, aim);
+        let held = painted_rows(&ws, cx);
+        let before = note_state(&ws, cx);
+        assert_ne!(
+            held, rows,
+            "{from:?} to {aim:?}: the held rows show the move"
+        );
+        assert!(
+            cx.debug_bounds("block-handle").is_none(),
+            "{from:?} to {aim:?}: no handle rides on a held row"
+        );
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1200., 900.));
+        assert_eq!(
+            painted_rows(&ws, cx),
+            held,
+            "{from:?} to {aim:?}: letting go moves no row"
+        );
+        // The drop is the only undo step: nothing was saved for the held rows.
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note");
+            ed.update(cx, |e, _| assert!(e.core.undo()));
+        });
+        assert_eq!(
+            note_state(&ws, cx).1,
+            before.1,
+            "{from:?} to {aim:?}: one undo takes the drop back"
+        );
+
+        let name = format!("escape-{case}");
+        let (ws, cx, rows, _) = hold_paragraphs(cx, &name, note, from, to, aim);
+        let before = note_state(&ws, cx);
+        cx.simulate_keystrokes("escape");
+        draw(cx, &ws, (1200., 900.));
+        assert_eq!(
+            note_state(&ws, cx),
+            before,
+            "{from:?} to {aim:?}: Escape edits nothing"
+        );
+        assert_eq!(
+            painted_rows(&ws, cx),
+            rows,
+            "{from:?} to {aim:?}: Escape puts every row back"
+        );
+    }
+    // A run with a picture in it is refused: the rows stay the note's, and letting go edits nothing.
+    let (ws, cx, rows, at) = hold_paragraphs(
+        cx,
+        "refused",
+        note,
+        ("charlie", 8),
+        ("Delta", 5),
+        ("golf", 6),
+    );
+    assert_eq!(painted_rows(&ws, cx), rows, "a refused place moves no row");
+    let before = note_state(&ws, cx);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    assert_eq!(note_state(&ws, cx), before, "a refused drop edits nothing");
+    assert_eq!(painted_rows(&ws, cx), rows);
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// The note scrolls while paragraphs are in hand, and the paragraphs leave from above the top
+/// edge: the page stays on the row it showed, and the drop leaves the rows as they were held.
+#[gpui::test]
+fn text_drag_several_paragraphs_held_over_a_scrolled_note_keep_the_page_still(
+    cx: &mut TestAppContext,
+) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note: String = std::iter::once("# N\n\n".to_owned())
+        .chain((0..60).map(|i| format!("row{i:02} one two three\n\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &[("scrolled".to_owned(), note)]);
+    draw(cx, &ws, (1200., 600.));
+    let a = block_with_text(&ws, cx, "row01");
+    let b = block_with_text(&ws, cx, "row02");
+    select_across(&ws, cx, (a, 0), (b, 15));
+    draw(cx, &ws, (1200., 600.));
+    let press = caret_point(&ws, cx, a, 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let held_button = Some(gpui::MouseButton::Left);
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        held_button,
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 600.));
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_by(px(400.));
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1200., 600.));
+    let rows = painted_rows(&ws, cx);
+    // A paragraph well down the page as it stands after the scroll.
+    let target = rows[8].0;
+    let aim = caret_point(&ws, cx, target, 6) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, held_button, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 600.));
+    let held = painted_rows(&ws, cx);
+    assert_ne!(held, rows, "the held rows show the move");
+    assert_eq!(
+        held.first().map(|row| row.0),
+        rows.first().map(|row| row.0),
+        "the page stays on the row at its top edge"
+    );
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 600.));
+    assert_eq!(painted_rows(&ws, cx), held, "letting go moves no row");
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// A held frame on a note of 2,000 paragraphs, with paragraphs in hand: what a pointer move to a
+/// new slot costs (the plan and the paint), and a repaint with nothing new. A measurement, run on
+/// request: `cargo test -p delu-pad held_frame_time -- --ignored --nocapture`.
+#[gpui::test]
+#[ignore = "a measurement: run it alone, on request"]
+fn text_drag_held_frame_time_on_2000_paragraphs(cx: &mut TestAppContext) {
+    use super::{FrameClocks, frame_at_once};
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note: String = std::iter::once("# N\n\n".to_owned())
+        .chain((0..2000).map(|i| format!("row{i:04} one two three four five six\n\n")))
+        .collect();
+    let (ws, cx) = open_with_text(cx, &note);
+    draw(cx, &ws, (1200., 900.));
+    let a = block_with_text(&ws, cx, "row0012");
+    let b = block_with_text(&ws, cx, "row0014");
+    select_across(&ws, cx, (a, 8), (b, 11));
+    draw(cx, &ws, (1200., 900.));
+    // Aims above the words in hand, read before the drag and walked upward: the rows before a
+    // slot do not move when the next slot is earlier.
+    let mut aims = Vec::new();
+    for row in (1..10).rev() {
+        let id = block_with_text(&ws, cx, &format!("row{row:04}"));
+        let text = body_text(&ws, cx, id);
+        for word in ["six", "five", "four", "three", "two", "one"] {
+            let at = text.find(word).expect("the word");
+            aims.push(caret_point(&ws, cx, id, at) + point(px(1.), px(6.)));
+        }
+    }
+    let press = caret_point(&ws, cx, a, 9) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let held = Some(gpui::MouseButton::Left);
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        held,
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 900.));
+    let slot = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            e.text_drag_cross_debug().and_then(|c| c.1)
+        })
+    };
+    let (mut moves, mut repaints, mut slots) = (Vec::new(), Vec::new(), 0);
+    while moves.len() < 200 {
+        // Left of the column: no slot, and the next aim reads the rows as the note has them.
+        cx.simulate_mouse_move(point(px(2.), aims[0].y), held, gpui::Modifiers::none());
+        draw(cx, &ws, (1200., 900.));
+        let mut last = None;
+        for &aim in aims.iter().take(200 - moves.len()) {
+            let clocks = FrameClocks::start();
+            cx.simulate_mouse_move(aim, held, gpui::Modifiers::none());
+            moves.push(clocks.elapsed());
+            let now = slot(&ws, cx);
+            slots += u32::from(now.is_some() && now != last);
+            last = now;
+            let clocks = FrameClocks::start();
+            frame_at_once(&ws, cx);
+            repaints.push(clocks.elapsed());
+        }
+    }
+    let at = aims[aims.len() - 1];
+    let clocks = FrameClocks::start();
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let drop = clocks.elapsed();
+    let report = |name: &str, samples: &[(std::time::Duration, std::time::Duration)]| {
+        let mut cpu: Vec<_> = samples.iter().map(|s| s.0).collect();
+        let mut wall: Vec<_> = samples.iter().map(|s| s.1).collect();
+        cpu.sort();
+        wall.sort();
+        eprintln!(
+            "{name}: cpu median {:?} slowest {:?}; wall median {:?} slowest {:?}",
+            cpu[cpu.len() / 2],
+            cpu[cpu.len() - 1],
+            wall[wall.len() / 2],
+            wall[wall.len() - 1],
+        );
+    };
+    eprintln!("new slots: {slots} of {}", moves.len());
+    report("pointer move (plan and paint)", &moves);
+    report("repaint while held (paint)", &repaints);
+    report("drop", &[drop]);
+    motion::set_test_level(None);
+}

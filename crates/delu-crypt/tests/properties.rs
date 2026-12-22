@@ -177,6 +177,7 @@ fn join_and_wrap_roundtrip_for_random_devices() {
             vault_key: VaultKey::from_bytes(lcg.bytes(32).try_into().unwrap()),
             epoch: case + 1,
             head_manifest_id: BlobId::from_bytes(lcg.bytes(16).try_into().unwrap()),
+            recovery_public: lcg.bytes(32).try_into().unwrap(),
         };
         let sealed_wrap = seal_wrap(&mut rng, &key, ctx, &approver, &joiner, &payload).unwrap();
         let fingerprint = device_fingerprint(&signing_public_bytes(&approver));

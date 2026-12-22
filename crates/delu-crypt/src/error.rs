@@ -91,6 +91,10 @@ pub enum Error {
     /// An id string whose value does not fit in 128 bits.
     #[error("id out of range")]
     IdOutOfRange,
+    /// A key record with no wrap for this device: it was not in the list of
+    /// the device that made the new key.
+    #[error("no key for this device")]
+    NotWrapped,
     /// A pairing payload field that does not parse (a bad or oversized device name).
     #[error("bad pairing payload")]
     BadPairingPayload,

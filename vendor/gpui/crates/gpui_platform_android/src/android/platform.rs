@@ -195,8 +195,8 @@ impl AndroidPlatform {
             }
             MainEvent::TerminateWindow { .. } => {
                 if let Some(window) = self.window.borrow().as_ref() {
-                    // Round 5: surface lost drains before it clears.
-                    window.drain_ime_store(&app);
+                    // What the keyboard has typed lands before the surface goes.
+                    window.drain_keyboard();
                     window.detach_surface();
                 }
             }
@@ -220,8 +220,8 @@ impl AndroidPlatform {
             }
             MainEvent::LostFocus | MainEvent::Pause => {
                 if let Some(window) = self.window.borrow().as_ref() {
-                    // Round 5: backgrounding drains before it clears.
-                    window.drain_ime_store(&app);
+                    // What the keyboard has typed lands before the app goes behind.
+                    window.drain_keyboard();
                     window.dispatch_active_status(false);
                 }
                 self.lifecycle(if matches!(event, MainEvent::Pause) {
@@ -269,10 +269,11 @@ impl AndroidPlatform {
                 return;
             }
         };
-        // Round 5 (spec step 2): poll to empty, bounded per pump so a
-        // keyboard that keeps sending cannot starve the frame; leftovers
-        // stay in the native queue for the next pump (nothing dropped).
-        // Idle (nothing typed): the first next() finds no event.
+        // What the keyboard sent before these events lands first: a tap after typing must not
+        // move the caret under letters already typed.
+        window.drain_keyboard();
+        // Poll to empty, bounded per pump so a source that keeps sending cannot starve the
+        // frame; leftovers stay in the native queue for the next pump (nothing dropped).
         let mut consumed = 0usize;
         while consumed < 256
             && iter.next(|event| {
@@ -474,6 +475,10 @@ impl Platform for AndroidPlatform {
                 }
                 _ => {}
             });
+            // The keyboard's calls wake the looper (`ime_queue`); typing draws like input.
+            if let Some(window) = self.window.borrow().as_ref() {
+                had_input |= window.drain_keyboard();
+            }
             if launched && vsync.take_due() {
                 due = true;
                 drew_since_vsync = false;

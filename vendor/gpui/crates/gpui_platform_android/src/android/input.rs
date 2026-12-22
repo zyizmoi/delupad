@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use android_activity::input::{
-    InputEvent, KeyAction, KeyEvent, Keycode, MotionAction, MotionEvent, ToolType,
+    InputEvent, KeyAction, KeyEvent, Keycode, MetaState, MotionAction, MotionEvent, ToolType,
 };
 use gpui::{
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -43,7 +43,7 @@ pub(crate) fn observe_modifiers(event: &KeyEvent, held: &mut Modifiers) {
     observe_modifier(event.key_code(), event.action() == KeyAction::Down, held);
 }
 
-fn observe_modifier(code: Keycode, down: bool, held: &mut Modifiers) {
+pub(crate) fn observe_modifier(code: Keycode, down: bool, held: &mut Modifiers) {
     match code {
         Keycode::CtrlLeft | Keycode::CtrlRight => held.control = down,
         Keycode::ShiftLeft | Keycode::ShiftRight => held.shift = down,
@@ -57,16 +57,10 @@ fn observe_modifier(code: Keycode, down: bool, held: &mut Modifiers) {
 pub(crate) enum Translated {
     /// Touch or mouse events from one `MotionEvent`, in order.
     Motion(Vec<PlatformInput>),
-    /// Hardware keyboard input.
-    Key(PlatformInput),
+    /// Hardware keyboard input, and the device it came from, whose key map says what it types.
+    Key(KeyPress, i32),
     /// The system Back key or gesture (`true` on press).
     Back(bool),
-    /// IME state delivered via `MainEvent::InputAvailable` + `TextEvent`.
-    /// Routed to `PlatformInputHandler` instead of the input callback.
-    TextState(android_activity::input::TextInputState),
-    /// The keyboard's action key (Done, Go, Search, Send), which a field with an input action
-    /// shows where Enter would be.
-    EditorAction,
     /// No-op event (unrecognized variants, etc.).
     None,
 }
@@ -91,13 +85,20 @@ pub(crate) fn translate(
         }
         InputEvent::KeyEvent(key) => {
             observe_modifiers(key, modifiers);
-            match translate_key(key, *modifiers) {
-                Some(input) => Translated::Key(input),
-                None => Translated::None,
+            match key.action() {
+                KeyAction::Down | KeyAction::Up => Translated::Key(
+                    KeyPress {
+                        code: key.key_code(),
+                        down: key.action() == KeyAction::Down,
+                        meta: key.meta_state(),
+                        repeat: key.repeat_count() > 0,
+                    },
+                    key.device_id(),
+                ),
+                _ => Translated::None,
             }
         }
-        InputEvent::TextEvent(state) => Translated::TextState(state.clone()),
-        InputEvent::TextAction(_) => Translated::EditorAction,
+        // Text and editor actions come through `ime_queue` (delu 0189), never this way.
         // android-activity adds new variants over time; fall back to no-op.
         _ => Translated::None,
     }
@@ -213,47 +214,56 @@ pub(crate) fn enter_press() -> [PlatformInput; 2] {
     ]
 }
 
-fn translate_key(event: &KeyEvent, held: Modifiers) -> Option<PlatformInput> {
-    let keystroke = key_to_keystroke(event, held)?;
-    match event.action() {
-        KeyAction::Down => Some(PlatformInput::KeyDown(KeyDownEvent {
-            keystroke,
-            is_held: event.repeat_count() > 0,
-            prefer_character_input: false,
-        })),
-        KeyAction::Up => Some(PlatformInput::KeyUp(KeyUpEvent { keystroke })),
-        // android-activity may report multi-key events; ignore them for v0.
-        _ => None,
-    }
+/// One press or release of a key, from a keyboard attached to the device or the soft keyboard.
+pub(crate) struct KeyPress {
+    pub(crate) code: Keycode,
+    pub(crate) down: bool,
+    pub(crate) meta: MetaState,
+    pub(crate) repeat: bool,
 }
 
-fn key_to_keystroke(event: &KeyEvent, held: Modifiers) -> Option<Keystroke> {
-    let key = key_name(event.key_code())?;
-    let meta_state = event.meta_state();
+/// The GPUI event for a key. `typed` is what the device's key map says the key types.
+pub(crate) fn key_input(press: &KeyPress, held: Modifiers, typed: Option<char>) -> Option<PlatformInput> {
+    let keystroke = key_to_keystroke(press, held, typed.filter(|c| !c.is_control()))?;
+    Some(if press.down {
+        PlatformInput::KeyDown(KeyDownEvent {
+            keystroke,
+            is_held: press.repeat,
+            prefer_character_input: false,
+        })
+    } else {
+        PlatformInput::KeyUp(KeyUpEvent { keystroke })
+    })
+}
+
+fn key_to_keystroke(press: &KeyPress, held: Modifiers, typed: Option<char>) -> Option<Keystroke> {
+    // A key without a name of its own (`@`, `#`) is named after what it types.
+    let key = match key_name(press.code) {
+        Some(name) => name.to_owned(),
+        None => typed?.to_string(),
+    };
     let own = Modifiers {
-        control: meta_state.ctrl_on(),
-        alt: meta_state.alt_on(),
-        shift: meta_state.shift_on(),
-        platform: meta_state.meta_on(),
-        // Android's MetaState has no Fn-key bit; physical fn keys ride
-        // through KEYCODE_FUNCTION instead.
+        control: press.meta.ctrl_on(),
+        alt: press.meta.alt_on(),
+        shift: press.meta.shift_on(),
+        platform: press.meta.meta_on(),
         function: false,
     };
-    let modifiers = merge_modifiers(key, own, held);
+    let modifiers = merge_modifiers(&key, own, held);
     let key_char = if !modifiers.control && !modifiers.alt && !modifiers.platform {
-        printable_char(event.key_code(), modifiers.shift).map(|c| c.to_string())
+        typed
+            .or_else(|| printable_char(press.code, modifiers.shift))
+            .map(|c| c.to_string())
     } else {
         None
     };
     Some(Keystroke {
         modifiers,
-        key: key.to_owned(),
+        key,
         key_char,
     })
 }
 
-/// What a keystroke reports: the event's own modifiers, plus the physical keys still held (an IME
-/// may forward the key without them, see [`observe_modifiers`]), minus the key's own modifier.
 fn merge_modifiers(key: &str, own: Modifiers, held: Modifiers) -> Modifiers {
     let mut modifiers = Modifiers {
         control: own.control || held.control,

@@ -1009,6 +1009,29 @@ impl EntityInputHandler for TextField {
         })
     }
 
+    /// The keyboard moved the caret or chose text: `start` is the anchor, `end` the caret.
+    fn set_selected_text_range(
+        &mut self,
+        range: Range<usize>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let anchor = from16(&self.text, range.start);
+        let caret = from16(&self.text, range.end);
+        let sel = anchor.min(caret)..anchor.max(caret);
+        let reversed = caret < anchor;
+        // A platform that echoes a selection names its ends low to high (web, iOS): the same
+        // ends again keep the caret where it was. Only a caret named before its anchor turns a
+        // selection round.
+        if sel == self.sel && (!reversed || self.reversed) {
+            return;
+        }
+        self.history.typing_at = None;
+        self.sel = sel;
+        self.reversed = reversed;
+        cx.notify();
+    }
+
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         self.marked8().map(|r| self.range16(&r))
     }

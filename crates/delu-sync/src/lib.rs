@@ -63,6 +63,7 @@ mod pick;
 pub mod planner;
 pub mod qr;
 mod resolve;
+mod rotation;
 pub mod shared;
 mod strategy;
 mod words;

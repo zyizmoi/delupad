@@ -33,6 +33,7 @@ mod keychain;
 mod keys;
 mod pairing;
 mod pake;
+mod record;
 mod signing;
 mod slot;
 
@@ -52,10 +53,10 @@ pub use keychain::{
     seal_key_chain_link, unwrap_vault_key_self, wrap_vault_key, wrap_vault_key_self,
 };
 pub use keys::{
-    ENROL_LABEL, VaultKey, device_fingerprint, device_fingerprint_text, enrol_public_bytes,
-    enrol_signing_key, enrolment_message, generate_signing_key, generate_wrap_secret,
-    parse_fingerprint_text, sign_bytes, sign_enrolment, signing_public_bytes, verify_bytes,
-    verify_enrolment, wrap_public_bytes, x25519_shared,
+    ENROL_LABEL, RECOVERY_WRAP_LABEL, VaultKey, device_fingerprint, device_fingerprint_text,
+    enrol_public_bytes, enrol_signing_key, enrolment_message, generate_signing_key,
+    generate_wrap_secret, parse_fingerprint_text, recovery_wrap_secret, sign_bytes, sign_enrolment,
+    signing_public_bytes, verify_bytes, verify_enrolment, wrap_public_bytes, x25519_shared,
 };
 pub use pairing::{
     ApproverHello, HELLO_VERSION, JOIN_VERSION, JoinPayload, MAX_DEVICE_NAME_LEN, OpenedWrap,
@@ -67,8 +68,11 @@ pub use pake::{
     MANUAL_CODE_LEN, ManualPake, Spake2Initiator, Spake2Pake, Spake2Responder,
     generate_manual_code, normalize_manual_code,
 };
+pub use record::{
+    KEY_RECORD_LABEL, KEY_RECORD_VERSION, KeyRecord, Reader, Recipient, seal_key_record,
+};
 pub use signing::{canonical_request, nonce_text, parse_nonce_text, sign_request, verify_request};
 pub use slot::{
-    RecoveryKey, RecoveryWrappingKey, SLOT_LABEL, SLOT_MAX_LEN, SLOT_VERSION, SlotParams,
-    open_slot, recovery_wrapping_key, seal_slot, seal_slot_with_enrol_pub,
+    RecoveryKey, RecoveryWrappingKey, SLOT_LABEL, SLOT_MAX_LEN, SLOT_VERSION, SealedSlot,
+    SlotParams, open_slot, recovery_wrapping_key, seal_slot, seal_slot_with_public_keys,
 };
