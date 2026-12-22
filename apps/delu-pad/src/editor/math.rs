@@ -1,8 +1,8 @@
 //! LaTeX equations. katex-rs builds KaTeX's HTML for the source, a small
 //! emulation of katex.css (0.16) lays that tree out — glyph runs in the
 //! bundled KaTeX fonts, rules from borders, and KaTeX's SVG paths — and the
-//! result is painted with GPUI. Every equation renders at a fixed 18px with
-//! `\displaystyle` prepended.
+//! result is painted with GPUI, with `\displaystyle` prepended. A formula in a
+//! line is as large as the words around it; a block one is [`block_px`].
 
 use gpui::*;
 use std::cell::RefCell;
@@ -10,8 +10,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{LazyLock, Mutex};
 
-/// `.katex { font-size: 18px }`.
+/// `.katex { font-size: 18px }`: a block formula at the default text size.
 pub const FONT_PX: f32 = 18.;
+
+/// A block formula's size: [`FONT_PX`], following 正文字号 like the note's own type.
+pub fn block_px() -> f32 {
+    crate::themes::doc_len(FONT_PX)
+}
 
 /// Asset path prefix for the SVG pieces generated during layout.
 pub const SVG_PREFIX: &str = "katex-svg/";

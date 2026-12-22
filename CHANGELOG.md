@@ -24,9 +24,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
-- **Formulas in a line of text sit level with the words around them**, in
-  headings, lists, quotes and table cells too, and a short formula no longer
-  makes its line taller.
+- **Formulas in a line of text sit level with the words around them** and are
+  as large as those words: in headings, lists, quotes and table cells, and at a
+  larger text size. A short formula no longer makes its line taller. Block
+  formulas follow the text size setting too.
 - Settings → Delu AI: a model on your computer that you haven't allowed yet now
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.

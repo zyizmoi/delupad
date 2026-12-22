@@ -45,6 +45,7 @@ fn equation(
     ix: usize,
     source: &str,
     width: f32,
+    words: f32,
     color: Hsla,
     eqno: u32,
     window: &Window,
@@ -52,19 +53,17 @@ fn equation(
     let scale = super::bs::SCALE;
     let pad = 2. * scale;
     let display = math::is_block(source);
-    if let Some(mut m) = math::layout(source, display, math::FONT_PX * scale, color, eqno, window) {
+    // as on the page: a formula in a line is as large as its words
+    let size = if display {
+        math::block_px() * scale
+    } else {
+        words
+    };
+    if let Some(mut m) = math::layout(source, display, size, color, eqno, window) {
         let tag = m.tag.as_ref().map_or(0., |t| t.width + 8. * scale);
         let fit = ((width - 2. * pad).max(scale) / (m.width + tag).max(scale)).min(1.);
         if fit < 1. {
-            m = math::layout(
-                source,
-                display,
-                math::FONT_PX * scale * fit,
-                color,
-                eqno,
-                window,
-            )
-            .unwrap_or(m);
+            m = math::layout(source, display, size * fit, color, eqno, window).unwrap_or(m);
         }
         let w = m.width + m.tag.as_ref().map_or(0., |t| t.width + 8. * scale);
         let margin = if display { 15. * scale } else { 0. };
@@ -242,6 +241,7 @@ impl Element for PreviewText {
                         *ix,
                         src,
                         width.into(),
+                        fs.into(),
                         colors
                             .iter()
                             .find(|c| c.0 == *ix)

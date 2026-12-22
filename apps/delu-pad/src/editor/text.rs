@@ -902,9 +902,9 @@ pub struct TextSpec {
     /// The cached layout keeps the unshifted origin so paint, hit tests, gaps
     /// and drops all answer in one coordinate space (QA 73 N13).
     pub drag_shift: Pixels,
-    /// Inline formulas sized to the text (`FONT_PX` × size / body size) and
-    /// kept inside the line box (captions: their field shows the source while
-    /// typed in, so a row grown for a formula would jump on leaving it).
+    /// A caption: its formulas, block ones too, take its words' size and the
+    /// line does not grow for them (its field shows the source while typed
+    /// in, so a row grown for a formula would jump on leaving it).
     pub caption_math: bool,
 }
 
@@ -1894,8 +1894,12 @@ fn eq_geom(
     window: &mut Window,
 ) -> EqGeom {
     let display = math::is_block(src);
-    let k = if caption { fs / theme::body_size() } else { 1. };
-    let mpx = math::FONT_PX * k;
+    // `fs` is the words' size: a caption's formulas stay with its words, block ones too
+    let mpx = if display && !caption {
+        math::block_px()
+    } else {
+        fs
+    };
     let parsed = if src.trim().is_empty() {
         None
     } else {
