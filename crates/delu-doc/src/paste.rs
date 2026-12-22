@@ -545,7 +545,7 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                         );
                     }
                 }
-                "pre" if code_lang(n).is_some() || find(n, "code").is_some() => {
+                "pre" if code_lang(n).is_some() || all_in_code(n) => {
                     flush(para, ctx, out);
                     out.push(code(n));
                 }
@@ -790,6 +790,27 @@ fn raw_text(n: &Handle, out: &mut String) {
             }
         }
     }
+}
+
+/// Whether a `<pre>` has `<code>` and all its text is in it.
+fn all_in_code(pre: &Handle) -> bool {
+    fn walk(n: &Handle, code: &mut bool, outside: &mut bool) {
+        match &n.data {
+            NodeData::Text { contents } => *outside |= !contents.borrow().trim().is_empty(),
+            _ => match tag(n).as_deref() {
+                Some("code") => *code = true,
+                Some(t) if SKIP.contains(&t) => {}
+                _ => {
+                    for c in n.children.borrow().iter() {
+                        walk(c, code, outside);
+                    }
+                }
+            },
+        }
+    }
+    let (mut code, mut outside) = (false, false);
+    walk(pre, &mut code, &mut outside);
+    code && !outside
 }
 
 fn code(pre: &Handle) -> Block {
@@ -1428,6 +1449,8 @@ fn md_blocks(
     let mut i = 0;
     // Ordered items continue the previous item's numbering.
     let mut last_list = false;
+    // The shortest backtick and tilde fences found with no closing line below.
+    let mut unclosed = [usize::MAX; 2];
     // Each pass adds at most one block: (blocks, line) when the pass began.
     let mut mark = (0, 0);
     loop {
@@ -1482,21 +1505,30 @@ fn md_blocks(
             last_list = false;
             continue;
         }
-        // Fenced code (closed or running to the end).
-        if let Some((fc, n, info)) = fence(line).filter(|_| !off.code_divider) {
-            let mut code = vec![];
-            let mut j = i + 1;
-            while j < lines.len() {
-                if let Some((c2, n2, rest)) = fence(lines[j])
-                    && c2 == fc
-                    && n2 >= n
-                    && rest.is_empty()
-                {
-                    break;
+        // Fenced code: to its closing line, or in a file to the end (CommonMark). Pasted text
+        // needs the closing line: a stray fence there is words.
+        if let Some((fc, n, info)) = fence(line).filter(|_| !off.code_divider)
+            && let Some(j) = {
+                let tried = &mut unclosed[usize::from(fc == '~')];
+                let close = (n < *tried)
+                    .then(|| {
+                        lines[i + 1..].iter().position(|l| {
+                            fence(l).is_some_and(|(c2, n2, rest)| {
+                                c2 == fc && n2 >= n && rest.is_empty()
+                            })
+                        })
+                    })
+                    .flatten();
+                // (no later line closes a longer fence either: not looked for again)
+                if close.is_none() {
+                    *tried = (*tried).min(n);
                 }
-                code.push(dedent(lines[j], ind));
-                j += 1;
+                close
+                    .map(|k| i + 1 + k)
+                    .or_else(|| off.file.then_some(lines.len()))
             }
+        {
+            let code: Vec<&str> = lines[i + 1..j].iter().map(|l| dedent(l, ind)).collect();
             // A file's fence keeps its label as written when it names no language we know
             // (`dataview`, `query`, a plugin's): guessing one would rewrite it on the next save.
             let word = info.split_whitespace().next().unwrap_or("");
@@ -1714,7 +1746,11 @@ fn md_blocks(
             continue;
         }
         // Leading spaces stay literal; so do a file's tabs (a paste's runs of them are one space).
-        let line = line.trim_end();
+        // A file's backslash at the end of a line breaks it from the next: no character of it.
+        // (top level only: in a quote or a list the whole block is rewritten, breaks and all)
+        let line = before_hard_break(lines, i)
+            .filter(|_| off.file && depth == 0)
+            .unwrap_or_else(|| line.trim_end());
         out.push(Block::new(
             BlockKind::Text,
             md_inline(&if off.file {
@@ -1728,6 +1764,35 @@ fn md_blocks(
     out
 }
 
+/// `lines[i]` without the backslash that breaks it from the next line of its paragraph
+/// (CommonMark's hard line break), when it ends in one. At a paragraph's end it is a character,
+/// as is an escaped one (`\\\\`).
+pub(crate) fn before_hard_break<'a>(lines: &[&'a str], i: usize) -> Option<&'a str> {
+    let line = lines.get(i)?.trim_end();
+    let slashes = line.len() - line.trim_end_matches('\\').len();
+    let words = line.strip_suffix('\\')?.trim_end();
+    (slashes % 2 == 1
+        && !words.trim().is_empty()
+        && lines.get(i + 1).is_some_and(|n| continues_paragraph(n)))
+    .then_some(words)
+}
+
+/// Whether `line` carries on the paragraph above it: words, not indented, that start no block.
+pub(crate) fn continues_paragraph(line: &str) -> bool {
+    let body = line.trim();
+    !(body.is_empty()
+        || line.starts_with([' ', '\t'])
+        || body == crate::markdown::BLANK
+        || body.starts_with(['#', '|'])
+        || body.starts_with("$$")
+        || body.starts_with("<!--")
+        || divider(body)
+        || fence(body).is_some()
+        || quote_line(body).is_some()
+        || list_item(body).is_some()
+        || todo_prefix(body).is_some())
+}
+
 /// `![alt](src "title")` filling the whole line: its alt and src.
 fn image_line(s: &str) -> Option<(&str, &str)> {
     let rest = s.strip_prefix("![")?;
@@ -1738,9 +1803,32 @@ fn image_line(s: &str) -> Option<(&str, &str)> {
         .find(|&k| !escaped(rest.as_bytes(), k))?;
     let (alt, tail) = (&rest[..at], &rest[at + 2..]);
     let inner = tail.strip_suffix(')')?;
-    let src = inner.split_once([' ', '\t']).map_or(inner, |(a, _)| a);
-    let src = src.trim_start_matches('<').trim_end_matches('>');
-    (!src.is_empty() && !inner.contains(')')).then_some((alt, src))
+    let src = if let Some(angled) = inner.strip_prefix('<') {
+        // `<…>`: everything up to the `>`, then nothing but a title.
+        let (src, after) = angled.split_once('>')?;
+        let title = after.trim();
+        let title_alone = title.is_empty()
+            || after.starts_with([' ', '\t'])
+                && ['"', '\''].into_iter().any(|q| {
+                    title
+                        .strip_prefix(q)
+                        .and_then(|t| t.strip_suffix(q))
+                        .is_some_and(|t| !t.contains(q))
+                });
+        (!src.contains('<') && title_alone).then_some(src)?
+    } else {
+        // (parentheses in pairs: a `)` of its own ends this link and another starts)
+        let mut open = 0usize;
+        for c in inner.chars() {
+            match c {
+                '(' => open += 1,
+                ')' => open = open.checked_sub(1)?,
+                _ => {}
+            }
+        }
+        inner.split_once([' ', '\t']).map_or(inner, |(a, _)| a)
+    };
+    (!src.is_empty()).then_some((alt, src))
 }
 
 /// Obsidian's `![alt|300](…)` / `![alt|300x200](…)`: the alt without its size, and the width.
@@ -2088,11 +2176,7 @@ pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> 
         };
         let inner = &body[..end];
         let after = body[end + delim.len()..].chars().next();
-        // A lone number after `$` is money; operators make it math.
-        let digit = delim == "$"
-            && inner.starts_with(|c: char| c.is_ascii_digit())
-            && !is_numeric_math(inner);
-        if digit
+        if (delim == "$" && is_money(inner))
             || inner.trim().is_empty()
             || inner.starts_with(' ')
             || !math_boundary(after)
@@ -2105,12 +2189,10 @@ pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> 
     None
 }
 
+/// Whether an equation's `$` may stand against `c`: a line edge, a space, punctuation, or any
+/// character outside ASCII, as Chinese and Japanese put no space round a formula.
 pub(crate) fn math_boundary(c: Option<char>) -> bool {
-    c.is_none_or(|c| {
-        c.is_whitespace()
-            || c.is_ascii_punctuation()
-            || "，。；：！？、（）【】《》“”‘’".contains(c)
-    })
+    c.is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation() || !c.is_ascii())
 }
 
 pub fn markdown_equation_source(src: &str) -> String {
@@ -2133,13 +2215,11 @@ pub fn markdown_equation_source(src: &str) -> String {
     out
 }
 
-pub fn is_numeric_math(src: &str) -> bool {
-    src.contains('\\')
-        || src.contains('=')
-        || src.contains('+')
-        || src.contains('/')
-        || src.contains("×")
-        || src.contains("÷")
+/// Whether the words between two `$` are an amount and the text after it, as in
+/// `$5 and $10`: a number, with a space before the second `$`. A formula's closing
+/// `$` follows its last character.
+pub(crate) fn is_money(inner: &str) -> bool {
+    inner.starts_with(|c: char| c.is_ascii_digit()) && inner.ends_with(char::is_whitespace)
 }
 
 /// Inline Markdown: code spans, equations, links, bare URLs and the emphasis
@@ -3035,6 +3115,49 @@ mod tests {
         assert_eq!(equations, vec!["10 亿页 \\times 500k = 500 TB"]);
     }
 
+    /// The equations `md_inline` reads from `s`.
+    fn equations_in(s: &str) -> Vec<String> {
+        super::md_inline(s)
+            .spans()
+            .filter_map(|(_, m)| {
+                m.inline
+                    .as_ref()
+                    .and_then(|i| i.equation().map(str::to_string))
+            })
+            .collect()
+    }
+
+    /// Money is a number then words up to a `$` with a space before it; a number alone, or with
+    /// operators, between dollar signs is an equation.
+    #[test]
+    fn a_number_between_dollars_is_an_equation_unless_it_is_money() {
+        assert_eq!(equations_in("$2$"), ["2"]);
+        assert_eq!(equations_in("so $0 < p < 2$ holds"), ["0 < p < 2"]);
+        assert_eq!(equations_in("$3.5$ and $10 + 2$"), ["3.5", "10 + 2"]);
+        assert_eq!(equations_in("$1 / 2 = 3$"), ["1 / 2 = 3"]);
+        for money in [
+            "$5 and $10",
+            "between $5 and $10.",
+            "$20 + $30",
+            "$5, $6 and $7",
+            "paid $5 for it, then $",
+        ] {
+            assert!(equations_in(money).is_empty(), "{money}");
+        }
+    }
+
+    /// Chinese and Japanese put no space round a formula, so their characters end one.
+    #[test]
+    fn an_equation_stands_beside_cjk_text() {
+        assert_eq!(equations_in("这是$3^2$标题"), ["3^2"]);
+        assert_eq!(equations_in("设$x$为正"), ["x"]);
+        assert_eq!(equations_in("式は$E=mc^2$です"), ["E=mc^2"]);
+        // Latin letters and digits still bind the dollar to the word, and prices stay prices.
+        for text in ["x$a$", "$a$x", "花了$5和$10", "价格$5，另一个$10"] {
+            assert!(equations_in(text).is_empty(), "{text}");
+        }
+    }
+
     #[test]
     fn emphasis_after_chinese_punctuation() {
         let t = super::md_inline("中文，_强调_，后续");
@@ -3044,7 +3167,7 @@ mod tests {
 
     #[test]
     fn math_delimiters_and_latex_line_breaks() {
-        let t = super::md_inline("Total: $x / 2$; tax($7$) not math, matrix $a \\\\ b$ is.");
+        let t = super::md_inline("Total: $x / 2$; tax($7$) too, matrix $a \\\\ b$ is.");
         let equations: Vec<_> = t
             .spans()
             .filter_map(|(_, m)| {
@@ -3053,7 +3176,98 @@ mod tests {
                     .and_then(|i| i.equation().map(str::to_string))
             })
             .collect();
-        assert_eq!(equations, vec!["x / 2", "a \\\\ b"]);
+        assert_eq!(equations, vec!["x / 2", "7", "a \\\\ b"]);
+    }
+
+    /// CommonMark's `<…>` destination holds spaces and parentheses; a bare one holds
+    /// parentheses in pairs.
+    #[test]
+    fn a_picture_path_in_angle_brackets_is_read_whole() {
+        use crate::model::BlockKind;
+        let off = super::Off {
+            file: true,
+            alt: true,
+            ..Default::default()
+        };
+        let src = |line: &str| match super::markdown_to_blocks(line, off).as_slice() {
+            [b] => match &b.kind {
+                BlockKind::Image { src, .. } => Some(src.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        for (line, want) in [
+            (
+                "![Image](<./My Images/example.png>)",
+                "./My Images/example.png",
+            ),
+            ("![a](<shots/shot (2).png> \"title\")", "shots/shot (2).png"),
+            ("![a](<b.png>)", "b.png"),
+            ("![a](shots/shot%20(2).png)", "shots/shot%20(2).png"),
+            ("![a](b.png 'title')", "b.png"),
+        ] {
+            assert_eq!(src(line).as_deref(), Some(want), "{line}");
+        }
+        // Not one picture alone on its line.
+        for line in [
+            "![a](<b.png)",
+            "![a](<b.png>x)",
+            "![a](<b.png>) ![c](<d.png>)",
+            "![a](<b.png> \"t\") and ![c](d.png \"u\")",
+            "![a](b.png) ![c](d.png)",
+        ] {
+            assert_eq!(src(line), None, "{line}");
+        }
+    }
+
+    /// A pasted `<pre>` is a code block when the page says so: a language, or all its text in
+    /// `<code>`. One word of code in preformatted text leaves it text.
+    #[test]
+    fn a_pasted_pre_is_code_only_when_plainly_code() {
+        let code = |html: &str| xml(html).contains("<pre");
+        assert!(code("<pre><code>let x = 1;</code></pre>"));
+        assert!(code(
+            "<pre>\n <code><span>let</span> x;</code>\n<code>y();</code>\n</pre>"
+        ));
+        assert!(code(
+            "<pre class=\"language-sh\">make <code>all</code></pre>"
+        ));
+        let prose = "<pre>Run <code>make</code> first,\nthen wait.</pre>";
+        assert!(!code(prose), "{}", xml(prose));
+        assert!(xml(prose).contains("Run make first,"), "{}", xml(prose));
+    }
+
+    /// Pasted text needs the closing line of a fence; a file's fence with none runs to its end
+    /// (CommonMark).
+    #[test]
+    fn a_pasted_fence_needs_its_closing_line() {
+        use crate::model::BlockKind;
+        let kinds = |text: &str, file: bool| {
+            let off = super::Off {
+                file,
+                ..Default::default()
+            };
+            super::markdown_to_blocks(text, off)
+                .into_iter()
+                .map(|b| (matches!(b.kind, BlockKind::Code { .. }), b.text.text))
+                .collect::<Vec<_>>()
+        };
+        let stray = "see\n```\n# not code\nmore";
+        assert!(kinds(stray, false).iter().all(|(code, _)| !code));
+        assert_eq!(kinds(stray, false)[1].1, "```");
+        assert_eq!(
+            kinds(stray, false).len(),
+            4,
+            "the lines after it are read as usual"
+        );
+        assert_eq!(
+            kinds(stray, true)[1],
+            (true, "# not code\nmore".to_string())
+        );
+        assert_eq!(
+            kinds("```sh\nmake\n```", false),
+            [(true, "make".to_string())]
+        );
     }
 
     #[test]
