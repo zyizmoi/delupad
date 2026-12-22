@@ -64,6 +64,7 @@ GitHub runs `.github/workflows/ci.yml` on every pull request. `just check` runs 
 - `cargo xtask links`, `cargo xtask vendor check`, `cargo deny check bans licenses sources`
 - `cargo clippy --workspace --exclude delu-pad --all-targets -- -D warnings`, and the same for `-p delu-pad`
 - `cargo xtask core-wasm build` and `cargo xtask core-wasm clippy` (the core crates for wasm32)
+- `cargo xtask windows-clippy` (not part of `just check`, about 3 minutes from cold): Clippy of the app's Windows code from Linux or macOS. It needs `rustup target add x86_64-pc-windows-msvc` and `llvm-rc` (LLVM or an Android NDK). It compiles no C or HLSL, links nothing and runs nothing
 - the tests above, and `cargo test -p delu-sync-server --features axum`
 
 `just setup` turns on the repo's git hooks (secrets, brand and format checks on commit; format on push). Nothing else in the repo changes your git, shell or machine configuration.

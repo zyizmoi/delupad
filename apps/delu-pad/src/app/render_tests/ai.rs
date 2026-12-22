@@ -2,16 +2,17 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
+#[cfg(unix)]
+use super::PermGuard;
 #[cfg_attr(
     not(feature = "voice"),
     allow(unused_imports, reason = "WORDS serves only the voice filing tests")
 )]
 use super::{
-    PermGuard, SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw,
-    fake_bridge_http, fake_bridge_http_with, finger, full_return_press, held_key_press, long_note,
-    mock_bridge, note_markdown, note_snapshot, open_files, open_with_note, open_with_text,
-    ready_remote, ready_remote_as, select_text, select_words, text_block, text_blocks,
-    without_id_block,
+    SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw, fake_bridge_http,
+    fake_bridge_http_with, finger, full_return_press, held_key_press, long_note, mock_bridge,
+    note_markdown, note_snapshot, open_files, open_with_note, open_with_text, ready_remote,
+    ready_remote_as, select_text, select_words, text_block, text_blocks, without_id_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -3274,6 +3275,7 @@ fn a_half_typed_own_comment_survives_cmd_n_as_a_draft_and_an_empty_one_is_kept_n
 /// blocked by its own dialog at a flush, not the note's: it says the
 /// comment could not be saved and the note text is not affected, and
 /// leaving without it drops the comment and lets the flush proceed.
+#[cfg(unix)]
 #[gpui::test]
 fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -3314,9 +3316,7 @@ fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
     let mut sidecars = Vec::new();
     jsonl_files(&root, &mut sidecars);
     assert!(!sidecars.is_empty(), "setup: the sidecar file exists");
-    #[cfg(unix)]
     let mut guard = PermGuard::new();
-    #[cfg(unix)]
     for f in &sidecars {
         guard.freeze(f, 0o444);
     }
@@ -3454,6 +3454,7 @@ fn return_in_the_note_field_never_reaches_the_note(cx: &mut TestAppContext) {
 /// A comment that cannot be saved: Return keeps the words, the field and
 /// the keys in the field; a second Return (the folder writable again)
 /// saves. Neither press touches the note.
+#[cfg(unix)]
 #[gpui::test]
 fn return_with_an_unsavable_comment_keeps_the_keys_and_retries(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -3963,6 +3964,7 @@ fn held_return_on_getting_started_never_reaches_the_note(cx: &mut TestAppContext
     check_none(&ws, cx, "getting started");
 }
 
+#[cfg(unix)]
 #[gpui::test]
 fn held_return_on_the_save_failed_dialog_never_reaches_the_note(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
@@ -4315,6 +4317,7 @@ fn return_in_the_reply_field_never_reaches_the_note(cx: &mut TestAppContext) {
 /// words in the field, the failure recorded), but the note itself keeps
 /// autosaving: note edits reach the file while proceed-actions stay
 /// blocked on the comment.
+#[cfg(unix)]
 #[gpui::test]
 fn after_cancelling_the_comment_dialog_the_note_still_saves(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -8300,6 +8303,7 @@ pub(super) fn drafted(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec
 /// A comment of yours made and sent (Done), then opened again for rewriting (the keys on its words):
 /// the field holds a note that exists, so keeping what is typed in it is a write into the
 /// sidecar, and can fail. (A comment not yet sent is a draft and writes nothing there.)
+#[cfg(unix)]
 pub(super) fn reopen_own_comment(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -8915,6 +8919,7 @@ fn the_detached_buttons_are_44_tall_at_phone_width_without_touch(cx: &mut TestAp
 /// read-only folder, transiently), as the navigation tests freeze a note
 /// folder. The returned guard remembers the permissions and puts them back
 /// on drop or `thaw` (a panic ends the test, not the freeze).
+#[cfg(unix)]
 fn sidecar_frozen(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> PermGuard {
     let ann_dir = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("a note is open");
@@ -8939,6 +8944,7 @@ fn sidecar_frozen(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> PermGua
 /// stays open behind the comment's own save-failed dialog (a comment is
 /// what could not be saved, not the note), and Try again really writes
 /// them. The first ⌘Q must not quit over lost words.
+#[cfg(unix)]
 #[gpui::test]
 fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -9023,6 +9029,7 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
 /// Giving up from that dialog is the author's by-choice discard: the quit
 /// proceeds and the words are gone because the author said so ("Leave
 /// without this comment").
+#[cfg(unix)]
 #[gpui::test]
 fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -9060,6 +9067,7 @@ fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
 
 /// ⌘W with an unwritable sidecar: the window stays, the words stay, the
 /// dialog answers; nothing is dropped on a failed write.
+#[cfg(unix)]
 #[gpui::test]
 fn a_failed_comment_save_at_cmd_w_keeps_the_window_and_the_words(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -9089,6 +9097,7 @@ fn a_failed_comment_save_at_cmd_w_keeps_the_window_and_the_words(cx: &mut TestAp
 
 /// ⌘N (a switch to a new note) with an unwritable sidecar: the note does
 /// not change under the half-typed words.
+#[cfg(unix)]
 #[gpui::test]
 fn a_failed_comment_save_at_cmd_n_stays_on_the_note(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -9122,6 +9131,7 @@ fn a_failed_comment_save_at_cmd_n_stays_on_the_note(cx: &mut TestAppContext) {
 /// ⌘⇧K on another note's words (its edit door, `reader_edit_note`):
 /// when keeping the previous note's words fails, the field is not
 /// replaced — the edit being written stays in the box.
+#[cfg(unix)]
 #[gpui::test]
 fn cmd_shift_k_with_a_failed_save_keeps_the_edit_being_written(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -9185,6 +9195,7 @@ fn cmd_shift_k_with_a_failed_save_keeps_the_edit_being_written(cx: &mut TestAppC
 
 /// A reply whose send cannot write (the sidecar is frozen) keeps its
 /// words in the reply field and stays unsent.
+#[cfg(unix)]
 #[gpui::test]
 fn a_reply_that_cannot_write_stays_in_its_field(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -9242,6 +9253,7 @@ fn a_reply_that_cannot_write_stays_in_its_field(cx: &mut TestAppContext) {
 /// Fair point that cannot be stored: the card says "Not saved." (no retry
 /// hint — the button is the retry), the bar says nothing, and once the
 /// folder writes again the same press lands and the line goes.
+#[cfg(unix)]
 #[gpui::test]
 fn a_card_action_that_cannot_write_says_not_saved_in_its_card(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -9296,6 +9308,7 @@ fn a_card_action_that_cannot_write_says_not_saved_in_its_card(cx: &mut TestAppCo
 /// the changes are not saved, with Try again — not a toast, not the
 /// failed-read face, and never "could not be opened" while cards show.
 /// Try again recovers once the sidecar writes again.
+#[cfg(unix)]
 #[gpui::test]
 fn unsaved_comment_changes_say_so_in_the_margin(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -9369,6 +9382,7 @@ fn unsaved_comment_changes_say_so_in_the_margin(cx: &mut TestAppContext) {
 
 /// The same on a phone: the notes pill opens the comments sheet onto the
 /// one plain line (there are no cards to open it on).
+#[cfg(unix)]
 #[gpui::test]
 fn comments_that_cannot_open_say_so_on_a_phone(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(

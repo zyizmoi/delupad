@@ -17,14 +17,14 @@ path = "src/gpui_renderer_d3d11.rs"
 doctest = false
 
 [features]
-test-support = ["gpui/test-support", "dep:image"]
+test-support = ["gpui/test-support"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
 anyhow = "1.0.86"
 etagere = "0.2"
 gpui = { path = "../gpui", default-features = false, package = "gpui", version = "=0.3.0" }
 gpui_util = { path = "../gpui_util", package = "gpui_util", version = "=0.3.0" }
-image = { version = "0.25.1", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"], optional = true }
+image = { version = "0.25.1", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
 itertools = "0.14.0"
 log = { version = "0.4", default-features = false, features = ["std"] }
 parking_lot = "0.12.1"

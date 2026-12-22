@@ -192,6 +192,22 @@ mod tests {
     }
 
     #[test]
+    fn a_files_identity_follows_it_through_a_rename() {
+        let dir = std::env::temp_dir().join(format!("delu-identity-{}", uuid::Uuid::new_v4()));
+        crate::vfs::create_dir_all(&dir).unwrap();
+        let (a, b, c) = (dir.join("a.md"), dir.join("b.md"), dir.join("c.md"));
+        crate::vfs::write(&a, b"one").unwrap();
+        crate::vfs::write(&c, b"one").unwrap();
+        let before = crate::vfs::file_identity(&a);
+        assert!(before.is_some());
+        assert_ne!(before, crate::vfs::file_identity(&c), "another file");
+        crate::vfs::rename(&a, &b).unwrap();
+        assert_eq!(crate::vfs::file_identity(&b), before);
+        assert_eq!(crate::vfs::file_identity(&a), None);
+        crate::vfs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_number_used_again_is_another_file() {
         assert!(
             id(7, Some(100), 3).same_file(&id(7, Some(100), 9)),

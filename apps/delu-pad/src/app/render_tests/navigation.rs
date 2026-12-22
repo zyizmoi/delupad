@@ -2,14 +2,16 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
+#[cfg(unix)]
+use super::PermGuard;
 #[cfg_attr(
     not(feature = "voice"),
     allow(unused_imports, reason = "WORDS serves only the voice filing tests")
 )]
 use super::{
-    PermGuard, SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused,
-    long_note, note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled,
-    open_with_note, open_with_text, open_with_two_notes, set_note_place, touch_device,
+    SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused, long_note,
+    note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled, open_with_note,
+    open_with_text, open_with_two_notes, set_note_place, touch_device,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
