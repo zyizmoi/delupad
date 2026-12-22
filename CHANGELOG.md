@@ -10,6 +10,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **Whole words in Chinese and Japanese.** A double-click or a long press takes the
+  whole word instead of one character, and dragging on takes whole words. Option or
+  Ctrl with the arrows, deleting a word and Vim's word keys stop at the same places.
+  The word list makes the app about 2 MB larger.
+
 - **A model on your own computer.** Settings → Delu AI and Getting started offer
   Ollama, LM Studio, llama.cpp and other apps running on this computer (Mac and
   Linux). No key is needed, and Delupad looks for them only after you choose that
@@ -17,7 +22,24 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **A Delu Sync server you can run yourself.** One program and one folder, which
   keeps every library over a restart. [How to run it](docs/sync-server.md).
 
+### Fixed
+
+- Settings → Delu AI: a model on your computer that you haven't allowed yet now
+  asks for permission and offers **Review**, instead of saying it already sends
+  paragraphs.
+- Getting started → **Open** works in a library that has folders but no notes.
+- The close button on the first Getting started screen is no longer hidden under
+  the sample page.
+- Linux without a keyring, and on the web: a key kept only until you quit is no
+  longer shown as saved after a restart or a reload.
+- Linux: a keyring that starts while Delupad is open is used, unless a key is
+  already being kept until you quit.
+
 ### Changed
+
+- Linux without a keyring: Delupad says a key is kept until you quit, where you
+  enter it and on the provider's row, and no longer says such a key is saved. The
+  installer notes a missing keyring, and the [install guide](docs/beta/tester-guide.md) says how to get one.
 
 Delu Sync is still switched off in beta and web builds; the sync entries change
 the builds where it is on.
@@ -82,6 +104,13 @@ the builds where it is on.
 - A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
   is a formula when you type it, paste it or open a file. Amounts such as
   `$5 and $10` stay as text.
+- **Delu Sync carries on after your server is restored from a backup.** A device
+  that had seen newer changes stops before it sends anything and offers **Merge
+  and sync**: nothing is deleted, and notes changed in two places keep both
+  versions. A device the restored server does not know offers to be added again.
+- **A sync server that will not take a change says so.** Full, busy or failing:
+  your changes stay on the device and are sent later, and Delupad no longer says
+  "Synced" while one is still waiting.
 - Delu Sync: a synced folder that disappears while Delupad is open is an error,
   not an empty library.
 - Sync: joining with a library already in the folder no longer mangles the file

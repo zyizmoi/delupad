@@ -34,8 +34,8 @@
 #   bus (crates/delu-native keychain.rs, zbus-secret-service), hence
 #   --talk-name=org.freedesktop.secrets. The personal bundle's baked provider
 #   key needs no keychain entry; keys the user adds in Settings land in the
-#   desktop's Secret Service (gnome-keyring/KWallet), with the encrypted-file
-#   fallback inside the app's private data when no service is running.
+#   desktop's Secret Service (gnome-keyring/KWallet). With no service running
+#   they are kept in memory until Delupad quits; a key is never written to a file.
 # - No audio socket: voice capture is off in every build (the `voice` feature,
 #   guard no-voice), so the app never opens the microphone. System-keyboard
 #   dictation arrives through the input method and needs no audio socket.

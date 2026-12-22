@@ -139,7 +139,7 @@ impl Editor {
         let r = if at_row_end {
             super::text::word_ending_row_at(&text, offset)
         } else {
-            core::word_at(&text, offset)
+            self.word_under_pointer(&text, pos, p)
         };
         if r.is_empty() {
             return false;
@@ -264,7 +264,7 @@ impl Editor {
         let anchor = self.core.sel.anchor;
         let head = if pos.block == anchor.block {
             if let Some(text) = self.core.text_of(pos.block).map(|t| &t.text) {
-                let r = core::word_at(text, pos.offset.min(text.len()));
+                let r = self.word_under_pointer(text, pos, p);
                 let edge = if anchor.offset <= pos.offset {
                     r.end
                 } else {

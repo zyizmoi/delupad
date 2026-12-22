@@ -821,9 +821,8 @@ pub fn load() {
     // load of a launch only (a later one, for another window or top-level folder, must not drop
     // what this session saved). The rest of the record is normalised on every load, because every
     // load reads the file again.
-    if first_load_of_launch() {
-        crate::key_state::at_launch(&mut p.reader, crate::key_state::session_only_at_load());
-    }
+    let record_dropped = first_load_of_launch()
+        && crate::key_state::at_launch(&mut p.reader, crate::key_state::session_only_at_load());
     crate::key_state::at_load(&mut p.reader);
     // The consent migration (ux-simplify slice 13) runs first, in the same save: any
     // per-provider answer in the file becomes the once-ever answer and the legacy list
@@ -846,7 +845,8 @@ pub fn load() {
         || opencode_migrated
         || local_migrated
         || picks_migrated
-        || tour_stamped)
+        || tour_stamped
+        || record_dropped)
         && let Err(e) = write_prefs(&p)
     {
         log::warn!("settings: migrating preferences: {e:#}");

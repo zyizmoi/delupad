@@ -4105,7 +4105,7 @@ fn x13_rollback_still_detected_after_the_pin_moved() {
     let res = try_round(&mut ec);
     let err = res.expect_err("X13: truncated history past the moved pin must be refused");
     assert!(
-        err.contains("pinned head"),
+        err.contains("older than what this device last saw"),
         "X13: expected a Rollback refusal, got: {err}"
     );
 }
