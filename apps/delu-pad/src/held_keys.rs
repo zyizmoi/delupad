@@ -176,7 +176,6 @@ pub(crate) const TABLE: &[(&str, Held)] = &[
     ("workspace::CopyRelativePath", Once),
     ("workspace::FocusSearch", Once),
     ("workspace::ShowGraph", Once),
-    ("workspace::ToggleConnections", Once),
     ("workspace::FindInDoc", Once),
     ("workspace::ReplaceInDoc", Once),
     ("workspace::Quit", Once),

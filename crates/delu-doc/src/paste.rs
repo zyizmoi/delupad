@@ -1537,13 +1537,9 @@ fn display_math(lines: &[&str]) -> Option<(Block, usize)> {
         })? + 1;
         let mut parts = vec![first];
         parts.extend(lines[1..end].iter().map(|l| tabs(l)));
-        let closing = lines[end - 1].trim();
-        let last = if closing == "$$" {
-            String::new()
-        } else {
-            closing.strip_suffix("$$").unwrap_or(closing).to_string()
-        };
-        *parts.last_mut().unwrap() = last;
+        // (the closing line's own words, `c$$`, are the formula's last)
+        let closing = lines[end].trim();
+        parts.push(tabs(closing.strip_suffix("$$").unwrap_or(closing)));
         (parts.join("\n"), end + 1)
     };
     src = markdown_equation_source(src.trim());
@@ -2363,6 +2359,12 @@ pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> 
     None
 }
 
+/// Inline HTML that draws nothing, written where a formula's `$` would touch a letter, a digit
+/// or another formula and no longer read as one. CommonMark passes it through, Pandoc reads
+/// `$…$` beside it (only a digit right after the closing `$` stops it, `tex_math_dollars`),
+/// Obsidian draws HTML, and GitHub draws the formula beside it (a comment or `&#53;` it does not).
+pub(crate) const MATH_GAP: &str = "<span></span>";
+
 /// Whether an equation's `$` may stand against `c`: a line edge, a space, punctuation, or any
 /// character outside ASCII, as Chinese and Japanese put no space round a formula.
 pub(crate) fn math_boundary(c: Option<char>) -> bool {
@@ -2457,10 +2459,23 @@ fn md_inline_at(s: &str, depth: usize) -> RichText {
         }
     };
     let mut i = 0;
+    // (where the last formula read ends)
+    let mut formula_end = None;
     while i < s.len() {
         let rest = &s[i..];
         let c = rest.chars().next().unwrap();
         let prev = s[..i].chars().next_back();
+        // The gap between a formula and what it would touch (`MATH_GAP`): only there is it
+        // nothing, anywhere else words.
+        if let Some(next) = rest.strip_prefix(MATH_GAP) {
+            let after = formula_end == Some(i);
+            if after && !math_boundary(next.chars().next())
+                || (after || !math_boundary(prev)) && math_at(Some('>'), next).is_some()
+            {
+                i += MATH_GAP.len();
+                continue;
+            }
+        }
         // `\*`, `\_`, `\<` …: the character itself (CommonMark), which is how
         // Markdown export writes them.
         if c == '\\'
@@ -2532,6 +2547,7 @@ fn md_inline_at(s: &str, depth: usize) -> RichText {
                 },
             );
             i += n * 2 + end;
+            formula_end = Some(i);
             continue;
         }
         if let Some(body) = rest.strip_prefix("![[")
@@ -2992,7 +3008,14 @@ pub(crate) fn bare_url(s: &str) -> Option<usize> {
     };
     let end = s
         .char_indices()
-        .find(|&(k, c)| c.is_whitespace() || "<>\"'`".contains(c) || !c.is_ascii() || escape(k))
+        .find(|&(k, c)| {
+            c.is_whitespace()
+                || "<>\"'`".contains(c)
+                || !c.is_ascii()
+                || escape(k)
+                // (a space kept at a line's end, `&#32;`, is no part of it)
+                || c == '&' && char_ref(&s[k..]).is_some_and(|(c, _)| c.is_whitespace())
+        })
         .map_or(s.len(), |(k, _)| k);
     let url = s[..end].trim_end_matches(|c: char| ".,;:!?)]}*_~".contains(c));
     let host = url.splitn(2, "://").last().unwrap_or("");
