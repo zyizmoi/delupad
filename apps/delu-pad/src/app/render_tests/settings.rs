@@ -4581,9 +4581,17 @@ fn a_local_model_with_permission_can_take_it_back(cx: &mut TestAppContext) {
         "a local model needs no key"
     );
     assert!(
-        cx.debug_bounds("A model on this computer only asks questions.")
+        cx.debug_bounds("Not available with a model on this computer")
             .is_some()
     );
+    // its switch is not offered: a press changes nothing
+    let kinds = crate::settings::prefs().reader.kinds;
+    let tension = cx
+        .debug_bounds("reader-kind-4")
+        .expect("the Tension switch");
+    cx.simulate_click(tension.center(), gpui::Modifiers::none());
+    draw(cx, &ws, AT);
+    assert_eq!(crate::settings::prefs().reader.kinds, kinds);
     let forget = cx
         .debug_bounds("privacy-forget")
         .expect("Take back permission");

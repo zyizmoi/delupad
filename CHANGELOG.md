@@ -28,7 +28,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.
 - Settings → Delu AI: a model on your computer that you have allowed now offers
-  **Take back permission**, and no longer says it has no key.
+  **Take back permission**. The contradiction check says it is not available with
+  such a model, instead of saying it has no key.
 - On a phone, **What leaves this device** scrolls to the part it opens.
 - Tab reaches the key field and buttons of an open provider card.
 - The Delu button on an older note now highlights the line that explains it.

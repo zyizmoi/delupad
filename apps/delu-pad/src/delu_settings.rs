@@ -10595,16 +10595,19 @@ impl Workspace {
             let wide_sample = delu_mobile::touch_density() && delu_mobile::metrics::current().docked();
             let contra = kind == Kind::Contradiction;
             let name = if contra { "Tension" } else { name };
-            let muted = contra && !prefs.tensions_row;
+            // A model on this computer only asks questions: it is never asked to compare
+            // with earlier notes.
+            let unavailable = contra && p.is_local();
+            let muted = unavailable || (contra && !prefs.tensions_row);
             let sub: Option<String> = contra.then(|| {
-                if muted {
+                if unavailable {
+                    "Not available with a model on this computer".to_owned()
+                } else if muted {
                     "Turn on Spot where notes agree or disagree first.".to_owned()
                 } else if !prefs.kinds[i] {
                     "Off \u{b7} no passages from earlier notes are sent".to_owned()
                 } else if held || p == Provider::NotConnected {
                     String::new()
-                } else if p.is_local() {
-                    "A model on this computer only asks questions.".to_owned()
                 } else if !keyed {
                     "No key yet \u{b7} nothing sent".to_owned()
                 } else {
@@ -10656,7 +10659,7 @@ impl Workspace {
                 .child({
                     let mut s = switch(
                         SharedString::from(format!("reader-kind-{i}")),
-                        prefs.kinds[i],
+                        prefs.kinds[i] && !unavailable,
                     )
                     .debug_selector(move || format!("reader-kind-{i}"))
                     .disabled(muted);
