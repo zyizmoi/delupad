@@ -1313,7 +1313,6 @@ const COPIED_HTML: &str = "<h2>Shopping</h2><ul><li>Pears</li></ul><ol><li>Wash 
 
 /// The platform's own paste keeps headings, lists and formulas, as ⌘V does everywhere else.
 #[gpui::test]
-#[ignore = "needs the web paste fix: the platform's paste is still inserted as typed text"]
 fn a_platform_paste_keeps_headings_lists_and_formulas(cx: &mut TestAppContext) {
     use crate::model::BlockKind;
     let (ws, cx) = open_with_text(cx, "");
@@ -1347,7 +1346,6 @@ fn a_platform_paste_keeps_headings_lists_and_formulas(cx: &mut TestAppContext) {
 
 /// Paste as plain text stays plain: ⇧ held with ⌘ keeps the words and drops the formatting.
 #[gpui::test]
-#[ignore = "needs the web paste fix: the platform's paste is still inserted as typed text"]
 fn a_plain_platform_paste_stays_plain(cx: &mut TestAppContext) {
     use crate::model::BlockKind;
     let (ws, cx) = open_with_text(cx, "");
