@@ -1,4 +1,4 @@
-gpui: clickable elements are in the accessibility tree and named by their text, covered ones are left out, and Android publishes the tree (accesskit 0.25)
+gpui: clickable elements are in the accessibility tree and named by their text, covered ones and what is behind an open menu are left out, and Android publishes the tree (accesskit 0.25)
 
 diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
 index c66b07ff00e4f7332e02752358a311123683365b..4063a23307c4c995896b53e55a02019c7d3268f1 100644
@@ -43,10 +43,10 @@ index e81be0c5482a07537ca3d12467581d2f87cc7abe..5e2316a2bf2b9bc722b2b3f821250e87
                  }
  
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 9681101cdc72dec771ed1acfeed08c704cead7f4..3577f586f05624127b9c928566fc66056e7bbd1d 100644
+index 9681101cdc72dec771ed1acfeed08c704cead7f4..78a4f5e83ca254ffc9e452f2282b19abc0a7d063 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
-@@ -810,6 +810,14 @@ pub trait InteractiveElement: Sized {
+@@ -810,6 +810,21 @@ pub trait InteractiveElement: Sized {
      /// Retrieve the interactivity state associated with this element
      fn interactivity(&mut self) -> &mut Interactivity;
  
@@ -58,10 +58,17 @@ index 9681101cdc72dec771ed1acfeed08c704cead7f4..3577f586f05624127b9c928566fc6605
 +        self
 +    }
 +
++    /// delu: a11y-names — while this element is drawn, a screen reader reaches only what is inside
++    /// it, or inside another element marked so: an open menu and its submenu.
++    fn a11y_modal(mut self) -> Self {
++        self.interactivity().aria.modal = true;
++        self
++    }
++
      /// Assign this element to a group of elements that can be styled together
      fn group(mut self, group: impl Into<SharedString>) -> Self {
          self.interactivity().group = Some(group.into());
-@@ -1426,6 +1434,25 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+@@ -1426,6 +1441,25 @@ pub trait StatefulInteractiveElement: InteractiveElement {
          self
      }
  
@@ -87,7 +94,7 @@ index 9681101cdc72dec771ed1acfeed08c704cead7f4..3577f586f05624127b9c928566fc6605
      /// Set the accessible description for this element. Unlike the label (which
      /// names the element), the description provides supplementary information
      /// that assistive technology announces after the name, role, and value -
-@@ -2052,9 +2079,16 @@ impl Element for Div {
+@@ -2052,9 +2086,17 @@ impl Element for Div {
      fn a11y_role(&self) -> Option<accesskit::Role> {
          // Nodes with `GenericContainer` should never be reported to accesskit.
          // Equivalent to an HTML div with no role.
@@ -97,6 +104,7 @@ index 9681101cdc72dec771ed1acfeed08c704cead7f4..3577f586f05624127b9c928566fc6605
 +        match self.interactivity.override_role {
 +            Some(accesskit::Role::GenericContainer) => None,
 +            Some(role) => Some(role),
++            None if self.interactivity.aria.modal => Some(accesskit::Role::Dialog),
 +            // delu: a11y-names — a clickable element with no role gets a node, which becomes a
 +            // button if it turns out to have a name (its label, its fallback or the text in it).
 +            None => self
@@ -107,7 +115,7 @@ index 9681101cdc72dec771ed1acfeed08c704cead7f4..3577f586f05624127b9c928566fc6605
      }
  
      fn write_a11y_info(&self, node: &mut accesskit::Node) {
-@@ -2260,6 +2294,11 @@ pub(crate) struct AriaProperties {
+@@ -2260,6 +2302,12 @@ pub(crate) struct AriaProperties {
      pub(crate) column_index: Option<usize>,
      pub(crate) row_count: Option<usize>,
      pub(crate) column_count: Option<usize>,
@@ -116,10 +124,11 @@ index 9681101cdc72dec771ed1acfeed08c704cead7f4..3577f586f05624127b9c928566fc6605
 +    pub(crate) field: Option<SharedString>,
 +    pub(crate) disabled: bool,
 +    pub(crate) live: Option<accesskit::Live>,
++    pub(crate) modal: bool,
  }
  
  /// The interactivity struct. Powers all of the general-purpose
-@@ -2576,9 +2615,18 @@ impl Interactivity {
+@@ -2576,9 +2624,18 @@ impl Interactivity {
  
                              let scroll_offset =
                                  self.clamp_scroll_position(bounds, &style, window, cx);
@@ -138,7 +147,7 @@ index 9681101cdc72dec771ed1acfeed08c704cead7f4..3577f586f05624127b9c928566fc6605
                              (result, element_state)
                          },
                      )
-@@ -3760,13 +3808,34 @@ impl Interactivity {
+@@ -3760,13 +3817,37 @@ impl Interactivity {
          style
      }
  
@@ -168,20 +177,26 @@ index 9681101cdc72dec771ed1acfeed08c704cead7f4..3577f586f05624127b9c928566fc6605
 +        if self.aria.disabled {
 +            node.set_disabled();
 +        }
++        if self.aria.modal {
++            node.set_modal();
++        }
 +        if let Some(live) = self.aria.live {
 +            node.set_live(live);
 +        }
          if let Some(description) = &self.aria.description {
              node.set_description(description.to_string());
          }
-@@ -3824,7 +3893,9 @@ impl Interactivity {
+@@ -3824,7 +3905,12 @@ impl Interactivity {
          if let Some(count) = self.aria.column_count {
              node.set_column_count(count);
          }
 -        if !self.click_listeners.is_empty() {
 +        // delu: a11y-names — a press is a mouse down and up, so an element that answers the down
 +        // alone (a toolbar button that must not take focus) is pressable too.
-+        if !self.click_listeners.is_empty() || !self.mouse_down_listeners.is_empty() {
++        // A menu's own surface listens for the press outside it, which is no press of its own.
++        if !self.click_listeners.is_empty()
++            || (!self.mouse_down_listeners.is_empty() && !self.aria.modal)
++        {
              node.add_action(accesskit::Action::Click);
          }
          if self.tracked_focus_handle.is_some() || self.focusable {
@@ -326,7 +341,7 @@ index e2f647b887661b915c9a9561e6bb401c93c67ec3..3387fe6fdcb85e771f268bf9c8e5584d
      pub fn debug_a11y_tree_json(&self) -> Option<String> {
          self.a11y.debug_tree_json()
 diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
-index 882e661f1f94c4df14d8aee90b31371be5032cd6..7e3cb1bce2ea7942f1c69d8476c5a5f1e8067574 100644
+index 882e661f1f94c4df14d8aee90b31371be5032cd6..2a1f96912a34eaf27b06102f40860b1e01f95fd3 100644
 --- a/crates/gpui/src/window/a11y.rs
 +++ b/crates/gpui/src/window/a11y.rs
 @@ -104,8 +104,8 @@ use crate::*;
@@ -443,7 +458,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..7e3cb1bce2ea7942f1c69d8476c5a5f1
              focus: None,
              active_descendant: None,
              #[cfg(debug_assertions)]
-@@ -437,10 +496,117 @@ impl A11yNodeBuilder {
+@@ -437,10 +496,139 @@ impl A11yNodeBuilder {
              parent.push_child(id);
          }
          self.ids_stack.push(id);
@@ -532,11 +547,12 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..7e3cb1bce2ea7942f1c69d8476c5a5f1
 +        hitboxes: &[Hitbox],
 +    ) {
 +        self.resolve_provisional_focus();
++        let mut covered = FxHashSet::default();
 +        for &(index, end, on_screen) in &self.extents {
-+            let Some((id, node)) = self.all_nodes.get_mut(index) else {
++            let Some((id, _)) = self.all_nodes.get(index) else {
 +                continue;
 +            };
-+            let covered = !on_screen
++            let under = !on_screen
 +                || bounds.get(id).is_some_and(|bounds| {
 +                    let centre = bounds.center();
 +                    hitboxes.get(end..).unwrap_or_default().iter().any(|above| {
@@ -547,7 +563,28 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..7e3cb1bce2ea7942f1c69d8476c5a5f1
 +                                .contains(&centre)
 +                    })
 +                });
-+            if covered {
++            if under {
++                covered.insert(*id);
++            }
++        }
++        // An open menu is all there is until it shuts. `all_nodes` holds children before their
++        // parent, so one pass from the end reaches every descendant.
++        let mut modal: FxHashSet<NodeId> = self
++            .all_nodes
++            .iter()
++            .filter(|(id, node)| node.is_modal() && !covered.contains(id))
++            .map(|(id, _)| *id)
++            .collect();
++        if !modal.is_empty() {
++            for (id, node) in self.all_nodes.iter().rev() {
++                if modal.contains(id) {
++                    modal.extend(node.children().iter().copied());
++                }
++            }
++        }
++        for (id, node) in &mut self.all_nodes {
++            let outside = !modal.is_empty() && !modal.contains(id) && node.role() != Role::Window;
++            if outside || covered.contains(id) {
 +                node.set_role(Role::GenericContainer);
 +                node.clear_actions();
 +                node.clear_live();
@@ -561,7 +598,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..7e3cb1bce2ea7942f1c69d8476c5a5f1
      /// Add a leaf node as a child of the current top-of-stack node, without
      /// pushing it onto the stack. Semantically equivalent to a [`Self::push`]
      /// followed by a [`Self::pop`].
-@@ -467,7 +633,19 @@ impl A11yNodeBuilder {
+@@ -467,7 +655,19 @@ impl A11yNodeBuilder {
      pub(crate) fn pop(&mut self) {
          debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
  
@@ -582,7 +619,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..7e3cb1bce2ea7942f1c69d8476c5a5f1
              self.all_nodes.push((id, node));
          }
      }
-@@ -478,6 +656,11 @@ impl A11yNodeBuilder {
+@@ -478,6 +678,11 @@ impl A11yNodeBuilder {
          self.ids_stack.clear();
          self.nodes_stack.clear();
          self.seen_ids.clear();
@@ -594,7 +631,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..7e3cb1bce2ea7942f1c69d8476c5a5f1
          #[cfg(debug_assertions)]
          self.node_info.clear();
          let mut root_node = accesskit::Node::new(accesskit::Role::Window);
-@@ -486,6 +669,7 @@ impl A11yNodeBuilder {
+@@ -486,6 +691,7 @@ impl A11yNodeBuilder {
          }
  
          self.ids_stack.push(ROOT_NODE_ID);
@@ -602,7 +639,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..7e3cb1bce2ea7942f1c69d8476c5a5f1
          self.nodes_stack.push(root_node);
          self.focus = None;
          self.active_descendant = None;
-@@ -580,7 +764,7 @@ impl A11yNodeBuilder {
+@@ -580,7 +786,7 @@ impl A11yNodeBuilder {
          let nodes = std::mem::take(&mut self.all_nodes);
          let update = TreeUpdate {
              nodes,

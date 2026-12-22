@@ -127,6 +127,38 @@ fn the_phones_controls_are_named_and_answer_a_press(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_open_menu_is_all_there_is_to_reach(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    listen(cx, &ws, PHONE);
+    press(cx, "More");
+    for _ in 0..3 {
+        draw(cx, &ws, PHONE);
+    }
+    let tree = said(cx);
+    assert_all_named(&tree);
+    assert!(!has(&tree, NOTE), "{tree:#?}");
+    assert!(!has(&tree, "More"), "{tree:#?}");
+    // the key hint is not spelled out as part of the name
+    assert_eq!(find(&tree, "Find and replace").role, Role::MenuItem);
+}
+
+#[gpui::test]
+fn the_ai_pages_rows_name_their_buttons(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Reader, cx);
+        cx.notify();
+    });
+    let size = (1440., 2400.);
+    draw(cx, &ws, size);
+    listen(cx, &ws, size);
+    let tree = said(cx);
+    assert_all_named(&tree);
+    find(&tree, "OpenAI, Your own API key");
+    find(&tree, "Ask questions about my writing, Set up");
+}
+
+#[gpui::test]
 fn the_desktops_controls_are_named(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     listen(cx, &ws, DESK);

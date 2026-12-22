@@ -6412,6 +6412,8 @@ impl Workspace {
                     crate::design::focus::focusable(
                         div()
                             .id(SharedString::from(format!("reader-provider-{q:?}")))
+                            // the lettered tile is decoration, not part of the name
+                            .aria_label(format!("{}, {sub}", q.name()))
                             .debug_selector(move || q.name().to_owned())
                             .flex_1()
                             .flex()
@@ -6518,6 +6520,8 @@ impl Workspace {
                     crate::design::focus::focusable(
                         div()
                             .id(SharedString::from(format!("reader-provider-{q:?}")))
+                            // the lettered tile is decoration, not part of the name
+                            .aria_label(format!("{}, {sub}", q.name()))
                             .debug_selector(move || q.name().to_owned())
                             .flex_1()
                             .flex()

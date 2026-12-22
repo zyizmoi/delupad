@@ -818,6 +818,13 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// delu: a11y-names — while this element is drawn, a screen reader reaches only what is inside
+    /// it, or inside another element marked so: an open menu and its submenu.
+    fn a11y_modal(mut self) -> Self {
+        self.interactivity().aria.modal = true;
+        self
+    }
+
     /// Assign this element to a group of elements that can be styled together
     fn group(mut self, group: impl Into<SharedString>) -> Self {
         self.interactivity().group = Some(group.into());
@@ -2082,6 +2089,7 @@ impl Element for Div {
         match self.interactivity.override_role {
             Some(accesskit::Role::GenericContainer) => None,
             Some(role) => Some(role),
+            None if self.interactivity.aria.modal => Some(accesskit::Role::Dialog),
             // delu: a11y-names — a clickable element with no role gets a node, which becomes a
             // button if it turns out to have a name (its label, its fallback or the text in it).
             None => self
@@ -2299,6 +2307,7 @@ pub(crate) struct AriaProperties {
     pub(crate) field: Option<SharedString>,
     pub(crate) disabled: bool,
     pub(crate) live: Option<accesskit::Live>,
+    pub(crate) modal: bool,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -3833,6 +3842,9 @@ impl Interactivity {
         if self.aria.disabled {
             node.set_disabled();
         }
+        if self.aria.modal {
+            node.set_modal();
+        }
         if let Some(live) = self.aria.live {
             node.set_live(live);
         }
@@ -3895,7 +3907,10 @@ impl Interactivity {
         }
         // delu: a11y-names — a press is a mouse down and up, so an element that answers the down
         // alone (a toolbar button that must not take focus) is pressable too.
-        if !self.click_listeners.is_empty() || !self.mouse_down_listeners.is_empty() {
+        // A menu's own surface listens for the press outside it, which is no press of its own.
+        if !self.click_listeners.is_empty()
+            || (!self.mouse_down_listeners.is_empty() && !self.aria.modal)
+        {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {

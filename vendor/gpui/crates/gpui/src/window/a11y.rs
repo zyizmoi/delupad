@@ -581,11 +581,12 @@ impl A11yNodeBuilder {
         hitboxes: &[Hitbox],
     ) {
         self.resolve_provisional_focus();
+        let mut covered = FxHashSet::default();
         for &(index, end, on_screen) in &self.extents {
-            let Some((id, node)) = self.all_nodes.get_mut(index) else {
+            let Some((id, _)) = self.all_nodes.get(index) else {
                 continue;
             };
-            let covered = !on_screen
+            let under = !on_screen
                 || bounds.get(id).is_some_and(|bounds| {
                     let centre = bounds.center();
                     hitboxes.get(end..).unwrap_or_default().iter().any(|above| {
@@ -596,7 +597,28 @@ impl A11yNodeBuilder {
                                 .contains(&centre)
                     })
                 });
-            if covered {
+            if under {
+                covered.insert(*id);
+            }
+        }
+        // An open menu is all there is until it shuts. `all_nodes` holds children before their
+        // parent, so one pass from the end reaches every descendant.
+        let mut modal: FxHashSet<NodeId> = self
+            .all_nodes
+            .iter()
+            .filter(|(id, node)| node.is_modal() && !covered.contains(id))
+            .map(|(id, _)| *id)
+            .collect();
+        if !modal.is_empty() {
+            for (id, node) in self.all_nodes.iter().rev() {
+                if modal.contains(id) {
+                    modal.extend(node.children().iter().copied());
+                }
+            }
+        }
+        for (id, node) in &mut self.all_nodes {
+            let outside = !modal.is_empty() && !modal.contains(id) && node.role() != Role::Window;
+            if outside || covered.contains(id) {
                 node.set_role(Role::GenericContainer);
                 node.clear_actions();
                 node.clear_live();

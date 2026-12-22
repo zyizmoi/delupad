@@ -491,6 +491,9 @@ impl RenderOnce for Popover {
         });
         let d = match keys {
             Some(handle) => d
+                // A menu that was pressed open, and its submenu, are all a screen reader reaches
+                // until it shuts. One the pointer merely passed over leaves the page in reach.
+                .when(self.sub || self.opened == Opened::Press, |d| d.a11y_modal())
                 .holds(&handle)
                 .key_context("Menu")
                 // ↩ and space click the focused row on their release (GPUI); they go no further
@@ -1680,7 +1683,11 @@ impl RenderOnce for MenuItem {
                 })
                 .when_some(checked, |d, on| d.aria_toggled(on.into()))
                 .when(submenu, |d| d.aria_expanded(open))
-                .aria_disabled(off);
+                .aria_disabled(off)
+                // the key hint is not part of the name: it would be spelled out
+                .when_some(lab.clone().filter(|_| shortcut.is_some()), |d, name| {
+                    d.aria_label(name)
+                });
             d.relative()
                 .children(probe)
                 .flex_none()
