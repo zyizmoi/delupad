@@ -6,18 +6,18 @@ use delu_ports::{SecretStore, SecretValue};
 
 use super::*;
 
-/// Where a record's removed fingerprints start: version, epoch, signer, chain
-/// link, recovery wrap, count.
-const REMOVED_AT: usize = 1 + 2 + 32 + 75 + 203 + 2;
+/// Where a record's removed fingerprints start: version, epoch, signer, the
+/// record before, chain link, recovery wrap, count.
+const REMOVED_AT: usize = 1 + 2 + 32 + 32 + 75 + 203 + 2;
 
 impl World {
-    fn server_records(&self) -> Vec<Vec<u8>> {
+    pub(super) fn server_records(&self) -> Vec<Vec<u8>> {
         let server = self.h.server.lock().unwrap();
         let records = server.store.key_records(&self.vault_id, 0);
         records.into_iter().map(|(_, bytes)| bytes).collect()
     }
 
-    fn show_records(&self, records: Option<Vec<Vec<u8>>>) {
+    pub(super) fn show_records(&self, records: Option<Vec<Vec<u8>>>) {
         self.h.server.lock().unwrap().shown_records = records;
     }
 

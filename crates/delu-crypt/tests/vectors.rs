@@ -46,7 +46,7 @@ const REQ_PUB: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333d
 const CHANGE_HASH: &str = "da67c04999c810e3f323315412505b65ce5b363304964f7fc5ffc6eb65bb44be";
 const CHANGE_TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7ca9fa78984f98abb0c4ac3dc23954128a717f6839e504ad96b74b97175543b95b33cbbda388308903f3aed2267677a8489256944610da884a668a0dde59ab0800";
 const WRAP_KEY_SIGNATURE: &str = "a2dcdd86f3a122474697afe0fb968240a73c9d889fc65e9bb28d88c84ca2162af4c880e07fdc9b73159b5181cfc5260933bf281e5571a466b7ecde4f1308f507";
-const RECORD_SHA256: &str = "e1287f75b405abe574b9accb7f82ef280406b514b0e58b45d14fde645717bd50";
+const RECORD_SHA256: &str = "920dbfe38807d4272170536800da8c1eaa29ea7467dd051e29b7b9da0949b9c2";
 
 #[test]
 fn envelope_vector() {
@@ -414,6 +414,7 @@ fn key_record_vector() {
         &VaultKey::from_bytes([1; 32]),
         &VaultKey::from_bytes([2; 32]),
         2,
+        [6; 32],
         &wrap_public_bytes(&recovery),
         &[Recipient {
             fingerprint: [7; 16],
@@ -427,13 +428,15 @@ fn key_record_vector() {
         }],
     )
     .unwrap();
-    // Version 2, epoch 2, then the signer.
+    // Version 2, epoch 2, the signer, then the record before.
     assert_eq!(hex_of(&record[..3]), "020002");
+    assert_eq!(&record[35..67], &[6; 32]);
     assert_eq!(content_hash(&record).to_string(), RECORD_SHA256);
     let parsed = KeyRecord::parse(&record).unwrap();
     assert!(parsed.signed_by(vault, &[signing_public_bytes(&signer)]));
     assert!(parsed.confirmed_by(vault, &VaultKey::from_bytes([2; 32])));
     assert_eq!(parsed.tips()[0].hash, [10; 32]);
+    assert_eq!(parsed.previous(), &[6; 32]);
 }
 
 #[test]

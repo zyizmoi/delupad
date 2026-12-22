@@ -86,6 +86,51 @@ impl World {
             .is_some()
     }
 
+    /// Every device list but the one the vault was made with.
+    fn lists_but_the_first(&self) -> Vec<BlobId> {
+        let server = self.h.server.lock().unwrap();
+        let (rows, _) = server.store.changes(&self.vault_id, 0, 10_000);
+        rows.iter()
+            .filter(|row| row.kind == 3)
+            .skip(1)
+            .map(|row| row.blob_id)
+            .collect()
+    }
+
+    /// The first key record, written again by the holder of `held` under its
+    /// own name, saying `gone` was removed.
+    fn rewrite(&mut self, held: &VaultSession, record: &[u8], gone: [u8; 16]) -> Vec<u8> {
+        let parsed = KeyRecord::parse(record).expect("record");
+        let key = held.key_for(2).expect("held");
+        let previous = held.key_for(1).expect("held");
+        let recipients: Vec<_> = parsed
+            .members()
+            .map(|fingerprint| delu_crypt::Recipient {
+                fingerprint,
+                x25519_public: held.identity.x_pub(),
+            })
+            .chain([delu_crypt::Recipient {
+                fingerprint: held.identity.fingerprint(),
+                x25519_public: held.identity.x_pub(),
+            }])
+            .collect();
+        let mut rng = self.rng();
+        seal_key_record(
+            &mut rng,
+            self.vault_id,
+            &held.identity.signing,
+            &previous,
+            &key,
+            2,
+            [0; 32],
+            &held.recovery_public,
+            &recipients,
+            &[gone],
+            &[],
+        )
+        .expect("record")
+    }
+
     fn before_removal(&self, hook: impl FnOnce(&mut MemoryStore) + Send + 'static) {
         self.h.server.lock().unwrap().before_removal = Some(Box::new(hook));
     }
@@ -339,5 +384,60 @@ fn what_a_removed_device_sent_survives_trimmed_history() {
     for device in [added, recovered, 2] {
         w.round(device).expect("reads");
         assert_eq!(w.read(device, "long.md"), "edit 109\n", "{device}");
+    }
+}
+
+/// What a removed device and the server write under its old key after the
+/// removal, for the server to pass on.
+fn late_from(w: &mut World, fork: &MemoryStore, device: usize) -> Rows {
+    w.pass_on(fork, |w| {
+        w.write(device, "late.md", "after the removal\n");
+        w.round(device).expect("the old server takes it");
+    })
+}
+
+/// The server shows the new device no list naming the one that removed, so
+/// that the record it signed looks like nobody's.
+#[test]
+fn a_new_device_learns_of_a_removal_whoever_signed_it() {
+    let mut w = World::new(3);
+    let fork = w.h.backup();
+    w.remove(2, 1).expect("removed");
+    let added = w.add(2);
+    let rows = late_from(&mut w, &fork, 1);
+    w.inject(&rows);
+    let hidden = w.lists_but_the_first();
+    w.h.server.lock().unwrap().hidden_rows = hidden;
+    let _ = w.round(added);
+    assert!(!w.has(added, "late.md"));
+    let gone = w.fingerprint(1);
+    assert!(w.noted_removed(added).contains(&gone), "not told");
+}
+
+/// The removed device still holds the key of an earlier epoch, so it can write
+/// that epoch's record again, naming an honest device as removed.
+#[test]
+fn a_removed_device_cannot_rewrite_an_older_key_record() {
+    let mut w = World::new(4);
+    w.remove(0, 3).expect("the first removal");
+    w.round(1).expect("follows");
+    let held = w.session(1);
+    let fork = w.h.backup();
+    w.remove(2, 1).expect("removed");
+    let added = w.add(0);
+    let rows = late_from(&mut w, &fork, 1);
+    w.inject(&rows);
+    let honest = w.server_records();
+    let honest_remover = w.fingerprint(2);
+    let remover = w.session(2).identity.fingerprint();
+    let rewritten = w.rewrite(&held, &honest[0], remover);
+    w.show_records(Some(vec![rewritten, honest[1].clone()]));
+    for device in [added, 0, added] {
+        let _ = w.round(device);
+        assert!(
+            !w.noted_removed(device).contains(&honest_remover),
+            "device {device} dropped an honest one"
+        );
+        assert!(!w.has(device, "late.md"), "device {device}");
     }
 }

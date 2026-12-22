@@ -213,6 +213,11 @@ impl World {
     /// Adds a key record to the server as nobody enrolled would.
     fn forge(&mut self, signer: &ed25519_dalek::SigningKey, previous: &VaultKey, epoch: u16) {
         let recovery_public = self.session(0).recovery_public;
+        // Named as an honest record would name the one before it.
+        let before = self
+            .server_records()
+            .last()
+            .map_or([0; 32], |record| hash_of(record));
         let mut rng = self.rng();
         let new = VaultKey::generate(&mut rng).expect("key");
         let record = seal_key_record(
@@ -222,6 +227,7 @@ impl World {
             previous,
             &new,
             epoch,
+            before,
             &recovery_public,
             &[],
             &[],
@@ -250,6 +256,13 @@ impl World {
     fn changes(&self) -> usize {
         self.h.changes(&self.vault_id)
     }
+}
+
+/// The hash a later record names `record` by.
+fn hash_of(record: &[u8]) -> [u8; 32] {
+    let hex = delu_crypt::sha256_hex(record);
+    let bytes = delu_crypt::hex_decode(&hex).expect("hex");
+    bytes.try_into().expect("32 bytes")
 }
 
 fn is_revoked(result: &Result<(), EngineError>) -> bool {

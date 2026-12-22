@@ -4,12 +4,13 @@
 //! vault key and one signed record holding it: the old key sealed under the
 //! new one, the new key wrapped to each device that stays and to the recovery
 //! public key, who was removed, the last changes of those removed that were
-//! there at the removal, and a confirmation tag that only a holder of the new
-//! key can make. The server stores the record without reading it.
+//! there at the removal, the hash of the record before, and a confirmation tag
+//! that only a holder of the new key can make. The server stores the record
+//! without reading it.
 //! Bytes:
 //!
 //! ```text
-//! version u8(2) | epoch u16 BE | signer_ed(32) | chain_link(75)
+//! version u8(2) | epoch u16 BE | signer_ed(32) | previous(32) | chain_link(75)
 //! | recovery_wrap(203) | removed_count u16 BE | fingerprint(16)*
 //! | tip_count u16 BE | (fingerprint(16) | blob_id(16) | sha256(32))*
 //! | wrap_count u16 BE | (fingerprint(16) | wrap(203))* | confirm(32)
@@ -18,7 +19,12 @@
 //!
 //! The signature is Ed25519 over `"delu-sync-record-v2" || vault_id` and every
 //! byte before it. The chain link and the wraps are [`seal_key_chain_link`]
-//! and [`wrap_vault_key`], unchanged. The confirmation tag is HMAC-SHA256 over
+//! and [`wrap_vault_key`], unchanged. `previous` is the SHA-256 of the whole
+//! record that started the epoch before (zeros for epoch 2), so that a record
+//! a reader believes pins every one before it: a removed device still holds
+//! older keys and could otherwise write their records again. MLS binds each
+//! epoch to the ones before in the same way (RFC 9420 §8.2, the confirmed
+//! transcript hash). The confirmation tag is HMAC-SHA256 over
 //! `vault_id` and every byte before it, under a key derived from the new vault
 //! key: a removed device can sign a record again with other names in it, but
 //! never confirm one for an epoch it was removed at. [`KeyRecord::open`] is the only way to
@@ -121,7 +127,7 @@ pub fn verify_wrap_key(
 /// let vault = VaultId::from_bytes([4; 16]);
 /// let (old, new) = (VaultKey::from_bytes([1; 32]), VaultKey::from_bytes([2; 32]));
 /// let recipient = Recipient { fingerprint: [7; 16], x25519_public: wrap_public_bytes(&stays) };
-/// let bytes = seal_key_record(&mut rng, vault, &signer, &old, &new, 2,
+/// let bytes = seal_key_record(&mut rng, vault, &signer, &old, &new, 2, [0; 32],
 ///     &wrap_public_bytes(&recovery), &[recipient], &[[8; 16]], &[])?;
 /// let record = KeyRecord::parse(&bytes)?;
 /// let trusted = [signing_public_bytes(&signer)];
@@ -143,6 +149,7 @@ pub fn seal_key_record<R: RandomSource>(
     previous_key: &VaultKey,
     new_key: &VaultKey,
     epoch: u16,
+    previous: [u8; 32],
     recovery_public: &[u8; 32],
     recipients: &[Recipient],
     removed: &[[u8; 16]],
@@ -155,6 +162,7 @@ pub fn seal_key_record<R: RandomSource>(
     out.push(KEY_RECORD_VERSION);
     out.extend_from_slice(&epoch.to_be_bytes());
     out.extend_from_slice(&signing_public_bytes(signer));
+    out.extend_from_slice(&previous);
     out.extend_from_slice(link.as_bytes());
     out.extend_from_slice(&recovery_wrap);
     out.extend_from_slice(&count(removed.len())?.to_be_bytes());
@@ -205,6 +213,7 @@ fn signed_message(vault_id: VaultId, body: &[u8]) -> Vec<u8> {
 pub struct KeyRecord {
     epoch: u16,
     signer: [u8; 32],
+    previous: [u8; 32],
     link: KeyChainLink,
     recovery_wrap: Vec<u8>,
     removed: Vec<[u8; 16]>,
@@ -245,6 +254,7 @@ impl KeyRecord {
         }
         let epoch = u16::from_be_bytes(take_array(&mut rest)?);
         let signer = take_array(&mut rest)?;
+        let previous = take_array(&mut rest)?;
         let link = KeyChainLink::parse(take(&mut rest, LINK_LEN)?.to_vec())?;
         let recovery_wrap = take(&mut rest, ROTATION_WRAP_LEN)?.to_vec();
         let mut removed = Vec::new();
@@ -271,6 +281,7 @@ impl KeyRecord {
         Ok(Self {
             epoch,
             signer,
+            previous,
             link,
             recovery_wrap,
             removed,
@@ -285,6 +296,12 @@ impl KeyRecord {
     #[must_use]
     pub const fn epoch(&self) -> u16 {
         self.epoch
+    }
+
+    /// SHA-256 of the record that started the epoch before; zeros for epoch 2.
+    #[must_use]
+    pub const fn previous(&self) -> &[u8; 32] {
+        &self.previous
     }
 
     /// The previous key sealed under this epoch's key.
@@ -410,6 +427,7 @@ mod tests {
             &old,
             &new,
             2,
+            [0; 32],
             &wrap_public_bytes(&recovery),
             &[recipient],
             &[[8; 16]],

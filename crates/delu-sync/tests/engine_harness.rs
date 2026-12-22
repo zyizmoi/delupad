@@ -60,6 +60,9 @@ struct FakeServer {
     /// A dishonest server: these are shown as the key records, whatever the
     /// store holds.
     shown_records: Option<Vec<Vec<u8>>>,
+    /// A dishonest server: these are left out of the change feed, and still
+    /// answered by id.
+    hidden_rows: Vec<BlobId>,
     /// Run once on the store just before the next removal reaches it.
     before_removal: Option<Hook>,
     /// Run once on the store just after the next reply with key records.
@@ -199,6 +202,7 @@ impl HttpClient for FakeHttp {
                 hook(&mut guard.store);
             }
             let records_read = method == "GET" && path.contains("/epochs?");
+            let hidden: Vec<String> = guard.hidden_rows.iter().map(ToString::to_string).collect();
             let method_is_listing = method == "GET" && path.ends_with("/devices");
             let FakeServer {
                 store,
@@ -263,6 +267,14 @@ impl HttpClient for FakeHttp {
                 body = reply.to_string().into_bytes();
             }
             if path.contains("/changes?")
+                && !hidden.is_empty()
+                && let Ok(mut page) = serde_json::from_slice::<serde_json::Value>(&body)
+                && let Some(rows) = page["changes"].as_array_mut()
+            {
+                rows.retain(|row| !hidden.iter().any(|id| row["blob_id"] == id.as_str()));
+                body = page.to_string().into_bytes();
+            }
+            if path.contains("/changes?")
                 && (shown.is_some() || old_server)
                 && let Ok(mut page) = serde_json::from_slice::<serde_json::Value>(&body)
                 && let Some(fields) = page.as_object_mut()
@@ -310,6 +322,7 @@ impl Harness {
             refuse_manifests: None,
             refuse_removals: false,
             shown_records: None,
+            hidden_rows: Vec::new(),
             shown_recovery: None,
             shown_wrap_key: None,
             old_server: false,

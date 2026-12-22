@@ -2,15 +2,17 @@
 //! and making one. Rounds, recovery, approving a device and Merge and sync all
 //! reach the newest key through [`Client::follow_keys`].
 //!
-//! A record is believed only if it opens: it is signed by a device named in a
-//! list sealed under a key already held, it carries the previous key sealed
-//! under the new one, and its confirmation tag is the new key's. Nothing is
-//! saved until the whole chain has opened.
+//! A record that carries a key to take is believed only if it opens: it is
+//! signed by a device named in a list sealed under a key already held, it
+//! carries the previous key sealed under the new one, and its confirmation tag
+//! is the new key's. One of an epoch already held is believed by that tag
+//! alone. Each record names the hash of the one before, so an older one cannot
+//! be swapped. Nothing is saved until the whole chain has opened.
 
 use delu_crypt::{
     BlobId, ChangeRef, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultId, VaultKey,
-    b64_encode, device_fingerprint_text, open_key_chain_link, parse_header, seal_key_record,
-    sha256_hex, verify_change,
+    b64_encode, device_fingerprint_text, hex_decode, open_key_chain_link, parse_header,
+    seal_key_record, sha256_hex, verify_change,
 };
 use delu_ports::{HttpMethod, RandomSource};
 use x25519_dalek::StaticSecret;
@@ -56,6 +58,14 @@ struct SealedList {
     epoch: u16,
     signer: String,
     sealed: Vec<u8>,
+}
+
+/// A record's hash as the bytes a later one names it by; zeros for none.
+fn record_hash(hex: Option<&str>) -> Result<[u8; 32], ClientError> {
+    let Some(hex) = hex else {
+        return Ok([0; 32]);
+    };
+    <[u8; 32]>::try_from(hex_decode(hex)?.as_slice()).map_err(|_| ClientError::BadResponse)
 }
 
 fn rejected_epoch() -> ClientError {
@@ -220,24 +230,25 @@ impl<R: RandomSource + Send> Client<'_, R> {
             }
             for epoch in 2..=server_epoch {
                 let (record, _) = record_at(&records, epoch).ok_or(ClientError::BadResponse)?;
-                // The lists a server that went back shows now can name anyone,
-                // so carrying on from it takes a key only from a device this
-                // one knew before.
-                let shown = (!follow.rewind || epoch <= common).then_some(&listed);
-                let trusted: Vec<[u8; 32]> = follow
-                    .known
-                    .iter()
-                    .chain(&session.roster)
-                    .chain(shown.into_iter().flatten())
-                    .filter_map(signer_of)
-                    .filter(|(fingerprint, _)| !removed.contains(fingerprint))
-                    .filter(|(fingerprint, _)| epoch <= common || !barred.contains(fingerprint))
-                    .map(|(_, ed)| ed)
-                    // Recovering, this device is new: it has signed nothing,
-                    // so its own entry vouches for no record.
-                    .filter(|ed| follow.recovery.is_none() || *ed != session.identity.ed_pub())
-                    .collect();
                 if epoch > common {
+                    // The lists a server that went back shows now can name
+                    // anyone, so carrying on from it takes a key only from a
+                    // device this one knew before.
+                    let shown = (!follow.rewind).then_some(&listed);
+                    let trusted: Vec<[u8; 32]> = follow
+                        .known
+                        .iter()
+                        .chain(&session.roster)
+                        .chain(shown.into_iter().flatten())
+                        .filter_map(signer_of)
+                        .filter(|(fingerprint, _)| {
+                            !removed.contains(fingerprint) && !barred.contains(fingerprint)
+                        })
+                        .map(|(_, ed)| ed)
+                        // Recovering, this device is new: it has signed
+                        // nothing, so its own entry vouches for no record.
+                        .filter(|ed| follow.recovery.is_none() || *ed != session.identity.ed_pub())
+                        .collect();
                     key = match record.open(vault_id, epoch, &trusted, &key, reader, secret) {
                         Ok(key) => key,
                         Err(delu_crypt::Error::BadSignature) if follow.rewind => {
@@ -259,17 +270,15 @@ impl<R: RandomSource + Send> Client<'_, R> {
                     keys.push(key.clone());
                 } else {
                     // A record of an epoch already held carries no key to
-                    // take. Its signer may since have been removed, so it
-                    // has to be made with that epoch's key too.
+                    // take. It has to be made with that epoch's key, which no
+                    // server has, and the chain from the newest record pins
+                    // it, so who signed it is not asked: a server that hid the
+                    // list naming the signer would hide the removal with it.
                     let held = keys
                         .get(usize::from(epoch) - 1)
                         .ok_or_else(rejected_epoch)?;
                     if !record.confirmed_by(vault_id, held) {
                         return Err(rejected_epoch());
-                    }
-                    // Unsigned, it removes nobody.
-                    if !record.signed_by(vault_id, &trusted) {
-                        continue;
                     }
                 }
                 removed.extend(record.removed().iter().map(|fp| b64_encode(fp)));
@@ -366,6 +375,8 @@ impl<R: RandomSource + Send> Client<'_, R> {
             .checked_add(1)
             .ok_or(ClientError::WrongState("out of key epochs"))?;
         let key = self.new_vault_key()?;
+        // The record this device's key came from: none at the first key.
+        let previous = record_hash(session.record.as_deref())?;
         let record = seal_key_record(
             self.rng(),
             session.vault_id,
@@ -373,6 +384,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
             &session.vault_key,
             &key,
             epoch,
+            previous,
             &session.recovery_public,
             recipients,
             remove,
@@ -465,6 +477,10 @@ impl<R: RandomSource + Send> Client<'_, R> {
                 let epoch = u64::try_from(out.len() + 2).map_err(|_| ClientError::BadResponse)?;
                 if u64::from(record.epoch()) != epoch || row["epoch"].as_u64() != Some(epoch) {
                     return Err(ClientError::BadResponse);
+                }
+                // Each record names the one before it.
+                if record.previous() != &record_hash(out.last().map(|(_, hash)| hash.as_str()))? {
+                    return Err(rejected_epoch());
                 }
                 out.push((record, sha256_hex(&bytes)));
             }
