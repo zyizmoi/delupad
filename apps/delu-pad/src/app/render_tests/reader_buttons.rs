@@ -524,3 +524,75 @@ fn typed_words_are_the_cards_draft_at_once(cx: &mut TestAppContext) {
         "and follows every key"
     );
 }
+
+/// Another path listed the open note first (a re-list, a save): the listing that lands after it
+/// still binds the reader, which gives the top bar Delu and makes Check me work.
+#[gpui::test]
+fn a_note_listed_by_another_path_first_is_still_bound(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (390., 844.));
+    let (id, entries, dir) = tour_and_its_listing(&ws, cx);
+    cx.update(|window, app| ws.update(app, |w, cx| w.open(&id, window, cx)));
+    cx.run_until_parked();
+    ws.update(cx, |w, _| {
+        let rows = w.store.list();
+        w.entries.set(rows);
+    });
+    cx.update(|window, app| ws.update(app, |w, cx| w.loaded(entries, window, cx)));
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.reader.path.is_some()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A press of Check me on a page Delu does not have says why, in one line.
+#[gpui::test]
+fn check_me_says_why_on_a_page_delu_does_not_have(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (390., 844.));
+    let (id, entries, dir) = tour_and_its_listing(&ws, cx);
+    cx.update(|window, app| ws.update(app, |w, cx| w.loaded(entries, window, cx)));
+    let press = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |w, cx| w.reader_check_me(cx));
+        cx.run_until_parked();
+        cx.update(|_, app| crate::design::toast::titles(app))
+    };
+    let says = |shown: Vec<String>, line: &str| {
+        assert!(shown.iter().any(|t| t == line), "{line:?} not in {shown:?}");
+    };
+    says(press(&ws, cx), "Open a note, then press Check me.");
+
+    // a file opened from outside the folders
+    let outside = std::env::temp_dir().join(format!("{}.md", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&outside, "# Outside\n\nWords.\n").expect("a file outside");
+    let local = ws.update(cx, |w, _| {
+        let local = w.store.open_local(&outside).expect("opened");
+        let rows = w.store.list();
+        w.entries.set(rows);
+        local
+    });
+    cx.update(|window, app| ws.update(app, |w, cx| w.open(&local, window, cx)));
+    cx.run_until_parked();
+    says(
+        press(&ws, cx),
+        "Delu does not read files outside your folders.",
+    );
+
+    // a note of the folders that lost its binding
+    cx.update(|window, app| ws.update(app, |w, cx| w.open(&id, window, cx)));
+    cx.run_until_parked();
+    ws.update(cx, |w, _| w.reader.path = None);
+    says(
+        press(&ws, cx),
+        "Delu could not open this note. Open it again to try.",
+    );
+
+    // the folder's own Delu files would not open
+    cx.update(|window, app| ws.update(app, |w, cx| w.open(&local, window, cx)));
+    cx.update(|window, app| ws.update(app, |w, cx| w.open(&id, window, cx)));
+    cx.run_until_parked();
+    mock_bridge(&ws, cx);
+    ws.update(cx, |w, _| w.reader.bridge = None);
+    says(press(&ws, cx), "Delu could not start for this folder.");
+    let _ = std::fs::remove_file(outside);
+    let _ = std::fs::remove_dir_all(dir);
+}

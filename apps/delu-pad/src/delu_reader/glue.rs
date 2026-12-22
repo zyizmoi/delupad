@@ -316,6 +316,44 @@ impl Workspace {
         Some((path, md))
     }
 
+    /// Why Delu does not have the page on screen: the failed check, for the log, and the line
+    /// that says it. Neither names a note or a file.
+    fn reader_off_reason(&self) -> (&'static str, &'static str) {
+        let row = self
+            .current
+            .as_ref()
+            .and_then(|id| self.entries.iter().find(|e| &e.id == id));
+        match row {
+            _ if self.current.is_none() || self.editor.is_none() => {
+                ("no note is open", "Open a note, then press Check me.")
+            }
+            None => (
+                "the open note is not in the list",
+                "This note is still loading. Try again in a moment.",
+            ),
+            Some(e) if e.meta.local() => (
+                "the open note is outside the folders",
+                "Delu does not read files outside your folders.",
+            ),
+            Some(e) if !e.meta.markdown => (
+                "the open note is not Markdown",
+                "Delu reads Markdown notes only.",
+            ),
+            Some(_) => (
+                "the open note was never bound",
+                "Delu could not open this note. Open it again to try.",
+            ),
+        }
+    }
+
+    /// Check me on a page Delu does not have: said, never a press that does nothing.
+    fn reader_press_off(&mut self, cx: &mut Context<Self>) {
+        let (check, line) = self.reader_off_reason();
+        crate::logging::write(&format!("Delu Check me: {check}"));
+        self.reader_press_said(line.to_owned(), false, cx);
+        cx.notify();
+    }
+
     /// The note id a reader path belongs to: the open note's own, else the entry whose file is
     /// that path. A run's line is keyed by this id, so a rename does not move it to another note.
     fn reader_key_for(&self, path: &str) -> String {
@@ -1016,6 +1054,10 @@ impl Workspace {
             self.reader_reset_note(cx);
         }
         let Some((path, md)) = self.reader_note(cx) else {
+            if self.current.is_some() {
+                let (check, _) = self.reader_off_reason();
+                crate::logging::write(&format!("Delu is off the open note: {check}"));
+            }
             self.reader.path = None;
             self.reader.doc = None;
             self.reader.margin = None;
@@ -2725,6 +2767,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.reader.path.is_none() {
+            self.reader_press_off(cx);
             return;
         }
         // A run is out on this note: the button again stops it (long work is cancellable, Article 4).
@@ -2732,6 +2775,7 @@ impl Workspace {
             return;
         }
         let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            self.reader_press_off(cx);
             return;
         };
         // Three notes at most are read at once. A fourth press says so and stops nothing.
@@ -2753,6 +2797,7 @@ impl Workspace {
         // Make sure the mirror holds what is on screen right now.
         self.reader_sync_now(cx);
         let Some(path) = self.reader.path.clone() else {
+            self.reader_press_off(cx);
             return;
         };
         self.reader_sync_client(cx);
@@ -2863,10 +2908,11 @@ impl Workspace {
                 cx.notify();
             }
             None => {
+                // No bridge: the folder's own Delu files would not open (logged then).
                 self.say_press_reason(
                     &key,
-                    "Delu is not ready yet. Try again in a moment.".into(),
-                    false,
+                    "Delu could not start for this folder.".into(),
+                    true,
                     cx,
                 );
                 cx.notify();

@@ -2370,16 +2370,16 @@ impl Workspace {
     ) {
         // A note opened before its listing came back (a folder just added opens its first note
         // at once, and the listing is off the main thread) found no row to bind: the rows are
-        // here now, so the open note is bound to its row as it is for any open.
-        let unlisted = self
-            .current
-            .as_ref()
-            .is_some_and(|id| !self.entries.iter().any(|e| &e.id == id));
+        // here now, so the open note is bound to its row as it is for any open. Another path may
+        // have listed it in the meantime, so the reader is asked too, not only the rows.
+        let unbound = self.current.as_ref().is_some_and(|id| {
+            !self.entries.iter().any(|e| &e.id == id) || self.reader.doc.as_ref() != Some(id)
+        });
         self.entries.set(entries);
         self.sort();
         self.refresh_refusals(cx);
         self.load_page_view();
-        if unlisted {
+        if unbound {
             self.bind_listed_row(window, cx);
         }
         self.load_cover = matches!(self.view, View::Default | View::Folder);
