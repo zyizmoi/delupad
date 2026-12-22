@@ -44,7 +44,7 @@ pub struct ChangeRef {
     pub hash: [u8; 32],
 }
 
-/// A manifest whose signature held.
+/// A stored manifest taken apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignedChange<'a> {
     /// The sealed envelope, without the signature.
@@ -118,17 +118,46 @@ pub fn verify_change(
     vault_id: VaultId,
     blob_id: BlobId,
 ) -> Result<SignedChange<'_>, Error> {
+    let change = split_change(bytes)?;
+    let unsigned = || Error::BadSignature;
+    let signature = bytes.last_chunk::<64>().ok_or_else(unsigned)?;
+    let (message, _) =
+        change_message(change.envelope, vault_id, blob_id).map_err(|_| unsigned())?;
+    verify_bytes(&change.signer, &message, signature).map_err(|_| unsigned())?;
+    Ok(change)
+}
+
+/// Takes apart a stored manifest **without** checking its signature: for bytes
+/// that [`verify_change`] passed when they arrived, kept where only this device
+/// writes. A signature check on every read costs more than the read.
+///
+/// ```
+/// use delu_crypt::{BlobId, Kind, VaultId, generate_signing_key, seal, sign_change, split_change};
+/// use delu_ports::SequenceRandomSource;
+///
+/// let mut rng = SequenceRandomSource::repeated(7);
+/// let device = generate_signing_key(&mut rng)?;
+/// let (vault, blob) = (VaultId::from_bytes([1; 16]), BlobId::from_bytes([2; 16]));
+/// let envelope = seal(&mut rng, &[3; 32], Kind::Manifest, 1, vault, blob, b"{}")?;
+/// let (stored, hash) = sign_change(&device, vault, blob, envelope.clone())?;
+/// let read = split_change(&stored)?;
+/// assert_eq!((read.envelope, read.hash), (envelope.as_slice(), hash));
+/// # Ok::<(), delu_crypt::Error>(())
+/// ```
+///
+/// # Errors
+/// As [`verify_change`], for bytes that are not a signed manifest at all.
+pub fn split_change(bytes: &[u8]) -> Result<SignedChange<'_>, Error> {
     // The version first: a newer format may sign differently.
     parse_header(bytes)?;
     let unsigned = || Error::BadSignature;
-    let (rest, signature) = bytes.split_last_chunk::<64>().ok_or_else(unsigned)?;
+    let (rest, _) = bytes.split_last_chunk::<64>().ok_or_else(unsigned)?;
     let (envelope, signer) = rest.split_last_chunk::<32>().ok_or_else(unsigned)?;
-    let (message, hash) = change_message(envelope, vault_id, blob_id).map_err(|_| unsigned())?;
-    verify_bytes(signer, &message, signature).map_err(|_| unsigned())?;
+    parse_header(envelope).map_err(|_| unsigned())?;
     Ok(SignedChange {
         envelope,
         signer: *signer,
-        hash,
+        hash: sha256(&[envelope]),
     })
 }
 

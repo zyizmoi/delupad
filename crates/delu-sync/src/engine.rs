@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use delu_crypt::{
     BlobId, ChangeRef, Kind, OpenedEnvelope, Recipient, content_hash, device_fingerprint,
-    device_fingerprint_text, hex_encode, parse_header, sign_change, verify_change,
+    device_fingerprint_text, hex_encode, parse_header, sign_change, split_change, verify_change,
 };
 use delu_ports::{
     Clock, HttpClient, HttpMethod, PortError, RandomSource, SecretStore, SyncStateStore, Vault,
@@ -1491,7 +1491,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         } else {
             Kind::Manifest
         };
-        let signed = match verify_change(sealed, self.session.vault_id, blob_id) {
+        // Checked when it arrived ([`Self::check_arrived`]).
+        let signed = match split_change(sealed) {
             Ok(signed) => signed,
             Err(error @ delu_crypt::Error::UnknownVersion(_)) => return Err(error.into()),
             Err(_) => return Err(EngineError::UnsignedChange),
@@ -1504,6 +1505,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             GraphManifest::from_delta(DeltaManifest::decode(&opened.plaintext)?)
         };
         Ok(node.signed(device_fingerprint(&signed.signer), signed.hash, epoch))
+    }
+
+    /// Checks the signature on manifest bytes as the server hands them over,
+    /// before they are kept or read. Bytes from a newer version pass: reading
+    /// them stops the round.
+    fn check_arrived(&self, blob_id: BlobId, bytes: &[u8]) -> Result<(), EngineError> {
+        match verify_change(bytes, self.session.vault_id, blob_id) {
+            Ok(_) | Err(delu_crypt::Error::UnknownVersion(_)) => Ok(()),
+            Err(_) => Err(EngineError::UnsignedChange),
+        }
     }
 
     /// Marks which of `graph` count (§7.2 "Who a change counts from").
@@ -1566,7 +1577,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     let path = format!("/v1/vaults/{vault_id}/blobs/{blob_id}");
                     match self.signed_get(&path).await {
                         Ok(bytes) => {
-                            node = self.decode_manifest(blob_id, kind_byte, &bytes).ok();
+                            if self.check_arrived(blob_id, &bytes).is_ok() {
+                                node = self.decode_manifest(blob_id, kind_byte, &bytes).ok();
+                            }
                         }
                         Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {}
                         Err(error) => return Err(error),
@@ -1612,6 +1625,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
         let bytes = self.signed_get(&path).await?;
+        self.check_arrived(blob_id, &bytes)?;
         self.state_store.put(&key, &bytes).await?;
         Ok(bytes)
     }
@@ -1637,6 +1651,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 self.state_store.delete(&key).await?;
                 let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
                 let fresh = self.signed_get(&path).await?;
+                self.check_arrived(blob_id, &fresh)?;
                 self.state_store.put(&key, &fresh).await?;
                 let kind_byte = if matches!(
                     delu_crypt::parse_header(&fresh),
@@ -1798,6 +1813,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             // Decode before storing (m1): undecodable bytes (stored or
             // freshly fetched) are dropped and refetched once, never
             // left in the sealed store to fail every later round.
+            if !was_stored {
+                self.check_arrived(blob_id, &bytes)?;
+            }
             let node = if let Ok(node) = self.decode_manifest(blob_id, kind_of(&bytes), &bytes) {
                 if !was_stored {
                     self.state_store.put(&key, &bytes).await?;
@@ -1812,6 +1830,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     }
                     Err(error) => return Err(error),
                 };
+                self.check_arrived(blob_id, &fresh)?;
                 let node = self.decode_manifest(blob_id, kind_of(&fresh), &fresh)?;
                 self.state_store.put(&key, &fresh).await?;
                 node

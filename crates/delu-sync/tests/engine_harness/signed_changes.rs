@@ -41,6 +41,26 @@ impl World {
         rows
     }
 
+    /// What `fork` holds and the server does not: a lying server shows a change
+    /// with what it was built on.
+    pub(super) fn missing_from_server(&self, fork: &MemoryStore) -> Rows {
+        let server = self.h.server.lock().unwrap();
+        fork.changes(&self.vault_id, 0, 10_000)
+            .0
+            .iter()
+            .filter(|row| {
+                server
+                    .store
+                    .get_blob(&self.vault_id, &row.blob_id)
+                    .is_none()
+            })
+            .map(|row| {
+                let bytes = fork.get_blob(&self.vault_id, &row.blob_id).expect("stored");
+                (row.blob_id, row.kind, bytes)
+            })
+            .collect()
+    }
+
     /// The server shows `rows` as its own, whoever wrote them.
     pub(super) fn inject(&self, rows: &Rows) {
         inject_into(
@@ -197,6 +217,8 @@ fn a_change_no_signature_holds_for_stops_the_round() {
         );
         assert_eq!(w.changes(), before, "nothing was sent");
         assert!(!w.has(1, "a.md"), "nothing was applied");
+        // Refused bytes are not kept, so the next round refuses them too.
+        assert!(matches!(w.round(1), Err(EngineError::UnsignedChange)));
         assert_eq!(w.read(1, "mine.md"), "kept\n");
     }
 }
