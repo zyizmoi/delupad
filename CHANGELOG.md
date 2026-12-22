@@ -29,6 +29,13 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   edits.
 - Web: the second tab says it is read-only and no longer lets you make, rename, move
   or delete a note, or reply to a comment, which it could never save.
+- **The Graph and Tensions no longer say Delu reads your notes before it may.** Sorting
+  your notes for links happens on your device and now says "Indexing your notes on this
+  device". An empty Tensions page, the Graph's first card, the status line and Settings
+  only promise what Delu will really do: nothing before you say yes, or with AI off.
+- **Tab no longer skips Check me.** It and the other buttons it passed by (the folder name,
+  the status words, the permission line's ×, Back, the phone's bars and comment buttons)
+  can now be reached and pressed from the keyboard.
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.
@@ -191,6 +198,17 @@ the builds where it is on.
 
 ### Fixed
 
+- **Android: what you type is what lands.** After a correction, Enter could split
+  the word just typed ("Recei" and "ve"). Delupad now answers the keyboard
+  itself, and typed text no longer goes to the system log. It also asks the
+  keyboard to learn nothing from a key field, and composing over two chosen
+  paragraphs puts the word where the selection began.
+- **The permission sheet takes only a deliberate press.** A second quick tap
+  where the keyboard's Enter had been, or a held Enter, could turn Delu on. The
+  sheet now closes the keyboard, and takes a press only once it has stood still
+  for half a second.
+- **Phone: one press on a key field opens the keyboard.** After the keyboard
+  had been put away, the field took the cursor but no keyboard came up.
 - **Android: swiping back from the screen's edge no longer slides the sidebar
   in.** Only what Back is about to close moves with your finger.
 - **Check me always answers.** On a page Delu cannot read, it now says why in

@@ -6856,6 +6856,8 @@ fn a_phone_consent_sheet_refits_when_the_safe_area_arrives(cx: &mut TestAppConte
         before.center()
     );
     // The pointer path uses the same geometry as the paint: the new center confirms, once.
+    // The sheet moved, so it waits again before it takes the press.
+    super::read_the_sheet();
     cx.simulate_click(after.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     assert!(
@@ -7533,6 +7535,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     // The sheet's Not now writes nothing and leaves the hold.
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
     draw(cx, &ws, (1360., 1700.));
+    super::read_the_sheet();
     click(cx, "consent-not-now", "sheet Not now");
     assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
     assert_still_held(cx, "sheet Not now");
@@ -11212,6 +11215,18 @@ fn under_the_banner_the_phones_sheet_never_repeats_it(cx: &mut TestAppContext) {
         "banner closed: the sheet says it, with Review"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The permission banner's × is a Tab stop, as its Review is, and ↩ on it hides the banner.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn tab_reaches_the_banners_close(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    held_with_banner(&ws, cx, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| window.focus(&w.focus.clone(), cx));
+    super::graph::tab_to(cx, &ws, "consent-banner-hide");
+    super::graph::activate(cx, &ws, "enter");
+    assert!(cx.debug_bounds("consent-banner").is_none());
 }
 
 /// The bar says "needs your permission", and "permission" beside the lock on a

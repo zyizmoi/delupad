@@ -5582,6 +5582,7 @@ fn the_connect_screen_says_a_key_is_kept_until_quit_only_when_true(cx: &mut Test
             .key_saved(crate::delu_settings::Provider::OpenAi)
     );
     // the tour waits under the consent sheet
+    super::read_the_sheet();
     click(cx, "consent-not-now");
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
