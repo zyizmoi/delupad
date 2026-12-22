@@ -1933,13 +1933,15 @@ fn diff(a: &str, b: &str) -> String {
     )
 }
 
-/// Non-space characters in every block, folded or not: a move can change
-/// which blocks a fold hides, so counting visible units alone misleads.
-fn nonspace_chars(c: &Core) -> usize {
-    let count = |t: &RichText| t.text.chars().filter(|c| !c.is_whitespace()).count();
-    let mut n = count(&c.doc.title);
-    c.doc.for_each_block(|b| n += count(&b.text));
-    n
+/// Every non-blank character of the note, nested and folded-away ones too,
+/// sorted: a move has each of them exactly once, before and after.
+pub(super) fn solid_chars(doc: &Document) -> Vec<char> {
+    let mut chars = Vec::new();
+    let mut add = |t: &RichText| chars.extend(t.text.chars().filter(|c| !c.is_whitespace()));
+    add(&doc.title);
+    doc.for_each_block(|b| add(&b.text));
+    chars.sort_unstable();
+    chars
 }
 
 fn run(seed: u64, steps: usize) {
@@ -2020,25 +2022,27 @@ fn run(seed: u64, steps: usize) {
                 "the document changed without bumping `generation`".into(),
             );
         }
-        if log[i].starts_with("move_range(") && log[i].ends_with("= true") {
-            let mut undone = c.clone();
-            if !undone.undo() || undone.doc != before {
-                fail(
-                    &log,
-                    &c,
-                    "one undo does not restore the document before move_range".into(),
-                );
-            }
-            let before_chars = nonspace_chars(&Core::new(before.clone()));
-            let after_chars = nonspace_chars(&c);
-            if before_chars != after_chars {
-                fail(
-                    &log,
-                    &c,
-                    format!(
-                        "move_range changed the non-space characters: {before_chars} -> {after_chars}"
-                    ),
-                );
+        // A move has every character once and one undo takes it back; a
+        // refused one changes nothing. A step that typed while the drag was
+        // held changed the note itself.
+        let moves = ["move_range(", "move_range_inline(", "commit_move_frame("];
+        if moves.iter().any(|m| log[i].starts_with(m)) && !log[i].contains("typed: true") {
+            if log[i].ends_with("= true") {
+                let mut undone = c.clone();
+                if !undone.undo() || undone.doc != before {
+                    fail(&log, &c, "one undo does not restore the note".into());
+                }
+                let (had, has) = (solid_chars(&before), solid_chars(&c.doc));
+                if had != has {
+                    let (had, has) = (had.len(), has.len());
+                    fail(
+                        &log,
+                        &c,
+                        format!("the move changed the characters: {had} -> {has}"),
+                    );
+                }
+            } else if c.doc != before || c.undo_len() != undo_before {
+                fail(&log, &c, "a refused move changed the note".into());
             }
         }
         // Editor::changed, after every command.

@@ -24,6 +24,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Dragged text moves once.** A drag across paragraphs could leave an indented
+  paragraph behind and add a second copy of it; moving a selection with ⌘⌥↑ or
+  ⌘⌥↓ could copy what a folded item hides. A drag that moves nothing now changes
+  nothing, no empty column or new empty line is left, and Korean words keep the
+  space between them. A selection that takes in a table or a folded item does not
+  move.
 - Connections: every connection now sits under one heading and one filter chip,
   so the counts add up. Disagreements are Tensions; notes you linked or related
   yourself are Links; everything else is Similar. The Graph's Links, Similar and
