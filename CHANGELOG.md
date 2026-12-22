@@ -17,8 +17,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Changed
 
-Delu Sync is still switched off in beta and web builds; these change the builds
-where it is on.
+Delu Sync is still switched off in beta and web builds; the sync entries change
+the builds where it is on.
 
 - **Delu Sync asks before it sends deletions that would empty a library.** It now
   pauses whenever every synced file is gone from a folder, even a single note,
@@ -33,6 +33,19 @@ where it is on.
 
 - Settings → General → Getting started → Open now shows the tour before you have
   any notes.
+- A formula saved next to Chinese or Japanese text, or with spaces inside its
+  dollar signs, opens as a formula again.
+- The block menu opened on one of several selected blocks acts on all of them.
+- A picture whose path has spaces, written in angle brackets, now shows.
+- Pasting no longer turns ordinary text into a code block because of one word
+  of code or a stray line of backticks.
+- In a Markdown note, typing "1. " on a heading keeps the text instead of
+  showing numbering the file cannot save.
+- A backslash at the end of a line in a Markdown file is read as a line break,
+  not shown, and stays in the file when you edit the line.
+- A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
+  is a formula when you type it, paste it or open a file. Amounts such as
+  `$5 and $10` stay as text.
 - Delu Sync: a synced folder that disappears while Delupad is open is an error,
   not an empty library.
 - Sync: joining with a library already in the folder no longer mangles the file
