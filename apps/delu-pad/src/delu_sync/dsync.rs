@@ -1131,6 +1131,9 @@ pub(crate) enum DeluFailure {
     UnknownDevice,
     /// The server has no room left (507). The change waits on this device.
     ServerFull,
+    /// The server sent a key that no device this one trusts signed. Syncing
+    /// stays stopped until the person has seen to the server.
+    UncheckedKey,
     /// Anything else, with a sentence safe to show.
     Other(String),
 }
@@ -1191,6 +1194,10 @@ impl DeluFailure {
                 "Your sync server is full. Your changes are saved on this device and will sync when there is room."
                     .to_owned()
             }
+            Self::UncheckedKey => {
+                "This server sent a key that Delupad could not check, so syncing stopped. Your notes are unchanged. Check the server address, or ask whoever runs the server."
+                    .to_owned()
+            }
             Self::Other(why) => why.clone(),
         }
     }
@@ -1234,9 +1241,7 @@ pub(crate) fn failure_of_client(
             _ => DeluFailure::Other(format!("The server refused ({code}).")),
         },
         ClientError::Pending => DeluFailure::Expired,
-        ClientError::Crypto(delu_crypt::Error::BadSignature) => {
-            DeluFailure::Other("The server's key could not be checked, so it was not used.".into())
-        }
+        ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -1304,6 +1309,7 @@ pub(crate) fn retry_edit_at(
         | DeluFailure::AlreadyActive
         | DeluFailure::ServerWentBack
         | DeluFailure::UnknownDevice
+        | DeluFailure::UncheckedKey
         | DeluFailure::MassDeletePaused(_) => (None, failures_before),
         DeluFailure::RateLimited { retry_after_secs } => {
             let wait_ms = retry_after_secs

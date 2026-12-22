@@ -656,7 +656,7 @@ impl Workspace {
             ));
             rows.push(super::ui::row_pub(
                 "Turn off",
-                "Leaves the copy on the server; only Delete vault on server\u{2026} removes it.",
+                "The copy stays on the server, and this device stays on your device list. Only Delete vault on server\u{2026} removes the copy.",
                 crate::settings::button("delu-turn-off", "Turn off")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_off(cx))),
             ));
@@ -2511,11 +2511,10 @@ impl Workspace {
                 n.delu_mass_paused = None;
                 n.delu_went_back = None;
                 n.delu_unknown_device = false;
-                if unknown {
-                    // M2: an un-understood vault version stops rounds (and
-                    // signed requests) until the person toggles sync off/on.
-                    n.delu_stopped = true;
-                }
+                // M2: an un-understood vault version stops rounds (and
+                // signed requests) until the person toggles sync off/on. A
+                // round that went through ends any other stop.
+                n.delu_stopped = unknown;
                 n.delu_failed = if unknown {
                     Some("Update this device to keep syncing.".to_owned())
                 } else {
@@ -2558,6 +2557,7 @@ impl Workspace {
                         | DeluFailure::VaultGone
                         | DeluFailure::ServerWentBack
                         | DeluFailure::UnknownDevice
+                        | DeluFailure::UncheckedKey
                 ) {
                     n.delu_stopped = true;
                 }

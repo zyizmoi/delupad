@@ -178,11 +178,11 @@ pub(crate) fn removed_back_sentence(back: &[&str]) -> String {
     match back.len() {
         0 => "A device you removed may be back.".to_owned(),
         1 => format!(
-            "{} was removed and is back. Merge and sync removes it again.",
+            "{} was removed, but this older server let it back in. Merge and sync removes it again.",
             name_list(back)
         ),
         _ => format!(
-            "{} were removed and are back. Merge and sync removes them again.",
+            "{} were removed, but this older server let them back in. Merge and sync removes them again.",
             name_list(back)
         ),
     }
@@ -274,11 +274,11 @@ mod tests {
         );
         assert_eq!(
             removed_back_sentence(&["Pixel"]),
-            "Pixel was removed and is back. Merge and sync removes it again."
+            "Pixel was removed, but this older server let it back in. Merge and sync removes it again."
         );
         assert_eq!(
             removed_back_sentence(&["Pixel", "", "Studio"]),
-            "Pixel, A device and Studio were removed and are back. Merge and sync removes them again."
+            "Pixel, A device and Studio were removed, but this older server let them back in. Merge and sync removes them again."
         );
     }
 
