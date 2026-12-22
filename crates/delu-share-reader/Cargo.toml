@@ -1,0 +1,23 @@
+[package]
+name = "delu-share-reader"
+description = "The lock code of the reader page of a share link, for browsers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+delu-share.workspace = true
+wasm-bindgen.workspace = true
+
+# Its own table: what `wasm-bindgen` writes for an export is unsafe to the compiler.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
