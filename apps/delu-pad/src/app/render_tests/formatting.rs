@@ -1179,3 +1179,44 @@ fn a_handle_dragged_under_the_title_stops_at_the_body(cx: &mut TestAppContext) {
         "at the letter under it: {head:?}"
     );
 }
+
+/// An inline formula sits on the baseline of the words around it, in headings, lists, quotes and
+/// table cells and at every text size, and one no taller than the words leaves the line as it was.
+#[gpui::test]
+fn inline_formulas_sit_on_the_text_baseline(cx: &mut TestAppContext) {
+    let note = "# Parking\n\n## Part $x_i$ two\n\n### Part $x$ three\n\nBody $x$ and $a_j$ words.\n\n\
+                - item $x$ words\n\n> quote $x$ words\n\n| cell $x$ | b |\n| --- | --- |\n| c | d $y_1$ |\n\n\
+                Tall $\\frac{a}{b}$ words.\n";
+    let (ws, cx) = open_with_text(cx, note);
+    for (step, height) in [(0, 1600.), (1, 1601.)] {
+        if step == 1 {
+            crate::themes::set_doc_size("large");
+        }
+        crate::editor::text::deco_probe::start();
+        draw(cx, &ws, (1440., height));
+        let probes = crate::editor::text::deco_probe::take();
+        let of = |kind: &'static str| {
+            probes
+                .iter()
+                .filter(move |p| p.1 == kind)
+                .map(|p| ((p.0, p.2.start), (p.3, p.4)))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let (formulas, rows) = (of("formula"), of("formula-text"));
+        assert_eq!(formulas.len(), 9, "every formula was painted: {formulas:?}");
+        let mut taller = 0;
+        for (at, (formula, _)) in &formulas {
+            let (text, line_height) = rows[at];
+            let off = f32::from(formula.origin.y - text.origin.y);
+            assert!(
+                off.abs() < 0.01,
+                "step {step}, {at:?}: {off} off the baseline"
+            );
+            if f32::from(text.size.height) > line_height + 0.01 {
+                taller += 1;
+            }
+        }
+        assert_eq!(taller, 1, "step {step}: only the fraction grows its line");
+    }
+    crate::themes::set_doc_size("");
+}
