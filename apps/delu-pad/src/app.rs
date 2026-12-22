@@ -7222,6 +7222,23 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                // An old version's page scrolls wherever the keys are; with the note focused
+                // its own page keys do it.
+                if w.preview.is_some()
+                    && w.version_rename.is_none()
+                    && !w.search_open
+                    && w.confirm.is_none()
+                    && !k.modifiers.modified()
+                    && matches!(k.key.as_str(), "pageup" | "pagedown")
+                    && let Some(editor) = w.editor.clone()
+                    && !editor.read(cx).focus.is_focused(window)
+                {
+                    let pages = if k.key == "pagedown" { 1 } else { -1 };
+                    press_took(cx, window, PressTook::Repeatable);
+                    editor.update(cx, |e, cx| e.scroll_pages(pages, cx));
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape" && w.has_card_drag() {
                     w.cancel_card_drag(cx);
                     w.esc_spend();

@@ -23,6 +23,7 @@ pub mod menus;
 mod numbering;
 pub(crate) mod overlays;
 mod page;
+mod paging;
 mod reading;
 pub mod reminder;
 pub(crate) mod render;

@@ -663,6 +663,10 @@ pub struct Editor {
     /// Whether the blink timer task is running (one per focus).
     blink_running: bool,
     pub goal_x: Option<Pixels>,
+    /// A page key waiting for its scroll to be laid out (paging.rs).
+    pub(super) page_move: Option<super::paging::PageMove>,
+    /// The visible text's top and bottom as last painted: what a page is measured by.
+    pub(super) visible: (Pixels, Pixels),
     /// The caret was placed on a wrap boundary from the row above: draw it at
     /// that row's end instead of the next row's start (same text offset).
     pub(super) caret_row_end: Option<(BlockId, usize)>,
@@ -1583,6 +1587,8 @@ impl Editor {
             focus_mode: false,
             pointer_hidden: false,
             autoscroll: false,
+            page_move: None,
+            visible: (px(0.), px(0.)),
             slash_seen: false,
             glide: None,
             reveal_clock: crate::design::motion::now(),
@@ -2307,7 +2313,12 @@ impl Editor {
     }
 
     /// Keys while the slash menu or the "+" panel is open. Returns true when consumed.
-    fn list_menu_key(&mut self, key: ListKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn list_menu_key(
+        &mut self,
+        key: ListKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if let Some(Menu::Clash {
             ordinal,
             selected,
@@ -3333,14 +3344,14 @@ impl Editor {
 
     // ---- caret keys
 
-    /// The one way into a caret key (arrows, words, lines and the note's ends, each with ⇧): the
+    /// The one way into a caret key (arrows, words, lines, pages and the note's ends, each with ⇧): the
     /// editor holds the keys, an open menu takes the key first, the press is the note's and the
     /// page follows the caret. `text_only` keys do nothing while whole blocks are selected.
-    fn caret_key(
+    pub(super) fn caret_key(
         &mut self,
         key: ListKey,
         text_only: bool,
-        go: fn(&mut Self),
+        go: impl FnOnce(&mut Self),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -4731,6 +4742,12 @@ impl Editor {
         .on_action(caret::<k::MoveRight>(cx, ListKey::Right, false, |e| {
             e.arrow_h(true, false)
         }))
+        .on_action(page::<k::ScrollPageUp>(cx, -1, None))
+        .on_action(page::<k::ScrollPageDown>(cx, 1, None))
+        .on_action(page::<k::MovePageUp>(cx, -1, Some(false)))
+        .on_action(page::<k::MovePageDown>(cx, 1, Some(false)))
+        .on_action(page::<k::SelectPageUp>(cx, -1, Some(true)))
+        .on_action(page::<k::SelectPageDown>(cx, 1, Some(true)))
         .on_action(caret::<k::MoveUp>(cx, ListKey::Up, false, |e| {
             e.arrow_v(false, false)
         }))
@@ -4785,6 +4802,12 @@ impl Editor {
         }))
         .on_action(guard(cx, |e, _: &k::VimCtrlR, w, cx| {
             e.vim_ctrl('r', w, cx)
+        }))
+        .on_action(guard(cx, |e, _: &k::VimCtrlF, w, cx| {
+            e.vim_ctrl('f', w, cx)
+        }))
+        .on_action(guard(cx, |e, _: &k::VimCtrlB, w, cx| {
+            e.vim_ctrl('b', w, cx)
         }))
         .on_action(guard(cx, |e, _: &k::VimCtrlD, w, cx| {
             e.vim_ctrl('d', w, cx)
@@ -5458,7 +5481,7 @@ impl Editor {
     /// page viewport cut by the system insets — below the top bar (and the status-bar safe
     /// area), above the on-screen keyboard or the home-indicator safe area at the bottom,
     /// not at the window's edge. A finger over the keyboard or the top bar is past the edge.
-    fn autoscroll_edges(&self, window: &Window, cx: &Context<Self>) -> (Pixels, Pixels) {
+    pub(super) fn autoscroll_edges(&self, window: &Window, cx: &Context<Self>) -> (Pixels, Pixels) {
         let v = self.page.viewport_bounds();
         let env = crate::delu_mobile::env(cx);
         let win_h = f32::from(crate::window_frame::content(window).bottom());
@@ -6060,7 +6083,7 @@ impl Editor {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ListKey {
+pub(super) enum ListKey {
     Up,
     Down,
     /// ← / →: step through the icon grid; elsewhere they close the menu.
@@ -6591,6 +6614,8 @@ fn keeps_carets(name: &str) -> bool {
             | "ShrinkSelection"
             | "Copy"
             | "Cut"
+            | "ScrollPageUp"
+            | "ScrollPageDown"
     )
 }
 
@@ -6610,6 +6635,15 @@ fn caret<A: Action>(
     guard(cx, move |e, _: &A, w, cx| {
         e.caret_key(key, text_only, go, w, cx)
     })
+}
+
+/// Binds a page key to [`Editor::page_key`].
+fn page<A: Action>(
+    cx: &mut Context<Editor>,
+    pages: i32,
+    caret: Option<bool>,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    guard(cx, move |e, _: &A, w, cx| e.page_key(pages, caret, w, cx))
 }
 
 /// An editor action handler that stands aside while 倒计时设置 holds the

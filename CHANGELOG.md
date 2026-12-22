@@ -48,6 +48,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - After typing, deleting or undoing, the Up and Down keys start from where the caret is, not from an older column.
 - After a long press selects a word on a touch screen, the Up and Down keys move from that word.
 - Closing find no longer leaves selected table cells highlighted over the match.
+- **Page Up and Page Down work in a note.** On a Mac they scroll and leave the caret where
+  it is, and with Option they move it a page; elsewhere they move it a page. Shift selects.
+  In Vim mode, Ctrl+F and Ctrl+B move a page, so off the Mac use / to find.
 - **Android: emoji show.** On Android 13 and later they were empty space, and country
   flags did not show.
 - **A phone on its side: you see what you type.** While the on-screen keyboard is up,
