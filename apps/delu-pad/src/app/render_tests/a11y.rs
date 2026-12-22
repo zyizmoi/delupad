@@ -146,7 +146,7 @@ fn an_open_menu_is_all_there_is_to_reach(cx: &mut TestAppContext) {
         draw(cx, &ws, PHONE);
     }
     let tree = said(cx);
-    assert_eq!(find(&tree, "Focus").role, Role::MenuItem);
+    assert_eq!(find(&tree, "Focus").role, Role::MenuItemCheckBox);
 }
 
 #[gpui::test]
