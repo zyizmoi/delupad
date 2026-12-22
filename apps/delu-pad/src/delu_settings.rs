@@ -1745,11 +1745,11 @@ pub(crate) fn consent_held(
         && choice.is_some_and(|c| c.keyed || c.chatgpt || p.is_dev_proxy())
 }
 
-/// [`consent_held`] from what Settings can see: the provider in use is a remote one and the
-/// once-ever answer is missing.
+/// [`consent_held`] from what Settings can see: a provider is in use, on this computer or not,
+/// and the once-ever answer is missing.
 #[must_use]
 pub(crate) fn settings_consent_held(prefs: &ReaderPrefs) -> bool {
-    in_use_provider(prefs).is_some_and(Provider::is_remote) && !prefs.is_confirmed()
+    in_use_provider(prefs).is_some() && !prefs.is_confirmed()
 }
 
 /// Whether `p` has what it needs to send: a key or sign-in of the person's own
@@ -5537,7 +5537,7 @@ impl Workspace {
             StatusState::Offline => {
                 row_text("You're offline. Delu checks again when you're back.").into_any_element()
             }
-            StatusState::Fine if held && u.is_remote() => div()
+            StatusState::Fine if held => div()
                 .flex()
                 .items_center()
                 .flex_wrap()
@@ -12518,8 +12518,8 @@ mod tests {
         };
         assert!(!local.is_confirmed(), "no sheet was ever answered");
         assert!(
-            !settings_consent_held(&local),
-            "a loopback server is never held"
+            settings_consent_held(&local),
+            "a model on this computer waits for the yes too"
         );
         let mut cloud = ReaderPrefs {
             provider: Provider::OpenAi,

@@ -4296,3 +4296,71 @@ fn settings_pages_fit_the_largest_text_size(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
     assert!(over.is_empty(), "{}", over.join("\n"));
 }
+
+/// A model on this computer that has not had its yes is held like any other provider: Settings
+/// says so and Review opens its sheet. It said paragraphs were being sent, and offered nothing.
+#[gpui::test]
+fn a_local_model_without_permission_offers_review(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+    const AT: (f32, f32) = (1440., 1200.);
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, AT);
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::OnThisComputer;
+                p.reader.local_kind = LocalKind::Ollama;
+                p.reader.set_model_for(Provider::OnThisComputer, "qwen3:4b");
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, AT);
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "qwen3:4b".into(),
+                    size_bytes: None,
+                    context_length: None,
+                    chat: None,
+                }],
+                online: Vec::new(),
+            }),
+        );
+    });
+    ws.update(cx, |_, cx| cx.notify());
+    draw(cx, &ws, AT);
+    let sends = "It sends the paragraphs it checks to Ollama, on this computer.";
+    assert!(
+        cx.debug_bounds(sends).is_none(),
+        "nothing is sent before the yes, so the page does not say it is"
+    );
+    assert!(cx.debug_bounds("reader-status-review").is_some(), "Review");
+    assert!(
+        cx.debug_bounds("cadence-lock").is_some(),
+        "the choice of when is held"
+    );
+
+    click_and_draw(cx, &ws, "reader-status-review", AT);
+    let id = ws.entity_id();
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::named_provider(app, id)),
+        Some(Provider::OnThisComputer),
+        "Review opens the sheet for this computer"
+    );
+    click_and_draw(cx, &ws, "consent-turn-on", AT);
+    draw(cx, &ws, AT);
+    assert!(
+        cx.debug_bounds("reader-status-review").is_none(),
+        "answered"
+    );
+    assert!(
+        cx.debug_bounds(sends).is_some(),
+        "now the page says what is sent"
+    );
+}
