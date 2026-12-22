@@ -4712,8 +4712,7 @@ impl Editor {
             return;
         };
         if let Some((p, row_end)) = self.pos_at(d.press) {
-            self.set_caret(p, false);
-            self.caret_row_end = row_end.then_some((p.block, p.offset));
+            self.set_caret_at(p, row_end, false);
             self.goal_x = None;
         }
         self.drag_at = None;
@@ -4852,17 +4851,8 @@ impl Editor {
         if let Some(at) = at {
             if d.phase == Phase::Armed {
                 if let Some((p, row_end)) = self.pos_at(at) {
-                    let text = self
-                        .core
-                        .text_of(p.block)
-                        .map(|t| t.text.clone())
-                        .unwrap_or_default();
-                    self.set_caret(p, false);
-                    self.caret_row_end = row_end.then_some((p.block, p.offset));
+                    self.set_caret_at(p, row_end, false);
                     self.goal_x = None;
-                    if text.is_empty() {
-                        self.caret_row_end = None;
-                    }
                 }
             } else if let Some(target) = target {
                 let source = (d.source.anchor, d.source.head);
