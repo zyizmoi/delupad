@@ -2967,7 +2967,7 @@ impl Workspace {
             .child(
                 Button::outline("history-snapshot")
                     .sized(ButtonSize::Tool)
-                    .label(crate::settings::tr("保存当前版本", "Save a version"))
+                    .label(crate::settings::tr("保存当前版本", "Save version"))
                     .debug_selector(|| "history-snapshot".into())
                     .on_click(cx.listener(|w, _, window, cx| w.save_version_now(window, cx))),
             )
@@ -2979,6 +2979,7 @@ impl Workspace {
                         "history-copy",
                         crate::settings::tr("另存副本", "Save as copy"),
                     )
+                    .sized(ButtonSize::Tool)
                     .on_click(cx.listener(|w, _, window, cx| w.version_as_copy(window, cx))),
                 )
                 .child(
