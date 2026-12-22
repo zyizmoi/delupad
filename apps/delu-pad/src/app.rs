@@ -7257,7 +7257,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
         cx.spawn(async move |cx| {
             let mut windows = vec![];
             for name in ["A", "B", "C"] {
-                let id = store.create_from(&doc(name)).unwrap();
+                let id = store.create_copy(&doc(name), false).unwrap();
                 let open_id = id.clone();
                 let opened = cx.update(|cx| {
                     cx.open_window(
