@@ -321,7 +321,7 @@ mod tests {
         assert!(
             b.refusal
                 .as_deref()
-                .is_some_and(|m| m.contains("Connect AI")),
+                .is_some_and(|m| m.contains("Set up an AI")),
             "the connect state must say what to do: {:?}",
             b.refusal
         );

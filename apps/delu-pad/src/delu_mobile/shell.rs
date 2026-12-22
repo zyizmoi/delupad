@@ -2415,7 +2415,10 @@ impl Workspace {
                             .justify_center()
                             .text_color(ink)
                             .when(links_live, |d| d.cursor_pointer())
-                            .tip("Connections", None)
+                            .tip(
+                                &crate::delu_shell::connections_name(0, self.gx_live_dot()),
+                                None,
+                            )
                             .child(
                                 div()
                                     .relative()

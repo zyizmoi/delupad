@@ -220,7 +220,7 @@ fn the_size_is_named_only_while_the_files_are_missing(cx: &mut TestAppContext) {
         let line = end_line(cx, &ws).expect("a line");
         assert_eq!(line.name(), "similar", "{wanted} {files}");
         assert_eq!(
-            line.words(true).contains("30\u{a0}MB"),
+            line.words().contains("30\u{a0}MB"),
             size,
             "{wanted} {files}"
         );
@@ -236,7 +236,7 @@ fn files_that_went_are_offered_again(cx: &mut TestAppContext) {
     settle(cx, &ws, WIDE);
     let line = end_line(cx, &ws).expect("a line");
     assert_eq!(
-        (line.name(), line.words(true).contains("30\u{a0}MB")),
+        (line.name(), line.words().contains("30\u{a0}MB")),
         ("similar", true)
     );
     assert!(

@@ -231,7 +231,11 @@ impl Workspace {
         let rows = self.gx_loose_rows(scene);
         let ls = Rc::new(lines(&rows, now_secs()));
         let touch = self.gx_touch();
-        let drawer = self.gx_drawer() || self.gx_touch_phone();
+        // a phone gets a sheet over the foot of the canvas, as the selected note does; a
+        // tablet on end a drawer
+        let phone = self.gx_touch_phone();
+        let drawer = self.gx_drawer();
+        let words = |s: &'static str| s.split(' ').map(|w| div().child(w));
         let row_h = if touch { 48. } else { 36. };
         let n = rows.len();
         let list = uniform_list(
@@ -256,18 +260,28 @@ impl Workspace {
             .flex_none()
             .min_h_0()
             .bg(c(Token::Paper))
-            .when(!drawer, |d| {
-                d.w(px(side_w))
-                    .h_full()
-                    .border_l_1()
-                    .border_color(c(Token::Rule))
+            .debug_selector(|| "gx-loose".into())
+            .when(!phone, |d| d.w(px(side_w)))
+            .when(!phone && !drawer, |d| {
+                d.h_full().border_l_1().border_color(c(Token::Rule))
             })
             .when(drawer, |d| {
                 d.absolute()
                     .top_0()
                     .right_0()
                     .bottom_0()
-                    .w(px(side_w))
+                    .shadow(crate::design::shadow::popover())
+                    .occlude()
+            })
+            .when(phone, |d| {
+                d.absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(gpui::relative(0.62))
+                    .rounded_t(px(16.))
+                    .border_t_1()
+                    .border_color(c(Token::Rule2))
                     .shadow(crate::design::shadow::popover())
                     .occlude()
             })
@@ -319,12 +333,20 @@ impl Workspace {
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(4.))
-                            .child("Not tied to anything yet. Link to one from another note (type")
+                            .gap_x(px(4.))
+                            // word by word, so the line breaks between words on any width
+                            .children(words(
+                                "Not tied to anything yet. Link to one from another note (type",
+                            ))
                             .child(kbd("@"))
                             .child("or")
                             .child(kbd("[["))
-                            .child(") and it joins the graph."),
+                            .children(words(") and it joins the"))
+                            .child(
+                                div()
+                                    .debug_selector(|| "gx-loose-hint-end".into())
+                                    .child("graph."),
+                            ),
                     ),
             )
             .child(list)
@@ -356,6 +378,7 @@ impl Workspace {
         match &ls[i] {
             Line::Head(label, count) => div()
                 .id(SharedString::from(format!("gx-lh-{i}")))
+                .w_full()
                 .h(px(row_h))
                 .px(px(16.))
                 .flex()
@@ -367,6 +390,7 @@ impl Workspace {
                 .child(label.clone())
                 .child(
                     div()
+                        .debug_selector(move || format!("gx-lh-count-{i}"))
                         .font_family(mono())
                         .text_size(px(11.))
                         .font_weight(FontWeight::NORMAL)
@@ -377,10 +401,10 @@ impl Workspace {
                 let r = &rows[*k];
                 let (path, k) = (r.path.clone(), *k);
                 let on = self.gx.loose_sel == k;
-                div()
+                let row = div()
                     .id(SharedString::from(format!("gx-lr-{k}")))
+                    .w_full()
                     .h(px(row_h))
-                    .mx(px(8.))
                     .px(px(8.))
                     .rounded(px(6.))
                     .flex()
@@ -412,8 +436,8 @@ impl Workspace {
                     .on_click(cx.listener(move |w, _, window, cx| {
                         w.gx.loose_sel = k;
                         w.gx_open_note(&path, window, cx);
-                    }))
-                    .into_any_element()
+                    }));
+                div().w_full().px(px(8.)).child(row).into_any_element()
             }
         }
     }
