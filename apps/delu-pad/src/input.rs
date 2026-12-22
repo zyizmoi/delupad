@@ -954,23 +954,37 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> TextInputConfiguration {
+        // A one-line field asks for an action key: a phone keyboard's plain Enter only sends a
+        // newline, which the field drops, so Enter did nothing.
+        let input_action = if self.multiline {
+            TextInputAction::Unspecified
+        } else {
+            TextInputAction::Done
+        };
+        let configuration = TextInputConfiguration {
+            input_action,
+            ..Default::default()
+        };
         if self.masked {
             // No autocorrect, no learned suggestions, no capitals: a secret
             // is none of prose's business (and never reaches a suggestion log).
             TextInputConfiguration {
                 autocorrect: false,
                 suggestions: false,
-                ..Default::default()
+                // the handler reads this field as dots, so the Android IME bridge must not
+                // take that reading for an edit of its own and push the dots back
+                secret: true,
+                ..configuration
             }
         } else if self.suggestions {
             TextInputConfiguration {
                 autocorrect: true,
                 suggestions: true,
                 autocapitalize: Autocapitalize::Sentences,
-                ..Default::default()
+                ..configuration
             }
         } else {
-            TextInputConfiguration::default()
+            configuration
         }
     }
 
@@ -1233,6 +1247,9 @@ impl Render for TextField {
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, cx| {
+                        if focus.is_focused(window) {
+                            crate::design::focus::report_field(&focus, bounds);
+                        }
                         window.handle_input(
                             &focus,
                             ElementInputHandler::new(bounds, entity.clone()),
@@ -1367,7 +1384,7 @@ mod tests {
 #[cfg(test)]
 mod undo_tests {
     use super::{TextField, bind_keys};
-    use gpui::{ClipboardItem, EntityInputHandler, point, px};
+    use gpui::{ClipboardItem, EntityInputHandler, TextInputAction, point, px};
 
     #[gpui::test]
     fn a_double_click_in_a_field_takes_the_chinese_word_under_it(cx: &mut gpui::TestAppContext) {
@@ -1394,6 +1411,25 @@ mod undo_tests {
                 let chosen = field.read_with(cx, |f, _| f.text[f.sel.clone()].to_string());
                 assert_eq!(chosen, word, "byte {offset} at {across} of it");
             }
+        }
+    }
+
+    /// A one-line field asks the keyboard for an action key, so Enter submits it on a phone; a
+    /// field of lines keeps the newline key. A masked one also says it reads as dots.
+    #[gpui::test]
+    fn a_field_declares_its_enter_key_and_whether_it_is_secret(cx: &mut gpui::TestAppContext) {
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+        for (multiline, masked, action) in [
+            (false, false, TextInputAction::Done),
+            (false, true, TextInputAction::Done),
+            (true, false, TextInputAction::Unspecified),
+        ] {
+            let configuration = field.update_in(cx, |f, window, cx| {
+                (f.multiline, f.masked) = (multiline, masked);
+                f.text_input_configuration(window, cx)
+            });
+            assert_eq!(configuration.input_action, action, "multiline {multiline}");
+            assert_eq!(configuration.secret, masked);
         }
     }
 

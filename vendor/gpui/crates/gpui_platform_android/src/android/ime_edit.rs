@@ -731,6 +731,18 @@ impl ImeDispatch {
     }
 }
 
+/// A field's text as the keyboard's may be compared with it. A secret field reads as one dot per
+/// character (the app never hands a key or a password back), so its reading says only how long the
+/// text is: when that length is the keyboard's, the keyboard's text stands for it. Comparing the
+/// dots themselves reads every keystroke as an edit of the app's own, which pushes the dots into
+/// the keyboard's buffer while the next keys are on their way, and loses them.
+pub(crate) fn text_as_ime(read: String, ime: Option<&str>, secret: bool) -> String {
+    match ime {
+        Some(ime) if secret && utf16_len(&read) == utf16_len(ime) => ime.to_owned(),
+        _ => read,
+    }
+}
+
 /// The person's edit in `snap` against its base, disambiguated by the
 /// snapshot cursor where the text diff alone is ambiguous (repeated
 /// letters: "aa" -> "aaa" inserts anywhere; the cursor says where). Pure
@@ -3515,5 +3527,138 @@ mod no_text_in_logs {
         assert_eq!(log_args(named), ["\"\", n"]);
         let fine = "log::info!(\"len {}\", utf16_len(&state.text));";
         assert!(!log_args(fine)[0].contains("state.text"));
+    }
+}
+
+#[cfg(test)]
+mod secret_field_tests {
+    //! A masked field (a key, a password) reads as one dot per character, so the keyboard never
+    //! gets the characters back from the app. The dispatch must not take that reading for an
+    //! edit of the editor's own.
+    use super::{AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, text_as_ime, utf16_len};
+
+    fn snap(text: &str, generation: u64) -> ImeSnapshot {
+        let end = utf16_len(text);
+        ImeSnapshot {
+            text: text.to_owned(),
+            selection: end..end,
+            compose: None,
+            generation,
+        }
+    }
+
+    /// The field as `window.rs` sees it: the real characters, read back as dots.
+    #[derive(Default)]
+    struct Masked {
+        machine: ImeDispatch,
+        text: String,
+    }
+
+    impl Masked {
+        fn read(&self) -> String {
+            "\u{2022}".repeat(self.text.chars().count())
+        }
+
+        /// One delivery, as `dispatch_text_event` runs it; true when it pushed to the keyboard.
+        fn deliver(&mut self, delivery: ImeSnapshot) -> bool {
+            let baseline = self.machine.baseline().map(|b| b.text.clone());
+            let editor = text_as_ime(self.read(), baseline.as_deref(), true);
+            let sent = delivery.text.clone();
+            let action = self
+                .machine
+                .on_snapshot(delivery, &editor, true, false, true);
+            let (range, inserted) = match action {
+                ImeAction::ApplyPlain { range, inserted }
+                | ImeAction::ApplyCrossed { range, inserted } => (range, inserted),
+                ImeAction::ApplyMark {
+                    range, composed, ..
+                } => (range, composed),
+                ImeAction::PushEditorDrop(_) => {
+                    let read = self.read();
+                    self.machine.note_push(snap(&read, 0));
+                    return true;
+                }
+                _ => return false,
+            };
+            let mut units: Vec<u16> = self.text.encode_utf16().collect();
+            let end = range.end.min(units.len());
+            units.splice(range.start.min(end)..end, inserted.encode_utf16());
+            self.text = String::from_utf16_lossy(&units);
+            let read = snap(&text_as_ime(self.read(), Some(&sent), true), 0);
+            if self.machine.finish_edit(&read) == AfterEdit::PushEditor {
+                self.machine.note_push(read);
+                return true;
+            }
+            false
+        }
+    }
+
+    const KEY: &str = "sk-ant-api03-abcdefgh9876";
+
+    /// A burst (a hardware keyboard, a script): every delivery is made before any push of the
+    /// app's reaches the keyboard, so each holds the typed characters at the first generation.
+    #[test]
+    fn a_burst_into_a_masked_field_keeps_every_character() {
+        let mut field = Masked::default();
+        field.deliver(snap("", 0));
+        for i in 1..=KEY.len() {
+            field.deliver(snap(&KEY[..i], 0));
+        }
+        assert_eq!(field.text, KEY);
+    }
+
+    /// The length is all a masked field can vouch for: a different one is the app's own edit.
+    #[test]
+    fn a_masked_reading_of_another_length_is_the_apps_edit() {
+        let dots = "\u{2022}\u{2022}".to_owned();
+        assert_eq!(text_as_ime(dots.clone(), Some("ab"), true), "ab");
+        assert_eq!(text_as_ime(dots.clone(), Some("abc"), true), dots);
+        assert_eq!(text_as_ime(dots.clone(), Some("ab"), false), dots);
+        assert_eq!(text_as_ime(dots.clone(), None, true), dots);
+    }
+
+    /// Fast typing: a push of the app's lands on the keyboard `lag` keys after the delivery that
+    /// made it, replacing its buffer, so the keys around it are built on one side or the other.
+    #[test]
+    fn keys_around_a_landing_push_all_arrive() {
+        for lag in 0..4 {
+            let mut field = Masked::default();
+            let (mut buffer, mut generation) = (String::new(), 0_u64);
+            let mut landing: Vec<(usize, ImeSnapshot)> = Vec::new();
+            let mut queued: std::collections::VecDeque<ImeSnapshot> = Default::default();
+            field.deliver(snap("", 0));
+            for (i, c) in KEY.chars().enumerate() {
+                if let Some(at) = landing.iter().rposition(|(due, _)| *due <= i) {
+                    let (_, pushed) = landing[at].clone();
+                    (buffer, generation) = (pushed.text, pushed.generation);
+                    landing.drain(..=at);
+                }
+                buffer.push(c);
+                queued.push_back(snap(&buffer, generation));
+                // the app reads one delivery behind the keyboard
+                if queued.len() > 1 {
+                    let delivery = queued.pop_front().expect("queued");
+                    if field.deliver(delivery) {
+                        let read = field.read();
+                        landing.push((i + lag, snap(&read, field.machine.newest_gen())));
+                    }
+                }
+            }
+            while let Some(delivery) = queued.pop_front() {
+                field.deliver(delivery);
+            }
+            assert_eq!(field.text.chars().count(), KEY.len(), "lag {lag}: {}", field.text);
+        }
+    }
+
+    /// Typing at a pace: whatever the app pushed reaches the keyboard before the next key.
+    #[test]
+    fn typing_into_a_masked_field_never_pushes_the_dots_back() {
+        let mut field = Masked::default();
+        field.deliver(snap("", 0));
+        for i in 1..=KEY.len() {
+            assert!(!field.deliver(snap(&KEY[..i], 0)), "pushed after {i}");
+        }
+        assert_eq!(field.text, KEY);
     }
 }

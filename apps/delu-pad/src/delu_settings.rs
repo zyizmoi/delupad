@@ -1274,6 +1274,10 @@ pub struct ReaderPrefs {
     /// saved `model` to the provider in use (`migrate_model_picks`).
     #[serde(default)]
     pub model_picks: Vec<(String, String)>,
+    /// Secret names of saved keys their provider refused, kept so the row still says so after
+    /// a restart. A new or removed key, or an answer from the provider, takes a name out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_keys: Vec<String>,
     /// Who was in use when Delu stopped (provider and model display names),
     /// beside the stopped line above, so the message names them after a
     /// restart too. Empty in files from before this field.
@@ -1320,6 +1324,7 @@ impl Default for ReaderPrefs {
             gate_refused_until_ms: None,
             gate_refused_stamp: String::new(),
             model_picks: Vec::new(),
+            refused_keys: Vec::new(),
             stopped_provider: String::new(),
             stopped_model: String::new(),
         }
@@ -1427,7 +1432,22 @@ impl ReaderPrefs {
                     self.key_hints.push((name.to_owned(), hint));
                 }
             }
-            None => self.key_hints.retain(|(n, _)| n != name),
+            None => {
+                self.key_hints.retain(|(n, _)| n != name);
+                self.refused_keys.retain(|n| n != name);
+            }
+        }
+    }
+
+    /// Whether `p`'s provider refused the saved key.
+    pub fn key_refused(&self, p: Provider) -> bool {
+        self.refused_keys.iter().any(|n| n == p.secret_key())
+    }
+
+    fn set_key_refused(&mut self, p: Provider, refused: bool) {
+        self.refused_keys.retain(|n| n != p.secret_key());
+        if refused {
+            self.refused_keys.push(p.secret_key().to_owned());
         }
     }
 
@@ -1860,6 +1880,14 @@ pub(crate) fn use_secret_store_for_test(
         cx.global_mut::<ReaderUi>().secrets = store.clone();
     }
     cx.set_global(SharedSecrets(store));
+}
+
+/// Drops what this session learned of the keys, as a restart does.
+#[cfg(test)]
+pub(crate) fn forget_key_checks_for_test(cx: &mut App) {
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().key_checks.clear();
+    }
 }
 
 /// A key in that store, for the tests that need a provider ready to send.
@@ -2887,7 +2915,7 @@ pub(crate) fn status_state(cx: &App, prefs: &ReaderPrefs, in_use: Option<Provide
         }
         return StatusState::Fine;
     }
-    match ui.key_checks.get(&u) {
+    match key_check_of(ui, prefs, u).as_ref() {
         Some(KeyCheck::Refused) => StatusState::Refused,
         Some(KeyCheck::NoNetwork) => StatusState::Offline,
         _ => {
@@ -4329,16 +4357,50 @@ impl Workspace {
 /// box (a `focus::control` or roving member) is scrolled into view, the
 /// least amount that shows it whole (Getting started's rule).
 fn scroll_focused_into_view(scroll: &ScrollHandle, window: &mut Window, cx: &mut App) {
+    let Some(focused) = window.focused(cx) else {
+        return;
+    };
+    if let Some(b) = crate::design::focus::bounds_of(&focused) {
+        scroll_into_view(scroll, b);
+    }
+}
+
+/// The space kept around a field brought above the on-screen keyboard: its card's padding.
+const FIELD_MARGIN: f32 = 16.;
+
+/// Brings the focused text field above the on-screen keyboard. Once, when the field takes the
+/// focus or the keyboard changes height, so the page still scrolls by hand afterwards.
+pub(crate) fn reveal_field_above_keyboard(
+    last: &std::cell::RefCell<Option<(gpui::FocusHandle, u32)>>,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let keyboard = crate::delu_mobile::env(cx).keyboard;
+    let Some(focused) = window.focused(cx).filter(|_| keyboard > 0.) else {
+        last.replace(None);
+        return;
+    };
+    let now = Some((focused.clone(), keyboard.to_bits()));
+    if last.replace(now.clone()) == now {
+        return;
+    }
+    // The page's and the field's boxes are this frame's only once it has been drawn.
+    let scroll = scroll.clone();
+    window.on_next_frame(move |window, _| {
+        if let Some(b) = crate::design::focus::field_bounds_of(&focused) {
+            scroll_into_view(&scroll, b.dilate(px(FIELD_MARGIN)));
+            window.refresh();
+        }
+    });
+}
+
+/// Scrolls the least amount that shows `b` whole (or its top, when it is taller than the view).
+fn scroll_into_view(scroll: &ScrollHandle, b: gpui::Bounds<Pixels>) {
     let vp = scroll.bounds();
     if f32::from(vp.size.height) <= 0. {
         return;
     }
-    let Some(focused) = window.focused(cx) else {
-        return;
-    };
-    let Some(b) = crate::design::focus::bounds_of(&focused) else {
-        return;
-    };
     let off = scroll.offset();
     let mut y = f32::from(off.y);
     if b.size.height > vp.size.height {
@@ -4717,6 +4779,15 @@ enum RowRight {
     Replace,
     /// A saved key not yet accepted: no Use; Try again rechecks it.
     TryAgain,
+}
+
+/// What is known of `p`'s key: this session's check, or else the refusal on record (from a
+/// run, or from a check before a restart).
+fn key_check_of(ui: &ReaderUi, prefs: &ReaderPrefs, p: Provider) -> Option<KeyCheck> {
+    ui.key_checks
+        .get(&p)
+        .cloned()
+        .or_else(|| prefs.key_refused(p).then_some(KeyCheck::Refused))
 }
 
 /// A provider tile's descriptor (under its name) and right side: the
@@ -5714,6 +5785,7 @@ impl Workspace {
         // A Tab stop below the fold scrolls the page just enough to show it
         // whole, so its ring is never off-screen.
         scroll_focused_into_view(&reader_scroll, window, cx);
+        reveal_field_above_keyboard(&self.revealed_field, &reader_scroll, window, cx);
         let check = div()
             .flex()
             .flex_col()
@@ -5971,7 +6043,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let check = if cx.has_global::<ReaderUi>() {
-            cx.global::<ReaderUi>().key_checks.get(&q).cloned()
+            key_check_of(cx.global::<ReaderUi>(), prefs, q)
         } else {
             None
         };
@@ -6662,7 +6734,7 @@ impl Workspace {
             (
                 ui.secrets.clone(),
                 ui.editing,
-                ui.key_checks.get(&p).cloned(),
+                key_check_of(ui, &crate::settings::prefs().reader, p),
                 ui.wrong_service.get(&p).copied(),
                 ui.store_failed,
                 ui.removing,
@@ -7741,6 +7813,7 @@ impl Workspace {
         // Any key replacement ends the Undo offer (review round 2).
         self.end_switch_offer(cx);
         clear_opencode_unavailable(self, cx);
+        self.reader_set_key_refused(p, false, cx);
         // The store took the key and told the key state: the hint reaches the record.
         self.reader_settle_saved_keys(cx);
         // With nothing in use a saved key comes into use at once, on the record alone: "is AI
@@ -7776,6 +7849,36 @@ impl Workspace {
         }
         self.reader_start_key_check(p, cx);
         cx.notify();
+    }
+
+    /// The provider answered a run with the saved key, or refused it: `asked` is who the run
+    /// went to, which counts only while it is still the one in use.
+    pub(crate) fn reader_note_key_answer(
+        &mut self,
+        asked: &delu_ai::ProviderKind,
+        refused: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let prefs = crate::settings::prefs().reader;
+        let p = prefs.provider;
+        if p.caps().auth == Auth::ApiKey && p.kind_in(&prefs).as_ref() == Some(asked) {
+            self.reader_set_key_refused(p, refused, cx);
+        }
+    }
+
+    fn reader_set_key_refused(&mut self, p: Provider, refused: bool, cx: &mut Context<Self>) {
+        // the newest answer is the one that counts, over this session's key check too
+        if cx.has_global::<ReaderUi>() {
+            let checks = &mut cx.global_mut::<ReaderUi>().key_checks;
+            if refused {
+                checks.insert(p, KeyCheck::Refused);
+            } else if checks.get(&p) == Some(&KeyCheck::Refused) {
+                checks.remove(&p);
+            }
+        }
+        if crate::settings::prefs().reader.key_refused(p) != refused {
+            self.set_pref(|prefs| prefs.reader.set_key_refused(p, refused), cx);
+        }
     }
 
     /// Runs the one shared key check for `provider`: the lightest authenticated
@@ -7929,6 +8032,13 @@ impl Workspace {
                         }
                     }
                 };
+                match &result {
+                    Ok(_) => w.reader_set_key_refused(provider, false, cx),
+                    Err(delu_llm::KeyCheckError::Refused) => {
+                        w.reader_set_key_refused(provider, true, cx);
+                    }
+                    Err(_) => {}
+                }
                 // Accepted (Works) only: a deliberate "Connect and use" while another
                 // provider is in use switches now. Any other answer (refused, failed,
                 // offline) clears the pending switch: it must not fire on a later
