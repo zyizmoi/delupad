@@ -705,7 +705,11 @@ mod restored_server {
 
     impl App<'_> {
         fn open(cx: &mut TestAppContext) -> App<'_> {
-            let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+            App::open_with(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())])
+        }
+
+        fn open_with<'a>(cx: &'a mut TestAppContext, files: &[(String, String)]) -> App<'a> {
+            let (ws, cx) = open_files(cx, files);
             cx.run_until_parked();
             let root = ws
                 .read_with(cx, |w, _| w.sync_library_root())
@@ -1218,17 +1222,40 @@ mod restored_server {
         }
     }
 
-    /// One banner at a time: the history bar, then the sign, then the
-    /// permission to read.
+    /// One banner at a time: the history bar, then the sign, a note in the old
+    /// format, the permission to read and the skipped folders.
     #[gpui::test]
     fn one_banner_at_a_time(cx: &mut TestAppContext) {
         let _serial = serial_guard();
-        let mut app = App::open(cx);
+        let old = delu_doc::docxml::serialize(&delu_doc::model::Document {
+            title: delu_doc::model::RichText::plain("rant"),
+            blocks: vec![delu_doc::model::Block::text("Cities should ban cars.")],
+            ..Default::default()
+        });
+        let mut app = App::open_with(
+            cx,
+            &[
+                ("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned()),
+                ("rant.xml".to_owned(), old),
+            ],
+        );
         app.bind(VaultId::from_bytes([9; 16]));
         set_stop(Some(DeluFailure::ServerFull), &app.root);
-        let id = app
-            .ws
-            .read_with(app.cx, |w, _| w.current.clone().expect("a note is open"));
+        let open = |app: &mut App<'_>, rel: &str| {
+            app.cx.update(|window, cx| {
+                app.ws.update(cx, |w, cx| {
+                    let id = w
+                        .entries
+                        .iter()
+                        .find(|e| e.meta.rel == rel)
+                        .map(|e| e.id.clone())
+                        .expect("listed");
+                    w.open(&id, window, cx);
+                    w.show_view(View::Doc, cx);
+                })
+            });
+            app.cx.run_until_parked();
+        };
         let held = |app: &mut App<'_>| {
             app.ws.update(app.cx, |w, cx| {
                 w.reader.consent_held = true;
@@ -1240,16 +1267,27 @@ mod restored_server {
             [
                 "history-banner",
                 "sync-strip",
+                "old-note-line",
                 "consent-banner",
                 "skip-notice",
             ]
             .into_iter()
-            .filter(|name| app.cx.debug_bounds(*name).is_some())
+            .filter(|name| app.cx.debug_bounds(name).is_some())
             .collect::<Vec<_>>()
         };
-        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        open(&mut app, "rant.xml");
         held(&mut app);
         assert_eq!(shown(&mut app), ["sync-strip"]);
+        set_stop(None, &app.root);
+        held(&mut app);
+        assert_eq!(shown(&mut app), ["old-note-line"]);
+        set_stop(Some(DeluFailure::ServerFull), &app.root);
+        open(&mut app, "Plan.md");
+        held(&mut app);
+        assert_eq!(shown(&mut app), ["sync-strip"]);
+        let id = app
+            .ws
+            .read_with(app.cx, |w, _| w.current.clone().expect("a note is open"));
         app.ws.update(app.cx, |w, _| {
             w.store.save_version_now(&id).expect("a version");
         });

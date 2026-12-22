@@ -26,6 +26,8 @@ mod check_nav;
 #[path = "render_tests/comment_undo.rs"]
 mod comment_undo;
 
+mod creation;
+
 mod drag;
 
 mod drafts;

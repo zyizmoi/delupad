@@ -2,6 +2,7 @@
 //! as a drawer (Medium) or pinned (Expanded) at touch density, the phone top bar and dock.
 //! Shared by the web build and Android: it reads only [`Env`] (layout, safe insets, input).
 
+use crate::nav_history::BackLayer;
 use std::rc::Rc;
 
 use gpui::{
@@ -2029,7 +2030,7 @@ impl Workspace {
         }
         // delu 0154: a predictive Back gesture in flight owns the drawer this
         // frame; commit/cancel hand it back to the settle above next frame.
-        if let Some(progress) = window.back_progress() {
+        if let Some(progress) = self.back_follow(BackLayer::Drawer, window, cx) {
             self.mobile.drawer_flow.apply_back_progress(progress);
         }
         let p = self.mobile.drawer_flow.p();

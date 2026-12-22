@@ -986,6 +986,7 @@ impl Workspace {
             // The banners above it in order (`note_banner`).
             && self.history.is_none()
             && !self.dsync_strip_up()
+            && self.old_format_note().is_none()
     }
 
     /// The sentence and helping button the bar's popover and the phone's
