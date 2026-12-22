@@ -1751,6 +1751,7 @@ fn card(
                     .h(px(26.))
                     .label("Fair point")
                     .when(keys, |b| b.kbd("A"))
+                    .debug_selector(|| "note-accept".into())
                     .on_click(act(Action::Accept, a)),
             )
             .child(

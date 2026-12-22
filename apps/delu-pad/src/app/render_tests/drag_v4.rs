@@ -3245,6 +3245,81 @@ fn text_drag_v4_multi_block_held_frames_are_the_dropped_blocks(cx: &mut TestAppC
     motion::set_test_level(None);
 }
 
+/// A paragraph inside a dragged run is the same block where it lands: held, its
+/// row reads as it stands, and the drop moves it, id and all.
+#[gpui::test]
+fn text_drag_v4_a_paragraph_moved_whole_is_the_same_block(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note = "# N\n\nalpha beta\n\nmiddle words\n\ngamma delta\n\none two\n";
+    let (ws, cx) = open_files(cx, &[("moved-whole".to_owned(), note.to_owned())]);
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, middle, b, t) = (blocks[0].0, blocks[1].0, blocks[2].0, blocks[3].0);
+    select_across(&ws, cx, (a, 6), (b, 5));
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, a, 7) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let aim = caret_point(&ws, cx, t, 4) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let held = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_cross_debug()
+                .expect("the held cross frames")
+                .0
+        })
+        .into_iter()
+        .find(|(id, _, _)| *id == middle)
+        .expect("the middle paragraph is held");
+    assert_eq!(held.1, "middle words");
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let ids: Vec<_> = text_blocks(&ws, cx).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids.iter().filter(|id| **id == middle).count(), 1);
+    assert_ne!(ids[1], middle, "it left its place");
+    assert_eq!(body_text(&ws, cx, middle), "middle words");
+    motion::set_test_level(None);
+}
+
+/// Off every slot, the copy under the pointer holds the selected words of every
+/// paragraph, not a slice of the one the selection started in.
+#[gpui::test]
+fn text_drag_v4_off_a_slot_the_copy_holds_every_selected_paragraph(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note = "# N\n\nalpha beta\n\ngamma delta\n";
+    let (ws, cx) = open_files(cx, &[("off-slot".to_owned(), note.to_owned())]);
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, b) = (blocks[0].0, blocks[1].0);
+    select_across(&ws, cx, (a, 6), (b, 5));
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, a, 7) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let off = point(px(2.), press.y);
+    cx.simulate_mouse_move(off, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let (slot, carried) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let held = e.text_drag_cross_debug().expect("the carried copy");
+        (held.1, held.2)
+    });
+    assert_eq!(slot, None);
+    assert_eq!(carried, "beta\ngamma");
+    cx.simulate_mouse_up(off, gpui::MouseButton::Left, gpui::Modifiers::none());
+    motion::set_test_level(None);
+}
+
 /// Slice 4 step 4: a target mark that the run lands inside is still painted
 /// while held, as one hull matching the dropped frame (failure 4).
 #[gpui::test]

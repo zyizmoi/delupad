@@ -563,9 +563,8 @@ impl Writer<'_> {
             format!("{head}\n{}", indent(&kids, "    "))
         };
         // A centred paragraph of one equation is a display equation (`$$` on lines of its own, as read), one line or several.
-        let lone = (b.kind == BlockKind::Text
-            && b.align == Align::Center
-            && b.text.text.chars().count() == 1)
+        // So is one with a `$` of its own: `$$…$$` alone on its line reads as one.
+        let lone = (b.kind == BlockKind::Text && b.text.text.chars().count() == 1)
             .then(|| {
                 b.text.spans().next().and_then(|(_, m)| {
                     m.inline
@@ -575,7 +574,8 @@ impl Writer<'_> {
                 })
             })
             .flatten()
-            .filter(|src| !src.trim().is_empty());
+            .filter(|src| !src.trim().is_empty())
+            .filter(|src| b.align == Align::Center || dollar_inside(src));
         let text = match lone {
             Some(src) => format!("$$\n{src}\n$$"),
             None => text,
@@ -2675,6 +2675,8 @@ fn preserve(
             && p.para
             && pieces[j - 1].para
             && p.sep == "\n\n"
+            // (after a `\` or two spaces, one line break would be a break in the same paragraph)
+            && !ends_in_break(&out)
             && (at[j].is_some_and(tight_at)
                 || at[j - 1]
                     .is_some_and(|k| tight_at(k + 1) || (k + 1 == old.len() && tight_at(k))))
@@ -3088,6 +3090,12 @@ fn least_escaped(text: &str, canonical: &str, was: &str, opts: &Options) -> Stri
         }
     }
     without(&drop)
+}
+
+/// Whether `s` ends in what, with a line after it, is a hard break: two spaces, or a
+/// backslash that isn't itself escaped.
+fn ends_in_break(s: &str) -> bool {
+    s.ends_with("  ") || (s.len() - s.trim_end_matches('\\').len()) % 2 == 1
 }
 
 /// Pieces joined as written, ending in one line break.
@@ -3530,7 +3538,13 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
     let mut display_math = false;
     for (r, m) in t.spans() {
         let mut button = None;
-        let s = match m.inline.as_ref().and_then(Inline::equation) {
+        // (an empty formula has no Markdown: `$$` is words, or opens one that takes in what
+        // follows. No run of its own either: the words either side are one)
+        let equation = m.inline.as_ref().and_then(Inline::equation);
+        if equation.is_some_and(|src| src.trim().is_empty()) {
+            continue;
+        }
+        let s = match equation {
             Some(src) if src.contains('\n') => {
                 display_math = true;
                 t.text[r]
@@ -3538,13 +3552,16 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
                     .map(|_| format!("$$\n{src}\n$$"))
                     .collect()
             }
-            // (an empty one has no Markdown: `$$` is words, or opens one that takes in what follows)
-            Some(src) if src.trim().is_empty() => String::new(),
             // (spaces at its ends would stop `$…$` being read as an equation)
-            Some(src) => t.text[r]
-                .chars()
-                .map(|_| format!("${}$", src.trim()))
-                .collect(),
+            Some(src) => {
+                // (a `$` in the formula itself would close `$…$` early: `$$…$$` holds it)
+                let d = if dollar_inside(src) { "$$" } else { "$" };
+                t.text[r]
+                    .chars()
+                    .map(|_| format!("{d}{}{d}", src.trim()))
+                    .collect::<Vec<_>>()
+                    .join(crate::paste::MATH_GAP)
+            }
             None => match &m.inline {
                 Some(Inline {
                     kind: InlineKind::Footnote(id),
@@ -3598,6 +3615,8 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
     // (the line's words, for what they hold across runs: an equation's `$`s)
     let line: String = runs.iter().map(|(_, s)| s.as_str()).collect();
     let mut off = 0;
+    // (where the formulas written end)
+    let mut formulas: Vec<usize> = vec![];
     for (m, s) in runs {
         let at = off;
         off += s.len();
@@ -3633,6 +3652,8 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
                 bang(&mut out);
             }
             let (target, label) = raw.split_once('|').unwrap_or((raw, raw));
+            // (an address before it would run on into its `[[`)
+            let _ = run_on(&mut out, from, &format!("{embed}[[{raw}]]"));
             if s == label {
                 out.push_str(&format!("{embed}[[{raw}]]"));
             } else {
@@ -3640,19 +3661,31 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
             }
             continue;
         }
-        // Emphasis markers must hug the text: keep outer spaces outside (code's are its own).
+        // Emphasis markers must hug the text: keep outer spaces outside (code's spaces are its
+        // own, its breaks at the ends are not).
         let own = m.code && !s.trim().is_empty();
-        let body = if own { s.as_str() } else { s.trim() };
-        let mut lead = if own {
-            ""
+        let (start, end) = if own {
+            (
+                s.len() - s.trim_start_matches('\n').len(),
+                s.trim_end_matches('\n').len(),
+            )
         } else {
-            &s[..s.len() - s.trim_start().len()]
+            (s.len() - s.trim_start().len(), s.trim_end().len())
         };
-        let trail = if own { "" } else { &s[s.trim_end().len()..] };
+        let body = &s[start..end.max(start)];
+        let mut lead = &s[..start];
+        let trail = &s[end.max(start)..];
         if m.math {
             // (an address before it would run on into its `$`)
             let _ = run_on(&mut out, from, &s);
+            // (right after a word, a number or another formula it would read as words)
+            if !crate::paste::math_boundary(out.chars().next_back())
+                || formulas.last() == Some(&out.len())
+            {
+                out.push_str(crate::paste::MATH_GAP);
+            }
             out.push_str(&s);
+            formulas.push(out.len());
             continue;
         }
         if body.is_empty() {
@@ -3681,19 +3714,12 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
         let mut x = if bare {
             body.to_string()
         } else if m.code {
-            // Longer than any run of backticks inside, set off by spaces where one is at an end.
-            let longest = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-            let tick = "`".repeat(longest + 1);
-            // (a reader takes one space off each end where both have one)
-            let pad = if body.starts_with('`')
-                || body.ends_with('`')
-                || body.starts_with(' ') && body.ends_with(' ')
-            {
-                " "
-            } else {
-                ""
-            };
-            format!("{tick}{pad}{body}{pad}{tick}")
+            // A span to each line: a break inside one is a space to other readers, and a line
+            // opening with three backticks that has no other is a code block's fence.
+            body.split('\n')
+                .map(code_span)
+                .collect::<Vec<_>>()
+                .join("\n")
         } else {
             // Embeds, and footnotes (`[^1]`, a definition's `[^1]:`), stay as written: escaped they would be text.
             static EMBED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -3803,10 +3829,51 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
         out.push_str(trail);
         held_next = trail.len();
     }
+    // (and so would one a word or a number comes right after; from the last, the places stay)
+    for &end in formulas.iter().rev() {
+        if !crate::paste::math_boundary(out[end..].chars().next()) {
+            out.insert_str(end, crate::paste::MATH_GAP);
+        }
+    }
     if display_math {
         return out.replace("$$<br>", "$$\n").replace("<br>$$", "\n$$");
     }
     out.replace('\n', br)
+}
+
+/// Whether a formula's source has a `$` of its own that would read as its closing one. Not one
+/// wrapped in them (`$x$` typed as the source), which reads as `x` whatever is around it.
+fn dollar_inside(src: &str) -> bool {
+    let src = src.trim();
+    if src.starts_with('$') || src.ends_with('$') {
+        return false;
+    }
+    let mut escaped = false;
+    src.chars().any(|c| {
+        let found = c == '$' && !escaped;
+        escaped = c == '\\' && !escaped;
+        found
+    })
+}
+
+/// `words`, of one line, as inline code.
+fn code_span(words: &str) -> String {
+    if words.trim().is_empty() {
+        return words.to_string();
+    }
+    // Longer than any run of backticks inside, set off by spaces where one is at an end.
+    let longest = words.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let tick = "`".repeat(longest + 1);
+    // (a reader takes one space off each end where both have one)
+    let pad = if words.starts_with('`')
+        || words.ends_with('`')
+        || words.starts_with(' ') && words.ends_with(' ')
+    {
+        " "
+    } else {
+        ""
+    };
+    format!("{tick}{pad}{words}{pad}{tick}")
 }
 
 /// A line break in a block still to be written as a hard one (`hard_breaks`).
@@ -7611,5 +7678,175 @@ mod tests {
             );
         }
         assert_eq!(super::longest_backtick_run("a `` b ````` c"), 5);
+    }
+
+    /// The file of a document holding one paragraph of `words` (DocxXML), and what reading it
+    /// gives.
+    fn file_of(words: &str) -> (String, Document) {
+        let doc = crate::docxml::parse(&format!("<title></title><p>{words}</p>")).unwrap();
+        let md = write_file(&doc, "", None);
+        let back = parse_file(&md, "t", None);
+        assert_eq!(write_file(&back, "", None), md);
+        (md, back)
+    }
+
+    fn formulas(doc: &Document) -> Vec<String> {
+        let spans = doc.blocks.iter().flat_map(|b| b.text.spans());
+        spans
+            .filter_map(|(_, m)| m.inline.as_ref()?.equation().map(str::to_string))
+            .collect()
+    }
+
+    /// A formula typed right against a number, a word or another formula stays a formula: an
+    /// empty span stands between, which other apps draw as nothing.
+    #[test]
+    fn a_formula_against_a_word_or_another_reads_back() {
+        for (words, md, tex) in [
+            ("5<latex>x</latex>", "5<span></span>$x$\n", &["x"][..]),
+            ("<latex>x</latex>5", "$x$<span></span>5\n", &["x"]),
+            (
+                "a<latex>x</latex>s",
+                "a<span></span>$x$<span></span>s\n",
+                &["x"],
+            ),
+            (
+                "<latex>a</latex><latex>b</latex>",
+                "$a$<span></span>$b$\n",
+                &["a", "b"],
+            ),
+            // (what already reads is written as before)
+            (
+                "中<latex>x</latex>文 (<latex>y</latex>)",
+                "中$x$文 ($y$)\n",
+                &["x", "y"],
+            ),
+        ] {
+            let (out, back) = file_of(words);
+            assert_eq!(out, md, "{words}");
+            assert_eq!(formulas(&back), tex, "{words}");
+        }
+    }
+
+    /// Prices stay words, and so does everything a file already said: the span is nothing only
+    /// where it keeps a formula apart.
+    #[test]
+    fn words_near_a_dollar_read_as_before() {
+        for words in [
+            "$5-$10 and $5 and $10",
+            "5$x$",
+            "$x$5",
+            "a <span></span> b",
+            "5<span></span>$5",
+        ] {
+            let back = parse_file(&format!("{words}\n"), "t", None);
+            assert_eq!(back.blocks[0].text.text, words);
+            assert!(formulas(&back).is_empty(), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_formula_beside_a_date_chip_reads_back() {
+        let chip = InlineKind::Reminder(InlineReminder {
+            expire: 1_761_200_000_000,
+            notify: 1_761_199_700_000,
+            should_notify: false,
+            whole_day: true,
+        });
+        let mut text = RichText::default();
+        for k in [chip, InlineKind::Equation("x".into())] {
+            let marks = Marks {
+                inline: Some(crate::docxml::to_inline(k)),
+                ..Default::default()
+            };
+            text.push("\u{FFFC}", marks);
+        }
+        let doc = Document {
+            blocks: vec![Block::new(BlockKind::Text, text)],
+            ..Default::default()
+        };
+        let md = write_file(&doc, "", None);
+        assert_eq!(formulas(&parse_file(&md, "t", None)), ["x"], "{md}");
+    }
+
+    /// Found by the format fuzzer: an empty formula, written as nothing, still set the runs
+    /// either side apart, and two code spans ran together.
+    #[test]
+    fn an_empty_equation_splits_no_runs() {
+        let (md, _) = file_of("<code>a</code><latex/><code>b</code>");
+        assert_eq!(md, "`ab`\n");
+    }
+
+    /// Found by the format fuzzer: a line of inline code with a break, three backticks long,
+    /// read back as a code block.
+    #[test]
+    fn code_over_lines_is_a_span_to_each() {
+        let (md, _) = file_of("<code>a<br/>b</code>");
+        assert_eq!(md, "`a`\\\n`b`\n");
+        // (a break at an end stays outside the marks around the code)
+        file_of("<b><code><br/>a</code></b>");
+        file_of("<em><code>a<br/></code></em>");
+        let typed = |doc: &mut Document| doc.blocks[0].text.push(" 改", Marks::default());
+        let out = preserved("` x\\\n``a`b`` z\n", typed);
+        assert_eq!(
+            parse_file(&out, "t", None).blocks[0].kind,
+            BlockKind::Text,
+            "{out}"
+        );
+    }
+
+    /// Found by the format fuzzer: an edited formula line joined, by one line break, a paragraph
+    /// ending in a backslash, which made it a break of that paragraph.
+    #[test]
+    fn an_edit_under_a_line_ending_in_a_backslash_adds_no_break() {
+        let out = preserved("see www.example.org\\\n$$y$$\n\nend\n", |doc| {
+            doc.blocks[1].text.push(" 改", Marks::default())
+        });
+        assert_eq!(out, "see www.example.org\\\n\n$y$ 改\n\nend\n");
+    }
+
+    /// Found by the format fuzzer: an address ran on into the wiki link written after it.
+    #[test]
+    fn an_address_ends_before_a_wiki_link() {
+        preserved("www.example.org#a\\.[[页]]\n", |doc| {
+            doc.blocks[0].text.push(" 改", Marks::default())
+        });
+    }
+
+    /// Found by the format fuzzer: a space kept at a line's end, `&#32;`, was read as part of
+    /// the address before it.
+    #[test]
+    fn an_address_ends_before_a_kept_space() {
+        let (md, back) = file_of("see www.example.org <br/>next");
+        assert_eq!(
+            back.blocks[0].text.text, "see www.example.org \nnext",
+            "{md}"
+        );
+    }
+
+    /// Found by the format fuzzer: a `$` in a formula's own source closed its `$…$` early.
+    #[test]
+    fn a_formula_with_a_dollar_of_its_own_reads_back() {
+        let tex = "\\text{if $x$} y";
+        let (md, back) = file_of(&format!("so <latex>{tex}</latex> holds"));
+        assert_eq!(md, format!("so $${tex}$$ holds\n"));
+        assert_eq!(formulas(&back), [tex]);
+        // alone in its paragraph, as a display one; wrapped in dollars, as before
+        let (md, back) = file_of(&format!("<latex>{tex}</latex>"));
+        assert_eq!(md, format!("$$\n{tex}\n$$\n"));
+        assert_eq!(formulas(&back), [tex]);
+        let doc = crate::docxml::parse("<title></title><p>so <latex>$x$</latex></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(formulas(&parse_file(&md, "t", None)), ["x"], "{md}");
+    }
+
+    /// A display formula closed after its last words lost that line when read.
+    #[test]
+    fn a_display_formulas_closing_line_keeps_its_words() {
+        for (md, tex) in [
+            ("$$\nalpha\nbravo$$\n", "alpha\nbravo"),
+            ("$$x=1\ny=2\nz=3 $$\n", "x=1\ny=2\nz=3"),
+        ] {
+            assert_eq!(formulas(&parse_file(md, "t", None)), [tex]);
+        }
     }
 }

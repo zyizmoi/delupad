@@ -727,6 +727,12 @@ pub(crate) fn start() {
     });
 }
 
+/// Whether a change is still on its way to the browser's storage (`__delu.unsaved`).
+#[cfg(feature = "debug-api")]
+pub(crate) fn pending() -> bool {
+    vfs::has_changes() || state(|s| s.flushing || s.saving_all || !s.held.is_empty())
+}
+
 /// Saves what changed since the last save. Asked while another save runs, it runs again
 /// right after it, so the last edits before a tab closes are not left for a timer.
 async fn flush() {
