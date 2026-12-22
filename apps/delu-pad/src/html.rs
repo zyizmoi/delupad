@@ -1,9 +1,12 @@
 //! Document → one self-contained HTML page (images inlined as data URIs,
 //! equations as MathML). WebKit lays it out for 下载为 → PDF and 打印.
+//! [`share_page`] is the same page as a share link sends it: it leaves out what the link
+//! must not carry and fits a phone.
 
 use crate::model::*;
 use crate::theme;
 use gpui::Hsla;
+use std::cell::RefCell;
 use std::fmt::Write;
 
 pub struct Options<'a> {
@@ -75,9 +78,84 @@ a { color: #0f5492; text-decoration: underline; text-underline-offset: 2px; }
 .bgb { border-radius: 3px; margin: 0 -7px; padding: 9px 7px; }
 "#;
 
+/// What only the shared page needs: it is read on screens of every width, in a frame of its own.
+const SHARE_CSS: &str = r#"
+body { max-width: 720px; margin: 0 auto; padding: 40px 24px 64px; font-family: -apple-system, "SF Pro Text", system-ui, "Segoe UI", Roboto, "PingFang SC", sans-serif; }
+.scroll { overflow-x: auto; margin: 16px 0; }
+.scroll table { max-width: none; margin: 0; }
+.mathb { overflow-x: auto; }
+footer { margin-top: 64px; font-size: 13px; line-height: 20px; color: #737477; text-align: center; }
+@media (max-width: 600px) {
+  body { padding: 20px 16px 48px; }
+  .grid { flex-direction: column; gap: 0; }
+  .col { flex: none !important; }
+  .cover { height: 140px; }
+}
+"#;
+
+/// The narrowest a shared table's column gets before the table scrolls sideways.
+const SHARE_COLUMN: usize = 110;
+
 /// The document as a standalone page, always in the light colours (it is printed or opened elsewhere).
 pub fn to_html(doc: &Document, opts: &Options) -> String {
-    crate::theme::light(|| page(doc, opts))
+    crate::theme::light(|| page(doc, opts, None))
+}
+
+/// Why a note cannot be shared as it is.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the Share link screen calls this next")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShareRefused {
+    /// It still holds two clashing versions from sync.
+    Clash,
+}
+
+/// A note as a share link sends it.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the Share link screen calls this next")
+)]
+#[derive(Debug)]
+pub(crate) struct Shareable {
+    pub page: delu_share::Page,
+    /// Pictures that show a placeholder: not on this device, or not readable.
+    pub missing: usize,
+}
+
+/// The note and its pictures, and nothing else: no list of sub-pages (it names other notes),
+/// no address of a picture on the web (the reader's browser fetches nothing), and pictures
+/// only as [`page_picture`](crate::page_picture) lets them out. Properties and comments are
+/// not part of a [`Document`], so they cannot get in.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the Share link screen calls this next")
+)]
+pub(crate) fn share_page(doc: &Document) -> Result<Shareable, ShareRefused> {
+    let shared = RefCell::new(Shared::default());
+    let opts = Options { sub_pages: &[] };
+    let html = crate::theme::light(|| page(doc, &opts, Some(&shared)));
+    let Shared {
+        pictures,
+        missing,
+        clash,
+    } = shared.into_inner();
+    if clash {
+        return Err(ShareRefused::Clash);
+    }
+    Ok(Shareable {
+        page: delu_share::Page { html, pictures },
+        missing,
+    })
+}
+
+/// What a shared page gathers while it is written.
+#[derive(Default)]
+struct Shared {
+    pictures: Vec<delu_share::Picture>,
+    missing: usize,
+    clash: bool,
 }
 
 /// Total base64 bytes inlined into one export (A14-01): past this, images
@@ -85,17 +163,33 @@ pub fn to_html(doc: &Document, opts: &Options) -> String {
 /// without bound (each source already has its own 20 MiB read cap).
 const IMAGE_BUDGET: usize = 32 * 1024 * 1024;
 
-fn page(doc: &Document, opts: &Options) -> String {
+fn page(doc: &Document, opts: &Options, shared: Option<&RefCell<Shared>>) -> String {
     let title = crate::settings::display_title(&doc.title.text);
+    let w = Writer {
+        opts,
+        headings: crate::editor::core::heading_orders(&doc.blocks),
+        budget: std::cell::Cell::new(IMAGE_BUDGET),
+        shared,
+    };
     let mut out = String::new();
+    // A shared page states no language: a wrong one misleads screen readers. Its links open a
+    // new tab, out of the frame it is read in.
+    let (lang, imgs, head, style) = match shared {
+        None => (" lang=\"zh-CN\"", "data: https:", "", ""),
+        Some(_) => (
+            "",
+            "data:",
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><base target=\"_blank\">",
+            SHARE_CSS,
+        ),
+    };
     let _ = write!(
         out,
-        "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: https:; style-src 'unsafe-inline'\"><title>{}</title><style>{CSS}</style></head><body>",
+        "<!DOCTYPE html>\n<html{lang}><head><meta charset=\"utf-8\">{head}<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src {imgs}; style-src 'unsafe-inline'\"><title>{}</title><style>{CSS}{style}</style></head><body>",
         esc(&title)
     );
-    let budget = std::cell::Cell::new(IMAGE_BUDGET);
     if let Some(c) = &doc.cover
-        && let Some(uri) = data_uri(&c.src, None, &budget)
+        && let Some(uri) = w.picture(&c.src, None)
     {
         let _ = write!(
             out,
@@ -106,12 +200,10 @@ fn page(doc: &Document, opts: &Options) -> String {
         let _ = write!(out, "<div class=\"icon\">{}</div>", esc(i));
     }
     let _ = write!(out, "<h1 class=\"title\">{}</h1>", esc(&title));
-    let w = Writer {
-        opts,
-        headings: crate::editor::core::heading_orders(&doc.blocks),
-        budget,
-    };
     w.blocks(&doc.blocks, 0, &mut out);
+    if shared.is_some() {
+        out.push_str("<footer>Shared with Delupad</footer>");
+    }
     out.push_str("</body></html>\n");
     out
 }
@@ -121,9 +213,41 @@ struct Writer<'a> {
     headings: rustc_hash::FxHashMap<BlockId, String>,
     /// Remaining inlined-image bytes for this page (see [`IMAGE_BUDGET`]).
     budget: std::cell::Cell<usize>,
+    /// Set for the page a share link sends.
+    shared: Option<&'a RefCell<Shared>>,
 }
 
 impl Writer<'_> {
+    /// What to put where a picture goes: its data URI, or on a shared page its number, the
+    /// bytes going beside the page.
+    fn picture(&self, src: &str, crop: Option<[f32; 4]>) -> Option<String> {
+        let Some(shared) = self.shared else {
+            return data_uri(src, crop, &self.budget);
+        };
+        let mut shared = shared.borrow_mut();
+        let cleaned = match picture_source(src) {
+            Source::Bytes(bytes) => crate::page_picture::for_page(&bytes, crop),
+            Source::Web | Source::Gone => None,
+        };
+        let Some((mime, bytes)) = cleaned else {
+            shared.missing += 1;
+            return None;
+        };
+        let picture = delu_share::Picture {
+            mime: mime.to_string(),
+            bytes,
+        };
+        let n = shared
+            .pictures
+            .iter()
+            .position(|p| *p == picture)
+            .unwrap_or_else(|| {
+                shared.pictures.push(picture);
+                shared.pictures.len() - 1
+            });
+        Some(delu_share::picture_ref(n))
+    }
+
     fn blocks(&self, list: &[Block], depth: usize, out: &mut String) {
         for (i, b) in list.iter().enumerate() {
             self.block(b, list, i, depth, out);
@@ -131,6 +255,11 @@ impl Writer<'_> {
     }
 
     fn block(&self, b: &Block, siblings: &[Block], idx: usize, depth: usize, out: &mut String) {
+        if let Some(shared) = self.shared
+            && holds_clash_token(b)
+        {
+            shared.borrow_mut().clash = true;
+        }
         // A block background wraps the block and its children.
         match b
             .bg
@@ -286,7 +415,7 @@ impl Writer<'_> {
                 ..
             } => {
                 let _ = write!(out, "<div class=\"img\"{align}>");
-                match data_uri(src, *crop, &self.budget) {
+                match self.picture(src, *crop) {
                     Some(uri) => out.push_str(&image(&uri, *width)),
                     None => {
                         let _ = write!(
@@ -359,6 +488,8 @@ impl Writer<'_> {
                 }
                 out.push_str("</div>");
             }
+            // It prints other notes' names, which a shared page does not carry.
+            BlockKind::SubPageList if self.shared.is_some() => {}
             BlockKind::SubPageList => {
                 out.push_str("<div class=\"subpages\">");
                 for t in self.opts.sub_pages {
@@ -403,9 +534,15 @@ impl Writer<'_> {
 
     fn table(&self, t: &Table, out: &mut String) {
         let total: f32 = t.col_widths.iter().sum();
+        // on a shared page a table too wide for the screen scrolls sideways
+        let narrowest = self.shared.map(|_| {
+            out.push_str("<div class=\"scroll\">");
+            format!(";min-width:{}px", t.ncols() * SHARE_COLUMN)
+        });
         // a table nobody sized fills the page (`Table::fits`), its columns shared equally
         if t.fits() {
-            let _ = write!(out, "<table style=\"width:100%\"><colgroup>");
+            let narrowest = narrowest.unwrap_or_default();
+            let _ = write!(out, "<table style=\"width:100%{narrowest}\"><colgroup>");
             for _ in &t.col_widths {
                 let _ = write!(out, "<col style=\"width:{:.4}%\">", 100. / t.ncols() as f32);
             }
@@ -456,6 +593,19 @@ impl Writer<'_> {
             out.push_str("</tr>");
         }
         out.push_str("</table>");
+        if self.shared.is_some() {
+            out.push_str("</div>");
+        }
+    }
+}
+
+/// Whether `b` holds a sync clash marker, as its own block or within its words. Code that
+/// quotes one is code.
+fn holds_clash_token(b: &Block) -> bool {
+    match &b.kind {
+        BlockKind::Code { .. } => false,
+        BlockKind::Raw { xml, .. } => xml.contains(delu_sync::CLASH_OPEN),
+        _ => b.text.text.contains(delu_sync::CLASH_OPEN),
     }
 }
 
@@ -484,16 +634,19 @@ fn css_url_escape(src: &str) -> String {
     out
 }
 
-/// An image source as a data URI: local files, and remote images already
-/// downloaded for display, both as [`page_picture`](crate::page_picture) lets them out.
-/// Other remote images stay links (escaped for the CSS/attribute contexts
-/// they land in) unless cropped, since a link cannot be cut. `budget` is the
-/// page's remaining inlined bytes: past it, `None` (the caller shows the
-/// placeholder).
-fn data_uri(src: &str, crop: Option<[f32; 4]>, budget: &std::cell::Cell<usize>) -> Option<String> {
+/// What an image source points at.
+enum Source {
+    /// A picture on this device: in the note, in the library or already downloaded.
+    Bytes(Vec<u8>),
+    /// On the web and not downloaded.
+    Web,
+    Gone,
+}
+
+fn picture_source(src: &str) -> Source {
     use base64::Engine;
     if src.starts_with("data:") {
-        let encoded = [
+        let decoded = [
             "data:image/png;base64,",
             "data:image/jpeg;base64,",
             "data:image/jpg;base64,",
@@ -502,14 +655,14 @@ fn data_uri(src: &str, crop: Option<[f32; 4]>, budget: &std::cell::Cell<usize>) 
             "data:image/bmp;base64,",
         ]
         .iter()
-        .find_map(|prefix| src.strip_prefix(prefix))?;
-        if encoded.len() > 28 * 1024 * 1024 {
-            return None;
-        }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .ok()?;
-        return inline_picture(&bytes, crop, budget);
+        .find_map(|prefix| src.strip_prefix(prefix))
+        .filter(|encoded| encoded.len() <= 28 * 1024 * 1024)
+        .and_then(|encoded| {
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .ok()
+        });
+        return decoded.map_or(Source::Gone, Source::Bytes);
     }
     let remote = src.starts_with("http://") || src.starts_with("https://");
     let path = if remote {
@@ -517,12 +670,25 @@ fn data_uri(src: &str, crop: Option<[f32; 4]>, budget: &std::cell::Cell<usize>) 
     } else {
         crate::store::export_path(src)
     };
-    let Some(bytes) = path.and_then(|p| crate::store::read_bounded(&p, 20 * 1024 * 1024).ok())
-    else {
-        return (remote && crate::editor::image::valid_crop(crop).is_none())
-            .then(|| css_url_escape(src));
-    };
-    inline_picture(&bytes, crop, budget)
+    match path.and_then(|p| crate::store::read_bounded(&p, 20 * 1024 * 1024).ok()) {
+        Some(bytes) => Source::Bytes(bytes),
+        None if remote => Source::Web,
+        None => Source::Gone,
+    }
+}
+
+/// An image source as a data URI, as [`page_picture`](crate::page_picture) lets it out.
+/// A web image not downloaded stays a link (escaped for the CSS/attribute contexts it lands
+/// in) unless cropped, since a link cannot be cut. `budget` is the page's remaining inlined
+/// bytes: past it, `None` (the caller shows the placeholder).
+fn data_uri(src: &str, crop: Option<[f32; 4]>, budget: &std::cell::Cell<usize>) -> Option<String> {
+    match picture_source(src) {
+        Source::Bytes(bytes) => inline_picture(&bytes, crop, budget),
+        Source::Web => crate::editor::image::valid_crop(crop)
+            .is_none()
+            .then(|| css_url_escape(src)),
+        Source::Gone => None,
+    }
 }
 
 fn inline_picture(
@@ -851,6 +1017,227 @@ mod tests {
             image::load_from_memory(&out).unwrap().to_rgb8(),
             image::load_from_memory(&jpeg).unwrap().to_rgb8()
         );
+    }
+
+    fn shared(blocks: Vec<Block>) -> Shareable {
+        share_page(&Document {
+            title: RichText::plain("T"),
+            blocks,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    fn picture_block(src: &str, crop: Option<[f32; 4]>) -> Block {
+        Block::new(
+            BlockKind::Image {
+                src_kind: "src".into(),
+                src: src.into(),
+                width: None,
+                height: None,
+                caption: None,
+                crop,
+            },
+            RichText::default(),
+        )
+    }
+
+    #[test]
+    fn a_shared_page_names_no_other_notes() {
+        let out = shared(vec![Block::new(
+            BlockKind::SubPageList,
+            RichText::default(),
+        )]);
+        assert!(
+            !out.page.html.contains("class=\"subpages\""),
+            "{}",
+            out.page.html
+        );
+    }
+
+    /// The reader's browser is never sent to another server for a picture.
+    #[test]
+    fn a_shared_page_fetches_no_picture_from_the_web() {
+        let out = share_page(&Document {
+            title: RichText::plain("T"),
+            cover: Some(Cover {
+                src: "https://e.x/cover.png".into(),
+                x: 0.,
+                y: 0.,
+            }),
+            blocks: vec![picture_block("https://e.x/never-downloaded.png", None)],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!out.page.html.contains("e.x/"), "{}", out.page.html);
+        assert!(
+            out.page.html.contains("Image unavailable") || out.page.html.contains("图片不可用")
+        );
+        assert!(out.page.html.contains("img-src data:;"));
+        assert_eq!((out.missing, out.page.pictures.len()), (2, 0));
+    }
+
+    #[test]
+    fn a_shared_page_fits_a_phone() {
+        let cell = || TableCell {
+            blocks: vec![Block::new(BlockKind::Text, RichText::plain("x"))],
+            bg: None,
+            valign: None,
+            colspan: 1,
+            rowspan: 1,
+        };
+        let table = Table {
+            col_widths: vec![300.; 4],
+            header_rows: 0,
+            header_col: false,
+            caption: None,
+            rows: vec![(0..4).map(|_| cell()).collect()],
+        };
+        let html = shared(vec![Block::new(
+            BlockKind::Table(table),
+            RichText::default(),
+        )])
+        .page
+        .html;
+        assert!(html.contains("name=\"viewport\""), "{html}");
+        assert!(html.contains("@media (max-width: 600px)"));
+        assert!(html.contains("<div class=\"scroll\"><table"));
+        assert!(html.contains("</table></div>"));
+    }
+
+    #[test]
+    fn pictures_go_beside_a_shared_page_each_once() {
+        let red = data_uri_of("image/png", &two_colours(image::ImageFormat::Png));
+        let out = shared(vec![
+            picture_block(&red, None),
+            picture_block(&red, None),
+            picture_block(&red, Some([0., 0., 0.5, 1.])),
+        ]);
+        assert_eq!(out.page.pictures.len(), 2);
+        assert_eq!(out.page.html.matches("src=\"delu:0\"").count(), 2);
+        assert!(out.page.html.contains("src=\"delu:1\""));
+        assert!(!out.page.html.contains("base64"));
+    }
+
+    #[test]
+    fn a_note_with_two_clashing_versions_is_not_shared() {
+        for blocks in [
+            delu_doc::markdown::parse_file(
+                "<!-- delu-clash -->\nmine\n<!-- delu-clash-also -->\ntheirs\n<!-- /delu-clash -->\n",
+                "T",
+                None,
+            )
+            .blocks,
+            vec![Block::new(
+                BlockKind::Text,
+                RichText::plain("a <!-- delu-clash -->b<!-- delu-clash-also -->c<!-- /delu-clash -->"),
+            )],
+        ] {
+            let doc = Document {
+                title: RichText::plain("T"),
+                blocks,
+                ..Default::default()
+            };
+            assert_eq!(share_page(&doc).unwrap_err(), ShareRefused::Clash);
+        }
+    }
+
+    #[test]
+    fn a_script_in_a_note_stays_words() {
+        let html = shared(vec![
+            Block::new(
+                BlockKind::Text,
+                RichText::plain("<script>alert(1)</script><img src=x onerror=alert(2)>"),
+            ),
+            Block::new(
+                BlockKind::Raw {
+                    tag: "iframe".into(),
+                    xml: "<iframe url=\"javascript:alert(3)\"/>".into(),
+                },
+                RichText::default(),
+            ),
+        ])
+        .page
+        .html;
+        assert!(
+            !html.contains("<script") && !html.contains("<img"),
+            "{html}"
+        );
+        assert!(!html.contains("javascript:"), "{html}");
+    }
+
+    /// A note with a secret in every place a link does not share gives none of them away,
+    /// neither on the page, nor in its pictures, nor in what the server is sent.
+    #[test]
+    fn a_shared_note_full_of_secrets_gives_none_away() {
+        use delu_share::{LinkId, Opening, ReadingKey, seal_page};
+        let markdown = "---\nid: DECOY-ID\nclient: DECOY-PROPERTY\ntags: [DECOY-TAG]\n---\n\
+            Some [[DECOY-TARGET|shown words]] and [a file](../DECOY-FOLDER/other.md), \
+            [another](file:///Users/DECOY-USER/x) and [a script](javascript:DECOY). ^DECOY-BLOCK\n\n\
+            ![web](https://e.x/DECOY-WEB.png?token=DECOY-TOKEN)\n";
+        let mut doc = delu_doc::markdown::parse_file(markdown, "T", None);
+        doc.blocks.extend(
+            delu_doc::docxml::parse(
+                "<title>T</title>\n<p>See <cite type=\"doc\" doc-id=\"DECOY-PATH\">a note</cite></p>\n",
+            )
+            .unwrap()
+            .blocks,
+        );
+        doc.cover = Some(Cover {
+            src: "https://e.x/DECOY-COVER.png".into(),
+            x: 0.,
+            y: 0.,
+        });
+        doc.blocks
+            .push(Block::new(BlockKind::SubPageList, RichText::default()));
+        doc.blocks.push(Block::new(
+            BlockKind::File(FileBlock {
+                src_kind: "path".into(),
+                src: "DECOY-DIR/report.pdf".into(),
+                name: "report.pdf".into(),
+                view: FileView::Card,
+            }),
+            RichText::default(),
+        ));
+        // A photo with a location, and a picture whose green half is cut away.
+        let jpeg = two_colours(image::ImageFormat::Jpeg);
+        let note = b"Exif\0\0MM\0*\0\0\0\x08\0\0DECOY-GPS-DECOY-CAMERA";
+        let mut tagged = jpeg[..2].to_vec();
+        tagged.extend_from_slice(&[0xFF, 0xE1]);
+        tagged.extend_from_slice(&(note.len() as u16 + 2).to_be_bytes());
+        tagged.extend_from_slice(note);
+        tagged.extend_from_slice(&jpeg[2..]);
+        doc.blocks
+            .push(picture_block(&data_uri_of("image/jpeg", &tagged), None));
+        doc.blocks.push(picture_block(
+            &data_uri_of("image/png", &two_colours(image::ImageFormat::Png)),
+            Some([0., 0., 0.5, 1.]),
+        ));
+
+        let out = share_page(&doc).unwrap();
+        let mut rng = delu_ports::SequenceRandomSource::new((0..=250).collect());
+        let link = LinkId::random(&mut rng).unwrap();
+        let key = ReadingKey::random(&mut rng).unwrap();
+        let sealed = seal_page(&mut rng, &key, link, &out.page).unwrap();
+        let mut opening = Opening::new(&key, link, &sealed.manifest).unwrap();
+        for (id, bytes) in &sealed.pieces {
+            opening.add(*id, bytes).unwrap();
+        }
+        let read = opening.page().unwrap();
+
+        let decoy = |bytes: &[u8]| bytes.windows(5).any(|w| w == b"DECOY");
+        for said in ["shown words", "a file", "a note", "report.pdf"] {
+            assert!(read.contains(said), "{said}: {read}");
+        }
+        assert!(!decoy(read.as_bytes()), "{read}");
+        assert_eq!(out.page.pictures.len(), 2);
+        for picture in &out.page.pictures {
+            assert!(!decoy(&picture.bytes));
+        }
+        let cut = image::load_from_memory(&out.page.pictures[1].bytes).unwrap();
+        assert!(cut.to_rgb8().pixels().all(|p| p[0] > 200 && p[1] < 60));
+        assert!(!decoy(&sealed.manifest));
+        assert!(!sealed.manifest.windows(11).any(|w| w == b"shown words"));
     }
 
     #[test]
