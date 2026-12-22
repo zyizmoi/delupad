@@ -3,6 +3,7 @@
 
 use crate::app::{RowMenu, View, Workspace};
 use crate::delu_theme::{self as delu, Token};
+use crate::design::focus::HoldsFocus as _;
 use crate::store::Entry;
 use crate::ui::{TipExt, TitleBarExt, icon};
 use gpui::{prelude::FluentBuilder, *};
@@ -892,7 +893,7 @@ impl Workspace {
                 if is_doc {
                     w.tree_cursor = Some(open_id.clone());
                     if folder {
-                        window.focus(&w.focus, cx);
+                        w.focus_tree(window, cx);
                     }
                 }
                 if folder {
@@ -980,6 +981,7 @@ impl Workspace {
                 Button::ghost(SharedString::from(format!("dl-add-{key}-{id}")))
                     .sized(ButtonSize::Xs)
                     .on_wash()
+                    .pointer_only()
                     .relative()
                     .has_popup()
                     .selected(add_open)
@@ -1018,6 +1020,7 @@ impl Workspace {
                 Button::ghost(SharedString::from(format!("dl-more-{key}-{id}")))
                     .sized(ButtonSize::Xs)
                     .on_wash()
+                    .pointer_only()
                     .relative()
                     .has_popup()
                     .selected(more_open)
@@ -1402,8 +1405,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.sync_sidebar_state(cx);
-        // the row the keys are on, while the keyboard moved last: its ring and its buttons
-        self.tree_lit = self.tree_ring(window);
         let tops = self.store.shown_tops();
         let active = self.store.active_top();
         let (lib_name, lib_path) = tops
@@ -1414,6 +1415,8 @@ impl Workspace {
             .unwrap_or_default();
         let single = tops.len() <= 1;
         self.sync_sidebar_model(single);
+        // the row the keys are on, while the keyboard moved last: its ring and its buttons
+        self.tree_lit = self.tree_ring(window);
         let files = self.sidebar_model.files;
         let ink3 = c(Token::Ink3);
         let header = self.shell_sidebar_head(cx);
@@ -1421,6 +1424,7 @@ impl Workspace {
         // library switcher
         let vault = div()
             .id("dl-vault")
+            .debug_selector(|| "dl-vault".into())
             .flex_none()
             .mx(px(8.))
             .mt(px(4.))
@@ -1454,7 +1458,7 @@ impl Workspace {
         let vault = div()
             .relative()
             .flex_none()
-            .child(self.library_trigger(vault, cx));
+            .child(self.library_trigger(vault, window, cx));
 
         // search
         let search = div()
@@ -1528,15 +1532,22 @@ impl Workspace {
             .flex_col()
             .gap(px(1.))
             .px(px(8.))
-            .child(self.new_note_row("sb-new-note", window, cx))
-            .child(self.quick_row(Quick::Today, None, cx))
-            .child(self.quick_row(Quick::Inbox, (inbox_n > 0).then_some(inbox_n), cx))
-            .child(self.quick_row(Quick::Pinned, None, cx));
+            .child(self.new_note_row("sb-new-note", window, cx));
+        for (kind, n) in [
+            (Quick::Today, None),
+            (Quick::Inbox, (inbox_n > 0).then_some(inbox_n)),
+            (Quick::Pinned, None),
+        ] {
+            let row = self.quick_row(kind, n, cx);
+            quick_rows = quick_rows.child(crate::design::focus::control(
+                row, 6., false, false, false, window, cx,
+            ));
+        }
 
         // Unfiled voice notes: a row under Pinned, hidden at 0 (spec §7.6)
         if self.voice.unfiled_count > 0 {
-            quick_rows = quick_rows.child(
-                self.shell_row(
+            let row = self
+                .shell_row(
                     "voice",
                     "unfiled",
                     "Unfiled".into(),
@@ -1548,8 +1559,10 @@ impl Workspace {
                     None,
                     cx,
                 )
-                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| w.voice_show_unfiled(cx))),
-            );
+                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| w.voice_show_unfiled(cx)));
+            quick_rows = quick_rows.child(crate::design::focus::control(
+                row, 6., false, false, false, window, cx,
+            ));
         }
         let graph_active = self.view == View::Graph;
         let graph_row = self
@@ -1580,7 +1593,15 @@ impl Workspace {
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
             }));
-        quick_rows = quick_rows.child(graph_row);
+        quick_rows = quick_rows.child(crate::design::focus::control(
+            graph_row, 6., false, false, false, window, cx,
+        ));
+
+        // the tree's one Tab stop, while it has a row to land on
+        let tree_stop = self
+            .tree_focus
+            .clone()
+            .tab_stop(!self.sidebar_model.rows.is_empty() || !self.refused.is_empty());
 
         // Notes: one virtual list. The tree's rows are flattened in the model
         // (`sidebar_model.rs`), so a frame builds the rows in view and no more, whatever the library's size.
@@ -1625,6 +1646,9 @@ impl Workspace {
                                         .text_color(ink3)
                                         .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
                                         .child(format!("Show all {n}"))
+                                        .when(w.tree_lit.as_deref() == Some(r.id.as_str()), |d| {
+                                            d.relative().child(crate::design::focus::inset_ring(6.))
+                                        })
                                         .on_click({
                                             let fid = r.id.trim_start_matches("more:").to_string();
                                             cx.listener(move |w, _: &ClickEvent, _, cx| {
@@ -1657,7 +1681,7 @@ impl Workspace {
                                                 w.expanded.insert(fold_id.clone());
                                             }
                                             w.tree_cursor = Some(fold_id.clone());
-                                            window.focus(&w.focus, cx);
+                                            w.focus_tree(window, cx);
                                             cx.notify();
                                         }))
                                         .into_any_element();
@@ -1835,9 +1859,19 @@ impl Workspace {
             .child(search)
             .child(quick_rows)
             .child(Self::shell_label("Notes"))
-            .child(div().relative().flex_1().min_h_0().child(list).child(
-                crate::design::scroll::bar("doc-list", &scroll.0.borrow().base_handle, 0.),
-            ))
+            .child(
+                div()
+                    .holds_blank(&tree_stop)
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .child(crate::design::scroll::bar(
+                        "doc-list",
+                        &scroll.0.borrow().base_handle,
+                        0.,
+                    )),
+            )
             .child(footer)
             .into_any_element()
     }
@@ -2173,10 +2207,12 @@ impl Workspace {
     pub(crate) fn library_trigger(
         &self,
         el: Stateful<Div>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let rec = self.shell.lib_bounds.clone();
-        el.relative()
+        let el = el
+            .relative()
             .cursor_pointer()
             .child(
                 canvas(move |b, _, _| rec.set(Some(b)), |_, _, _, _| {})
@@ -2186,7 +2222,8 @@ impl Workspace {
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.shell.lib_open = !w.shell.lib_open;
                 cx.notify();
-            }))
+            }));
+        crate::design::focus::control(el, 6., false, false, false, window, cx)
     }
 
     /// A library picked from the sidebar's menu: it is the one in front from here on.

@@ -278,10 +278,21 @@ pub fn control(
     }
     let positioned = e.style().position.is_some();
     // a button that shows on hover only (a row's 「…」 and "+") shows while it has the keys
+    let ring = own_ring(&mut e, r);
     e.when(!positioned, |d| d.relative())
         .opacity(1.)
         .when(bordered, |d| d.border_color(super::color::ring()))
-        .child(ring(r))
+        .child(ring)
+}
+
+/// A control's ring: outside its box, or just inside when the box clips what lies outside it (a
+/// row with a long title).
+fn own_ring(e: &mut Stateful<Div>, r: f32) -> Div {
+    if e.style().overflow.x == Some(Overflow::Hidden) {
+        inset_ring(r)
+    } else {
+        ring(r)
+    }
 }
 
 /// Whether the control `id` (`control`) has the keys with its ring showing.
@@ -994,7 +1005,8 @@ pub fn member(
         return e;
     }
     let positioned = e.style().position.is_some();
-    e.when(!positioned, |d| d.relative()).child(ring(r))
+    let ring = own_ring(&mut e, r);
+    e.when(!positioned, |d| d.relative()).child(ring)
 }
 
 #[cfg(test)]
