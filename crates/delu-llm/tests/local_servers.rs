@@ -884,7 +884,7 @@ async fn error_bodies_map_without_panic_or_retry_storm() {
         Err(LlmError::Unavailable { status: 503 }),
         "queue-full busy is unavailable, retryable"
     );
-    assert_eq!(run("badkey").await, Err(LlmError::Auth));
+    assert_eq!(run("badkey").await, Err(LlmError::KeyRefused));
     assert_eq!(
         run("gone").await,
         Err(LlmError::ModelGone {

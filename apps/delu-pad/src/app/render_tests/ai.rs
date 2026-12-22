@@ -8,9 +8,10 @@
 )]
 use super::{
     PermGuard, SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw,
-    fake_bridge_http, finger, full_return_press, held_key_press, long_note, mock_bridge,
-    note_markdown, note_snapshot, open_files, open_with_note, open_with_text, ready_remote,
-    ready_remote_as, select_text, select_words, text_block, text_blocks, without_id_block,
+    fake_bridge_http, fake_bridge_http_with, finger, full_return_press, held_key_press, long_note,
+    mock_bridge, note_markdown, note_snapshot, open_files, open_with_note, open_with_text,
+    ready_remote, ready_remote_as, select_text, select_words, text_block, text_blocks,
+    without_id_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -1012,6 +1013,61 @@ fn note_line(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Strin
         let key = w.reader.note_key().expect("a note").to_owned();
         w.reader.errors.get(&key).cloned()
     })
+}
+
+/// A provider that turns the key down is said to have refused it, on the note's line and on the
+/// bar: never "Add a key", which is for when there is no key to send.
+#[gpui::test]
+fn check_me_says_the_provider_refused_the_key(cx: &mut TestAppContext) {
+    let (ws, cx) = open_on_ollama(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_results([Err(
+        delu_ai::LlmError::KeyRefused,
+    )]));
+    install_local_mock(cx, &ws, mock.clone());
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    assert_eq!(
+        note_line(&ws, cx).as_deref(),
+        Some("The provider refused your key. Replace it in Settings \u{203a} Delu AI.")
+    );
+    let tip = ws.read_with(cx, |w, cx| w.reader.bar_status(cx, ws.entity_id()).tip);
+    assert!(tip.starts_with("The provider refused your key"), "{tip:?}");
+}
+
+/// A key refused by a run stays refused on record, so the row still says so after a restart
+/// instead of Connected. An answered run takes it back.
+#[gpui::test]
+fn a_refused_key_is_not_connected_after_a_restart(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, StatusState};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let fakes = fake_bridge_http_with(
+        &ws,
+        cx,
+        std::sync::Arc::new(delu_ai::MockLlm::with_results([Err(
+            delu_ai::LlmError::KeyRefused,
+        )])),
+    );
+    yes_after_silence(cx, &ws, &fakes);
+    assert_eq!(check_me_and_wait(&ws, cx, &fakes.0), 1);
+    let prefs = crate::settings::prefs().reader;
+    assert!(prefs.key_refused(Provider::Anthropic), "kept on record");
+    // as after a restart: this session's checks are gone, the record stays
+    cx.update(|_, cx| crate::delu_settings::forget_key_checks_for_test(cx));
+    // the row is read by the settings page
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Reader, cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    let shown = cx
+        .update(|_, cx| crate::delu_settings::status_state(cx, &prefs, Some(Provider::Anthropic)));
+    assert_eq!(shown, StatusState::Refused);
 }
 
 /// H4: a server still loading its model is said on the status line.

@@ -3539,6 +3539,14 @@ impl Workspace {
         if let Err(e) = &result {
             self.reader_note_model_refused(e, cx);
         }
+        // Only an answer or a refusal says anything about the key itself.
+        match &result {
+            Ok(_) => self.reader_note_key_answer(&run.request().model.provider, false, cx),
+            Err(delu_ai::LlmError::KeyRefused) => {
+                self.reader_note_key_answer(&run.request().model.provider, true, cx);
+            }
+            Err(_) => {}
+        }
         let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
         // A used-up plan, a refused key or a gone model leaves a stop in the
         // session (matched against what a call would use, never a switch);
@@ -7233,6 +7241,7 @@ fn llm_error_label(e: &super::bridge::BridgeError) -> &'static str {
             delu_reader::ReaderError::Llm(LlmError::InvalidResponse(_)) => "unreadable",
             delu_reader::ReaderError::Llm(LlmError::Truncated) => "truncated",
             delu_reader::ReaderError::Llm(LlmError::Auth) => "auth",
+            delu_reader::ReaderError::Llm(LlmError::KeyRefused) => "key_refused",
             delu_reader::ReaderError::Llm(LlmError::Network(_)) => "network",
             delu_reader::ReaderError::Llm(LlmError::ModelLoading) => "loading",
             delu_reader::ReaderError::Llm(LlmError::QuotaExceeded(_)) => "quota",

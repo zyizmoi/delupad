@@ -8,6 +8,23 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Fixed
+
+- **Phone: the keyboard toolbar's + no longer eats the word you are typing.** It
+  put a "/" in place of a word the keyboard was still finishing. Right after a
+  word it left a "/" and showed no menu; it now always opens the block menu.
+- **A new note takes the keyboard**, also after you have closed the keyboard or
+  just left the guide.
+- **Phone: dragging a selection up stops at the start of the text** instead of
+  jumping to the end of the title.
+- **Android: key fields keep every letter.** Fast typing or pasting into a hidden
+  field lost about half of it. The keyboard's Enter now does what the button does.
+- **Phone: the field you type in scrolls above the keyboard** in Settings.
+- **A key the provider refuses says so**, on the status line and in Settings, and
+  stays marked as refused after a restart instead of Connected.
+- New note goes into the library picked in the sidebar, not the folder of the
+  page still on screen from another library.
+
 ## [0.2.0-beta.5] - 2026-12-21
 
 *This build replaces `0.2.0-beta.4` (its stamp in Settings → About should read `0.2.0-beta.5` followed by the build time; please include it in every bug report).*
