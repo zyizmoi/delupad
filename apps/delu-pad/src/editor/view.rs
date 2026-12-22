@@ -4221,37 +4221,20 @@ impl Editor {
             .or_else(|| text.as_deref().and_then(|t| self.remembered(t, cx)));
         let html = match &fake {
             Some(f) => f.html.clone(),
-            None if !plain
-                && internal.is_none()
-                && rich_target
-                && !text.as_deref().is_some_and(crate::paste::has_math) =>
-            {
+            None if !plain && internal.is_none() && rich_target => {
                 crate::clipboard::clipboard_html(item.as_ref())
             }
             None => None,
         };
-        let html = html.filter(|_| !plain && rich_target).map(|h| {
-            let mut b = keep(crate::paste::html_to_blocks(&h));
-            super::image::localize_pasted_images(&mut b);
-            b
-        });
-        // HTML that only restates the text (a lone link to it, or the text
-        // itself) pastes as text, so Markdown in it still converts.
-        let restates = |b: &Vec<Block>| match (b.as_slice(), &text) {
-            ([one], Some(t)) => {
-                matches!(one.kind, BlockKind::Text)
-                    && one.children.is_empty()
-                    && one.text.text == t.trim()
-                    && one.text.spans().all(|(_, m)| {
-                        m.link.as_deref().is_none_or(|l| l == t.trim())
-                            && Marks {
-                                link: None,
-                                ..m.clone()
-                            } == Marks::default()
-                    })
-            }
-            _ => false,
-        };
+        // `None`: the plain copy is read (`paste::formatted_blocks` says when).
+        let html = html
+            .filter(|_| !plain && rich_target)
+            .and_then(|h| crate::paste::formatted_blocks(&h, text.as_deref()))
+            .map(|b| {
+                let mut b = keep(b);
+                super::image::localize_pasted_images(&mut b);
+                b
+            });
         if plain {
             // ⌘⇧V: 原样粘贴. Markdown markers stay literal here — `# title`
             // pastes as text, not as a heading. Anything that should become
@@ -4263,7 +4246,6 @@ impl Editor {
             self.core.paste_blocks(b);
         } else if let Some(b) = html.filter(|b| {
             !b.is_empty()
-                && !restates(b)
                 && !(image.is_some() && b.iter().all(|b| matches!(b.kind, BlockKind::Image { .. })))
         }) {
             let remote = super::image::pasted_remote(&b);
