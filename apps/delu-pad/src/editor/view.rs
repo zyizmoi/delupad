@@ -5220,7 +5220,7 @@ impl Editor {
                 if self.text_drag.is_some() {
                     return;
                 }
-                let Some((pos, _)) = self.pos_at(ev.position) else {
+                let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
                     return;
                 };
                 // A long press on already selected text lifts it for a move.
@@ -5240,23 +5240,14 @@ impl Editor {
                     return;
                 }
                 self.touch_lift = false;
-                let text = self
-                    .core
-                    .text_of(pos.block)
-                    .map(|t| t.text.clone())
-                    .unwrap_or_default();
-                if text.is_empty() {
+                if self.core.text_of(pos.block).is_none_or(|t| t.is_empty()) {
                     return;
                 }
                 window.focus(&self.focus, cx);
                 self.goal_x = None;
                 self.slash = None;
                 self.marked = None;
-                let r = self.word_under_pointer(&text, pos, ev.position);
-                self.select(Selection {
-                    anchor: Pos::new(pos.block, r.start),
-                    head: Pos::new(pos.block, r.end),
-                });
+                self.select(self.word_around(pos, at_row_end, ev.position));
                 self.toolbar_hidden = false;
                 self.long_press = true;
                 self.sel_drag = None;
