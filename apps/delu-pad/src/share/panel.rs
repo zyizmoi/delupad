@@ -198,6 +198,9 @@ impl Workspace {
             return body
                 .child(match url {
                     Some(url) => link_row(url, compact, cx),
+                    None if state.read(cx).keychain_refused() => {
+                        text(super::NO_KEYCHAIN).into_any_element()
+                    }
                     None => text("The link cannot be shown: this device's sharing key is gone.")
                         .into_any_element(),
                 })

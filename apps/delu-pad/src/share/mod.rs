@@ -20,7 +20,9 @@ use std::time::SystemTime;
 
 use delu_native::OsRandomSource;
 use delu_ports::{Clock, HttpClient, SecretStore as _, SecretValue};
-use delu_share::{Auth, Book, Client, LinkId, Listed, Refusal, ServerAddress, SharingKey};
+use delu_share::{
+    Auth, Book, Client, Fingerprint, LinkId, Listed, Refusal, ServerAddress, SharingKey,
+};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use serde::{Deserialize, Serialize};
 
@@ -110,6 +112,8 @@ pub(crate) struct Sharing {
     /// How often every link was stopped, sharing reset or the server removed: a link still on
     /// its way up when that happens is stopped as it lands.
     stops: u64,
+    /// What the server last refused as too large, by link: it is not sent again until it changes.
+    too_large: HashMap<String, Fingerprint>,
     pub(crate) settings: SettingsState,
 }
 
@@ -150,6 +154,7 @@ impl Sharing {
             timers: HashMap::new(),
             seen: HashMap::new(),
             stops: 0,
+            too_large: HashMap::new(),
             settings: SettingsState::default(),
         }
     }
@@ -227,6 +232,11 @@ impl Sharing {
         stored.key = Some(key.to_text().to_string());
         self.store(&stored)?;
         Ok(key)
+    }
+
+    /// Whether the last read of the keychain failed.
+    pub(crate) fn keychain_refused(&self) -> bool {
+        matches!(*self.read.borrow(), Some(Err(_)))
     }
 
     /// Whether the publish password is here: a session-only store forgets it at quit.

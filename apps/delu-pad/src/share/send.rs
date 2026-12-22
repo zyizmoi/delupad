@@ -47,7 +47,7 @@ struct Built {
 /// Makes the page. Pictures are read and cleaned here, off the UI thread.
 fn build(read: Read) -> Result<Built, Wait> {
     let out = crate::html::share_page(&read.doc, &read.root).map_err(|_| Wait::Clash)?;
-    if read.doc.cover.is_none() && no_words(&read.doc.blocks) {
+    if is_empty(&read.doc) {
         return Err(Wait::Empty);
     }
     let files: Vec<&[u8]> = out.files.iter().map(Vec::as_slice).collect();
@@ -60,6 +60,13 @@ fn build(read: Read) -> Result<Built, Wait> {
         },
         unread: out.unread,
     })
+}
+
+const EMPTY: &str = "The note is empty. Write something first.";
+
+/// Nothing a reader would see: no cover, no text and no pictures.
+fn is_empty(doc: &Document) -> bool {
+    doc.cover.is_none() && no_words(&doc.blocks)
 }
 
 /// No text and no pictures: only empty lines, of any sort.
@@ -128,6 +135,16 @@ impl Sharing {
         }
     }
 
+    /// A change is waiting, with nothing to say about why.
+    fn pending(&mut self, link: &str, cx: &mut Context<Self>) {
+        if let Some(kept) = self.book.get_mut(link)
+            && !kept.pending
+        {
+            kept.pending = true;
+            self.changed(cx);
+        }
+    }
+
     /// The send `built` needs, if it needs one. The key is read only when something is to go.
     fn job(
         &mut self,
@@ -153,7 +170,17 @@ impl Sharing {
             return None;
         }
         let shared = kept.shared.clone();
-        let Some(key) = self.stored().ok().and_then(|stored| stored.key()) else {
+        // Uploading it again could only be refused again.
+        if self.too_large.get(link) == Some(&built.draft.built) {
+            self.wait(link, Wait::TooLarge, cx);
+            return None;
+        }
+        let Ok(stored) = self.stored() else {
+            // The keychain did not answer: the panel says that, not that the key is gone.
+            self.pending(link, cx);
+            return None;
+        };
+        let Some(key) = stored.key() else {
             self.wait(link, Wait::NotAllowed, cx);
             return None;
         };
@@ -253,8 +280,8 @@ impl Workspace {
         Some((path, meta.modified().ok(), meta.len()))
     }
 
-    /// The note, whole, or why it cannot be read now.
-    fn share_read(&self, entry: &str) -> Result<Read, Wait> {
+    /// The note `note`, whole, from `entry`'s file, or why it cannot be read now.
+    fn share_read(&self, entry: &str, note: &str) -> Result<Read, Wait> {
         let root = self
             .store
             .top_of(entry)
@@ -269,6 +296,10 @@ impl Workspace {
             .store
             .load_with_text(entry)
             .map_err(|_| Wait::Unreadable)?;
+        // What was read says which note it is: the list's word for it goes by time and size.
+        if delu_md::identity_note_id(&text).as_deref() != Some(note) {
+            return Err(Wait::NotFound);
+        }
         Ok(Read {
             title: crate::settings::display_title(&doc.title.text),
             text,
@@ -314,7 +345,7 @@ impl Workspace {
                         kept.file.clone_from(&entry);
                     }
                 });
-                self.share_read(&entry)
+                self.share_read(&entry, &note)
             }
         };
         let read = match read {
@@ -330,8 +361,14 @@ impl Workspace {
             let built = built.await;
             let job = sharing.update(cx, |s, cx| s.job(&link, built, cx));
             if let Some(job) = job {
+                let built = job.draft.built.clone();
                 let done = cx.background_spawn(job.run()).await;
-                sharing.update(cx, |s, cx| s.sent(&link, done, cx));
+                sharing.update(cx, |s, cx| {
+                    if matches!(done.1, Err(Refusal::TooLarge)) {
+                        s.too_large.insert(link.clone(), built);
+                    }
+                    s.sent(&link, done, cx);
+                });
             }
             let again = sharing.update(cx, |s, _| {
                 s.busy.remove(&link);
@@ -667,13 +704,17 @@ impl Workspace {
         if let Some(why) = self.share_why_not(&entry) {
             return self.share_make_failed(&entry, why, cx);
         }
+        // Said before the id line goes into the note, so that it stays as it is.
+        if self.store.load(&entry).is_ok_and(|doc| is_empty(&doc)) {
+            return self.share_make_failed(&entry, EMPTY, cx);
+        }
         let Some(note) = self.share_note_id(&entry) else {
             let why = "Delupad cannot add its id line to this file.";
             return self.share_make_failed(&entry, why, cx);
         };
         let read = match self.share_find(&note) {
             Found::Two(a, b) => Err(Wait::TwoFiles(a, b)),
-            _ => self.share_read(&entry),
+            _ => self.share_read(&entry, &note),
         };
         let read = match read {
             Ok(read) => read,
@@ -686,7 +727,7 @@ impl Workspace {
             let built = built.await;
             let made = built
                 .map_err(|wait| match wait {
-                    Wait::Empty => "The note is empty. Write something first.".to_owned(),
+                    Wait::Empty => EMPTY.to_owned(),
                     wait => words::waiting(&wait),
                 })
                 .and_then(|built| {
