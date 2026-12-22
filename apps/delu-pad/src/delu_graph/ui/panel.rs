@@ -333,6 +333,19 @@ pub(crate) fn folder_of(path: &str) -> String {
         .unwrap_or_default()
 }
 
+/// What this device's own pass over the library is called, wherever it shows. It is no AI's
+/// reading: nothing is sent.
+pub(crate) const INDEXING: &str = "Indexing your notes on this device";
+
+/// [`INDEXING`] with how far it is, once there is a total to count to.
+pub(crate) fn indexing_words(done: usize, total: usize) -> String {
+    if total > 0 {
+        format!("{INDEXING} \u{b7} {done}/{total}")
+    } else {
+        INDEXING.to_owned()
+    }
+}
+
 /// The foot's words as they are read aloud: without the counts, so a download or an indexing
 /// run is announced once and not at every step.
 fn said_status(text: &str) -> &str {
@@ -2575,16 +2588,8 @@ impl Workspace {
             (line, false, None)
         } else {
             match st.phase {
-                Phase::Building { done, total } => (
-                    if total > 0 {
-                        format!("Indexing your notes on this device \u{b7} {done}/{total}")
-                    } else {
-                        "Indexing your notes on this device".to_owned()
-                    },
-                    true,
-                    None,
-                ),
-                Phase::Loading => ("Reading your notes on this device".to_owned(), true, None),
+                Phase::Building { done, total } => (indexing_words(done, total), true, None),
+                Phase::Loading => (INDEXING.to_owned(), true, None),
                 Phase::Off => ("No library index yet".to_owned(), false, None),
                 Phase::Ready if !ai_on => up_to_date(),
                 Phase::Ready if st.held == crate::delu_reader::state::say::PERMISSION => (
@@ -3480,5 +3485,22 @@ mod plain_evidence_tests {
             plain_evidence("| Name | Buses |\n|---|---|\n| ours | yes |"),
             "Name Buses ours yes"
         );
+    }
+}
+
+#[cfg(test)]
+mod indexing_words_tests {
+    use super::{INDEXING, indexing_words, said_status};
+
+    /// The device's own pass is named as indexing, never as reading, and is read aloud once
+    /// without its counts.
+    #[test]
+    fn the_local_pass_is_called_indexing() {
+        assert_eq!(indexing_words(0, 0), "Indexing your notes on this device");
+        assert_eq!(
+            indexing_words(140, 412),
+            "Indexing your notes on this device \u{b7} 140/412"
+        );
+        assert_eq!(said_status(&indexing_words(140, 412)), INDEXING);
     }
 }

@@ -613,6 +613,7 @@ impl Editor {
             || self.selecting.is_some()
             || self.slash.is_some()
             || self.block_drag.as_ref().is_some_and(|d| d.started)
+            || self.text_drag_is_moving()
         {
             return None;
         }

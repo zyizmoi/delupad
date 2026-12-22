@@ -26,8 +26,9 @@
 //!   [`PlatformInput::MouseDown`], [`MouseMove`] and [`MouseUp`] with
 //!   [`MouseButton::Left`], so any GPUI element that already responds to a
 //!   click handler responds to a finger tap. Hardware keys translate via a
-//!   keycode table; soft-keyboard input flows through the IME's
-//!   `TextInputState` straight into the focused [`PlatformInputHandler`].
+//!   keycode table; soft-keyboard calls arrive in order from
+//!   the host Activity's own `InputConnection` and are applied to the focused
+//!   [`PlatformInputHandler`].
 //! - **Fonts.** `fontdb` 0.23 has no Android branch in
 //!   `load_system_fonts()`, so [`AndroidPlatform`] walks `/system/fonts/`,
 //!   `/data/fonts/` and `/product/fonts/` itself: a small allowlist at

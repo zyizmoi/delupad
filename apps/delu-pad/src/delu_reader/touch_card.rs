@@ -14,6 +14,7 @@ use super::kinds;
 use super::margin::MarginView;
 use super::state::{Card, CommentsTrouble, UndoList};
 use crate::delu_theme::{self as delu, Token};
+use crate::design::focus::RING_REACH;
 use crate::design::{Button, icon};
 use crate::theme;
 
@@ -538,7 +539,7 @@ impl MarginView {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(
+                    .child(crate::design::focus::focusable(
                         own_btn("own-done", "Done", true)
                             .flex_1()
                             .min_w_0()
@@ -556,8 +557,9 @@ impl MarginView {
                                     });
                                 }
                             })),
-                    )
-                    .child(
+                        10.,
+                    ))
+                    .child(crate::design::focus::focusable(
                         own_btn("own-cancel", "Cancel", false)
                             .flex_1()
                             .min_w_0()
@@ -568,13 +570,14 @@ impl MarginView {
                                     w.reader_hand_back_keys(window, cx);
                                 });
                             })),
-                    )
+                        10.,
+                    ))
             } else {
                 let eid = oid.clone();
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(
+                    .child(crate::design::focus::focusable(
                         own_btn("own-edit", "Edit", false)
                             .flex_1()
                             .min_w_0()
@@ -585,8 +588,9 @@ impl MarginView {
                                     .ws
                                     .update(cx, |w, cx| w.reader_edit_note(&id, window, cx));
                             })),
-                    )
-                    .child(
+                        10.,
+                    ))
+                    .child(crate::design::focus::focusable(
                         own_btn("own-delete", "Delete", false)
                             .flex_1()
                             .min_w_0()
@@ -598,7 +602,8 @@ impl MarginView {
                                     w.reader_hand_back_keys(window, cx);
                                 });
                             })),
-                    )
+                        10.,
+                    ))
             };
             return col.child(div().ml(px(pad_l)).mt(px(12.)).child(row));
         }
@@ -647,37 +652,41 @@ impl MarginView {
                     }),
             )
             .child(
-                div()
-                    .id(SharedString::from(format!("reply-send-{}", c.id)))
-                    // one reply field is open at a time; the tests find its arrow here
-                    .debug_selector(|| "reply-send".into())
-                    .size(px(36.))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(if replying {
-                        ink(Token::Ink)
-                    } else {
-                        ink(Token::Paper3)
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(replying, |d| {
-                        d.cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                let _ = this.ws.update(cx, |w, cx| w.reader_submit_reply(cx));
-                            }))
-                    })
-                    .child(icon(
-                        "arrow-up",
-                        18.,
-                        if replying {
-                            ink(Token::Paper)
+                crate::design::focus::focusable(
+                    div()
+                        .id(SharedString::from(format!("reply-send-{}", c.id)))
+                        // one reply field is open at a time; the tests find its arrow here
+                        .debug_selector(|| "reply-send".into())
+                        .size(px(36.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(if replying {
+                            ink(Token::Ink)
                         } else {
-                            ink(Token::Ink3)
-                        },
-                    )),
+                            ink(Token::Paper3)
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(replying, |d| {
+                            d.cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    let _ = this.ws.update(cx, |w, cx| w.reader_submit_reply(cx));
+                                }))
+                        })
+                        .child(icon(
+                            "arrow-up",
+                            18.,
+                            if replying {
+                                ink(Token::Paper)
+                            } else {
+                                ink(Token::Ink3)
+                            },
+                        )),
+                    18.,
+                )
+                .disabled(!replying),
             )
             .when(!replying, |d| {
                 d.cursor_text()
@@ -688,7 +697,8 @@ impl MarginView {
                             .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
                     }))
             });
-        col = col.child(pill);
+        // while the field is open the keys are in it, and the pill is no button
+        col = col.child(crate::design::focus::focusable(pill, 23.).disabled(replying));
         // actions
         let act = |action: Action, id: String| {
             cx.listener(move |this, _, window, cx| {
@@ -721,7 +731,7 @@ impl MarginView {
                 .font_weight(FontWeight(600.))
                 .whitespace_nowrap()
                 .border_1();
-            if primary {
+            let d = if primary {
                 d.bg(ink(Token::Ink))
                     .border_color(ink(Token::Ink))
                     .text_color(ink(Token::Paper))
@@ -731,29 +741,33 @@ impl MarginView {
                     .border_color(ink(Token::Rule2))
                     .text_color(ink(Token::Ink))
                     .child(text)
-            }
+            };
+            crate::design::focus::focusable(d, 10.)
         };
         let rpl = c.id.clone();
         let pinned = c.state == State::Pinned;
-        let pin = div()
-            .id(SharedString::from(format!("pin-{}", c.id)))
-            .size(px(if sheet { 48. } else { 44. }))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(10.))
-            .cursor_pointer()
-            .border_1()
-            .border_color(ink(Token::Rule2))
-            .bg(if pinned {
-                ink(Token::Paper3)
-            } else {
-                ink(Token::Raised)
-            })
-            .debug_selector(|| "card-pin".into())
-            .child(icon("pin-tack", 20., ink(Token::Ink)))
-            .on_click(act(Action::Pin, c.id.clone()));
+        let pin = crate::design::focus::focusable(
+            div()
+                .id(SharedString::from(format!("pin-{}", c.id)))
+                .size(px(if sheet { 48. } else { 44. }))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(10.))
+                .cursor_pointer()
+                .border_1()
+                .border_color(ink(Token::Rule2))
+                .bg(if pinned {
+                    ink(Token::Paper3)
+                } else {
+                    ink(Token::Raised)
+                })
+                .debug_selector(|| "card-pin".into())
+                .child(icon("pin-tack", 20., ink(Token::Ink))),
+            10.,
+        )
+        .on_click(act(Action::Pin, c.id.clone()));
         let (a, d, r) = (
             btn("fair", "Fair point", true).on_click(act(Action::Accept, c.id.clone())),
             btn("dismiss", "Dismiss", false).on_click(act(Action::Dismiss, c.id.clone())),
@@ -963,8 +977,8 @@ impl MarginView {
 
     /// The sheet's one close. Its target reaches the sheet's edge, so the glyph ends where
     /// the buttons below end.
-    fn sheet_close(&self, alone: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        div()
+    fn sheet_close(&self, alone: bool, cx: &mut Context<Self>) -> crate::design::focus::Focusable {
+        let close = div()
             .id("sheet-close")
             .debug_selector(|| "sheet-close".into())
             .role(Role::Button)
@@ -982,8 +996,9 @@ impl MarginView {
                 div()
                     .debug_selector(|| "sheet-close-glyph".into())
                     .child(icon("x", CLOSE_GLYPH, ink(Token::Ink3))),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
+            );
+        crate::design::focus::focusable(close, 8.).on_click(cx.listener(
+            move |this, _, window, cx| {
                 cx.stop_propagation();
                 let _ = this.ws.update(cx, |w, cx| {
                     if alone {
@@ -992,7 +1007,8 @@ impl MarginView {
                         w.reader_select(None, window, cx)
                     }
                 });
-            }))
+            },
+        ))
     }
 
     /// The phone comments sheet with no living card to open on: the bar's
@@ -1272,13 +1288,15 @@ impl MarginView {
                         .flex_1()
                         .min_w_0()
                         .overflow_x_scroll()
+                        .m(px(-RING_REACH))
+                        .p(px(RING_REACH))
                         .children(live.iter().map(|l| {
                             let s = kinds::style(l.kind);
                             let h = s.hue();
                             let on = l.id == c.id;
                             let id = l.id.clone();
                             let tid = l.id.clone();
-                            div()
+                            let tab = div()
                                 .id(SharedString::from(format!("tab-{}", l.id)))
                                 .debug_selector(move || format!("tab-{tid}"))
                                 .flex_none()
@@ -1295,13 +1313,15 @@ impl MarginView {
                                     s.glyph,
                                     18.,
                                     if on { h.ink } else { ink(Token::Ink3) },
-                                ))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                                ));
+                            crate::design::focus::focusable(tab, 10.).on_click(cx.listener(
+                                move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     let id = id.clone();
                                     let _ =
                                         this.ws.update(cx, |w, cx| w.reader_show(id, window, cx));
-                                }))
+                                },
+                            ))
                         })),
                 )
                 .child(
@@ -1414,6 +1434,9 @@ impl MarginView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        // a scroll box clips: room for the focus rings, and nothing moves
+                        .m(px(-RING_REACH))
+                        .p(px(RING_REACH))
                         .flex()
                         .flex_col()
                         .child(body)

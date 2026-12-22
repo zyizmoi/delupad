@@ -26,6 +26,7 @@ mod check_nav;
 #[path = "render_tests/comment_undo.rs"]
 mod comment_undo;
 
+mod consent_press;
 mod creation;
 
 mod drag;
@@ -63,6 +64,8 @@ mod key_on_record;
 mod history_scrub;
 
 mod history_pick;
+
+mod keyboard_ops;
 
 mod merge_recovery;
 
@@ -1636,6 +1639,12 @@ fn ready_remote_as(
             cx,
         );
     });
+}
+
+/// A person reads the permission sheet before they press it: it takes no press until it has
+/// stood still a moment (`consent_press`).
+fn read_the_sheet() {
+    crate::clock::advance(std::time::Duration::from_secs(1));
 }
 
 fn ready_remote(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {

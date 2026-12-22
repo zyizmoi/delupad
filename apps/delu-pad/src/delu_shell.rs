@@ -3060,22 +3060,24 @@ impl Workspace {
                                 // The plan's segment, cut with an ellipsis: the
                                 // folder gives way by the rule, the title keeps
                                 // its minimum, and the full name is on hover.
-                                crate::shell::chrome::crumb_word(folder.clone())
+                                let word = crate::shell::chrome::crumb_word(folder.clone())
                                     .id("top-bar-crumb")
                                     .no_drag()
                                     .max_w(px((plan.folder - (FOLDER_CHROME - 8.)).max(0.)))
                                     .px(px(4.))
                                     .rounded(px(4.))
                                     .tip(&folder, None)
-                                    .debug_selector(|| "top-bar-crumb".into())
-                                    .when_some(folder_page, |d, page| {
-                                        d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
-                                            cx.listener(move |w, _, window, cx| {
-                                                w.dismiss_soft_keyboard(window, cx);
-                                                w.open(&page, window, cx)
-                                            }),
-                                        )
-                                    })
+                                    .debug_selector(|| "top-bar-crumb".into());
+                                let Some(page) = folder_page else {
+                                    return word.into_any_element();
+                                };
+                                let word = word.cursor_pointer().hover(|s| s.text_color(ink));
+                                crate::design::focus::focusable(word, 4.)
+                                    .on_click(cx.listener(move |w, _, window, cx| {
+                                        w.dismiss_soft_keyboard(window, cx);
+                                        w.open(&page, window, cx)
+                                    }))
+                                    .into_any_element()
                             }))
                             .children(show_folder.then(|| glyph("dl-chev-r", ink3)))
                             .child(
@@ -3205,60 +3207,58 @@ impl Workspace {
                             .absolute()
                             .inset_0()
                     });
-                d.child(if held {
-                    crate::design::focus::focusable(cluster, 6.).into_any_element()
-                } else {
-                    cluster.into_any_element()
-                })
-                .children(stopped_pop)
-                .children(status_pop)
-                // the design's order: status, Connections, Check me, more (the schedule lives in
-                // Settings and the palette; a non-default choice rides the status words)
-                .children(links_el)
-                .children(
-                    plan.mic
-                        .then(|| self.voice_mic_button_in(touch, mic_label, cx)),
-                )
-                .child(
-                    div()
-                        .id("reader-check")
-                        .debug_selector(|| "reader-check".into())
-                        .no_drag()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .relative()
-                        .top(px(check_dy))
-                        .h(px(bh))
-                        .px(px(if touch { 14. } else { 10. }))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(c(Token::HlEdge))
-                        .bg(c(Token::Hl))
-                        .text_color(c(Token::HlInk))
-                        .text_size(px(if touch { 14.5 } else { 12.5 }))
-                        .font_weight(FontWeight(650.))
-                        .cursor_pointer()
-                        .opacity(if reading { 0.6 } else { 1. })
-                        .hover(|s| s.bg(c(Token::HlEdge)))
-                        .on_click(cx.listener(|w, _, window, cx| {
-                            w.dismiss_soft_keyboard(window, cx);
-                            w.reader_check_me(cx)
-                        }))
-                        .child("Check me")
-                        .children(
-                            (pane_w >= 1000.
-                                && (!touch
-                                    || env.layout.docked()
-                                    || env.input.hardware_keyboard()))
-                            .then(|| {
-                                kbd(c(Token::HlInk))
-                                    .child(crate::shortcuts::keys("\u{2318}\u{21b5}").to_string())
-                            }),
-                        ),
-                )
+                d.child(crate::design::focus::focusable(cluster, 6.))
+                    .children(stopped_pop)
+                    .children(status_pop)
+                    // the design's order: status, Connections, Check me, more (the schedule lives in
+                    // Settings and the palette; a non-default choice rides the status words)
+                    .children(links_el)
+                    .children(
+                        plan.mic
+                            .then(|| self.voice_mic_button_in(touch, mic_label, cx)),
+                    )
+                    .child(crate::design::focus::focusable(
+                        div()
+                            .id("reader-check")
+                            .debug_selector(|| "reader-check".into())
+                            .no_drag()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .relative()
+                            .top(px(check_dy))
+                            .h(px(bh))
+                            .px(px(if touch { 14. } else { 10. }))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(c(Token::HlEdge))
+                            .bg(c(Token::Hl))
+                            .text_color(c(Token::HlInk))
+                            .text_size(px(if touch { 14.5 } else { 12.5 }))
+                            .font_weight(FontWeight(650.))
+                            .cursor_pointer()
+                            .opacity(if reading { 0.6 } else { 1. })
+                            .hover(|s| s.bg(c(Token::HlEdge)))
+                            .on_click(cx.listener(|w, _, window, cx| {
+                                w.dismiss_soft_keyboard(window, cx);
+                                w.reader_check_me(cx)
+                            }))
+                            .child("Check me")
+                            .children(
+                                (pane_w >= 1000.
+                                    && (!touch
+                                        || env.layout.docked()
+                                        || env.input.hardware_keyboard()))
+                                .then(|| {
+                                    kbd(c(Token::HlInk)).child(
+                                        crate::shortcuts::keys("\u{2318}\u{21b5}").to_string(),
+                                    )
+                                }),
+                            ),
+                        6.,
+                    ))
             })
             .children(show_new.then(|| {
                 if plan.new_label {

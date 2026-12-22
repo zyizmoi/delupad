@@ -2612,7 +2612,7 @@ impl Workspace {
                 ));
             }
             if let Some((d, t)) = building {
-                left.push(format!("Reading notes for meaning \u{b7} {d} of {t}"));
+                left.push(super::panel::indexing_words(d, t));
             } else {
                 let total = scene.map_or(0, |s| s.edges.len());
                 let shown = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
@@ -3064,8 +3064,8 @@ impl Workspace {
                 "Show tensions",
             ),
         };
-        // without an AI Delu finds no agreement, so the card does not say it does
-        let body = if loose.is_none() && self.gx_ai_fact() != delu_graph::AiFact::On {
+        // where Delu compares nothing (no AI, no yes yet, off) the card does not say it does
+        let body = if loose.is_none() && !self.gx_delu_compares() {
             "Each line says how two notes connect. Wrong? Change it on the line's card.".to_owned()
         } else {
             body
@@ -3179,11 +3179,11 @@ impl Workspace {
     fn gx_empty(&self, notes: usize, cx: &mut Context<Self>) -> AnyElement {
         use crate::delu_graph::model::Phase;
         let phase = self.graph.read(cx).status().phase;
-        // reading the library for the first time says so, instead of claiming there is nothing
-        let reading = matches!(phase, Phase::Loading | Phase::Building { .. }) && notes < 2;
-        let (title, line) = if reading {
+        // the first index of the library says so, instead of claiming there is nothing
+        let indexing = matches!(phase, Phase::Loading | Phase::Building { .. }) && notes < 2;
+        let (title, line) = if indexing {
             (
-                "Reading your notes",
+                super::panel::INDEXING,
                 "The graph appears as soon as the first pass ends.".to_string(),
             )
         } else if notes >= 2 {
@@ -3215,7 +3215,7 @@ impl Workspace {
             .items_center()
             .pb(px(60.))
             .child(gx_notice_block(
-                empty_mark(reading),
+                empty_mark(indexing),
                 c(Token::Paper3),
                 c(Token::Ink2),
                 title,
@@ -3248,9 +3248,9 @@ const PEEK_BRIDGE: std::time::Duration = std::time::Duration::from_millis(700);
 const PEEK_AFTER_CARD: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The mark of the empty Graph: the worried one when nothing is found, the standard one while the notes are
-/// still being read.
-fn empty_mark(reading: bool) -> &'static str {
-    crate::delu_face::mark(!reading)
+/// still being indexed.
+fn empty_mark(indexing: bool) -> &'static str {
+    crate::delu_face::mark(!indexing)
 }
 
 /// A centred empty-state block (DESIGN.md empty states): a 44 px tile, a heading, one line of body.
@@ -3357,7 +3357,7 @@ mod empty_mark_tests {
     use super::empty_mark;
 
     #[test]
-    fn an_empty_graph_wears_the_worried_mark_and_reading_the_standard_one() {
+    fn an_empty_graph_wears_the_worried_mark_and_indexing_the_standard_one() {
         assert_eq!(empty_mark(false), crate::delu_face::mark(true));
         assert_eq!(empty_mark(true), crate::delu_face::mark(false));
     }

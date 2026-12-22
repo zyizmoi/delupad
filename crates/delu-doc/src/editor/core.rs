@@ -744,27 +744,6 @@ impl Clone for EditGroup {
     }
 }
 
-/// The pure result of a move: the affected blocks' text after the move,
-/// the byte ranges the run occupies there, the resulting selection, and
-/// the carried run's old-to-new byte shift.
-#[derive(Clone, Debug)]
-pub struct MovePreview {
-    /// Affected blocks after the move, in document order: the block id,
-    /// its resulting rich text and its kind. A block the move removes
-    /// (a container left empty) is absent.
-    pub blocks: Vec<(BlockId, RichText, Option<BlockKind>)>,
-    /// The moved run's byte ranges inside [`Self::blocks`].
-    pub carried: Vec<(BlockId, Range<usize>)>,
-    /// The affected blocks after the deletion only: the source-closed
-    /// paragraph the slot hit test reads (never the pre-lift layout).
-    pub stable: Vec<(BlockId, RichText)>,
-    /// The selection the committed move leaves.
-    pub selection: (Pos, Pos),
-    /// The carried run's old byte range and the shift that maps it to
-    /// [`Self::carried`]. Empty for a move across blocks (slice 4).
-    pub offset_map: Vec<(Range<usize>, isize)>,
-}
-
 /// The post-move note as one value. The held frame paints these blocks; the
 /// drop puts the very same worked-out blocks in the note, so the two cannot
 /// disagree.
@@ -790,6 +769,72 @@ pub struct MoveFrame {
     /// the app keeps a clone of the frame for every held block.
     replaced: Range<usize>,
     replacement: Arc<[Block]>,
+    /// The block the run was dropped on.
+    to: BlockId,
+    /// The result block whose text is the end of `to`'s, and where it starts there.
+    split: Option<(BlockId, usize)>,
+    /// The blocks text was lifted from, and where in each.
+    lifted: Vec<(BlockId, usize)>,
+}
+
+impl MoveFrame {
+    /// The place in the note as it is (`before`) that the place `at` of the
+    /// dropped note shows, so a pointer over the held picture can be read.
+    /// `None`: `at` is among the words that are moving.
+    #[must_use]
+    pub fn place_before(&self, before: &Core, at: Pos) -> Option<Pos> {
+        if self
+            .carried
+            .iter()
+            .any(|(id, r)| *id == at.block && (r.start..=r.end).contains(&at.offset))
+        {
+            return None;
+        }
+        let Some(new) = self.blocks.iter().find(|b| b.id == at.block) else {
+            return Some(at);
+        };
+        let (id, mut o) = match self.split {
+            Some((piece, start)) if piece == at.block => (self.to, start + at.offset),
+            _ => (at.block, at.offset),
+        };
+        let Some(old) = before.text_of(id) else {
+            // A picture or a divider: no text to place in.
+            return Some(Pos::new(id, 0));
+        };
+        let stable = self
+            .stable
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map_or(old.len(), |(_, t)| t.len());
+        // Back through the move's two halves. First the paste: past words
+        // that went into this block's own line.
+        if self
+            .carried
+            .iter()
+            .any(|(i, r)| *i == at.block && at.offset > r.end)
+        {
+            o = (stable + at.offset).saturating_sub(new.text.len());
+        }
+        // Then the lift: past the place the words left.
+        if self.lifted.iter().any(|(i, cut)| *i == id && o >= *cut) {
+            o = (o + old.len()).saturating_sub(stable);
+        }
+        // A space tidied away at a join leaves the sum short of its character:
+        // the text that follows the place finds it again.
+        let mut o = old.text.floor_char_boundary(o);
+        let tail = new.text.text.get(at.offset..).unwrap_or_default();
+        let here = |o: usize| old.text.get(o..).and_then(|t| t.chars().next());
+        if !tail.is_empty() && here(o) != tail.chars().next() {
+            if old.text.ends_with(tail) {
+                o = old.text.len() - tail.len();
+            } else if !tail.starts_with(' ') {
+                while here(o) == Some(' ') {
+                    o += 1;
+                }
+            }
+        }
+        Some(Pos::new(id, o))
+    }
 }
 
 /// A move worked out on a copy of the top-level blocks it touches, containers
@@ -805,7 +850,7 @@ struct WorkedMove {
     stable: Vec<(BlockId, RichText)>,
     carried: Vec<(BlockId, Range<usize>)>,
     selection: (Pos, Pos),
-    offset_map: Vec<(Range<usize>, isize)>,
+    split: Option<(BlockId, usize)>,
 }
 
 /// The one rule that maps marks, anchors and find hits through a move.
@@ -1476,7 +1521,7 @@ impl Core {
         };
         if collapsed {
             self.push_selection_history();
-            self.sel = word;
+            self.select_word_over_carets(word);
             return true;
         }
         let whole_word = self.is_word_selection(word, &needle);
@@ -1487,6 +1532,15 @@ impl Core {
         self.extras.push(next);
         self.sort_extras();
         true
+    }
+
+    /// The caret becomes its word; the carets now inside it are part of that
+    /// selection. Two selections over the same text would be edited twice.
+    fn select_word_over_carets(&mut self, word: Selection) {
+        self.sel = word;
+        let mut extras = std::mem::take(&mut self.extras);
+        extras.retain(|s| !self.selections_overlap(word, *s));
+        self.extras = extras;
     }
 
     /// ⌘⇧L: select every occurrence of the selection (or of the caret's word).
@@ -1537,7 +1591,7 @@ impl Core {
         };
         self.push_selection_history();
         if collapsed {
-            self.sel = word;
+            self.select_word_over_carets(word);
         }
         self.extras.push(next);
         self.sort_extras();
@@ -3089,7 +3143,7 @@ impl Core {
     }
 
     /// Validate a move and extract what it carries, without touching the
-    /// document: the shape [`Self::commit_move_op`] and [`Self::apply_move`]
+    /// document: the shape [`Self::commit_move_op`] and [`Self::plan_move_frame`]
     /// both execute.
     fn plan_move_op(&self, source: (Pos, Pos), to: Pos) -> Option<MoveOp> {
         let (s, e, mapped) = self.plan_move(source, to)?;
@@ -3222,9 +3276,14 @@ impl Core {
                 end.offset = rebase(end.offset);
             }
         }
-        let trail = self.join_seam(end.block, end.offset, dest_seam, false);
-        if trail < 0 && end.offset > 0 {
-            end.offset -= 1;
+        // Only spaces taken from before the run's end move it: its own
+        // trailing ones. One removed after it leaves the run as it was.
+        let own = self.text_of(end.block).map_or(0, |t| {
+            let head = t.text.get(..end.offset).unwrap_or_default();
+            head.len() - head.trim_end_matches(' ').len()
+        });
+        if self.join_seam(end.block, end.offset, dest_seam, false) != 0 {
+            end.offset = end.offset.saturating_sub(own);
         }
         self.sel = Selection {
             anchor: start,
@@ -3261,25 +3320,6 @@ impl Core {
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
         self.commit_move_op(op)
-    }
-
-    /// The pure result of a move, never touching this document: the held frame
-    /// and the drop both come from it. A run inside one block moves as
-    /// [`Self::move_range`] does, one across blocks as
-    /// [`Self::move_range_inline`] does.
-    pub fn apply_move(&self, source: (Pos, Pos), to: Pos) -> Option<MovePreview> {
-        let moved = self.work_out_move(source, to)?;
-        Some(MovePreview {
-            blocks: moved
-                .blocks
-                .into_iter()
-                .map(|b| (b.id, b.text, Some(b.kind)))
-                .collect(),
-            carried: moved.carried,
-            stable: moved.stable,
-            selection: moved.selection,
-            offset_map: moved.offset_map,
-        })
     }
 
     /// Run the move's two halves on a copy of the top-level blocks from the
@@ -3324,6 +3364,7 @@ impl Core {
             }
             stable
         };
+        let mut split = None;
         let stable = match plan {
             Plan::Run(op) => {
                 let mapped = scratch.delete_move_op(&op)?;
@@ -3334,7 +3375,7 @@ impl Core {
             Plan::Blocks(mut op) => {
                 scratch.inline_delete(&mut op)?;
                 let stable = kept(&scratch, &[op.s.block, op.e.block, op.mapped.block]);
-                scratch.inline_paste(&op)?;
+                split = scratch.inline_paste(&op)?;
                 stable
             }
         };
@@ -3353,11 +3394,6 @@ impl Core {
                 carried.push((b.id, r));
             }
         }
-        let offset_map = carried
-            .iter()
-            .find(|(id, _)| one_block && *id == s.block)
-            .map(|(_, r)| vec![(s.offset..e.offset, r.start as isize - s.offset as isize)])
-            .unwrap_or_default();
         Some(WorkedMove {
             replaced,
             selection: (scratch.sel.anchor, scratch.sel.head),
@@ -3365,7 +3401,7 @@ impl Core {
             blocks,
             stable,
             carried,
-            offset_map,
+            split,
         })
     }
 
@@ -3379,6 +3415,17 @@ impl Core {
         self.doc.blocks.get(replaced.clone())?;
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
+        self.place_move(replaced, replacement, selection)
+    }
+
+    /// The edit itself, shared by the drop and by the held picture of it.
+    fn place_move(
+        &mut self,
+        replaced: Range<usize>,
+        replacement: &[Block],
+        selection: (Pos, Pos),
+    ) -> Option<(Pos, Pos)> {
+        self.doc.blocks.get(replaced.clone())?;
         self.doc
             .blocks
             .splice(replaced, replacement.iter().cloned());
@@ -3455,6 +3502,17 @@ impl Core {
             .iter()
             .find(|(id, _)| *id != source_id)
             .cloned();
+        // The start of the run kept what stood before it; an end block of its own lost its start.
+        let mut lifted: Vec<(BlockId, usize)> = Vec::new();
+        for (id, at) in [(s.block, s.offset), (e.block, 0)] {
+            if let (Some(old), Some((_, kept))) = (
+                self.text_of(id),
+                moved.stable.iter().find(|(i, _)| *i == id),
+            ) && !lifted.iter().any(|(i, _)| *i == id)
+            {
+                lifted.push((id, common_prefix(&old.text, &kept.text, at)));
+            }
+        }
         let traces = old_ids
             .iter()
             .map(|id| {
@@ -3529,7 +3587,24 @@ impl Core {
             },
             replaced: moved.replaced,
             replacement: moved.replacement.into(),
+            to: to.block,
+            split: moved.split,
+            lifted,
         })
+    }
+
+    /// A copy of the note as dropping `frame` leaves it: the same blocks, ids
+    /// and open folds, for the picture shown while the run is held. This note
+    /// is not touched. `None`: the frame is stale.
+    #[must_use]
+    pub fn after_move(&self, frame: &MoveFrame) -> Option<Core> {
+        if frame.generation != self.generation {
+            return None;
+        }
+        let mut after = Core::new(self.doc.clone());
+        after.markdown_file = self.markdown_file;
+        after.place_move(frame.replaced.clone(), &frame.replacement, frame.selection)?;
+        Some(after)
     }
 
     /// Commit exactly the stored frame. No second hit test and no recomputed
@@ -3622,7 +3697,9 @@ impl Core {
         Some(())
     }
 
-    fn inline_paste(&mut self, op: &InlineMove) -> Option<(Pos, Pos)> {
+    /// Returns the block that now holds the end of the target's text, and where
+    /// that end starts in it.
+    fn inline_paste(&mut self, op: &InlineMove) -> Option<Option<(BlockId, usize)>> {
         let target = self.block(op.mapped.block)?;
         let (kind, align, bg) = (target.kind.clone(), target.align, target.bg.clone());
         let t = target.text.clone();
@@ -3631,10 +3708,9 @@ impl Core {
             let end = t.text[..off].trim_end().len();
             t.slice(0..end)
         };
-        let tail = {
-            let start = off + (t.text[off..].len() - t.text[off..].trim_start().len());
-            t.slice(start..t.len())
-        };
+        let tail_start = off + (t.text[off..].len() - t.text[off..].trim_start().len());
+        let tail = t.slice(tail_start..t.len());
+        let mut split = None;
         let mut inserted: Vec<Block> = op
             .blocks
             .iter()
@@ -3656,6 +3732,7 @@ impl Core {
             // Dropped at the start of a paragraph: the run goes above it, and
             // the paragraph keeps its block, so no empty line is left behind.
             self.text_mut(op.mapped.block)?.replace(0..t.len(), &tail);
+            split = Some((op.mapped.block, tail_start));
             for block in inserted {
                 self.insert_before(op.mapped.block, block);
             }
@@ -3665,6 +3742,7 @@ impl Core {
                 let mut rest = Block::new(kind, tail);
                 rest.align = align;
                 rest.bg = bg;
+                split = Some((rest.id, tail_start));
                 inserted.push(rest);
             }
             self.insert_all_after(op.mapped.block, inserted);
@@ -3673,8 +3751,11 @@ impl Core {
         let anchor = Pos::new(first, 0);
         let head = Pos::new(last, self.len_of(last));
         self.sel = Selection { anchor, head };
+        // Dropped into a folded section, the words open it, as a paste does.
+        // Before the selection is tidied: that would move it off a hidden block.
+        self.reveal_caret();
         self.fix_selection();
-        Some((self.sel.anchor, self.sel.head))
+        Some(split)
     }
 }
 impl Core {
@@ -3703,7 +3784,7 @@ impl Core {
     /// space when words meet (none at a block edge, before closing
     /// punctuation or after opening punctuation), and no doubled
     /// or edge spaces otherwise. Preview and drop both reach this through
-    /// [`Self::apply_move`] / [`Self::commit_move_op`], so a run that carried
+    /// [`Self::plan_move_frame`] / [`Self::commit_move_op`], so a run that carried
     /// a space cannot leave a second one behind.
     ///
     /// Beside Chinese or Japanese writing no space is invented and one that was
@@ -3900,6 +3981,8 @@ impl Core {
         let glen = group.len();
         let mut ins = RichText::default();
         let at;
+        // Below the last line the break comes first, and the copy starts after it.
+        let mut lead = 0;
         if down {
             let (_, group_end) = nth_line(&text, last);
             if group_end < text.len() {
@@ -3912,6 +3995,7 @@ impl Core {
                 let marks = t.marks_at(at.saturating_sub(1));
                 ins.push("\n", marks);
                 ins.append(&group);
+                lead = 1;
             }
         } else {
             at = nth_line(&text, first).0;
@@ -3926,8 +4010,8 @@ impl Core {
         };
         dst.replace(at..at, &ins);
         self.sel = Selection {
-            anchor: Pos::new(id, at),
-            head: Pos::new(id, at + glen),
+            anchor: Pos::new(id, at + lead),
+            head: Pos::new(id, at + lead + glen),
         };
         true
     }
@@ -11821,21 +11905,23 @@ mod tests {
 
     /// Slice 2: the preview and the drop are one deletion/paste/join path.
     /// A same-block and a cross-block move must give the same text and single
-    /// spaces through `apply_move` as through `move_range`.
+    /// spaces through the plan as through `move_range`.
     #[test]
-    fn apply_move_preview_matches_the_committed_move() {
+    fn the_planned_move_matches_the_committed_move() {
         let base = doc("<title>t</title><p>one two three four five</p><p>six seven eight</p>");
         let (a, b) = (id(&base, 1), id(&base, 2));
         // Same block: "two" (4..7) to the front.
         let mut same = base.clone();
         let source = (Pos::new(a, 4), Pos::new(a, 7));
         let to = Pos::new(a, 0);
-        let preview = same.apply_move(source, to).expect("the same-block preview");
+        let preview = same
+            .plan_move_frame(source, to)
+            .expect("the same-block preview");
         let preview_text = preview
             .blocks
             .iter()
-            .find(|(id, _, _)| *id == a)
-            .map(|(_, text, _)| text.plain_text())
+            .find(|b| b.id == a)
+            .map(|b| b.text.plain_text())
             .expect("the source block");
         assert_eq!(preview_text, "two one three four five");
         assert!(
@@ -11848,7 +11934,6 @@ mod tests {
             vec![(a, RichText::plain("one three four five"))],
             "the slot hit test reads the source-closed paragraph"
         );
-        assert_eq!(preview.offset_map, vec![(4..7, -4)], "old bytes to new");
         assert!(
             same.doc == base.doc,
             "the preview does not touch the document"
@@ -11863,14 +11948,14 @@ mod tests {
         let mut across = base.clone();
         let to = Pos::new(b, 0);
         let preview = across
-            .apply_move(source, to)
+            .plan_move_frame(source, to)
             .expect("the cross-block preview");
         let at = |id: BlockId| {
             preview
                 .blocks
                 .iter()
-                .find(|(x, _, _)| *x == id)
-                .map(|(_, text, _)| text.plain_text())
+                .find(|b| b.id == id)
+                .map(|b| b.text.plain_text())
                 .expect("an affected block")
         };
         assert_eq!(at(a), "one three four five");
@@ -11906,13 +11991,13 @@ mod tests {
             ] {
                 let mut c = base.clone();
                 let preview = c
-                    .apply_move((Pos::new(a, at), Pos::new(a, end)), Pos::new(a, to))
+                    .plan_move_frame((Pos::new(a, at), Pos::new(a, end)), Pos::new(a, to))
                     .expect("the preview");
                 let held = preview
                     .blocks
                     .iter()
-                    .find(|(id, _, _)| *id == a)
-                    .map(|(_, t, _)| t.plain_text())
+                    .find(|b| b.id == a)
+                    .map(|b| b.text.plain_text())
                     .expect("the source block");
                 eprintln!("run {:?} to {to} held {:?}", &plain[at..end], held);
                 assert!(!held.contains("  "), "double space in {held:?}");
@@ -11941,7 +12026,7 @@ mod tests {
         let at = plain.find(run).expect("the run");
         let to = plain.find("buildings").expect("the slot");
         let preview = base
-            .apply_move(
+            .plan_move_frame(
                 (Pos::new(a, at), Pos::new(a, at + run.len())),
                 Pos::new(a, to),
             )
@@ -11949,8 +12034,8 @@ mod tests {
         let held = preview
             .blocks
             .iter()
-            .find(|(id, _, _)| *id == a)
-            .map(|(_, t, _)| t.plain_text())
+            .find(|b| b.id == a)
+            .map(|b| b.text.plain_text())
             .expect("the source block");
         let carried = preview
             .carried
@@ -11999,7 +12084,7 @@ mod tests {
     fn preview_matches_move(base: &Document, source: (Pos, Pos), to: Pos) {
         let preview = Core::new(base.clone());
         let mut moved = Core::new(base.clone());
-        let p = preview.apply_move(source, to);
+        let p = preview.plan_move_frame(source, to);
         let m = moved.move_range(source, to);
         assert_eq!(
             p.is_some(),
@@ -12008,7 +12093,7 @@ mod tests {
         );
         assert!(
             preview.doc == *base,
-            "apply_move changed the document for {source:?} -> {to:?}"
+            "planning changed the document for {source:?} -> {to:?}"
         );
         let Some(p) = p else {
             assert!(
@@ -12019,15 +12104,15 @@ mod tests {
         };
         let m = m.expect("the move");
         assert_eq!(p.selection, m, "selection differs for {source:?} -> {to:?}");
-        for (id, text, kind) in &p.blocks {
-            let b = moved.block(*id).expect("the moved block");
+        for held in &p.blocks {
+            let id = held.id;
+            let b = moved.block(id).expect("the moved block");
             assert_eq!(
-                text, &b.text,
+                held.text, b.text,
                 "text or marks differ for {id:?} at {source:?} -> {to:?}"
             );
             assert_eq!(
-                kind.as_ref(),
-                Some(&b.kind),
+                held.kind, b.kind,
                 "kind differs for {id:?} at {source:?} -> {to:?}"
             );
         }
@@ -12036,7 +12121,7 @@ mod tests {
     /// Every word-edge source against every word-edge slot, over the inline
     /// shapes the writer can put in a paragraph.
     #[test]
-    fn apply_move_equals_move_range_across_words_marks_and_edits() {
+    fn a_planned_move_equals_move_range_across_words_marks_and_edits() {
         let samples = [
             "<title>T</title><p>one two three four five six</p>",
             "<title>T</title><p>a <b>bold</b> word and a <a href=\"https://x\">link</a>.</p>",
@@ -12071,11 +12156,141 @@ mod tests {
         }
     }
 
-    /// A nested source inside its target: apply_move copies the ancestor once,
+    /// Every block of `c` in order: its text, and two spaces for each level under another.
+    fn outline(c: &Core) -> Vec<String> {
+        fn walk(blocks: &[Block], depth: usize, out: &mut Vec<String>) {
+            for b in blocks {
+                out.push(format!("{}{}", "  ".repeat(depth), b.text.text));
+                walk(&b.children, depth + 1, out);
+            }
+        }
+        let mut out = vec![];
+        walk(&c.doc.blocks, 0, &mut out);
+        out
+    }
+
+    #[test]
+    fn the_held_picture_of_several_paragraphs_has_the_dropped_blocks() {
+        let base = doc(
+            "<title>t</title><h2>Head</h2><p>one two</p><p>three</p><hr/><ul><li>item one</li></ul><p>last words</p>",
+        );
+        let (one, three, item, last) = (id(&base, 2), id(&base, 3), id(&base, 5), id(&base, 6));
+        // Half of "one two" and all of "three", into the middle of the last paragraph.
+        let frame = base
+            .plan_move_frame((Pos::new(one, 4), Pos::new(three, 5)), Pos::new(last, 4))
+            .expect("a move");
+        let held = base.after_move(&frame).expect("a fresh frame");
+        assert_eq!(
+            outline(&held),
+            [
+                "Head", "one", "", "item one", "last", "two", "three", "words"
+            ]
+        );
+        let mut dropped = base.clone();
+        dropped.commit_move_frame(&frame).expect("the drop");
+        assert!(held.doc == dropped.doc && held.sel == dropped.sel);
+        assert_eq!(base.undo_len(), 0, "holding makes no undo step");
+
+        // A pointer over the picture: the words that move keep the place, the rest reads back.
+        let tail = held.doc.blocks.last().expect("the tail").id;
+        assert_eq!(
+            frame.place_before(&base, Pos::new(tail, 2)),
+            Some(Pos::new(last, 7))
+        );
+        assert_eq!(
+            frame.place_before(&base, Pos::new(last, 2)),
+            Some(Pos::new(last, 2))
+        );
+        assert_eq!(
+            frame.place_before(&base, Pos::new(one, 1)),
+            Some(Pos::new(one, 1))
+        );
+        assert_eq!(frame.place_before(&base, Pos::new(three, 2)), None);
+        assert_eq!(
+            frame.place_before(&base, Pos::new(item, 3)),
+            Some(Pos::new(item, 3))
+        );
+    }
+
+    #[test]
+    fn a_dropped_word_stays_selected_when_the_space_after_it_goes() {
+        for word in ["abc", "三"] {
+            let mut c = doc(&format!("<title>t</title><p>{word}x</p><p> </p>"));
+            let (a, b) = (id(&c, 1), id(&c, 2));
+            let (s, e) = c
+                .move_range((Pos::new(a, 0), Pos::new(a, word.len())), Pos::new(b, 0))
+                .expect("a move");
+            assert_eq!(text(&c, b).get(s.offset..e.offset), Some(word));
+        }
+    }
+
+    #[test]
+    fn a_run_dropped_into_a_folded_heading_is_all_in_sight() {
+        let mut c = doc(
+            "<title>t</title><p>body</p><h1>big</h1><p>tail</p><h2 folded=\"true\">shut</h2><p>inside</p>",
+        );
+        let (body, big, shut) = (id(&c, 1), id(&c, 2), id(&c, 4));
+        let frame = c
+            .plan_move_frame((Pos::new(body, 0), Pos::new(big, 3)), Pos::new(shut, 4))
+            .expect("a move");
+        let held = c.after_move(&frame).expect("a fresh frame");
+        c.commit_move_frame(&frame).expect("the drop");
+        for note in [&held, &c] {
+            assert!(
+                note.doc
+                    .blocks
+                    .iter()
+                    .all(|b| !note.is_hidden(b.id) || b.text.text == "inside")
+            );
+        }
+        assert_eq!(frame.carried.len(), 2, "{:?}", frame.carried);
+    }
+
+    #[test]
+    fn a_stale_frame_has_no_held_picture() {
+        let mut base = doc("<title>t</title><p>one two</p><p>three</p>");
+        let (a, b) = (id(&base, 1), id(&base, 2));
+        let frame = base
+            .plan_move_frame((Pos::new(a, 4), Pos::new(a, 7)), Pos::new(b, 0))
+            .expect("a move");
+        base.sel = Selection::caret(Pos::new(b, 0));
+        base.insert_text("x");
+        assert!(base.after_move(&frame).is_none());
+    }
+
+    #[test]
+    fn duplicating_the_last_line_selects_the_copy() {
+        let mut c = doc("<title>t</title><pre lang=\"text\"><code>a\n二</code></pre>");
+        let code = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(code, 2));
+        assert!(c.duplicate_lines(true));
+        assert_eq!(text(&c, code), "a\n二\n二");
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(code, 6),
+                head: Pos::new(code, 9)
+            }
+        );
+    }
+
+    #[test]
+    fn selecting_a_word_takes_in_the_carets_inside_it() {
+        let mut c = doc("<title>t</title><p>ab cdv</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 6));
+        assert!(c.add_caret(Pos::new(a, 4)));
+        assert!(c.select_next_occurrence());
+        assert!(c.extras().is_empty(), "{:?}", c.extras());
+        c.delete_forward();
+        assert_eq!(text(&c, a), "ab ");
+    }
+
+    /// A nested source inside its target: the plan copies the ancestor once,
     /// so the child is not duplicated in the scratch; the reverse (a target
     /// inside the source) is refused on both paths.
     #[test]
-    fn apply_move_matches_move_range_for_a_nested_source_and_target() {
+    fn a_planned_move_matches_move_range_for_a_nested_source_and_target() {
         let base = doc("<title>T</title><p>outer one two<p>inner three four</p></p>");
         let units = base.units();
         let texts: Vec<(BlockId, String)> = units
