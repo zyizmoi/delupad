@@ -123,9 +123,17 @@ fn the_palette_defaults_to_notes_with_the_frequent_eight_tail(cx: &mut TestAppCo
         w.search.update(cx, |f, cx| f.set_text(">", cx));
     });
     let rows = ws.read_with(cx, |w, cx| w.palette_rows(cx).to_vec());
+    // New child note is for a note in the old format; the open one is Markdown
+    assert!(
+        !rows.iter().any(
+            |r| matches!(r, Row::Command(c) if COMMANDS[*c].act == crate::delu_palette::Act::Child)
+        ),
+        "no child note under a Markdown note"
+    );
     assert_eq!(
         rows.len(),
         COMMANDS.len()
+            - 1
             - usize::from(!crate::on_top::SUPPORTED)
             - usize::from(!crate::printing::SUPPORTED)
             - usize::from(!crate::quick_note::NEW_WINDOWS),
