@@ -372,6 +372,42 @@ fn the_sidebar_search_row_opens_the_palette_on_press(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(row, gpui::MouseButton::Left, gpui::Modifiers::none());
 }
 
+/// The sidebar's search box keeps its key hint inside at any sidebar width with the longer
+/// Linux and Windows label: the words are what shorten.
+#[gpui::test]
+fn the_sidebar_search_hint_stays_inside_its_box(cx: &mut TestAppContext) {
+    use crate::shortcuts::{KeyHints, set_key_hints_for_test};
+    set_key_hints_for_test(Some(KeyHints::Pc));
+    assert_eq!(crate::shortcuts::keys("\u{2318}K"), "Ctrl+K");
+    let (ws, cx) = open_with_note(cx);
+    let mut hint_width = None;
+    for width in [crate::theme::SIDEBAR_MIN, crate::theme::SIDEBAR_WIDTH, 400.] {
+        ws.update(cx, |w, cx| {
+            w.sidebar_width = width;
+            cx.notify();
+        });
+        draw(cx, &ws, (1440., 900.));
+        let row = cx.debug_bounds("dl-search").expect("the search box");
+        let words = cx.debug_bounds("dl-search-words").expect("its words");
+        let hint = cx.debug_bounds("dl-search-keys").expect("its key hint");
+        assert!(
+            words.right() <= hint.left(),
+            "{width}: the words {words:?} run into the hint {hint:?}"
+        );
+        // the box's own padding and border
+        assert!(
+            hint.right() <= row.right() - px(6.),
+            "{width}: the hint {hint:?} leaves the box {row:?}"
+        );
+        assert_eq!(
+            *hint_width.get_or_insert(hint.size.width),
+            hint.size.width,
+            "{width}: the hint is never squeezed"
+        );
+    }
+    set_key_hints_for_test(None);
+}
+
 /// A press that moves a few pixels still gets the palette: the keys typed in the same tick go to
 /// its field, never to the note under the sidebar.
 #[gpui::test]

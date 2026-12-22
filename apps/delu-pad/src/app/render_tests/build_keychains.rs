@@ -150,7 +150,7 @@ const KEY_NEVER_USED: Build = Build {
 /// The app started over `build`'s files the way a real start does, then Settings › Delu AI and Check
 /// me, whatever the file says: the provider in use is the one the record sets up, the heading and the row
 /// agree, the start, the tour and Settings read no key, and a press shows the consent step when no one
-/// consented yet (never "Connect AI"), then reads the key once and sends.
+/// consented yet (never the set-up line), then reads the key once and sends.
 ///
 /// `expected` is the provider the record leaves in use (a file whose build kept no record of its key has
 /// none: only a read of the keychain could say, and a start reads none).
@@ -272,9 +272,9 @@ fn start_over_and_check_me(
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     pump_clock(cx, 30);
     assert!(
-        !toasts(cx).iter().any(|t| t.contains("Connect AI")),
+        !toasts(cx).iter().any(|t| t.contains("Set up an AI")),
         "{}",
-        why(&format!("a press says Connect AI: {:?}", toasts(cx)))
+        why(&format!("a press says to set up an AI: {:?}", toasts(cx)))
     );
     if consent_given {
         // AI is on: the press reads the key and sends
@@ -313,7 +313,7 @@ fn start_over_and_check_me(
 
 /// The 18 Dec miss, from the real file: the old beta saved a key and never put it in use, and the
 /// update must still have it in use at once, with the heading and the row agreeing and no read until
-/// a press; the press shows Turn on Delu (nothing was ever consented to), never "Connect AI".
+/// a press; the press shows Turn on Delu (nothing was ever consented to), never the set-up line.
 #[gpui::test]
 fn an_update_over_a_key_saved_and_never_used_puts_it_in_use(cx: &mut TestAppContext) {
     start_over_and_check_me(cx, &KEY_NEVER_USED, Some(Provider::OpenAi), false);

@@ -1741,7 +1741,7 @@ fn delu_advanced_is_closed_by_default_and_opens_the_caps_and_kinds(cx: &mut Test
             "the daily line is Tier 1 at {w}"
         );
         assert!(
-            cx.debug_bounds("Delu isn't connected yet").is_some(),
+            cx.debug_bounds("No AI set up yet").is_some(),
             "the heading is Tier 1 at {w}"
         );
         assert!(
@@ -2724,7 +2724,7 @@ fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 1200.));
     draw(cx, &ws, (1440., 1200.));
     assert!(
-        cx.debug_bounds("Delu isn't connected yet").is_some(),
+        cx.debug_bounds("No AI set up yet").is_some(),
         "the nothing-in-use heading is drawn"
     );
     assert!(
@@ -3064,7 +3064,7 @@ fn removing_keys_follows_what_is_in_use(cx: &mut TestAppContext) {
         "removing the key in use left nothing in use"
     );
     assert!(
-        cx.debug_bounds("Delu isn't connected yet").is_some(),
+        cx.debug_bounds("No AI set up yet").is_some(),
         "the nothing-in-use heading returned"
     );
 }

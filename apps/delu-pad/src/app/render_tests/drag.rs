@@ -2,7 +2,6 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
-use super::settings::draw_until_view;
 use super::{
     a_card, asked, assert_disjoint, block_with_text, body_text, caret_point, draw, end_phone_run,
     glyph_rects, hold_a_phone_run, open_files, open_with_note, open_with_text, open_with_two_notes,
@@ -2724,14 +2723,13 @@ fn android_back_while_holding_with_empty_history_stays_in_the_note(cx: &mut Test
 }
 
 /// Android QA 4 + nav audit finding 4: with the note's Connections sheet still set, Android
-/// Back from a chip-switched Graph mode leaves the Graph in one step (the mode switch
-/// added no history). It must not be consumed as closing an invisible layer.
+/// Back from Tensions returns to the Graph it was opened from, in one step. It must not be
+/// consumed as closing an invisible layer.
 #[gpui::test]
-fn android_back_leaves_the_graph_from_tensions_in_one_step(cx: &mut TestAppContext) {
+fn android_back_returns_from_tensions_to_the_graph_in_one_step(cx: &mut TestAppContext) {
     use crate::nav_history::{BackStep, Dir, Place};
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
-    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
     ws.update(cx, |w, cx| {
         w.gx.note_connections = true;
         w.gx_open(Mode::Graph, cx);
@@ -2743,8 +2741,8 @@ fn android_back_leaves_the_graph_from_tensions_in_one_step(cx: &mut TestAppConte
         assert_eq!(w.nav.here(), Some(&Place::Tensions));
         assert_eq!(
             w.nav.peek(Dir::Back, |_| true).cloned(),
-            Some(Place::Note(note)),
-            "the mode switch left a Graph stop behind it"
+            Some(Place::Graph),
+            "Tensions is a page of its own"
         );
         assert_eq!(
             w.android_back_step(window, cx),
@@ -2753,13 +2751,10 @@ fn android_back_leaves_the_graph_from_tensions_in_one_step(cx: &mut TestAppConte
         );
         w.android_back(window, cx);
     });
-    draw_until_view(
-        cx,
-        &ws,
-        (390., 844.),
-        View::Doc,
-        "Back leaves the Graph from Tensions in one step",
-    );
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Graph));
+    });
     ws.update(cx, |w, _| w.gx.note_connections = false);
 }
 

@@ -1311,7 +1311,10 @@ impl Workspace {
                         self.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
                         self.gx_open_loose(cx);
                     }
-                    Act::Connections => self.gx_show_connections(window, cx),
+                    Act::Connections => {
+                        self.gx_show_connections(window, cx);
+                        self.gx.panel_enter = self.gx.note_connections;
+                    }
                     Act::Speak => window.dispatch_action(Box::new(crate::voice::Speak), cx),
                     Act::TextBigger => self.zoom_text(Some(true), cx),
                     Act::TextSmaller => self.zoom_text(Some(false), cx),
