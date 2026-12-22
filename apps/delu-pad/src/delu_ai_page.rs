@@ -288,6 +288,7 @@ fn do_row(
     control: AnyElement,
     signed: Option<&'static str>,
 ) -> Div {
+    let name = title;
     let title = div()
         .text_size(px(15.))
         .line_height(px(20.))
@@ -303,6 +304,8 @@ fn do_row(
         .child(control)
         .children(signed.map(sign));
     let row = div()
+        // a button that says only "Set up" or "Retry" is called by the row too
+        .a11y_field(name)
         .debug_selector(move || id.to_owned())
         .w_full()
         .border_b_1()

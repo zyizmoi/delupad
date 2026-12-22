@@ -6,6 +6,7 @@
 //!
 //! `cargo test -p delu-pad --bin delu-pad app::render_tests`
 
+mod a11y;
 mod ai;
 
 #[cfg(not(target_family = "wasm"))]

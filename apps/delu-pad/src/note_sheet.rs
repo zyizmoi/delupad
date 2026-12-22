@@ -782,6 +782,7 @@ pub(crate) fn bottom_sheet(
                         .debug_selector(move || ids.close.into())
                         .sized(crate::design::ButtonSize::Sm)
                         .icon("x")
+                        .aria_label("Close")
                         .on_click(cx.listener(move |w, _, _, cx| on_close(w, cx))),
                 ),
         )

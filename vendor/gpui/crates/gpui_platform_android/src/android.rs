@@ -2,6 +2,7 @@
 // of the platform owns its own file, the `pub use` re-exports below collapse
 // them under `crate::android::*` so the `Platform` impl in `platform.rs` can
 // say `super::AndroidWindow` etc.
+mod a11y;
 mod app;
 mod back_dispatch;
 #[cfg(feature = "trace-slices")]

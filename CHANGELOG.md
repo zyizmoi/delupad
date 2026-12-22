@@ -70,6 +70,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **Screen readers have names to read.** TalkBack on Android had nothing to read in
+  Delupad. Buttons, switches, tabs, menus, sheets and the Undo message now have names,
+  on the desktop too. A note's own words are not read yet; TalkBack says so. With
+  Android's "Time to take action" setting on, the Undo message stays that much longer.
+
+- **Read-only share links, server side.** A sync server built with
+  `crates/delu-sync-server/scripts/build.sh` can keep them. The app cannot make
+  links yet.
 - **Share a note by a read-only link.** With your own server (a sync server built
   with `crates/delu-sync-server/scripts/build.sh`), **Share link…** in a note's
   menu makes a link anyone can read. The link shows your later edits and lasts

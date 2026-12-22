@@ -33,6 +33,8 @@ raw-window-handle = "0.6"
 ndk = "0.9"
 android-activity = { version = "0.6", features = ["game-activity"] }
 jni = "0.22"
+accesskit = "0.25.2"
+accesskit_android = { version = "0.10.0", features = ["embedded-dex"] }
 
 [lints.cargo]
 unused_dependencies = "allow"

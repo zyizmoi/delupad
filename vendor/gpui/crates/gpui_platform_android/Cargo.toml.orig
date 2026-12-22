@@ -32,3 +32,7 @@ ndk = "0.9"
 android-activity = { version = "0.6", features = ["game-activity"] }
 # Matches the version android-activity uses, so the JNI types are shared.
 jni = "0.22"
+# The accessibility tree, published to Android (TalkBack). The adapter's Java delegate is loaded
+# from the dex it embeds, so the app needs no class of its own for it.
+accesskit = "0.25.2"
+accesskit_android = { version = "0.10.0", features = ["embedded-dex"] }

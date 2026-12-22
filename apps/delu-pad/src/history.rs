@@ -2781,6 +2781,7 @@ impl Workspace {
                             Button::ghost(("history-rename", i))
                                 .sized(ButtonSize::Xs)
                                 .icon("pen-line")
+                                .aria_label("Rename version")
                                 .invisible()
                                 .group_hover(group.clone(), |s| s.visible())
                                 .on_click(cx.listener(move |w: &mut Workspace, _, window, cx| {
@@ -2832,6 +2833,7 @@ impl Workspace {
                         Button::ghost("history-close")
                             .sized(ButtonSize::Xs)
                             .icon("x")
+                            .aria_label("Close version history")
                             .on_click(cx.listener(|w, _, _, cx| w.close_history(cx))),
                     ),
             )

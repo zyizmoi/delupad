@@ -12,6 +12,18 @@ use super::{color, geo, shadow};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+/// Tells a screen reader that the row this is drawn in is a control of `role`, on or off: the
+/// checkbox, the switch and the radio only draw, and their row takes the press.
+fn state(role: Role, on: impl Into<Toggled>) -> impl IntoElement {
+    let on = on.into();
+    canvas(
+        move |_, window, _| window.a11y_control(role, on),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
 /// The checkbox: 16pt, corners 4, on an `input` hairline with shadow-xs; on, `primary` with a 14pt
 /// `primary-foreground` tick (`[&>svg]:size-3.5`).
 #[derive(IntoElement)]
@@ -76,7 +88,12 @@ impl RenderOnce for Checkbox {
                 .shadow(shadow::xs())
         };
         d.style().refine(&caller);
-        d
+        let on = match (self.on, self.partial) {
+            (true, _) => Toggled::True,
+            (false, true) => Toggled::Mixed,
+            (false, false) => Toggled::False,
+        };
+        d.child(state(Role::CheckBox, on))
     }
 }
 
@@ -215,7 +232,7 @@ impl RenderOnce for Switch {
                     .bg(mix(thumb_of(false), thumb_of(true), t.clamp(0., 1.))),
             );
         d.style().refine(&caller);
-        d
+        d.child(state(Role::Switch, on))
     }
 }
 
@@ -395,7 +412,11 @@ impl RenderOnce for Segment {
         let pick = self.pick;
         let sel = self.sel.clone();
         under(self.base, |d| {
-            let d = d.debug_selector(move || sel.to_string());
+            let d = d
+                .debug_selector(move || sel.to_string())
+                .role(Role::Tab)
+                .aria_selected(on)
+                .aria_disabled(off);
             let d = super::focus::member(d, seg_r, on, off, pick, report, window, cx);
             let d = d
                 // equal shares across; at a large text size each segment takes a row of its own
@@ -491,7 +512,7 @@ impl RenderOnce for Radio {
                 )
             });
         d.style().refine(&caller);
-        d
+        d.child(state(Role::RadioButton, self.on))
     }
 }
 

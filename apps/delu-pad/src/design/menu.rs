@@ -499,6 +499,9 @@ impl RenderOnce for Popover {
         });
         let d = match keys {
             Some(handle) => d
+                // A menu that was pressed open, and its submenu, are all a screen reader reaches
+                // until it shuts. One the pointer merely passed over leaves the page in reach.
+                .when(self.sub || self.opened == Opened::Press, |d| d.a11y_modal())
                 .holds(&handle)
                 .key_context("Menu")
                 // ↩ and space click the focused row on their release (GPUI); they go no further
@@ -1679,6 +1682,19 @@ impl RenderOnce for MenuItem {
         let key = id.clone();
         let probe = lab.clone().and_then(crate::devtools::row_probe);
         under(base, |d| {
+            // what a screen reader is told (a switch row's role comes from the switch in it)
+            let d = d
+                .role(if checked.is_some() {
+                    Role::MenuItemCheckBox
+                } else {
+                    Role::MenuItem
+                })
+                .when_some(checked, |d, on| d.aria_toggled(on.into()))
+                .when(submenu, |d| d.aria_expanded(open))
+                .aria_disabled(off)
+                // the row is called by its own words: not by a tooltip's sentence, and not by a
+                // key hint, which would be spelled out
+                .when_some(lab.clone(), |d, name| d.aria_label(name));
             d.relative()
                 .children(probe)
                 .flex_none()
