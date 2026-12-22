@@ -226,6 +226,7 @@ Rules:
 - Weights: 400 for running text, 500 for secondary controls, 600 to 650 for labels, selected rows and buttons, 700 to 750 for headings and titles. Nothing lighter than 400 in the UI.
 - Prose uses old-style figures. Mono columns use tabular figures.
 - The measure is 620 px, about 70 characters.
+- A formula in a line sits on the baseline of the words around it and takes their size (headings, table cells, quotes). A block formula is 18 px at the default text size and follows the text size setting.
 - Section labels are sentence case in `--ink-3`. No uppercase, no letter-spacing.
 - Smallest text is 11 px on desktop and 11.5 px on touch.
 
