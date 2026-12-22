@@ -8,7 +8,7 @@ use similar::{Algorithm, DiffOp, DiffTag, capture_diff_slices};
 
 use crate::log::Event;
 use crate::model::{Anchor, Annotation, EventId, State};
-use crate::text::{block_hash, block_ranges, find_all, find_normalized, fold_char, slice, squash};
+use crate::text::{block_ranges, find_all, find_normalized, fold_char, same_block, slice, squash};
 
 /// Default minimum similarity (0..=1) for a fuzzy match.
 pub const DEFAULT_MIN_SCORE: f64 = 0.75;
@@ -442,7 +442,7 @@ fn stored_old_start(old_text: &str, ann: &Annotation) -> Option<usize> {
         cands = squashed_starts(&old_chars, &exact_chars);
     }
     if let Some(hash) = &ann.anchor.block_hash
-        && let Some(&c) = cands.iter().find(|&&c| &block_hash(old_text, c) == hash)
+        && let Some(&c) = cands.iter().find(|&&c| same_block(hash, old_text, c))
     {
         return Some(c);
     }
@@ -573,7 +573,7 @@ fn rebuild_found(
     }
     if let Some(old_hash) = &ann.anchor.block_hash {
         found = found.with_block_hash(new_text);
-        stale = found.block_hash.as_ref() != Some(old_hash);
+        stale = !same_block(old_hash, new_text, found.start);
         if stale {
             if structural {
                 stale = false;
@@ -616,9 +616,9 @@ pub fn state_on(ann: &Annotation, text: &str) -> State {
     let min_score = (ann.state != State::Detached).then_some(DEFAULT_MIN_SCORE);
     match locate_in(&hay, &ann.anchor, min_score) {
         Located::Exact { start, end } | Located::Fuzzy { start, end, .. } => {
-            let now = Anchor::from_range(text, start, end).with_block_hash(text);
+            let now = Anchor::from_range(text, start, end);
             match &ann.anchor.block_hash {
-                Some(then) if now.block_hash.as_ref() != Some(then) => State::Stale,
+                Some(then) if !same_block(then, text, now.start) => State::Stale,
                 _ => State::Open,
             }
         }

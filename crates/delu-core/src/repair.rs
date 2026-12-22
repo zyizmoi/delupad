@@ -260,7 +260,12 @@ fn dup_keeper<'a>(
     }
     let holders: Vec<&NoteSnapshot> = group
         .iter()
-        .filter(|n| !quotes.is_empty() && quotes.iter().all(|q| n.text.contains(q.as_str())))
+        .filter(|n| {
+            !quotes.is_empty()
+                && quotes
+                    .iter()
+                    .all(|q| !delu_annot::quote_spans(&n.text, q).is_empty())
+        })
         .copied()
         .collect();
     if let [only] = holders.as_slice() {
@@ -322,7 +327,7 @@ impl<'a> PlanCtx<'a> {
         }
         let mut out = Vec::new();
         for n in self.notes {
-            if n.text.contains(exact) {
+            if !delu_annot::quote_spans(&n.text, exact).is_empty() {
                 out.push(n.path.clone());
                 if out.len() == 2 {
                     break;
@@ -419,27 +424,15 @@ impl<'a> PlanCtx<'a> {
         // re-attaches to Open; a legitimately stale card keeps its state
         // and hash.
         let exact = &a.anchor.exact;
-        let occurrences: Vec<usize> = {
-            let mut v = Vec::new();
-            let mut from = 0;
-            while let Some(byte) = text[from..].find(exact.as_str()) {
-                let at = from + byte;
-                v.push(text[..at].chars().count());
-                from = at + exact.len().max(1);
-                if from >= text.len() {
-                    break;
-                }
-            }
-            v
-        };
-        let pick: Option<usize> = match a.state {
+        let occurrences = delu_annot::quote_spans(text, exact);
+        let pick: Option<(usize, usize)> = match a.state {
             State::Detached => occurrences.first().copied(),
             State::Stale => {
-                let hits: Vec<usize> = match &a.anchor.block_hash {
+                let hits: Vec<(usize, usize)> = match &a.anchor.block_hash {
                     Some(stored) => occurrences
                         .iter()
                         .copied()
-                        .filter(|&pos| delu_annot::block_hash(text, pos) == *stored)
+                        .filter(|&(pos, _)| delu_annot::same_block(stored, text, pos))
                         .collect(),
                     None => Vec::new(),
                 };
@@ -450,8 +443,8 @@ impl<'a> PlanCtx<'a> {
             }
             _ => None,
         };
-        let Some(start) = pick else { return };
-        let anchor = Anchor::from_range(text, start, start + exact.chars().count());
+        let Some((start, end)) = pick else { return };
+        let anchor = Anchor::from_range(text, start, end);
         self.actions.push(RepairAction::Reattach {
             log: log.clone(),
             id: a.id.clone(),
@@ -530,7 +523,7 @@ impl<'a> PlanCtx<'a> {
             }
             if keeper_is_home
                 && let Some(text) = &keeper_text
-                && text.contains(exact)
+                && !delu_annot::quote_spans(text, exact).is_empty()
             {
                 self.reattach_action(id, a, text);
                 continue;
@@ -540,7 +533,7 @@ impl<'a> PlanCtx<'a> {
             }
             if keeper_holds_log
                 && let Some(text) = &keeper_text
-                && text.contains(exact)
+                && !delu_annot::quote_spans(text, exact).is_empty()
             {
                 self.reattach_action(id, a, text);
                 continue;
@@ -601,6 +594,36 @@ mod tests {
                 "planner and index disagree on: {text:?}"
             );
         }
+    }
+
+    /// A comment anchored on a line break as `<br>` finds its note, saved with a backslash.
+    #[test]
+    fn a_lost_comment_across_a_break_finds_its_note() {
+        let notes = vec![NoteSnapshot {
+            path: VaultPath::new("Rent.md").unwrap(),
+            text: "# Rent\n\nRent is the bill.\\\nNobody checks.\n".into(),
+            modified: 0,
+        }];
+        let logs = vec![LogSnapshot {
+            id: NoteId::new("01M9XPQR080009Q59WX2PSCK09"),
+            text: concat!(
+                r#"{"type":"created","event_id":"EV01","at":1,"annotation":{"id":"AN01","#,
+                r#""note_id":"01M9XPQR080009Q59WX2PSCK09","kind":"comment","by":"user","#,
+                r#""anchor":{"exact":"bill.<br>Nobody","prefix":"","suffix":"","start":0,"end":15},"#,
+                r#""title":"t","body":"b","severity":"low","state":"detached","replies":[],"#,
+                r#""at":1,"updated_at":1}}"#,
+                "\n"
+            )
+            .into(),
+            home_ok: false,
+            gone: false,
+        }];
+        let plan = plan_repairs(&notes, &logs);
+        let found = plan.actions.iter().find_map(|a| match a {
+            RepairAction::Reattach { anchor, .. } => Some(anchor.exact.as_str()),
+            _ => None,
+        });
+        assert_eq!(found, Some("bill.\\\nNobody"), "{plan:?}");
     }
 
     /// A beta.2 note owns its log by the legacy `id:` line: even when one of

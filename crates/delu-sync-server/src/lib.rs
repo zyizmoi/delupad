@@ -45,6 +45,8 @@ pub mod disk;
 #[cfg(feature = "axum")]
 pub mod http_axum;
 #[cfg(feature = "axum")]
+pub mod share;
+#[cfg(feature = "axum")]
 mod sqlite;
 
 #[cfg(feature = "worker")]

@@ -5,6 +5,63 @@ use crate::model::*;
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
+/// The blocks a paste reads from the formatted copy `html`, or `None` to read the plain copy
+/// `text` as Markdown instead. This is the one choice between the two: the formatted copy is read
+/// unless it says no more than the plain one. That is nothing at all, one run of the same words (or
+/// a link to them), or, when the plain copy holds a formula, paragraphs with no formatting of their
+/// own or Markdown source that a code editor shows in colours.
+pub fn formatted_blocks(html: &str, text: Option<&str>) -> Option<Vec<Block>> {
+    let blocks = html_to_blocks(html);
+    let said_more = !blocks.is_empty()
+        && !text.is_some_and(|t| restates(&blocks, t) || adds_nothing_to_formulas(&blocks, t));
+    said_more.then_some(blocks)
+}
+
+fn bare_text(b: &Block) -> bool {
+    matches!(b.kind, BlockKind::Text) && b.children.is_empty()
+}
+
+/// The copy is `text` itself in one paragraph, so Markdown in it still converts.
+fn restates(blocks: &[Block], text: &str) -> bool {
+    let [one] = blocks else {
+        return false;
+    };
+    let text = text.trim();
+    bare_text(one)
+        && one.text.text == text
+        && one.text.spans().all(|(_, m)| {
+            m.link.as_deref().is_none_or(|l| l == text)
+                && Marks {
+                    link: None,
+                    ..m.clone()
+                } == Marks::default()
+        })
+}
+
+/// The plain copy holds a formula and the formatted one has no heading, list or link to keep: its
+/// paragraphs are either unformatted (and may have lost the formula), or a code editor's colours on
+/// the Markdown the plain copy holds, which only reading that as a whole gives.
+fn adds_nothing_to_formulas(blocks: &[Block], text: &str) -> bool {
+    let formatted = |m: &Marks, words: &str| {
+        // (formulas are no formatting, and a bare address is a link in any copy)
+        let link = m.link.clone().filter(|l| l != words);
+        Marks {
+            inline: None,
+            link,
+            ..m.clone()
+        } != Marks::default()
+    };
+    let has_formatting = |b: &Block| b.text.spans().any(|(r, m)| formatted(m, &b.text.text[r]));
+    blocks
+        .iter()
+        .all(|b| bare_text(b) && b.text.runs.iter().all(|r| r.marks.link.is_none()))
+        && has_math(text)
+        && (!blocks.iter().any(has_formatting)
+            || markdown_to_blocks(text, Off::default())
+                .iter()
+                .any(|b| !bare_text(b) || has_formatting(b)))
+}
+
 pub fn html_to_blocks(html: &str) -> Vec<Block> {
     let Some(dom) = parse_html(html) else {
         return vec![];
@@ -12,10 +69,8 @@ pub fn html_to_blocks(html: &str) -> Vec<Block> {
     let root = find(&dom.document, "body").unwrap_or_else(|| dom.document.clone());
     let mut out = vec![];
     container(&root, &Ctx::default(), &mut out);
-    // Markdown typed into another app's rich text still converts (inline).
-    if !has_class(&dom.document, "lark-doc") {
-        reparse_markdown(&mut out);
-    }
+    // Markdown typed into another app's rich text still converts (inline); its formulas always do.
+    reparse_markdown(&mut out, !has_class(&dom.document, "lark-doc"));
     out
 }
 
@@ -142,13 +197,15 @@ fn callout(n: &Handle, ctx: &Ctx) -> Block {
     .with_children(kids)
 }
 
-/// Unmarked runs of text blocks are read as inline Markdown.
-fn reparse_markdown(blocks: &mut [Block]) {
+/// Unmarked runs of text blocks are read as inline Markdown (when `markdown`); formulas are read in
+/// every run but code, as the plain copy would read them.
+fn reparse_markdown(blocks: &mut Vec<Block>, markdown: bool) {
+    display_equations(blocks);
     for b in blocks {
-        reparse_markdown(&mut b.children);
+        reparse_markdown(&mut b.children, markdown);
         if let BlockKind::Table(t) = &mut b.kind {
             for cell in t.rows.iter_mut().flatten() {
-                reparse_markdown(&mut cell.blocks);
+                reparse_markdown(&mut cell.blocks, markdown);
             }
         }
         if !b.kind.has_text() || matches!(b.kind, BlockKind::Code { .. }) {
@@ -156,14 +213,105 @@ fn reparse_markdown(blocks: &mut [Block]) {
         }
         let mut out = RichText::default();
         for (r, m) in b.text.spans() {
-            if *m == Marks::default() {
+            if markdown && *m == Marks::default() {
                 out.append(&md_inline(&b.text.text[r]));
-            } else {
+            } else if m.code || m.inline.is_some() {
                 out.append(&b.text.slice(r));
+            } else {
+                out.append(&equations_in_run(&b.text, r, m));
             }
         }
         b.text = out;
     }
+}
+
+/// `$$` … `$$` in paragraphs of their own becomes a formula on its own line.
+fn display_equations(blocks: &mut Vec<Block>) {
+    fn line(b: &Block) -> Option<&str> {
+        let words = b
+            .text
+            .runs
+            .iter()
+            .all(|r| !r.marks.code && r.marks.inline.is_none());
+        (bare_text(b) && words).then_some(b.text.text.as_str())
+    }
+    let mut i = 0;
+    while i < blocks.len() {
+        if line(&blocks[i]).is_some_and(|l| l.trim_start().starts_with("$$")) {
+            let lines: Vec<&str> = blocks[i..].iter().map_while(line).collect();
+            if let Some((b, n)) = display_math(&lines) {
+                blocks.splice(i..i + n, [b]);
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Run `r` of `t`, marked `m`, with its `$x$` read as formulas and the rest as it is.
+fn equations_in_run(t: &RichText, r: std::ops::Range<usize>, m: &Marks) -> RichText {
+    let mut out = RichText::default();
+    let (mut done, mut i) = (r.start, r.start);
+    while let Some(at) = t.text[i..r.end].find('$').map(|k| i + k) {
+        i = at + 1;
+        let before = &t.text[..at];
+        let Some((n, len)) = math_at(before.chars().next_back(), &t.text[at..r.end]) else {
+            continue;
+        };
+        let end = at + n * 2 + len;
+        if before.ends_with('\\') || !math_boundary(t.text[end..].chars().next()) {
+            continue;
+        }
+        out.append(&t.slice(done..at));
+        let src = markdown_equation_source(&t.text[at + n..at + n + len]);
+        out.append(&equation(src, m.clone()));
+        (done, i) = (end, end);
+    }
+    out.append(&t.slice(done..r.end));
+    out
+}
+
+/// One formula of `src`, as text carries it.
+fn equation(src: String, marks: Marks) -> RichText {
+    let mut t = RichText::default();
+    t.push(
+        crate::editor::core::EQUATION,
+        Marks {
+            inline: Some(crate::docxml::to_inline(InlineKind::Equation(src))),
+            ..marks
+        },
+    );
+    t
+}
+
+/// The first `key` attribute on `n` or below it, in document order.
+fn attr_below(n: &Handle, key: &str) -> Option<String> {
+    attr(n, key).or_else(|| n.children.borrow().iter().find_map(|c| attr_below(c, key)))
+}
+
+/// A formula a web page drew that still holds the TeX it was drawn from (KaTeX and MathML in their
+/// `annotation`, MathJax 4 in `data-latex`), and whether it stands on a line of its own. What it
+/// shows beside the TeX is the same formula again, so none of that is read.
+fn drawn_formula(n: &Handle, t: &str) -> Option<(String, bool)> {
+    if t != "math" && t != "mjx-container" && !has_own_class(n, "katex") {
+        return None;
+    }
+    let math = find(n, "math");
+    let display = attr(n, "display").is_some_and(|d| d == "true")
+        || math
+            .and_then(|m| attr(&m, "display"))
+            .is_some_and(|d| d == "block");
+    let src = attr_below(n, "data-latex").or_else(|| {
+        let tex = find(n, "annotation")
+            .filter(|a| attr(a, "encoding").is_some_and(|e| e.ends_with("tex")))?;
+        Some(text_below(&tex))
+    })?;
+    let src = src.trim();
+    let src = if display {
+        src.to_string()
+    } else {
+        src.replace('\n', " ")
+    };
+    (!src.is_empty()).then_some((src, display))
 }
 
 /// Content that never becomes document text.
@@ -473,7 +621,22 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
         NodeData::Element { .. } => {
             let t = tag(n).unwrap_or_default();
             let st = style(n);
-            if SKIP.contains(&t.as_str()) || hidden(&st) {
+            if hidden(&st) {
+                return;
+            }
+            if let Some((src, display)) = drawn_formula(n, &t) {
+                let formula = equation(src, ctx.marks.clone());
+                if display {
+                    flush(para, ctx, out);
+                    let mut b = Block::new(BlockKind::Text, formula);
+                    b.align = Align::Center;
+                    out.push(b);
+                } else {
+                    para.append(&formula);
+                }
+                return;
+            }
+            if SKIP.contains(&t.as_str()) {
                 return;
             }
             let mut bctx = ctx.clone();
@@ -1169,7 +1332,7 @@ pub fn markdown_inline_lines(text: &str) -> Vec<Block> {
     out
 }
 
-pub fn has_math(text: &str) -> bool {
+fn has_math(text: &str) -> bool {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
     let mut in_fence = None;
@@ -1374,30 +1537,16 @@ fn display_math(lines: &[&str]) -> Option<(Block, usize)> {
         })? + 1;
         let mut parts = vec![first];
         parts.extend(lines[1..end].iter().map(|l| tabs(l)));
-        let closing = lines[end - 1].trim();
-        let last = if closing == "$$" {
-            String::new()
-        } else {
-            closing.strip_suffix("$$").unwrap_or(closing).to_string()
-        };
-        *parts.last_mut().unwrap() = last;
+        // (the closing line's own words, `c$$`, are the formula's last)
+        let closing = lines[end].trim();
+        parts.push(tabs(closing.strip_suffix("$$").unwrap_or(closing)));
         (parts.join("\n"), end + 1)
     };
     src = markdown_equation_source(src.trim());
     if src.is_empty() {
         return None;
     }
-    let mut text = RichText::default();
-    text.push(
-        crate::editor::core::EQUATION,
-        Marks {
-            inline: Some(crate::docxml::to_inline(InlineKind::Equation(
-                src.to_string(),
-            ))),
-            ..Marks::default()
-        },
-    );
-    let mut b = Block::new(BlockKind::Text, text);
+    let mut b = Block::new(BlockKind::Text, equation(src, Marks::default()));
     b.align = Align::Center;
     Some((b, end))
 }
@@ -1621,13 +1770,16 @@ fn md_blocks(
                     }
                 },
             };
+            // The item's words go on to the lines set in under it that a hard break carries on.
+            let own: Vec<&str> = std::iter::once(text).chain(sub.iter().copied()).collect();
+            let (words, taken) = paragraph(&own, off.file);
             out.push(
-                Block::new(kind, md_inline(text.trim())).with_children(md_blocks(
-                    &sub,
-                    off,
-                    None,
-                    depth + 1,
-                )),
+                // (spaces at its ends are none of it; a break there is)
+                Block::new(
+                    kind,
+                    md_inline(words.trim_matches(|c: char| c.is_whitespace() && c != '\n')),
+                )
+                .with_children(md_blocks(&sub[taken - 1..], off, None, depth + 1)),
             );
             last_list = true;
             i = j;
@@ -1746,35 +1898,51 @@ fn md_blocks(
             continue;
         }
         // Leading spaces stay literal; so do a file's tabs (a paste's runs of them are one space).
-        // A file's backslash at the end of a line breaks it from the next: no character of it.
-        // (top level only: in a quote or a list the whole block is rewritten, breaks and all)
-        let line = before_hard_break(lines, i)
-            .filter(|_| off.file && depth == 0)
-            .unwrap_or_else(|| line.trim_end());
+        let (words, taken) = paragraph(&lines[i..], off.file);
         out.push(Block::new(
             BlockKind::Text,
-            md_inline(&if off.file {
-                line.to_string()
-            } else {
-                tabs(line)
-            }),
+            md_inline(&if off.file { words } else { tabs(&words) }),
         ));
-        i += 1;
+        i += taken;
     }
     out
 }
 
-/// `lines[i]` without the backslash that breaks it from the next line of its paragraph
-/// (CommonMark's hard line break), when it ends in one. At a paragraph's end it is a character,
-/// as is an escaped one (`\\\\`).
-pub(crate) fn before_hard_break<'a>(lines: &[&'a str], i: usize) -> Option<&'a str> {
-    let line = lines.get(i)?.trim_end();
-    let slashes = line.len() - line.trim_end_matches('\\').len();
-    let words = line.strip_suffix('\\')?.trim_end();
-    (slashes % 2 == 1
-        && !words.trim().is_empty()
-        && lines.get(i + 1).is_some_and(|n| continues_paragraph(n)))
-    .then_some(words)
+/// The words of the paragraph `lines` starts with, and how many lines they are: a line that ends
+/// in a backslash carries on to the next one (CommonMark's hard line break). At a paragraph's end
+/// the backslash is a character, as is an escaped one (`\\\\`); in a paste, one after a space too (a
+/// command's line continuation), and one that ends a line holding a Windows path or TeX.
+fn paragraph(lines: &[&str], file: bool) -> (String, usize) {
+    let mut words = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        let line = line.trim_end();
+        let slashes = line.len() - line.trim_end_matches('\\').len();
+        let broken = line.strip_suffix('\\').filter(|head| {
+            slashes % 2 == 1
+                && (file || !(head.ends_with(char::is_whitespace) || path_or_tex(line)))
+                && lines.get(i + 1).is_some_and(|n| continues_paragraph(n))
+        });
+        let Some(head) = broken else {
+            words.push_str(line);
+            return (words, i + 1);
+        };
+        words.push_str(head.trim_end());
+        words.push('\n');
+    }
+    (words, lines.len())
+}
+
+/// Whether `line` holds a backslash before a letter or digit (`\\Users`, `\\alpha`) or a drive
+/// (`C:\\`). Markdown's own escapes are all before punctuation.
+fn path_or_tex(line: &str) -> bool {
+    let b = line.as_bytes();
+    b.windows(2)
+        .any(|w| w[0] == b'\\' && w[1].is_ascii_alphanumeric())
+        || b.windows(3).enumerate().any(|(i, w)| {
+            w[0].is_ascii_alphabetic()
+                && w[1..] == *b":\\"
+                && (i == 0 || !b[i - 1].is_ascii_alphanumeric())
+        })
 }
 
 /// Whether `line` carries on the paragraph above it: words, not indented, that start no block.
@@ -1790,7 +1958,9 @@ pub(crate) fn continues_paragraph(line: &str) -> bool {
         || fence(body).is_some()
         || quote_line(body).is_some()
         || list_item(body).is_some()
-        || todo_prefix(body).is_some())
+        || todo_prefix(body).is_some()
+        || image_line(body).is_some()
+        || html_image_line(body).is_some())
 }
 
 /// `![alt](src "title")` filling the whole line: its alt and src.
@@ -2189,6 +2359,12 @@ pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> 
     None
 }
 
+/// Inline HTML that draws nothing, written where a formula's `$` would touch a letter, a digit
+/// or another formula and no longer read as one. CommonMark passes it through, Pandoc reads
+/// `$…$` beside it (only a digit right after the closing `$` stops it, `tex_math_dollars`),
+/// Obsidian draws HTML, and GitHub draws the formula beside it (a comment or `&#53;` it does not).
+pub(crate) const MATH_GAP: &str = "<span></span>";
+
 /// Whether an equation's `$` may stand against `c`: a line edge, a space, punctuation, or any
 /// character outside ASCII, as Chinese and Japanese put no space round a formula.
 pub(crate) fn math_boundary(c: Option<char>) -> bool {
@@ -2215,11 +2391,24 @@ pub fn markdown_equation_source(src: &str) -> String {
     out
 }
 
-/// Whether the words between two `$` are an amount and the text after it, as in
-/// `$5 and $10`: a number, with a space before the second `$`. A formula's closing
-/// `$` follows its last character.
+/// Whether the words between two `$` are an amount and what leads to the next one, as in
+/// `$5 and $10`, `$.50-$.75` or `$5/$10`: a number, ending in a space or a mark that joins two
+/// prices. A formula's closing `$` follows its last character (`0^+` and `0^-`, the sides of a
+/// limit, are formulas).
 pub(crate) fn is_money(inner: &str) -> bool {
-    inner.starts_with(|c: char| c.is_ascii_digit()) && inner.ends_with(char::is_whitespace)
+    let amount = inner
+        .trim_start_matches(['.', '-', '+'])
+        .starts_with(|c: char| c.is_ascii_digit());
+    let mut tail = inner.chars().rev();
+    amount
+        && match tail.next() {
+            Some(c) if c.is_whitespace() => true,
+            Some('-' | '+' | '–' | '—' | '/' | '(' | ',' | '~') => {
+                !matches!(tail.next(), Some('^' | '_'))
+            }
+            Some('，' | '、' | '～' | '和' | '到' | '至' | '或' | '与') => true,
+            _ => false,
+        }
 }
 
 /// Inline Markdown: code spans, equations, links, bare URLs and the emphasis
@@ -2270,10 +2459,23 @@ fn md_inline_at(s: &str, depth: usize) -> RichText {
         }
     };
     let mut i = 0;
+    // (where the last formula read ends)
+    let mut formula_end = None;
     while i < s.len() {
         let rest = &s[i..];
         let c = rest.chars().next().unwrap();
         let prev = s[..i].chars().next_back();
+        // The gap between a formula and what it would touch (`MATH_GAP`): only there is it
+        // nothing, anywhere else words.
+        if let Some(next) = rest.strip_prefix(MATH_GAP) {
+            let after = formula_end == Some(i);
+            if after && !math_boundary(next.chars().next())
+                || (after || !math_boundary(prev)) && math_at(Some('>'), next).is_some()
+            {
+                i += MATH_GAP.len();
+                continue;
+            }
+        }
         // `\*`, `\_`, `\<` …: the character itself (CommonMark), which is how
         // Markdown export writes them.
         if c == '\\'
@@ -2345,6 +2547,7 @@ fn md_inline_at(s: &str, depth: usize) -> RichText {
                 },
             );
             i += n * 2 + end;
+            formula_end = Some(i);
             continue;
         }
         if let Some(body) = rest.strip_prefix("![[")
@@ -2805,7 +3008,14 @@ pub(crate) fn bare_url(s: &str) -> Option<usize> {
     };
     let end = s
         .char_indices()
-        .find(|&(k, c)| c.is_whitespace() || "<>\"'`".contains(c) || !c.is_ascii() || escape(k))
+        .find(|&(k, c)| {
+            c.is_whitespace()
+                || "<>\"'`".contains(c)
+                || !c.is_ascii()
+                || escape(k)
+                // (a space kept at a line's end, `&#32;`, is no part of it)
+                || c == '&' && char_ref(&s[k..]).is_some_and(|(c, _)| c.is_whitespace())
+        })
         .map_or(s.len(), |(k, _)| k);
     let url = s[..end].trim_end_matches(|c: char| ".,;:!?)]}*_~".contains(c));
     let host = url.splitn(2, "://").last().unwrap_or("");
@@ -2834,6 +3044,351 @@ fn cjk_link_at(s: &str) -> Option<(&str, &str, usize)> {
 
 #[cfg(test)]
 mod tests {
+    fn as_xml(blocks: Vec<crate::model::Block>) -> String {
+        crate::docxml::serialize(&crate::model::Document {
+            blocks,
+            ..Default::default()
+        })
+    }
+
+    /// The equations of `blocks` and everything under them, and their words with each formula's TeX
+    /// where it stands.
+    fn read_out(blocks: &[crate::model::Block], words: &mut String, equations: &mut Vec<String>) {
+        for b in blocks {
+            for (r, m) in b.text.spans() {
+                match m.inline.as_ref().and_then(|i| i.equation()) {
+                    Some(tex) => {
+                        words.push_str(&format!(" {tex} "));
+                        equations.push(tex.to_string());
+                    }
+                    None => words.push_str(&b.text.text[r]),
+                }
+            }
+            words.push('\n');
+            if let crate::model::BlockKind::Table(t) = &b.kind {
+                for cell in t.rows.iter().flatten() {
+                    read_out(&cell.blocks, words, equations);
+                }
+            }
+            read_out(&b.children, words, equations);
+        }
+    }
+
+    /// The formula `tex` as KaTeX draws it, and as copy-tex and a browser put it on the clipboard:
+    /// the MathML with its source, then the glyphs that show the same formula again.
+    fn katex(tex: &str, display: bool) -> String {
+        let block = if display { " display=\"block\"" } else { "" };
+        let one = format!(
+            "<span class=\"katex\"><span class=\"katex-mathml\">\
+             <math xmlns=\"http://www.w3.org/1998/Math/MathML\"{block}><semantics><mrow><mi>{tex}</mi></mrow>\
+             <annotation encoding=\"application/x-tex\">{tex}</annotation></semantics></math></span>\
+             <span class=\"katex-html\" aria-hidden=\"true\"><span class=\"base\">{tex}</span></span></span>"
+        );
+        if display {
+            format!("<span class=\"katex-display\">{one}</span>")
+        } else {
+            one
+        }
+    }
+
+    /// Headings, lists, links and bold stay and each formula is one formula, from the shapes
+    /// common sources put on the clipboard.
+    #[test]
+    fn formulas_in_formatted_copies_of_common_sources() {
+        let page = format!(
+            "<h2>Area of {h}</h2><p><b>Note</b> {i} holds.</p>{d}<ul><li><a href=\"https://x.y/\">more</a></li></ul>",
+            h = katex("r^2", false),
+            i = katex("a_1 < b", false).replace("a_1 < b", "a_1 &lt; b"),
+            d = katex("\\pi r^2", true),
+        );
+        // MathJax 4 keeps the TeX on what it draws; its glyphs are CSS, its MathML says it again.
+        let mathjax = "<h2>Area of <mjx-container class=\"MathJax\" jax=\"CHTML\">\
+            <mjx-math data-latex=\"r^2\"><mjx-mi data-latex=\"r\"></mjx-mi></mjx-math>\
+            <mjx-assistive-mml><math><msup><mi>r</mi><mn>2</mn></msup></math></mjx-assistive-mml>\
+            </mjx-container></h2><p><b>Note</b> <math data-latex=\"a_1 &lt; b\"><mi>a</mi></math> holds.</p>\
+            <mjx-container display=\"true\"><mjx-math data-latex=\"\\pi r^2\"></mjx-math></mjx-container>\
+            <ul><li><a href=\"https://x.y/\">more</a></li></ul>";
+        // Google Docs: typed formulas, in spans of their own style, inside a bold wrapper that is not.
+        let docs = "<meta charset=\"utf-8\"><b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\">\
+            <h2 dir=\"ltr\"><span style=\"font-weight:400;white-space:pre-wrap;\">Area of $r^2$</span></h2>\
+            <p dir=\"ltr\"><span style=\"font-weight:700;\">Note</span><span style=\"font-weight:400;\"> $a_1 &lt; b$ holds.</span></p>\
+            <p dir=\"ltr\"><span>$$</span></p><p dir=\"ltr\"><span>\\pi r^2</span></p><p dir=\"ltr\"><span>$$</span></p>\
+            <ul><li dir=\"ltr\"><p dir=\"ltr\"><a href=\"https://x.y/\"><span>more</span></a></p></li></ul></b>";
+        // Word: list items are paragraphs, spell checking splits a formula into spans.
+        let word = "<h2><span style='mso-fareast-font-family:x'>Area of $r^2$<o:p></o:p></span></h2>\
+            <p class=MsoNormal><b><span lang=EN-US>Note</span></b><span lang=EN-US> $</span>\
+            <span class=SpellE><span lang=EN-US>a_1</span></span><span lang=EN-US> &lt; b$ holds.</span></p>\
+            <p class=MsoNormal><span>$$\\pi r^2$$</span></p>\
+            <p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><![if !supportLists]>\
+            <span style='mso-list:Ignore'>·<span>&nbsp;&nbsp;</span></span><![endif]>\
+            <a href=\"https://x.y/\">more</a></p>";
+        let plain = "Area of $r^2$\nNote $a_1 < b$ holds.\n$$\\pi r^2$$\nmore";
+        for html in [page.as_str(), mathjax, docs, word] {
+            let got = super::formatted_blocks(html, Some(plain))
+                .map(as_xml)
+                .unwrap_or_default();
+            for want in [
+                "<h2",
+                "<latex>r^2</latex></h2>",
+                "<b>Note</b>",
+                "<latex>a_1 &lt; b</latex>",
+                "<p align=\"center\"><latex>\\pi r^2</latex></p>",
+                "<li><a href=\"https://x.y/\">more</a></li>",
+            ] {
+                assert!(got.contains(want), "{want} in {got}\nfrom {html}");
+            }
+            assert_eq!(got.matches("<latex>").count(), 3, "{got}\nfrom {html}");
+        }
+    }
+
+    /// A formula in a run that is bold, or in a copy from Lark, is one as in the plain copy.
+    #[test]
+    fn a_marked_formula_is_a_formula() {
+        for html in [
+            "<p><b>so $x^2$</b> and <code>$y^2$</code></p>",
+            "<div class=\"lark-doc\"><p><b>so $x^2$</b> and <code>$y^2$</code></p></div>",
+        ] {
+            let (mut words, mut equations) = (String::new(), vec![]);
+            read_out(&super::html_to_blocks(html), &mut words, &mut equations);
+            assert_eq!(equations, ["x^2"], "{html}");
+            assert!(words.contains("$y^2$"), "{words}");
+        }
+    }
+
+    /// A code editor shows Markdown in colours: the plain copy reads it, headings and all.
+    #[test]
+    fn markdown_source_in_colours_is_read_as_markdown() {
+        let plain = "# Area\n\n- **big** $x^2$";
+        let html = "<div style=\"font-family: Menlo, monospace; white-space: pre;\">\
+            <div><span style=\"color: #569cd6; font-weight: bold;\"># Area</span></div><br>\
+            <div><span style=\"color: #6796e6;\">-</span><span> </span>\
+            <span style=\"font-weight: bold;\">**big**</span><span> $x^2$</span></div></div>";
+        assert_eq!(super::formatted_blocks(html, Some(plain)), None);
+        // (rich text whose plain copy is only words and formulas is not source)
+        assert!(
+            super::formatted_blocks("<p><b>big</b> $x^2$</p><p>two</p>", Some("big $x^2$\ntwo"))
+                .is_some()
+        );
+        // Unformatted paragraphs that lost the formula say less than the plain copy.
+        let lost = "<p>The area is x2.</p><p>two</p>";
+        assert_eq!(
+            super::formatted_blocks(lost, Some("The area is $x^2$.\ntwo")),
+            None
+        );
+        // The words alone, or a link to them, say nothing the plain copy does not.
+        assert_eq!(super::formatted_blocks("<p># a</p>", Some("# a")), None);
+        assert_eq!(super::formatted_blocks("", Some("$x$")), None);
+    }
+
+    /// Words in a generated page: bold, italic, a link, a formula typed or drawn, or two prices.
+    #[derive(Debug, Clone, Copy)]
+    enum Piece {
+        Word,
+        Bold,
+        Italic,
+        Link,
+        Typed,
+        Drawn,
+        Prices,
+    }
+
+    #[derive(Debug, Clone)]
+    enum Part {
+        Heading(Vec<Piece>),
+        Para(Vec<Piece>),
+        List(bool, Vec<Vec<Piece>>),
+        Quote(Vec<Piece>),
+        Table(Vec<Piece>, Vec<Piece>),
+        Display(bool),
+    }
+
+    /// A page's formatted and plain copy, the words in it in order, and how many formulas.
+    #[derive(Default)]
+    struct Page {
+        html: String,
+        plain: String,
+        words: Vec<String>,
+        formulas: usize,
+        formatted: bool,
+    }
+
+    impl Page {
+        fn word(&mut self, kind: char) -> String {
+            let w = format!("{kind}{}", self.words.len());
+            self.words.push(w.clone());
+            w
+        }
+
+        fn line(&mut self, pieces: &[Piece]) {
+            for (i, piece) in pieces.iter().enumerate() {
+                if i > 0 {
+                    self.html.push(' ');
+                    self.plain.push(' ');
+                }
+                let (html, plain) = match piece {
+                    Piece::Word => {
+                        let w = self.word('w');
+                        (w.clone(), w)
+                    }
+                    Piece::Bold | Piece::Italic | Piece::Link => {
+                        self.formatted = true;
+                        let w = self.word('w');
+                        let html = match piece {
+                            Piece::Bold => format!("<b>{w}</b>"),
+                            Piece::Italic => format!("<i>{w}</i>"),
+                            _ => format!("<a href=\"https://x.y/\">{w}</a>"),
+                        };
+                        (html, w)
+                    }
+                    Piece::Typed | Piece::Drawn => {
+                        self.formulas += 1;
+                        let tex = format!("{}^2", self.word('q'));
+                        let plain = format!("${tex}$");
+                        match piece {
+                            Piece::Drawn => (katex(&tex, false), plain),
+                            _ => (plain.clone(), plain),
+                        }
+                    }
+                    Piece::Prices => {
+                        let (a, b) = (self.word('w'), self.word('w'));
+                        let s = format!("{a} $5 and $.75, $5-$10 {b}");
+                        (s.clone(), s)
+                    }
+                };
+                self.html.push_str(&html);
+                self.plain.push_str(&plain);
+            }
+        }
+
+        fn element(&mut self, open: &str, marker: &str, pieces: &[Piece], close: &str) {
+            self.html.push_str(open);
+            self.plain.push_str(marker);
+            self.line(pieces);
+            self.html.push_str(close);
+            self.plain.push('\n');
+        }
+
+        fn part(&mut self, part: &Part) {
+            self.formatted |= !matches!(part, Part::Para(_) | Part::Display(_));
+            match part {
+                Part::Heading(p) => self.element("<h2>", "", p, "</h2>"),
+                Part::Para(p) => self.element("<p>", "", p, "</p>"),
+                Part::Quote(p) => self.element("<blockquote><p>", "", p, "</p></blockquote>"),
+                Part::List(ordered, items) => {
+                    let tag = if *ordered { "ol" } else { "ul" };
+                    self.html.push_str(&format!("<{tag}>"));
+                    for item in items {
+                        self.element("<li>", "", item, "</li>");
+                    }
+                    self.html.push_str(&format!("</{tag}>"));
+                }
+                Part::Table(a, b) => {
+                    self.html.push_str("<table><tr>");
+                    self.element("<td>", "", a, "</td>");
+                    self.element("<td>", "", b, "</td>");
+                    self.html.push_str("</tr></table>");
+                }
+                Part::Display(drawn) => {
+                    self.formulas += 1;
+                    let tex = format!("{}^2", self.word('q'));
+                    self.plain.push_str(&format!("$$\n{tex}\n$$\n"));
+                    self.html.push_str(&if *drawn {
+                        katex(&tex, true)
+                    } else {
+                        format!("<p>$$</p><p>{tex}</p><p>$$</p>")
+                    });
+                }
+            }
+        }
+    }
+
+    fn part() -> impl proptest::strategy::Strategy<Value = Part> {
+        use proptest::prelude::*;
+        let line = || {
+            let piece = prop_oneof![
+                3 => Just(Piece::Word),
+                1 => Just(Piece::Bold),
+                1 => Just(Piece::Italic),
+                1 => Just(Piece::Link),
+                1 => Just(Piece::Typed),
+                1 => Just(Piece::Drawn),
+                1 => Just(Piece::Prices),
+            ];
+            proptest::collection::vec(piece, 1..5)
+        };
+        prop_oneof![
+            line().prop_map(Part::Heading),
+            line().prop_map(Part::Para),
+            (any::<bool>(), proptest::collection::vec(line(), 1..4))
+                .prop_map(|(o, items)| Part::List(o, items)),
+            line().prop_map(Part::Quote),
+            (line(), line()).prop_map(|(a, b)| Part::Table(a, b)),
+            any::<bool>().prop_map(Part::Display),
+        ]
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
+
+        /// Every word of a formatted copy arrives once, in order, into an empty note or into the
+        /// middle of a paragraph, and every formula in it is one.
+        #[test]
+        fn a_paste_keeps_every_word_of_the_formatted_copy(
+            parts in proptest::collection::vec(part(), 1..6),
+            mid in proptest::bool::ANY,
+        ) {
+            let mut page = Page::default();
+            for p in &parts {
+                page.part(p);
+            }
+            let note = if mid { "<title></title><p>head  tail</p>" } else { "<title></title><p></p>" };
+            let mut c = crate::editor::core::Core::new(crate::docxml::parse(note).unwrap());
+            let at = if mid { "head ".len() } else { 0 };
+            c.sel = crate::editor::core::Selection::caret(crate::editor::core::Pos::new(c.doc.blocks[0].id, at));
+            // (as the app pastes)
+            match super::formatted_blocks(&page.html, Some(&page.plain)) {
+                Some(blocks) => c.paste_blocks(blocks),
+                None => {
+                    proptest::prop_assert!(!page.formatted, "{}", page.html);
+                    c.paste_markdown(&page.plain);
+                }
+            }
+            let (mut words, mut equations) = (String::new(), vec![]);
+            read_out(&c.doc.blocks, &mut words, &mut equations);
+            let got: Vec<&str> = words
+                .split(|ch: char| !ch.is_alphanumeric())
+                .filter(|w| {
+                    let ours = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+                    *w == "head" || *w == "tail" || w.strip_prefix(['w', 'q']).is_some_and(ours)
+                })
+                .collect();
+            let mut want: Vec<&str> = page.words.iter().map(String::as_str).collect();
+            if mid {
+                want.insert(0, "head");
+                want.push("tail");
+            }
+            proptest::prop_assert_eq!(got, want, "{}", page.html);
+            proptest::prop_assert_eq!(equations.len(), page.formulas, "{}", page.html);
+        }
+    }
+
+    /// A formula in the plain copy does not cost the formatted copy its headings, lists, links
+    /// and bold.
+    #[test]
+    fn a_formula_keeps_the_formatted_copy() {
+        let plain = "Area\nSee the notes, $x^2$ is big\nPears";
+        let html = "<h2>Area</h2><p>See <a href=\"https://x.y/\">the notes</a>, $x^2$ is <b>big</b></p>\
+                    <ul><li>Pears</li></ul>";
+        let got = super::formatted_blocks(html, Some(plain)).map(as_xml);
+        assert_eq!(
+            got.as_deref(),
+            Some(
+                "<title></title>\n<h2>Area</h2>\n<p>See <a href=\"https://x.y/\">the notes</a>, \
+                 <latex>x^2</latex> is <b>big</b></p>\n<ul>\n  <li>Pears</li>\n</ul>\n"
+            )
+        );
+    }
+
     use super::html_to_blocks;
 
     #[test]
@@ -3141,6 +3696,11 @@ mod tests {
             "$20 + $30",
             "$5, $6 and $7",
             "paid $5 for it, then $",
+            "$.50 and $.75",
+            "$-5 and $-3",
+            "$5-$ off",
+            "($5/$) each",
+            "价格$5、$，另",
         ] {
             assert!(equations_in(money).is_empty(), "{money}");
         }
@@ -3593,6 +4153,30 @@ mod tests {
             link("[a](https://x.org/(b) c"),
             ("a c".to_string(), Some("https://x.org/(b".to_string()))
         );
+    }
+
+    /// A pasted Windows or TeX line that ends in a backslash is as written; words are broken.
+    #[test]
+    fn a_pasted_path_keeps_its_backslash() {
+        use super::{Off, markdown_to_blocks};
+        let texts = |md: &str| {
+            markdown_to_blocks(md, Off::default())
+                .into_iter()
+                .map(|b| b.text.text)
+                .collect::<Vec<_>>()
+        };
+        for lines in [
+            ["C:\\Users\\", "D:\\data\\"],
+            ["C:\\", "next"],
+            ["dir C:\\Program Files\\", "next"],
+            ["\\share\\docs\\", "next"],
+            ["x = \\alpha\\", "next"],
+        ] {
+            assert_eq!(texts(&lines.join("\n")), lines);
+        }
+        for md in ["one\\\ntwo", "Note:\\\ntwo", "a \\* star\\\ntwo"] {
+            assert_eq!(texts(md).len(), 1, "{md:?}");
+        }
     }
 
     #[test]

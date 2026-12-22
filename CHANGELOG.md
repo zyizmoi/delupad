@@ -10,6 +10,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **Read-only share links, server side.** A sync server built with
+  `crates/delu-sync-server/scripts/build.sh` can keep them. The app cannot make
+  links yet.
+
 - **Whole words in Chinese and Japanese.** A double-click or a long press takes the
   whole word instead of one character, and dragging on takes whole words. Option or
   Ctrl with the arrows, deleting a word and Vim's word keys stop at the same places.
@@ -34,6 +38,28 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- A formula typed right against a number, a letter, a date or another formula is
+  still a formula when the note is opened again. The file keeps an empty
+  `<span></span>` between them, which other Markdown apps show as nothing.
+- A `$$` formula closed right after its last line no longer loses that line.
+- A formula with a `$` of its own, inline code that runs over a line break, and
+  a web address right before a `[[link]]` or a space that ends a line read back
+  as you typed them.
+- Editing the line under one that ends in a backslash no longer joins the two.
+- **Dragged text moves once.** A drag across paragraphs could leave an indented
+  paragraph behind and add a second copy of it; moving a selection with ⌘⌥↑ or
+  ⌘⌥↓ could copy what a folded item hides. A drag that moves nothing now changes
+  nothing, no empty column or new empty line is left, and Korean words keep the
+  space between them. A selection that takes in a table or a folded item does not
+  move. A paragraph dragged whole keeps its block link and alignment, and words
+  dropped into a folded section open it.
+- **A fold goes with its item, once.** Cut, or paste over a selection, that takes
+  a folded item whole now takes its hidden lines with it: they used to come back
+  twice. A table nested under an item is no longer copied a second time.
+- A line break in front of a block id (`^abc` at the end of a line) is no longer
+  lost when the note is saved, and nor is a tab there.
+- A comment whose quoted words run across a Shift+Return break no longer reads
+  Detached against the saved note.
 - When the synced copy was deleted from another device, Delupad no longer keeps
   retrying with "The server refused (vault_deleting)". It says what happened, and
   keeps saying so after a restart until you turn Delu Sync on again or off.
@@ -43,8 +69,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   Tensions count the same way.
 - Back from Tensions returns to the Graph as you left it.
 - Phones: the Loose notes list fits the screen.
-- A narrower Graph window keeps both Links and Table, and Find as a button.
-- Tab reaches the Connections panel, and Escape returns to the note.
+- A narrower Graph window keeps Links, Table and Find, and Close stays on screen.
+  Where the bar has no room, Table shows as its icon and Tensions moves into the
+  three-dot menu.
+- Tab reaches the Connections panel, its cards' menus included, and Escape returns
+  to the note.
 - With no AI set up, Delu says so in the same words everywhere, and **Argue back**
   leads to Set up.
 - Long quotes end with an ellipsis instead of running past the edge.
@@ -70,8 +99,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Settings → General no longer has **Quick new (⌘N)**: every new note is Markdown,
   so it did nothing.
 - Getting started → **Open** works in a library that has folders but no notes.
-- A PDF or printout no longer holds the cut-away part of a cropped picture, or a
-  photo's location and camera details.
+- A PDF or printout no longer holds the cut-away part of a cropped picture, a
+  photo's location and camera details, or an SVG drawing that names files on your
+  computer.
 - The close button on the first Getting started screen is no longer hidden under
   the sample page.
 - Linux without a keyring, and on the web: a key kept only until you quit is no
@@ -104,6 +134,18 @@ the builds where it is on.
 - **A device that joins or recovers says what its first sync will do.** Before
   anything is changed it counts the notes that are also in the synced copy and
   how many differ. After "Not now", turning sync on shows the same sheet again.
+- **Shift+Return is saved as a plain Markdown line break** (a backslash at the
+  end of the line) instead of `<br>`, so other apps read it the same way. Lines
+  that end in one open as one paragraph. Older files open as before, and their
+  `<br>` stays. 0.2.0 beta 5 and older show the new break as a backslash at the
+  end of a line.
+- **Markdown you copy or download holds nothing other apps cannot use.** Empty
+  paragraphs are blank lines, not `&nbsp;`. Text-only downloads and Copy as
+  Markdown keep a picture's caption as words and leave out the link to it;
+  Delupad says when it did. Pasting the copy back into Delupad brings the picture.
+- **Front matter typed at the top of a note is kept as properties.** Type
+  `---`, your `key: value` lines and `---`, with each key starting in a small
+  letter (`title:`, not `Title:`); Undo takes it back.
 
 ### Fixed
 
@@ -159,6 +201,13 @@ the builds where it is on.
   any notes.
 - Formulas show `<`, `>` and `&` again. They were left out, so `$a < b$` was
   drawn as "a b".
+- Web: Cmd+V and Ctrl+V paste again, with formatting and pictures, in a note,
+  a text field and the key field. So do Paste in the right-click menu and the
+  key buttons in Settings, which may first ask the browser for the clipboard.
+- Copy as Markdown no longer writes where the library sits on your device into
+  the text. Copying a drawing (SVG) no longer puts its file's location in the
+  formatted copy.
+- Editing a line that ends in two spaces keeps that line break.
 - A formula saved next to Chinese or Japanese text, or with spaces inside its
   dollar signs, opens as a formula again.
 - The block menu opened on one of several selected blocks acts on all of them,
@@ -172,7 +221,10 @@ the builds where it is on.
   not shown, and stays in the file when you edit the line.
 - A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
   is a formula when you type it, paste it or open a file. Amounts such as
-  `$5 and $10` stay as text.
+  `$5 and $10`, `$.50 and $.75` or `$5-$10` stay as text.
+- Pasting formatted text that holds a formula keeps its headings, lists, links
+  and bold. Formulas drawn by web pages (KaTeX, MathJax 4) paste as formulas
+  instead of being lost.
 - **Delu Sync carries on after your server is restored from a backup.** A device
   that had seen newer changes stops before it sends anything and offers **Merge
   and sync**: nothing is deleted, and notes changed in two places keep both

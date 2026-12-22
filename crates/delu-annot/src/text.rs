@@ -19,9 +19,69 @@ pub(crate) fn fold_char(ch: char) -> char {
     }
 }
 
-/// Folds text and collapses whitespace runs to one space. Returns the folded chars and, for
-/// each, the original `[start, end)` char span it came from.
+/// The length of the hard line break at `c[i]`: `<br>` (`<br/>`), or a backslash at a line's end
+/// with the next line's indentation and quote markers. An escaped one is words.
+fn break_at(c: &[char], i: usize) -> Option<usize> {
+    let escapes = slice(c, 0, i)
+        .iter()
+        .rev()
+        .take_while(|&&x| x == '\\')
+        .count();
+    if escapes % 2 == 1 {
+        return None;
+    }
+    let is = |j: usize, want: char| c.get(j).is_some_and(|x| x.eq_ignore_ascii_case(&want));
+    let mut j = i + 1;
+    match c.get(i)? {
+        '<' if is(j, 'b') && is(j + 1, 'r') => {
+            j += 2;
+            while is(j, ' ') {
+                j += 1;
+            }
+            if is(j, '/') {
+                j += 1;
+            }
+            is(j, '>').then_some(j + 1 - i)
+        }
+        '\\' => {
+            if is(j, '\r') {
+                j += 1;
+            }
+            if !is(j, '\n') {
+                return None;
+            }
+            j += 1;
+            while matches!(c.get(j), Some(' ' | '\t' | '>')) {
+                j += 1;
+            }
+            Some(j - i)
+        }
+        _ => None,
+    }
+}
+
+/// `c` with each hard line break as one `\n`, and for each char the original `[start, end)` it
+/// came from. The app anchors on a break spelled `<br>`; a file is saved with a backslash.
+fn unbreak(c: &[char]) -> (Vec<char>, Vec<(usize, usize)>) {
+    let mut out = Vec::with_capacity(c.len());
+    let mut spans = Vec::with_capacity(c.len());
+    let mut i = 0;
+    while let Some(&ch) = c.get(i) {
+        let (ch, len) = match break_at(c, i) {
+            Some(len) => ('\n', len),
+            None => (ch, 1),
+        };
+        out.push(ch);
+        spans.push((i, i + len));
+        i += len;
+    }
+    (out, spans)
+}
+
+/// Folds text and collapses whitespace runs, hard line breaks among them, to one space. Returns
+/// the folded chars and, for each, the original `[start, end)` char span it came from.
 pub(crate) fn normalize(c: &[char]) -> (Vec<char>, Vec<(usize, usize)>) {
+    let (c, from) = unbreak(c);
     let mut out = Vec::with_capacity(c.len());
     let mut spans = Vec::with_capacity(c.len());
     let mut it = c.iter().copied().enumerate().peekable();
@@ -37,7 +97,7 @@ pub(crate) fn normalize(c: &[char]) -> (Vec<char>, Vec<(usize, usize)>) {
             }
         }
         out.push(fold_char(ch));
-        spans.push((i, end));
+        spans.push((from[i].0, from[end - 1].1));
     }
     (out, spans)
 }
@@ -162,26 +222,122 @@ fn block_range(c: &[char], pos: usize) -> (usize, usize) {
 
 /// Hash of the block (paragraph) containing char offset `pos`, as `"fnv1a:<16 hex>"`.
 ///
-/// A block is a run of non-blank lines. Surrounding whitespace is ignored. The hash is
-/// deterministic across platforms. A `pos` on a blank line hashes the empty string.
+/// A block is a run of non-blank lines. Surrounding whitespace is ignored, and a hard line
+/// break counts the same written as a backslash or as `<br>`. The hash is deterministic across
+/// platforms. A `pos` on a blank line hashes the empty string.
 ///
 /// ```
 /// use delu_annot::block_hash;
 /// let a = block_hash("One.\n\nTwo here.", 8);
 /// assert_eq!(a, block_hash("Zero.\n\nTwo here.", 9));
 /// assert_ne!(a, block_hash("One.\n\nTwo there.", 8));
+/// assert_eq!(block_hash("One<br>two", 0), block_hash("One\\\ntwo", 0));
 /// ```
 #[must_use]
 pub fn block_hash(text: &str, pos: usize) -> String {
+    fnv(&br_spelled(&block_at(text, pos)))
+}
+
+/// Whether the block at `pos` is the one `stored` was taken from. (Earlier builds hashed a
+/// backslash at a line's end as written, which a code block may hold.)
+///
+/// ```
+/// use delu_annot::{block_hash, same_block};
+/// assert!(same_block(&block_hash("Two here.", 0), "Two here.", 0));
+/// assert!(!same_block(&block_hash("Two here.", 0), "Two there.", 0));
+/// ```
+#[must_use]
+pub fn same_block(stored: &str, text: &str, pos: usize) -> bool {
+    let block = block_at(text, pos);
+    fnv(&br_spelled(&block)) == stored || fnv(&block) == stored
+}
+
+fn block_at(text: &str, pos: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     let (s, e) = block_range(&chars, pos);
     let block: String = slice(&chars, s, e).iter().collect();
+    block.trim().to_string()
+}
+
+/// `block` with each backslash line break as `<br>`, the next line's indentation and quote
+/// markers gone with it.
+fn br_spelled(block: &str) -> String {
+    let mut out = String::with_capacity(block.len());
+    let mut lines = block.split('\n').peekable();
+    let mut joined = false;
+    while let Some(line) = lines.next() {
+        let line = if joined {
+            line.trim_start_matches([' ', '\t', '>'])
+        } else {
+            line
+        };
+        let bare = line.strip_suffix('\r').unwrap_or(line);
+        let slashes = bare.len() - bare.trim_end_matches('\\').len();
+        joined = slashes % 2 == 1 && lines.peek().is_some();
+        if joined {
+            out.push_str(&bare[..bare.len() - 1]);
+            out.push_str("<br>");
+        } else {
+            out.push_str(line);
+            if lines.peek().is_some() {
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+fn fnv(s: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in block.trim().bytes() {
+    for b in s.bytes() {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     format!("fnv1a:{h:016x}")
+}
+
+/// Every place `quote` stands in `text` as written; if none, every place it stands with a hard
+/// line break read the same as `<br>` or as a backslash. Char ranges in `text`, in order and
+/// without overlaps.
+///
+/// ```
+/// use delu_annot::quote_spans;
+/// assert_eq!(quote_spans("one\\\ntwo", "one<br>two"), [(0, 8)]);
+/// assert!(quote_spans("one two", "one<br>two").is_empty());
+/// ```
+#[must_use]
+pub fn quote_spans(text: &str, quote: &str) -> Vec<(usize, usize)> {
+    // (only a quote with a break in it can stand where its own bytes do not)
+    if quote.is_empty() || (!quote.contains(['<', '\\']) && !text.contains(quote)) {
+        return Vec::new();
+    }
+    let chars = |s: &str| s.chars().collect::<Vec<_>>();
+    let (hay, needle) = (chars(text), chars(quote));
+    let apart = |spans: Vec<(usize, usize)>| {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for span in spans {
+            if out.last().is_none_or(|&(_, end)| end <= span.0) {
+                out.push(span);
+            }
+        }
+        out
+    };
+    let verbatim = find_all(&hay, &needle);
+    if !verbatim.is_empty() {
+        return apart(
+            verbatim
+                .into_iter()
+                .map(|i| (i, i + needle.len()))
+                .collect(),
+        );
+    }
+    let (hay, from) = unbreak(&hay);
+    let (needle, _) = unbreak(&needle);
+    let spans = find_all(&hay, &needle)
+        .into_iter()
+        .filter_map(|i| Some((from.get(i)?.0, from.get(i + needle.len() - 1)?.1)))
+        .collect();
+    apart(spans)
 }
 
 /// Finds an AI-supplied `quote` in `text`: exact match first, then a match ignoring case,
@@ -221,6 +377,34 @@ mod tests {
         assert_eq!(quote_in_text("x", ""), None);
         assert_eq!(quote_in_text("x", "   "), None);
         assert_eq!(quote_in_text("", "x"), None);
+    }
+
+    #[test]
+    fn a_break_reads_the_same_in_every_spelling() {
+        for text in [
+            "one\\\ntwo",
+            "one\\\r\ntwo",
+            "- one\\\n  two",
+            "> one\\\n> two",
+            "one<br>two",
+            "one<BR />two",
+        ] {
+            for quote in ["one<br>two", "one\\\ntwo"] {
+                let at = text.chars().position(|c| c == 'o').unwrap_or(0);
+                let end = text.trim_end().chars().count();
+                assert_eq!(quote_spans(text, quote), [(at, end)], "{quote:?} {text:?}");
+                assert_eq!(
+                    quote_in_text(text, quote),
+                    Some((at, end)),
+                    "{quote:?} {text:?}"
+                );
+            }
+        }
+        // An escaped `<br>` or backslash is words, and no break.
+        for text in ["one\\<br>two", "one\\\\\ntwo", "one two"] {
+            assert_eq!(quote_spans(text, "one<br>two"), [], "{text:?}");
+        }
+        assert_eq!(quote_spans("ls \\\n-l", "ls \\"), [(0, 4)]);
     }
 
     #[test]

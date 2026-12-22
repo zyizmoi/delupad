@@ -26,7 +26,7 @@ authors = ["Delupad contributors"]
 # inputs (AGENTS.md), with one exception: delu-doc, the document store, reads the clock, makes random ids, reads
 # the environment and touches files through its own shims (vfs.rs, time.rs), which the wasm build swaps in.
 # delu-sync-server is the Delu Sync handler the Cloudflare Worker will run, so it stays pure here too.
-core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-sync-server", "delu-embed", "delu-llm", "delu-voice", "delu-crypt"]
+core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-sync-server", "delu-embed", "delu-llm", "delu-voice", "delu-crypt", "delu-share", "delu-share-reader"]
 
 # Lints. [workspace.lints] is the strict library tier. Cargo cannot merge a member's own table with
 # it, so delu-pad, delu-doc and delu-cli write their own (unsafe_code deny or forbid plus a relaxed
@@ -43,6 +43,7 @@ pedantic = { level = "warn", priority = -1 }
 delu-ai = { path = "crates/delu-ai" }
 delu-annot = { path = "crates/delu-annot" }
 delu-crypt = { path = "crates/delu-crypt" }
+delu-share = { path = "crates/delu-share" }
 delu-core = { path = "crates/delu-core" }
 delu-doc = { path = "crates/delu-doc" }
 delu-embed = { path = "crates/delu-embed" }

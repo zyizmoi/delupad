@@ -286,8 +286,9 @@ fn gif(bytes: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// An SVG that holds no place for camera data: no metadata, comment or embedded picture. One that
-/// does is left out, which also costs little: the editor does not draw SVG files.
+/// An SVG that holds no place for camera data or this device's file paths: no metadata, comment,
+/// embedded picture, drawing program's file name or `file:` address. One that does is left out,
+/// which also costs little: the editor does not draw SVG files.
 fn svg_is_plain(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
@@ -303,6 +304,10 @@ fn svg_is_plain(bytes: &[u8]) -> bool {
             "<image",
             ":image",
             "base64",
+            "sodipodi:docname",
+            "sodipodi:absref",
+            "export-filename",
+            "file:",
         ]
         .iter()
         .any(|hidden| text.contains(hidden))
@@ -521,6 +526,19 @@ mod tests {
         assert_eq!(for_page(plain, Some([0., 0., 0.5, 1.])), None);
         let tagged = b"<svg><metadata>51.5007,-0.1246</metadata></svg>";
         assert_eq!(for_page(tagged, None), None);
+    }
+
+    #[test]
+    fn a_drawing_that_names_files_on_this_device_does_not_go() {
+        for named in [
+            "sodipodi:docname='plan.svg'",
+            "sodipodi:absref='/Users/DECOY/a.png'",
+            "inkscape:export-filename='/Users/DECOY/a.png'",
+            "data-from='file:///Users/DECOY/a.png'",
+        ] {
+            let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' {named}></svg>");
+            assert_eq!(for_page(svg.as_bytes(), None), None, "{svg}");
+        }
     }
 
     proptest! {

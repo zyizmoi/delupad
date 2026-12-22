@@ -140,6 +140,11 @@ fn keeps_its_presses(
         let b = cx
             .debug_bounds(sel)
             .unwrap_or_else(|| panic!("{sel} is not drawn"));
+        // a press off screen reaches nothing, which would pass for kept
+        assert!(
+            b.left() >= px(0.) && b.right() <= px(size.0),
+            "{sel} is on screen: {b:?}"
+        );
         assert_eq!(gesture(cx, b.center()), [], "{name} on {sel}");
         cx.simulate_keystrokes("escape");
     }
@@ -230,7 +235,11 @@ fn controls_on_the_bar_keep_their_presses(cx: &mut TestAppContext) {
     }
     // a folder header's search field, with the sidebar away
     keeps_its_presses(cx, &ws, SIZE, "palette-trigger", |cx| {
-        open_page(&ws, cx, "trash", false)
+        ws.update_in(cx, |w, window, cx| {
+            w.sidebar_open = false;
+            let folder = w.default_folder().expect("the folder's page");
+            assert!(w.open_folder(&folder, window, cx));
+        });
     });
 }
 
@@ -240,13 +249,19 @@ fn controls_on_the_drawers_head_keep_their_presses(cx: &mut TestAppContext) {
     let _rules = Rules::linux(true);
     let (ws, cx) = open_with_note(cx);
     client_frame(cx);
+    // the change of size class shuts a drawer, so the window has its size before one opens
+    let phone = (390., 844.);
+    draw(cx, &ws, phone);
     for sel in ["lib-switch", "sb-settings"] {
-        keeps_its_presses(cx, &ws, (390., 844.), sel, |cx| {
+        keeps_its_presses(cx, &ws, phone, sel, |cx| {
             ws.update(cx, |w, cx| {
                 w.show_view(View::Doc, cx);
                 w.mobile.drawer = true;
                 cx.notify();
-            })
+            });
+            // and it has slid in
+            draw(cx, &ws, phone);
+            crate::clock::advance(std::time::Duration::from_millis(500));
         });
     }
 }

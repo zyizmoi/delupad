@@ -4096,8 +4096,8 @@ fn row_text(text: impl Into<SharedString>) -> Div {
 /// is (`sanitize_paste_token`, review L5): surrounding quotes and breaks
 /// cut away, anything with whitespace or controls inside refused. The
 /// `Err` is the plain sentence the detail shows instead.
-fn clipboard_key(cx: &App) -> Result<String, &'static str> {
-    match cx.read_from_clipboard().and_then(|i| i.text()) {
+fn clipboard_key(item: Option<gpui::ClipboardItem>) -> Result<String, &'static str> {
+    match item.and_then(|i| i.text()) {
         Some(raw) if !raw.trim().is_empty() => {
             crate::input::sanitize_paste_token(&raw).ok_or("That doesn't look like a key")
         }
@@ -7370,47 +7370,49 @@ impl Workspace {
                                         34.,
                                     )
                                     .on_click(
-                                        cx.listener(|w, _, _, cx| {
-                                            match clipboard_key(cx) {
-                                                Err(why) => {
-                                                    cx.global_mut::<ReaderUi>().key_error =
-                                                        Some(why.to_owned());
-                                                    cx.notify();
-                                                }
-                                                Ok(t) => {
-                                                    let secrets =
-                                                        cx.global::<ReaderUi>().secrets.clone();
-                                                    let deliberate = !crate::settings::prefs()
-                                                        .reader
-                                                        .key_saved(Provider::OpenAi);
-                                                    if put_key(&secrets, Provider::OpenAi, &t)
-                                                        .is_err()
-                                                    {
-                                                        cx.global_mut::<ReaderUi>().store_failed =
-                                                            true;
+                                        cx.listener(|w, _, window, cx| {
+                                            crate::clipboard::read_then(w, window, cx, move |w, item, _, cx| {
+                                                match clipboard_key(item) {
+                                                    Err(why) => {
+                                                        cx.global_mut::<ReaderUi>().key_error =
+                                                            Some(why.to_owned());
                                                         cx.notify();
-                                                        return;
                                                     }
-                                                    // A direct key write ends any Undo offer.
-                                                    w.end_switch_offer(cx);
-                                                    // Pending until the check
-                                                    // accepts it (nothing in
-                                                    // use applies then too).
-                                                    if deliberate {
-                                                        cx.global_mut::<ReaderUi>()
-                                                            .pending_activate
-                                                            .insert(Provider::OpenAi);
+                                                    Ok(t) => {
+                                                        let secrets =
+                                                            cx.global::<ReaderUi>().secrets.clone();
+                                                        let deliberate = !crate::settings::prefs()
+                                                            .reader
+                                                            .key_saved(Provider::OpenAi);
+                                                        if put_key(&secrets, Provider::OpenAi, &t)
+                                                            .is_err()
+                                                        {
+                                                            cx.global_mut::<ReaderUi>().store_failed =
+                                                                true;
+                                                            cx.notify();
+                                                            return;
+                                                        }
+                                                        // A direct key write ends any Undo offer.
+                                                        w.end_switch_offer(cx);
+                                                        // Pending until the check
+                                                        // accepts it (nothing in
+                                                        // use applies then too).
+                                                        if deliberate {
+                                                            cx.global_mut::<ReaderUi>()
+                                                                .pending_activate
+                                                                .insert(Provider::OpenAi);
+                                                        }
+                                                        w.reader_settle_saved_keys(cx);
+                                                        crate::delu_consent::key_saved(w, cx, Provider::OpenAi);
+                                                        w.reader_apply_prefs(cx);
+                                                        w.reader_start_key_check(
+                                                            Provider::OpenAi,
+                                                            cx,
+                                                        );
+                                                        cx.notify();
                                                     }
-                                                    w.reader_settle_saved_keys(cx);
-                                                    crate::delu_consent::key_saved(w, cx, Provider::OpenAi);
-                                                    w.reader_apply_prefs(cx);
-                                                    w.reader_start_key_check(
-                                                        Provider::OpenAi,
-                                                        cx,
-                                                    );
-                                                    cx.notify();
                                                 }
-                                            }
+                                            });
                                         }),
                                     ),
                                 ),
@@ -7629,7 +7631,7 @@ impl Workspace {
             };
             actions.push(
                 key_stop(button("reader-paste", paste_label, 34.), window, cx)
-                    .on_click(cx.listener(move |w, _, _, cx| {
+                    .on_click(cx.listener(move |w, _, window, cx| {
                         // While editing, the button submits what was typed,
                         // exactly as Enter does. Otherwise it pastes the
                         // clipboard (and any typed draft dies with that
@@ -7647,13 +7649,15 @@ impl Workspace {
                         // The clipboard goes through the same cleaning as
                         // a paste into the field (review L5), and says so
                         // plainly when it holds no key.
-                        match clipboard_key(cx) {
-                            Ok(t) => w.reader_save_key(p, &t, cx),
-                            Err(why) => {
-                                cx.global_mut::<ReaderUi>().key_error = Some(why.to_owned());
-                                cx.notify();
+                        crate::clipboard::read_then(w, window, cx, move |w, item, _, cx| {
+                            match clipboard_key(item) {
+                                Ok(t) => w.reader_save_key(p, &t, cx),
+                                Err(why) => {
+                                    cx.global_mut::<ReaderUi>().key_error = Some(why.to_owned());
+                                    cx.notify();
+                                }
                             }
-                        }
+                        });
                     }))
                     .into_any_element(),
             );
@@ -8993,31 +8997,33 @@ impl Workspace {
                     },
                     34.,
                 )
-                .on_click(cx.listener(|w, _, _, cx| {
-                    match clipboard_key(cx) {
-                        Ok(text) => {
-                            let secrets = cx.global::<ReaderUi>().secrets.clone();
-                            if put_key(&secrets, Provider::OnThisComputer, &text).is_ok() {
-                                w.end_switch_offer(cx);
-                                w.reader_settle_saved_keys(cx);
-                                // The key belongs to the address in the field, else
-                                // the saved one.
-                                let field = cx.global::<ReaderUi>().local_field.clone();
-                                let typed = field.read(cx).text.trim().to_owned();
-                                let saved = crate::settings::prefs().reader.local_address;
-                                let at = [typed, saved]
-                                    .iter()
-                                    .find_map(|a| key_address(a))
-                                    .unwrap_or_default();
-                                w.set_pref(|p| p.reader.local_key_address = at, cx);
-                                w.reader_apply_prefs(cx);
+                .on_click(cx.listener(|w, _, window, cx| {
+                    crate::clipboard::read_then(w, window, cx, move |w, item, _, cx| {
+                        match clipboard_key(item) {
+                            Ok(text) => {
+                                let secrets = cx.global::<ReaderUi>().secrets.clone();
+                                if put_key(&secrets, Provider::OnThisComputer, &text).is_ok() {
+                                    w.end_switch_offer(cx);
+                                    w.reader_settle_saved_keys(cx);
+                                    // The key belongs to the address in the field, else
+                                    // the saved one.
+                                    let field = cx.global::<ReaderUi>().local_field.clone();
+                                    let typed = field.read(cx).text.trim().to_owned();
+                                    let saved = crate::settings::prefs().reader.local_address;
+                                    let at = [typed, saved]
+                                        .iter()
+                                        .find_map(|a| key_address(a))
+                                        .unwrap_or_default();
+                                    w.set_pref(|p| p.reader.local_key_address = at, cx);
+                                    w.reader_apply_prefs(cx);
+                                }
+                            }
+                            Err(why) => {
+                                cx.global_mut::<ReaderUi>().local_error = Some(why.to_owned());
                             }
                         }
-                        Err(why) => {
-                            cx.global_mut::<ReaderUi>().local_error = Some(why.to_owned());
-                        }
-                    }
-                    cx.notify();
+                        cx.notify();
+                    });
                 })),
             );
             if let Some(h) = &hint {

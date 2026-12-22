@@ -465,7 +465,7 @@ impl BlobFiles for VaultBlobs {
 }
 
 /// Puts `bytes` at `path` whole and durably, or not at all.
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     let _ = fs::remove_file(&tmp);
     let done = private_options()
@@ -512,7 +512,7 @@ fn private_options() -> OpenOptions {
 }
 
 /// Makes `path` and any missing parent, private and durable.
-fn create_private_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
     if path.is_dir() {
         return Ok(());
     }

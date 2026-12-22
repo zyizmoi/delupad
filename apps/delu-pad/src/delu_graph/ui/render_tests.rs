@@ -174,12 +174,12 @@ fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
                     assert!(inside(b, r), "{id} {b:?} lies inside {row} {r:?}, {at}");
                 }
             };
-            // the phone (under 600) keeps its view switch in the filters sheet, not the bar
-            pair(
-                "gx-top",
-                &["gx-pill-tb-tens", "gx-pill-tb-props", "gx-layout"],
-                w >= 600.,
-            );
+            // the phone (under 600) keeps its view switch in the filters sheet, not the bar.
+            // Where the whole bar does not fit (768 here), Tensions is a row of the
+            // three-dot menu (DESIGN.md §11)
+            let roomy = w >= 1000.;
+            pair("gx-top", &["gx-layout", "gx-more"], w >= 600.);
+            pair("gx-top", &["gx-pill-tb-tens", "gx-pill-tb-props"], roomy);
             pair(
                 "gx-chips-row",
                 &[
@@ -198,6 +198,11 @@ fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
             pair("region-top-bar", &["top-bar-title"], false);
             pair("region-status-bar", &[], false);
             pair("gx-strip", &[], false);
+            assert_eq!(
+                cx.debug_bounds("gx-pill-tb-tens").is_some(),
+                roomy,
+                "Tensions on the bar, {at}"
+            );
         }
     }
 }

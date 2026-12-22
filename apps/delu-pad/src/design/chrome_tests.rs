@@ -304,8 +304,8 @@ const DRAG_REGIONS: &[(&str, usize)] = &[
 const TAKES_THE_POINTER: &[(&str, usize, usize)] = &[
     // rows and chips with keys; the fifth tab stop is the width strip, which holds
     ("delu_graph/ui/panel.rs", 4, 5),
-    // a card's line, which opens its menu and keeps the keys; and its title, a link with a stop of its own
-    ("delu_graph/ui/note_cards.rs", 1, 2),
+    // a card's line, which opens its menu and keeps the keys
+    ("delu_graph/ui/note_cards.rs", 1, 0),
     ("delu_mobile/bottom_bar.rs", 1, 0), // the notes pill
     ("design/control.rs", 1, 0),         // a slider
     ("design/focus.rs", 2, 0),           // `holds` and `holds_blank` themselves

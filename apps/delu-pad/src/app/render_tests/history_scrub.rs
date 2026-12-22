@@ -650,6 +650,7 @@ fn an_inline_object_block_crossfades_whole(cx: &mut TestAppContext) {
             },
         ];
         Document {
+            front: None,
             title: RichText::plain("Title".to_string()),
             icon: None,
             cover: None,

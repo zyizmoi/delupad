@@ -1313,7 +1313,6 @@ const COPIED_HTML: &str = "<h2>Shopping</h2><ul><li>Pears</li></ul><ol><li>Wash 
 
 /// The platform's own paste keeps headings, lists and formulas, as ⌘V does everywhere else.
 #[gpui::test]
-#[ignore = "needs the web paste fix: the platform's paste is still inserted as typed text"]
 fn a_platform_paste_keeps_headings_lists_and_formulas(cx: &mut TestAppContext) {
     use crate::model::BlockKind;
     let (ws, cx) = open_with_text(cx, "");
@@ -1345,9 +1344,30 @@ fn a_platform_paste_keeps_headings_lists_and_formulas(cx: &mut TestAppContext) {
     );
 }
 
+/// A formula in the plain copy keeps the formatted copy's headings and lists, and is a formula
+/// (`platform_paste` lists a block's formulas after its words).
+#[gpui::test]
+fn a_paste_with_a_formula_keeps_headings_and_lists(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "");
+    draw(cx, &ws, (1440., 900.));
+    let blocks = platform_paste(&ws, cx, COPIED_TEXT, COPIED_HTML);
+    assert!(
+        matches!(
+            blocks.as_slice(),
+            [
+                (BlockKind::Heading { level: 2, .. }, a),
+                (BlockKind::Bullet, b),
+                (BlockKind::Ordered { .. }, c),
+                (BlockKind::Text, d),
+            ] if a == "Shopping" && b == "Pears" && c == "Wash them" && d == "The area is  here. [x^2]"
+        ),
+        "{blocks:?}"
+    );
+}
+
 /// Paste as plain text stays plain: ⇧ held with ⌘ keeps the words and drops the formatting.
 #[gpui::test]
-#[ignore = "needs the web paste fix: the platform's paste is still inserted as typed text"]
 fn a_plain_platform_paste_stays_plain(cx: &mut TestAppContext) {
     use crate::model::BlockKind;
     let (ws, cx) = open_with_text(cx, "");

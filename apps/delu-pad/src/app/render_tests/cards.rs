@@ -208,7 +208,8 @@ fn the_phone_message_has_a_touch_sized_undo(cx: &mut TestAppContext) {
 }
 
 /// A picked card stays where the pointer is while the message is up, and takes its new group
-/// when the message goes, so headings and counts agree.
+/// when the message goes, so headings and counts agree. The pick is the writer's own relation,
+/// so the new group is Links (DESIGN.md §7, one home per connection).
 #[gpui::test]
 fn a_picked_card_moves_when_the_message_goes(cx: &mut TestAppContext) {
     let (ws, cx) = found(cx);
@@ -227,7 +228,7 @@ fn a_picked_card_moves_when_the_message_goes(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("gx-toast").is_some());
     assert!(
         cx.debug_bounds("gx-group-tensions").is_some()
-            && cx.debug_bounds("gx-group-similar").is_none(),
+            && cx.debug_bounds("gx-group-links").is_none(),
         "not under the pointer"
     );
     cx.executor()
@@ -237,7 +238,8 @@ fn a_picked_card_moves_when_the_message_goes(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("gx-toast").is_none());
     assert!(
         cx.debug_bounds("gx-group-tensions").is_none()
-            && cx.debug_bounds("gx-group-similar").is_some(),
+            && cx.debug_bounds("gx-group-links").is_some()
+            && cx.debug_bounds("gx-group-similar").is_none(),
         "in its new group"
     );
 }

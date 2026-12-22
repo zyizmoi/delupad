@@ -136,6 +136,8 @@ pub enum EditorEvent {
     MarginSelect(Option<String>),
     /// ⌘S: write to disk now instead of waiting for the autosave debounce.
     Save,
+    /// A `---` typed in a Markdown note became a divider: it may close front matter.
+    DividerTyped,
     /// Toolbar 更多 → 文档库内搜索: the search dialog with this query.
     Search(String),
     /// 展开目录 / 收起目录, remembered per document.
@@ -3937,6 +3939,7 @@ impl Editor {
             blocks,
             ..Default::default()
         };
+        crate::clipboard::forget(cx);
         cx.write_to_clipboard(crate::clipboard::copied(
             text,
             docxml::serialize(&doc),
@@ -3968,6 +3971,7 @@ impl Editor {
             blocks,
             ..Default::default()
         };
+        crate::clipboard::forget(cx);
         cx.write_to_clipboard(crate::clipboard::copied(
             text,
             docxml::serialize(&doc),
@@ -4005,6 +4009,7 @@ impl Editor {
             };
             return true;
         }
+        crate::clipboard::forget(cx);
         cx.write_to_clipboard(crate::clipboard::copied(text, xml, &doc.blocks));
         true
     }
@@ -4012,17 +4017,24 @@ impl Editor {
     /// 复制为 Markdown (#60): the selection, or the whole document when
     /// nothing is selected, as Markdown text only.
     pub fn copy_markdown(&mut self, cx: &mut Context<Self>) {
-        let cells = self.core.cell_sel.is_some();
-        let whole = !cells && !self.core.in_block_mode() && self.core.sel.is_collapsed();
-        if whole && self.markdown {
+        if self.copies_note() {
             cx.emit(EditorEvent::CopyNote);
-            return;
+        } else if self.copy_blocks_as_markdown(cx) > 0 {
+            self.toast(crate::clipboard::pictures_stay(), cx);
         }
-        self.copy_blocks_as_markdown(cx);
     }
 
-    /// 复制为 Markdown from the blocks: the selection, or a page that has no Markdown file of its own.
-    pub fn copy_blocks_as_markdown(&mut self, cx: &mut Context<Self>) {
+    /// Whether Copy as Markdown copies the note's own text rather than these blocks.
+    pub(crate) fn copies_note(&self) -> bool {
+        self.markdown
+            && self.core.cell_sel.is_none()
+            && !self.core.in_block_mode()
+            && self.core.sel.is_collapsed()
+    }
+
+    /// 复制为 Markdown from the blocks: the selection, or a page that has no Markdown file of its
+    /// own. Returns how many pictures the text leaves behind.
+    pub fn copy_blocks_as_markdown(&mut self, cx: &mut Context<Self>) -> usize {
         let cells = self.core.cell_sel.is_some();
         let whole = !cells && !self.core.in_block_mode() && self.core.sel.is_collapsed();
         let blocks = if cells {
@@ -4039,7 +4051,28 @@ impl Editor {
             &blocks,
             &crate::store::Store::active_dir(),
         );
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let left = crate::leaving::leaving(&text, &crate::leaving::alone);
+        if left.pictures > 0 {
+            let mut kept = blocks;
+            if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+                let heading = BlockKind::Heading {
+                    level: 1,
+                    seq_auto: false,
+                };
+                kept.insert(
+                    0,
+                    Block {
+                        kind: heading,
+                        ..Block::text(&title)
+                    },
+                );
+            }
+            crate::clipboard::remember(&left.text, kept, cx);
+        } else {
+            crate::clipboard::forget(cx);
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(left.text));
+        left.pictures
     }
 
     fn on_copy_markdown(
@@ -4080,15 +4113,47 @@ impl Editor {
     /// ⌘V. Our own copies paste as DocxXML; other apps' HTML is converted;
     /// images win over their text fallback; plain text is read as Markdown.
     fn on_paste(&mut self, _: &k::Paste, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste(false, window, cx);
+        self.paste_action(false, window, cx);
     }
 
     /// ⌘⇧V 粘贴为纯文本: the characters as they are, no Markdown parsing.
     fn on_paste_plain(&mut self, _: &k::PastePlain, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste(true, window, cx);
+        self.paste_action(true, window, cx);
     }
 
-    fn paste(&mut self, plain: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste_action(&mut self, plain: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(target_family = "wasm") {
+            return crate::clipboard::web_paste(self, window, cx, move |e, item, window, cx| {
+                e.paste(Some(item), plain, window, cx);
+            });
+        }
+        self.paste(None, plain, window, cx);
+    }
+
+    /// The blocks a Copy as Markdown made here stands for, when `text` is that copy and the
+    /// caret takes blocks. A picture whose file has gone since leaves its caption.
+    fn remembered(&mut self, text: &str, cx: &mut Context<Self>) -> Option<Vec<Block>> {
+        let head = self.core.sel.head.block;
+        if head == TITLE || self.core.is_code(head) {
+            return None;
+        }
+        let xml = crate::clipboard::recall(text, cx)?;
+        let blocks = without_gone_pictures(docxml::parse(&xml).ok()?.blocks);
+        Some(if self.markdown {
+            crate::markdown::keepable(blocks)
+        } else {
+            blocks
+        })
+    }
+
+    /// Pastes `given`, the item the platform handed over, or else what the clipboard holds.
+    fn paste(
+        &mut self,
+        given: Option<ClipboardItem>,
+        plain: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) {
             return;
         }
@@ -4098,7 +4163,7 @@ impl Editor {
         let item = if fake.is_some() {
             None
         } else {
-            cx.read_from_clipboard()
+            given.or_else(|| cx.read_from_clipboard())
         };
         let (text, meta, image) = match (&fake, &item) {
             (Some(f), _) => (
@@ -4151,40 +4216,25 @@ impl Editor {
         let internal = meta
             .and_then(|xml| docxml::parse(&xml).ok())
             .map(|d| keep(d.blocks))
-            .filter(|b| !b.is_empty());
+            .filter(|b| !b.is_empty())
+            // (empty: the copy was one picture, gone since)
+            .or_else(|| text.as_deref().and_then(|t| self.remembered(t, cx)));
         let html = match &fake {
             Some(f) => f.html.clone(),
-            None if !plain
-                && internal.is_none()
-                && rich_target
-                && !text.as_deref().is_some_and(crate::paste::has_math) =>
-            {
+            None if !plain && internal.is_none() && rich_target => {
                 crate::clipboard::clipboard_html(item.as_ref())
             }
             None => None,
         };
-        let html = html.filter(|_| !plain && rich_target).map(|h| {
-            let mut b = keep(crate::paste::html_to_blocks(&h));
-            super::image::localize_pasted_images(&mut b);
-            b
-        });
-        // HTML that only restates the text (a lone link to it, or the text
-        // itself) pastes as text, so Markdown in it still converts.
-        let restates = |b: &Vec<Block>| match (b.as_slice(), &text) {
-            ([one], Some(t)) => {
-                matches!(one.kind, BlockKind::Text)
-                    && one.children.is_empty()
-                    && one.text.text == t.trim()
-                    && one.text.spans().all(|(_, m)| {
-                        m.link.as_deref().is_none_or(|l| l == t.trim())
-                            && Marks {
-                                link: None,
-                                ..m.clone()
-                            } == Marks::default()
-                    })
-            }
-            _ => false,
-        };
+        // `None`: the plain copy is read (`paste::formatted_blocks` says when).
+        let html = html
+            .filter(|_| !plain && rich_target)
+            .and_then(|h| crate::paste::formatted_blocks(&h, text.as_deref()))
+            .map(|b| {
+                let mut b = keep(b);
+                super::image::localize_pasted_images(&mut b);
+                b
+            });
         if plain {
             // ⌘⇧V: 原样粘贴. Markdown markers stay literal here — `# title`
             // pastes as text, not as a heading. Anything that should become
@@ -4196,7 +4246,6 @@ impl Editor {
             self.core.paste_blocks(b);
         } else if let Some(b) = html.filter(|b| {
             !b.is_empty()
-                && !restates(b)
                 && !(image.is_some() && b.iter().all(|b| matches!(b.kind, BlockKind::Image { .. })))
         }) {
             let remote = super::image::pasted_remote(&b);
@@ -4310,17 +4359,29 @@ impl Editor {
     /// it down, the toolbar with it — and no prior focus: the tap takes the keys back to
     /// the editor, then undoes the move as the one step it took.
     pub(super) fn moved_toast(&mut self, cx: &mut Context<Self>) {
+        self.undo_toast(crate::settings::tr("已移动", "Moved"), cx);
+    }
+
+    /// The lines just typed become the note's front matter, when they are it: out of the page and
+    /// into the file, said with a toast that takes it back.
+    pub(crate) fn keep_front_matter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.core.take_front_matter() {
+            self.changed(window, cx);
+            self.undo_toast(crate::settings::tr("已存为属性", "Saved as properties"), cx);
+        }
+    }
+
+    fn undo_toast(&mut self, said: &'static str, cx: &mut Context<Self>) {
         let me = cx.entity();
-        let t = crate::design::Toast::new(
-            crate::ui::ToastKind::Success,
-            crate::settings::tr("已移动", "Moved"),
-        )
-        .action(crate::settings::tr("撤销", "Undo"), move |window, cx| {
-            me.update(cx, |e, cx| {
-                window.focus(&e.focus, cx);
-                e.on_undo(&k::Undo, window, cx);
-            });
-        });
+        let t = crate::design::Toast::new(crate::ui::ToastKind::Success, said).action(
+            crate::settings::tr("撤销", "Undo"),
+            move |window, cx| {
+                me.update(cx, |e, cx| {
+                    window.focus(&e.focus, cx);
+                    e.on_undo(&k::Undo, window, cx);
+                });
+            },
+        );
         self.toast_with(t, cx);
     }
 
@@ -6085,8 +6146,8 @@ impl Editor {
             let _ = self.core.markdown_block_shortcut()
                 || self.core.markdown_divider()
                 || self.core.autolink();
-        } else if s == "-" {
-            self.core.markdown_divider();
+        } else if s == "-" && self.core.markdown_divider() && self.markdown {
+            cx.emit(EditorEvent::DividerTyped);
         }
         self.core.markdown_inline_shortcut();
         // W5: `--`, `...` and quotes become their typographic glyphs; the hint
@@ -6204,7 +6265,57 @@ pub enum BlockAct {
     DistributeCols,
 }
 
+/// `blocks` without the pictures whose files are gone: each leaves its caption.
+fn without_gone_pictures(blocks: Vec<Block>) -> Vec<Block> {
+    use delu_doc::vfs::PathExt as _;
+    let gone = |src: &str| {
+        let held = src.starts_with("data:") || src.contains("://") && !src.starts_with("file://");
+        !held
+            && !super::image::local_file(src)
+                .unwrap_or_else(|| crate::store::Store::active_dir().join(src))
+                .fs_is_file()
+    };
+    blocks
+        .into_iter()
+        .filter_map(|mut b| {
+            if let BlockKind::Image { src, caption, .. } = &b.kind
+                && gone(src)
+            {
+                let caption = caption.as_deref().unwrap_or_default().trim().to_string();
+                if caption.is_empty() {
+                    return None;
+                }
+                b = Block::text(&caption);
+            }
+            b.children = without_gone_pictures(std::mem::take(&mut b.children));
+            if let BlockKind::Table(t) = &mut b.kind {
+                for cell in t.rows.iter_mut().flatten() {
+                    cell.blocks = without_gone_pictures(std::mem::take(&mut cell.blocks));
+                    if cell.blocks.is_empty() {
+                        cell.blocks.push(Block::text(""));
+                    }
+                }
+            }
+            Some(b)
+        })
+        .collect()
+}
+
 impl EntityInputHandler for Editor {
+    /// A paste the platform delivers itself (the web's `paste` event), read as ⌘V reads one.
+    /// Shift held with ⌘ or Ctrl is 粘贴为纯文本.
+    fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cd.dialog.is_some() {
+            return;
+        }
+        if !keeps_carets(k::Paste.name()) {
+            self.core.clear_extras();
+        }
+        let m = window.modifiers();
+        let plain = m.shift && (m.platform || m.control);
+        self.paste(Some(item), plain, window, cx);
+    }
+
     fn text_for_range(
         &mut self,
         range: Range<usize>,
@@ -6289,9 +6400,15 @@ impl EntityInputHandler for Editor {
             cx.notify();
             return;
         }
-        let _ = self.core.markdown_block_shortcut()
-            || self.core.markdown_divider()
-            || self.core.autolink();
+        if !self.core.markdown_block_shortcut() {
+            if self.core.markdown_divider() {
+                if committed.ends_with('-') && self.markdown {
+                    cx.emit(EditorEvent::DividerTyped);
+                }
+            } else {
+                self.core.autolink();
+            }
+        }
         self.core.markdown_inline_shortcut();
         if let Some(kind) = self.core.typographic_shortcut() {
             self.note_typographic(kind, window, cx);
