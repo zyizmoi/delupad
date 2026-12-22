@@ -513,10 +513,18 @@ impl Workspace {
                     "Sync now",
                     line,
                     Button::outline("delu-sync-now")
+                        .debug_name("delu-sync-now")
                         .sized(ButtonSize::Sm)
                         .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
                         .disabled(busy || p.delu_paused)
-                        .on_click(cx.listener(|w, _, _, cx| w.dsync_run(cx))),
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            // An unchecked key stops the rounds Delupad starts
+                            // itself; the person may have seen to the server.
+                            if w.dsync_stop() == Some(DeluFailure::UncheckedKey) {
+                                w.sync.native.delu_stopped = false;
+                            }
+                            w.dsync_run(cx);
+                        })),
                 ),
             };
             // A removed device's own row, above, is the one the sign goes to.

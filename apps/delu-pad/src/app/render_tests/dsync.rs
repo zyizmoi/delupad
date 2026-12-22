@@ -895,6 +895,26 @@ mod restored_server {
         assert!(!listed, "the phone stays removed");
     }
 
+    /// Once the server is seen to, "Sync now" tries again: the stop after an
+    /// unchecked key does not wait for a restart.
+    #[gpui::test]
+    fn sync_now_tries_again_after_an_unchecked_key(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        // As a round leaves it after a key it could not check.
+        set_stop(Some(DeluFailure::UncheckedKey), &app.root);
+        app.ws
+            .update(app.cx, |w, _| w.sync.native.delu_stopped = true);
+        app.write("Other.md", "written since\n");
+        app.press("delu-sync-now");
+        app.assert_synced();
+        assert_eq!(app.ws.read_with(app.cx, |w, _| w.dsync_stop()), None);
+    }
+
     #[gpui::test]
     fn add_this_device_again_ends_synced(cx: &mut TestAppContext) {
         let _serial = serial_guard();
