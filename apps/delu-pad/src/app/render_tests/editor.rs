@@ -11,6 +11,94 @@ use super::{
 use crate::app::{View, Workspace};
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 
+/// The handle menu of one of several selected blocks acts on all of them; the menu of a block
+/// outside the selection takes that block alone.
+#[gpui::test]
+fn the_block_menu_acts_on_every_selected_block(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    use crate::editor::view::BlockAct;
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(cx, "- one\n- two\n- three\n\nafter\n");
+    draw(cx, &ws, (1440., 900.));
+    let (ed, ids) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let ids: Vec<_> = ed.read(cx).core.doc.blocks.iter().map(|b| b.id).collect();
+        (ed, ids)
+    });
+    let (one, two, three, after) = (ids[0], ids[1], ids[2], ids[3]);
+    let open_menu = |cx: &mut VisualTestContext, on| {
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(after, 0));
+            e.core.select_blocks(one, three);
+            e.open_block_menu(on, false, cx);
+        });
+    };
+    let selected = |cx: &mut VisualTestContext| ed.read_with(cx, |e, _| e.core.block_sel_ids());
+
+    open_menu(cx, two);
+    assert_eq!(selected(cx), [one, two, three], "the selection stays");
+    open_menu(cx, after);
+    assert_eq!(selected(cx), [after], "another block's menu takes it alone");
+
+    open_menu(cx, two);
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.block_menu_action(
+                two,
+                BlockAct::Turn(BlockKind::Todo { done: false }),
+                window,
+                cx,
+            )
+        })
+    });
+    let kinds = |cx: &mut VisualTestContext| {
+        ed.read_with(cx, |e, _| {
+            e.core
+                .doc
+                .blocks
+                .iter()
+                .map(|b| matches!(b.kind, BlockKind::Todo { .. }))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        kinds(cx)[..4],
+        [true, true, true, false],
+        "all three turned"
+    );
+
+    open_menu(cx, two);
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.block_menu_action(two, BlockAct::Copy, window, cx)
+        })
+    });
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|c| c.text())
+        .unwrap_or_default();
+    for word in ["one", "two", "three"] {
+        assert!(copied.contains(word), "{copied}");
+    }
+
+    open_menu(cx, two);
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            e.block_menu_action(two, BlockAct::Delete, window, cx)
+        })
+    });
+    ed.read_with(cx, |e, _| {
+        let left: Vec<_> = e
+            .core
+            .doc
+            .blocks
+            .iter()
+            .map(|b| b.text.text.clone())
+            .collect();
+        assert_eq!(left, ["after"], "all three deleted");
+    });
+}
+
 /// Past the save delay, then a flush: what the file holds is what the app would keep.
 fn save_now(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     cx.executor().advance_clock(crate::app::SAVE_DELAY * 2);

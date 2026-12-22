@@ -7324,6 +7324,18 @@ impl Core {
         self.cell_sel = None;
     }
 
+    /// The blocks the handle menu of `id` acts on: the block selection when `id` is in it or
+    /// under one of it, which stays, else `id` alone, which becomes the selection.
+    pub fn select_for_menu(&mut self, id: BlockId) -> Vec<BlockId> {
+        let selected = self.block_sel_ids();
+        let mut up = std::iter::successors(Some(id), |i| self.parent_of(*i).map(|b| b.id));
+        if up.any(|i| selected.contains(&i)) {
+            return selected;
+        }
+        self.select_block(id);
+        self.block_sel_ids()
+    }
+
     /// Block selection from `anchor` to `head` in the visible order (a marquee dragged from the
     /// page's margin, Feishu's 框选); either one missing or the title leaves things as they are.
     pub fn select_blocks(&mut self, anchor: BlockId, head: BlockId) {
