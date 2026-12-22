@@ -93,6 +93,7 @@ const VIM: &[Option<(&str, &str, &str)>] = &[
     Some(("上一个 / 下一个标题", "Previous / next heading", "[h / ]h")),
     Some(("上一段 / 下一段", "Previous / next paragraph", "{ / }")),
     Some(("向下 / 向上半页", "Half a page down / up", "⌃D / ⌃U")),
+    Some(("向下 / 向上一页", "A page down / up", "⌃F / ⌃B")),
     Some((
         "在行内找字符",
         "Find a character in the line",

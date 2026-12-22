@@ -25,6 +25,12 @@ actions!(
         DocEnd,
         SelectToDocStart,
         SelectToDocEnd,
+        MovePageUp,
+        MovePageDown,
+        SelectPageUp,
+        SelectPageDown,
+        ScrollPageUp,
+        ScrollPageDown,
         Backspace,
         Delete,
         DeleteWordBack,
@@ -103,8 +109,41 @@ actions!(
         VimCtrlU,
         VimCtrlO,
         VimCtrlI,
+        VimCtrlF,
+        VimCtrlB,
     ]
 );
+
+/// Page Up and Page Down as the platform's own editors bind them (paging.rs has the sources). On a
+/// Mac Fn↑ / Fn↓ send these keys: they scroll, and ⌥ moves the caret. Elsewhere they move it, as
+/// they do in Vim's Normal and Visual modes everywhere.
+fn page_bindings(mac: bool) -> Vec<KeyBinding> {
+    let mut keys = Vec::new();
+    for c in [Some("Editor"), Some("EditorRO"), Some("EditorVim")] {
+        if mac && c != Some("EditorVim") {
+            keys.extend([
+                KeyBinding::new("pageup", ScrollPageUp, c),
+                KeyBinding::new("pagedown", ScrollPageDown, c),
+            ]);
+        } else {
+            keys.extend([
+                KeyBinding::new("pageup", MovePageUp, c),
+                KeyBinding::new("pagedown", MovePageDown, c),
+            ]);
+        }
+        if mac {
+            keys.extend([
+                KeyBinding::new("alt-pageup", MovePageUp, c),
+                KeyBinding::new("alt-pagedown", MovePageDown, c),
+            ]);
+        }
+        keys.extend([
+            KeyBinding::new("shift-pageup", SelectPageUp, c),
+            KeyBinding::new("shift-pagedown", SelectPageDown, c),
+        ]);
+    }
+    keys
+}
 
 pub fn bind_keys(cx: &mut App) {
     // Moving, selecting and copying also work in 阅读模式 ("EditorRO"),
@@ -148,6 +187,7 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("cmd-s", Save, c),
         ]);
     }
+    cx.bind_keys(page_bindings(crate::shortcuts::mac()));
     let c = Some("Editor");
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, c),
@@ -261,6 +301,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-u", VimCtrlU, v),
         KeyBinding::new("ctrl-o", VimCtrlO, v),
         KeyBinding::new("ctrl-i", VimCtrlI, v),
+        KeyBinding::new("ctrl-f", VimCtrlF, v),
+        KeyBinding::new("ctrl-b", VimCtrlB, v),
     ]);
     // PC clipboard keys (Ctrl+Insert after `shortcuts::pc_binding`).
     #[cfg(not(target_os = "macos"))]
@@ -280,5 +322,50 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-z", Undo, v),
             KeyBinding::new("ctrl-shift-z", Redo, v),
         ]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // `gpui::*` has a `test` attribute of its own, which a glob here would bring in.
+    use super::page_bindings;
+    use gpui::Keystroke;
+
+    /// What `key` runs in `context` with a Mac's bindings or the others'.
+    fn runs(mac: bool, key: &'static str, context: &str) -> Option<&'static str> {
+        let stroke = Keystroke::parse(key).expect("a key");
+        page_bindings(mac)
+            .iter()
+            .filter(|b| b.predicate().is_some_and(|p| p.to_string() == context))
+            .find(|b| b.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false))
+            .map(|b| b.action().name())
+    }
+
+    /// The Mac scrolls on Page Up and Down and moves the caret with ⌥; Windows, Linux and Android
+    /// move the caret; Vim's Normal and Visual modes move it everywhere.
+    #[test]
+    fn page_keys_are_each_platforms_own() {
+        for context in ["Editor", "EditorRO"] {
+            let mac = |key| runs(true, key, context);
+            assert_eq!(mac("pageup"), Some("editor::ScrollPageUp"));
+            assert_eq!(mac("pagedown"), Some("editor::ScrollPageDown"));
+            assert_eq!(mac("alt-pageup"), Some("editor::MovePageUp"));
+            assert_eq!(mac("alt-pagedown"), Some("editor::MovePageDown"));
+            assert_eq!(mac("shift-pageup"), Some("editor::SelectPageUp"));
+            assert_eq!(mac("shift-pagedown"), Some("editor::SelectPageDown"));
+            let pc = |key| runs(false, key, context);
+            assert_eq!(pc("pageup"), Some("editor::MovePageUp"));
+            assert_eq!(pc("pagedown"), Some("editor::MovePageDown"));
+            assert_eq!(pc("shift-pageup"), Some("editor::SelectPageUp"));
+            assert_eq!(pc("shift-pagedown"), Some("editor::SelectPageDown"));
+            assert_eq!(pc("alt-pagedown"), None);
+        }
+        for mac in [true, false] {
+            assert_eq!(runs(mac, "pageup", "EditorVim"), Some("editor::MovePageUp"));
+            assert_eq!(
+                runs(mac, "pagedown", "EditorVim"),
+                Some("editor::MovePageDown")
+            );
+        }
     }
 }

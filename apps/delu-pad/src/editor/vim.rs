@@ -196,7 +196,7 @@ impl Editor {
         }
     }
 
-    /// ⌃R ⌃D ⌃U ⌃O ⌃I, bound in "EditorVim" (keymap.rs) so the window's keys don't take them.
+    /// ⌃R ⌃D ⌃U ⌃F ⌃B ⌃O ⌃I, bound in "EditorVim" (keymap.rs) so the window's keys don't take them.
     pub(super) fn vim_ctrl(&mut self, c: char, window: &mut Window, cx: &mut Context<Self>) {
         if !self.vim_enabled()
             || self.vim_overlay_busy()
@@ -237,7 +237,11 @@ impl Editor {
         }
         let vertical = matches!(
             outcome.view_cmd,
-            Some(VimViewCmd::MoveVertical { .. } | VimViewCmd::HalfPage { .. })
+            Some(
+                VimViewCmd::MoveVertical { .. }
+                    | VimViewCmd::HalfPage { .. }
+                    | VimViewCmd::Page { .. }
+            )
         );
         let goal = sticky_goal(self.goal_x, vertical, self.core.sel.head != before, dollar);
         if goal != self.goal_x {
@@ -265,6 +269,11 @@ impl Editor {
                     .max(4.) as usize;
                 let extend = self.vim.is_visual();
                 self.vim_rows(rows, down, extend, window, cx);
+            }
+            VimViewCmd::Page { down, count } => {
+                let count = i32::try_from(count).unwrap_or(1).min(1000);
+                self.move_pages(if down { count } else { -count }, false);
+                self.changed(window, cx);
             }
             VimViewCmd::OpenFind => self.open_find(false, window, cx),
             VimViewCmd::FindNext(forward) => {
