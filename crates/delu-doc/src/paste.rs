@@ -1762,7 +1762,7 @@ fn md_blocks(
 /// The words of the paragraph `lines` starts with, and how many lines they are: a line that ends
 /// in a backslash carries on to the next one (CommonMark's hard line break). At a paragraph's end
 /// the backslash is a character, as is an escaped one (`\\\\`); in a paste, one after a space too (a
-/// command's line continuation).
+/// command's line continuation), and one that ends a line holding a Windows path or TeX.
 fn paragraph(lines: &[&str], file: bool) -> (String, usize) {
     let mut words = String::new();
     for (i, line) in lines.iter().enumerate() {
@@ -1770,7 +1770,7 @@ fn paragraph(lines: &[&str], file: bool) -> (String, usize) {
         let slashes = line.len() - line.trim_end_matches('\\').len();
         let broken = line.strip_suffix('\\').filter(|head| {
             slashes % 2 == 1
-                && (file || !head.ends_with(char::is_whitespace))
+                && (file || !(head.ends_with(char::is_whitespace) || path_or_tex(line)))
                 && lines.get(i + 1).is_some_and(|n| continues_paragraph(n))
         });
         let Some(head) = broken else {
@@ -1781,6 +1781,19 @@ fn paragraph(lines: &[&str], file: bool) -> (String, usize) {
         words.push('\n');
     }
     (words, lines.len())
+}
+
+/// Whether `line` holds a backslash before a letter or digit (`\\Users`, `\\alpha`) or a drive
+/// (`C:\\`). Markdown's own escapes are all before punctuation.
+fn path_or_tex(line: &str) -> bool {
+    let b = line.as_bytes();
+    b.windows(2)
+        .any(|w| w[0] == b'\\' && w[1].is_ascii_alphanumeric())
+        || b.windows(3).enumerate().any(|(i, w)| {
+            w[0].is_ascii_alphabetic()
+                && w[1..] == *b":\\"
+                && (i == 0 || !b[i - 1].is_ascii_alphanumeric())
+        })
 }
 
 /// Whether `line` carries on the paragraph above it: words, not indented, that start no block.
@@ -3601,6 +3614,30 @@ mod tests {
             link("[a](https://x.org/(b) c"),
             ("a c".to_string(), Some("https://x.org/(b".to_string()))
         );
+    }
+
+    /// A pasted Windows or TeX line that ends in a backslash is as written; words are broken.
+    #[test]
+    fn a_pasted_path_keeps_its_backslash() {
+        use super::{Off, markdown_to_blocks};
+        let texts = |md: &str| {
+            markdown_to_blocks(md, Off::default())
+                .into_iter()
+                .map(|b| b.text.text)
+                .collect::<Vec<_>>()
+        };
+        for lines in [
+            ["C:\\Users\\", "D:\\data\\"],
+            ["C:\\", "next"],
+            ["dir C:\\Program Files\\", "next"],
+            ["\\share\\docs\\", "next"],
+            ["x = \\alpha\\", "next"],
+        ] {
+            assert_eq!(texts(&lines.join("\n")), lines);
+        }
+        for md in ["one\\\ntwo", "Note:\\\ntwo", "a \\* star\\\ntwo"] {
+            assert_eq!(texts(md).len(), 1, "{md:?}");
+        }
     }
 
     #[test]

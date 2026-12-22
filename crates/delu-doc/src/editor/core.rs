@@ -8209,7 +8209,8 @@ impl Core {
         };
         let key_line = |line: &str| {
             let (key, value) = line.split_once(':')?;
-            let key_ok = !key.is_empty()
+            // (a key starts with a small letter: `Note: this matters` is a sentence)
+            let key_ok = key.starts_with(|c: char| c.is_ascii_lowercase())
                 && key
                     .chars()
                     .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
@@ -11125,6 +11126,10 @@ mod tests {
             &["title: x", "and then words"],
             &["no space:here"],
             &["two words: x"],
+            &["Note: this matters"],
+            &["tags: qa", "Then: we left"],
+            &["注意: 这很重要"],
+            &["2026: the year"],
             &[""],
         ] {
             let mut c = doc("<title>T</title><p></p>");

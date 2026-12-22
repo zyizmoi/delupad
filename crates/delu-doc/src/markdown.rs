@@ -3,6 +3,7 @@
 
 use crate::model::*;
 use crate::vfs::{KindExt as _, PathExt as _};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// 导出 Markdown 设置.
@@ -41,6 +42,8 @@ pub struct Options<'a> {
     /// Writing the file itself (not a copy to paste): what a reader would
     /// lose stays (`BLANK` for an empty paragraph, `hold_end`).
     pub file: bool,
+    /// A line break in a paragraph or item as `<br>`, not a backslash (`write_mirror`).
+    pub br: bool,
     /// A library file's `@` mentions: the link from the file to the page or
     /// folder of that id (#471: written as the title alone they came back as
     /// plain text); None, or no answer, keeps the title alone.
@@ -526,7 +529,8 @@ impl Writer<'_> {
                 })
             }
         }
-        // A paragraph's and an item's line breaks are written as hard ones, below.
+        // A paragraph's and an item's line breaks are written as hard ones, below. (Not where the
+        // note's own words hold the NUL that marks them.)
         let breaks = matches!(
             b.kind,
             BlockKind::Text
@@ -534,7 +538,8 @@ impl Writer<'_> {
                 | BlockKind::Ordered { .. }
                 | BlockKind::Todo { .. }
         );
-        let br = if breaks { BREAK } else { "<br>" };
+        let hard = breaks && !self.opts.br && !one_line.text.contains('\0');
+        let br = if hard { BREAK } else { "<br>" };
         let text = inline(&one_line, br, &mut |k| self.object_link(k));
         let text = if !self.opts.file {
             text
@@ -589,9 +594,10 @@ impl Writer<'_> {
         };
         // A paragraph or item whose words open like another block would read back as that block.
         let text = match &b.kind {
+            _ if !breaks => text,
+            _ if !hard => hold_start(text),
             BlockKind::Text => hard_breaks(hold_start(text), ""),
-            _ if breaks => hard_breaks(hold_start(text), "    "),
-            _ => text,
+            _ => hard_breaks(hold_start(text), "    "),
         };
         // Blocks that carry a trailing ` ^id` on their own line (paragraphs, headings, list
         // items): the suffix goes on that line, before any nested children, so a minted id
@@ -2297,6 +2303,17 @@ pub fn write_file(doc: &Document, front: &str, base: Option<&Path>) -> String {
     .text
 }
 
+/// The page as the text comments anchor to: `write_file`, but a line break is `<br>`, as the
+/// anchors saved by earlier builds have it.
+pub fn write_mirror(doc: &Document, front: &str) -> String {
+    let opts = Options {
+        in_place: true,
+        br: true,
+        ..Default::default()
+    };
+    write_file_with(doc, front, &opts).text
+}
+
 /// `write_file` with the copies to make beside a 本机文件 (`Export::files`,
 /// relative to the file's folder).
 pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
@@ -2325,6 +2342,7 @@ pub(crate) fn write_file_with_layout(
         dir: opts.dir,
         mentions: opts.mentions,
         attach: opts.attach,
+        br: opts.br,
         ..Default::default()
     };
     let mut w = Writer {
@@ -2817,11 +2835,9 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
         }
     };
     let was_t = was.trim_start();
-    // A line break the file wrote as `<br>` stays one (before the lines are paired below).
-    if was.contains("<br>") {
-        let next = breaks_as_written(&out, was);
-        try_it(&mut out, next);
-    }
+    // Each line break stays as the file spelled it (before the lines are paired below).
+    let next = breaks_as_written(&out, was);
+    try_it(&mut out, next);
     // Each item's marker, line by line where the lines pair up: `*` or `+`,
     // the number and `)` of `1)`, `[X]`.
     let (new_lines, was_lines): (Vec<&str>, Vec<&str>) =
@@ -2864,6 +2880,22 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
         // guard; a marker change that alters meaning loses there and the
         // next attempt writes the canonical marker (audit F1).
         out = next;
+    }
+    // Two spaces at a line's end: a line break to other apps, though this reader drops them.
+    if was.lines().any(|l| l.ends_with("  ")) && out.lines().count() == was.lines().count() {
+        let next = out
+            .lines()
+            .zip(was.lines())
+            .map(|(l, w)| {
+                let spaces = &w[w.trim_end_matches(' ').len()..];
+                match spaces.len() >= 2 && !l.ends_with([' ', '\\']) {
+                    true => format!("{l}{spaces}"),
+                    false => l.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        try_it(&mut out, next);
     }
     // A quote or callout whose lines went on without `>` blank lines between them.
     let blank_quote = |l: &str| !l.is_empty() && l.trim_end().chars().all(|c| c == '>' || c == ' ');
@@ -2953,26 +2985,64 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
     out
 }
 
-/// `text` with each hard break `was` had as `<br>` (after the same words) written so again.
+/// The line breaks of a block as written, in order: each one's range and whether it is a
+/// backslash (with the next line's indentation and quote markers) rather than a `<br>`.
+fn line_breaks(s: &str) -> Vec<(Range<usize>, bool)> {
+    static BREAKS: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)<br[ \t]*/?>|\\\r?\n[ \t>]*").unwrap());
+    BREAKS
+        .find_iter(s)
+        .filter_map(|m| {
+            let backslash = m.as_str().starts_with('\\');
+            let before = &s[..m.start()];
+            let slashes = before.len() - before.trim_end_matches('\\').len();
+            // (an escaped `\\` or `\<br>` is words)
+            slashes.is_multiple_of(2).then(|| (m.range(), backslash))
+        })
+        .collect()
+}
+
+/// `text` with each line break spelled as `was` has it: a break between the same lines, or, where
+/// the block has as many as before, the one in the same place.
 fn breaks_as_written(text: &str, was: &str) -> String {
-    let mut parts = text.split("\\\n");
-    let mut out = parts.next().unwrap_or_default().to_string();
-    for next in parts {
-        // The words before it, up to 12 bytes; an escaped backslash at the end is no break.
-        let line = out.rfind('\n').map_or(0, |i| i + 1);
-        let mut from = out.len().saturating_sub(12).max(line);
-        while !out.is_char_boundary(from) {
-            from += 1;
-        }
-        let slashes = out.len() - out.trim_end_matches('\\').len();
-        if slashes.is_multiple_of(2) && was.contains(&format!("{}<br>", &out[from..])) {
-            out.push_str("<br>");
-            out.push_str(next.trim_start_matches([' ', '\t', '>']));
+    let (new, old) = (line_breaks(text), line_breaks(was));
+    let form = |k: usize| &was[old[k].0.clone()];
+    if old.is_empty() {
+        return text.to_string();
+    }
+    // One spelling throughout: a line added to the block takes it too.
+    let one = old.iter().all(|(_, backslash)| !backslash);
+    let line = |s: &'_ str, at: &[(Range<usize>, bool)], k: usize| -> String {
+        let start = k.checked_sub(1).map_or(0, |j| at[j].0.end);
+        let end = at.get(k).map_or(s.len(), |b| b.0.start);
+        // (the block's marker is not the line's words)
+        s[start..end]
+            .trim_start_matches([' ', '\t', '>', '-', '*', '+'])
+            .trim_end()
+            .to_string()
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (k, (r, _)) in new.iter().enumerate() {
+        out.push_str(&text[done..r.start]);
+        done = r.end;
+        // From the end: the old break as far from it as this one is.
+        let tail = (k + old.len()).checked_sub(new.len());
+        let same = if new.len() == old.len() {
+            Some(k)
+        } else if k < old.len() && line(text, &new, k) == line(was, &old, k) {
+            Some(k)
         } else {
-            out.push_str("\\\n");
-            out.push_str(next);
+            tail.filter(|&j| line(text, &new, k + 1) == line(was, &old, j + 1))
+        };
+        match same.or(one.then_some(0)).map(form) {
+            // A `<br>` takes the next line up: its indentation and quote markers go.
+            Some(s) if !s.starts_with('\\') => out.push_str(s),
+            // A backslash keeps the next line's indentation as written now.
+            _ => out.push_str(&text[r.clone()]),
         }
     }
+    out.push_str(&text[done..]);
     out
 }
 
@@ -3789,8 +3859,9 @@ fn hard_breaks(text: String, indent: &str) -> String {
 /// A line after a hard break: nothing it opens with may start a block of its own.
 fn held_line(line: &str) -> String {
     let line = hold_start(hold_lead(line.to_string(), true));
-    // (`===` under words is a heading to other readers; `|` could start a table)
-    if line.starts_with('=') || line.starts_with('|') {
+    // (`===` under words is a heading to other readers; `|` could start a table; `[^1]:` a
+    // footnote's definition)
+    if line.starts_with('=') || line.starts_with('|') || line.starts_with("[^") {
         format!("\\{line}")
     } else {
         line
@@ -5121,6 +5192,113 @@ mod tests {
             }),
             "one<br>two\n\ny\n"
         );
+    }
+
+    /// The note's own NUL is a character, not a line break.
+    #[test]
+    fn a_nul_is_no_line_break() {
+        let src = "a\0b c\n";
+        let out = preserved(src, |d| d.blocks[0].text = RichText::plain("a\0b d"));
+        assert_eq!(out, "a\0b d\n");
+        let out = preserved("a\0b<br>c\n", |d| {
+            d.blocks[0].text = RichText::plain("a\0b\nd")
+        });
+        assert_eq!(out, "a\0b<br>d\n");
+    }
+
+    /// Editing a paragraph leaves each other line break spelled as the file has it.
+    #[test]
+    fn an_edit_keeps_the_other_breaks_as_written() {
+        let edit = |src: &str, line: usize| {
+            preserved(src, |d| {
+                let mut lines: Vec<String> = d.blocks[0]
+                    .text
+                    .text
+                    .split('\n')
+                    .map(String::from)
+                    .collect();
+                lines[line].push('Z');
+                d.blocks[0].text = RichText::plain(&lines.join("\n"));
+            })
+        };
+        assert_eq!(
+            edit("line one<br>line two<br>line three\n", 0),
+            "line oneZ<br>line two<br>line three\n"
+        );
+        assert_eq!(
+            edit("same words here<br>x\\\nsame words here\\\nend\n", 3),
+            "same words here<br>x\\\nsame words here\\\nendZ\n"
+        );
+        assert_eq!(
+            edit("one<BR>two<br/>three<br />four\n", 3),
+            "one<BR>two<br/>three<br />fourZ\n"
+        );
+        // A line added to a paragraph written one way is broken the same way.
+        let out = preserved("a<br>b\n", |d| {
+            d.blocks[0].text = RichText::plain("a\nb\nc")
+        });
+        assert_eq!(out, "a<br>b<br>c\n");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn a_changed_line_leaves_every_break_alone(
+            lines in proptest::collection::vec("(a|bb|same words here)( (a|bb))?", 2..6),
+            forms in proptest::collection::vec(proptest::sample::select(vec!["<br>", "<br/>", "\\\n"]), 5),
+            pick in 0usize..6,
+        ) {
+            let join = |lines: &[String]| {
+                let mut s = lines[0].clone();
+                for (i, l) in lines.iter().enumerate().skip(1) {
+                    s.push_str(forms[i - 1]);
+                    s.push_str(l);
+                }
+                s + "\n"
+            };
+            let mut changed = lines.clone();
+            changed[pick % lines.len()].push('Z');
+            let text = changed.join("\n");
+            let out = preserved(&join(&lines), |d| d.blocks[0].text = RichText::plain(&text));
+            proptest::prop_assert_eq!(out, join(&changed));
+        }
+    }
+
+    /// Words after a line break that open like a footnote's definition stay words.
+    #[test]
+    fn a_footnote_opening_after_a_break_stays_words() {
+        let md = write_file(
+            &Document {
+                blocks: vec![Block::text("a\n[^1]: x")],
+                ..Default::default()
+            },
+            "",
+            None,
+        );
+        let back = parse_file(&md, "t", None);
+        assert_eq!(back.blocks[0].text.text, "a\n[^1]: x", "{md:?}");
+    }
+
+    /// Two spaces at a line's end are a line break to other apps: an edit of the line keeps them.
+    #[test]
+    fn an_edit_keeps_a_two_space_break() {
+        let edit = |src: &str| preserved(src, |d| d.blocks[0].text = RichText::plain("A"));
+        assert_eq!(edit("a  \nb\n"), "A  \nb\n");
+        assert_eq!(edit("a  \r\nb\r\n"), "A  \r\nb\r\n");
+        assert_eq!(edit("- a  \n  b\n").lines().next(), Some("- A  "));
+    }
+
+    /// The text comments anchor to keeps a line break as `<br>`: what beta 5 anchored to.
+    #[test]
+    fn the_mirror_spells_a_line_break_as_br() {
+        for md in [
+            "Rent is the bill.<br>Nobody checks.\n",
+            "- one<br>two\n",
+            "> one<br>two\n",
+        ] {
+            assert_eq!(write_mirror(&parse_file(md, "t", None), ""), md);
+        }
+        let new = parse_file("one\\\ntwo\n", "t", None);
+        assert_eq!(write_mirror(&new, ""), "one<br>two\n");
     }
 
     /// An `<img>` line is a picture like `![](…)`: relative paths resolve
