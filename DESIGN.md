@@ -53,6 +53,7 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 
 **Rules for UI strings**
 
+- With no AI the state has three words and no others: rows say "Needs an AI.", the one action is "Set up", and the status says "no AI set up". No provider pill stands beside Set up.
 - British spelling: *defence*, *colour*, *kerb*, *generalisation*, *metres*, *licence* (noun).
 - Sentence case everywhere: "Bring your own key", "When Delu checks", "Strongest opposing view". No title case, no all caps.
 - No full stop on labels, buttons and row titles. Full stops on sentences in help text.
@@ -225,6 +226,7 @@ Rules:
 - Weights: 400 for running text, 500 for secondary controls, 600 to 650 for labels, selected rows and buttons, 700 to 750 for headings and titles. Nothing lighter than 400 in the UI.
 - Prose uses old-style figures. Mono columns use tabular figures.
 - The measure is 620 px, about 70 characters.
+- A formula in a line sits on the baseline of the words around it and takes their size (headings, table cells, quotes). A block formula is 18 px at the default text size and follows the text size setting.
 - Section labels are sentence case in `--ink-3`. No uppercase, no letter-spacing.
 - Smallest text is 11 px on desktop and 11.5 px on touch.
 
@@ -342,9 +344,16 @@ Anatomy: mono 500 10.5/1, padding 3 5, radius 4, 1 px `--rule-2` border, `--ink-
 |---|---|---|
 | Frontmatter ("draft", "#cities") | Mono 11.5, `--ink-2`, pill, 1 px `--rule`, padding 2 7 | Static |
 | Wikilink | In the prose face and size, `--paper-3` fill, radius 4, padding 1 5 | Hover as a link; long press on touch |
-| Relation filter (graph) | 24 high pill, `--paper-3`, 12/550, carries a sample of its line. One set with the Connections list: its four chips are ready-made sets of this row. The words are Links, Similar, Same question, Cites, Tags, Agrees, Expands on, Tensions | Off: `--paper` with `--rule-2` outline, `--ink-3`, sample faded. Unavailable: `--rule` outline, `--ink-4`. |
+| Relation filter (graph) | 24 high pill, `--paper-3`, 12/550, carries a sample of its line. One set with the Connections list: first the three homes, Links, Similar and Tensions, which are the list's chips; then the kinds within them, Agrees, Expands on, Same question, Cites and (only once it counts something) Tags | Off: `--paper` with `--rule-2` outline, `--ink-3`, sample faded. Unavailable: `--rule` outline, `--ink-4`. |
 | Count pill (phone) | 36 high pill, `--paper-3`, Delu mark + number, 14/650 | Text changes to "reading ¶6" while working |
 | Focus chip | 36 high pill, 1 px `--rule-2`, "Focus ×" | Exit by tap |
+
+**One home per connection**, the same in the list and in the Graph, so the three homes add up to everything:
+1. **Tensions** if the notes disagree, linked or not.
+2. else **Links** if the person linked the two notes or set the relation by hand.
+3. else **Similar**, also for what Delu found, which keeps its word (Agrees, Expands on).
+
+A kind switched off hides its lines in whichever home they are; kind counts are no part of the sum.
 
 Don't: colour chips by category. The option-colour `Badge` in the component library (Tailwind hues) belongs to the fork's tables and is not part of the Delu language.
 

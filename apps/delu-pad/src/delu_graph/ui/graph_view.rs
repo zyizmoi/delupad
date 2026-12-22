@@ -28,6 +28,14 @@ impl Workspace {
             .map_or(0, |s| s.filter_counts[f as usize])
     }
 
+    /// The chips the Graph offers: every line type, but Tags only once it counts something.
+    fn gx_chips(&self) -> Vec<Filter> {
+        Filter::ALL
+            .into_iter()
+            .filter(|f| *f != Filter::Tags || self.gx_filter_count(*f) > 0)
+            .collect()
+    }
+
     fn gx_chip_button(
         &self,
         f: Filter,
@@ -220,87 +228,88 @@ impl Workspace {
         // element actually takes (measured from the same strings and metrics
         // the element is drawn with), so the sum below -- the wide/compact
         // switch -- can never forget a part (F8: three fixed-minimum bugs).
-        let layout = div()
-            .flex()
-            .flex_none()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(Token::Rule2))
-            .bg(c(Token::Paper2))
-            .child(
+        let touch = crate::delu_mobile::touch_targets();
+        let make_layout = |cx: &mut Context<Self>| {
+            let segment = |id: &'static str, on: bool| {
                 div()
-                    .id("lay-links")
-                    .debug_selector(|| "lay-links".into())
+                    .id(id)
+                    .debug_selector(move || id.into())
                     .no_drag()
-                    .h(px(22.))
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .text_size(px(12.))
-                    .when(!table, |d| {
-                        d.bg(c(Token::Raised)).font_weight(FontWeight(650.))
-                    })
-                    .when(table, |d| {
-                        d.font_weight(FontWeight(550.)).text_color(c(Token::Ink2))
-                    })
-                    .child("Links")
-                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx))),
-            )
-            .child(
-                div()
-                    .id("lay-table")
-                    .debug_selector(|| "lay-table".into())
-                    .no_drag()
-                    .h(px(22.))
+                    .h(px(if touch { 30. } else { 22. }))
                     .px(px(9.))
                     .flex()
                     .items_center()
                     .gap(px(5.))
                     .rounded(px(4.))
                     .text_size(px(12.))
-                    .when(table, |d| {
-                        d.bg(c(Token::Raised)).font_weight(FontWeight(650.))
-                    })
-                    .when(!table, |d| {
+                    .when(on, |d| d.bg(c(Token::Raised)).font_weight(FontWeight(650.)))
+                    .when(!on, |d| {
                         d.font_weight(FontWeight(550.)).text_color(c(Token::Ink2))
                     })
-                    .child(icon("dl-table", 14., c(Token::Ink2)))
-                    .child("Table")
-                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx))),
-            );
+            };
+            div()
+                .debug_selector(|| "gx-layout".into())
+                .no_drag()
+                .flex()
+                .flex_none()
+                .gap(px(2.))
+                .p(px(2.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(c(Token::Rule2))
+                .bg(c(Token::Paper2))
+                .child(
+                    segment("lay-links", !table)
+                        .child("Links")
+                        .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx))),
+                )
+                .child(
+                    segment("lay-table", table)
+                        .child(icon("dl-table", 14., c(Token::Ink2)))
+                        .child("Table")
+                        .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx))),
+                )
+        };
         let find_field = self.gx.find_field.clone();
-        let find = div()
-            .id("gx-find")
-            .no_drag()
-            .w(px(220.))
-            .h(px(28.))
-            .pl(px(8.))
-            .pr(px(6.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(if find_on { Token::Focus } else { Token::Rule3 }))
-            .bg(c(Token::Paper))
-            .text_size(px(12.5))
-            .text_color(c(Token::Ink3))
-            .child(icon("dl-search", 16., c(Token::Ink3)));
-        let find = match find_field {
-            Some(f) => {
-                // a press anywhere on the pill puts the caret in the field
-                let h = gpui::Focusable::focus_handle(f.read(cx), cx);
-                find.cursor_text()
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&h, cx))
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(f))
+        // `fill`: as wide as the room it is given (the narrow bar's search), else the wide
+        // bar's own 220
+        let make_find = |fill: bool, cx: &mut Context<Self>| {
+            let find = div()
+                .id("gx-find")
+                .debug_selector(|| "gx-find".into())
+                .no_drag()
+                .map(|d| {
+                    if fill {
+                        d.flex_1().min_w_0()
+                    } else {
+                        d.w(px(220.)).flex_none()
+                    }
+                })
+                .h(px(28.))
+                .pl(px(8.))
+                .pr(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(c(if find_on { Token::Focus } else { Token::Rule3 }))
+                .bg(c(Token::Paper))
+                .text_size(px(12.5))
+                .text_color(c(Token::Ink3))
+                .child(icon("dl-search", 16., c(Token::Ink3)));
+            match &find_field {
+                Some(f) => {
+                    // a press anywhere on the pill puts the caret in the field
+                    let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+                    find.cursor_text()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&h, cx))
+                        .child(div().flex_1().min_w_0().overflow_hidden().child(f.clone()))
+                }
+                None => find.child("Find a note"),
             }
-            None => find.child("Find a note"),
-        }
-        .when(!find_on, |d| d.child(div().ml_auto().child(kbd("/"))));
+            .when(!find_on, |d| d.child(div().ml_auto().child(kbd("/"))))
+        };
         let back = |cx: &mut Context<Self>| {
             div()
                 .id("gx-crumb-graph")
@@ -377,8 +386,8 @@ impl Workspace {
             if !self.gx_touch_phone() {
                 parts.push((scope_w, make_scope(cx).into_any_element()));
             }
-            parts.push((220., find.into_any_element()));
-            parts.push((layout_w, layout.into_any_element()));
+            parts.push((220., make_find(false, cx).into_any_element()));
+            parts.push((layout_w, make_layout(cx).into_any_element()));
             parts.push((0., div().flex_1().into_any_element()));
             parts.push((
                 tchip_w("Tensions", &tens_text),
@@ -416,6 +425,8 @@ impl Workspace {
             let toggle = crate::shell::chrome::bar_owns_toggle()
                 .then_some(crate::shell::chrome::Toggle::Library);
             let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
+            // a phone has no search here, and its view switch is in the filter sheet
+            let searching = !phone && find_on;
             // a phone's bar gives the view's name the air before it, so the name stays whole
             let title_gap = !(phone && mode == Mode::Tensions);
             let leading =
@@ -448,19 +459,25 @@ impl Workspace {
                 .border_color(c(Token::Rule))
                 .title_bar()
                 .child(crate::shell::chrome::by(group_dx, leading))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(crate::shell::chrome::by(
-                            group_dx,
-                            crumb_touch(mode, phone, cx),
-                        )),
-                )
-                // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
-                // in its filter sheet (design/mockup-ideas.html, frame phone-graph-filters)
-                .when(!phone, |d| d.child(make_scope(cx)))
+                .map(|d| {
+                    if searching {
+                        // the search takes the name's and the scope's room while it is typed in
+                        return d.child(make_find(true, cx));
+                    }
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(crate::shell::chrome::by(
+                                group_dx,
+                                crumb_touch(mode, phone, cx),
+                            )),
+                    )
+                    // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's
+                    // is in its filter sheet (design/mockup-ideas.html, frame phone-graph-filters)
+                    .when(!phone, |d| d.child(make_scope(cx)))
+                })
                 .when(phone, |d| {
                     // the relation chips live in a sheet on the phone (spec 6.13)
                     d.child(
@@ -474,42 +491,21 @@ impl Workspace {
                             })),
                     )
                 })
+                // both halves of the switch, so the bar says which view is on
                 .when(!phone, |d| {
-                    d.child(
-                        div()
-                            .id("gx-table-toggle")
-                            .no_drag()
-                            .debug_selector(|| "gx-pill-table".into())
-                            .h(px(if crate::delu_mobile::touch_targets() {
-                                36.
-                            } else {
-                                24.
-                            }))
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(c(Token::Rule2))
-                            .bg(if table {
-                                c(Token::Paper3)
-                            } else {
-                                c(Token::Raised)
-                            })
-                            .text_size(px(if crate::delu_mobile::touch_targets() {
-                                13.
-                            } else {
-                                12.
-                            }))
-                            .font_weight(FontWeight(600.))
-                            .cursor_pointer()
-                            .child(icon("dl-table", 14., c(Token::Ink2)))
-                            .when(pane_w >= 760., |d| d.child("Table"))
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.gx_set_mode(if table { Mode::Graph } else { Mode::Table }, cx);
-                            })),
-                    )
+                    d.when(!searching, |d| {
+                        d.child(
+                            icon_btn("gx-find-btn", "dl-search")
+                                .debug_selector(|| "gx-find-btn".into())
+                                .size(px(if touch { 44. } else { 28. }))
+                                .on_click(cx.listener(|w, _, window, cx| {
+                                    w.gx_find_ensure(window, cx);
+                                    w.gx_focus_find(window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(make_layout(cx))
                 })
                 .child(tabs)
                 .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
@@ -555,7 +551,8 @@ impl Workspace {
                 0.
             }
         };
-        let widths: Vec<f32> = Filter::ALL
+        let chips = self.gx_chips();
+        let widths: Vec<f32> = chips
             .iter()
             .map(|f| {
                 7. + 8.
@@ -579,7 +576,7 @@ impl Workspace {
         let from = if all_fit {
             0
         } else {
-            self.gx.page.chips_from.min(Filter::ALL.len() - 1)
+            self.gx.page.chips_from.min(chips.len() - 1)
         };
         let avail = if all_fit {
             avail_all
@@ -596,12 +593,12 @@ impl Workspace {
             used += need;
             take += 1;
         }
-        let next_from = if from + take >= Filter::ALL.len() {
+        let next_from = if from + take >= chips.len() {
             0
         } else {
             from + take
         };
-        let visible: Vec<Filter> = Filter::ALL[from..from + take].to_vec();
+        let visible: Vec<Filter> = chips[from..from + take].to_vec();
         div()
             .w_full()
             .h(px(super::page::chips_h(touch)))
@@ -1066,7 +1063,7 @@ impl Workspace {
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
-                    .children(Filter::ALL.into_iter().map(|f| {
+                    .children(self.gx_chips().into_iter().map(|f| {
                         self.gx_chip_button(f, ready.then(|| self.gx_filter_count(f)), ready, cx)
                             .into_any_element()
                     })),
@@ -2750,7 +2747,7 @@ impl Workspace {
         let line = self.gx_end_line();
         let words = line.map_or(
             "Similar notes work only in the desktop app and on Android.",
-            |l| l.words(super::last_line::own_model()),
+            |l| l.words(),
         );
         // As tall as its button and a margin, and taller where the words wrap: never cut.
         let mut strip = div()
@@ -2858,6 +2855,12 @@ impl Workspace {
                 "Show tensions",
             ),
         };
+        // without an AI Delu finds no agreement, so the card does not say it does
+        let body = if loose.is_none() && self.gx_ai_fact() != delu_graph::AiFact::On {
+            "Each line says how two notes connect. Wrong? Change it on the line's card.".to_owned()
+        } else {
+            body
+        };
         let to_loose = loose.is_some();
         Some(
             div()
@@ -2900,6 +2903,10 @@ impl Workspace {
                 .child(
                     div()
                         .min_w_0()
+                        .debug_selector({
+                            let words = body.clone();
+                            move || words
+                        })
                         .text_size(px(13.))
                         .line_height(px(19.))
                         .text_color(c(Token::Ink2))

@@ -36,7 +36,7 @@ use crate::app::{View, Workspace};
 mod perf_tests;
 #[cfg(test)]
 mod render_tests;
-use scene::{ALL_ON, Camera, Filter, Frame, ONLY_TENSIONS, PathMark, Scene};
+use scene::{ALL_ON, Camera, Filter, Frame, KINDS, ONLY_TENSIONS, PathMark, Scene};
 
 /// What the Graph view shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,13 +82,23 @@ pub(crate) enum PanelFilter {
 impl PanelFilter {
     const CHIPS: [Self; 4] = [Self::All, Self::Tensions, Self::Similar, Self::Links];
 
-    /// The line types this chip shows.
+    /// The group this chip holds; `None` for All.
+    pub(crate) fn group(self) -> Option<note_cards::Group> {
+        match self {
+            Self::All => None,
+            Self::Tensions => Some(note_cards::Group::Tensions),
+            Self::Similar => Some(note_cards::Group::Similar),
+            Self::Links => Some(note_cards::Group::Links),
+        }
+    }
+
+    /// The line types this chip shows: its home, whatever kind a line there is.
     pub(crate) fn mask(self) -> u16 {
         match self {
             Self::All => ALL_ON,
             Self::Tensions => ONLY_TENSIONS,
-            Self::Similar => ALL_ON & !(Filter::Links.bit() | Filter::Pulls.bit()),
-            Self::Links => Filter::Links.bit(),
+            Self::Similar => KINDS | Filter::Similar.bit(),
+            Self::Links => KINDS | Filter::Links.bit(),
         }
     }
 
@@ -375,6 +385,10 @@ pub(crate) struct GraphUi {
     pub(crate) mode: Mode,
     /// The note's Connections sheet/column, only while its note is on screen.
     pub(crate) note_connections: bool,
+    /// The panel's own focus handle: what tells that the keys are in it.
+    pub(crate) panel_focus: Option<gpui::FocusHandle>,
+    /// The keyboard opened the panel: the keys go into it once it is drawn.
+    pub(crate) panel_enter: bool,
     /// The panel's filter chip (`All` shows every group).
     /// The Connections row previewed in place, if any (slice A): a tap on a row or a
     /// mini-graph node expands it here instead of navigating. Session-only; the panel
@@ -506,6 +520,8 @@ impl Default for GraphUi {
             loose_sel: 0,
             mode: Mode::Graph,
             note_connections: false,
+            panel_focus: None,
+            panel_enter: false,
             focus_edge: None,
             expanded: None,
             mask: ALL_ON,
@@ -1106,7 +1122,7 @@ impl Workspace {
             };
             // One row per pair, as its line leads: the edge that says the card's word.
             for e in &scene.edges {
-                if e.mask & self.gx.mask == 0 {
+                if !scene::line_shown(e.mask, self.gx.mask) {
                     continue;
                 }
                 let Some((ty, id)) = e.rels.first() else {
@@ -1247,8 +1263,8 @@ impl Workspace {
 
     /// How many panel items each chip holds for `me` (see [`PanelCounts`]): the one
     /// function the header, the chips, the top bar's Links button and the Graph's
-    /// side panel read, so every count on screen is the same count. A linked note that
-    /// agrees stands under Similar and under Links; All counts it once.
+    /// side panel read, so every count on screen is the same count. Each item has one home
+    /// ([note_cards::Group]), so All is the sum of the other three.
     pub(crate) fn gx_panel_counts(&self, me: &str, cx: &gpui::App) -> PanelCounts {
         let listed = self.gx_listed(me, cx);
         let near = self.gx_near_hits(me, cx).len();
@@ -1256,14 +1272,15 @@ impl Workspace {
         let cites = self.gx_cites(me, cx).len();
         let in_chip = |f: PanelFilter| {
             let mask = f.mask();
-            let of = |kind: Filter, n: usize| if mask & kind.bit() != 0 { n } else { 0 };
+            let of = |bits: u16, n: usize| if scene::line_shown(bits, mask) { n } else { 0 };
+            let similar_of = |kind: Filter| Filter::Similar.bit() | kind.bit();
             listed
                 .iter()
-                .filter(|(_, card)| note_cards::in_filter(card, mask))
+                .filter(|(group, card)| note_cards::shows(*group, card, mask))
                 .count()
-                + of(Filter::Similar, near)
-                + of(Filter::Tags, tags)
-                + of(Filter::Cites, cites)
+                + of(Filter::Similar.bit(), near)
+                + of(similar_of(Filter::Cites), cites)
+                + of(similar_of(Filter::Tags), tags)
         };
         PanelCounts {
             all: in_chip(PanelFilter::All),
@@ -1536,6 +1553,12 @@ impl Workspace {
         }
     }
 
+    /// [`Self::gx_toggle_panel`] from the keyboard: a panel it opens takes the keys.
+    pub(crate) fn gx_toggle_panel_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.gx_toggle_panel(window, cx);
+        self.gx.panel_enter = self.gx.note_connections;
+    }
+
     /// The note's chip and ⌘⇧C toggle its panel, from any view, whenever a note is open;
     /// with no note open the same command opens the Graph the panel leads to.
     /// Opening takes the soft keyboard down (the sheet needs the room) and
@@ -1543,8 +1566,10 @@ impl Workspace {
     /// shut is compared by the time the hits are read.
     pub(crate) fn gx_toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.current.is_some() {
-            self.gx.note_connections = !self.gx.note_connections;
             if self.gx.note_connections {
+                self.gx_close_panel(window, cx);
+            } else {
+                self.gx.note_connections = true;
                 self.dismiss_soft_keyboard(window, cx);
                 // Opening the panel asks for the index its live group reads, as opening the
                 // Graph does: a build deferred on battery starts now (or the group honestly
