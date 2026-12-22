@@ -4630,13 +4630,15 @@ fn key_stop(e: Stateful<Div>, window: &mut Window, cx: &mut App) -> Stateful<Div
     crate::design::focus::control(e, r, false, false, true, window, cx)
 }
 
-/// Opens the key field for `p` and puts the caret in it.
+/// Opens the key field for `p`, puts the caret in it and asks for the keyboard: focus alone
+/// does not bring back a phone keyboard that was put away.
 fn type_key(p: Provider, window: &mut Window, cx: &mut App) {
     let ui = cx.global_mut::<ReaderUi>();
     ui.editing = true;
     ui.key_provider = Some(p);
     let field = ui.field.clone();
     window.focus(&field.focus_handle(cx), cx);
+    crate::editor::view::ask_for_keyboard(window);
 }
 
 /// The one button face of Settings › Delu AI: "Add key" on a provider row, and every other
@@ -5530,27 +5532,22 @@ impl Workspace {
         self.open_settings(crate::settings::Page::Reader, cx);
         if key {
             ensure_ui(cx);
-            let field = {
+            let provider = {
                 let prefs_now = crate::settings::prefs().reader;
                 let viewed = viewed_provider(cx, &prefs_now);
                 // The field under a Free ChatGPT sign-in is OpenAI's: it
                 // opens for OpenAI there too, never for ChatGPT itself.
-                let provider = if viewed == Provider::ChatGpt {
-                    if prefs_now.chatgpt_account().is_some() && prefs_now.chatgpt_is_free() {
-                        Provider::OpenAi
-                    } else {
-                        viewed
-                    }
+                if viewed == Provider::ChatGpt
+                    && prefs_now.chatgpt_account().is_some()
+                    && prefs_now.chatgpt_is_free()
+                {
+                    Provider::OpenAi
                 } else {
                     viewed
-                };
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.editing = true;
-                ui.removing = false;
-                ui.key_provider = Some(provider);
-                ui.field.clone()
+                }
             };
-            window.focus(&field.focus_handle(cx), cx);
+            cx.global_mut::<ReaderUi>().removing = false;
+            type_key(provider, window, cx);
         }
         cx.notify();
     }
@@ -5630,15 +5627,10 @@ impl Workspace {
                         radius,
                     )
                     .on_click(cx.listener(move |_, _, window, cx| {
-                        let field = {
-                            let ui = cx.global_mut::<ReaderUi>();
-                            ui.viewed = Some(u);
-                            ui.editing = true;
-                            ui.key_provider = Some(u);
-                            ui.removing = false;
-                            ui.field.clone()
-                        };
-                        window.focus(&field.focus_handle(cx), cx);
+                        let ui = cx.global_mut::<ReaderUi>();
+                        ui.viewed = Some(u);
+                        ui.removing = false;
+                        type_key(u, window, cx);
                         cx.notify();
                     })),
                 )
@@ -6363,19 +6355,12 @@ impl Workspace {
                         cx.stop_propagation();
                         // Open this row's detail (and, for a key row, its
                         // field) without touching what is in use.
-                        let field = {
-                            let ui = cx.global_mut::<ReaderUi>();
-                            ui.viewed = Some(q);
-                            ui.model_open = false;
-                            ui.removing = false;
-                            if q.caps().auth == Auth::ApiKey {
-                                ui.editing = true;
-                                ui.key_provider = Some(q);
-                            }
-                            ui.field.clone()
-                        };
+                        let ui = cx.global_mut::<ReaderUi>();
+                        ui.viewed = Some(q);
+                        ui.model_open = false;
+                        ui.removing = false;
                         if q.caps().auth == Auth::ApiKey {
-                            window.focus(&field.focus_handle(cx), cx);
+                            type_key(q, window, cx);
                         }
                         cx.notify();
                     })),
@@ -7327,13 +7312,7 @@ impl Workspace {
                                             // Clicking into the field only
                                             // types: it never activates OpenAI
                                             // (a saved key does, on save).
-                                            let f = {
-                                                let ui = cx.global_mut::<ReaderUi>();
-                                                ui.editing = true;
-                                                ui.key_provider = Some(Provider::OpenAi);
-                                                ui.field.clone()
-                                            };
-                                            window.focus(&f.focus_handle(cx), cx);
+                                            type_key(Provider::OpenAi, window, cx);
                                             cx.notify();
                                         }))
                                 })

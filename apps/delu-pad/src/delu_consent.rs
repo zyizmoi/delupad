@@ -11,10 +11,13 @@
 //! The layer follows the voice card's pattern: a `focus::Scope` holds the keyboard while it is
 //! open, a flat scrim takes the click, and the card is deferred over the window (Zed's dialog).
 
+use std::time::Duration;
+
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use crate::app::Workspace;
+use crate::clock::Instant;
 use crate::delu_mobile::{self, Layout};
 use crate::delu_settings::{Provider, ReaderPrefs};
 use crate::delu_sync::{EmbedPhase, SimilarFiles};
@@ -22,6 +25,87 @@ use crate::delu_theme::{self as delu, Token};
 
 fn c(t: Token) -> Hsla {
     delu::color(t)
+}
+
+/// Input protection: the sheet takes no press until it has stood in one place this long, and then
+/// only a press that began after that. A second quick tap where the keyboard's Return was, or an
+/// Enter held from the key field, is not permission. Browsers guard permission prompts the same
+/// way: Chrome's `InputEventActivationProtector` ignores input for the double-click interval after
+/// a prompt is shown and starts again when it moves, and Firefox's `PopupNotifications` does so
+/// with `security.notification_enable_delay`.
+const STILL: Duration = Duration::from_millis(500);
+
+/// What the open sheet knows about the presses on it.
+#[derive(Clone, Copy, Default)]
+struct Presses {
+    /// The card's box, and since when it has been there.
+    placed: Option<(Bounds<Pixels>, Instant)>,
+    /// When the finger now down (or last lifted) touched the screen.
+    touched: Option<Instant>,
+    /// When the press in hand began.
+    pressed: Option<Instant>,
+    /// The Enter or Space in hand began on the still sheet and is no repeat.
+    key: bool,
+}
+
+impl Presses {
+    /// The card was drawn at `bounds`: appearing and moving start the wait again.
+    fn place(&mut self, bounds: Bounds<Pixels>, now: Instant) {
+        if self.placed.is_none_or(|(at, _)| at != bounds) {
+            self.placed = Some((bounds, now));
+        }
+    }
+
+    /// Whether a press beginning at `began` finds the sheet settled.
+    fn settled(&self, began: Instant) -> bool {
+        self.placed
+            .is_some_and(|(_, since)| began.saturating_duration_since(since) >= STILL)
+    }
+
+    /// Whether the pointer press in hand is deliberate. Spends it.
+    fn take_press(&mut self) -> bool {
+        self.pressed.take().is_some_and(|began| self.settled(began))
+    }
+
+    /// Whether this click is a deliberate answer. Spends what it was made of.
+    fn take(&mut self, click: &ClickEvent) -> bool {
+        match click {
+            ClickEvent::Keyboard(_) => std::mem::take(&mut self.key),
+            ClickEvent::Mouse(_) | ClickEvent::Touch(_) => self.take_press(),
+        }
+    }
+}
+
+/// Watches the card: where it stands, and when each press on the window begins.
+fn press_watch(id: EntityId) -> impl IntoElement {
+    canvas(
+        move |bounds, _, cx| {
+            if let Some(p) = presses(cx, id) {
+                p.place(bounds, crate::clock::now());
+            }
+        },
+        move |_, _, window, _| {
+            // A finger's tap reaches elements as a press and a release together, at the lift:
+            // the touch drag offered as it lands is where it began.
+            window.on_mouse_event(move |ev: &TouchDragEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture
+                    && ev.phase == TouchPhase::Started
+                    && let Some(p) = presses(cx, id)
+                {
+                    p.touched = Some(crate::clock::now());
+                }
+            });
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture
+                    && let Some(p) = presses(cx, id)
+                {
+                    p.pressed = Some(p.touched.take().unwrap_or_else(crate::clock::now));
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// What opened the sheet, and so what runs once it is confirmed. `None` is a review or a key save:
@@ -84,6 +168,7 @@ struct Sheet {
     /// after that only the user's own Check me or Review opens the sheet (privacy-ux §0).
     auto_open: bool,
     scope: Option<crate::design::focus::Scope>,
+    presses: Presses,
 }
 
 impl Sheet {
@@ -95,6 +180,7 @@ impl Sheet {
             banner_hidden: false,
             auto_open: true,
             scope: None,
+            presses: Presses::default(),
         }
     }
 }
@@ -135,6 +221,10 @@ fn sheet_at(ui: &mut ConsentUi, id: EntityId) -> Option<&mut Sheet> {
         .iter_mut()
         .find(|e| e.id == id)
         .map(|e| &mut e.sheet)
+}
+
+fn presses(cx: &mut App, id: EntityId) -> Option<&mut Presses> {
+    sheet_at(cx.global_mut::<ConsentUi>(), id).map(|s| &mut s.presses)
 }
 
 impl Global for ConsentUi {}
@@ -323,6 +413,7 @@ fn open_app(
     if !sheet.open {
         sheet.open = true;
         sheet.provider = provider;
+        sheet.presses = Presses::default();
     }
     if pending.is_some() {
         sheet.pending = pending;
@@ -556,6 +647,17 @@ impl Workspace {
         if let Some(sheet) = sheet_at(cx.global_mut::<ConsentUi>(), id) {
             sheet.scope = Some(scope);
         }
+        // On the sheet's first frame the keyboard goes: the sheet's buttons need the room.
+        if open
+            && presses(cx, id).is_some_and(|p| p.placed.is_none())
+            && delu_mobile::env(cx).keyboard > 0.
+        {
+            window.dismiss_virtual_keyboard();
+            #[cfg(test)]
+            {
+                self.mobile.keyboard_hides = self.mobile.keyboard_hides.wrapping_add(1);
+            }
+        }
         if !pres.shown() {
             return Vec::new();
         }
@@ -600,7 +702,11 @@ impl Workspace {
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|w, _, _, cx| w.consent_dismiss(cx)),
+                cx.listener(move |w, _, _, cx| {
+                    if presses(cx, id).is_some_and(Presses::take_press) {
+                        w.consent_dismiss(cx);
+                    }
+                }),
             );
         let card = self.consent_card(&prefs, phone, medium, touch, vh, window, cx);
         let card = card
@@ -620,6 +726,8 @@ impl Workspace {
             .occlude()
             .font_family(crate::theme::ui_family())
             .text_color(c(Token::Ink))
+            .relative()
+            .child(press_watch(id))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let card = if phone {
             crate::design::motion::arrive("consent-arrive", card)
@@ -635,6 +743,13 @@ impl Workspace {
             div()
                 .id("consent-keys")
                 .key_context("Consent")
+                .capture_key_down(cx.listener(move |_, ev: &KeyDownEvent, _, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "enter" | "space")
+                        && let Some(p) = presses(cx, id)
+                    {
+                        p.key = !ev.is_held && p.settled(crate::clock::now());
+                    }
+                }))
                 .on_key_down(cx.listener(|w, ev: &KeyDownEvent, _, cx| {
                     let k = &ev.keystroke;
                     if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
@@ -701,6 +816,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let asked_in = cx.entity_id();
         let provider = prefs.provider;
         let local = provider.is_local();
         let pad = if phone {
@@ -835,7 +951,11 @@ impl Workspace {
                     .text_size(px(if phone { 15. } else { 13. }))
                     .font_weight(FontWeight(650.))
                     .child(label)
-                    .on_click(cx.listener(move |w, _, window, cx| press(w, window, cx)));
+                    .on_click(cx.listener(move |w, ev, window, cx| {
+                        if presses(cx, asked_in).is_some_and(|p| p.take(ev)) {
+                            press(w, window, cx)
+                        }
+                    }));
                 crate::design::focus::control(paint(face), r, false, false, false, window, cx)
             };
         let primary = button(

@@ -183,6 +183,17 @@ the builds where it is on.
 
 ### Fixed
 
+- **Android: what you type is what lands.** After a correction, Enter could split
+  the word just typed ("Recei" and "ve"). Delupad now answers the keyboard
+  itself, and typed text no longer goes to the system log. It also asks the
+  keyboard to learn nothing from a key field, and composing over two chosen
+  paragraphs puts the word where the selection began.
+- **The permission sheet takes only a deliberate press.** A second quick tap
+  where the keyboard's Enter had been, or a held Enter, could turn Delu on. The
+  sheet now closes the keyboard, and takes a press only once it has stood still
+  for half a second.
+- **Phone: one press on a key field opens the keyboard.** After the keyboard
+  had been put away, the field took the cursor but no keyboard came up.
 - **Android: swiping back from the screen's edge no longer slides the sidebar
   in.** Only what Back is about to close moves with your finger.
 - **Check me always answers.** On a page Delu cannot read, it now says why in

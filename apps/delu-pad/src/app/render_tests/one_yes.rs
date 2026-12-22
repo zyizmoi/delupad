@@ -325,6 +325,7 @@ fn not_now_keeps_the_switches_off_and_a_switch_asks_again(cx: &mut TestAppContex
     let (ws, cx) = open_with_note(cx);
     with_key(cx, &ws);
     open_sheet(cx, &ws);
+    super::read_the_sheet();
     click(cx, &ws, "consent-not-now");
     assert!(!sheet_up(cx, &ws));
     assert!(crate::settings::prefs().reader.consent_declined);
@@ -346,6 +347,7 @@ fn not_now_keeps_the_switches_off_and_a_switch_asks_again(cx: &mut TestAppContex
         assert_eq!(pending, Some(Action::TurnOn(row)));
         assert!(!crate::settings::prefs().reader.is_confirmed());
         if row == Row::Ask {
+            super::read_the_sheet();
             click(cx, &ws, "consent-not-now");
         }
     }
@@ -369,7 +371,8 @@ fn return_alone_cannot_say_yes(cx: &mut TestAppContext) {
         assert!(sheet_up(cx, &ws));
         assert!(!crate::settings::prefs().reader.consent_once);
     }
-    // On the button, after a Tab to it, Return is the button's own.
+    // On the button, after a Tab to it, Return is the button's own, once the sheet has stood.
+    super::read_the_sheet();
     cx.simulate_keystrokes("tab");
     cx.simulate_keystrokes("enter");
     // A button clicks on the key's release, which `simulate_keystrokes` does not send.

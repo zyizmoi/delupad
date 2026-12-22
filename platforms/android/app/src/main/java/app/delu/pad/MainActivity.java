@@ -1,4 +1,4 @@
-// The whole app is Rust: this GameActivity subclass loads libdelu_pad.so and android-activity's
+// The whole app is Rust: this GameActivity subclass (through ImeActivity) loads libdelu_pad.so and android-activity's
 // glue starts `android_main` on its own thread. Java does three things: lay the window out edge to
 // edge (the surface lies under the system bars and the keyboard; the Rust side reads the insets
 // and the app pads itself), hand activity results (the file and folder pickers) back to native
@@ -14,11 +14,10 @@ import android.view.WindowManager;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
-import com.google.androidgamesdk.GameActivity;
-
+import dev.zed.gpui.ImeActivity;
 import dev.zed.gpui.NativeBridge;
 
-public class MainActivity extends GameActivity {
+public class MainActivity extends ImeActivity {
     static {
         System.loadLibrary("delu_pad");
     }

@@ -6369,6 +6369,42 @@ impl EntityInputHandler for Editor {
         })
     }
 
+    /// The keyboard moved the caret or chose text (Android's `setSelection`): the selection
+    /// follows within the caret's block, `start` being the anchor. Nothing is rewritten and a
+    /// composition keeps its mark.
+    fn set_selected_text_range(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(t) = self.head_str() else {
+            return;
+        };
+        let (anchor, head) = (from16(t, range.start), from16(t, range.end));
+        let (reported, reversed) = self.reported_range(t);
+        // A platform that echoes a selection names its ends low to high (web, iOS): the same
+        // ends again keep the caret where it was, and keep a selection that reaches into
+        // another block. Only a caret named before its anchor turns a selection round.
+        if (anchor.min(head)..anchor.max(head)) == reported && (head >= anchor || reversed) {
+            return;
+        }
+        let block = self.core.sel.head.block;
+        self.end_text_landing();
+        self.core.clear_extras();
+        self.core.cell_sel = None;
+        self.caret_row_end = None;
+        self.core.sel = Selection {
+            anchor: Pos::new(block, anchor),
+            head: Pos::new(block, head),
+        };
+        self.core.pending_marks = None;
+        self.core.break_coalescing();
+        self.goal_x = None;
+        self.toolbar_hidden = anchor == head;
+        self.changed(window, cx);
+    }
+
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         let (b, r) = self.marked.as_ref()?;
         if *b != self.core.sel.head.block {
@@ -6591,10 +6627,13 @@ impl EntityInputHandler for Editor {
         if self.core.in_block_mode() {
             return;
         }
+        let mut range = range;
         if self.core.text_of(self.core.sel.head.block).is_none()
             || self.core.sel.head.block != self.core.sel.anchor.block
         {
-            // Atomic caret or a cross-block selection: clear it first.
+            // Atomic caret or a cross-block selection: clear it first. A range the platform
+            // sent counted in the block as it was, so the composition starts at the caret.
+            range = None;
             if !self.core.sel.is_collapsed() {
                 self.core.delete_selection();
             }
