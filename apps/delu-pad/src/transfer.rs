@@ -3323,7 +3323,8 @@ mod tests {
         for (rel, ext, text_only) in [
             ("Plain.md", "md", None),
             ("Twice.md", "zip", None),
-            ("Twice.md", "md", Some(())),
+            // Text alone: the pictures stay behind, and the text names them no more.
+            ("Twice.md", "md", Some("x\n")),
             ("Beside.md", "zip", None),
         ] {
             let dir = picked_in.join(format!(
@@ -3366,8 +3367,9 @@ mod tests {
             assert_eq!(left, [format!("N.{ext}")], "{rel}: only the chosen file");
             let bytes = std::fs::read(&to).unwrap();
             if ext == "md" {
-                // The note's own text, replacing all 4096 bytes.
-                assert_eq!(bytes, note.unwrap().into_bytes(), "{rel}");
+                // The note's text as it leaves, replacing all 4096 bytes.
+                let left = text_only.map_or_else(|| note.unwrap(), str::to_string);
+                assert_eq!(bytes, left.into_bytes(), "{rel}");
             } else {
                 assert!(
                     crate::save::zip::entries(&bytes)

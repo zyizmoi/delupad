@@ -2965,7 +2965,7 @@ fn breaks_as_written(text: &str, was: &str) -> String {
             from += 1;
         }
         let slashes = out.len() - out.trim_end_matches('\\').len();
-        if slashes % 2 == 0 && was.contains(&format!("{}<br>", &out[from..])) {
+        if slashes.is_multiple_of(2) && was.contains(&format!("{}<br>", &out[from..])) {
             out.push_str("<br>");
             out.push_str(next.trim_start_matches([' ', '\t', '>']));
         } else {

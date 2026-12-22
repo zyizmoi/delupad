@@ -53,15 +53,17 @@ pub fn leaving(md: &str, carried: Carried<'_>) -> Left {
 
 /// An address something elsewhere can follow: a web or mail one, or a picture held in the text.
 fn url(s: &str) -> bool {
-    s.split_once(':').is_some_and(|(scheme, _)| {
-        // (one letter is a drive)
-        scheme.len() > 1
-            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-            && !scheme.eq_ignore_ascii_case("file")
-    })
+    // (`//host/…`: the web, under the page's own scheme)
+    s.starts_with("//")
+        || s.split_once(':').is_some_and(|(scheme, _)| {
+            // (one letter is a drive)
+            scheme.len() > 1
+                && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+                && !scheme.eq_ignore_ascii_case("file")
+        })
 }
 
 /// A path that starts at this device's top: `/…`, `~/…`, `C:…`, `file://…`, a network share.
@@ -76,15 +78,24 @@ fn carried_along(s: &str, carried: Carried<'_>) -> bool {
     !device_path(s) && (carried(s) || carried(&percent_decode(s)))
 }
 
-/// The extension of the file `s` names, lower case.
-fn extension(s: &str) -> Option<String> {
+const PICTURES: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic", "avif", "tif", "tiff",
+];
+
+/// Files a note attaches. A name with another ending may as well be a note's (`Meeting 3.5`) or a
+/// site's (`www.example.com`).
+const FILES: &[&str] = &[
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key", "rtf", "txt",
+    "csv", "json", "zip", "7z", "rar", "gz", "tar", "mp3", "m4a", "wav", "flac", "ogg", "mp4",
+    "mov", "webm", "mkv", "epub", "html", "htm",
+];
+
+/// Whether `s` names a file of a kind in `kinds`.
+fn ends_as(s: &str, kinds: &[&str]) -> bool {
     let path = percent_decode(s.split(['#', '?']).next().unwrap_or(s));
-    let name = path.rsplit(['/', '\\']).next()?;
-    let (stem, ext) = name.rsplit_once('.')?;
-    (!stem.is_empty()
-        && (1..=8).contains(&ext.len())
-        && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
-    .then(|| ext.to_ascii_lowercase())
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    name.rsplit_once('.')
+        .is_some_and(|(stem, ext)| !stem.is_empty() && kinds.contains(&&*ext.to_ascii_lowercase()))
 }
 
 fn lost_picture(src: &str, carried: Carried<'_>) -> bool {
@@ -93,11 +104,13 @@ fn lost_picture(src: &str, carried: Carried<'_>) -> bool {
 
 /// A link to a note goes on meaning what it says; one to a file that stays behind does not.
 fn lost_link(to: &str, carried: Carried<'_>) -> bool {
-    let note = |e: &str| matches!(e, "md" | "markdown" | "mdown" | "mdx" | "xml");
     !url(to)
         && !to.starts_with('#')
         && !carried_along(to, carried)
-        && (device_path(to) || extension(to).is_some_and(|e| !note(&e)))
+        && (device_path(to)
+            || percent_decode(to).contains(".assets/")
+            || ends_as(to, PICTURES)
+            || ends_as(to, FILES))
 }
 
 /// A list met in the text: the byte of each of its items' marker, and the one they share.
@@ -304,14 +317,7 @@ fn pass(text: &str, carried: Carried<'_>) -> Option<(String, usize)> {
                 };
                 let wiki = matches!(kind, LinkType::WikiLink { .. });
                 // `![[Some note]]` embeds a note, not a picture.
-                let picture = image
-                    && (!wiki
-                        || extension(&to).is_some_and(|e| {
-                            [
-                                "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic", "avif",
-                            ]
-                            .contains(&e.as_str())
-                        }));
+                let picture = image && (!wiki || ends_as(&to, PICTURES));
                 if picture && lost_picture(&to, carried) {
                     pictures += 1;
                     // Obsidian writes a width after the caption (`cap|300`); an embed's
@@ -465,6 +471,7 @@ mod tests {
             "```\n&nbsp;\n![](/a/b.png)\n```\n",
             "`![](/a/b.png)` [n](Other.md) [h](#top) [w](https://x.org/a.pdf) [[Note]] ![[Note]]\n",
             "![web](https://example.com/a.png) ![](data:image/png;base64,AA==)\n",
+            "[s](www.example.com) [[Meeting 3.5]] [v](notes/v1.2) ![c](//cdn.example.com/a.png)\n",
         ] {
             assert_eq!(text(md), md, "{md:?}");
         }
