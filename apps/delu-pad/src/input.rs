@@ -1009,7 +1009,10 @@ impl EntityInputHandler for TextField {
         let caret = from16(&self.text, range.end);
         let sel = anchor.min(caret)..anchor.max(caret);
         let reversed = caret < anchor;
-        if sel == self.sel && reversed == self.reversed {
+        // A platform that echoes a selection names its ends low to high (web, iOS): the same
+        // ends again keep the caret where it was. Only a caret named before its anchor turns a
+        // selection round.
+        if sel == self.sel && (!reversed || self.reversed) {
             return;
         }
         self.history.typing_at = None;

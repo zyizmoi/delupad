@@ -3,7 +3,7 @@
 
 use super::{block_with_text, draw, open_with_text, select_text};
 use crate::app::Workspace;
-use crate::editor::core::TITLE;
+use crate::editor::core::{Pos, Selection, TITLE};
 use crate::editor::view::Editor;
 use crate::input::TextField;
 use gpui::{
@@ -261,6 +261,59 @@ fn the_plus_button_over_a_chosen_word_keeps_the_space(cx: &mut TestAppContext) {
     keys.send(cx, ImeOp::SetSelection { start: 8, end: 8 });
     keys.letters(cx, "h");
     assert_eq!(body(&ws, cx), ["One two/h three"]);
+}
+
+/// The web and iOS send the selection they were told about straight back, low end first.
+#[gpui::test]
+fn a_selection_echoed_back_changes_nothing(cx: &mut TestAppContext) {
+    fn echo<V: EntityInputHandler>(view: &Entity<V>, cx: &mut VisualTestContext) {
+        view.update_in(cx, |v, window, cx| {
+            let reported = v
+                .selected_text_range(true, window, cx)
+                .expect("a selection is reported");
+            v.set_selected_text_range(reported.range, window, cx);
+        });
+    }
+    let (ws, cx) = empty_paragraph(cx);
+    let ed = editor(&ws, cx);
+    let mut keys = Keyboard::connect(&ed);
+    keys.letters(cx, "first");
+    keys.send(cx, commit("\n"));
+    keys.session.reset();
+    keys.letters(cx, "second");
+    let first = block_with_text(&ws, cx, "first");
+    let second = block_with_text(&ws, cx, "second");
+    for (anchor, head) in [
+        ((second, 1), (second, 4)),
+        ((second, 4), (second, 1)),
+        ((second, 3), (second, 3)),
+        ((first, 2), (second, 4)),
+        ((second, 4), (first, 2)),
+    ] {
+        let chosen = Selection {
+            anchor: Pos::new(anchor.0, anchor.1),
+            head: Pos::new(head.0, head.1),
+        };
+        ed.update(cx, |e, _| e.core.sel = chosen);
+        echo(&ed, cx);
+        assert!(
+            ed.read_with(cx, |e, _| e.core.sel == chosen),
+            "{anchor:?} to {head:?}"
+        );
+    }
+
+    let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+    let mut keys = Keyboard::connect(&field);
+    keys.letters(cx, "second");
+    for (start, end) in [(1, 4), (4, 1), (3, 3)] {
+        keys.send(cx, ImeOp::SetSelection { start, end });
+        echo(&field, cx);
+        let kept = field.update_in(cx, |f, window, cx| {
+            f.selected_text_range(true, window, cx)
+                .map(|s| (s.range, s.reversed))
+        });
+        assert_eq!(kept, Some((start.min(end)..start.max(end), end < start)));
+    }
 }
 
 #[gpui::test]

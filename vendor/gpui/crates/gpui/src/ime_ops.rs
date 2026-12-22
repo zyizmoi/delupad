@@ -186,7 +186,13 @@ impl ImeSession {
             }
             ImeOp::SetSelection { start, end } => {
                 let units = field.len();
-                field.select(start.min(units)..end.min(units));
+                let (start, end) = (start.min(units), end.min(units));
+                // A field takes the same ends low to high as an echo, so turning a selection
+                // round to read forward goes through the caret.
+                if start < end && selection == (end..start) {
+                    field.select(end..end);
+                }
+                field.select(start..end);
             }
             ImeOp::DeleteSurrounding { before, after } => {
                 return self.delete_surrounding(&mut field, selection, before, after);

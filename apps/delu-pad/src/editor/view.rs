@@ -6249,8 +6249,10 @@ impl EntityInputHandler for Editor {
         };
         let (anchor, head) = (from16(t, range.start), from16(t, range.end));
         let (reported, reversed) = self.reported_range(t);
-        // An echo of what was reported leaves a selection that reaches into another block be.
-        if (anchor.min(head)..anchor.max(head)) == reported && reversed == (head < anchor) {
+        // A platform that echoes a selection names its ends low to high (web, iOS): the same
+        // ends again keep the caret where it was, and keep a selection that reaches into
+        // another block. Only a caret named before its anchor turns a selection round.
+        if (anchor.min(head)..anchor.max(head)) == reported && (head >= anchor || reversed) {
             return;
         }
         let block = self.core.sel.head.block;

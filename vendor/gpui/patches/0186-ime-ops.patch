@@ -24,10 +24,10 @@ index d0e226d3a3af03be20385e327f3d2e1d126b5d5f..966ea46bc9667f13a5743f8d6a71e317
  pub use interactive::*;
 diff --git a/crates/gpui/src/ime_ops.rs b/crates/gpui/src/ime_ops.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..30e642f7aa9da9b5d1492a970d0fd30ee88f15d7
+index 0000000000000000000000000000000000000000..a438ce23c33b2de473e6ddf497dd31ff010ec0f5
 --- /dev/null
 +++ b/crates/gpui/src/ime_ops.rs
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,389 @@
 +//! An input method's calls as ordered operations, applied one at a time to the focused
 +//! [`InputHandler`]: what Android's `InputConnection` asks of an editor, in the order it asks.
 +//! The meaning of each call follows `BaseInputConnection`:
@@ -216,7 +216,13 @@ index 0000000000000000000000000000000000000000..30e642f7aa9da9b5d1492a970d0fd30e
 +            }
 +            ImeOp::SetSelection { start, end } => {
 +                let units = field.len();
-+                field.select(start.min(units)..end.min(units));
++                let (start, end) = (start.min(units), end.min(units));
++                // A field takes the same ends low to high as an echo, so turning a selection
++                // round to read forward goes through the caret.
++                if start < end && selection == (end..start) {
++                    field.select(end..end);
++                }
++                field.select(start..end);
 +            }
 +            ImeOp::DeleteSurrounding { before, after } => {
 +                return self.delete_surrounding(&mut field, selection, before, after);
