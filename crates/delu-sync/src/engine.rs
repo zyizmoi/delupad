@@ -1750,6 +1750,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             if epoch != u64::from(self.session.epoch)
                 || page["record"].as_str() != self.session.record.as_deref()
             {
+                // A server that went back is told as that before its key is
+                // judged: what would check the key may be behind the cursor.
+                if let Some(seen) = unverified {
+                    self.verify_seen(seen).await?;
+                }
                 self.catch_up(&folded_through.to_string(), &state.roster)
                     .await?;
             }

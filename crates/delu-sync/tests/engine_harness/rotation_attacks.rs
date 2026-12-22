@@ -486,3 +486,29 @@ fn a_key_from_a_device_added_after_a_restore_is_named_as_one_never_seen() {
         }
     }
 }
+
+/// A server that went back and then changed the key is told as one that went
+/// back, so Merge and sync is offered, not as a key that could not be checked.
+#[test]
+fn a_server_that_went_back_and_changed_the_key_is_named_as_gone_back() {
+    let mut w = World::new(3);
+    let backup = w.h.backup();
+    w.write(1, "shared.md", "sent after the backup\n");
+    w.round(1).expect("sends");
+    w.round(1).expect("in step");
+    w.h.restore(&backup);
+    w.round(2).expect("in step");
+    let new = w.add(2);
+    w.round(new).expect("joins");
+    w.remove_as_shown(new, 2);
+    let stopped = w.round(1);
+    assert!(matches!(stopped, Err(EngineError::Rollback)), "{stopped:?}");
+    assert!(matches!(
+        w.merge(1),
+        Err(EngineError::Client(ClientError::UnfamiliarSigner))
+    ));
+    w.add_again(1, &[new]);
+    w.round(1).expect("syncs");
+    w.round(new).expect("reads");
+    assert!(w.files_text(new).contains("sent after the backup"));
+}
