@@ -3517,6 +3517,10 @@ fn download(url: &str, dest: &Path) -> Fetched {
 
 /// `download` without the public-address policy: loopback servers in tests only.
 #[cfg(test)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "only the Unix loopback tests call it")
+)]
 fn download_any(url: &str, dest: &Path) -> Fetched {
     download_with(url, dest, Reach::Any)
 }
@@ -4642,6 +4646,7 @@ mod tests {
     }
 
     /// A loopback server answering `n` requests with `reply`; its port.
+    #[cfg_attr(not(unix), allow(dead_code, reason = "only the Unix tests call it"))]
     fn serve(n: usize, reply: impl Fn(usize) -> String + Send + 'static) -> u16 {
         use std::io::{Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

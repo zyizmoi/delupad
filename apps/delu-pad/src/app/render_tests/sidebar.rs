@@ -2,10 +2,12 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
+#[cfg(unix)]
+use super::PermGuard;
 use super::settings::draw_until_view;
 use super::{
-    PermGuard, assert_inside, crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready,
-    open_files, open_in_subfolder, open_with_note, open_with_text, phone_touch, select_text,
+    assert_inside, crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready, open_files,
+    open_in_subfolder, open_with_note, open_with_text, phone_touch, select_text,
     sidebar_frames_keep_their_edge, text_blocks,
 };
 use crate::app::View;
@@ -14,7 +16,7 @@ use gpui::{TestAppContext, VisualTestContext, point, px};
 
 /// A move into a folder that cannot be changed shows one message, in plain
 /// words: no optimistic Moved underneath the failure, no error number.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(unix)]
 #[gpui::test]
 fn a_failed_move_shows_one_plain_message(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
@@ -33,9 +35,7 @@ fn a_failed_move_shows_one_plain_message(cx: &mut TestAppContext) {
             .expect("the library folder")
             .join("C")
     });
-    #[cfg(unix)]
     let mut guard = PermGuard::new();
-    #[cfg(unix)]
     guard.freeze(&dir, 0o555);
     ws.update(cx, |w, cx| {
         w.move_docs(std::slice::from_ref(&id), Some(folder), cx)
@@ -50,7 +50,6 @@ fn a_failed_move_shows_one_plain_message(cx: &mut TestAppContext) {
             break;
         }
     }
-    #[cfg(unix)]
     guard.thaw();
     // The label is the folder row's title (a store-made folder's id here; a
     // folder from disk carries its name, as in the real app's toast).

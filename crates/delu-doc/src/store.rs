@@ -1512,10 +1512,11 @@ pub(crate) fn write_atomic_with(
         // (where the folder will not open or flush, the rename is left as
         // far as it went). Elsewhere (wasm) there is no folder to sync.
         #[cfg(windows)]
-        if sync_dir && let Some(parent) = path.parent() {
-            if let Ok(dir) = crate::vfs::File::open(parent) {
-                let _ = sync_file(&dir, flush);
-            }
+        if sync_dir
+            && let Some(parent) = path.parent()
+            && let Ok(dir) = crate::vfs::File::open(parent)
+        {
+            let _ = sync_file(&dir, flush);
         }
         #[cfg(not(any(unix, windows)))]
         let _ = sync_dir;

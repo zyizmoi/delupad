@@ -242,21 +242,24 @@ mod make_removable_tests {
     }
 }
 
-/// Permissions remembered and put back on drop, panic included. Declare it
+/// Permissions remembered and put back on drop, panic included. Unix only: Windows has no mode
+/// bits and a read-only folder there still takes new files, so the tests that need a refused write
+/// are `cfg(unix)`. Declare it
 /// before freezing (and before anything that might panic), so the restore
 /// runs when the test ends or unwinds, ahead of the temporary library's
 /// removal above: a frozen folder left behind blocks deleting its tree.
+#[cfg(unix)]
 pub(crate) struct PermGuard {
     saved: Vec<(std::path::PathBuf, std::fs::Permissions)>,
 }
 
+#[cfg(unix)]
 impl PermGuard {
     pub(crate) fn new() -> Self {
         Self { saved: Vec::new() }
     }
 
-    /// Remember `path`'s permissions, then set `mode` (unix).
-    #[cfg(unix)]
+    /// Remember `path`'s permissions, then set `mode`.
     pub(crate) fn freeze(&mut self, path: &std::path::Path, mode: u32) {
         use std::os::unix::fs::PermissionsExt;
         if let Ok(meta) = std::fs::metadata(path) {
@@ -274,6 +277,7 @@ impl PermGuard {
     }
 }
 
+#[cfg(unix)]
 impl Drop for PermGuard {
     fn drop(&mut self) {
         self.thaw();

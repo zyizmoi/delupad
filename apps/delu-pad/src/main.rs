@@ -446,6 +446,9 @@ fn local_offset_at(secs: i64) -> i64 {
             }
         }
     }
+    // No per-moment probe elsewhere: today's offset for every moment.
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+    let _ = secs;
     current_offset()
 }
 
