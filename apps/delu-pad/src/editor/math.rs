@@ -138,8 +138,12 @@ impl Item {
 /// of the first line's baseline.
 pub struct Math {
     pub width: f32,
+    /// The line box above and below the baseline: at least `.katex`'s 1.2 line height.
     pub ascent: f32,
     pub depth: f32,
+    /// The formula's own height and depth (KaTeX's struts), without that line box.
+    pub own_ascent: f32,
+    pub own_depth: f32,
     items: Vec<Item>,
     /// `\tag{..}` of a display equation, right-aligned in the row.
     pub tag: Option<Box<Math>>,
@@ -377,6 +381,20 @@ pub fn mathml(src: &str) -> Option<String> {
 }
 
 // ------------------------------------------------------------------ DOM
+
+/// The height above and depth below the baseline KaTeX gives a formula: each `.base` opens with a
+/// strut of `height: h + d; vertical-align: -d`.
+fn strut_extent(html: &El, fs: f32) -> (f32, f32) {
+    let dim = |e: &El, key: &str| e.style(key).and_then(|v| len(v, fs, None));
+    html.els()
+        .flat_map(El::els)
+        .filter(|e| e.has("strut"))
+        .fold((0., 0.), |(above, below), strut| {
+            let depth = -dim(strut, "vertical-align").unwrap_or(0.);
+            let height = dim(strut, "height").unwrap_or(0.) - depth;
+            (above.max(height), below.max(depth))
+        })
+}
 
 struct El {
     name: String,
@@ -737,6 +755,8 @@ impl Engine<'_> {
                 width: 0.,
                 ascent: asc_min,
                 depth: desc_min,
+                own_ascent: 0.,
+                own_depth: 0.,
                 items: vec![],
                 tag: None,
             };
@@ -752,6 +772,8 @@ impl Engine<'_> {
                     width: b.w,
                     ascent: b.h,
                     depth: b.d,
+                    own_ascent: b.h,
+                    own_depth: b.d,
                     items: b.items,
                     tag: None,
                 }));
@@ -780,10 +802,13 @@ impl Engine<'_> {
             }
             items.append(&mut l.items);
         }
+        let (own_ascent, own_depth) = strut_extent(html, fs);
         Math {
             width,
             ascent,
             depth: y + depth,
+            own_ascent,
+            own_depth,
             items,
             tag,
         }
@@ -1564,6 +1589,22 @@ mod tests {
         assert!(root.find("katex-html").is_some());
         assert!(root.find("frac-line").is_some());
         assert!(render_html("\\frac{a", false).is_none());
+    }
+
+    /// A formula's own height and depth are KaTeX's, not its 1.2 line box: `x` sits on the baseline
+    /// with its x-height, a fraction reaches above and below the words.
+    #[test]
+    fn struts_give_the_formulas_own_height_and_depth() {
+        let extent = |src: &str| {
+            let root = parse(&render_html(src, false).unwrap()).unwrap();
+            super::strut_extent(root.find("katex-html").unwrap(), 10.)
+        };
+        let (above, below) = extent("x");
+        assert!((4. ..5.).contains(&above) && below == 0., "{above} {below}");
+        let (above, below) = extent("\\frac{a}{b}");
+        assert!(above > 10. && below > 5., "{above} {below}");
+        // several bases: the tallest one counts
+        assert_eq!(extent("x = \\frac{a}{b}"), extent("\\frac{a}{b}"));
     }
 
     /// KaTeX writes these as entities; a comparison drawn without its sign says something else.

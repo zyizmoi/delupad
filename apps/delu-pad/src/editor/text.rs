@@ -1447,27 +1447,35 @@ impl Prepared {
     }
 }
 
-/// The equation box is `vertical-align: middle`: its centre sits this
-/// far (in em of the paragraph font) above the baseline.
+/// A `vertical-align: middle` box (a display equation, a placeholder) sits with its centre
+/// this far (in em of the paragraph font) above the baseline.
 const EQ_MIDDLE: f32 = 0.375;
 
+/// What a box inside a line is placed against.
+#[derive(Clone, Copy)]
+enum Anchor {
+    /// An inline formula: the baseline of the words around it, with the formula's own height
+    /// and depth, which the row makes room for.
+    Baseline { ascent: f32, depth: f32 },
+    /// A display equation or a placeholder, `height` tall around [`EQ_MIDDLE`].
+    Middle { height: f32 },
+    /// Buttons, chips and files: the top of the line box, with the row extents they need there.
+    LineTop { top: f32, bottom: f32 },
+}
+
 /// An equation's box inside its line. Coordinates are relative to the
-/// box's left edge and vertical centre.
+/// box's left edge and the height its [`Anchor`] names.
 pub struct EqGeom {
     /// Byte offset of its U+FFFC.
     ix: usize,
     display: bool,
     /// Advance in the line (`.editor-kit-equation-block`, padding 0 1px).
     adv: f32,
-    /// Layout height (a `transform: scale` shrink keeps it).
-    box_h: f32,
+    anchor: Anchor,
     /// The view: x, y, w, h (radius 4, hover / selected backgrounds).
     view: [f32; 4],
     /// Empty or invalid: `.placeholder` background.
     placeholder: bool,
-    /// Buttons sit relative to the top of the line box instead of the
-    /// equation middle: the row extents they need there (top, bottom).
-    ext: Option<[f32; 2]>,
     body: EqBody,
 }
 
@@ -1637,10 +1645,12 @@ fn doc_geom(
         ix,
         display: false,
         adv: w,
-        box_h: lh,
+        anchor: Anchor::LineTop {
+            top: 0.,
+            bottom: lh,
+        },
         view: [0., 0., w, lh],
         placeholder: false,
-        ext: Some([0., lh]),
         body: EqBody::Doc {
             line,
             font,
@@ -1681,10 +1691,12 @@ fn note_geom(ix: usize, id: &str, spec: &TextSpec, window: &mut Window) -> EqGeo
         ix,
         display: false,
         adv: w,
-        box_h: lh,
+        anchor: Anchor::LineTop {
+            top: 0.,
+            bottom: lh,
+        },
         view: [0., top.max(0.), w, h],
         placeholder: false,
-        ext: Some([0., lh]),
         body: EqBody::Note {
             line,
             font,
@@ -1738,10 +1750,12 @@ fn reminder_geom(
         ix,
         display: false,
         adv: w,
-        box_h: lh,
+        anchor: Anchor::LineTop {
+            top: 0.,
+            bottom: lh,
+        },
         view: [m, top, w - m, bh],
         placeholder: false,
-        ext: Some([0., lh]),
         body: EqBody::Reminder {
             line,
             icon: [m, top + (bh - s) * 0.56, s],
@@ -1791,10 +1805,12 @@ fn file_geom(
         ix,
         display: false,
         adv: w,
-        box_h: lh,
+        anchor: Anchor::LineTop {
+            top: 0.,
+            bottom: lh,
+        },
         view: [0., 0., w, lh],
         placeholder: false,
-        ext: Some([0., lh]),
         body: EqBody::File {
             line,
             font,
@@ -1848,10 +1864,12 @@ fn button_geom(
         ix,
         display: false,
         adv: w + 8.,
-        box_h: wrap_h + 4.,
+        anchor: Anchor::LineTop {
+            top: (box_top - 2.).min(0.),
+            bottom: (box_top + wrap_h + 2.).max(lh),
+        },
         view: [4., box_top, w, bh],
         placeholder: false,
-        ext: Some([(box_top - 2.).min(0.), (box_top + wrap_h + 2.).max(lh)]),
         body: EqBody::Button {
             line,
             font,
@@ -1922,10 +1940,9 @@ fn eq_geom(
             ix,
             display,
             adv: (view_w + 2.).min(row_w),
-            box_h: 26.,
+            anchor: Anchor::Middle { height: 26. },
             view: [1., top, view_w, 26.],
             placeholder: true,
-            ext: None,
             body: EqBody::Text {
                 line,
                 at: [1. + 2. + 8. + icon_w, baseline],
@@ -1948,10 +1965,9 @@ fn eq_geom(
                 ix,
                 display,
                 adv: row_w,
-                box_h: view_h,
+                anchor: Anchor::Middle { height: view_h },
                 view: [1., top, row_w - 2., view_h],
                 placeholder: false,
-                ext: None,
                 body: EqBody::Math {
                     at: [3. + (row_w - 6. - m.width) / 2., base],
                     tag_at: m.tag.as_ref().map(|t| [row_w - 3. - t.width, base]),
@@ -1972,10 +1988,9 @@ fn eq_geom(
             ix,
             display,
             adv: row_w,
-            box_h: view_h,
+            anchor: Anchor::Middle { height: view_h },
             view: [1., top * d, view_w * d, view_h * d],
             placeholder: false,
-            ext: None,
             body: EqBody::Math {
                 at: [1. + 2. * d, base],
                 tag_at: sm.tag.as_ref().map(|_| [1. + 2. * d + sm.width, base]),
@@ -1983,14 +1998,10 @@ fn eq_geom(
             },
         };
     }
-    // Inline: `.editor-kit-equation-view { padding: 0 2px; min-width: 16px }`;
-    // the katex strut is at least 16.48 / 6.59 around the baseline, plus
-    // the content's 3px bottom padding.
-    let asc = m.ascent.max(16.48 * k);
-    let desc = m.depth.max(6.59 * k);
+    // Inline: `.editor-kit-equation-view { padding: 0 2px; min-width: 16px }`. The formula's
+    // baseline is the words'; the view (hover, selection, click) is KaTeX's own line box, and
+    // the row grows only for a formula taller than the words.
     let view_w = (m.width + 4.).max(16.);
-    let view_h = asc + desc + 3.;
-    let top = -view_h / 2.;
     let d = ((row_w - 4.) / (m.width + 1.)).min(1.);
     let (math, d) = if d < 1. {
         (
@@ -2000,16 +2011,21 @@ fn eq_geom(
     } else {
         (m, 1.)
     };
+    // A caption's line does not grow for its formulas.
+    let (ascent, depth) = if caption {
+        (0., 0.)
+    } else {
+        (math.own_ascent, math.own_depth)
+    };
     EqGeom {
         ix,
         display,
         adv: (view_w + 2.).min(row_w),
-        box_h: if caption { 0. } else { view_h },
-        view: [1., top * d, view_w * d, view_h * d],
+        anchor: Anchor::Baseline { ascent, depth },
+        view: [1., -math.ascent, view_w * d, math.ascent + math.depth],
         placeholder: false,
-        ext: None,
         body: EqBody::Math {
-            at: [1. + 2. * d, (top + asc) * d],
+            at: [1. + 2. * d, 0.],
             tag_at: None,
             math,
         },
@@ -2198,7 +2214,7 @@ const QUOTE_FONT: &str = crate::theme::SYSTEM_FONT;
 const EQ_STAND_IN: &str = "\u{2013}";
 
 pub struct PlacedEq {
-    /// Box left edge, vertical centre.
+    /// Box left edge, at the height its anchor names.
     origin: Point<Pixels>,
     view: Bounds<Pixels>,
     hitbox: Hitbox,
@@ -3029,14 +3045,18 @@ impl Element for RichTextElement {
                             .iter()
                             .filter(|e| e.ix - start >= c[0] && e.ix - start < c[1])
                         {
-                            if let Some([t, b]) = e.ext {
-                                top = top.min(px(t));
-                                bottom = bottom.max(px(b));
-                                continue;
-                            }
-                            let mid = base - px(EQ_MIDDLE * fs);
-                            top = top.min(mid - px(e.box_h / 2.));
-                            bottom = bottom.max(mid + px(e.box_h / 2.));
+                            let (t, b) = match e.anchor {
+                                Anchor::Baseline { ascent, depth } => {
+                                    (base - px(ascent), base + px(depth))
+                                }
+                                Anchor::Middle { height } => {
+                                    let mid = base - px(EQ_MIDDLE * fs);
+                                    (mid - px(height / 2.), mid + px(height / 2.))
+                                }
+                                Anchor::LineTop { top, bottom } => (px(top), px(bottom)),
+                            };
+                            top = top.min(t);
+                            bottom = bottom.max(b);
                         }
                         let (rh, rbase) = (bottom - top, -top);
                         uniform &= rh == line_height && rbase == px(0.);
@@ -3339,20 +3359,22 @@ impl Element for RichTextElement {
             let x = layout.x_in_row(&r, e.ix) - r.x0 + r.align_dx;
             let base = (lh - l.ascent - l.descent) / 2. + l.ascent;
             let line_top = bounds.top() + r.y + r.base_dy;
+            let line_top_box = matches!(e.anchor, Anchor::LineTop { .. });
             let origin = point(
                 text_origin.x + x,
-                if e.ext.is_some() {
-                    line_top
-                } else {
-                    line_top + base - px(EQ_MIDDLE * self.spec.size)
-                },
+                line_top
+                    + match e.anchor {
+                        Anchor::Baseline { .. } => base,
+                        Anchor::Middle { .. } => base - px(EQ_MIDDLE * self.spec.size),
+                        Anchor::LineTop { .. } => px(0.),
+                    },
             );
             let [vx, vy, vw, vh] = e.view;
             let view = Bounds::new(
                 point(origin.x + px(vx), origin.y + px(vy)),
                 size(px(vw), px(vh)),
             );
-            if e.ext.is_some() {
+            if line_top_box {
                 layout.buttons.push((e.ix, view));
             } else {
                 layout.eqs.push((e.ix, view));
@@ -3690,7 +3712,11 @@ impl Element for RichTextElement {
                 window,
             );
         }
-        for eq in prepaint.placed.iter().filter(|e| e.geom.ext.is_none()) {
+        for eq in prepaint
+            .placed
+            .iter()
+            .filter(|e| !matches!(e.geom.anchor, Anchor::LineTop { .. }))
+        {
             let ix = eq.geom.ix;
             let selected = self
                 .selection
