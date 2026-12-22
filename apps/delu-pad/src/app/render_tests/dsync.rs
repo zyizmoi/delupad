@@ -579,3 +579,419 @@ fn epoch_raise_prompt_stays_down_while_sync_is_gated(cx: &mut TestAppContext) {
     crate::delu_reader::vault::set_support_for_test(None);
     crate::buildinfo::set_channel_for_test(None);
 }
+
+/// The three presses of a restored server, each one clicked in the Settings
+/// page against the sync server in memory.
+mod restored_server {
+    use std::sync::{Arc, Mutex};
+
+    use delu_crypt::{PairContext, VaultId};
+    use delu_ports::{MemorySecretStore, MemorySyncStateStore, MemoryVault, SequenceRandomSource};
+    use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
+    use delu_sync::engine::{NoopHistory, SyncEngine};
+    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig};
+    use futures::executor::block_on;
+    use gpui::{TestAppContext, VisualTestContext, px};
+
+    use super::{delu_prefs, serial_guard};
+    use crate::app::Workspace;
+    use crate::app::render_tests::{draw, open_files, open_page};
+    use crate::delu_sync::dsync::test_server::{FakeHttp, FakeServer};
+    use crate::delu_sync::dsync::{PlatformClock, Ports, platform_random, remove_devices};
+    use crate::delu_sync::model::Status;
+    use crate::delu_sync::ui::SyncUi;
+
+    const ORIGIN: &str = "https://sync.example";
+
+    fn server() -> FakeHttp {
+        let now = i64::try_from(crate::time::now_ms()).expect("now");
+        FakeHttp {
+            server: Arc::new(Mutex::new(FakeServer {
+                store: MemoryStore::new(),
+                config: ServerConfig {
+                    origin: ORIGIN.into(),
+                    creation_gate: CreationGate::Open,
+                    limits: Limits::default(),
+                    challenge_secret: [7u8; 32],
+                },
+                now: Arc::new(Mutex::new(now)),
+                rng: SequenceRandomSource::new((0u8..=255).cycle().take(65536).collect()),
+                refuse_manifests: None,
+            })),
+        }
+    }
+
+    fn config(name: &str) -> ClientConfig {
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: name.into(),
+            creation_secret: None,
+        }
+    }
+
+    /// Runs one ceremony step of a device with these secrets.
+    fn with_client<T>(
+        http: &FakeHttp,
+        secrets: &MemorySecretStore,
+        name: &str,
+        step: impl FnOnce(&mut Client<'_, crate::delu_sync::dsync::PlatformRandom>) -> T,
+    ) -> T {
+        let clock = PlatformClock::default();
+        let mut rng = platform_random();
+        let mut client =
+            Client::try_new(http, secrets, &clock, config(name), &mut rng).expect("client");
+        step(&mut client)
+    }
+
+    fn create(http: &FakeHttp, secrets: &MemorySecretStore) -> VaultSession {
+        with_client(http, secrets, "Laptop", |client| {
+            let mut prepared = block_on(client.prepare_vault()).expect("prepare");
+            block_on(client.commit_create(&mut prepared)).expect("commit");
+            prepared.session
+        })
+    }
+
+    /// Pairs a second set of secrets to `approver`'s vault.
+    fn pair(
+        http: &FakeHttp,
+        secrets_a: &MemorySecretStore,
+        approver: &mut VaultSession,
+        secrets_b: &MemorySecretStore,
+        name: &str,
+    ) -> VaultSession {
+        let invite = with_client(http, secrets_a, "Laptop", |a| {
+            block_on(a.open_pairing(approver)).expect("pairing")
+        });
+        let identity = block_on(DeviceIdentity::load_or_create(
+            secrets_b,
+            &mut platform_random(),
+            approver.vault_id,
+        ))
+        .expect("identity");
+        let progress = with_client(http, secrets_b, name, |b| {
+            block_on(b.join_pairing(&invite, &identity, name)).expect("join")
+        });
+        with_client(http, secrets_a, "Laptop", |a| {
+            let payload = block_on(a.poll_pairing_join(approver, &invite)).expect("poll");
+            let head = approver.head_manifest_id.expect("head");
+            block_on(a.approve_pairing(approver, &invite, &payload, head)).expect("approve");
+        });
+        with_client(http, secrets_b, name, |b| {
+            block_on(b.collect_pairing(&progress, &identity)).expect("collect")
+        })
+    }
+
+    /// The app's window, with Delu Sync pointed at the server in memory.
+    struct App<'a> {
+        ws: gpui::Entity<Workspace>,
+        cx: &'a mut VisualTestContext,
+        root: std::path::PathBuf,
+        http: FakeHttp,
+        secrets: Arc<MemorySecretStore>,
+    }
+
+    impl App<'_> {
+        fn open(cx: &mut TestAppContext) -> App<'_> {
+            let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+            cx.run_until_parked();
+            let root = ws
+                .read_with(cx, |w, _| w.sync_library_root())
+                .expect("library root");
+            let http = server();
+            let secrets = Arc::new(MemorySecretStore::new());
+            ws.update(cx, |w: &mut Workspace, _| {
+                w.sync.native.delu_ports = Some(Ports {
+                    http: Arc::new(http.clone()),
+                    clock: PlatformClock::default(),
+                });
+                w.sync.native.delu_secrets = Some(secrets.clone());
+            });
+            App {
+                ws,
+                cx,
+                root,
+                http,
+                secrets,
+            }
+        }
+
+        fn bind(&mut self, vault: VaultId) {
+            delu_prefs(true, &self.root);
+            let _ = crate::delu_sync::prefs::update(|p| {
+                p.delu_vault_id = vault.to_string();
+                p.delu_vault_origin = ORIGIN.into();
+                p.delu_consent_pending = 0;
+            });
+            open_page(&self.ws, self.cx, "settings", false);
+        }
+
+        fn sync(&mut self) {
+            self.ws.update(self.cx, |w, cx| w.dsync_run(cx));
+            self.cx.run_until_parked();
+        }
+
+        fn status(&mut self) -> Status {
+            self.ws.read_with(self.cx, |w, _| w.sync.status.clone())
+        }
+
+        /// Rounds have stopped until the person presses something.
+        fn assert_stopped(&mut self) {
+            let (stopped, why) = self.ws.read_with(self.cx, |w, _| {
+                (
+                    w.sync.native.delu_stopped,
+                    w.sync.native.delu_failed.clone(),
+                )
+            });
+            assert!(stopped && why.is_some(), "{why:?}");
+        }
+
+        fn assert_synced(&mut self) {
+            let status = self.status();
+            assert!(matches!(status, Status::Synced(_)), "{status:?}");
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            std::fs::write(self.root.join(name), text).expect("write");
+        }
+
+        fn backup(&self) -> MemoryStore {
+            self.http.server.lock().unwrap().store.clone()
+        }
+
+        fn restore(&self, backup: MemoryStore) {
+            self.http.server.lock().unwrap().store = backup;
+        }
+
+        /// Clicks a button, scrolling the page to it first.
+        fn press(&mut self, name: &'static str) {
+            draw(self.cx, &self.ws, (1100., 820.));
+            let top = self
+                .cx
+                .debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name} is drawn"))
+                .top();
+            if top > px(700.) {
+                self.ws.update(self.cx, |w, cx| {
+                    let offset = w.settings_scroll.offset();
+                    w.settings_scroll
+                        .set_offset(gpui::point(offset.x, offset.y - (top - px(500.))));
+                    cx.notify();
+                });
+                draw(self.cx, &self.ws, (1100., 820.));
+            }
+            let button = self.cx.debug_bounds(name).expect("still drawn");
+            self.cx
+                .simulate_click(button.center(), gpui::Modifiers::none());
+            self.cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn merge_and_sync_carries_on(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        let backup = app.backup();
+        app.write("Other.md", "written after the backup\n");
+        app.sync();
+        app.assert_synced();
+        app.restore(backup);
+        app.sync();
+        app.assert_stopped();
+        let changes = |app: &App<'_>| {
+            let server = app.http.server.lock().unwrap();
+            server.store.change_count(&session.vault_id)
+        };
+        let before = changes(&app);
+        app.press("delu-merge");
+        app.assert_synced();
+        assert!(changes(&app) > before, "the newer note was sent again");
+        assert_eq!(
+            std::fs::read_to_string(app.root.join("Other.md")).expect("note"),
+            "written after the backup\n"
+        );
+    }
+
+    #[gpui::test]
+    fn remove_it_again_then_merge(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let mut session = create(&app.http, &app.secrets);
+        let phone_secrets = MemorySecretStore::new();
+        let phone = pair(
+            &app.http,
+            &app.secrets,
+            &mut session,
+            &phone_secrets,
+            "Pixel 9",
+        );
+        let phone = delu_crypt::device_fingerprint_text(&phone.identity.ed_pub());
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        let backup = app.backup();
+        let ports = Ports {
+            http: Arc::new(app.http.clone()),
+            clock: PlatformClock::default(),
+        };
+        block_on(remove_devices(
+            &ports,
+            app.secrets.as_ref(),
+            &config("Laptop"),
+            session.vault_id,
+            std::slice::from_ref(&phone),
+        ))
+        .expect("removed");
+        app.write("Other.md", "not for the phone\n");
+        app.sync();
+        app.restore(backup);
+        app.sync();
+        let back = |app: &mut App<'_>| {
+            app.ws.read_with(app.cx, |w, _| {
+                w.sync.native.delu_went_back.clone().expect("stopped")
+            })
+        };
+        assert_eq!(back(&mut app).len(), 1, "the phone is back");
+        // Nothing is sent while the removal is still under way.
+        app.cx.update(|_, cx| cx.global_mut::<SyncUi>().busy = true);
+        app.press("delu-merge");
+        app.assert_stopped();
+        app.cx
+            .update(|_, cx| cx.global_mut::<SyncUi>().busy = false);
+        app.press("delu-remove-again");
+        assert!(back(&mut app).is_empty());
+        app.press("delu-merge");
+        app.assert_synced();
+        let listed = app.ws.read_with(app.cx, |_, cx| {
+            cx.global::<SyncUi>()
+                .devices
+                .iter()
+                .any(|d| d.fingerprint == phone)
+        });
+        assert!(!listed, "the phone stays removed");
+    }
+
+    #[gpui::test]
+    fn add_this_device_again_ends_synced(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        // Another device made the library and has synced it once.
+        let laptop_secrets = MemorySecretStore::new();
+        let mut laptop = create(&app.http, &laptop_secrets);
+        let (laptop_notes, laptop_state) = (MemoryVault::new(), MemorySyncStateStore::new());
+        {
+            let session = with_client(&app.http, &laptop_secrets, "Laptop", |c| {
+                block_on(c.load_session(laptop.vault_id))
+                    .expect("load")
+                    .expect("session")
+            });
+            let clock = PlatformClock::default();
+            let mut rng = platform_random();
+            let mut engine = SyncEngine::new(
+                &app.http,
+                &laptop_secrets,
+                &laptop_notes,
+                &laptop_state,
+                &clock,
+                &mut rng,
+                NoopHistory,
+                config("Laptop"),
+                session,
+                false,
+            );
+            block_on(engine.sync_round()).expect("laptop round");
+        }
+        let backup = app.backup();
+        let secrets = app.secrets.clone();
+        pair(
+            &app.http,
+            &laptop_secrets,
+            &mut laptop,
+            &secrets,
+            "This one",
+        );
+        app.bind(laptop.vault_id);
+        app.sync();
+        app.assert_synced();
+        app.restore(backup);
+        app.sync();
+        app.assert_stopped();
+
+        app.press("delu-add-again");
+        let code = "48291357";
+        let invite = with_client(&app.http, &laptop_secrets, "Laptop", |a| {
+            block_on(a.open_pairing(&mut laptop)).expect("pairing")
+        });
+        let head = laptop.head_manifest_id.expect("head");
+        let (_hello, approver) = with_client(&app.http, &laptop_secrets, "Laptop", |a| {
+            block_on(a.start_manual_approver(&laptop, invite.pairing_id, head, code))
+                .expect("hello")
+        });
+        app.ws.update(app.cx, |_, cx| {
+            let ui = cx.global::<SyncUi>();
+            let fields = [
+                (ui.delu_vault.clone(), laptop.vault_id.to_string()),
+                (ui.delu_pairing.clone(), invite.pairing_id.to_string()),
+                (ui.delu_code.clone(), code.to_owned()),
+            ];
+            for (field, text) in fields {
+                field.update(cx, |f, cx| f.set_text(&text, cx));
+            }
+        });
+        app.press("delu-join-go");
+        let ctx = PairContext {
+            vault_id: laptop.vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        with_client(&app.http, &laptop_secrets, "Laptop", |a| {
+            let msg = block_on(a.poll_manual_msg_a(&laptop, ctx)).expect("msg a");
+            let key = approver.finish(&msg).expect("pake");
+            let payload = block_on(a.poll_manual_join(&laptop, ctx, &key)).expect("join");
+            block_on(a.approve_manual(&mut laptop, ctx, &key, &payload, head)).expect("approve");
+        });
+        app.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        app.cx.run_until_parked();
+        app.press("delu-consent-yes");
+        app.assert_synced();
+    }
+
+    /// A change the server would not take is never shown as synced.
+    #[gpui::test]
+    fn a_refused_change_is_not_shown_as_synced(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        for (status, code, why) in [
+            (
+                429,
+                "rate_limited",
+                "The server is busy. Wait a moment, then try again.",
+            ),
+            (
+                500,
+                "internal_error",
+                "The server refused (internal_error).",
+            ),
+        ] {
+            app.write("Other.md", "a note to delete\n");
+            app.sync();
+            app.assert_synced();
+            app.http.server.lock().unwrap().refuse_manifests = Some((status, code));
+            std::fs::remove_file(app.root.join("Other.md")).expect("delete");
+            // The send fails, then the waiting change is refused again.
+            for _ in 0..2 {
+                app.sync();
+                assert_eq!(app.status(), Status::Failed(why.to_owned()), "{code}");
+            }
+            app.http.server.lock().unwrap().refuse_manifests = None;
+            app.sync();
+            app.assert_synced();
+        }
+    }
+}

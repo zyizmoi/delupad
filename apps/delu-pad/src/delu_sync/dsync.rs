@@ -1266,6 +1266,21 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
     }
 }
 
+/// Why a change is still waiting after a round that otherwise ran: what the
+/// server answered to it, or that no answer came.
+pub(crate) fn failure_of_refusal(refusal: Option<&delu_sync::engine::Refusal>) -> DeluFailure {
+    let Some(refused) = refusal else {
+        return DeluFailure::Unreachable;
+    };
+    failure_of_engine(&delu_sync::engine::EngineError::Client(
+        delu_sync::client::ClientError::Rejected {
+            status: refused.status,
+            code: refused.code.clone(),
+            retry_after_secs: refused.retry_after_secs,
+        },
+    ))
+}
+
 /// When the next round may run after `failure`, as a debounce edit
 /// timestamp (the debounce fires 120 s after it) plus the new consecutive
 /// failure count. Terminal kinds (`Revoked`, `VaultGone`, `AlreadyActive`)
@@ -2437,6 +2452,94 @@ mod tests {
 /// the app's own adapters (FsVault on temp folders, the file state store)
 /// against the slice-2 in-memory server behind a fake HTTP port. No sockets,
 /// no real network (spec slices 3-4 acceptance, app side).
+/// The sync server in memory, behind the app's HTTP port.
+#[cfg(test)]
+pub(crate) mod test_server {
+    use std::sync::{Arc, Mutex};
+
+    use delu_ports::{
+        HttpClient, HttpMethod, HttpRequest, HttpResponse, PortFuture, SequenceRandomSource,
+    };
+    use delu_sync_server::{MemoryStore, ServerConfig, handle};
+
+    const ORIGIN: &str = "https://sync.example";
+
+    pub(crate) struct FakeServer {
+        pub(crate) store: MemoryStore,
+        pub(crate) config: ServerConfig,
+        pub(crate) now: Arc<Mutex<i64>>,
+        pub(crate) rng: SequenceRandomSource,
+        /// Manifest PUTs are answered with this status and code instead.
+        pub(crate) refuse_manifests: Option<(u16, &'static str)>,
+    }
+
+    #[derive(Clone)]
+    pub(crate) struct FakeHttp {
+        pub(crate) server: Arc<Mutex<FakeServer>>,
+    }
+
+    impl HttpClient for FakeHttp {
+        fn send(
+            &self,
+            request: HttpRequest,
+        ) -> PortFuture<'_, Result<HttpResponse, delu_ports::PortError>> {
+            let server = self.server.clone();
+            Box::pin(async move {
+                let path = request
+                    .url
+                    .strip_prefix(ORIGIN)
+                    .unwrap_or(&request.url)
+                    .to_string();
+                let method = match request.method {
+                    HttpMethod::Get => "GET",
+                    HttpMethod::Post => "POST",
+                    HttpMethod::Put => "PUT",
+                    HttpMethod::Delete => "DELETE",
+                    _ => "PATCH",
+                }
+                .to_string();
+                let mut guard = server.lock().unwrap();
+                let FakeServer {
+                    store,
+                    config,
+                    now,
+                    rng,
+                    refuse_manifests,
+                } = &mut *guard;
+                if let Some((status, code)) = *refuse_manifests
+                    && method == "PUT"
+                    && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3)
+                {
+                    return Ok(HttpResponse {
+                        status,
+                        headers: vec![],
+                        body: format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#)
+                            .into_bytes(),
+                    });
+                }
+                let now_ms = *now.lock().unwrap();
+                let response = handle(
+                    store,
+                    config,
+                    delu_sync_server::Request {
+                        method,
+                        path,
+                        headers: request.headers,
+                        body: request.body,
+                    },
+                    now_ms,
+                    rng,
+                );
+                Ok(HttpResponse {
+                    status: response.status,
+                    headers: response.headers,
+                    body: response.body,
+                })
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod flow_tests {
     use std::sync::{Arc, Mutex};
@@ -2447,13 +2550,14 @@ mod flow_tests {
     };
     use delu_native::FsVault;
     use delu_ports::{
-        Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, MemorySecretStore, PortFuture,
-        RandomSource, SequenceRandomSource, SyncStateStore, Vault, VaultPath,
+        Clock, HttpClient, HttpMethod, HttpRequest, MemorySecretStore, PortFuture, RandomSource,
+        SequenceRandomSource, SyncStateStore, Vault, VaultPath,
     };
     use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
     use delu_sync::engine::{NoopHistory, SyncEngine};
-    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
+    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store};
 
+    use super::test_server::{FakeHttp, FakeServer};
     use super::{DeluFailure, FileSyncStateStore, failure_of_client, failure_of_engine};
 
     const ORIGIN: &str = "https://sync.example";
@@ -2484,67 +2588,6 @@ mod flow_tests {
         }
     }
 
-    struct FakeServer {
-        store: MemoryStore,
-        config: ServerConfig,
-        now: Arc<Mutex<i64>>,
-        rng: SequenceRandomSource,
-    }
-
-    #[derive(Clone)]
-    struct FakeHttp {
-        server: Arc<Mutex<FakeServer>>,
-    }
-
-    impl HttpClient for FakeHttp {
-        fn send(
-            &self,
-            request: HttpRequest,
-        ) -> PortFuture<'_, Result<HttpResponse, delu_ports::PortError>> {
-            let server = self.server.clone();
-            Box::pin(async move {
-                let path = request
-                    .url
-                    .strip_prefix(ORIGIN)
-                    .unwrap_or(&request.url)
-                    .to_string();
-                let method = match request.method {
-                    HttpMethod::Get => "GET",
-                    HttpMethod::Post => "POST",
-                    HttpMethod::Put => "PUT",
-                    HttpMethod::Delete => "DELETE",
-                    _ => "PATCH",
-                }
-                .to_string();
-                let mut guard = server.lock().unwrap();
-                let FakeServer {
-                    store,
-                    config,
-                    now,
-                    rng,
-                } = &mut *guard;
-                let now_ms = *now.lock().unwrap();
-                let response = handle(
-                    store,
-                    config,
-                    delu_sync_server::Request {
-                        method,
-                        path,
-                        headers: request.headers,
-                        body: request.body,
-                    },
-                    now_ms,
-                    rng,
-                );
-                Ok(HttpResponse {
-                    status: response.status,
-                    headers: response.headers,
-                    body: response.body,
-                })
-            })
-        }
-    }
-
     struct Harness {
         http: FakeHttp,
         clock: FakeClock,
@@ -2564,6 +2607,7 @@ mod flow_tests {
                 },
                 now: now.clone(),
                 rng: SequenceRandomSource::new((0u8..=255).cycle().take(16384).collect()),
+                refuse_manifests: None,
             }));
             Self {
                 http: FakeHttp { server },

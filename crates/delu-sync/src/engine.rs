@@ -468,6 +468,17 @@ fn record_skip(
         reason,
     });
 }
+/// The server's refusal of a waiting change (429, 507 or another 5xx).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// HTTP status.
+    pub status: u16,
+    /// Machine code from the server's error body.
+    pub code: String,
+    /// `Retry-After` seconds when the server sent one.
+    pub retry_after_secs: Option<u64>,
+}
+
 /// What one sync round did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RoundReport {
@@ -489,9 +500,8 @@ pub struct RoundReport {
     /// the resend): the pull committed, nothing was published, and the
     /// status line can show the pending push (RC7, decision 6).
     pub pending_push: bool,
-    /// The server had no room for that resend (507): the change stays on
-    /// this device and goes when there is room.
-    pub server_full: bool,
+    /// What the server answered to that resend; `None` when no answer came.
+    pub refusal: Option<Refusal>,
     /// Head after the round.
     pub head: Option<BlobId>,
     /// Device name that published the remote head this round (H3: the
@@ -1027,6 +1037,18 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             self.save_seen(&seen).await?;
         }
         Ok(())
+    }
+
+    /// The pinned head must still be on the server: an edit names it as its
+    /// parent.
+    async fn verify_head(&mut self, head: &str) -> Result<(), EngineError> {
+        let path = format!("/v1/vaults/{}/blobs/{head}", self.session.vault_id);
+        match self.signed_get(&path).await {
+            Err(EngineError::Client(ClientError::Rejected { code, .. })) if code == "not_found" => {
+                Err(EngineError::Rollback)
+            }
+            other => other.map(drop),
+        }
     }
 
     /// Asks for the one row last seen, before anything is sent again.
@@ -1616,11 +1638,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut pulled = 0usize;
         // Rows up to the cursor are folded already.
         let folded_through = start_cursor.parse::<u64>().unwrap_or(0);
-        let mut next_cursor = match seen {
-            Some(seen) if seen.seq.saturating_sub(1) < folded_through => {
-                seen.seq.saturating_sub(1).to_string()
-            }
-            _ => start_cursor,
+        // With no row saved yet, the one at the cursor is read again to keep.
+        let again = seen.map_or(folded_through, |seen| seen.seq);
+        let mut next_cursor = if again.saturating_sub(1) < folded_through {
+            again.saturating_sub(1).to_string()
+        } else {
+            start_cursor
         };
         let mut unverified = seen;
         let mut last = None;
@@ -2562,9 +2585,24 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// screen that asks before the first round. It only reads: no file in
     /// the folder changes and nothing is uploaded.
     ///
+    /// A device that joins again may still hold what it saw before the
+    /// server was restored. Joining is the person's word to take the server
+    /// as it is, so that history is merged here as
+    /// [`Self::merge_with_server`] does.
+    ///
     /// # Errors
     /// [`EngineError`] on transport, graph, manifest, crypto or vault failure.
     pub async fn join_preview(&mut self) -> Result<JoinPreview, EngineError> {
+        match self.count_shared().await {
+            Err(EngineError::Rollback) => {
+                self.merge_with_server().await?;
+                self.count_shared().await
+            }
+            other => other,
+        }
+    }
+
+    async fn count_shared(&mut self) -> Result<JoinPreview, EngineError> {
         let mut state = self.load_state().await?;
         let cursor = state.cursor.clone();
         let seen = self.load_seen().await?;
@@ -2615,6 +2653,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         replay_commits(&journal, &mut state.snapshot);
         let mut old_snapshot = state.snapshot.clone();
         let seen = self.load_seen().await?;
+        // A state saved before the last row was kept has no row to check:
+        // look for the pinned head itself, once.
+        if seen.is_none()
+            && state.cursor != "0"
+            && let Some(head) = &state.head
+        {
+            self.verify_head(head).await?;
+        }
         // The pull below checks the server's history before anything is
         // uploaded. A resend goes out first, so it asks on its own.
         if journal.sealed_manifest.is_some()
@@ -2735,10 +2781,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                                 // surface instead of looping pending forever.
                                 match &error {
                                     EngineError::Client(ClientError::Rejected {
-                                        status, ..
+                                        status,
+                                        code,
+                                        retry_after_secs,
                                     }) if *status == 429 || (500..=599).contains(status) => {
                                         report.pending_push = true;
-                                        report.server_full = *status == 507;
+                                        report.refusal = Some(Refusal {
+                                            status: *status,
+                                            code: code.clone(),
+                                            retry_after_secs: *retry_after_secs,
+                                        });
                                     }
                                     EngineError::Client(ClientError::Rejected { .. }) => {
                                         return Err(error);
@@ -2750,7 +2802,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                             }
                         }
                     } else {
+                        // The server lacks a change this one builds on.
                         report.pending_push = true;
+                        report.refusal = Some(Refusal {
+                            status: 404,
+                            code: "not_found".into(),
+                            retry_after_secs: None,
+                        });
                     }
                 } else {
                     journal.sealed_manifest = None;

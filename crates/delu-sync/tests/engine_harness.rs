@@ -22,6 +22,9 @@ fn b64(bytes: &[u8]) -> String {
     delu_crypt::b64_encode(bytes)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "engine_harness/real_server.rs"]
+mod real_server;
 #[path = "engine_harness/server_restore.rs"]
 mod server_restore;
 
@@ -45,6 +48,11 @@ struct FakeServer {
     full: Arc<AtomicBool>,
     /// Every request that reached the server.
     requests: usize,
+    /// Manifest PUTs are answered with this status and code instead.
+    refuse_manifests: Option<(u16, &'static str)>,
+    /// When set, requests go there over loopback instead: a real server
+    /// over its data folder.
+    real: Option<std::net::SocketAddr>,
 }
 
 /// Deterministic xorshift RNG for tests (a cycling byte sequence repeats
@@ -78,6 +86,13 @@ impl HttpClient for FakeHttp {
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
         let server = self.server.clone();
         Box::pin(async move {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let real = server.lock().unwrap().real;
+                if let Some(addr) = real {
+                    return real_server::send(addr, &request);
+                }
+            }
             // Fault injection for the kill-resume test: fail the first
             // manifest PUT once, as if the process died mid-publish.
             {
@@ -123,10 +138,22 @@ impl HttpClient for FakeHttp {
                 now,
                 rng,
                 requests,
+                refuse_manifests,
                 ..
             } = &mut *guard;
             *requests += 1;
             let now = *now.lock().unwrap();
+            let refusal = refuse_manifests.filter(|_| {
+                method == "PUT"
+                    && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3)
+            });
+            if let Some((status, code)) = refusal {
+                return Ok(HttpResponse {
+                    status,
+                    headers: vec![],
+                    body: format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#).into_bytes(),
+                });
+            }
             let response = handle(
                 store,
                 config,
@@ -170,6 +197,8 @@ impl Harness {
             fail_manifest_put: Arc::new(AtomicBool::new(false)),
             full: Arc::new(AtomicBool::new(false)),
             requests: 0,
+            refuse_manifests: None,
+            real: None,
         }));
         Self {
             http: FakeHttp {
@@ -224,6 +253,10 @@ impl Harness {
             .unwrap()
             .full
             .store(full, Ordering::SeqCst);
+    }
+
+    fn refuse_manifests(&self, answer: Option<(u16, &'static str)>) {
+        self.server.lock().unwrap().refuse_manifests = answer;
     }
 
     fn requests(&self) -> usize {

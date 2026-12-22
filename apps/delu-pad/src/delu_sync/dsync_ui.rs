@@ -497,6 +497,7 @@ impl Workspace {
                 rows.push(self.dsync_went_back_row(back, busy || p.delu_paused, cx));
             } else if stopped && self.sync.native.delu_unknown_device {
                 let again = crate::settings::button("delu-add-again", "Add this device again")
+                    .debug_name("delu-add-again")
                     .on_click(cx.listener(|w, _, _, cx| {
                         w.dsync_turn_off(cx);
                         w.dsync_join_open(cx);
@@ -757,6 +758,8 @@ impl Workspace {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Merging sends what is new here, so it waits for a removal to end.
+        let busy = busy || cx.global::<SyncUi>().busy;
         let names: Vec<&str> = back.iter().map(|d| d.name.as_str()).collect();
         let mut buttons = Vec::new();
         if !back.is_empty() {
@@ -769,6 +772,7 @@ impl Workspace {
                         "Remove them again"
                     },
                 )
+                .debug_name("delu-remove-again")
                 .disabled(busy)
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_remove_again(cx)))
                 .into_any_element(),
@@ -776,6 +780,7 @@ impl Workspace {
         }
         buttons.push(
             crate::settings::button("delu-merge", "Merge and sync")
+                .debug_name("delu-merge")
                 .disabled(busy)
                 .on_click(cx.listener(|w, _, _, cx| {
                     w.dsync_server_went_back(super::dsync::ServerCall::Merge, cx);
@@ -853,7 +858,7 @@ impl Workspace {
                     ],
                     footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                         .child(Button::ghost("delu-not-now").sized(ButtonSize::Sm).label("Not now").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                        .child(Button::primary("delu-consent-yes").sized(ButtonSize::Sm).label("Turn on Delu Sync").disabled(busy || checking).on_click(cx.listener(|w, _, _, cx| w.dsync_consent_confirm(cx))))
+                        .child(Button::primary("delu-consent-yes").debug_name("delu-consent-yes").sized(ButtonSize::Sm).label("Turn on Delu Sync").disabled(busy || checking).on_click(cx.listener(|w, _, _, cx| w.dsync_consent_confirm(cx))))
                         .into_any_element(),
                 })
             }
@@ -1574,7 +1579,7 @@ impl Workspace {
                 ],
                 footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                     .child(Button::ghost("delu-join-cancel").sized(ButtonSize::Sm).label("Cancel").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                    .child(Button::primary("delu-join-go").sized(ButtonSize::Sm).label("Join").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_join_submit(cx))))
+                    .child(Button::primary("delu-join-go").debug_name("delu-join-go").sized(ButtonSize::Sm).label("Join").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_join_submit(cx))))
                     .into_any_element(),
             },
             JoinPhase::Waiting => {
@@ -2532,14 +2537,14 @@ impl Workspace {
                     report.clashes.iter().map(|c| c.path.clone()).collect();
                 self.sync.last_clash_paths.sort();
                 self.sync.last_clash_paths.dedup();
-                let full = report.server_full;
-                if full {
-                    // The change still waits here: try again, further apart.
-                    let (next, failures) = super::dsync::retry_edit_at(
-                        &DeluFailure::ServerFull,
-                        n.delu_failures,
-                        crate::time::now_ms(),
-                    );
+                // A change the server would not take still waits here: say why
+                // and try again, further apart. Never "Synced".
+                let waiting = report
+                    .pending_push
+                    .then(|| super::dsync::failure_of_refusal(report.refusal.as_ref()));
+                if let Some(why) = &waiting {
+                    let (next, failures) =
+                        super::dsync::retry_edit_at(why, n.delu_failures, crate::time::now_ms());
                     n.delu_failures = failures;
                     if let Some(t) = next {
                         n.delu_debounce.edited(t);
@@ -2558,12 +2563,12 @@ impl Workspace {
                 }
                 n.delu_failed = if unknown {
                     Some("Update this device to keep syncing.".to_owned())
-                } else if full {
-                    Some(DeluFailure::ServerFull.sentence(&prefs::get().delu_host()))
                 } else {
-                    None
+                    waiting
+                        .as_ref()
+                        .map(|why| why.sentence(&prefs::get().delu_host()))
                 };
-                if let Some(why) = n.delu_failed.clone().filter(|_| full) {
+                if let Some(why) = n.delu_failed.clone().filter(|_| waiting.is_some()) {
                     self.sync.status = Status::Failed(why);
                 } else if !unknown {
                     let _ = prefs::update(|q| q.delu_last_sync_secs = at);

@@ -69,9 +69,9 @@ the builds where it is on.
   that had seen newer changes stops before it sends anything and offers **Merge
   and sync**: nothing is deleted, and notes changed in two places keep both
   versions. A device the restored server does not know offers to be added again.
-- **A full sync server says so in plain words.** Your changes stay on the device
-  and are sent when there is room. A deletion still waiting to be sent no longer
-  shows as synced.
+- **A sync server that will not take a change says so.** Full, busy or failing:
+  your changes stay on the device and are sent later, and Delupad no longer says
+  "Synced" while one is still waiting.
 - Delu Sync: a synced folder that disappears while Delupad is open is an error,
   not an empty library.
 - Sync: joining with a library already in the folder no longer mangles the file

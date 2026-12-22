@@ -639,9 +639,10 @@ fn a_full_server_is_still_reported_while_a_change_waits_to_be_resent() {
     remove(pair.vault_a, "c.md");
     try_round(&mut pair.a).expect_err("no room");
     let again = round(&mut pair.a);
-    assert!(again.server_full && again.pending_push);
+    assert!(again.pending_push);
+    assert_eq!(again.refusal.map(|r| r.status), Some(507));
     h.set_full(false);
-    assert!(!round(&mut pair.a).server_full);
+    assert!(!round(&mut pair.a).pending_push);
     round(&mut pair.b);
     assert!(read(pair.vault_b, "c.md").is_none(), "the delete arrives");
 }
@@ -920,4 +921,240 @@ fn killed_at_every_step_of_the_press_it_ends_the_same() {
         steps += 1;
     }
     assert!(steps > 20, "only {steps} steps were cut");
+}
+
+/// A device updated to this build has a saved state but no last row yet. It
+/// must still notice, even with nothing new on the server.
+#[test]
+fn a_device_with_no_saved_row_yet_still_notices() {
+    let h = Harness::new();
+    let mut stores = Stores::new();
+    let mut pair = synced_pair(&h, &mut stores, &FILES);
+    let backup = h.backup();
+    seed(pair.vault_a, "a.md", b"laptop, after the backup\n");
+    round(&mut pair.a);
+    round(&mut pair.a);
+    let id = vault_id(&pair.a);
+    drop(pair);
+    futures::executor::block_on(stores.state_a.delete(&format!("journal/{id}/seen")))
+        .expect("forget the row");
+    h.restore(&backup);
+    let mut rng = LcgRandom::new(91);
+    let mut client = h.client(&stores.secrets_a, &mut rng, "Laptop");
+    let session = futures::executor::block_on(client.load_session(id))
+        .expect("load")
+        .expect("enrolled");
+    let mut a = engine(
+        &h,
+        &stores.secrets_a,
+        &stores.vault_a,
+        &stores.state_a,
+        &mut rng,
+        RecordingHistory::default(),
+        "Laptop",
+        session,
+    );
+    let before = h.changes(&id);
+    seed(&stores.vault_a, "c.md", b"laptop, after the restore\n");
+    assert_went_back(try_round(&mut a));
+    assert_eq!(h.changes(&id), before, "nothing reached the server");
+}
+
+/// The one extra look for such a device happens once.
+#[test]
+fn a_device_with_no_saved_row_checks_once() {
+    let h = Harness::new();
+    let mut stores = Stores::new();
+    let mut pair = synced_pair(&h, &mut stores, &FILES);
+    round(&mut pair.a);
+    let id = vault_id(&pair.a);
+    drop(pair);
+    futures::executor::block_on(stores.state_a.delete(&format!("journal/{id}/seen")))
+        .expect("forget the row");
+    let mut rng = LcgRandom::new(92);
+    let mut client = h.client(&stores.secrets_a, &mut rng, "Laptop");
+    let session = futures::executor::block_on(client.load_session(id))
+        .expect("load")
+        .expect("enrolled");
+    let mut a = engine(
+        &h,
+        &stores.secrets_a,
+        &stores.vault_a,
+        &stores.state_a,
+        &mut rng,
+        RecordingHistory::default(),
+        "Laptop",
+        session,
+    );
+    round(&mut a);
+    let before = h.requests();
+    round(&mut a);
+    assert_eq!(h.requests() - before, 1);
+}
+
+/// "Add this device again": joining a second time, with the old state still
+/// on the device, ends synced. It must not stop on the same restore again.
+#[test]
+fn adding_a_device_again_ends_synced() {
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let (mut rng_a, mut rng_b) = (LcgRandom::new(11), LcgRandom::new(22));
+    seed(&vault_a, "a.md", b"the note a.md\n");
+    let mut client = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client);
+    let vault = created.session.vault_id;
+    // The backup knows the laptop's first round, not the phone.
+    {
+        let session = load(&h, &secrets_a, vault);
+        let mut a = engine(
+            &h,
+            &secrets_a,
+            &vault_a,
+            &state_a,
+            &mut rng_a,
+            RecordingHistory::default(),
+            "Laptop",
+            session,
+        );
+        round(&mut a);
+    }
+    let backup = h.backup();
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    {
+        let mut b = engine(
+            &h,
+            &secrets_b,
+            &vault_b,
+            &state_b,
+            &mut rng_b,
+            RecordingHistory::default(),
+            "Phone",
+            session_b,
+        );
+        round(&mut b);
+        seed(&vault_b, "p.md", b"written on the phone\n");
+        round(&mut b);
+    }
+    h.restore(&backup);
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let mut b = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    // The screen before the first round counts the shared notes.
+    let preview = futures::executor::block_on(b.join_preview()).expect("preview");
+    assert_eq!((preview.same, preview.differ), (1, 0));
+    round(&mut b);
+    let mut a = engine(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        load(&h, &secrets_a, vault),
+    );
+    round(&mut a);
+    assert_eq!(read_text(&vault_a, "p.md"), "written on the phone\n");
+}
+
+fn load(h: &Harness, secrets: &MemorySecretStore, vault: VaultId) -> VaultSession {
+    let mut rng = LcgRandom::new(93);
+    let mut client = h.client(secrets, &mut rng, "Laptop");
+    futures::executor::block_on(client.load_session(vault))
+        .expect("load")
+        .expect("enrolled")
+}
+
+/// Renames, moves, deletes, edits and attachments on both sides of a
+/// restore: every text written is still somewhere on both devices.
+#[test]
+fn renames_deletes_and_attachments_lose_nothing() {
+    let h = Harness::new();
+    let mut stores = Stores::new();
+    for (path, text) in [
+        (".assets/pic.png", "picture one"),
+        ("moved/keep.md", "keep me\n"),
+    ] {
+        seed(&stores.vault_a, path, text.as_bytes());
+    }
+    let mut pair = synced_pair(&h, &mut stores, &FILES);
+    let backup = h.backup();
+    // Laptop, after the backup: a rename, a delete, an edit, a new picture.
+    seed(pair.vault_a, "renamed.md", b"the note a.md\n");
+    gone(pair.vault_a, "a.md");
+    gone(pair.vault_a, "b.md");
+    seed(pair.vault_a, "c.md", b"laptop edit of c\n");
+    seed(pair.vault_a, ".assets/pic.png", b"picture two");
+    seed(pair.vault_a, "folder/keep.md", b"keep me\n");
+    gone(pair.vault_a, "moved/keep.md");
+    round(&mut pair.a);
+    round(&mut pair.a);
+    h.restore(&backup);
+    // Phone, after the restore: edits what the laptop renamed and deleted,
+    // deletes what the laptop edited, changes the same picture.
+    seed(pair.vault_b, "a.md", b"phone edit of a\n");
+    seed(pair.vault_b, "b.md", b"phone edit of b\n");
+    gone(pair.vault_b, "c.md");
+    seed(pair.vault_b, ".assets/pic.png", b"picture three");
+    round(&mut pair.b);
+    press(&mut pair.a);
+    for _ in 0..2 {
+        round(&mut pair.b);
+        round(&mut pair.a);
+    }
+    for vault in [pair.vault_a, pair.vault_b] {
+        let all: String = library(vault).into_iter().map(|(_, text)| text).collect();
+        for text in [
+            "the note a.md",
+            "phone edit of a",
+            "phone edit of b",
+            "laptop edit of c",
+            "picture two",
+            "picture three",
+            "keep me",
+        ] {
+            assert!(all.contains(text), "lost {text:?}: {:?}", library(vault));
+        }
+    }
+    assert_eq!(library(pair.vault_a), library(pair.vault_b));
+}
+
+/// Any refused resend is reported with what the server said, not only a full one.
+#[test]
+fn a_refused_resend_says_what_the_server_answered() {
+    for (status, code) in [(429, "rate_limited"), (500, "internal_error")] {
+        let h = Harness::new();
+        let mut stores = Stores::new();
+        let mut pair = synced_pair(&h, &mut stores, &FILES);
+        h.refuse_manifests(Some((status, code)));
+        remove(pair.vault_a, "c.md");
+        try_round(&mut pair.a).expect_err("refused");
+        let again = round(&mut pair.a);
+        assert!(again.pending_push);
+        assert_eq!(again.refusal.map(|r| r.status), Some(status));
+    }
 }
