@@ -5278,7 +5278,7 @@ impl Editor {
             self.set_caret(pos, true);
             self.cell_drag_to(ev.position, cx);
         } else if ev.click_count == 2 {
-            let word = self.word_around(pos, at_row_end);
+            let word = self.word_around(pos, at_row_end, ev.position);
             self.set_caret(word.anchor, false);
             self.core.sel.head = word.head;
         } else if ev.click_count >= 3 {
@@ -5444,7 +5444,7 @@ impl Editor {
                 self.goal_x = None;
                 self.slash = None;
                 self.marked = None;
-                let r = core::word_at(&text, pos.offset);
+                let r = self.word_under_pointer(&text, pos, ev.position);
                 self.set_caret(Pos::new(pos.block, r.start), false);
                 self.core.sel.head = Pos::new(pos.block, r.end);
                 self.toolbar_hidden = false;
@@ -5482,14 +5482,31 @@ impl Editor {
         }
     }
 
-    /// The word under a pointer at `pos`, from its start to its end.
-    fn word_around(&self, pos: Pos, at_row_end: bool) -> Selection {
-        let text = self.core.text_of(pos.block).map_or("", |t| t.text.as_str());
+    /// The word a double-click, long press or drag by words takes with the pointer at `p`,
+    /// `pos` being the caret position nearest it.
+    pub(super) fn word_under_pointer(
+        &self,
+        text: &str,
+        pos: Pos,
+        p: Point<Pixels>,
+    ) -> Range<usize> {
         let offset = pos.offset.min(text.len());
+        // Which side of that position the pointer is on picks between two words that touch.
+        let after = self
+            .cache
+            .borrow()
+            .get(&pos.block)
+            .is_some_and(|l| p.x > l.position_for(offset).x);
+        core::word_under(text, offset, after)
+    }
+
+    /// The word under a pointer at `p` near `pos`, from its start to its end.
+    fn word_around(&self, pos: Pos, at_row_end: bool, p: Point<Pixels>) -> Selection {
+        let text = self.core.text_of(pos.block).map_or("", |t| t.text.as_str());
         let r = if at_row_end {
-            word_ending_row_at(text, offset)
+            word_ending_row_at(text, pos.offset.min(text.len()))
         } else {
-            core::word_at(text, offset)
+            self.word_under_pointer(text, pos, p)
         };
         Selection {
             anchor: Pos::new(pos.block, r.start),
@@ -5540,7 +5557,7 @@ impl Editor {
                 head: pos,
                 ..self.core.sel
             },
-            SelectMode::Word(first) => self.cover(first, self.word_around(pos, at_row_end)),
+            SelectMode::Word(first) => self.cover(first, self.word_around(pos, at_row_end, p)),
             SelectMode::Paragraph(first) => self.cover(first, self.paragraph_around(pos.block)),
         };
         if sel != self.core.sel {

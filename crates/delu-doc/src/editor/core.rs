@@ -10,6 +10,9 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
+
+// Where a word ends is `words`'s to say; this is the name the editor and the app call it by.
+pub use super::words::{next_word, prev_word, word_at, word_holding, word_under};
 use web_time::Instant;
 
 pub const TITLE: BlockId = BlockId(0);
@@ -537,46 +540,11 @@ fn remap_runs(
     out
 }
 
-pub fn prev_word(s: &str, offset: usize) -> usize {
-    let mut last = 0;
-    for (i, w) in s.split_word_bound_indices() {
-        if i >= offset {
-            break;
-        }
-        if !w.trim().is_empty() {
-            last = i;
-        }
-    }
-    last
-}
-
-pub fn next_word(s: &str, offset: usize) -> usize {
-    for (i, w) in s.split_word_bound_indices() {
-        let end = i + w.len();
-        if end > offset && !w.trim().is_empty() {
-            return end;
-        }
-    }
-    s.len()
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DropPlace {
     Before,
     After,
     FirstChild,
-}
-
-pub fn word_at(s: &str, offset: usize) -> Range<usize> {
-    for (i, w) in s.split_word_bound_indices() {
-        let end = i + w.len();
-        // The last pixel of a word is still on that word; a caret at its right
-        // edge must not select the following space (or nothing at all).
-        if (offset >= i && offset < end) || (offset == end && !w.trim().is_empty()) {
-            return i..end;
-        }
-    }
-    offset..offset
 }
 
 // ------------------------------------------------------------------ core
@@ -1405,7 +1373,7 @@ impl Core {
     }
 
     /// Every match of `needle` in the document's text blocks, in order.
-    /// `whole_word` keeps the matches that `word_at` reads as one word (the
+    /// `whole_word` keeps the matches that the word rules read as one word (the
     /// word under a caret, not the same letters inside a longer word).
     fn occurrence_matches(&self, needle: &str, whole_word: bool) -> Vec<Selection> {
         let mut out = vec![];
@@ -1418,7 +1386,7 @@ impl Core {
             };
             for (i, _) in t.text.match_indices(needle) {
                 let r = i..i + needle.len();
-                if whole_word && word_at(&t.text, i) != r {
+                if whole_word && word_under(&t.text, i, true) != r {
                     continue;
                 }
                 if self.in_clash_pair_block(u.id)
@@ -1445,7 +1413,7 @@ impl Core {
             return false;
         };
         let a = sel.anchor.offset.min(sel.head.offset);
-        word_at(&t.text, a) == (a..a + needle.len())
+        word_under(&t.text, a, true) == (a..a + needle.len())
     }
 
     fn overlaps_chosen(&self, m: Selection) -> bool {
@@ -11736,10 +11704,9 @@ mod tests {
         // Runs of spaces are skipped, not stopped in.
         assert_eq!(next_word("rename  this", 6), 12);
         assert_eq!(prev_word("  this", 6), 2);
-        // Chinese has no spaces between words: a stop per character, as in the
-        // editor.
-        assert_eq!(next_word("中文标题", 0), 3);
-        assert_eq!(prev_word("中文标题", 12), 9);
+        // Chinese has no spaces between words: a stop per word, as in the editor.
+        assert_eq!(next_word("中文标题", 0), 6);
+        assert_eq!(prev_word("中文标题", 12), 6);
     }
 
     fn text(c: &Core, id: BlockId) -> String {
@@ -13184,6 +13151,19 @@ mod tests {
         assert!(c.undo_last_selection());
         assert_eq!(c.sel, Selection::caret(Pos::new(a, 2)));
         assert!(!c.undo_last_selection());
+    }
+
+    /// Chinese words touch: ⌘D must still read each one as a whole word.
+    #[test]
+    fn occurrences_of_a_chinese_word_are_found_among_touching_words() {
+        // 我|喜欢|写作|，|他|喜欢|画画
+        let mut c = doc("<title>T</title><p>我喜欢写作，他喜欢画画</p>");
+        let p = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(p, 6));
+        assert!(c.select_next_occurrence());
+        assert_eq!((c.sel.anchor.offset, c.sel.head.offset), (3, 9));
+        assert!(c.select_next_occurrence());
+        assert_eq!(c.extras.len(), 1);
     }
 
     #[test]

@@ -105,8 +105,9 @@ pub(crate) fn web_paste<T: 'static>(
 
 /// The HTML other apps copied beside the text, `item` as read from the
 /// clipboard. macOS: the `public.html` flavor of the general pasteboard
-/// (gpui reads only plain text and images there).
-#[cfg(target_os = "macos")]
+/// (gpui reads only plain text and images there). Not in tests: they read `item`, which gpui's test
+/// platform keeps in memory, never what the person at this Mac has copied.
+#[cfg(all(target_os = "macos", not(test)))]
 pub fn clipboard_html(_item: Option<&gpui::ClipboardItem>) -> Option<String> {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
@@ -132,8 +133,9 @@ pub fn clipboard_html(_item: Option<&gpui::ClipboardItem>) -> Option<String> {
 }
 
 /// Windows: `HTML Format` (CF_HTML), the page after its header; Linux: the `text/html`
-/// target (X11 and Wayland). The vendored gpui reads them with the text.
-#[cfg(not(target_os = "macos"))]
+/// target (X11 and Wayland). The vendored gpui reads them with the text. Tests on every platform
+/// read it here too.
+#[cfg(any(not(target_os = "macos"), test))]
 pub fn clipboard_html(item: Option<&gpui::ClipboardItem>) -> Option<String> {
     let html = item?.entries().iter().find_map(|e| match e {
         gpui::ClipboardEntry::String(s) => s.html.as_deref(),

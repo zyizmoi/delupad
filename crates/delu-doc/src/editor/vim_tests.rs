@@ -652,8 +652,8 @@ fn word_objects() {
     assert_eq!(texts(&run(&["a.b|.c d"], "diW").0), [" d"]);
     assert_eq!(
         texts(&run(&["中文|English"], "diw").0),
-        [""],
-        "letters and Han characters are one word"
+        ["中文"],
+        "a word ends where Chinese meets letters, as in the editor and in Vim (`:help word`)"
     );
     assert_eq!(texts(&run(&["你好，世|界。"], "diw").0), ["你好，。"]);
     assert_eq!(texts(&run(&["a 👍|🏽 b"], "diw").0), ["a  b"]);
