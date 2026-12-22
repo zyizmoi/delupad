@@ -76,6 +76,14 @@ In a build where Delu Sync is on, open Settings, then Sync:
 2. Under **Advanced**, add the **Creation secret**. Show it with `cat delu-sync-data/creation-secret`. You need it only to start a new library.
 3. Press **Turn on Delu Sync**.
 
+## Remove a device
+
+In Settings, under Sync, press **Remove…** next to the device. From then on it cannot sync, and it cannot read anything saved after that: your other devices move to a new key that it never gets. It keeps what it already has.
+
+**Turn off** is different. It stops syncing on one device, and that device stays on your list.
+
+One case removing does not cover. Say you have lost every device and come back with only your recovery key. If the server is dishonest, and a device you removed is helping it, it can show you your library as it was before you removed that device, followed by changes that device made. Your recovery key alone cannot tell the difference. If you do not trust the server, check what came back before you carry on from it.
+
 ## Settings for the server
 
 All are optional environment variables.

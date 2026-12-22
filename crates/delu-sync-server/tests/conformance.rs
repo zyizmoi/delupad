@@ -718,7 +718,7 @@ fn epoch_body(epoch: u16, devices: &[&Client]) -> Vec<u8> {
         .iter()
         .map(|d| device_fingerprint_text(&d.ed_pub))
         .collect();
-    serde_json::json!({ "epoch": epoch, "remove": remove, "record": b64(&[epoch as u8; 40]) })
+    serde_json::json!({ "epoch": epoch, "remove": remove, "record": b64(&[epoch.to_be_bytes()[1]; 40]) })
         .to_string()
         .into_bytes()
 }

@@ -217,7 +217,7 @@ impl World {
             .lock()
             .unwrap()
             .store
-            .add_key_record(self.vault_id, epoch, record)
+            .add_key_record(&self.vault_id, epoch, record)
             .expect("forged");
     }
 
@@ -260,7 +260,7 @@ fn what_is_written_after_a_removal_opens_with_no_key_the_removed_device_has() {
     for device in [0, 2, 0] {
         w.round(device).expect("after");
     }
-    assert!(!w.rows_after(since).is_empty());
+    assert_ne!(w.rows_after(since), Vec::new());
     w.assert_closed_to(&keys, since);
     // Nor is it given the new key: the record holds no wrap for it.
     let record = {
@@ -309,7 +309,7 @@ fn a_manifest_sealed_before_the_removal_is_published_afresh() {
     w.round(2).expect("publishes again");
     w.round(0).expect("reads");
     assert_eq!(w.read(0, "half.md"), "half sent\n");
-    assert!(!w.rows_after(since).is_empty());
+    assert_ne!(w.rows_after(since), Vec::new());
 }
 
 #[test]
@@ -511,7 +511,7 @@ fn a_device_no_list_here_names_is_reported_before_a_removal() {
     assert_eq!(ask(&mut w), vec![new_fp]);
     w.round(2).expect("publishes the list");
     w.round(0).expect("reads the list");
-    assert!(ask(&mut w).is_empty());
+    assert_eq!(ask(&mut w), Vec::<String>::new());
 }
 
 #[test]

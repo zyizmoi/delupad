@@ -204,8 +204,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
                     .chain(&session.roster)
                     .rev()
                     .find(|r| r.fingerprint == *fingerprint)
-                    .map(|r| r.name.clone())
-                    .unwrap_or_default(),
+                    .map_or_else(String::new, |r| r.name.clone()),
             })
             .collect();
         self.note_removed(session, names).await?;
@@ -392,8 +391,7 @@ fn open_list(
     // A list from a newer version names nobody here; the round that reads it
     // stops and says so.
     Ok(SnapshotManifest::decode(&opened.plaintext)
-        .map(|snapshot| snapshot.roster)
-        .unwrap_or_default())
+        .map_or_else(|_| Vec::new(), |snapshot| snapshot.roster))
 }
 
 /// The fingerprint text of a roster entry's device, from its own key: the

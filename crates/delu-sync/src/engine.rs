@@ -3923,15 +3923,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     best = Some((key.0, key.1, drop_ids));
                 }
             }
-            // Stall (I2): only when pruning makes no progress (best
-            // drop empty) WHILE the stored set has grown past the
-            // window bound (newest snapshot + 100 deltas + fork slack)
-            // — ordinary fork merges above a pruned window stay deltas.
+            // Stall (I2): only when the stored set stays past the window
+            // bound (newest snapshot + 100 deltas + fork slack) even
+            // after this prune — ordinary fork merges above a pruned
+            // window stay deltas. What is left counts, not whether
+            // anything went: two snapshots close together (creation and
+            // the one naming a joined device) let a prune drop one old
+            // manifest and leave all the rest.
+            let dropped = best.as_ref().map_or(0, |(_, _, drop_ids)| drop_ids.len());
             prune_stalled = folded.heads.len() > 1
-                && best
-                    .as_ref()
-                    .is_none_or(|(_, _, drop_ids)| drop_ids.is_empty())
-                && stored_ids.len() > SNAPSHOT_AFTER_DELTAS + 32;
+                && stored_ids.len().saturating_sub(dropped) > SNAPSHOT_AFTER_DELTAS + 32;
             if let Some((_, snap_id, drop_ids)) = best {
                 let drop_set: BTreeSet<&str> = drop_ids.iter().map(String::as_str).collect();
                 let pin_moves = match &state.head {

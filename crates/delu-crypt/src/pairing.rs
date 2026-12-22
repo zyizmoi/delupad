@@ -38,6 +38,8 @@
 //! rests on the transcript MAC plus the approver signature against the
 //! hello's Ed25519 key, and the opened payload's head must equal the hello's.
 
+use core::cmp::Ordering;
+
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use delu_ports::RandomSource;
@@ -627,16 +629,7 @@ fn open_wrap_checked(
     check: &ApproverCheck<'_>,
     sealed: &[u8],
 ) -> Result<OpenedWrap, Error> {
-    if sealed.len() < WRAP_TRANSPORT_LEN {
-        return Err(Error::TooShort);
-    }
-    if sealed.len() > WRAP_TRANSPORT_LEN {
-        return Err(Error::LengthOutOfRange);
-    }
-    let version = sealed.first().copied().ok_or(Error::TooShort)?;
-    if version != WRAP_VERSION {
-        return Err(Error::UnknownVersion(version));
-    }
+    check_wrap_shape(sealed)?;
     let prefix = sealed.get(..WRAP_PREFIX_LEN).ok_or(Error::TooShort)?;
     let mac_stored = sealed
         .get(WRAP_PREFIX_LEN..WRAP_PREFIX_LEN + 32)
@@ -723,6 +716,20 @@ pub fn open_wrap(
     )
 }
 
+/// The version first, so that a wrap in an older format says so rather than
+/// reading as cut short; then the length.
+fn check_wrap_shape(sealed: &[u8]) -> Result<(), Error> {
+    let version = sealed.first().copied().ok_or(Error::TooShort)?;
+    if version != WRAP_VERSION {
+        return Err(Error::UnknownVersion(version));
+    }
+    match sealed.len().cmp(&WRAP_TRANSPORT_LEN) {
+        Ordering::Less => Err(Error::TooShort),
+        Ordering::Greater => Err(Error::LengthOutOfRange),
+        Ordering::Equal => Ok(()),
+    }
+}
+
 /// Verifies a wrap's approver signature without the pairing secret or
 /// either recipient secret — the check the server runs before recording an
 /// approval (§7.5). `approver_public` is the enrolled approver's key from
@@ -738,16 +745,7 @@ pub fn verify_wrap_signature(
     ctx: PairContext,
     sealed: &[u8],
 ) -> Result<WrapPendingDevice, Error> {
-    if sealed.len() < WRAP_TRANSPORT_LEN {
-        return Err(Error::TooShort);
-    }
-    if sealed.len() > WRAP_TRANSPORT_LEN {
-        return Err(Error::LengthOutOfRange);
-    }
-    let version = sealed.first().copied().ok_or(Error::TooShort)?;
-    if version != WRAP_VERSION {
-        return Err(Error::UnknownVersion(version));
-    }
+    check_wrap_shape(sealed)?;
     let prefix = sealed.get(..WRAP_PREFIX_LEN).ok_or(Error::TooShort)?;
     let parsed = parse_wrap_prefix(prefix)?;
     if parsed.approver_public != *approver_public {

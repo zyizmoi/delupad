@@ -384,8 +384,10 @@ fn recover_from_empty_converges_and_wrong_key_fails() {
         created.session.vault_key.as_bytes()
     );
     assert_eq!(h.device_count(&vault_id), 2);
-    // A retry with the same identity (lost enrolment response) hits
-    // device_exists on the server and still finishes, storing the key (I3).
+    // A retry after a lost enrolment reply (the identity is saved, the keys
+    // are not) hits device_exists on the server and still finishes (I3).
+    let stored = format!("delu-sync/{vault_id}/vault-key");
+    futures::executor::block_on(secrets_b.delete(&stored)).expect("forget the keys");
     *h.clock.now.lock().unwrap() += 1000;
     let session2 =
         futures::executor::block_on(c.recover(vault_id, &parsed)).expect("recover retry");
@@ -394,6 +396,13 @@ fn recover_from_empty_converges_and_wrong_key_fails() {
         created.session.vault_key.as_bytes()
     );
     assert_eq!(h.device_count(&vault_id), 2);
+    // A device that was enrolled comes back with new keys: once removed,
+    // its old ones stay out for good.
+    *h.clock.now.lock().unwrap() += 1000;
+    let session3 =
+        futures::executor::block_on(c.recover(vault_id, &parsed)).expect("recover again");
+    assert_ne!(session3.identity.ed_pub(), session2.identity.ed_pub());
+    assert_eq!(h.device_count(&vault_id), 3);
 }
 
 #[test]
