@@ -586,7 +586,14 @@ fn a_removal_cut_off_partway_changes_nothing() {
     assert_eq!(ask(&mut data, cut, NOW).status, 500);
     drop(data);
 
-    let mut data = DataDir::open(&folder).unwrap();
+    // A server another test is starting holds the lock for the instant
+    // between its fork and its exec.
+    let mut data = loop {
+        match DataDir::open(&folder) {
+            Err(DataError::InUse) => std::thread::sleep(Duration::from_millis(5)),
+            opened => break opened.unwrap(),
+        }
+    };
     let still = second.signed("GET", &path("/changes"), b"", NOW);
     let reply = ask(&mut data, still, NOW);
     assert_eq!(reply.status, 200, "still enrolled");
