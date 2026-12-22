@@ -128,7 +128,7 @@ impl HttpClient for FakeHttp {
                         .unwrap_or("0");
                     let next = if since == "111" { "222" } else { "111" };
                     let body = format!(
-                        r#"{{"changes":[{{"seq":1,"blob_id":"AAAAAAAAAAAAAAAAAAAAAAAAAA","size":1,"kind":1}}],"next_cursor":"{next}","has_more":true}}"#
+                        r#"{{"changes":[{{"seq":1,"blob_id":"AAAAAAAAAAAAAAAAAAAAAAAAAA","size":1,"kind":1}}],"next_cursor":"{next}","has_more":true,"epoch":1,"record":null}}"#
                     );
                     return Ok(HttpResponse {
                         status: 200,
@@ -1156,27 +1156,33 @@ fn raw_put(
     assert!(resp.is_success(), "raw put status {}", resp.status);
 }
 
-/// Raw-signed DELETE (device revocation for FM7).
-fn raw_delete(
+/// Raw-signed removal (device revocation for FM7). Its key record is junk:
+/// only the server's refusal of the removed device is looked at.
+fn raw_remove(
     h: &Harness,
     identity: &DeviceIdentity,
     vault_id: VaultId,
     fingerprint: &str,
     now: i64,
 ) {
-    let path = format!("/v1/vaults/{vault_id}/devices/{fingerprint}");
+    let path = format!("/v1/vaults/{vault_id}/epochs");
+    let body = format!(
+        r#"{{"epoch":2,"remove":["{fingerprint}"],"record":"{}"}}"#,
+        b64(&[1; 40])
+    )
+    .into_bytes();
     let nonce = [9u8; 16];
     let fp = delu_crypt::device_fingerprint_text(&identity.ed_pub());
-    let canonical = canonical_request("DELETE", ORIGIN, &path, b"", now, &nonce, &fp).unwrap();
+    let canonical = canonical_request("POST", ORIGIN, &path, &body, now, &nonce, &fp).unwrap();
     let signature = sign_request(&identity.signing, &canonical);
-    let request = HttpRequest::new(HttpMethod::Delete, format!("{ORIGIN}{path}"))
+    let request = HttpRequest::new(HttpMethod::Post, format!("{ORIGIN}{path}"))
         .header("X-Delu-Device", fp)
         .header("X-Delu-Timestamp", now.to_string())
         .header("X-Delu-Nonce", nonce_text(&nonce))
         .header("X-Delu-Signature", b64(&signature))
-        .body(Vec::new());
+        .body(body);
     let resp = futures::executor::block_on(h.http.send(request)).expect("send");
-    assert!(resp.is_success(), "raw delete status {}", resp.status);
+    assert!(resp.is_success(), "raw remove status {}", resp.status);
 }
 
 fn tick(h: &Harness, ms: i64) {
@@ -3745,7 +3751,7 @@ fn fm7_permanent_resend_refusal_surfaces() {
         "publish fails, manifest pending"
     );
     let fp_a = delu_crypt::device_fingerprint_text(&identity_a.ed_pub());
-    raw_delete(&h, &identity_b, vault_id, &fp_a, now(&h));
+    raw_remove(&h, &identity_b, vault_id, &fp_a, now(&h));
     assert!(
         try_round(&mut ea).is_err(),
         "403 on resend surfaces instead of pending forever"

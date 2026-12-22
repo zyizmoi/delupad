@@ -25,6 +25,8 @@ fn b64(bytes: &[u8]) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "engine_harness/real_server.rs"]
 mod real_server;
+#[path = "engine_harness/rotation.rs"]
+mod rotation;
 #[path = "engine_harness/server_restore.rs"]
 mod server_restore;
 
@@ -50,6 +52,18 @@ struct FakeServer {
     requests: usize,
     /// Manifest PUTs are answered with this status and code instead.
     refuse_manifests: Option<(u16, &'static str)>,
+    /// Removals (`POST /epochs`) fail while set.
+    refuse_removals: bool,
+    /// A dishonest server: these are shown as the key records, whatever the
+    /// store holds.
+    shown_records: Option<Vec<Vec<u8>>>,
+    /// A server from before key records: its change feed names no key.
+    old_server: bool,
+    /// The next removal is carried out and its reply never arrives.
+    lose_removal_reply: bool,
+    /// The recovery public key a dishonest server says the vault was made
+    /// with.
+    shown_recovery: Option<[u8; 32]>,
     /// When set, requests go there over loopback instead: a real server
     /// over its data folder.
     real: Option<std::net::SocketAddr>,
@@ -83,6 +97,8 @@ struct FakeHttp {
 }
 
 impl HttpClient for FakeHttp {
+    // Reason: the faults a test asks for, one after another.
+    #[allow(clippy::too_many_lines)]
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
         let server = self.server.clone();
         Box::pin(async move {
@@ -132,6 +148,42 @@ impl HttpClient for FakeHttp {
             }
             .to_string();
             let mut guard = server.lock().unwrap();
+            let shown = guard.shown_records.clone();
+            let old_server = guard.old_server;
+            let shown_recovery = guard.shown_recovery;
+            let method_is_removal = method == "POST" && path.ends_with("/epochs");
+            if method == "GET"
+                && path.contains("/epochs?")
+                && let Some(records) = &shown
+            {
+                let rows: Vec<serde_json::Value> = (2u16..)
+                    .zip(records)
+                    .map(|(epoch, record)| {
+                        serde_json::json!({ "epoch": epoch, "record": b64(record) })
+                    })
+                    .collect();
+                return Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: serde_json::json!({ "epoch": records.len() + 1, "records": rows })
+                        .to_string()
+                        .into_bytes(),
+                });
+            }
+            if old_server && path.contains("/epochs") {
+                return Ok(HttpResponse {
+                    status: 404,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"not_found","message":"Not found."}}"#.to_vec(),
+                });
+            }
+            if guard.refuse_removals && method == "POST" && path.ends_with("/epochs") {
+                return Ok(HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
+                });
+            }
             let FakeServer {
                 store,
                 config,
@@ -159,17 +211,43 @@ impl HttpClient for FakeHttp {
                 config,
                 delu_sync_server::Request {
                     method,
-                    path,
+                    path: path.clone(),
                     headers: request.headers,
                     body: request.body,
                 },
                 now,
                 rng,
             );
+            if method_is_removal && std::mem::take(&mut guard.lose_removal_reply) {
+                return Err(PortError::Io("the reply was lost".into()));
+            }
+            let mut body = response.body;
+            if path.ends_with("/slot")
+                && let Some(lie) = shown_recovery
+                && let Ok(mut reply) = serde_json::from_slice::<serde_json::Value>(&body)
+                && let Some(fields) = reply.as_object_mut()
+            {
+                fields.insert("recovery_pub".into(), b64(&lie).into());
+                body = reply.to_string().into_bytes();
+            }
+            if path.contains("/changes?")
+                && (shown.is_some() || old_server)
+                && let Ok(mut page) = serde_json::from_slice::<serde_json::Value>(&body)
+                && let Some(fields) = page.as_object_mut()
+            {
+                if let Some(last) = shown.as_ref().and_then(|records| records.last()) {
+                    fields.insert("record".into(), delu_crypt::sha256_hex(last).into());
+                }
+                if old_server {
+                    fields.remove("epoch");
+                    fields.remove("record");
+                }
+                body = page.to_string().into_bytes();
+            }
             Ok(HttpResponse {
                 status: response.status,
                 headers: response.headers,
-                body: response.body,
+                body,
             })
         })
     }
@@ -198,6 +276,11 @@ impl Harness {
             full: Arc::new(AtomicBool::new(false)),
             requests: 0,
             refuse_manifests: None,
+            refuse_removals: false,
+            shown_records: None,
+            shown_recovery: None,
+            old_server: false,
+            lose_removal_reply: false,
             real: None,
         }));
         Self {
@@ -235,6 +318,14 @@ impl Harness {
             .unwrap()
             .fail_manifest_put
             .store(true, Ordering::SeqCst);
+    }
+
+    fn disarm_manifest_failure(&self) {
+        self.server
+            .lock()
+            .unwrap()
+            .fail_manifest_put
+            .store(false, Ordering::SeqCst);
     }
 
     /// A copy of everything the server holds, as a backup of its folder is.

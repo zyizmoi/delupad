@@ -113,10 +113,16 @@ fn col(row: &Row, index: usize) -> Option<&SqlValue> {
 /// tables are keyed by their primary keys; a rowid index per table is
 /// pure write overhead — slice-5 review I7). Run lazily, once per
 /// database, from `create_vault` (see module docs).
+const KEY_RECORDS_TABLE: &str = "CREATE TABLE IF NOT EXISTS key_records (vault_id TEXT NOT NULL, epoch INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY (vault_id, epoch)) WITHOUT ROWID";
+
+const RECOVERY_KEYS_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovery_keys (vault_id TEXT PRIMARY KEY, recovery_pub BLOB NOT NULL) WITHOUT ROWID";
+
 const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS vaults (vault_id TEXT PRIMARY KEY, slot BLOB NOT NULL, enrol_pub BLOB NOT NULL, state_kind TEXT NOT NULL, since_ms INTEGER) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS devices (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, ed_pub BLOB NOT NULL, x_pub BLOB NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS revoked (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
+    KEY_RECORDS_TABLE,
+    RECOVERY_KEYS_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS seq_counter (vault_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL) WITHOUT ROWID",
@@ -198,8 +204,9 @@ pub struct SqlStore<E: SqlExec> {
 }
 
 impl<E: SqlExec> SqlStore<E> {
-    /// Opens the store. Probes (read-only) whether the schema exists;
-    /// writes nothing — schema creation waits for `create_vault`.
+    /// Opens the store. Probes whether the schema exists and writes nothing
+    /// for a new store (schema creation waits for `create_vault`); a store
+    /// made before key records gets the tables added since.
     #[must_use]
     pub fn new(exec: E) -> Self {
         let ready = exec
@@ -208,10 +215,14 @@ impl<E: SqlExec> SqlStore<E> {
                 &[],
             )
             .is_ok_and(|rows| !rows.is_empty());
-        let error = !ready
-            && exec
-                .exec("SELECT name FROM sqlite_master LIMIT 0", &[])
-                .is_err();
+        let error = if ready {
+            [KEY_RECORDS_TABLE, RECOVERY_KEYS_TABLE]
+                .iter()
+                .any(|table| exec.exec(table, &[]).is_err())
+        } else {
+            exec.exec("SELECT name FROM sqlite_master LIMIT 0", &[])
+                .is_err()
+        };
         Self {
             exec,
             schema_ready: Cell::new(ready),
@@ -420,10 +431,14 @@ fn vault_from_row(row: &Row) -> Option<VaultRecord> {
         },
         _ => VaultState::Active,
     };
+    let recovery_pub = col(row, 5)
+        .and_then(as_opt_bytes)
+        .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok());
     Some(VaultRecord {
         vault_id,
         slot,
         enrol_pub,
+        recovery_pub,
         state,
     })
 }
@@ -452,7 +467,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return None;
         }
         self.one(
-            "SELECT vault_id, slot, enrol_pub, state_kind, since_ms FROM vaults WHERE vault_id = ?",
+            "SELECT v.vault_id, v.slot, v.enrol_pub, v.state_kind, v.since_ms, r.recovery_pub FROM vaults v LEFT JOIN recovery_keys r ON r.vault_id = v.vault_id WHERE v.vault_id = ?",
             vec![text(&vault_id.to_string())],
         )
         .and_then(|row| vault_from_row(&row))
@@ -477,6 +492,12 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 since,
             ],
         )?;
+        if let Some(recovery_pub) = &record.recovery_pub {
+            self.run(
+                "INSERT INTO recovery_keys (vault_id, recovery_pub) VALUES (?, ?)",
+                vec![text(&record.vault_id.to_string()), blob(recovery_pub)],
+            )?;
+        }
         self.run(
             "INSERT OR IGNORE INTO seq_counter (vault_id, last_seq) VALUES (?, 0)",
             vec![text(&record.vault_id.to_string())],
@@ -510,8 +531,10 @@ impl<E: SqlExec> Store for SqlStore<E> {
         let vault = vault_id.to_string();
         for table in [
             "vaults",
+            "recovery_keys",
             "devices",
             "revoked",
+            "key_records",
             "blobs",
             "changes",
             "seq_counter",
@@ -562,11 +585,10 @@ impl<E: SqlExec> Store for SqlStore<E> {
         if self.device(vault_id, &record.fingerprint).is_some() {
             return Err(StoreError::DeviceExists);
         }
+        if self.is_revoked(vault_id, &record.fingerprint) {
+            return Err(StoreError::DeviceRemoved);
+        }
         let vault = vault_id.to_string();
-        self.run(
-            "DELETE FROM revoked WHERE vault_id = ? AND fingerprint = ?",
-            vec![text(&vault), blob(&record.fingerprint)],
-        )?;
         self.run(
             "INSERT INTO devices (vault_id, fingerprint, ed_pub, x_pub, scope) VALUES (?, ?, ?, ?, ?)",
             vec![
@@ -585,9 +607,6 @@ impl<E: SqlExec> Store for SqlStore<E> {
         vault_id: &VaultId,
         fingerprint: &[u8; 16],
     ) -> Result<(), StoreError> {
-        if self.device(vault_id, fingerprint).is_none() {
-            return Err(StoreError::DeviceNotFound);
-        }
         let vault = vault_id.to_string();
         self.run(
             "DELETE FROM devices WHERE vault_id = ? AND fingerprint = ?",
@@ -609,6 +628,59 @@ impl<E: SqlExec> Store for SqlStore<E> {
             vec![text(&vault_id.to_string()), blob(fingerprint)],
         )
         .is_some()
+    }
+
+    fn epoch(&self, vault_id: &VaultId) -> u16 {
+        if !self.schema_ready.get() {
+            return 1;
+        }
+        self.one(
+            "SELECT MAX(epoch) FROM key_records WHERE vault_id = ?",
+            vec![text(&vault_id.to_string())],
+        )
+        .and_then(|row| row.first().and_then(as_int))
+        .and_then(|epoch| u16::try_from(epoch).ok())
+        .unwrap_or(1)
+    }
+
+    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)> {
+        if !self.schema_ready.get() {
+            return Vec::new();
+        }
+        self.run(
+            "SELECT epoch, record FROM key_records WHERE vault_id = ? AND epoch > ? ORDER BY epoch",
+            vec![text(&vault_id.to_string()), int(i64::from(since))],
+        )
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| {
+            let epoch = u16::try_from(row.first().and_then(as_int)?).ok()?;
+            Some((epoch, row.get(1).and_then(as_bytes)?.clone()))
+        })
+        .collect()
+    }
+
+    fn add_key_record(
+        &mut self,
+        vault_id: &VaultId,
+        epoch: u16,
+        record: Vec<u8>,
+    ) -> Result<(), StoreError> {
+        if !self.vault_exists(vault_id) {
+            return Err(StoreError::VaultNotFound);
+        }
+        if self.epoch(vault_id).checked_add(1) != Some(epoch) {
+            return Err(StoreError::EpochTaken);
+        }
+        self.run(
+            "INSERT INTO key_records (vault_id, epoch, record) VALUES (?, ?, ?)",
+            vec![
+                text(&vault_id.to_string()),
+                int(i64::from(epoch)),
+                blob(&record),
+            ],
+        )?;
+        Ok(())
     }
 
     fn put_blob(

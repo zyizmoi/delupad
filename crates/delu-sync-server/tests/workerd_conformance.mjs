@@ -126,6 +126,7 @@ const createBody = Buffer.from(
     x25519_pub: b64url(creator.xPub),
     slot: b64url(randomBytes(104)),
     enrol_pub: b64url(randomBytes(32)),
+    recovery_pub: b64url(randomBytes(32)),
   }),
 );
 const vpath = (suffix) => `/v1/vaults/${vaultId}${suffix}`;
@@ -283,6 +284,7 @@ const recoveryCtx = {};
       x25519_pub: b64url(creator3.xPub),
       slot: b64url(randomBytes(104)),
       enrol_pub: b64url(recoveryKey.edPub),
+      recovery_pub: b64url(randomBytes(32)),
     }),
   );
   const h3 = creator3.signed("POST", "/v1/vaults", body3, {
@@ -304,6 +306,7 @@ const rateCtx = {};
       x25519_pub: b64url(creator2.xPub),
       slot: b64url(randomBytes(104)),
       enrol_pub: b64url(randomBytes(32)),
+      recovery_pub: b64url(randomBytes(32)),
     }),
   );
   const hc = creator2.signed("POST", "/v1/vaults", body2, {
@@ -358,9 +361,12 @@ const device2 = new Client();
   );
 }
 {
-  const headers = creator.signed("DELETE", vpath(`/devices/${device2.fingerprint}`), Buffer.alloc(0));
-  const resp = await call("DELETE", vpath(`/devices/${device2.fingerprint}`), { headers });
-  check("revoke device 200", resp.status === 200, JSON.stringify(resp.json));
+  const body = Buffer.from(
+    JSON.stringify({ epoch: 2, remove: [device2.fingerprint], record: b64url(randomBytes(40)) }),
+  );
+  const headers = creator.signed("POST", vpath("/epochs"), body);
+  const resp = await call("POST", vpath("/epochs"), { headers, body });
+  check("remove device and start a new epoch 201", resp.status === 201, JSON.stringify(resp.json));
   const headers2 = device2.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
   const after = await call("GET", vpath("/changes?since=0"), { headers: headers2 });
   check("revoked device 403 revoked", after.status === 403 && code(after) === "revoked", JSON.stringify(after.json));
