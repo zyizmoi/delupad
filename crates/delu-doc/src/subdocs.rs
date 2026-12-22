@@ -136,7 +136,7 @@ impl Store {
                 None => self.wrap_in_folder(id)?,
             },
         };
-        self.create_from_in(doc, Some(&folder))
+        self.create_copy(doc, false, Some(&folder))
     }
 
     /// Put document `id` in a new folder named like its file, as its 正文

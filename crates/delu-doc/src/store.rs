@@ -3072,7 +3072,12 @@ impl Store {
                         "{} (recovered copy)",
                         doc.title.text
                     ));
-                    store.create_from(&doc)?;
+                    // A copy of one note is named by its id, so a Markdown note comes back as one.
+                    let from_markdown = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|id| store.is_markdown(id));
+                    store.create_copy(&doc, from_markdown, None)?;
                     crate::vfs::remove_file(&path)?;
                     Ok(())
                 })();
@@ -7322,6 +7327,22 @@ impl Store {
         Ok(id)
     }
 
+    /// `doc`, a copy of a note, saved as a new one in folder `parent`: Markdown, which Delu
+    /// reads, unless it comes from an old-format note (not `from_markdown`) and Markdown
+    /// would drop some of it ([`crate::markdown::losses`]): then in the old format.
+    pub fn create_copy(
+        &mut self,
+        doc: &Document,
+        from_markdown: bool,
+        parent: Option<&str>,
+    ) -> Result<String> {
+        if from_markdown || crate::markdown::losses(doc).is_empty() {
+            self.create_markdown_in(doc, "", parent)
+        } else {
+            self.create_from_in(doc, parent)
+        }
+    }
+
     /// The relative path of folder `parent` ("" for the top or the old layout).
     fn folder_rel(&self, parent: Option<&str>) -> String {
         if self.flat {
@@ -8585,7 +8606,7 @@ impl Store {
     /// `import` into folder `parent`.
     pub fn import_into(&mut self, path: &std::path::Path, parent: Option<&str>) -> Result<String> {
         let xml = crate::vfs::read_to_string(path)?;
-        self.create_from_in(&docxml::parse(&xml)?, parent)
+        self.create_copy(&docxml::parse(&xml)?, false, parent)
     }
 
     pub fn set_width(&mut self, id: &str, width: PageWidth) -> Result<()> {
@@ -11570,6 +11591,51 @@ mod tests {
         s.restore(&id).unwrap();
         assert!(file.fs_is_file());
         assert_eq!(s.load(&id).unwrap().title.text, "Renamed");
+    }
+
+    /// Copies and rescued notes are Markdown, which Delu reads; one from an old-format note
+    /// keeps that format only when Markdown would drop some of it.
+    #[test]
+    fn copies_of_a_note_are_markdown_unless_that_would_lose_something() {
+        let lib = Lib::new("copies");
+        let mut s = lib.open();
+        let mut plain = doc("Plain");
+        plain.blocks = vec![crate::model::Block::text("words")];
+        let mut right = doc("Right");
+        let mut block = crate::model::Block::text("words");
+        block.align = crate::model::Align::Right;
+        right.blocks = vec![block];
+        let a = s.create_from(&plain).unwrap();
+        let b = s.create_from(&right).unwrap();
+        let rel = |s: &Store, id: &str| s.index[id].rel.clone();
+
+        let copy = s.duplicate(&a, "Plain two").unwrap();
+        assert_eq!(rel(&s, &copy), "Plain two.md");
+        let copy = s.duplicate(&b, "Right two").unwrap();
+        assert_eq!(rel(&s, &copy), "Right two.xml");
+
+        let outside = Lib::new("copies-outside");
+        crate::vfs::create_dir_all(&outside.0).unwrap();
+        let file = outside.0.join("in.xml");
+        std::fs::write(&file, docxml::serialize(&doc("Imported"))).unwrap();
+        let imported = s.import(&file).unwrap();
+        assert_eq!(rel(&s, &imported), "Imported.md");
+
+        let child = s.create_child(&a, &Document::default()).unwrap();
+        assert!(rel(&s, &child).ends_with(".md"), "{}", rel(&s, &child));
+
+        let md = s.create_markdown(&doc("Note"), "").unwrap();
+        s.recover_later_for(&md, &s.load(&md).unwrap()).unwrap();
+        s.recover_later_for(&b, &s.load(&b).unwrap()).unwrap();
+        drop(s);
+        let mut s = lib.open();
+        let mut rels: Vec<String> = s.list().into_iter().map(|e| e.meta.rel).collect();
+        rels.retain(|r| r.contains("recovered copy"));
+        rels.sort();
+        assert_eq!(
+            rels,
+            ["Note (recovered copy).md", "Right (recovered copy).xml"]
+        );
     }
 
     /// 转换为 Markdown and back: same id, folder, settings; the file before
@@ -18160,7 +18226,7 @@ mod tests {
         );
         assert!(
             s.abs("方案/方案.xml").fs_is_file()
-                && s.abs("方案/子页.xml").fs_is_file()
+                && s.abs("方案/子页.md").fs_is_file()
                 && !s.abs("方案.xml").fs_exists()
         );
         assert!(
@@ -18202,15 +18268,17 @@ mod tests {
         // A second one goes straight into the folder, under the page or the folder alike.
         let second = s.create_child(&plan, &doc("子页二")).unwrap();
         let third = s.create_child(&folder, &doc("子页三")).unwrap();
-        assert!(s.abs("方案/子页二.xml").fs_is_file() && s.abs("方案/子页三.xml").fs_is_file());
-        // Deeper: a child page gets children of its own.
-        let grandchild = s.create_child(&child, &doc("孙页")).unwrap();
+        assert!(s.abs("方案/子页二.md").fs_is_file() && s.abs("方案/子页三.md").fs_is_file());
+        // Deeper: an old-format child page gets children of its own.
+        let parent = s.index[&child].parent.clone();
+        let old = s.create_from_in(&doc("旧页"), parent.as_deref()).unwrap();
+        let grandchild = s.create_child(&old, &doc("孙页")).unwrap();
         assert!(
-            s.abs("方案/子页/子页.xml").fs_is_file() && s.abs("方案/子页/孙页.xml").fs_is_file()
+            s.abs("方案/旧页/旧页.xml").fs_is_file() && s.abs("方案/旧页/孙页.md").fs_is_file()
         );
         assert!(
-            s.folder_of_note(&child).is_some()
-                && s.index[&grandchild].parent == s.folder_of_note(&child)
+            s.folder_of_note(&old).is_some()
+                && s.index[&grandchild].parent == s.folder_of_note(&old)
         );
         assert_eq!(s.index[&second].parent, s.index[&third].parent);
         // Undo and redo.
@@ -18229,7 +18297,7 @@ mod tests {
         s.apply_file_history(&changes, true).unwrap();
         assert!(
             s.abs("单页/单页.xml").fs_is_file()
-                && s.abs("单页/新页.xml").fs_is_file()
+                && s.abs("单页/新页.md").fs_is_file()
                 && !s.abs("单页.xml").fs_exists()
         );
         assert!(s.folder_of_note(&lone).is_some());
@@ -18320,13 +18388,13 @@ mod tests {
         s.save(&plan, &doc("计划")).unwrap();
         assert!(
             s.abs("计划/计划.xml").fs_is_file()
-                && s.abs("计划/子页.xml").fs_is_file()
+                && s.abs("计划/子页.md").fs_is_file()
                 && !s.abs("方案").fs_exists()
         );
         assert_eq!(s.folder_of_note(&plan).as_deref(), Some(folder.as_str()));
         let text = crate::vfs::read_to_string(s.path(&ref_)).unwrap();
         assert!(
-            text.contains("href=\"计划/子页.xml\"") && text.contains("href=\"计划/计划.xml\""),
+            text.contains("href=\"计划/子页.md\"") && text.contains("href=\"计划/计划.xml\""),
             "{text}"
         );
         // From the sidebar, on the folder or on the page.
@@ -18349,7 +18417,7 @@ mod tests {
         s.rename(&plan, "甲").unwrap();
         assert!(s.abs("甲/甲.xml").fs_is_file(), "back to the plain name");
         // A child page holding the new name inside makes way.
-        let _kid = s.create_child(&plan, &doc("丙")).unwrap();
+        let _kid = s.create_from_in(&doc("丙"), Some(&folder)).unwrap();
         s.rename(&plan, "丙").unwrap();
         assert!(s.abs("丙/丙.xml").fs_is_file() && s.abs("丙/丙 (2).xml").fs_is_file());
         assert_eq!(s.note_of(&folder).as_deref(), Some(plan.as_str()));
@@ -18367,12 +18435,12 @@ mod tests {
         let dest = s.create_folder("归档", None).unwrap();
         s.set_parent(&folder, Some(&dest)).unwrap();
         assert!(
-            s.abs("归档/方案/方案.xml").fs_is_file() && s.abs("归档/方案/子页.xml").fs_is_file()
+            s.abs("归档/方案/方案.xml").fs_is_file() && s.abs("归档/方案/子页.md").fs_is_file()
         );
         assert_eq!(s.note_of(&folder).as_deref(), Some(plan.as_str()));
         // The last child moved out: the folder stays, still the page's.
         s.set_parent(&child, Some(&dest)).unwrap();
-        assert!(s.abs("归档/方案/方案.xml").fs_is_file() && s.abs("归档/子页.xml").fs_is_file());
+        assert!(s.abs("归档/方案/方案.xml").fs_is_file() && s.abs("归档/子页.md").fs_is_file());
         assert_eq!(s.note_of(&folder).as_deref(), Some(plan.as_str()));
         s.delete(&folder, None).unwrap();
         assert!(!s.abs("归档/方案").fs_exists());
@@ -19944,7 +20012,7 @@ mod tests {
             Some(outer.as_str()),
             "beside its folder, not a child page of it"
         );
-        assert!(s.abs("外/方案 副本 2.xml").fs_is_file());
+        assert!(s.abs("外/方案 副本 2.md").fs_is_file());
     }
 
     /// 创建副本 runs on a background writer (`tree_writer`), as 删除 does: the
