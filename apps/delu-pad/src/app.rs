@@ -1123,7 +1123,7 @@ pub struct Workspace {
     /// Where the theme dropdown's button was drawn last frame.
     pub theme_anchor: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's language dropdown while open: the highlighted language.
-    /// 通用's other dropdowns (快捷新建, 网页搜索, 打开链接): the open one, and
+    /// 通用's other dropdowns (网页搜索, 打开链接): the open one, and
     /// where each button was drawn last frame.
     pub pref_menu: Option<crate::settings::PrefMenu>,
     pub pref_anchors:
@@ -3374,11 +3374,10 @@ impl Workspace {
         true
     }
 
-    /// ⌘N / the 文件 menu: create the 快捷新建 type (a fixed one, or the last
-    /// one made from the 新建 menu) in the current place.
+    /// ⌘N / the 文件 menu: a new note in the current place.
     pub fn new_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let parent = self.creation_parent();
-        self.create_doc(self.quick_markdown(parent.as_deref()), parent, window, cx);
+        self.create_doc(parent, window, cx);
     }
 
     /// One press makes one note (review round 1, F1): every New note button form
@@ -3458,13 +3457,7 @@ impl Workspace {
                 })
         };
         let title = crate::time::expand_date(p.quick_note_name.trim(), now);
-        self.create_titled(
-            self.quick_markdown(parent.as_deref()),
-            parent,
-            title.clone(),
-            window,
-            cx,
-        );
+        self.create_titled(parent, title.clone(), window, cx);
         self.quick_made = self.current.clone().map(|id| (id, title));
     }
 
@@ -3951,8 +3944,12 @@ impl Workspace {
         if view != View::Doc {
             // Capture before the transient sheet is cleared below: `remember_scroll`
             // re-captures the note's position, and a capture taken after the clear
-            // would record the panel as closed, so Back would not restore it.
-            self.remember_scroll(cx);
+            // would record the panel as closed, so Back would not restore it. Only when a
+            // document is being left: between pages the capture would write the page being
+            // opened over the entry of the one being left.
+            if self.view == View::Doc {
+                self.remember_scroll(cx);
+            }
             self.gx.note_connections = false;
             self.outline_sheet = false;
             self.doc_sheet = None;
@@ -6797,7 +6794,7 @@ impl Workspace {
                     }
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
-                    if w.close_connections(cx) {
+                    if w.close_connections(window, cx) {
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -6956,7 +6953,7 @@ impl Workspace {
                     }
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
-                    if w.close_connections(cx) {
+                    if w.close_connections(window, cx) {
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -7045,6 +7042,17 @@ impl Workspace {
                 }
                 if k.key == "escape" && w.esc_spent_here() {
                     // The action handler already spent this press.
+                    cx.stop_propagation();
+                    return;
+                }
+                // Tab from the bare window goes into the open Connections panel: the note's
+                // editor comes before it in the order and keeps Tab, so nothing past it
+                // could be reached.
+                if k.key == "tab"
+                    && !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && w.gx_tab_into_panel(!k.modifiers.shift, window, cx)
+                {
+                    press_took(cx, window, PressTook::Walk);
                     cx.stop_propagation();
                     return;
                 }
@@ -7197,7 +7205,7 @@ impl Workspace {
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|w, _: &ToggleConnections, window, cx| {
-                w.gx_toggle_panel(window, cx);
+                w.gx_toggle_panel_by_key(window, cx);
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|w, _: &FocusSearch, window, cx| {

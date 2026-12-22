@@ -224,7 +224,8 @@ impl Workspace {
         };
         let mut menu = Popover::new("gx-scope-menu")
             .menu()
-            .w(px(menu_w::SM))
+            // room for "Edited in the last 30 days" beside its count and tick
+            .w(px(menu_w::scaled(menu_w::MD)))
             .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
             .keyboard(crate::docmenu::on_ws(cx, close))
             .child(

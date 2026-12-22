@@ -1,5 +1,5 @@
-//! Where words end. Double-click, long press, ⌥/Ctrl arrows, word deletes, Vim and one-line
-//! fields all ask here.
+//! Where words end. Double-click, long press, ⌥/Ctrl arrows, word deletes, Vim, one-line
+//! fields and the drop points of dragged text all ask here.
 //!
 //! Text is cut at the Unicode word boundaries (UAX #29). Chinese and Japanese write no spaces, and
 //! those rules cut them at nearly every character, so a run of them is cut again with ICU4X's word
@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::spacing::is_han;
 
@@ -36,6 +36,49 @@ fn cj_touch(s: &str, offset: usize) -> bool {
     before
         .zip(after)
         .is_some_and(|(a, b)| !a.is_whitespace() && !b.is_whitespace() && (is_cj(a) || is_cj(b)))
+}
+
+/// Chinese and Japanese punctuation and full-width marks.
+fn is_cj_mark(c: char) -> bool {
+    matches!(c,
+        '\u{3001}'..='\u{303F}' | '\u{30A0}' | '\u{30FB}' | '\u{FF01}'..='\u{FF0F}'
+        | '\u{FF1A}'..='\u{FF20}' | '\u{FF3B}'..='\u{FF40}' | '\u{FF5B}'..='\u{FF65}')
+}
+
+/// Whether `c` is Chinese or Japanese writing, letter or mark: it takes no blank beside it.
+///
+/// ```
+/// use delu_doc::editor::words::is_cj_writing;
+///
+/// assert!(is_cj_writing('中') && is_cj_writing('か') && is_cj_writing('。'));
+/// assert!(!is_cj_writing('a') && !is_cj_writing('.'));
+/// ```
+#[must_use]
+pub fn is_cj_writing(c: char) -> bool {
+    is_cj(c) || is_cj_mark(c)
+}
+
+/// Where two words or marks of Chinese or Japanese writing touch with no blank between, in order:
+/// the word edges no space shows.
+///
+/// ```
+/// use delu_doc::editor::words::joints;
+///
+/// // 我|喜欢|写作|。
+/// assert_eq!(joints("我喜欢写作。").collect::<Vec<_>>(), [3, 9, 15]);
+/// assert_eq!(joints("to be").count(), 0);
+/// ```
+pub fn joints(s: &str) -> impl Iterator<Item = usize> + '_ {
+    let touches = |i: usize| {
+        let before = s.get(..i).and_then(|head| head.chars().next_back());
+        let after = s.get(i..).and_then(|tail| tail.chars().next());
+        before.zip(after).is_some_and(|(a, b)| {
+            !a.is_whitespace() && !b.is_whitespace() && (is_cj_writing(a) || is_cj_writing(b))
+        }) && GraphemeCursor::new(i, s.len(), true).is_boundary(s, 0) == Ok(true)
+    };
+    runs(s)
+        .flat_map(|(at, run)| words_in(run).map(move |w| at + w.start))
+        .filter(move |&i| touches(i))
 }
 
 /// The UAX #29 segments of `s` with their starts, each run of Chinese or Japanese as one.
@@ -306,6 +349,31 @@ mod tests {
             // Chinese: 张|照片
             ("张照片", "张照|片"),
         ]);
+    }
+
+    #[test]
+    fn joints_are_the_word_edges_no_space_shows() {
+        let cut = |s: &str| {
+            let mut at = vec![0];
+            at.extend(joints(s));
+            at.push(s.len());
+            at.windows(2)
+                .map(|w| s[w[0]..w[1]].to_owned())
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        assert_eq!(cut("我喜欢写作。"), "我|喜欢|写作|。");
+        assert_eq!(cut("私は東京に"), "私|は|東京|に");
+        assert_eq!(
+            cut("他说：「iPhone很好」。"),
+            "他|说|：|「|iPhone|很好|」|。"
+        );
+        assert_eq!(cut("我 喜欢 to be, or"), "我 喜欢 to be, or");
+        assert_eq!(cut("hello, world."), "hello, world.");
+        // か with a separate ゙ stays one character.
+        for i in joints("かか\u{3099}か\u{3099}き") {
+            assert!(!"かか\u{3099}か\u{3099}き"[i..].starts_with('\u{3099}'));
+        }
     }
 
     #[test]

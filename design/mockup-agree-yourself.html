@@ -267,7 +267,7 @@ function offer(){const mk=(t,d,w,x)=>'<div class="hint"><span>'+t+'</span><butto
  if(S.away===pair()||S.hold)return '';
  const MB=S.files?'':' One 30 MB download.';
  if(!simOn())return mk((S.ai==='none'?'Find similar notes on this device, without AI.':'Find similar notes and where they agree or disagree.')+MB,'on','Turn on',1);
- if(S.ai==='none')return S.files?mk('Delu can spot where notes agree or disagree. Needs your own API key'+(loc()?' or a local model':'')+'.','setup','Set up',1):'';
+ if(S.ai==='none')return S.files?mk('Delu can spot where notes agree or disagree. Needs an AI.','setup','Set up',1):'';
  if(S.ai==='off')return mk('Delu can spot where notes agree or disagree.','on','Turn on',1);
  return S.run==='wait'?mk('Finding similar notes needs a 30 MB download.','now','Download now'):''}
 /* a line that is done folds away, so no empty space stays */

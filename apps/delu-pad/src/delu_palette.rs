@@ -900,6 +900,8 @@ pub(crate) struct RowsMemo {
     case: bool,
     /// The place's context (B3-49): the same query on the Graph offers other commands than on a note.
     ctx: u8,
+    /// Whether the open note took notes under it: "New child note" is offered only then.
+    child: bool,
     rows: std::rc::Rc<Vec<Row>>,
     /// [`RowSub`] per row of `rows`, same order.
     subs: std::rc::Rc<Vec<RowSub>>,
@@ -917,21 +919,32 @@ impl Workspace {
             self.search_cache.borrow().options.case,
         );
         let ctx = self.palette_ctx();
+        // Only an older note, or one with notes under it, takes a child note.
+        let child = self
+            .current
+            .as_deref()
+            .is_some_and(|id| self.takes_children(id));
         if let Some(m) = self.palette_memo.borrow().as_ref()
             && m.generation == generation
             && m.case == case
             && m.ctx == ctx as u8
+            && m.child == child
             && m.raw == *text
         {
             return m.rows.clone();
         }
-        let rows = std::rc::Rc::new(self.compute_palette_rows(ctx, cx));
+        let mut rows = self.compute_palette_rows(ctx, cx);
+        if !child {
+            rows.retain(|r| !matches!(r, Row::Command(c) if COMMANDS[*c].act == Act::Child));
+        }
+        let rows = std::rc::Rc::new(rows);
         let subs = std::rc::Rc::new(self.palette_subs(&rows, text));
         *self.palette_memo.borrow_mut() = Some(RowsMemo {
             raw: text.clone(),
             generation,
             case,
             ctx: ctx as u8,
+            child,
             rows: rows.clone(),
             subs,
         });
@@ -1311,7 +1324,10 @@ impl Workspace {
                         self.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
                         self.gx_open_loose(cx);
                     }
-                    Act::Connections => self.gx_show_connections(window, cx),
+                    Act::Connections => {
+                        self.gx_show_connections(window, cx);
+                        self.gx.panel_enter = self.gx.note_connections;
+                    }
                     Act::Speak => window.dispatch_action(Box::new(crate::voice::Speak), cx),
                     Act::TextBigger => self.zoom_text(Some(true), cx),
                     Act::TextSmaller => self.zoom_text(Some(false), cx),

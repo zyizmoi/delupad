@@ -31,9 +31,38 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - When the synced copy was deleted from another device, Delupad no longer keeps
   retrying with "The server refused (vault_deleting)". It says what happened, and
   keeps saying so after a restart until you turn Delu Sync on again or off.
+- Connections: every connection now sits under one heading and one filter chip,
+  so the counts add up. Disagreements are Tensions; notes you linked or related
+  yourself are Links; everything else is Similar. The Graph's Links, Similar and
+  Tensions count the same way.
+- Back from Tensions returns to the Graph as you left it.
+- Phones: the Loose notes list fits the screen.
+- A narrower Graph window keeps both Links and Table, and Find as a button.
+- Tab reaches the Connections panel, and Escape returns to the note.
+- With no AI set up, Delu says so in the same words everywhere, and **Argue back**
+  leads to Set up.
+- Long quotes end with an ellipsis instead of running past the edge.
+- The scope menu's "Edited in the last 30 days" is whole, the dot on the
+  Connections button has a label, and a Tags filter with nothing to count is gone.
+- Linux and Windows: the sidebar's search box keeps its "Ctrl+K" hint inside its
+  border.
+- **Formulas in a line of text sit level with the words around them** and are
+  as large as those words: in headings, lists, quotes and table cells, and at a
+  larger text size. A short formula no longer makes its line taller. Block
+  formulas follow the text size setting too.
 - Settings → Delu AI: a model on your computer that you haven't allowed yet now
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.
+- Settings → Delu AI: a model on your computer that you have allowed now offers
+  **Take back permission**. The contradiction check says it is not available with
+  such a model, instead of saying it has no key.
+- On a phone, **What leaves this device** scrolls to the part it opens.
+- Tab reaches the key field and buttons of an open provider card.
+- The Delu button on an older note now highlights the line that explains it.
+- **New child note** is only offered in search where it works.
+- Undo after **New note** in a folder says "New note".
+- Settings → General no longer has **Quick new (⌘N)**: every new note is Markdown,
+  so it did nothing.
 - Getting started → **Open** works in a library that has folders but no notes.
 - A PDF or printout no longer holds the cut-away part of a cropped picture, or a
   photo's location and camera details.
@@ -43,6 +72,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   longer shown as saved after a restart or a reload.
 - Linux: a keyring that starts while Delupad is open is used, unless a key is
   already being kept until you quit.
+- Linux: the title bar behaves like other apps': a double-click maximises and
+  restores the window, a right-click opens the system's window menu, and a click
+  no longer starts to move the window, only a drag does.
 - Linux: the window buttons follow the system's button layout: which ones show,
   on which side and in what order (stock GNOME shows only close). Full screen
   shows none.
@@ -103,6 +135,11 @@ the builds where it is on.
   word it left a "/" and showed no menu; it now always opens the block menu.
 - **A new note takes the keyboard**, also after you have closed the keyboard or
   just left the guide.
+- **Dragged text drops inside a Chinese or Japanese sentence.** It can go between
+  any two words and beside punctuation, not only at spaces and line ends, and no
+  space is added there or lost next to English or digits. In any language, a drop
+  no longer lands inside a link or inline code. Dropping between two spaces no
+  longer cuts a word in two or crashes.
 - **Phone: dragging a selection up stops at the start of the text** instead of
   jumping to the end of the title.
 - **Android: key fields keep every letter.** Fast typing or pasting into a hidden

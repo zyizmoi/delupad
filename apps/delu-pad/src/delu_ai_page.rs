@@ -134,6 +134,7 @@ fn sentence(text: String) -> Div {
 
 fn sign(word: &'static str) -> Div {
     div()
+        .debug_selector(move || word.to_owned())
         .flex_none()
         .px(px(9.))
         .py(px(2.))
@@ -285,7 +286,7 @@ fn do_row(
     title: &'static str,
     says: String,
     control: AnyElement,
-    signed: &'static str,
+    signed: Option<&'static str>,
 ) -> Div {
     let title = div()
         .text_size(px(15.))
@@ -300,7 +301,7 @@ fn do_row(
         .items_end()
         .gap(px(8.))
         .child(control)
-        .child(sign(signed));
+        .children(signed.map(sign));
     let row = div()
         .debug_selector(move || id.to_owned())
         .w_full()
@@ -460,7 +461,8 @@ impl Workspace {
             ASK_TITLE,
             says.to_owned(),
             control,
-            "Your AI",
+            // with no AI, Set up is the one thing the row says
+            shape.ai.then_some("Your AI"),
         )
         .into_any_element()
     }
@@ -543,7 +545,7 @@ impl Workspace {
             SIMILAR_TITLE,
             says,
             control,
-            "This device",
+            Some("This device"),
         )
         .into_any_element()
     }
@@ -610,7 +612,7 @@ impl Workspace {
             AGREE_TITLE,
             says,
             control,
-            "Your AI",
+            shape.ai.then_some("Your AI"),
         )
         .when(matches!(row, AgreeRow::NeedsSimilar { .. }), |d| {
             d.opacity(0.55)

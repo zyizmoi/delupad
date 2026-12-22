@@ -44,9 +44,9 @@ pub(crate) enum EndLine {
 }
 
 impl EndLine {
-    /// The sentence. `own_model`: a model of the person's own can be run here. "30 MB" holds
-    /// together (a no-break space).
-    pub(crate) fn words(self, own_model: bool) -> &'static str {
+    /// The sentence. "30 MB" holds together (a no-break space). With no AI it says what the
+    /// Delu AI page says: a key, a ChatGPT sign-in and a local model all do.
+    pub(crate) fn words(self) -> &'static str {
         match self {
             Self::DownloadNow => "Finding similar notes needs a 30\u{a0}MB download.",
             Self::Offer(Offer::TurnOnSimilar { download: true }, _) => {
@@ -55,11 +55,8 @@ impl EndLine {
             Self::Offer(Offer::TurnOnSimilar { download: false }, _) => {
                 "Find similar notes on this device, without AI."
             }
-            Self::Offer(Offer::SetUp, _) if own_model => {
-                "Delu can spot where notes agree or disagree. Needs your own API key or a local model."
-            }
             Self::Offer(Offer::SetUp, _) => {
-                "Delu can spot where notes agree or disagree. Needs your own API key."
+                "Delu can spot where notes agree or disagree. Needs an AI."
             }
             Self::Offer(Offer::TurnOnBoth { download: true }, _) => {
                 "Find similar notes and where they agree or disagree. One 30\u{a0}MB download."
@@ -136,13 +133,6 @@ fn similar_fact(row: SimilarRow) -> SimilarFact {
     } else {
         SimilarFact::Off
     }
-}
-
-/// Whether a model of the person's own can be run here: where the local row is offered (not
-/// the web build or Android), and not on a phone-sized window.
-pub(crate) fn own_model() -> bool {
-    crate::delu_settings::Provider::OnThisComputer.available()
-        && crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Compact
 }
 
 impl Workspace {
@@ -529,7 +519,7 @@ fn line_box(line: EndLine, standing: bool) -> Div {
         .text_size(px(13.))
         .line_height(px(18.))
         .text_color(c(Token::Ink2))
-        .child(div().flex_1().min_w_0().child(line.words(own_model())))
+        .child(div().flex_1().min_w_0().child(line.words()))
 }
 
 #[cfg(test)]
@@ -560,23 +550,18 @@ mod tests {
         ];
         let named: Vec<usize> = every
             .iter()
-            .map(|l| l.words(true).matches("30\u{a0}MB").count())
+            .map(|l| l.words().matches("30\u{a0}MB").count())
             .collect();
         assert_eq!(named, [1, 0, 0, 1, 0, 0, 1]);
         for line in every {
-            for own in [true, false] {
-                let words = line.words(own);
-                assert!(!words.contains('\u{2014}'), "{words}");
-                // "local model" is the person's own one, never the 30 MB files
-                assert!(
-                    !words.contains("model") || (own && line.button() == "Set up"),
-                    "{words}"
-                );
-            }
+            let words = line.words();
+            assert!(!words.contains('\u{2014}'), "{words}");
+            // the 30 MB files are never called a model
+            assert!(!words.contains("model"), "{words}");
         }
         assert_eq!(
-            offer(Offer::SetUp).words(false),
-            "Delu can spot where notes agree or disagree. Needs your own API key."
+            offer(Offer::SetUp).words(),
+            "Delu can spot where notes agree or disagree. Needs an AI."
         );
     }
 }

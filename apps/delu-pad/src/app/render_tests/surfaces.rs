@@ -458,12 +458,14 @@ fn regions_fill_their_slots(cx: &mut TestAppContext) {
     );
 }
 
-/// What a press at `(x, y)` asks of the window: true when the strip starts a window move.
+/// What a press at `(x, y)` asks of the window once the pointer moves: true when the strip starts
+/// a window move (on the press, or on Linux with the first move).
 fn drags_at(cx: &mut VisualTestContext, x: f32, y: f32) -> bool {
     crate::ui::TITLE_BAR_ACTS.with(|a| a.borrow_mut().clear());
     let at = gpui::point(px(x), px(y));
     cx.simulate_mouse_move(at, None, Default::default());
     cx.simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(at, gpui::MouseButton::Left, Default::default());
     crate::ui::TITLE_BAR_ACTS.with(|a| !a.borrow().is_empty())
 }
 
@@ -526,7 +528,7 @@ fn buttons_on_the_top_strip_do_not_drag(cx: &mut TestAppContext) {
             draw(cx, &ws, (w, h));
             let at = format!("{w}x{h} {page}");
             let mut seen = 0;
-            for sel in ["gx-pill-tb-tens", "gx-pill-table", "gx-pill-tb-props"] {
+            for sel in ["gx-pill-tb-tens", "gx-layout", "gx-pill-tb-props"] {
                 let Some(b) = cx.debug_bounds(sel) else {
                     continue;
                 };
