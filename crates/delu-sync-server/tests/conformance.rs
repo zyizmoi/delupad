@@ -23,65 +23,196 @@ mod common;
 use common::RusqliteExec;
 use delu_sync_server::sql_store::SqlStore;
 
-/// A store the conformance scenarios run against, with the adapter
-/// duties the Worker object performs around `handle` (flush staged
-/// bytes, then commit) folded in for external-flush stores.
-trait TestStore: Store {
+#[cfg(feature = "axum")]
+use delu_sync_server::disk::DataDir;
+#[cfg(feature = "axum")]
+use delu_sync_server::http_axum::{AxumState, router};
+#[cfg(feature = "axum")]
+use std::sync::{
+    Arc,
+    atomic::{AtomicI64, Ordering},
+};
+
+/// A server the conformance scenarios run against: the memory store, the
+/// SQL store (with the adapter duties the Worker object performs around
+/// `handle`: flush staged bytes, then commit), and the self-host server over
+/// HTTP.
+trait TestServer {
     fn fresh() -> Self;
-    fn flush_pending(&mut self, _vault: &VaultId, _resp: &mut Response) {}
-    fn stored_blob_count(&self, vault: &VaultId) -> usize;
-    fn stored_change_count(&self, vault: &VaultId) -> usize;
+    fn answer(
+        &mut self,
+        config: &ServerConfig,
+        request: Request,
+        now_ms: i64,
+        rng: &mut SequenceRandomSource,
+        vault: VaultId,
+    ) -> Response;
+    /// Looks into (or changes) the vault's store behind the server's back.
+    fn peek<T: Send + 'static>(
+        &mut self,
+        vault: VaultId,
+        work: impl FnOnce(&mut dyn Store) -> T + Send + 'static,
+    ) -> T;
 }
 
-impl TestStore for MemoryStore {
+impl TestServer for MemoryStore {
     fn fresh() -> Self {
         Self::new()
     }
-    fn stored_blob_count(&self, vault: &VaultId) -> usize {
-        self.blob_count(vault)
+    fn answer(
+        &mut self,
+        config: &ServerConfig,
+        request: Request,
+        now_ms: i64,
+        rng: &mut SequenceRandomSource,
+        _vault: VaultId,
+    ) -> Response {
+        handle(self, config, request, now_ms, rng)
     }
-    fn stored_change_count(&self, vault: &VaultId) -> usize {
-        self.change_count(vault)
+    fn peek<T: Send + 'static>(
+        &mut self,
+        _vault: VaultId,
+        work: impl FnOnce(&mut dyn Store) -> T + Send + 'static,
+    ) -> T {
+        work(self)
     }
 }
 
-impl TestStore for SqlStore<RusqliteExec> {
+impl TestServer for SqlStore<RusqliteExec> {
     fn fresh() -> Self {
         SqlStore::new(RusqliteExec::new())
     }
-    fn flush_pending(&mut self, vault: &VaultId, resp: &mut Response) {
-        if self.staged().is_empty() {
-            return;
+    fn answer(
+        &mut self,
+        config: &ServerConfig,
+        request: Request,
+        now_ms: i64,
+        rng: &mut SequenceRandomSource,
+        vault: VaultId,
+    ) -> Response {
+        let mut resp = handle(self, config, request, now_ms, rng);
+        if let Some(blob_id) = self.staged().first().map(|staged| staged.blob_id) {
+            let seq = self
+                .commit_blob(&vault, &blob_id)
+                .expect("commit staged blob");
+            if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&resp.body)
+                && value.get("seq").is_some()
+            {
+                value["seq"] = serde_json::json!(seq);
+                resp.body = serde_json::to_vec(&value).unwrap_or_else(|_| resp.body.clone());
+            }
         }
-        let blob_id = self.staged()[0].blob_id;
-        let seq = self
-            .commit_blob(vault, &blob_id)
-            .expect("commit staged blob");
-        if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&resp.body)
-            && value.get("seq").is_some()
-        {
-            value["seq"] = serde_json::json!(seq);
-            resp.body = serde_json::to_vec(&value).unwrap_or_else(|_| resp.body.clone());
-        }
+        assert!(!self.has_error(), "store recorded a SQL error");
+        resp
     }
-    fn stored_blob_count(&self, vault: &VaultId) -> usize {
-        let mut ids = std::collections::HashSet::new();
-        for entry in self.changes(vault, 0, 1_000_000).0 {
-            ids.insert(entry.blob_id);
-        }
-        ids.len()
-    }
-    fn stored_change_count(&self, vault: &VaultId) -> usize {
-        self.changes(vault, 0, 1_000_000).0.len()
+    fn peek<T: Send + 'static>(
+        &mut self,
+        _vault: VaultId,
+        work: impl FnOnce(&mut dyn Store) -> T + Send + 'static,
+    ) -> T {
+        work(self)
     }
 }
 
-fn count_stored_blobs<S: TestStore>(store: &S, vault: &VaultId) -> usize {
-    store.stored_blob_count(vault)
+/// The self-host server over a data folder, reached through loopback HTTP.
+#[cfg(feature = "axum")]
+struct Served {
+    runtime: tokio::runtime::Runtime,
+    state: AxumState,
+    clock: Arc<AtomicI64>,
+    listening: Option<(ServerConfig, std::net::SocketAddr)>,
+    requests: u32,
+    _folder: tempfile::TempDir,
 }
 
-fn count_stored_changes<S: TestStore>(store: &S, vault: &VaultId) -> usize {
-    store.stored_change_count(vault)
+#[cfg(feature = "axum")]
+impl TestServer for Served {
+    fn fresh() -> Self {
+        let folder = tempfile::tempdir().expect("scratch folder");
+        let data = DataDir::open(&folder.path().join("data")).expect("data folder");
+        let clock = Arc::new(AtomicI64::new(NOW));
+        let time = clock.clone();
+        let unused = ServerConfig {
+            origin: ORIGIN.into(),
+            creation_gate: CreationGate::Closed,
+            limits: Limits::default(),
+            challenge_secret: [7u8; 32],
+        };
+        let state = AxumState::durable(unused, data)
+            .expect("server")
+            .with_clock(move || time.load(Ordering::SeqCst))
+            .with_trusted_proxy(Some("127.0.0.1".parse().expect("address")));
+        Self {
+            runtime: tokio::runtime::Runtime::new().expect("runtime"),
+            state,
+            clock,
+            listening: None,
+            requests: 0,
+            _folder: folder,
+        }
+    }
+    fn answer(
+        &mut self,
+        config: &ServerConfig,
+        mut request: Request,
+        now_ms: i64,
+        _rng: &mut SequenceRandomSource,
+        _vault: VaultId,
+    ) -> Response {
+        self.clock.store(now_ms, Ordering::SeqCst);
+        if self.listening.as_ref().is_none_or(|(c, _)| c != config) {
+            let app = router(self.state.clone().with_config(config.clone()));
+            let listener = self
+                .runtime
+                .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+                .expect("loopback");
+            let addr = listener.local_addr().expect("address");
+            self.runtime.spawn(async move {
+                axum::serve(
+                    listener,
+                    app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                )
+                .await
+            });
+            self.listening = Some((config.clone(), addr));
+        }
+        // Each request from another address: the per-source throttle is the
+        // adapter's own (http_axum.rs tests), not the protocol's.
+        self.requests += 1;
+        let [_, a, b, c] = self.requests.to_be_bytes();
+        request
+            .headers
+            .push(("X-Forwarded-For".into(), format!("10.{a}.{b}.{c}")));
+        let addr = self.listening.as_ref().expect("listening").1;
+        common::try_http(addr, &request).expect("http")
+    }
+    fn peek<T: Send + 'static>(
+        &mut self,
+        vault: VaultId,
+        work: impl FnOnce(&mut dyn Store) -> T + Send + 'static,
+    ) -> T {
+        self.runtime
+            .block_on(
+                self.state
+                    .with_data(move |data| data.transaction(vault, |s| work(s), |_| true)),
+            )
+            .expect("durable")
+            .expect("disk")
+    }
+}
+
+fn count_stored_blobs<S: TestServer>(h: &mut Harness<S>) -> usize {
+    h.peek(|store, vault| {
+        let rows = store.changes(&vault, 0, 1_000_000).0;
+        rows.iter()
+            .map(|row| row.blob_id)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    })
+}
+
+fn count_stored_changes<S: TestServer>(h: &mut Harness<S>) -> usize {
+    h.peek(|store, vault| store.changes(&vault, 0, 1_000_000).0.len())
 }
 use x25519_dalek::StaticSecret;
 
@@ -171,8 +302,8 @@ impl RandomSource for LcgRandom {
     }
 }
 
-struct Harness<S: TestStore = MemoryStore> {
-    store: S,
+struct Harness<S: TestServer = MemoryStore> {
+    server: S,
     config: ServerConfig,
     rng: LcgRandom,
     now_ms: i64,
@@ -180,10 +311,10 @@ struct Harness<S: TestStore = MemoryStore> {
     vault_key: VaultKey,
 }
 
-impl<S: TestStore> Harness<S> {
+impl<S: TestServer> Harness<S> {
     fn new(gate: CreationGate) -> Self {
         Self {
-            store: S::fresh(),
+            server: S::fresh(),
             config: ServerConfig {
                 origin: ORIGIN.into(),
                 creation_gate: gate,
@@ -199,16 +330,21 @@ impl<S: TestStore> Harness<S> {
 
     fn call(&mut self, req: &Request) -> Response {
         let mut rng = SequenceRandomSource::new(self.rng_bytes(64));
-        let mut resp = handle(
-            &mut self.store,
+        self.server.answer(
             &self.config,
             req.clone(),
             self.now_ms,
             &mut rng,
-        );
-        self.store.flush_pending(&self.vault_id, &mut resp);
-        assert!(!self.store.has_error(), "store recorded a SQL error");
-        resp
+            self.vault_id,
+        )
+    }
+
+    fn peek<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut dyn Store, VaultId) -> T + Send + 'static,
+    ) -> T {
+        let vault = self.vault_id;
+        self.server.peek(vault, move |store| work(store, vault))
     }
 
     fn rng_bytes(&mut self, len: usize) -> Vec<u8> {
@@ -298,7 +434,7 @@ fn error_code(resp: &Response) -> String {
         .to_string()
 }
 
-fn create_vault_gate_and_duplicate_impl<S: TestStore>() {
+fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
     // Closed: refused even with a valid creator signature, nothing stored.
     let mut closed = Harness::<S>::new(CreationGate::Closed);
     let mut creator = Client::new(1);
@@ -307,7 +443,7 @@ fn create_vault_gate_and_duplicate_impl<S: TestStore>() {
         (resp.status, error_code(&resp).as_str()),
         (403, "creation_closed")
     );
-    assert!(closed.store.vault(&closed.vault_id).is_none());
+    assert!(closed.peek(|s, v| s.vault(&v)).is_none());
 
     // Secret: wrong or missing secret refused; right secret creates.
     let mut gated = Harness::<S>::new(CreationGate::Secret("s3cret".into()));
@@ -350,10 +486,10 @@ fn create_vault_gate_and_duplicate_impl<S: TestStore>() {
         (resp.status, error_code(&resp).as_str()),
         (403, "creation_closed")
     );
-    assert!(empty.store.vault(&empty.vault_id).is_none());
+    assert!(empty.peek(|s, v| s.vault(&v)).is_none());
 }
 
-fn create_vault_bad_signature_writes_nothing_impl<S: TestStore>() {
+fn create_vault_bad_signature_writes_nothing_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut creator = Client::new(2);
     let body = h.create_body(&creator);
@@ -364,10 +500,10 @@ fn create_vault_bad_signature_writes_nothing_impl<S: TestStore>() {
         (resp.status, error_code(&resp).as_str()),
         (401, "bad_signature")
     );
-    assert!(h.store.vault(&h.vault_id).is_none());
+    assert!(h.peek(|s, v| s.vault(&v)).is_none());
 }
 
-fn put_get_roundtrip_and_feed_impl<S: TestStore>() {
+fn put_get_roundtrip_and_feed_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -389,7 +525,7 @@ fn put_get_roundtrip_and_feed_impl<S: TestStore>() {
     );
 }
 
-fn bad_signature_put_writes_no_bytes_and_no_rows_impl<S: TestStore>() {
+fn bad_signature_put_writes_no_bytes_and_no_rows_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -404,15 +540,15 @@ fn bad_signature_put_writes_no_bytes_and_no_rows_impl<S: TestStore>() {
         (resp.status, error_code(&resp).as_str()),
         (401, "bad_signature")
     );
-    assert_eq!(count_stored_blobs(&h.store, &h.vault_id), 0);
-    assert_eq!(count_stored_changes(&h.store, &h.vault_id), 0);
+    assert_eq!(count_stored_blobs(&mut h), 0);
+    assert_eq!(count_stored_changes(&mut h), 0);
     // And the unsigned variant writes nothing either.
     let req = Client::unsigned("PUT", &path, &sealed);
     assert_eq!(h.call(&req).status, 401);
-    assert_eq!(count_stored_blobs(&h.store, &h.vault_id), 0);
+    assert_eq!(count_stored_blobs(&mut h), 0);
 }
 
-fn idempotent_reput_and_conflict_on_different_bytes_impl<S: TestStore>() {
+fn idempotent_reput_and_conflict_on_different_bytes_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -422,7 +558,7 @@ fn idempotent_reput_and_conflict_on_different_bytes_impl<S: TestStore>() {
     // Identical bytes resent (seal-once write-ahead): 200, same seq, one row.
     let resp = h.put(&mut a, blob, &sealed);
     assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (200, Some(1)));
-    assert_eq!(count_stored_changes(&h.store, &h.vault_id), 1);
+    assert_eq!(count_stored_changes(&mut h), 1);
     // Valid signature, different bytes under the same id: 409, original kept.
     let other = h.seal_blob(blob, Kind::DataBlob, b"two");
     let resp = h.put(&mut a, blob, &other);
@@ -434,7 +570,7 @@ fn idempotent_reput_and_conflict_on_different_bytes_impl<S: TestStore>() {
     assert_eq!(got.body, sealed);
 }
 
-fn changes_cursor_paging_impl<S: TestStore>() {
+fn changes_cursor_paging_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -472,7 +608,7 @@ fn changes_cursor_paging_impl<S: TestStore>() {
     );
 }
 
-fn concurrent_manifests_both_sequence_impl<S: TestStore>() {
+fn concurrent_manifests_both_sequence_impl<S: TestServer>() {
     // Two devices publish manifests over the same parent: the server never
     // rejects for concurrency and sequences both; graph merge is the
     // client's slice-4 job (§7.4).
@@ -498,7 +634,7 @@ fn concurrent_manifests_both_sequence_impl<S: TestStore>() {
     assert_eq!(h.get_blob(&mut a, m2).body, s2);
 }
 
-fn enrol<S: TestStore>(h: &mut Harness<S>, admin: &mut Client, device: &Client) {
+fn enrol<S: TestServer>(h: &mut Harness<S>, admin: &mut Client, device: &Client) {
     let path = h.vpath("/devices");
     let body = serde_json::json!({
         "ed_pub": b64(&device.ed_pub),
@@ -517,7 +653,7 @@ fn enrol<S: TestStore>(h: &mut Harness<S>, admin: &mut Client, device: &Client) 
     );
 }
 
-fn revoke_then_reads_and_writes_stop_impl<S: TestStore>() {
+fn revoke_then_reads_and_writes_stop_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -575,7 +711,7 @@ fn revoke_then_reads_and_writes_stop_impl<S: TestStore>() {
     assert_eq!(h.get_blob(&mut a, blob).body, sealed);
 }
 
-fn wrong_scope_device_is_refused_impl<S: TestStore>() {
+fn wrong_scope_device_is_refused_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -586,7 +722,7 @@ fn wrong_scope_device_is_refused_impl<S: TestStore>() {
         x25519_pub: reader.x_pub,
         scope: "read".into(),
     };
-    h.store.add_device(&h.vault_id, record).unwrap();
+    h.peek(|s, v| s.add_device(&v, record)).unwrap();
     let path = h.vpath("/devices");
     let req = reader.signed_at("GET", &path, b"", h.now_ms);
     let resp = h.call(&req);
@@ -601,7 +737,7 @@ fn wrong_scope_device_is_refused_impl<S: TestStore>() {
     clippy::too_many_lines,
     reason = "one black-box scenario scripted start to finish; splitting it would scatter the protocol sequence it exists to pin"
 )]
-fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestStore>() {
+fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -677,11 +813,10 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestStore>() {
         (resp.status, error_code(&resp).as_str()),
         (403, "bad_signature")
     );
-    assert!(
-        h.store
-            .device(&h.vault_id, &device_fingerprint(&joiner.ed_pub))
-            .is_none()
-    );
+    assert!({
+        let fp = device_fingerprint(&joiner.ed_pub);
+        h.peek(move |s, v| s.device(&v, &fp)).is_none()
+    });
 
     // Honest approval by the enrolled approver enrols the joiner.
     let wrap = seal_wrap(
@@ -709,11 +844,10 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestStore>() {
     );
     let req = a.signed_at("POST", &path, &body, h.now_ms);
     assert_eq!(h.call(&req).status, 200);
-    assert!(
-        h.store
-            .device(&h.vault_id, &device_fingerprint(&joiner.ed_pub))
-            .is_some()
-    );
+    assert!({
+        let fp = device_fingerprint(&joiner.ed_pub);
+        h.peek(move |s, v| s.device(&v, &fp)).is_some()
+    });
     // A wrap for a different joiner cannot replace the approved one (N3).
     let other = Client::new(9);
     let mut other_rng = SequenceRandomSource::new(vec![0xE3u8; 32]);
@@ -842,7 +976,7 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestStore>() {
     assert_eq!(resp.status, 404);
     let _ = &mut joiner;
 }
-fn pairing_creation_rate_cap_and_prune_impl<S: TestStore>() {
+fn pairing_creation_rate_cap_and_prune_impl<S: TestServer>() {
     // Rate class (C02-01 review): default 10 creations per vault per
     // minute; the 11th signed POST /pairings answers 429.
     let mut h = Harness::<S>::new(CreationGate::Open);
@@ -859,7 +993,13 @@ fn pairing_creation_rate_cap_and_prune_impl<S: TestStore>() {
         (resp.status, error_code(&resp).as_str()),
         (429, "rate_limited")
     );
-    assert_eq!(h.store.open_pairing_count(&h.vault_id, h.now_ms), 10);
+    assert_eq!(
+        {
+            let now = h.now_ms;
+            h.peek(move |s, v| s.open_pairing_count(&v, now))
+        },
+        10
+    );
 
     // Cap: with the rate raised, the 17th live session is refused even
     // though the minute budget is not spent.
@@ -881,19 +1021,31 @@ fn pairing_creation_rate_cap_and_prune_impl<S: TestStore>() {
         (resp.status, error_code(&resp).as_str()),
         (429, "rate_limited")
     );
-    assert_eq!(h.store.open_pairing_count(&h.vault_id, h.now_ms), 16);
+    assert_eq!(
+        {
+            let now = h.now_ms;
+            h.peek(move |s, v| s.open_pairing_count(&v, now))
+        },
+        16
+    );
 
     // Prune on create: past every session's expiry, the next creation
     // sweeps the abandoned rows instead of counting them against the cap.
     h.now_ms += 600_001;
     let req = a.signed_at("POST", &path, b"{}", h.now_ms);
     assert_eq!(h.call(&req).status, 201);
-    assert_eq!(h.store.open_pairing_count(&h.vault_id, h.now_ms), 1);
+    assert_eq!(
+        {
+            let now = h.now_ms;
+            h.peek(move |s, v| s.open_pairing_count(&v, now))
+        },
+        1
+    );
     let first: PairingId = ids[0].parse().unwrap();
-    assert_eq!(h.store.pairing(&h.vault_id, &first), None);
+    assert_eq!(h.peek(move |s, v| s.pairing(&v, &first)), None);
 }
 
-fn pairing_expires_impl<S: TestStore>() {
+fn pairing_expires_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -926,18 +1078,18 @@ fn pairing_expires_impl<S: TestStore>() {
     clippy::too_many_lines,
     reason = "one black-box scenario scripted start to finish (slot fetch, enrol, forgery, expiry), as above"
 )]
-fn recovery_flow_slot_holder_enrols_nobody_impl<S: TestStore>() {
+fn recovery_flow_slot_holder_enrols_nobody_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
-    let devices_before = h.store.devices(&h.vault_id).len();
+    let devices_before = h.peek(|s, v| s.devices(&v).len());
 
     // Anyone holding the vault id can fetch the slot; that enrols nobody.
     let path = h.vpath("/slot");
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     assert_eq!(resp.status, 200);
     assert_eq!(json(&resp)["slot"], b64(&[7u8; 104]));
-    assert_eq!(h.store.devices(&h.vault_id).len(), devices_before);
+    assert_eq!(h.peek(|s, v| s.devices(&v).len()), devices_before);
 
     // Challenge + enrolment signature from the vault key's enrolment key.
     let mut recovered = Client::new(6);
@@ -1031,11 +1183,10 @@ fn recovery_flow_slot_holder_enrols_nobody_impl<S: TestStore>() {
             (401, "bad_signature")
         );
     }
-    assert!(
-        h.store
-            .device(&h.vault_id, &device_fingerprint(&stranger.ed_pub))
-            .is_none()
-    );
+    assert!({
+        let fp = device_fingerprint(&stranger.ed_pub);
+        h.peek(move |s, v| s.device(&v, &fp)).is_none()
+    });
     let good_sig = sign_enrolment(
         &wrapping,
         h.vault_id,
@@ -1092,7 +1243,7 @@ fn recovery_flow_slot_holder_enrols_nobody_impl<S: TestStore>() {
     let _ = &mut stranger;
 }
 
-fn clock_skew_answer_shape_and_order_impl<S: TestStore>() {
+fn clock_skew_answer_shape_and_order_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -1115,7 +1266,7 @@ fn clock_skew_answer_shape_and_order_impl<S: TestStore>() {
     );
 }
 
-fn rate_limit_and_oversize_codes_impl<S: TestStore>() {
+fn rate_limit_and_oversize_codes_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     h.config.limits.put_per_min = 2;
     let mut a = Client::new(1);
@@ -1133,7 +1284,7 @@ fn rate_limit_and_oversize_codes_impl<S: TestStore>() {
         (429, "rate_limited")
     );
     assert!(resp.header("Retry-After").is_some());
-    assert_eq!(count_stored_changes(&h.store, &h.vault_id), 2);
+    assert_eq!(count_stored_changes(&mut h), 2);
 
     // Oversize data envelope (over the 2 MiB data cap) is 413.
     let mut h2 = Harness::<S>::new(CreationGate::Open);
@@ -1158,7 +1309,7 @@ fn rate_limit_and_oversize_codes_impl<S: TestStore>() {
     );
 }
 
-fn vault_delete_grace_cancel_and_purge_impl<S: TestStore>() {
+fn vault_delete_grace_cancel_and_purge_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -1204,27 +1355,25 @@ fn vault_delete_grace_cancel_and_purge_impl<S: TestStore>() {
     let resp = h.call(&cancel_req);
     assert_eq!((resp.status, error_code(&resp).as_str()), (401, "replay"));
     // The adapter entry point purges only once the grace has elapsed (M6).
-    assert!(!delu_sync_server::purge_if_due(
-        &mut h.store,
-        &h.vault_id,
-        h.now_ms
-    ));
+    assert!(!{
+        let now = h.now_ms;
+        h.peek(move |s, v| delu_sync_server::purge_if_due(s, &v, now))
+    });
     h.now_ms += 7 * 24 * 60 * 60 * 1000 + 1;
-    assert!(delu_sync_server::purge_if_due(
-        &mut h.store,
-        &h.vault_id,
-        h.now_ms
-    ));
+    assert!({
+        let now = h.now_ms;
+        h.peek(move |s, v| delu_sync_server::purge_if_due(s, &v, now))
+    });
     let resp = h.call(&Client::unsigned("GET", &slot_path, b""));
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
         (404, "vault_not_found")
     );
-    assert!(h.store.vault(&h.vault_id).is_none());
-    assert_eq!(count_stored_blobs(&h.store, &h.vault_id), 0);
+    assert!(h.peek(|s, v| s.vault(&v)).is_none());
+    assert_eq!(count_stored_blobs(&mut h), 0);
 }
 
-fn unknown_and_later_endpoints_answer_not_found_impl<S: TestStore>() {
+fn unknown_and_later_endpoints_answer_not_found_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -1245,7 +1394,7 @@ fn unknown_and_later_endpoints_answer_not_found_impl<S: TestStore>() {
     );
 }
 
-fn recovery_challenges_outstanding_survive_junk_impl<S: TestStore>() {
+fn recovery_challenges_outstanding_survive_junk_impl<S: TestServer>() {
     // Stateless challenges (verification N2): nothing stored server-side to
     // evict, junk attempts consume nothing, each challenge answers once.
     let mut h = Harness::<S>::new(CreationGate::Open);
@@ -1325,7 +1474,7 @@ fn recovery_challenges_outstanding_survive_junk_impl<S: TestStore>() {
     let _ = (&mut d1, &mut d2);
 }
 
-fn revoked_cannot_cancel_or_approve_and_wrong_state_approve_impl<S: TestStore>() {
+fn revoked_cannot_cancel_or_approve_and_wrong_state_approve_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -1367,7 +1516,7 @@ fn revoked_cannot_cancel_or_approve_and_wrong_state_approve_impl<S: TestStore>()
     assert_eq!((resp.status, error_code(&resp).as_str()), (403, "revoked"));
 }
 
-fn join_body_over_cap_is_too_large_impl<S: TestStore>() {
+fn join_body_over_cap_is_too_large_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -1388,7 +1537,7 @@ fn join_body_over_cap_is_too_large_impl<S: TestStore>() {
     );
 }
 
-fn join_status_poll_budget_is_per_session_impl<S: TestStore>() {
+fn join_status_poll_budget_is_per_session_impl<S: TestServer>() {
     // Verification N1: unauthenticated polls of made-up pairing ids must
     // not spend the vault's authenticated changes budget, and one session's
     // poll budget does not starve another session or the changes feed.
@@ -1423,7 +1572,7 @@ fn join_status_poll_budget_is_per_session_impl<S: TestStore>() {
     );
 }
 
-fn manual_hello_and_pake_msg_flow_impl<S: TestStore>() {
+fn manual_hello_and_pake_msg_flow_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -1510,7 +1659,7 @@ fn b64_decode(text: &str) -> Vec<u8> {
     delu_crypt::b64_decode(text).expect("decode wire base64")
 }
 
-fn lower_case_vault_id_in_path_is_refused_impl<S: TestStore>() {
+fn lower_case_vault_id_in_path_is_refused_impl<S: TestServer>() {
     // Canonical text form only: a lower-case spelling must not reach the
     // store as the same vault (Worker: it would name a second object).
     let mut h = Harness::<S>::new(CreationGate::Open);
@@ -1528,191 +1677,58 @@ fn lower_case_vault_id_in_path_is_refused_impl<S: TestStore>() {
 
 // Every scenario above runs against both stores: the in-memory store
 // (the original suite) and SqlStore over SQLite (m5). The SqlStore
-// run folds in the Worker's flush+commit step via TestStore.
-#[test]
-fn create_vault_gate_and_duplicate() {
-    create_vault_gate_and_duplicate_impl::<MemoryStore>();
+// run folds in the Worker's flush+commit step via TestServer.
+/// Each scenario against each server.
+macro_rules! conformance {
+    ($($scenario:ident: $run:ident,)*) => {$(
+        mod $scenario {
+            use super::*;
+
+            #[test]
+            fn memory() {
+                $run::<MemoryStore>();
+            }
+
+            #[test]
+            fn sql() {
+                $run::<SqlStore<RusqliteExec>>();
+            }
+
+            #[cfg(feature = "axum")]
+            #[test]
+            fn served() {
+                $run::<Served>();
+            }
+        }
+    )*};
 }
-#[test]
-fn create_vault_gate_and_duplicate_sql() {
-    create_vault_gate_and_duplicate_impl::<SqlStore<RusqliteExec>>();
+
+conformance! {
+    create_vault_gate_and_duplicate: create_vault_gate_and_duplicate_impl,
+    create_vault_bad_signature_writes_nothing: create_vault_bad_signature_writes_nothing_impl,
+    put_get_roundtrip_and_feed: put_get_roundtrip_and_feed_impl,
+    bad_signature_put_writes_no_bytes_and_no_rows: bad_signature_put_writes_no_bytes_and_no_rows_impl,
+    idempotent_reput_and_conflict_on_different_bytes: idempotent_reput_and_conflict_on_different_bytes_impl,
+    changes_cursor_paging: changes_cursor_paging_impl,
+    concurrent_manifests_both_sequence: concurrent_manifests_both_sequence_impl,
+    revoke_then_reads_and_writes_stop: revoke_then_reads_and_writes_stop_impl,
+    wrong_scope_device_is_refused: wrong_scope_device_is_refused_impl,
+    pairing_happy_path_forged_wrap_and_wrong_secret: pairing_happy_path_forged_wrap_and_wrong_secret_impl,
+    pairing_expires: pairing_expires_impl,
+    recovery_flow_slot_holder_enrols_nobody: recovery_flow_slot_holder_enrols_nobody_impl,
+    clock_skew_answer_shape_and_order: clock_skew_answer_shape_and_order_impl,
+    rate_limit_and_oversize_codes: rate_limit_and_oversize_codes_impl,
+    vault_delete_grace_cancel_and_purge: vault_delete_grace_cancel_and_purge_impl,
+    unknown_and_later_endpoints_answer_not_found: unknown_and_later_endpoints_answer_not_found_impl,
+    recovery_challenges_outstanding_survive_junk: recovery_challenges_outstanding_survive_junk_impl,
+    revoked_cannot_cancel_or_approve_and_wrong_state_approve: revoked_cannot_cancel_or_approve_and_wrong_state_approve_impl,
+    join_body_over_cap_is_too_large: join_body_over_cap_is_too_large_impl,
+    join_status_poll_budget_is_per_session: join_status_poll_budget_is_per_session_impl,
+    manual_hello_and_pake_msg_flow: manual_hello_and_pake_msg_flow_impl,
+    lower_case_vault_id_in_path_is_refused: lower_case_vault_id_in_path_is_refused_impl,
+    pairing_creation_rate_cap_and_prune: pairing_creation_rate_cap_and_prune_impl,
 }
-#[test]
-fn create_vault_bad_signature_writes_nothing() {
-    create_vault_bad_signature_writes_nothing_impl::<MemoryStore>();
-}
-#[test]
-fn create_vault_bad_signature_writes_nothing_sql() {
-    create_vault_bad_signature_writes_nothing_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn put_get_roundtrip_and_feed() {
-    put_get_roundtrip_and_feed_impl::<MemoryStore>();
-}
-#[test]
-fn put_get_roundtrip_and_feed_sql() {
-    put_get_roundtrip_and_feed_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn bad_signature_put_writes_no_bytes_and_no_rows() {
-    bad_signature_put_writes_no_bytes_and_no_rows_impl::<MemoryStore>();
-}
-#[test]
-fn bad_signature_put_writes_no_bytes_and_no_rows_sql() {
-    bad_signature_put_writes_no_bytes_and_no_rows_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn idempotent_reput_and_conflict_on_different_bytes() {
-    idempotent_reput_and_conflict_on_different_bytes_impl::<MemoryStore>();
-}
-#[test]
-fn idempotent_reput_and_conflict_on_different_bytes_sql() {
-    idempotent_reput_and_conflict_on_different_bytes_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn changes_cursor_paging() {
-    changes_cursor_paging_impl::<MemoryStore>();
-}
-#[test]
-fn changes_cursor_paging_sql() {
-    changes_cursor_paging_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn concurrent_manifests_both_sequence() {
-    concurrent_manifests_both_sequence_impl::<MemoryStore>();
-}
-#[test]
-fn concurrent_manifests_both_sequence_sql() {
-    concurrent_manifests_both_sequence_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn revoke_then_reads_and_writes_stop() {
-    revoke_then_reads_and_writes_stop_impl::<MemoryStore>();
-}
-#[test]
-fn revoke_then_reads_and_writes_stop_sql() {
-    revoke_then_reads_and_writes_stop_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn wrong_scope_device_is_refused() {
-    wrong_scope_device_is_refused_impl::<MemoryStore>();
-}
-#[test]
-fn wrong_scope_device_is_refused_sql() {
-    wrong_scope_device_is_refused_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn pairing_happy_path_forged_wrap_and_wrong_secret() {
-    pairing_happy_path_forged_wrap_and_wrong_secret_impl::<MemoryStore>();
-}
-#[test]
-fn pairing_happy_path_forged_wrap_and_wrong_secret_sql() {
-    pairing_happy_path_forged_wrap_and_wrong_secret_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn pairing_expires() {
-    pairing_expires_impl::<MemoryStore>();
-}
-#[test]
-fn pairing_expires_sql() {
-    pairing_expires_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn recovery_flow_slot_holder_enrols_nobody() {
-    recovery_flow_slot_holder_enrols_nobody_impl::<MemoryStore>();
-}
-#[test]
-fn recovery_flow_slot_holder_enrols_nobody_sql() {
-    recovery_flow_slot_holder_enrols_nobody_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn clock_skew_answer_shape_and_order() {
-    clock_skew_answer_shape_and_order_impl::<MemoryStore>();
-}
-#[test]
-fn clock_skew_answer_shape_and_order_sql() {
-    clock_skew_answer_shape_and_order_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn rate_limit_and_oversize_codes() {
-    rate_limit_and_oversize_codes_impl::<MemoryStore>();
-}
-#[test]
-fn rate_limit_and_oversize_codes_sql() {
-    rate_limit_and_oversize_codes_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn vault_delete_grace_cancel_and_purge() {
-    vault_delete_grace_cancel_and_purge_impl::<MemoryStore>();
-}
-#[test]
-fn vault_delete_grace_cancel_and_purge_sql() {
-    vault_delete_grace_cancel_and_purge_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn unknown_and_later_endpoints_answer_not_found() {
-    unknown_and_later_endpoints_answer_not_found_impl::<MemoryStore>();
-}
-#[test]
-fn unknown_and_later_endpoints_answer_not_found_sql() {
-    unknown_and_later_endpoints_answer_not_found_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn recovery_challenges_outstanding_survive_junk() {
-    recovery_challenges_outstanding_survive_junk_impl::<MemoryStore>();
-}
-#[test]
-fn recovery_challenges_outstanding_survive_junk_sql() {
-    recovery_challenges_outstanding_survive_junk_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn revoked_cannot_cancel_or_approve_and_wrong_state_approve() {
-    revoked_cannot_cancel_or_approve_and_wrong_state_approve_impl::<MemoryStore>();
-}
-#[test]
-fn revoked_cannot_cancel_or_approve_and_wrong_state_approve_sql() {
-    revoked_cannot_cancel_or_approve_and_wrong_state_approve_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn join_body_over_cap_is_too_large() {
-    join_body_over_cap_is_too_large_impl::<MemoryStore>();
-}
-#[test]
-fn join_body_over_cap_is_too_large_sql() {
-    join_body_over_cap_is_too_large_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn join_status_poll_budget_is_per_session() {
-    join_status_poll_budget_is_per_session_impl::<MemoryStore>();
-}
-#[test]
-fn join_status_poll_budget_is_per_session_sql() {
-    join_status_poll_budget_is_per_session_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn manual_hello_and_pake_msg_flow() {
-    manual_hello_and_pake_msg_flow_impl::<MemoryStore>();
-}
-#[test]
-fn manual_hello_and_pake_msg_flow_sql() {
-    manual_hello_and_pake_msg_flow_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn lower_case_vault_id_in_path_is_refused() {
-    lower_case_vault_id_in_path_is_refused_impl::<MemoryStore>();
-}
-#[test]
-fn lower_case_vault_id_in_path_is_refused_sql() {
-    lower_case_vault_id_in_path_is_refused_impl::<SqlStore<RusqliteExec>>();
-}
-#[test]
-fn pairing_creation_rate_cap_and_prune() {
-    pairing_creation_rate_cap_and_prune_impl::<MemoryStore>();
-}
-#[test]
-fn pairing_creation_rate_cap_and_prune_sql() {
-    pairing_creation_rate_cap_and_prune_impl::<SqlStore<RusqliteExec>>();
-}
+
 #[test]
 fn request_debug_redacts_secrets_and_body() {
     // C02-03 review: an adapter logging a rejected request with {:?}

@@ -391,7 +391,7 @@ fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
 /// Adapters call this from their alarm/sweep so deletion completes even
 /// when no client calls the vault again (review M6). Returns whether a
 /// purge happened.
-pub fn purge_if_due<S: Store>(store: &mut S, vault_id: &VaultId, now_ms: i64) -> bool {
+pub fn purge_if_due<S: Store + ?Sized>(store: &mut S, vault_id: &VaultId, now_ms: i64) -> bool {
     match store.vault(vault_id) {
         Some(record) => match record.state {
             VaultState::Deleting { since_ms }

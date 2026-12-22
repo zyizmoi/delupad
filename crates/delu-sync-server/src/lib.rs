@@ -1,6 +1,7 @@
 //! Delu Sync server core (sync-protocol §7.5): a pure
 //! request→response handler over a [`Store`] port, with an in-memory store
-//! for conformance testing. The core knows nothing about sockets, SQL
+//! for conformance testing. The self-host binary (feature `axum`) keeps a
+//! data folder (`disk`). The core knows nothing about sockets, SQL
 //! dialects or Cloudflare APIs — adapters translate their native request
 //! into [`Request`], call [`handle`], and translate [`Response`] back, so
 //! sequencing, authorisation, rate limits, pairing state machines and error
@@ -40,7 +41,11 @@ pub mod sql_store;
 mod store;
 
 #[cfg(feature = "axum")]
+pub mod disk;
+#[cfg(feature = "axum")]
 pub mod http_axum;
+#[cfg(feature = "axum")]
+mod sqlite;
 
 #[cfg(feature = "worker")]
 pub mod worker;

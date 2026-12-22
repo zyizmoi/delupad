@@ -40,6 +40,26 @@ fn the_block_menu_acts_on_every_selected_block(cx: &mut TestAppContext) {
     open_menu(cx, after);
     assert_eq!(selected(cx), [after], "another block's menu takes it alone");
 
+    // Text selected from one block into another counts as those blocks, whichever way it was
+    // dragged; an end at the start of a block takes none of it.
+    let text_menu = |cx: &mut VisualTestContext, anchor, head, on| {
+        ed.update(cx, |e, cx| {
+            e.core.clear_block_sel();
+            e.core.sel = Selection { anchor, head };
+            e.open_block_menu(on, false, cx);
+        });
+    };
+    text_menu(cx, Pos::new(one, 1), Pos::new(three, 2), two);
+    assert_eq!(selected(cx), [one, two, three], "text over three blocks");
+    text_menu(cx, Pos::new(three, 0), Pos::new(one, 1), two);
+    assert_eq!(selected(cx), [one, two], "none of the third is selected");
+    text_menu(cx, Pos::new(one, 1), Pos::new(two, 2), after);
+    assert_eq!(
+        selected(cx),
+        [after],
+        "a block outside the text takes itself"
+    );
+
     open_menu(cx, two);
     cx.update(|window, cx| {
         ed.update(cx, |e, cx| {

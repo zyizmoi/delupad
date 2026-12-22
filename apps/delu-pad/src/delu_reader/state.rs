@@ -193,6 +193,11 @@ impl Stopped {
                 delu_reader::FailureAction::ChangeModel,
                 None,
             ),
+            R::KeyRefused => (
+                "the provider refused your key".to_owned(),
+                delu_reader::FailureAction::ChangeModel,
+                None,
+            ),
             R::ModelGone => (
                 if stop.provider.is_local() {
                     say::model_gone_here(&stop.model)

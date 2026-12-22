@@ -71,6 +71,13 @@ pub fn canonical_vault_id(text: &str) -> Option<delu_crypt::VaultId> {
     }
 }
 
+/// Whether a response body is the protocol's `bad_signature` refusal.
+#[must_use]
+pub fn is_bad_signature(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .is_ok_and(|value| value["error"]["code"].as_str() == Some("bad_signature"))
+}
+
 /// Whether this (method, path) is the vault-creation route.
 #[must_use]
 pub fn is_creation(method: &str, path: &str) -> bool {

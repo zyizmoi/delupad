@@ -4276,6 +4276,14 @@ impl Workspace {
             return self.phone_settings_list(window, cx);
         }
         let page = self.settings_page;
+        if page != Page::Reader {
+            crate::delu_settings::reveal_field_above_keyboard(
+                &self.revealed_field,
+                &self.settings_scroll,
+                window,
+                cx,
+            );
+        }
         let content = if page == Page::Reader {
             self.reader_page(window, cx)
         } else {
