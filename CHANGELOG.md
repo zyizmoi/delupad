@@ -41,6 +41,8 @@ the builds where it is on.
 - **New note in a folder's menu gets Delu.** The folder's "…" menu (and a
   folder card's +) made a note in the old format, which Delu never reads. It
   makes a Markdown note now.
+- On a phone, New note from a folder's menu closes the sidebar, so you see
+  the new note.
 - A note already in the old format says so, with a **Convert to Markdown**
   button in the note. Nothing changes until you press it.
 - Child notes, copies and rescued text are Markdown too. An old-format note
