@@ -752,6 +752,11 @@ impl Workspace {
             .relative()
             .group(group.clone())
             .id(SharedString::from(format!("dl-{key}-{id}")))
+            // tests/e2e finds a note's row by it; a caller's own selector wins
+            .debug_selector({
+                let name = format!("dl-{key}-{id}");
+                move || name
+            })
             .h(px(28.))
             .w_full()
             .flex_none()
