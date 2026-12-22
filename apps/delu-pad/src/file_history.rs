@@ -54,6 +54,13 @@ pub(crate) struct FileHistory {
     pub busy: bool,
     requests: VecDeque<bool>,
 }
+#[cfg(test)]
+impl FileHistory {
+    /// The name of the folders' next undo step.
+    pub(crate) fn next_undo(&self) -> Option<&'static str> {
+        self.undo.last().map(|r| r.label)
+    }
+}
 impl Workspace {
     pub(crate) fn remember_files(
         &mut self,

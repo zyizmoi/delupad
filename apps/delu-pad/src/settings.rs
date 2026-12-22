@@ -7243,6 +7243,21 @@ mod prefs_tests {
         assert!(!super::quick_new_markdown(&Preferences::default(), false));
     }
 
+    /// The quick new choice is gone: a value an older build saved is read past, not written back.
+    #[test]
+    fn an_old_quick_new_choice_is_ignored() {
+        let p: Preferences = serde_json::from_str(
+            r#"{"new_default":"doc","last_new":"doc","search_engine":"bing"}"#,
+        )
+        .expect("an old file loads");
+        assert_eq!(p.search_engine, "bing");
+        let saved = serde_json::to_string(&p).expect("preferences serialize");
+        assert!(
+            !saved.contains("new_default") && !saved.contains("last_new"),
+            "{saved}"
+        );
+    }
+
     /// #510: preferences from before the sidebar was remembered open it; a hidden one is read back.
     #[test]
     fn sidebar_closed_is_remembered() {

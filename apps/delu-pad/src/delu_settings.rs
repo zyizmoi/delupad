@@ -6124,6 +6124,7 @@ impl Workspace {
                         crate::design::focus::control(
                             div()
                                 .id("privacy-forget")
+                                .debug_selector(|| "privacy-forget".into())
                                 .text_size(px(12.5))
                                 .text_color(ink(Token::Ink3))
                                 .cursor_pointer()
@@ -10582,6 +10583,10 @@ impl Workspace {
                                 .text_size(px(if t { 12.5 } else { 12. }))
                                 .line_height(px(16.8))
                                 .text_color(ink(Token::Ink3))
+                                .debug_selector({
+                                    let s = s.clone();
+                                    move || s
+                                })
                                 .child(s)
                         })),
                 )
