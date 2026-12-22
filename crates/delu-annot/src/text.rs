@@ -162,22 +162,74 @@ fn block_range(c: &[char], pos: usize) -> (usize, usize) {
 
 /// Hash of the block (paragraph) containing char offset `pos`, as `"fnv1a:<16 hex>"`.
 ///
-/// A block is a run of non-blank lines. Surrounding whitespace is ignored. The hash is
-/// deterministic across platforms. A `pos` on a blank line hashes the empty string.
+/// A block is a run of non-blank lines. Surrounding whitespace is ignored, and a hard line
+/// break counts the same written as a backslash or as `<br>`. The hash is deterministic across
+/// platforms. A `pos` on a blank line hashes the empty string.
 ///
 /// ```
 /// use delu_annot::block_hash;
 /// let a = block_hash("One.\n\nTwo here.", 8);
 /// assert_eq!(a, block_hash("Zero.\n\nTwo here.", 9));
 /// assert_ne!(a, block_hash("One.\n\nTwo there.", 8));
+/// assert_eq!(block_hash("One<br>two", 0), block_hash("One\\\ntwo", 0));
 /// ```
 #[must_use]
 pub fn block_hash(text: &str, pos: usize) -> String {
+    fnv(&br_spelled(&block_at(text, pos)))
+}
+
+/// Whether the block at `pos` is the one `stored` was taken from. (Earlier builds hashed a
+/// backslash at a line's end as written, which a code block may hold.)
+///
+/// ```
+/// use delu_annot::{block_hash, same_block};
+/// assert!(same_block(&block_hash("Two here.", 0), "Two here.", 0));
+/// assert!(!same_block(&block_hash("Two here.", 0), "Two there.", 0));
+/// ```
+#[must_use]
+pub fn same_block(stored: &str, text: &str, pos: usize) -> bool {
+    let block = block_at(text, pos);
+    fnv(&br_spelled(&block)) == stored || fnv(&block) == stored
+}
+
+fn block_at(text: &str, pos: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     let (s, e) = block_range(&chars, pos);
     let block: String = slice(&chars, s, e).iter().collect();
+    block.trim().to_string()
+}
+
+/// `block` with each backslash line break as `<br>`, the next line's indentation and quote
+/// markers gone with it.
+fn br_spelled(block: &str) -> String {
+    let mut out = String::with_capacity(block.len());
+    let mut lines = block.split('\n').peekable();
+    let mut joined = false;
+    while let Some(line) = lines.next() {
+        let line = if joined {
+            line.trim_start_matches([' ', '\t', '>'])
+        } else {
+            line
+        };
+        let bare = line.strip_suffix('\r').unwrap_or(line);
+        let slashes = bare.len() - bare.trim_end_matches('\\').len();
+        joined = slashes % 2 == 1 && lines.peek().is_some();
+        if joined {
+            out.push_str(&bare[..bare.len() - 1]);
+            out.push_str("<br>");
+        } else {
+            out.push_str(line);
+            if lines.peek().is_some() {
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+fn fnv(s: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in block.trim().bytes() {
+    for b in s.bytes() {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }

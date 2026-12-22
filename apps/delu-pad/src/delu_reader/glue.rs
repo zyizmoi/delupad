@@ -312,7 +312,7 @@ impl Workspace {
             .store
             .with(Some(id), |s| Ok(s.front_matter_of(id)))
             .unwrap_or_default();
-        let md = delu_doc::markdown::write_file(&ed.read(cx).core.doc, &front, None);
+        let md = delu_doc::markdown::write_mirror(&ed.read(cx).core.doc, &front);
         Some((path, md))
     }
 
