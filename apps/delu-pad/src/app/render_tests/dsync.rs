@@ -923,7 +923,7 @@ mod restored_server {
         app.press("delu-add-again");
         let code = "48291357";
         let invite = with_client(&app.http, &laptop_secrets, "Laptop", |a| {
-            block_on(a.open_pairing(&mut laptop)).expect("pairing")
+            block_on(a.open_pairing(&laptop)).expect("pairing")
         });
         let head = laptop.head_manifest_id.expect("head");
         let (_hello, approver) = with_client(&app.http, &laptop_secrets, "Laptop", |a| {
