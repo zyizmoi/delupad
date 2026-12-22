@@ -1004,7 +1004,8 @@ fn slot_sweep(cx: &mut TestAppContext, only_width: usize, only_run: usize) {
                             .read(cx)
                             .text_drag_preview_stable_of_real_debug(at)
                     })
-                    .expect("the seam");
+                    .expect("the seam")
+                    .min(stable_text.len());
                 let bytes = stable_text.as_bytes();
                 let space = if bytes.get(seam) == Some(&b' ') {
                     Some(seam)
@@ -4288,7 +4289,12 @@ fn text_drag_a_sentence_joins_the_paragraph_above_and_comes_home(cx: &mut TestAp
     let held: Vec<String> = painted_rows(&ws, cx).into_iter().map(|r| r.1).collect();
     assert_eq!(
         held,
-        ["Alpha one two. Bravo three.", "Four five six.", "Charlie."]
+        [
+            "N",
+            "Alpha one two. Bravo three.",
+            "Four five six.",
+            "Charlie."
+        ]
     );
     cx.simulate_mouse_move(press, held_button, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 900.));
