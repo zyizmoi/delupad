@@ -107,6 +107,9 @@ pub(crate) struct Sharing {
     timers: HashMap<String, Task<()>>,
     /// Linked notes' files as last read.
     seen: HashMap<String, Stamp>,
+    /// How often every link was stopped, sharing reset or the server removed: a link still on
+    /// its way up when that happens is stopped as it lands.
+    stops: u64,
     pub(crate) settings: SettingsState,
 }
 
@@ -146,6 +149,7 @@ impl Sharing {
             stopping_now: HashSet::new(),
             timers: HashMap::new(),
             seen: HashMap::new(),
+            stops: 0,
             settings: SettingsState::default(),
         }
     }
@@ -516,6 +520,7 @@ impl Sharing {
     /// Stops every link of the server, here and made elsewhere. The task says whether the server
     /// answered; links made here are asked for again until it does.
     pub(crate) fn stop_all(&mut self, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        self.stops += 1;
         let here: Vec<String> = self.book.live().map(|k| k.shared.link.clone()).collect();
         for link in &here {
             if let Some(kept) = self.book.get_mut(link) {
@@ -573,6 +578,17 @@ impl Sharing {
         .detach();
     }
 
+    /// Takes back the stop of `links`, asked a moment ago and not answered: the person chose to
+    /// leave them live.
+    pub(crate) fn keep_live(&mut self, links: &[String], cx: &mut Context<Self>) {
+        for link in links {
+            if let Some(kept) = self.book.get_mut(link) {
+                kept.stopping = false;
+            }
+        }
+        self.changed(cx);
+    }
+
     /// Forgets the server and its password. The sharing key and the links stay, so adding the
     /// same server again brings them back.
     pub(crate) fn remove_server(&mut self, cx: &mut Context<Self>) {
@@ -583,6 +599,7 @@ impl Sharing {
             }
         }
         self.book.server = None;
+        self.stops += 1;
         self.timers.clear();
         self.settings = SettingsState::default();
         self.changed(cx);
@@ -597,6 +614,14 @@ impl Sharing {
         let Ok(key) = SharingKey::random(&mut OsRandomSource) else {
             return self.fail("Could not make a sharing key.", cx);
         };
+        self.stops += 1;
+        let here: Vec<String> = self
+            .book
+            .links
+            .iter()
+            .filter(|k| Some(&k.server) == self.book.server.as_ref())
+            .map(|k| k.shared.link.clone())
+            .collect();
         self.start(cx);
         let http = self.http(&server);
         let new = key.clone();
@@ -622,8 +647,10 @@ impl Sharing {
                 if let Err(e) = kept {
                     return s.fail(e, cx);
                 }
-                let server = s.book.server.clone();
-                s.book.links.retain(|k| Some(&k.server) != server.as_ref());
+                // Not one that landed meanwhile: its own stop may still be on its way.
+                for link in &here {
+                    s.book.forget(link);
+                }
                 s.timers.clear();
                 s.settings = SettingsState {
                     listed: Some(Vec::new()),

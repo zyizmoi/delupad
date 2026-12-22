@@ -1284,8 +1284,10 @@ impl Workspace {
             Confirm::RemoveData(ask) => self.remove_data(ask, cx),
             #[cfg(not(target_family = "wasm"))]
             Confirm::RemoveShareServer {
-                unreachable: true, ..
-            } => self.share_remove_server(cx),
+                unreachable: true,
+                asked,
+                ..
+            } => self.share_remove_server(&asked, cx),
             #[cfg(not(target_family = "wasm"))]
             Confirm::RemoveShareServer { live, .. } => self.share_stop_and_remove(live, cx),
             #[cfg(not(target_family = "wasm"))]
@@ -1486,7 +1488,7 @@ impl Workspace {
                 false,
             ),
             #[cfg(not(target_family = "wasm"))]
-            Confirm::RemoveShareServer { live, unreachable: false } => (
+            Confirm::RemoveShareServer { live, unreachable: false, .. } => (
                 "Remove the server?".to_string(),
                 match live {
                     1 => "1 link is live on it. Adding the same server again brings the list back.".to_string(),
@@ -1523,11 +1525,13 @@ impl Workspace {
             Confirm::RemoveShareServer {
                 live: 1,
                 unreachable: false,
+                ..
             } => "Stop 1 link and remove".into(),
             #[cfg(not(target_family = "wasm"))]
             Confirm::RemoveShareServer {
                 live,
                 unreachable: false,
+                ..
             } => format!("Stop {live} links and remove").into(),
             _ => action.into(),
         };
@@ -1645,7 +1649,7 @@ impl Workspace {
                                         .label("Remove and leave links live")
                                         .on_click(cx.listener(|w, _, _, cx| {
                                             w.confirm = None;
-                                            w.share_remove_server(cx);
+                                            w.share_remove_server(&[], cx);
                                         })),
                                 )
                             },

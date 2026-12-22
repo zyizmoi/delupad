@@ -601,6 +601,7 @@ impl Workspace {
         if let Some(panel) = self.share_panel.as_mut() {
             panel.error = None;
         }
+        let stops = sharing.read(cx).stops;
         sharing.update(cx, |s, _| s.making.insert(entry.clone()));
         cx.notify();
         let http = sharing.read(cx).http(&server);
@@ -616,7 +617,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let let_in = let_in.await;
             let _ = this.update(cx, |w, cx| match let_in {
-                Ok(()) => w.share_first_send(entry, days, server, key, cx),
+                Ok(()) => w.share_first_send(entry, days, server, key, stops, cx),
                 Err(refusal) => w.share_make_failed(&entry, words::refused(&refusal), cx),
             });
         })
@@ -650,8 +651,15 @@ impl Workspace {
         days: Option<u32>,
         server: ServerAddress,
         key: SharingKey,
+        stops: u64,
         cx: &mut Context<Self>,
     ) {
+        let sharing = sharing(cx);
+        // Stop all, Reset or Remove server was pressed meanwhile.
+        if sharing.read(cx).stops != stops {
+            sharing.update(cx, |s, _| s.making.remove(&entry));
+            return cx.notify();
+        }
         // Only what is on disk goes: the open note is saved first.
         if !self.flush(cx) {
             return self.share_make_failed(&entry, "Save the note first.", cx);
@@ -672,7 +680,6 @@ impl Workspace {
             Err(wait) => return self.share_make_failed(&entry, &words::waiting(&wait), cx),
         };
         let stamp = read.stamp.clone();
-        let sharing = sharing(cx);
         let http = sharing.read(cx).http(&server);
         let built = cx.background_spawn(async move { build(read) });
         cx.spawn(async move |this, cx| {
@@ -725,19 +732,17 @@ impl Workspace {
                 Err(refusal) => Some(words::refused(refusal)),
             };
             sharing.update(cx, |s, cx| {
-                match result {
-                    Ok(_) => {
-                        s.seen.insert(link.clone(), stamp);
-                        s.book.links.push(kept);
-                        s.changed(cx);
-                    }
-                    // The server may hold it all the same: ask until it says it is gone.
-                    Err(Refusal::Offline) => {
-                        kept.stopping = true;
-                        s.book.links.push(kept);
-                        s.changed(cx);
-                    }
-                    Err(_) => {}
+                // The server may hold what it did not answer for, and a link is not wanted if
+                // every link was stopped while it went up: ask until it says it is gone.
+                kept.stopping = result.is_err() || s.stops != stops;
+                let stopping = kept.stopping;
+                if !stopping {
+                    s.seen.insert(link.clone(), stamp);
+                }
+                s.book.links.push(kept);
+                s.changed(cx);
+                if stopping {
+                    s.retry_stops(cx);
                 }
             });
             let _ = this.update(cx, |w, cx| match failed {

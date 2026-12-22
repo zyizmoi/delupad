@@ -1040,9 +1040,13 @@ pub enum Confirm {
     #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
     RemoveData(crate::remove_data::Ask),
     /// Settings › Sharing › Remove server, with links live on it. `unreachable`: the server did
-    /// not answer, so they cannot be stopped.
+    /// not answer, so they cannot be stopped; `asked` are the links it was asked to stop.
     #[cfg(not(target_family = "wasm"))]
-    RemoveShareServer { live: usize, unreachable: bool },
+    RemoveShareServer {
+        live: usize,
+        unreachable: bool,
+        asked: Vec<String>,
+    },
     #[cfg(not(target_family = "wasm"))]
     StopAllLinks,
     #[cfg(not(target_family = "wasm"))]

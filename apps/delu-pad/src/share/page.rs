@@ -112,14 +112,19 @@ impl Workspace {
             self.confirm = Some(Confirm::RemoveShareServer {
                 live,
                 unreachable: false,
+                asked: Vec::new(),
             });
         }
         cx.notify();
     }
 
-    /// Forgets the server, leaving its links as they are.
-    pub(crate) fn share_remove_server(&mut self, cx: &mut Context<Self>) {
-        sharing(cx).update(cx, |s, cx| s.remove_server(cx));
+    /// Forgets the server, leaving its links as they are: also `asked`, which a stop could not
+    /// reach.
+    pub(crate) fn share_remove_server(&mut self, asked: &[String], cx: &mut Context<Self>) {
+        sharing(cx).update(cx, |s, cx| {
+            s.keep_live(asked, cx);
+            s.remove_server(cx);
+        });
     }
 
     pub(crate) fn share_stop_all(&mut self, cx: &mut Context<Self>) {
@@ -133,6 +138,12 @@ impl Workspace {
     /// Stops the server's links, then removes it. When it does not answer, asks again.
     pub(crate) fn share_stop_and_remove(&mut self, live: usize, cx: &mut Context<Self>) {
         let state = sharing(cx);
+        let asked: Vec<String> = state
+            .read(cx)
+            .book
+            .live()
+            .map(|k| k.shared.link.clone())
+            .collect();
         let stopped = state.update(cx, |s, cx| {
             s.settings.busy = true;
             s.stop_all(cx)
@@ -151,6 +162,7 @@ impl Workspace {
                     w.confirm = Some(Confirm::RemoveShareServer {
                         live,
                         unreachable: true,
+                        asked,
                     });
                 }
                 cx.notify();
