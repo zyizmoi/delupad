@@ -3260,11 +3260,13 @@ impl Workspace {
             })
     }
 
-    /// The status bar of the mockup: path and saved state on the left; words and format on the right.
+    /// The status bar of the mockup: path and saved state on the left, and "Not syncing" when
+    /// Delu Sync waits for the person; words and format on the right.
     pub(crate) fn delu_status_bar(
         &mut self,
         safe_bottom: f32,
         window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let ink3 = c(Token::Ink3);
         // A3: the pear breath, while it runs; the status word carries the state after.
@@ -3304,6 +3306,7 @@ impl Workspace {
             }
             memo.2
         });
+        let sync_sign = self.dsync_status_sign(cx);
         let saved = match &self.status {
             crate::app::SaveStatus::Saving => "saving\u{2026}",
             crate::app::SaveStatus::Failed(_) => "not saved",
@@ -3381,7 +3384,8 @@ impl Workspace {
                                         })
                                         .child(saved),
                                 )
-                            }),
+                            })
+                            .children(sync_sign),
                     )),
             )
             .when(self.current.is_some(), |d| {

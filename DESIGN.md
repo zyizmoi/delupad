@@ -485,6 +485,8 @@ A banner is a single strip at the top of the surface it concerns, not a floating
 - States: shown once, dismissible, never returns after dismissal unless the state changes.
 - Use for: a missing capability, a sync conflict ("Notes to look at"), layout paused on battery.
 - Don't: stack banners. Don't colour them. Don't use them for reader notes.
+- One banner over a note, highest first: the version history bar, "Not syncing" (phone only; a desktop says it in the status bar), a note in the old format, the permission to read, skipped folders.
+- "Not syncing" departs from the rules above on purpose: it has no close button and it stays, through restarts, until syncing works again or the person turns Delu Sync off. A dismissed notice would let someone write for days with nothing synced. It never pushes the text down while the person types: it comes on opening a note, on return to the app, or after a 1.5 s pause.
 
 ### Toasts
 

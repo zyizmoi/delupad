@@ -1123,7 +1123,7 @@ pub struct Workspace {
     /// Where the theme dropdown's button was drawn last frame.
     pub theme_anchor: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's language dropdown while open: the highlighted language.
-    /// 通用's other dropdowns (快捷新建, 网页搜索, 打开链接): the open one, and
+    /// 通用's other dropdowns (网页搜索, 打开链接): the open one, and
     /// where each button was drawn last frame.
     pub pref_menu: Option<crate::settings::PrefMenu>,
     pub pref_anchors:
@@ -1820,6 +1820,9 @@ impl Workspace {
                     crate::settings::paper_refresh(cx);
                     // Another window may have typed, sent or thrown away a reply meanwhile.
                     this.reader_keep_drafts(cx);
+                    // The phone's sync strip may come or go on return.
+                    this.sync.native.delu_strip.returned();
+                    cx.notify();
                     if let Some(id) = &this.current {
                         crate::quick_note::used(id, cx);
                     }
@@ -3178,6 +3181,7 @@ impl Workspace {
                         .clone()
                         .is_some_and(|ed| ed.update(cx, |e, cx| e.reject_read_only_edit(cx)));
                     if !rejected {
+                        this.sync.native.delu_strip.typed(crate::clock::unix_ms());
                         if let Some(moved) = this
                             .editor
                             .clone()
@@ -3381,11 +3385,10 @@ impl Workspace {
         true
     }
 
-    /// ⌘N / the 文件 menu: create the 快捷新建 type (a fixed one, or the last
-    /// one made from the 新建 menu) in the current place.
+    /// ⌘N / the 文件 menu: a new note in the current place.
     pub fn new_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let parent = self.creation_parent();
-        self.create_doc(self.quick_markdown(parent.as_deref()), parent, window, cx);
+        self.create_doc(parent, window, cx);
     }
 
     /// One press makes one note (review round 1, F1): every New note button form
@@ -3465,13 +3468,7 @@ impl Workspace {
                 })
         };
         let title = crate::time::expand_date(p.quick_note_name.trim(), now);
-        self.create_titled(
-            self.quick_markdown(parent.as_deref()),
-            parent,
-            title.clone(),
-            window,
-            cx,
-        );
+        self.create_titled(parent, title.clone(), window, cx);
         self.quick_made = self.current.clone().map(|id| (id, title));
     }
 
@@ -5442,6 +5439,22 @@ impl Render for Workspace {
 }
 
 impl Workspace {
+    /// The one banner over a note. The order, highest first: the version
+    /// history bar (it holds the only way out of an old version on a phone),
+    /// "Not syncing" on a phone, a note in the old format, the permission to
+    /// read, the skipped folders.
+    fn note_banner(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Settled first: the permission banner asks whether it is up.
+        let sync = self.dsync_strip(cx);
+        // Asked every frame: it also keeps its state for this window.
+        let permission = self.consent_banner(cx);
+        self.render_history_banner(window, cx)
+            .or(sync)
+            .or_else(|| self.old_format_line(cx))
+            .or(permission)
+            .or_else(|| self.skip_notice(cx))
+    }
+
     /// The phone screen Settings was opened from, drawn under its sheet while it fades in: the
     /// note (its bar and the editor, cached) or the library. Compact only, where the pane is the
     /// same width either way, so the note is not laid out at another size; paint only, so the
@@ -5459,6 +5472,7 @@ impl Workspace {
                             .flex()
                             .flex_col()
                             .child(self.phone_top_bar(cx))
+                            .children(self.dsync_strip_as_settled(cx))
                             .child(editor),
                     )
                     .into_any_element(),
@@ -6347,10 +6361,7 @@ impl Workspace {
                         ))
                         .children(ghost)
                 })
-                .children(self.render_history_banner(window, cx))
-                .children(self.consent_banner(cx))
-                .children(self.skip_notice(cx))
-                .children(self.old_format_line(cx))
+                .children(self.note_banner(window, cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
                     // sidebar's room while the pane keeps the width it had; layout stays put until the
