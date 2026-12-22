@@ -297,7 +297,7 @@ pub fn main() {
         }
         register_lazy(&root, url.trim_end_matches(".qmdb"));
         status("");
-        storage::start();
+        storage::start().await;
         crate::startup::mark("web:run");
         run();
     });

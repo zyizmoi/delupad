@@ -114,15 +114,39 @@ pub(crate) enum MarginShape {
 /// 32 gap, 280 margin and 72 right pad. A measured fit, not a screen class.
 pub(crate) const COLUMN_MIN_PANE: f32 = 56. + 48. + 540. + 32. + 280. + 72.;
 
+/// The page's side padding with a pointer (the editor's desktop page; the left one holds the
+/// block handles).
+pub(crate) const PAGE_PAD: f32 = 66.;
+
+/// The measure, the text's own width (DESIGN.md §5).
+const MEASURE: f32 = 620.;
+
+/// The gap and the margin's width in `room`, the pane less the page's padding: the margin gives
+/// way first (340 to 280), then the gap (`gap_max` to 32), and only then the text (DESIGN.md §10).
+pub(crate) fn column_room(room: f32, gap_max: f32) -> (f32, f32) {
+    let margin = (room - MEASURE - gap_max).clamp(280., 340.);
+    let gap = (room - MEASURE - margin).clamp(32., gap_max);
+    (gap, margin)
+}
+
 /// The margin shape: the column when the page pane itself has the room for it, the glyph gutter
 /// otherwise (design-notes 11.4: "the measure never shrinks to make room for chrome").
 ///
 /// The Connections panel takes the margin's place beside the text (idea-visualisation spec §6.2):
 /// while it is open the margin is the glyph gutter, so the 620 measure never shrinks for chrome.
-/// The workspace computes this once per frame, from the frame's measured pane and panel state,
-/// and records it ([`set_shape`]); the editor and the top bar read that one value.
-pub(crate) fn margin_shape(pane_w: f32, connections_panel: bool) -> MarginShape {
-    if !connections_panel && pane_w >= COLUMN_MIN_PANE {
+/// A Wide or Full page takes the column's room too, unless the text beside the column would still
+/// be wider than the theme's Default width (`wider_than`, `None` on a Default page). It depends on
+/// the settings and the pane alone, never on whether there is a comment, so adding one never moves
+/// the text.
+/// The workspace computes this once per frame, from the frame's measured pane, panel state and
+/// page width, and records it ([`set_shape`]); the editor and the top bar read that one value.
+pub(crate) fn margin_shape(
+    pane_w: f32,
+    connections_panel: bool,
+    wider_than: Option<f32>,
+) -> MarginShape {
+    let beside = pane_w - 2. * PAGE_PAD - crate::delu_reader::state::RESERVE;
+    if !connections_panel && pane_w >= COLUMN_MIN_PANE && wider_than.is_none_or(|w| beside > w) {
         MarginShape::Column
     } else {
         MarginShape::Gutter
@@ -193,15 +217,8 @@ pub(crate) fn columns(
         (_, MarginShape::Column) => {
             // 56 left pad, 72 right pad; what is left is shared by text, gap and margin
             let room = pane_w - 56. - HANDLE_TABLET - 72.;
-            let (text_w, gap, margin_w) = if room >= 620. + 44. + 340. {
-                (620., 44., 340.)
-            } else {
-                // squeeze the margin first (to 280), then the gap (to 32), then the text (to 540)
-                let margin_w = (room - 620. - 44.).clamp(280., 340.);
-                let gap = (room - 620. - margin_w).clamp(32., 44.);
-                let text_w = (room - gap - margin_w).clamp(540., 620.);
-                (text_w, gap, margin_w)
-            };
+            let (gap, margin_w) = column_room(room, 44.);
+            let text_w = (room - gap - margin_w).clamp(540., MEASURE);
             let text_x = 56. + HANDLE_TABLET;
             Some(Columns {
                 text_x,
@@ -283,6 +300,8 @@ pub(crate) fn tail_room() -> f32 {
 thread_local! {
     static LAYOUT: std::cell::Cell<u8> = const { std::cell::Cell::new(Layout::Docked as u8) };
     static MARGIN_W: std::cell::Cell<f32> = const { std::cell::Cell::new(340.) };
+    static COLUMN_GAP: std::cell::Cell<f32> =
+        const { std::cell::Cell::new(crate::delu_reader::state::COLUMN_GAP) };
     static BESIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SHAPE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static SLIDE: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
@@ -347,6 +366,17 @@ pub(crate) fn set_margin_w(w: f32) {
 /// The margin column's width this frame: the margin cards fill exactly this, never more.
 pub(crate) fn margin_w() -> f32 {
     MARGIN_W.with(std::cell::Cell::get)
+}
+
+/// Records the space between the text and the margin column laid out this frame.
+pub(crate) fn set_column_gap(w: f32) {
+    COLUMN_GAP.with(|c| c.set(w));
+}
+
+/// The space between the text and the margin column this frame: the cards start this far right
+/// of the text.
+pub(crate) fn column_gap() -> f32 {
+    COLUMN_GAP.with(std::cell::Cell::get)
 }
 
 /// Records whether a sidebar sits at the window's left edge this frame.
@@ -486,17 +516,49 @@ mod tests {
     }
 
     #[test]
+    fn wide_and_full_keep_the_column_only_where_the_text_stays_wider_than_default() {
+        // a 1280 window less the sidebar: Default keeps the column, Wide and Full take its room
+        assert_eq!(margin_shape(1032., false, None), MarginShape::Column);
+        assert_eq!(margin_shape(1032., false, Some(620.)), MarginShape::Gutter);
+        // beside the column the text would be exactly the Default width: nothing gained
+        assert_eq!(margin_shape(1144., false, Some(620.)), MarginShape::Gutter);
+        assert_eq!(margin_shape(1145., false, Some(620.)), MarginShape::Column);
+        // a theme whose Default page is wider needs a wider window for both
+        assert_eq!(margin_shape(1192., false, Some(820.)), MarginShape::Gutter);
+        assert_eq!(margin_shape(1345., false, Some(820.)), MarginShape::Column);
+    }
+
+    #[test]
+    fn the_margin_then_the_gap_give_way_before_the_text() {
+        let text = |pane: f32| {
+            let room = pane - 2. * PAGE_PAD;
+            let (gap, margin) = column_room(room, 52.);
+            (room - gap - margin, gap, margin)
+        };
+        assert_eq!(text(1192.), (668., 52., 340.));
+        assert_eq!(text(1104.), (620., 52., 300.));
+        assert_eq!(text(1032.), (588., 32., 280.));
+        assert_eq!(text(COLUMN_MIN_PANE), (584., 32., 280.));
+    }
+
+    #[test]
     fn the_margin_is_a_column_only_where_the_pane_has_the_room() {
-        assert_eq!(margin_shape(COLUMN_MIN_PANE, false), MarginShape::Column);
         assert_eq!(
-            margin_shape(COLUMN_MIN_PANE - 0.1, false),
+            margin_shape(COLUMN_MIN_PANE, false, None),
+            MarginShape::Column
+        );
+        assert_eq!(
+            margin_shape(COLUMN_MIN_PANE - 0.1, false, None),
             MarginShape::Gutter
         );
-        assert_eq!(margin_shape(1440., false), MarginShape::Column);
-        assert_eq!(margin_shape(1000., false), MarginShape::Gutter);
+        assert_eq!(margin_shape(1440., false, None), MarginShape::Column);
+        assert_eq!(margin_shape(1000., false, None), MarginShape::Gutter);
         // the Connections panel is the margin's replacement: the gutter, so the measure holds
-        assert_eq!(margin_shape(1440., true), MarginShape::Gutter);
-        assert_eq!(margin_shape(COLUMN_MIN_PANE, true), MarginShape::Gutter);
+        assert_eq!(margin_shape(1440., true, None), MarginShape::Gutter);
+        assert_eq!(
+            margin_shape(COLUMN_MIN_PANE, true, None),
+            MarginShape::Gutter
+        );
     }
 
     #[test]

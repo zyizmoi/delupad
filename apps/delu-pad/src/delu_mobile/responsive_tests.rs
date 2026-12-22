@@ -47,7 +47,7 @@ fn the_columns_fit_the_pane_at_every_width() {
         let l = Layout::for_width(w);
         for open in [false, true] {
             let pane = pane_width(l, w, open, 320.);
-            let shape = margin_shape(pane, false);
+            let shape = margin_shape(pane, false, None);
             for touch in [false, true] {
                 let Some(c) = columns(l, pane, shape, touch) else {
                     // a docked pointer page takes the editor's own desktop layout, column

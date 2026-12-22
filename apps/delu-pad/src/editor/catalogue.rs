@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 /// PAGE_MAIN_PADDING: the page's minimum side margin.
-const PAD: f32 = 66.;
+const PAD: f32 = crate::delu_mobile::metrics::PAGE_PAD;
 /// Kept between an outline in the margin and the text: the block handle (42 wide) fits in it.
 const GAP: f32 = 52.;
 /// CATALOGUE_MAX_UNFOLD_WIDTH: the widest outline; longer headings end in an ellipsis.
@@ -242,6 +242,12 @@ impl Editor {
         }
     }
 
+    /// On a Wide or Full page, the theme's Default width it is meant to be wider than.
+    pub(crate) fn wider_than_default(&self) -> Option<f32> {
+        (self.page_width != crate::store::PageWidth::Standard)
+            .then(|| crate::editor_theme::style().num("page.width"))
+    }
+
     /// Pane size for this frame's layout: the width the page is laid out at now
     /// (`design::measure`, set in prepaint just before this render) with the page viewport's
     /// height (a frame behind, and unchanged by the sidebar). The page publishes its viewport in
@@ -316,7 +322,26 @@ impl Editor {
             && !crate::delu_mobile::metrics::current().phone();
         // Delu's margin sits beside the text: the page is laid out in what is left
         // of the pane and the margin's width is added back on the right.
-        let reserve = self.margin.reserve.get().min((o - 480.).max(0.));
+        // beside the text the margin gives way before the measure does (metrics::column_room)
+        let beside = self.margin.reserve.get() > 0.;
+        let (gap, margin_w) = crate::delu_mobile::metrics::column_room(
+            o - 2. * PAD,
+            crate::delu_reader::state::COLUMN_GAP,
+        );
+        let reserve = if beside {
+            (gap + margin_w).min((o - 480.).max(0.))
+        } else {
+            0.
+        };
+        let (gap, margin_w) = if beside {
+            (gap, margin_w)
+        } else {
+            (
+                crate::delu_reader::state::COLUMN_GAP,
+                crate::delu_reader::state::MARGIN_W,
+            )
+        };
+        crate::delu_mobile::metrics::set_column_gap(gap);
         self.layout = page_layout(
             o - reserve,
             self.column_max(),
@@ -337,7 +362,7 @@ impl Editor {
         // phones and tablets (design-notes 11.2): the page anatomy of the layout, in the pane
         {
             let layout = crate::delu_mobile::metrics::current();
-            crate::delu_mobile::metrics::set_margin_w(crate::delu_reader::state::MARGIN_W);
+            crate::delu_mobile::metrics::set_margin_w(margin_w);
             if let Some(c) = crate::delu_mobile::metrics::columns(
                 layout,
                 o,
@@ -346,6 +371,8 @@ impl Editor {
             ) {
                 (self.layout.ml, self.layout.content, self.layout.mr) =
                     (c.text_x, c.text_w, (o - c.text_x - c.text_w).max(0.));
+                // those layouts place their cards themselves
+                crate::delu_mobile::metrics::set_column_gap(crate::delu_reader::state::COLUMN_GAP);
                 if crate::delu_mobile::metrics::current_shape()
                     == crate::delu_mobile::metrics::MarginShape::Column
                 {
