@@ -2209,7 +2209,8 @@ impl Workspace {
                     crate::localized_format!("{}（{}）", "{} ({})", base, tag)
                 };
                 doc.title = crate::model::RichText::plain(title);
-                match self.store.create_from(&doc) {
+                let from_markdown = self.store.is_markdown(&id);
+                match self.store.create_copy(&doc, from_markdown) {
                     Ok(new) => {
                         self.entries.set(self.store.list());
                         self.sort();
