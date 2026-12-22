@@ -359,29 +359,54 @@ impl Workspace {
                 .any(|e| e.id == id && e.meta.kind.is_doc() && !e.meta.local())
     }
 
+    /// Whether the open page shows the line about its old format (`old_format_line`).
+    fn old_format_note(&self) -> Option<&crate::store::Entry> {
+        if self.view != crate::app::View::Doc || self.history.is_some() || self.focus_mode.on() {
+            return None;
+        }
+        let id = self.current.as_deref()?;
+        self.entries
+            .iter()
+            .find(|e| e.id == id)
+            .filter(|e| !e.meta.markdown && !e.meta.local() && e.meta.kind.is_doc())
+    }
+
+    /// The Delu button on an old-format note: nothing to show but the line already on the
+    /// page, so it is lit for a moment. False on any other page.
+    fn light_old_format_line(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.old_format_note().is_none() {
+            return false;
+        }
+        // A second press replaces the timer, so the moment starts over.
+        self.reader.old_line_lit = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(crate::design::motion::SETTLE)
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                w.reader.old_line_lit = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+        true
+    }
+
     /// Where Delu's controls would be, a note still in the old format says why they are not,
     /// and converts when the person presses the button: never by itself.
     pub(crate) fn old_format_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        use crate::app::View;
         use crate::delu_graph::ui::atoms::c;
         use crate::delu_theme::Token;
         use gpui::{
             FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
             StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
         };
-        if self.view != View::Doc || self.history.is_some() || self.focus_mode.on() {
-            return None;
-        }
-        let id = self.current.clone()?;
-        let e = self.entries.iter().find(|e| e.id == id)?;
-        if e.meta.markdown || e.meta.local() || !e.meta.kind.is_doc() {
-            return None;
-        }
+        let id = self.old_format_note()?.id.clone();
         let phone = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let convert = self.can_become_markdown(&id);
         let line = div()
             .id("old-note-line")
             .debug_selector(|| "old-note-line".into())
+            .relative()
             .flex_none()
             .min_h(px(if phone { 56. } else { 36. }))
             .px(px(if phone { 14. } else { 20. }))
@@ -395,6 +420,14 @@ impl Workspace {
             .text_size(px(if phone { 13.5 } else { 12.5 }))
             .line_height(px(17.5))
             .text_color(c(Token::Ink2))
+            // under the words: the writer's highlight, for the moment after a Delu press
+            .children(self.reader.old_line_lit.is_some().then(|| {
+                div()
+                    .debug_selector(|| "old-note-flash".into())
+                    .absolute()
+                    .inset_0()
+                    .bg(c(Token::HlMark))
+            }))
             .child(
                 div()
                     .flex_1()
@@ -1100,6 +1133,7 @@ impl Workspace {
         self.reader.nothing_until = 0;
         self.reader.status_open = false;
         self.reader.stopped_open = false;
+        self.reader.old_line_lit = None;
     }
 
     /// True when the panel still holds another note's state (the open note
@@ -4996,6 +5030,9 @@ impl Workspace {
     ///   already standing there, so toggling it showed nothing).
     pub(crate) fn reader_toggle_margin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_soft_keyboard(window, cx);
+        if self.light_old_format_line(cx) {
+            return;
+        }
         let first = self
             .reader
             .cards
@@ -5051,6 +5088,9 @@ impl Workspace {
             return self.reader_toggle_margin(window, cx);
         }
         self.dismiss_soft_keyboard(window, cx);
+        if self.light_old_format_line(cx) {
+            return;
+        }
         // The phone's comments sheet: shut the open one, else open the
         // first note's, else the sheet alone (the bar's sentence at its
         // top, the Detached list under it): every tap opens something.

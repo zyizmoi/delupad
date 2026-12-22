@@ -871,19 +871,14 @@ fn files_take_undo(field: bool, doc_keys: bool) -> bool {
     !field && !doc_keys
 }
 
-/// Whether `label` is a note's creation step (the folders' 新建 Markdown / 新建文档), the only
+/// Whether `label` is a note's creation step (the folders' 新建文档), the only
 /// app-level undo that can delete words the writer typed.
 fn creates_a_note(label: &str) -> bool {
     // Both spellings: the label was fixed in the language of the step, which may have changed
     // before ⌘Z (the tr table's other language still names it).
     matches!(
         label,
-        "新建 Markdown"
-            | "New Markdown"
-            | "新建文档"
-            | "New document"
-            | "New note"
-            | "New child note"
+        "新建文档" | "New document" | "New note" | "New child note"
     )
 }
 
@@ -924,17 +919,14 @@ mod tests {
         pictured.blocks[0].kind = BlockKind::Divider;
         assert!(note_has_writing(&pictured, "Untitled"));
         // only a creation is guarded: a Restore's undo may take its note back to the 回收站
-        assert!(creates_a_note(crate::settings::tr(
-            "新建 Markdown",
-            "New Markdown"
-        )));
+        assert!(creates_a_note(crate::settings::tr("新建文档", "New note")));
         assert!(!creates_a_note(crate::settings::tr("恢复", "Restore")));
     }
     /// F20: a freshly created note's new labels must stay protected from ⌘Z; the old spellings
     /// still name records already in a user's history.
     #[core::prelude::v1::test]
     fn new_note_labels_are_creation_steps() {
-        for label in ["New note", "New child note", "New Markdown", "New document"] {
+        for label in ["New note", "New child note", "New document"] {
             assert!(creates_a_note(label), "{label} is a creation step");
         }
         assert!(!creates_a_note("Open note"));

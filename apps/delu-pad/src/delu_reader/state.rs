@@ -1140,6 +1140,8 @@ pub(crate) struct DeluReader {
     /// button opens the last state and Check me instead of an empty
     /// margin (PO-FINDINGS 77).
     pub(crate) status_open: bool,
+    /// The old-format line is lit (`light_old_format_line`): the timer that puts it out.
+    pub(crate) old_line_lit: Option<Task<()>>,
     /// Where the bar's status cluster was last drawn (the stopped popover
     /// hangs from it, measured each frame like the library menu's bounds).
     pub(crate) status_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -1248,6 +1250,7 @@ impl DeluReader {
             nothing_until: 0,
             stopped_open: false,
             status_open: false,
+            old_line_lit: None,
             status_bounds: Rc::new(RefCell::new(None)),
             consent_held: false,
             hold: None,

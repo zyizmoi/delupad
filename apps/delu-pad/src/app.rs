@@ -1123,7 +1123,7 @@ pub struct Workspace {
     /// Where the theme dropdown's button was drawn last frame.
     pub theme_anchor: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's language dropdown while open: the highlighted language.
-    /// 通用's other dropdowns (快捷新建, 网页搜索, 打开链接): the open one, and
+    /// 通用's other dropdowns (网页搜索, 打开链接): the open one, and
     /// where each button was drawn last frame.
     pub pref_menu: Option<crate::settings::PrefMenu>,
     pub pref_anchors:
@@ -3393,11 +3393,10 @@ impl Workspace {
         true
     }
 
-    /// ⌘N / the 文件 menu: create the 快捷新建 type (a fixed one, or the last
-    /// one made from the 新建 menu) in the current place.
+    /// ⌘N / the 文件 menu: a new note in the current place.
     pub fn new_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let parent = self.creation_parent();
-        self.create_doc(self.quick_markdown(parent.as_deref()), parent, window, cx);
+        self.create_doc(parent, window, cx);
     }
 
     /// One press makes one note (review round 1, F1): every New note button form
@@ -3477,13 +3476,7 @@ impl Workspace {
                 })
         };
         let title = crate::time::expand_date(p.quick_note_name.trim(), now);
-        self.create_titled(
-            self.quick_markdown(parent.as_deref()),
-            parent,
-            title.clone(),
-            window,
-            cx,
-        );
+        self.create_titled(parent, title.clone(), window, cx);
         self.quick_made = self.current.clone().map(|id| (id, title));
     }
 

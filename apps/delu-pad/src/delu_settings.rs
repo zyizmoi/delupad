@@ -4646,6 +4646,21 @@ fn button(id: &'static str, label: impl Into<SharedString>, h: f32) -> Stateful<
         )
 }
 
+/// A control of the key field that the keyboard reaches: its own tab stop, with the ring.
+fn key_stop(e: Stateful<Div>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let r = if td() { 10. } else { 6. };
+    crate::design::focus::control(e, r, false, false, true, window, cx)
+}
+
+/// Opens the key field for `p` and puts the caret in it.
+fn type_key(p: Provider, window: &mut Window, cx: &mut App) {
+    let ui = cx.global_mut::<ReaderUi>();
+    ui.editing = true;
+    ui.key_provider = Some(p);
+    let field = ui.field.clone();
+    window.focus(&field.focus_handle(cx), cx);
+}
+
 /// The one button face of Settings › Delu AI: "Add key" on a provider row, and every other
 /// button on the page. The caller makes it a control (focus, click).
 pub(crate) fn page_button(
@@ -5894,7 +5909,10 @@ impl Workspace {
         let single = advanced.then(|| self.single_features(shape.ai, cx));
         let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed_in_use, cx));
         let caps = advanced.then(|| self.reader_caps(&prefs, window, cx));
-        let privacy = advanced.then(|| self.privacy_block(&prefs, &secrets, window, cx));
+        // Where the block is drawn, when "What leaves this device" asked for it.
+        let leaves_at = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+        let privacy =
+            advanced.then(|| self.privacy_block(&prefs, &secrets, leaves_at.clone(), window, cx));
         // A switch that landed off-screen (a check answer, a probe) and a
         // "What leaves this device" ask put focus where the change is.
         let (focus_sentence, focus_leaves) = {
@@ -5908,9 +5926,17 @@ impl Workspace {
             let h = sentence_focus_handle(window, cx);
             window.on_next_frame(move |w, cx| w.focus(&h, cx));
         }
+        let reader_scroll = crate::design::scroll::handle("reader-page");
         if focus_leaves {
             let h = leaves_focus_handle(window, cx);
-            window.on_next_frame(move |w, cx| w.focus(&h, cx));
+            let scroll = reader_scroll.clone();
+            // The block is far down the page: once it is drawn, the page goes to it. Once, so
+            // the page still scrolls by hand afterwards.
+            window.on_next_frame(move |w, cx| {
+                w.focus(&h, cx);
+                scroll_into_view(&scroll, leaves_at.get());
+                w.refresh();
+            });
         }
         // Set up from the Connections list lands on the first provider (§5.3).
         if self.gx.line.focus_providers.take() {
@@ -5921,7 +5947,6 @@ impl Workspace {
                 crate::design::focus::show(window);
             });
         }
-        let reader_scroll = crate::design::scroll::handle("reader-page");
         // A Tab stop below the fold scrolls the page just enough to show it
         // whole, so its ring is never off-screen.
         scroll_focused_into_view(&reader_scroll, window, cx);
@@ -5988,6 +6013,7 @@ impl Workspace {
         &self,
         prefs: &ReaderPrefs,
         secrets: &Secrets,
+        at: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -6054,6 +6080,12 @@ impl Workspace {
             .holds(&leaves_focus_handle(window, cx))
             .id("reader-privacy-block")
             .debug_selector(|| "reader-privacy-block".into())
+            .relative()
+            .child(
+                canvas(move |b, _, _| at.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
             .mt(px(18.))
             .pt(px(14.))
             .border_t_1()
@@ -6120,28 +6152,32 @@ impl Workspace {
                         )
                         .on_click(cx.listener(|w, _, window, cx| w.open_network_guide(window, cx))),
                     )
-                    .children((p.is_remote() && prefs.is_confirmed()).then(|| {
-                        crate::design::focus::control(
-                            div()
-                                .id("privacy-forget")
-                                .debug_selector(|| "privacy-forget".into())
-                                .text_size(px(12.5))
-                                .text_color(ink(Token::Ink3))
-                                .cursor_pointer()
-                                .child("Take back permission"),
-                            4.,
-                            false,
-                            false,
-                            true,
-                            window,
-                            cx,
-                        )
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            w.set_pref(|prefs| prefs.reader.forget(), cx);
-                            // Forgetting consent ends any Undo offer.
-                            w.end_switch_offer(cx);
-                        }))
-                    })),
+                    .children(
+                        (p != Provider::NotConnected && prefs.is_confirmed()).then(|| {
+                            crate::design::focus::control(
+                                div()
+                                    .id("privacy-forget")
+                                    .debug_selector(|| "privacy-forget".into())
+                                    .text_size(px(12.5))
+                                    .text_color(ink(Token::Ink3))
+                                    .cursor_pointer()
+                                    .child("Take back permission"),
+                                4.,
+                                false,
+                                false,
+                                true,
+                                window,
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |w, _, _, cx| {
+                                    w.set_pref(|prefs| prefs.reader.forget(), cx);
+                                    // Forgetting consent ends any Undo offer.
+                                    w.end_switch_offer(cx);
+                                },
+                            ))
+                        }),
+                    ),
             );
         block.into_any_element()
     }
@@ -7026,47 +7062,47 @@ impl Workspace {
             }
         };
         let retry_field = field.clone();
-        let status =
-            line.map(|l| {
-                div()
-                    .id("reader-check-status")
-                    .debug_selector(|| "reader-check-status".into())
-                    .flex()
-                    .items_start()
-                    .gap(px(6.))
-                    .text_size(px(if td() { 13. } else { 12.5 }))
-                    .text_color(if good {
-                        ink(Token::Ink)
-                    } else {
-                        ink(Token::Ink3)
-                    })
-                    .when(good, |d| {
-                        d.child(div().flex_none().mt(px(2.)).child(glyph(
-                            "check",
-                            14.,
-                            ink(Token::Ink),
-                        )))
-                    })
-                    .when(matches!(check, Some(KeyCheck::Refused)), |d| {
-                        d.child(div().flex_none().mt(px(2.)).child(glyph(
-                            "delu-mark-error",
-                            14.,
-                            ink(Token::Ink),
-                        )))
-                    })
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            div()
-                                .debug_selector({
-                                    let sel = l.clone();
-                                    move || sel.clone()
-                                })
-                                .child(l),
-                        ),
-                    )
-                    .when(retry, |d| {
-                        d.child(button("reader-check-retry", "Try again", 34.).on_click(
-                            cx.listener(move |w, _, _, cx| {
+        let status = line.map(|l| {
+            div()
+                .id("reader-check-status")
+                .debug_selector(|| "reader-check-status".into())
+                .flex()
+                .items_start()
+                .gap(px(6.))
+                .text_size(px(if td() { 13. } else { 12.5 }))
+                .text_color(if good {
+                    ink(Token::Ink)
+                } else {
+                    ink(Token::Ink3)
+                })
+                .when(good, |d| {
+                    d.child(div().flex_none().mt(px(2.)).child(glyph(
+                        "check",
+                        14.,
+                        ink(Token::Ink),
+                    )))
+                })
+                .when(matches!(check, Some(KeyCheck::Refused)), |d| {
+                    d.child(div().flex_none().mt(px(2.)).child(glyph(
+                        "delu-mark-error",
+                        14.,
+                        ink(Token::Ink),
+                    )))
+                })
+                .child(
+                    div().flex_1().min_w_0().child(
+                        div()
+                            .debug_selector({
+                                let sel = l.clone();
+                                move || sel.clone()
+                            })
+                            .child(l),
+                    ),
+                )
+                .when(retry, |d| {
+                    d.child(
+                        key_stop(button("reader-check-retry", "Try again", 34.), window, cx)
+                            .on_click(cx.listener(move |w, _, _, cx| {
                                 if store_failed {
                                     // The store refused the save itself: try
                                     // again from the field's text. An empty
@@ -7084,10 +7120,10 @@ impl Workspace {
                                 } else {
                                     w.reader_start_key_check(p, cx);
                                 }
-                            }),
-                        ))
-                    })
-            });
+                            })),
+                    )
+                })
+        });
         // Wrong-service hint: the same oc_sk_ key type opens both OpenCode
         // rows, so a refusal may mean the workspace lacks the other plan
         // rather than a bad key. Offered as a possibility, with the switch.
@@ -7132,11 +7168,18 @@ impl Workspace {
                         .text_color(ink(Token::Ink2))
                         .child(terms),
                 )
-                .child(div().flex().child(
-                    button("reader-opt-in", "I have read the terms", 34.).on_click(cx.listener(
-                        |w, _, _, cx| w.set_pref(|p| p.reader.opencode_terms = true, cx),
-                    )),
-                ))
+                .child(
+                    div().flex().child(
+                        key_stop(
+                            button("reader-opt-in", "I have read the terms", 34.),
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.set_pref(|p| p.reader.opencode_terms = true, cx)
+                        })),
+                    ),
+                )
                 .into_any_element();
         }
         // "On this computer" has its own detail: the probe's answer, the custom
@@ -7161,7 +7204,7 @@ impl Workspace {
                 (None, true) => "Waiting for your browser\u{2026}",
                 (None, false) => "Sign in and use",
             };
-            let mut action = button("reader-signin", text, 34.);
+            let mut action = key_stop(button("reader-signin", text, 34.), window, cx);
             if desktop && !waiting {
                 let out = account.is_some();
                 action = action.on_click(cx.listener(move |w, _, _, cx| {
@@ -7205,7 +7248,12 @@ impl Workspace {
                             .items_center()
                             .gap(px(8.))
                             .child(
-                                button("reader-chatgpt-gotit", "Got it", 34.).on_click(
+                                key_stop(
+                                    button("reader-chatgpt-gotit", "Got it", 34.),
+                                    window,
+                                    cx,
+                                )
+                                .on_click(
                                     cx.listener(move |w, _, _, cx| {
                                         let who = who_card.clone().unwrap_or_default();
                                         w.set_pref(
@@ -7421,7 +7469,11 @@ impl Workspace {
                                         .child(chatgpt_limit_copy()),
                                 )
                                 .child(
-                                    button("reader-chatgpt-limit-link", "Manage usage", 34.)
+                                    key_stop(
+                                        button("reader-chatgpt-limit-link", "Manage usage", 34.),
+                                        window,
+                                        cx,
+                                    )
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.open_url(MANAGE_USAGE_URL)
                                         })),
@@ -7487,21 +7539,33 @@ impl Workspace {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            button("reader-remove-yes", "Remove", 34.).on_click(
-                                cx.listener(move |w, _, _, cx| w.reader_remove_key(p, cx)),
-                            ),
+                            key_stop(button("reader-remove-yes", "Remove", 34.), window, cx)
+                                .on_click(
+                                    cx.listener(move |w, _, _, cx| w.reader_remove_key(p, cx)),
+                                ),
                         )
                         .child(
-                            button("reader-remove-no", "Cancel", 34.).on_click(cx.listener(
-                                |_, _, _, cx| {
+                            key_stop(button("reader-remove-no", "Cancel", 34.), window, cx)
+                                .on_click(cx.listener(|_, _, _, cx| {
                                     cx.global_mut::<ReaderUi>().removing = false;
                                     cx.notify();
-                                },
-                            )),
+                                })),
                         ),
                 )
                 .into_any_element();
         }
+        // Tab landing on the empty field starts typing in it, as a click does.
+        let editing = editing || {
+            let tabbed = !p.is_local()
+                && !from_builtin
+                && shown_key_text(keyed, prefs.key_hint(p)).is_none()
+                && crate::design::focus::handle(&"reader-key".into(), window, cx)
+                    .is_focused(window);
+            if tabbed {
+                type_key(p, window, cx);
+            }
+            tabbed
+        };
         let face = if p.is_local() {
             input_face("reader-key")
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
@@ -7534,7 +7598,7 @@ impl Workspace {
             // Replace and Remove sit on the same line (the mockup). At
             // touch width the face takes its own line instead (below).
             let keyed_face = shown.is_some();
-            input_face("reader-key")
+            let face = input_face("reader-key")
                 .when(keyed_face && !td(), |d| d.flex_none())
                 .cursor_text()
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
@@ -7545,15 +7609,10 @@ impl Workspace {
                         .child(format!("Paste your {} key", p.name())),
                 })
                 .on_click(cx.listener(move |_, _, window, cx| {
-                    let f = {
-                        let ui = cx.global_mut::<ReaderUi>();
-                        ui.editing = true;
-                        ui.key_provider = Some(p);
-                        ui.field.clone()
-                    };
-                    window.focus(&f.focus_handle(cx), cx);
+                    type_key(p, window, cx);
                     cx.notify();
-                }))
+                }));
+            key_stop(face, window, cx)
         };
         let mut actions: Vec<AnyElement> = Vec::new();
         // While a save stands failed, the status line's Try again is the
@@ -7569,7 +7628,7 @@ impl Workspace {
                 "Connect and use"
             };
             actions.push(
-                button("reader-paste", paste_label, 34.)
+                key_stop(button("reader-paste", paste_label, 34.), window, cx)
                     .on_click(cx.listener(move |w, _, _, cx| {
                         // While editing, the button submits what was typed,
                         // exactly as Enter does. Otherwise it pastes the
@@ -7603,7 +7662,7 @@ impl Workspace {
         // computer, above) is the real answer, never a button that guesses.
         if keyed && !p.is_local() && !from_builtin {
             actions.push(
-                button("reader-remove", "Remove", 34.)
+                key_stop(button("reader-remove", "Remove", 34.), window, cx)
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.global_mut::<ReaderUi>().removing = true;
                         cx.notify();
@@ -7683,23 +7742,24 @@ impl Workspace {
                             .text_color(ink(Token::Ink2))
                             .child(body),
                     )
-                    .child(div().flex().child(
-                        button("reader-opencode-fallback", action, 34.).on_click(cx.listener(
-                            |w, _, _, cx| {
-                                w.set_pref(
-                                    |prefs| {
-                                        prefs.reader.set_model_for(
-                                            Provider::OpenCode,
-                                            delu_ai::OPENCODE_PAID_FALLBACK_MODEL,
-                                        );
-                                        prefs.reader.opencode_not_available = None;
-                                    },
-                                    cx,
-                                );
-                                cx.notify();
-                            },
-                        )),
-                    ))
+                    .child(
+                        div().flex().child(
+                            key_stop(button("reader-opencode-fallback", action, 34.), window, cx)
+                                .on_click(cx.listener(|w, _, _, cx| {
+                                    w.set_pref(
+                                        |prefs| {
+                                            prefs.reader.set_model_for(
+                                                Provider::OpenCode,
+                                                delu_ai::OPENCODE_PAID_FALLBACK_MODEL,
+                                            );
+                                            prefs.reader.opencode_not_available = None;
+                                        },
+                                        cx,
+                                    );
+                                    cx.notify();
+                                })),
+                        ),
+                    )
                     .into_any_element()
             });
         div()
@@ -9512,7 +9572,7 @@ impl Workspace {
             // The sentence's model menu: a compact bordered face, not a
             // full-width field (the provider beside it is plain text).
             // The model control is the shared select trigger (the same
-            // control as Last used in General), in the sentence and in
+            // control as Web search in General), in the sentence and in
             // the detail alike.
             div()
                 .id("reader-model")
@@ -10543,6 +10603,8 @@ impl Workspace {
                     "Off \u{b7} no passages from earlier notes are sent".to_owned()
                 } else if held || p == Provider::NotConnected {
                     String::new()
+                } else if p.is_local() {
+                    "A model on this computer only asks questions.".to_owned()
                 } else if !keyed {
                     "No key yet \u{b7} nothing sent".to_owned()
                 } else {

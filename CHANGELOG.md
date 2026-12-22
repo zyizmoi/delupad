@@ -27,6 +27,15 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Settings → Delu AI: a model on your computer that you haven't allowed yet now
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.
+- Settings → Delu AI: a model on your computer that you have allowed now offers
+  **Take back permission**, and no longer says it has no key.
+- On a phone, **What leaves this device** scrolls to the part it opens.
+- Tab reaches the key field and buttons of an open provider card.
+- The Delu button on an older note now highlights the line that explains it.
+- **New child note** is only offered in search where it works.
+- Undo after **New note** in a folder says "New note".
+- Settings → General no longer has **Quick new (⌘N)**: every new note is Markdown,
+  so it did nothing.
 - Getting started → **Open** works in a library that has folders but no notes.
 - The close button on the first Getting started screen is no longer hidden under
   the sample page.

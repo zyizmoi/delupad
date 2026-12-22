@@ -1286,7 +1286,7 @@ fn theme_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
     });
 }
 
-/// 通用's dropdown pickers share the menu exit. Quick new is the picker every platform draws:
+/// 通用's dropdown pickers share the menu exit. Web search is a picker every platform draws:
 /// Open links lists browsers only on macOS, and only the ones installed there.
 #[gpui::test]
 fn preference_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
@@ -1297,8 +1297,8 @@ fn preference_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
         .read_with(cx, |w, _| {
             *w.pref_anchors
                 .borrow()
-                .get("quick-new")
-                .expect("the Quick new picker is drawn")
+                .get("search-engine")
+                .expect("the Web search picker is drawn")
         })
         .center();
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));

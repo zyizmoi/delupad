@@ -4547,7 +4547,8 @@ fn what_leaves_this_device_scrolls_to_its_block(cx: &mut TestAppContext) {
     let page = cx.debug_bounds("reader-page").expect("the page");
     let block = cx.debug_bounds("reader-privacy-block").expect("opened");
     assert!(
-        block.top() >= page.top() && block.bottom() <= page.bottom(),
+        block.top() >= page.top()
+            && (block.bottom() <= page.bottom() || block.size.height > page.size.height),
         "{block:?} in {page:?}"
     );
 }
@@ -4591,4 +4592,30 @@ fn a_local_model_with_permission_can_take_it_back(cx: &mut TestAppContext) {
     assert!(!crate::settings::prefs().reader.is_confirmed());
     assert!(cx.debug_bounds("reader-status-review").is_some(), "Review");
     assert!(cx.debug_bounds("privacy-forget").is_none());
+}
+
+/// The same on a phone for Replace key: the field it opens is on screen.
+#[gpui::test]
+fn replace_key_on_a_phone_shows_the_field_it_opens(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    const PHONE: (f32, f32) = (390., 844.);
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, PHONE);
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, PHONE);
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(app, Provider::Anthropic, KeyCheck::Refused);
+    });
+    draw(cx, &ws, PHONE);
+    let link = cx.debug_bounds("reader-status-replace").expect("the link");
+    cx.simulate_click(link.center(), gpui::Modifiers::none());
+    draw(cx, &ws, PHONE);
+    draw(cx, &ws, PHONE);
+    let page = cx.debug_bounds("reader-page").expect("the page");
+    let field = cx.debug_bounds("reader-key").expect("the field");
+    assert!(
+        field.top() >= page.top() && field.bottom() <= page.bottom(),
+        "{field:?} in {page:?}"
+    );
 }

@@ -1563,29 +1563,6 @@ pub fn obsidian_setting(vault: &Path, key: &str) -> Option<serde_json::Value> {
     app.get(key).cloned()
 }
 
-/// Whether a new document in `dir` is best a Markdown file: the folder is in
-/// an Obsidian vault, or its own files are more Markdown than DocxXML.
-pub fn markdown_by_default(dir: &Path) -> bool {
-    if dir.ancestors().any(|d| d.join(".obsidian").fs_is_dir()) {
-        return true;
-    }
-    let (mut md, mut xml) = (0, 0);
-    for e in crate::vfs::read_dir(dir).into_iter().flatten().flatten() {
-        match e
-            .path()
-            .extension()
-            .and_then(|x| x.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("md") => md += 1,
-            Some("xml") => xml += 1,
-            _ => {}
-        }
-    }
-    md > xml
-}
-
 static EMBED_RE: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(r"!\[\[([^\[\]\r\n]+)\]\]").unwrap());
 
@@ -7234,31 +7211,6 @@ mod tests {
             "![|200](../a/x.png)"
         );
         let _ = crate::vfs::remove_dir_all(&v);
-    }
-
-    #[test]
-    fn new_documents_are_markdown_where_markdown_lives() {
-        let t = crate::vfs::temp_dir().join(format!("fdl-md-default-{}", uuid::Uuid::new_v4()));
-        for d in ["vault/.obsidian", "vault/sub", "mixed", "docs", "empty"] {
-            crate::vfs::create_dir_all(t.join(d)).unwrap();
-        }
-        for f in [
-            "mixed/a.md",
-            "mixed/b.md",
-            "mixed/c.xml",
-            "docs/a.xml",
-            "docs/b.md",
-            "docs/c.xml",
-        ] {
-            crate::vfs::write(t.join(f), "x").unwrap();
-        }
-        assert!(
-            markdown_by_default(&t.join("vault"))
-                && markdown_by_default(&t.join("vault/sub"))
-                && markdown_by_default(&t.join("mixed"))
-        );
-        assert!(!markdown_by_default(&t.join("docs")) && !markdown_by_default(&t.join("empty")));
-        let _ = crate::vfs::remove_dir_all(&t);
     }
 
     #[test]

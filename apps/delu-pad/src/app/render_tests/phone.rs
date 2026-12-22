@@ -127,7 +127,7 @@ fn in_app_open_and_new_note_take_the_editor_focus(cx: &mut TestAppContext) {
         editor_focused(&ws, cx),
         "redraws with no reopen leave the focus as found"
     );
-    ws.update_in(cx, |w, window, cx| w.create_doc(false, None, window, cx));
+    ws.update_in(cx, |w, window, cx| w.create_doc(None, window, cx));
     draw(cx, &ws, (390., 844.));
     assert!(editor_focused(&ws, cx), "a new note is focused for typing");
 }
@@ -487,15 +487,15 @@ fn phone_settings_menus_stay_inside_the_window(cx: &mut TestAppContext) {
         w.settings_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     });
-    // General's Quick new picker, the one every platform draws (Open links lists browsers only on macOS)
+    // General's Web search picker, one every platform draws (Open links lists browsers only on macOS)
     ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
     draw(cx, &ws, phone);
     let at = ws
         .read_with(cx, |w, _| {
             *w.pref_anchors
                 .borrow()
-                .get("quick-new")
-                .expect("the Quick new picker is drawn")
+                .get("search-engine")
+                .expect("the Web search picker is drawn")
         })
         .center();
     cx.simulate_click(at, gpui::Modifiers::none());
