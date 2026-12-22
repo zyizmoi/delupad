@@ -181,7 +181,7 @@ impl Workspace {
         // The slot is as tall as the row it holds, the bottom inset included (graph_view.rs
         // `gx_status`), or the row would be clipped under the gesture bar.
         let safe_bottom = if crate::delu_mobile::touch_targets() {
-            crate::delu_mobile::env(cx).safe.bottom
+            crate::delu_mobile::insets::under_page()
         } else {
             0.
         };

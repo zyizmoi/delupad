@@ -22,7 +22,24 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **A Delu Sync server you can run yourself.** One program and one folder, which
   keeps every library over a restart. [How to run it](docs/sync-server.md).
 
+### Fixed
+
+- Settings → Delu AI: a model on your computer that you haven't allowed yet now
+  asks for permission and offers **Review**, instead of saying it already sends
+  paragraphs.
+- Getting started → **Open** works in a library that has folders but no notes.
+- The close button on the first Getting started screen is no longer hidden under
+  the sample page.
+- Linux without a keyring, and on the web: a key kept only until you quit is no
+  longer shown as saved after a restart or a reload.
+- Linux: a keyring that starts while Delupad is open is used, unless a key is
+  already being kept until you quit.
+
 ### Changed
+
+- Linux without a keyring: Delupad says a key is kept until you quit, where you
+  enter it and on the provider's row, and no longer says such a key is saved. The
+  installer notes a missing keyring, and the [install guide](docs/beta/tester-guide.md) says how to get one.
 
 Delu Sync is still switched off in beta and web builds; the sync entries change
 the builds where it is on.
@@ -38,6 +55,35 @@ the builds where it is on.
 
 ### Fixed
 
+- **Android: swiping back from the screen's edge no longer slides the sidebar
+  in.** Only what Back is about to close moves with your finger.
+- **Check me always answers.** On a page Delu cannot read, it now says why in
+  one line instead of doing nothing.
+- A note opened while its folder was still loading could stay without Delu.
+- **New note in a folder's menu gets Delu.** The folder's "…" menu (and a
+  folder card's +) made a note in the old format, which Delu never reads. It
+  makes a Markdown note now.
+- On a phone, New note from a folder's menu closes the sidebar, so you see
+  the new note.
+- A note already in the old format says so, with a **Convert to Markdown**
+  button in the note. Nothing changes until you press it.
+- Child notes, copies and rescued text are Markdown too. An old-format note
+  keeps its format only where Markdown would drop something of it.
+- A new note named like a deleted or renamed one keeps Delu.
+- One oddly named file no longer turns Delu off for the whole library.
+- When a note cannot be created, the app says so, on a phone too.
+- **Android and iOS: buttons keep clear of the bottom gesture bar.** The dock, the
+  sidebar's foot, sheets, Getting started, the history panel and menus now stand
+  above it, with three-button navigation too.
+- **Phone on its side: the page keeps clear of the camera and the side button
+  bar**, and search stays above the keyboard.
+- **Phone: the keyboard no longer covers** the two answers on the "What Delu
+  sends" sheet.
+- **Android: dragging the history timeline no longer starts the back gesture.**
+- **Android: the clock and navigation buttons stay readable** in the dark look
+  after you change the navigation mode, or when Android rebuilds the screen.
+- **Phone: the comment sheet reaches the bottom of the screen** instead of
+  floating above the gesture bar.
 - **Phone: the keyboard toolbar's + no longer eats the word you are typing.** It
   put a "/" in place of a word the keyboard was still finishing. Right after a
   word it left a "/" and showed no menu; it now always opens the block menu.

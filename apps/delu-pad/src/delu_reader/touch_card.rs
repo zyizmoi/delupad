@@ -3,6 +3,7 @@
 //! same content from a [`Card`]: kind row, the words, earlier-note wells for a contradiction, the
 //! Argue-back thread, the reply field and the four actions.
 
+use crate::nav_history::BackLayer;
 use delu_annot::State;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -23,12 +24,6 @@ fn ink(t: Token) -> Hsla {
 const SHEET_PAD: f32 = 18.;
 /// The least room under the sheet's last row (mockup `.sheet`).
 const SHEET_FOOT: f32 = 14.;
-
-/// The room under the sheet's last row: 6 px past the bottom inset (mockup `.sheet.is-safe`),
-/// never less than the plain sheet's.
-fn sheet_foot(safe_b: f32) -> f32 {
-    (safe_b + 6.).max(SHEET_FOOT)
-}
 
 /// The sheet's close: a 16 px glyph in a 44 px touch target.
 const CLOSE_GLYPH: f32 = 16.;
@@ -1009,11 +1004,9 @@ impl MarginView {
         cx: &mut Context<Self>,
     ) -> Open {
         let env = crate::delu_mobile::env(cx);
-        let vis = window.fully_visible_bounds();
-        let vh = f32::from(vis.bottom())
-            .min(env.size.1 - env.keyboard)
-            .max(200.);
-        let (vw, safe_b) = (env.size.0, env.safe.bottom);
+        // the sheet ends at the screen's edge (or the keyboard's); its foot clears the bars
+        let vh = (env.size.1 - env.keyboard).max(200.);
+        let vw = env.size.0;
         let selected = self
             .ws
             .upgrade()
@@ -1084,7 +1077,7 @@ impl MarginView {
             .shadow(crate::design::shadow::popover())
             .px(px(SHEET_PAD))
             .pt(px(8.))
-            .pb(px(sheet_foot(safe_b)))
+            .pb(px(crate::delu_mobile::insets::page_foot(SHEET_FOOT)))
             .text_size(px(15.))
             // Item 63: at 85% the sheet covered the writing, so there was
             // no way to select the new words while it was open. At 62%
@@ -1254,14 +1247,11 @@ impl MarginView {
         };
         if compact {
             let env = crate::delu_mobile::env(cx);
-            let vis = window.fully_visible_bounds();
             // the sheet's bottom edge sits above the on-screen keyboard, not at the window's
             // bottom edge behind it (QA3/F03: the peek sheet's Delete hid under Gboard and
-            // its taps landed in the text; the full sheet already used the visible bounds)
-            let vis_bottom = f32::from(vis.bottom())
-                .min(env.size.1 - env.keyboard)
-                .max(200.);
-            let (vw, vh) = (env.size.0, vis_bottom);
+            // its taps landed in the text). With no keyboard it is the screen's edge: the sheet's
+            // fill runs under the navigation bar and its foot keeps the last row clear.
+            let (vw, vh) = (env.size.0, (env.size.1 - env.keyboard).max(200.));
             let full = replying || (editing && c.is_own());
             let gone = c.state == State::Dismissed;
             // Glyph tabs (design-notes §11.4/§11.5): 48 px hit height, and the strip scrolls
@@ -1354,7 +1344,6 @@ impl MarginView {
                 now,
                 cx,
             );
-            let safe_b = env.safe.bottom;
             let (detached_items, detached_open) = detached;
             let has_head = self.sheet_has_head(cx);
             let close = (!has_head).then(|| self.sheet_close(false, cx));
@@ -1371,7 +1360,11 @@ impl MarginView {
                 .shadow(crate::design::shadow::popover())
                 .px(px(SHEET_PAD))
                 .pt(px(8.))
-                .pb(px(if full { SHEET_FOOT } else { sheet_foot(safe_b) }))
+                .pb(px(if full {
+                    SHEET_FOOT
+                } else {
+                    crate::delu_mobile::insets::page_foot(SHEET_FOOT)
+                }))
                 .text_size(px(15.))
                 .overflow_hidden()
                 .child(
@@ -1448,8 +1441,11 @@ impl MarginView {
             // back to — the card swipe is its drag).
             let back_dy = if crate::design::motion::animating() {
                 let h = heights.borrow().get(&c.id).copied().unwrap_or(0.);
-                window
-                    .back_progress()
+                self.ws
+                    .upgrade()
+                    .and_then(|ws| {
+                        ws.update(cx, |w, cx| w.back_follow(BackLayer::Card, window, cx))
+                    })
                     .map_or(0., |p| crate::delu_mobile::sheet::back_dy(p, h))
             } else {
                 0.

@@ -13,6 +13,7 @@
 
 use super::base::{element, icon, label, under};
 use super::{G, color, geo, shadow};
+use crate::delu_mobile::insets;
 use crate::design::focus::HoldsFocus as _;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -46,8 +47,9 @@ pub fn hang(b: Bounds<Pixels>, align: Align, menu_h: Option<f32>) -> (Point<Pixe
     } else {
         b.right()
     };
-    let below = f32::from(vh - b.bottom()) - SIDE_OFFSET - EDGE;
-    let above = f32::from(b.top()) - SIDE_OFFSET - EDGE;
+    let edges = insets::margin(EDGE);
+    let below = f32::from(vh - b.bottom() - edges.bottom) - SIDE_OFFSET;
+    let above = f32::from(b.top() - edges.top) - SIDE_OFFSET;
     let up = match menu_h {
         Some(h) => h > below && (h <= above || above > below),
         None => below < 160. && above > below,
@@ -88,7 +90,7 @@ pub fn beside(menu: Bounds<Pixels>, gap: f32, left: bool) -> Anchored {
         .attach(menu, corner)
         .anchor(anchor)
         .offset(point(px(dx), px(0.)))
-        .snap_to_window_with_margin(px(EDGE))
+        .snap_to_window_with_margin(insets::margin(EDGE))
 }
 
 /// `beside` for a submenu `el` drawn in its menu's `relative()` parent, the menu `menu_w` wide at the
@@ -113,9 +115,12 @@ pub fn beside_in(menu_w: f32, top: f32, gap: f32, el: impl IntoElement) -> AnyEl
 /// the window's edge (for `Popover::fit`).
 pub fn room(pos: Point<Pixels>, corner: Anchor) -> f32 {
     let vh = viewport();
+    let edges = insets::margin(EDGE);
     match corner {
-        Anchor::BottomLeft | Anchor::BottomRight | Anchor::BottomCenter => f32::from(pos.y) - EDGE,
-        _ => f32::from(vh - pos.y) - EDGE,
+        Anchor::BottomLeft | Anchor::BottomRight | Anchor::BottomCenter => {
+            f32::from(pos.y - edges.top)
+        }
+        _ => f32::from(vh - pos.y - edges.bottom),
     }
     .max(ROW_H_MIN)
 }
@@ -132,7 +137,8 @@ pub fn set_viewport(window: &Window) {
 }
 /// The widest a menu may be: the window's width less `EDGE` on each side.
 pub fn room_w() -> f32 {
-    VIEWPORT_W.with(|v| v.get()) - 2. * EDGE
+    let edges = insets::margin(EDGE);
+    VIEWPORT_W.with(|v| v.get()) - f32::from(edges.left + edges.right)
 }
 fn viewport() -> Pixels {
     px(VIEWPORT.with(|v| v.get()))

@@ -59,7 +59,7 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 - State facts, not feelings: "read to ¶5 · 4 notes · 1 open point", "saved", "266 words".
 - Status is lower case and set in mono: "reader idle · reads again when you finish a paragraph", "edited 2 min ago".
 - Separate facts with a middle dot and spaces (" · ").
-- Say where data is and where it goes, by platform: "Your key lives in the macOS Keychain, never in your notes folder." On Android it says "Android Keystore". On the web it says the key is kept for this session.
+- Say where data is and where it goes, by platform: "Your key lives in the macOS Keychain, never in your notes folder." On Android it says "Android Keystore". On the web it says the key is kept for this session. A key or sign-in that goes at quit says so where it is typed ("Key kept until you quit") and on its provider's closed row (" · kept until you quit", or "Kept until you quit" on a second line on a phone; it stays whole while the model name shortens). An open row leaves it to the card.
 - Be honest about mocks and limits: "Key works (mock check: no network call was made)." "Battery status is not available here, so it counts as plugged in."
 - Never use git terms, model jargon or blame in user-facing text.
 - Dates are short: "2 min ago", "yesterday", "3 days ago", "14 Mar", "Dec 2026".
@@ -637,7 +637,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 
 **Selection by touch.** The app draws its own selection (neutral `--sel`), two handles in the caret colour, and a selection bar (48 high, radius 14, pop shadow) 22 px above the selection. Order: **Highlight**, **Note**, Copy, Copy all, then the rest. Copy all copies the whole note in Copy's formats, identical to Copy with everything selected (a Markdown note's `# Title` line is its first block, so it rides along there too), and leaves the selection where it was. At 360 px wide the bar holds Copy all by showing Highlight's pear tile without its word; every target stays 48.
 
-**Safe areas.** The app draws edge to edge. `--paper` (or `--paper-2` in the library) runs under the system bars. Controls and text stay inside the insets. Bottom bars add the bottom inset below their content (34 on a phone with a home indicator, 20 on a tablet). In landscape, side insets are added to the page padding. Rotation is a resize: the caret block, open note and scroll position are kept.
+**Safe areas.** The app draws edge to edge. `--paper` (or `--paper-2` in the library) runs under the system bars. Controls and text stay inside the insets (system bars and cutout). Whatever ends at the bottom edge (dock, drawer foot, sheet, card, menu) keeps **8 between its lowest control and the bottom inset**: its own padding, or the inset plus 8 when that is more (8 with no inset, 32 over a 24 gesture bar, 56 over a 48 button bar). Fills still run to the edge, and a list scrolls its last row clear. A sideways drag (the history timeline) also starts outside the system's back-swipe strips; a tap may sit inside them. In landscape, side insets are added to the page padding. With the keyboard up, sheets and search stand on it. Rotation is a resize: the caret block, open note and scroll position are kept.
 
 **Keyboard toolbar.** A 48 px toolbar sits on the on-screen keyboard while the caret is in the note. `--paper-2`, top hairline. It scrolls sideways; the right-hand group is fixed.
 

@@ -88,7 +88,8 @@ fn ime_bottom_pixels<'local>(env: &mut Env<'local>, activity: &JObject<'local>) 
 }
 
 /// What the system covers, in logical pixels: the status and navigation bars and the display
-/// cutout (`safe_area`), and the soft keyboard (`ime`).
+/// cutout (`safe_area`), the soft keyboard (`ime`) and the strips whose swipes it takes
+/// (`system_gestures`).
 ///
 /// The activity is edge to edge, so the surface lies under all of these and the app pads
 /// itself. From API 30 the typed insets are read; before that the deprecated
@@ -113,7 +114,8 @@ fn query_window_insets(app: &AndroidApp, scale_factor: f32) -> Result<gpui::Wind
         if root.is_null() {
             return Ok(gpui::WindowInsets::default());
         }
-        let (safe, ime) = if sdk_int(env)? >= 30 {
+        // delu: the system gesture strips are read with the rest.
+        let (safe, ime, gestures) = if sdk_int(env)? >= 30 {
             let type_class = env
                 .find_class(jni_str!("android/view/WindowInsets$Type"))
                 .context("FindClass WindowInsets$Type")?;
@@ -126,9 +128,11 @@ fn query_window_insets(app: &AndroidApp, scale_factor: f32) -> Result<gpui::Wind
             let bars = mask(jni_str!("systemBars"))?;
             let cutout = mask(jni_str!("displayCutout"))?;
             let ime_mask = mask(jni_str!("ime"))?;
+            let gesture_mask = mask(jni_str!("systemGestures"))?;
             (
                 typed_insets(env, &root, bars | cutout)?,
                 typed_insets(env, &root, ime_mask)?,
+                typed_insets(env, &root, gesture_mask)?,
             )
         } else {
             let mut side = |name: &jni::strings::JNIStr| -> Result<i32> {
@@ -145,6 +149,7 @@ fn query_window_insets(app: &AndroidApp, scale_factor: f32) -> Result<gpui::Wind
                     side(jni_str!("getSystemWindowInsetBottom"))?,
                 ],
                 [0; 4],
+                [0; 4],
             )
         };
         let edges = |[left, top, right, bottom]: [i32; 4]| gpui::Edges {
@@ -156,6 +161,7 @@ fn query_window_insets(app: &AndroidApp, scale_factor: f32) -> Result<gpui::Wind
         Ok(gpui::WindowInsets {
             safe_area: edges(safe),
             ime: edges(ime),
+            system_gestures: edges(gestures),
             ..Default::default()
         })
     })

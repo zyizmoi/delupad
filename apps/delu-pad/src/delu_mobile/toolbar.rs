@@ -163,6 +163,9 @@ fn key_button(
         .font_weight(gpui::FontWeight::BOLD)
         .text_size(px(17.))
         .on_click(move |_, window, cx| press(k, window, cx));
+    if k == ToolKey::HideKeyboard {
+        b = b.debug_selector(|| "tb-hide".into());
+    }
     b = match k {
         ToolKey::Bold => b.child("B"),
         ToolKey::Italic => b
@@ -325,6 +328,7 @@ pub(crate) fn toolbar(
             let p = press.clone();
             div()
                 .id("tb-check")
+                .debug_selector(|| "tb-check".into())
                 .flex_none()
                 .h(px(36.))
                 .mx(px(6.))
@@ -372,6 +376,9 @@ pub(crate) fn toolbar(
         .h(px(HEIGHT))
         .flex()
         .items_center()
+        // on its side the bar runs under the cutout and a side bar; the keys stay clear of them
+        .pl(px(super::insets::safe().left))
+        .pr(px(super::insets::safe().right))
         .bg(delu::color(Token::Paper2))
         .border_t_1()
         .border_color(delu::color(Token::Rule))

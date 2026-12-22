@@ -853,11 +853,9 @@ impl SharedStore {
         self.on_res(id, |s| s.save(id, doc))
             .map(|m| self.as_row(id, m))
     }
-    pub fn create(&mut self) -> Result<(String, Document)> {
-        self.put(None, |s, _| s.create())
-    }
-    pub fn create_from(&mut self, doc: &Document) -> Result<String> {
-        self.put(None, |s, _| s.create_from(doc))
+    /// A copy of a note, at the top ([`delu_doc::store::Store::create_copy`]).
+    pub fn create_copy(&mut self, doc: &Document, from_markdown: bool) -> Result<String> {
+        self.put(None, |s, _| s.create_copy(doc, from_markdown, None))
     }
     pub fn size_of(&self, id: &str, doc: &Document) -> u64 {
         self.on(id, |s| s.size_of(id, doc)).unwrap_or(0)
@@ -1318,12 +1316,6 @@ impl SharedStore {
         self.follow();
         self.0.borrow_mut().tops.store(key).map(|s| s.tree_writer())
     }
-    pub fn set_parent(&mut self, id: &str, parent: Option<&str>) -> Result<Meta> {
-        self.same_top(id, parent)?;
-        let parent = self.real_parent(parent);
-        self.on_res(id, |s| s.set_parent(id, parent))
-            .map(|m| self.as_row(id, m))
-    }
     /// A move in one top-level folder (`set_parent`, `move_in_tree`); between two, `move_across`.
     pub fn same_top(&self, id: &str, parent: Option<&str>) -> Result<()> {
         // With top-level folders as rows, the very top is no top-level folder's: nothing goes there.
@@ -1346,9 +1338,6 @@ impl SharedStore {
     pub fn is_markdown(&self, id: &str) -> bool {
         self.on(id, |s| s.is_markdown(id)).unwrap_or(false)
     }
-    pub fn create_markdown(&mut self, doc: &Document, front: &str) -> Result<String> {
-        self.put(None, |s, _| s.create_markdown(doc, front))
-    }
     pub fn create_markdown_in(
         &mut self,
         doc: &Document,
@@ -1357,12 +1346,9 @@ impl SharedStore {
     ) -> Result<String> {
         self.put(parent, |s, parent| s.create_markdown_in(doc, front, parent))
     }
-    pub fn create_from_in(&mut self, doc: &Document, parent: Option<&str>) -> Result<String> {
-        self.put(parent, |s, parent| s.create_from_in(doc, parent))
-    }
     /// A child page of document `id` (#357): `id` becomes its folder's 正文, in its own top-level folder.
     pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> {
-        self.on_res(id, |s| s.create_child(id, doc))
+        self.on_res(id, |s| s.create_child(id, doc, true))
     }
     /// A top-level folder's own row is a folder, never a 正文: it takes no child page this way.
     pub fn can_have_children(&self, id: &str) -> bool {

@@ -26,6 +26,8 @@ mod check_nav;
 #[path = "render_tests/comment_undo.rs"]
 mod comment_undo;
 
+mod creation;
+
 mod drag;
 
 mod drafts;
@@ -94,6 +96,7 @@ mod phone_selection;
 
 mod reader_buttons;
 mod reflow;
+mod safe_areas;
 
 #[cfg(feature = "devtools")]
 mod region_counts;

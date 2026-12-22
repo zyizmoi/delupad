@@ -7,6 +7,7 @@
 //! mode (`Editor::set_preview`) and `flush` refuses while a preview is up.
 
 use crate::app::{HEADER_H, Workspace};
+use crate::delu_mobile::insets;
 use crate::design::{
     Button, ButtonSize, Popover, SCRUBBER_H, ScrubTick, Scrubber, Segment, Segmented,
     fraction_for_index, menu as dmenu, nearest_tick,
@@ -25,6 +26,8 @@ use std::path::PathBuf;
 /// The drawer sits inside the note, flush with its right edge.
 pub const DRAWER_W: f32 = 300.;
 pub const BANNER_H: f32 = 40.;
+/// The drawer head's side padding: where its title and timeline start and end.
+const HEADER_PAD: f32 = 14.;
 /// The compact (phone-width) banner stacks the title over its buttons and the
 /// drawer starts below it, so Restore this version is not buried under the
 /// drawer (the wide banner reserves DRAWER_W at its right; at phone width that
@@ -2206,7 +2209,8 @@ impl Workspace {
                     crate::localized_format!("{}（{}）", "{} ({})", base, tag)
                 };
                 doc.title = crate::model::RichText::plain(title);
-                match self.store.create_from(&doc) {
+                let from_markdown = self.store.is_markdown(&id);
+                match self.store.create_copy(&doc, from_markdown) {
                     Ok(new) => {
                         self.entries.set(self.store.list());
                         self.sort();
@@ -2711,7 +2715,7 @@ impl Workspace {
             .flex_none()
             .pt(px(14.))
             .pb(px(8.))
-            .px(px(14.))
+            .px(px(HEADER_PAD))
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -2736,31 +2740,38 @@ impl Workspace {
                     ),
             )
             .when(show_track, |d| {
+                // a sideways drag from the thumb must not start in the system's back strip: the
+                // drawer's own margin and the header's padding already give the rest
+                let edge = insets::room(insets::safe().right, 8.) + HEADER_PAD;
+                let clear = (insets::drag_sides().1 - edge).max(0.);
                 d.child(
-                    Scrubber::new("history-scrub", track_ticks.clone(), track_pos)
-                        .compact()
-                        .debug_selector("history-scrub-drawer")
-                        .label_at(track_label)
-                        .end_labels(track_oldest.clone(), "Now")
-                        .on_drag({
-                            let l =
-                                cx.listener(|w, v: &f32, window, cx| w.scrub_to(*v, window, cx));
-                            move |v: f32, window, cx| l(&v, window, cx)
-                        })
-                        .on_release({
-                            let l = cx
-                                .listener(|w, v: &f32, window, cx| w.scrub_release(*v, window, cx));
-                            move |v: f32, window, cx| l(&v, window, cx)
-                        })
-                        .on_hover({
-                            let l = cx.listener(|w, v: &Option<f32>, _, cx| {
-                                if let Some(h) = w.history.as_mut() {
-                                    h.scrub_hover = *v;
-                                }
-                                cx.notify();
-                            });
-                            move |v: Option<f32>, window, cx| l(&v, window, cx)
-                        }),
+                    div().pr(px(clear)).child(
+                        Scrubber::new("history-scrub", track_ticks.clone(), track_pos)
+                            .compact()
+                            .debug_selector("history-scrub-drawer")
+                            .label_at(track_label)
+                            .end_labels(track_oldest.clone(), "Now")
+                            .on_drag({
+                                let l = cx
+                                    .listener(|w, v: &f32, window, cx| w.scrub_to(*v, window, cx));
+                                move |v: f32, window, cx| l(&v, window, cx)
+                            })
+                            .on_release({
+                                let l = cx.listener(|w, v: &f32, window, cx| {
+                                    w.scrub_release(*v, window, cx)
+                                });
+                                move |v: f32, window, cx| l(&v, window, cx)
+                            })
+                            .on_hover({
+                                let l = cx.listener(|w, v: &Option<f32>, _, cx| {
+                                    if let Some(h) = w.history.as_mut() {
+                                        h.scrub_hover = *v;
+                                    }
+                                    cx.notify();
+                                });
+                                move |v: Option<f32>, window, cx| l(&v, window, cx)
+                            }),
+                    ),
                 )
             })
             .child(
@@ -2861,6 +2872,7 @@ impl Workspace {
                 Button::outline("history-snapshot")
                     .sized(ButtonSize::Tool)
                     .label(crate::settings::tr("保存当前版本", "Save a version"))
+                    .debug_selector(|| "history-snapshot".into())
                     .on_click(cx.listener(|w, _, window, cx| w.save_version_now(window, cx))),
             )
             .child(div().flex_1())
@@ -2889,20 +2901,17 @@ impl Workspace {
         let top = if self.preview.is_some()
             && f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX
         {
-            f32::from(window.insets().safe_area.top)
-                + crate::shell::chrome::bar_h()
-                + compact_banner_h(h.shows_track())
-                + 8.
+            crate::shell::chrome::bar_h() + compact_banner_h(h.shows_track()) + 8.
         } else {
             HEADER_H + 8.
-        };
+        } + insets::safe().top;
         Some(
             Popover::new("history-drawer")
                 .debug_selector("history-drawer")
                 .absolute()
                 .top(px(top))
-                .right(px(8.))
-                .bottom(px(8.))
+                .right(px(insets::room(insets::safe().right, 8.)))
+                .bottom(px(insets::foot(8.)))
                 .w(px(DRAWER_W))
                 .flex()
                 .flex_col()
