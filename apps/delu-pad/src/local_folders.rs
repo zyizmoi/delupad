@@ -679,7 +679,7 @@ impl Workspace {
                 anchored()
                     .anchor(m.corner)
                     .position(pos)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
                     .child(menu.fit(crate::design::room(pos, m.corner))),
             )
             .with_priority(2)

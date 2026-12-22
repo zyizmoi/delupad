@@ -171,7 +171,6 @@ fn bottom_bar_stills() -> AnyElement {
             "",
             0,
             None,
-            34.,
             390.,
             0.,
             false,
@@ -184,7 +183,6 @@ fn bottom_bar_stills() -> AnyElement {
             "reading",
             0,
             None,
-            34.,
             390.,
             0.,
             false,
@@ -373,7 +371,7 @@ impl Render for MobileDemo {
         let drag_now = self.drag.max(0.) + springing.unwrap_or(0.);
         let sheet = self.sheet_open.then(|| {
             div().absolute().left_0().w_full().bottom_0().child(
-                BottomSheet::new().height(sheet_h).drag(drag_now).safe_bottom(env.safe.bottom)
+                BottomSheet::new().height(sheet_h).drag(drag_now)
                     .handle(div().relative().w_full().child(grab_handle()).child(drag_strip(start, on_drag)))
                     .child(div().pt(px(6.)).flex().flex_col().gap(px(8.))
                         .child(div().font_weight(gpui::FontWeight::BOLD).text_color(delu::color(Token::Ink)).child("Fallacy \u{b7} appeal to motive"))
