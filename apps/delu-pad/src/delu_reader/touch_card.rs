@@ -3,6 +3,7 @@
 //! same content from a [`Card`]: kind row, the words, earlier-note wells for a contradiction, the
 //! Argue-back thread, the reply field and the four actions.
 
+use crate::nav_history::BackLayer;
 use delu_annot::State;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -1448,8 +1449,11 @@ impl MarginView {
             // back to — the card swipe is its drag).
             let back_dy = if crate::design::motion::animating() {
                 let h = heights.borrow().get(&c.id).copied().unwrap_or(0.);
-                window
-                    .back_progress()
+                self.ws
+                    .upgrade()
+                    .and_then(|ws| {
+                        ws.update(cx, |w, cx| w.back_follow(BackLayer::Card, window, cx))
+                    })
                     .map_or(0., |p| crate::delu_mobile::sheet::back_dy(p, h))
             } else {
                 0.

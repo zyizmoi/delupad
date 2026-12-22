@@ -95,6 +95,9 @@ pub(crate) struct MobileUi {
     /// Android Back enablement last pushed to the platform (delu 0151): `None` until the
     /// first sync, so install always sends once.
     pub(crate) back_enabled: Option<bool>,
+    /// A predictive Back gesture in flight: the test platform has none of its own.
+    #[cfg(test)]
+    pub(crate) test_back_progress: Option<f32>,
     /// The drawer was open at the last frame: it opens onto the current note's row once.
     pub(crate) drawer_shown: bool,
     /// The drawer is in its first frame of opening.

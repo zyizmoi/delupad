@@ -8,6 +8,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Fixed
+
+- **Android: swiping back from the screen's edge no longer slides the sidebar
+  in.** Only what Back is about to close moves with your finger.
+- **Check me always answers.** On a page Delu cannot read, it now says why in
+  one line instead of doing nothing.
+- A note opened while its folder was still loading could stay without Delu.
+
 ## [0.2.0-beta.5] - 2026-12-21
 
 *This build replaces `0.2.0-beta.4` (its stamp in Settings → About should read `0.2.0-beta.5` followed by the build time; please include it in every bug report).*

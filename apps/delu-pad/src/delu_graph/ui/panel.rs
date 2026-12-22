@@ -4,6 +4,7 @@
 //! the whole-library Graph page (the panel's mini-graph is gone). Not related and Undo too.
 
 use crate::design::focus::HoldsFocus as _;
+use crate::nav_history::BackLayer;
 use delu_graph::{EdgeType, Endpoint, Hop, NoteKey};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -2304,10 +2305,11 @@ impl Workspace {
         // its progress through its own height (62% of the window); Motion Off never
         // follows. Without a gesture the sheet keeps its bottom-anchored placement.
         let back_top = if sheet && crate::design::motion::animating() {
-            window.back_progress().map(|p| {
-                let vh = f32::from(window.viewport_size().height);
-                vh * (1. - 0.62) + crate::delu_mobile::sheet::back_dy(p, vh * 0.62)
-            })
+            self.back_follow(BackLayer::Connections, window, cx)
+                .map(|p| {
+                    let vh = f32::from(window.viewport_size().height);
+                    vh * (1. - 0.62) + crate::delu_mobile::sheet::back_dy(p, vh * 0.62)
+                })
         } else {
             None
         };
@@ -2766,6 +2768,14 @@ impl Workspace {
         false
     }
 
+    /// The Connections panel is up as a sheet over the open note.
+    pub(crate) fn connections_sheet_up(&self, window: &Window) -> bool {
+        self.view == crate::app::View::Doc
+            && self.gx.note_connections
+            && self.reader.path.is_some()
+            && self.gx_panel_is_sheet(window)
+    }
+
     /// Esc closes the Connections sheet before the note behind it: the sheet is the top layer, so a
     /// block selection is cleared only on the next Esc (QA 52 F4). True when it closed one.
     pub(crate) fn close_connections_sheet(
@@ -2773,11 +2783,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.view == crate::app::View::Doc
-            && self.gx.note_connections
-            && self.reader.path.is_some()
-            && self.gx_panel_is_sheet(window)
-        {
+        if self.connections_sheet_up(window) {
             if self.gx_esc_preview(cx) {
                 return true;
             }
