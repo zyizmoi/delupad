@@ -1344,7 +1344,8 @@ fn a_platform_paste_keeps_headings_lists_and_formulas(cx: &mut TestAppContext) {
     );
 }
 
-/// A formula in the plain copy keeps the formatted copy's headings and lists, and is a formula.
+/// A formula in the plain copy keeps the formatted copy's headings and lists, and is a formula
+/// (`platform_paste` lists a block's formulas after its words).
 #[gpui::test]
 fn a_paste_with_a_formula_keeps_headings_and_lists(cx: &mut TestAppContext) {
     use crate::model::BlockKind;
@@ -1359,7 +1360,7 @@ fn a_paste_with_a_formula_keeps_headings_and_lists(cx: &mut TestAppContext) {
                 (BlockKind::Bullet, b),
                 (BlockKind::Ordered { .. }, c),
                 (BlockKind::Text, d),
-            ] if a == "Shopping" && b == "Pears" && c == "Wash them" && d.ends_with("[x^2] here.")
+            ] if a == "Shopping" && b == "Pears" && c == "Wash them" && d == "The area is  here. [x^2]"
         ),
         "{blocks:?}"
     );
