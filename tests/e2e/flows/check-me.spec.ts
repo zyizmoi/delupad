@@ -1,8 +1,7 @@
-import { expect, test } from '@playwright/test';
-import { click, comments, newNote, note, open } from '../support/app';
-import { fakeAi } from '../support/fake-ai';
+import { checkMe, click, comments, newNote, note } from '../support/app';
+import { expect, open, test } from '../support/test';
 
-test('Check me shows a comment that can be answered and accepted', async ({ page, context, baseURL }) => {
+test('Check me shows a comment that can be answered and accepted', async ({ page, ai, library }) => {
   const comment = {
     quote: 'counted gulls',
     title: 'Why gulls?',
@@ -10,12 +9,14 @@ test('Check me shows a comment that can be answered and accepted', async ({ page
     question: 'What did counting them give you?',
   };
   const answer = 'What would you tell someone who saw none?';
-  const ai = await fakeAi(context, new URL(baseURL!).origin, { comments: [comment], reply: answer });
-  await open(page);
+  ai.comments = [comment];
+  ai.reply = answer;
+  await open(page, { provider: true });
+  library.touched('Essays/Rain on the ferry.md');
   const paragraph = 'The deck was empty, so I stood by the rail and counted gulls.';
   await newNote(page, 'Rain on the ferry', paragraph);
 
-  await click(page, 'reader-check');
+  await checkMe(page);
   await click(page, 'consent-turn-on');
   await expect.poll(() => comments(page)).toMatchObject([
     { state: 'Open', title: comment.title, quote: comment.quote, body: comment.body },

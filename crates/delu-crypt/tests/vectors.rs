@@ -12,7 +12,7 @@ use delu_crypt::{
     generate_wrap_secret, manual_pair_key, nonce_text, open, open_join, open_slot,
     open_vault_key_at_epoch, open_wrap, pair_key, seal, seal_join, seal_key_chain_link, seal_slot,
     seal_wrap, sign_enrolment, sign_request, signing_public_bytes, verify_enrolment,
-    verify_request, wrap_public_bytes, wrap_vault_key,
+    verify_request, verify_wrap_signature, wrap_public_bytes, wrap_vault_key,
 };
 use delu_ports::SequenceRandomSource;
 
@@ -26,7 +26,10 @@ const ENROL_SIG: &str = "bda93ad46370351c8425bbaa4e27f72237c8fb787b2a677f9a373f1
 const PAIR_KEY: &str = "4b4515942208e5ceb833be52bd44a6ed7fee94bed02df2dbbb4cddc5cc3ddb72";
 const JOIN_HEX: &str = "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f167948af3209f5fe5fce022c2dab8487bc42eaef26e821114219c01610f0049d37767f64f7b6fb267e82ca7898d5abb91de45a06bfa5bf32a6f8ccfa55f8959c81b7a8d7f25145c1a5d1e96e7596838c5530ab7a7ca6ae3bc07a471a0b248fa1f7db2994bb4752ed5bc5a9f5897ab65e41ccbab7388b0d72";
 const APPROVER_PUB: &str = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
-const WRAP_HEX: &str = "0103a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b87d9c24316539825c1896e57f28197746793ce60cbee3ad47da9d07b85fa55e2aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1db48257e1237976a74ad8cfedca00213408fe89ac6251f1b930245f242b5c31abfda3768f927db529fe9f0f6ee4ba469e432c93bb6fbb8ed5d04e87ed0a45d7b8485868788898a8b8c8d8e8f909192939495969798999a9b471661ec839b246fba5ac00ef64c69bb6b165e93d2bfbf746d5a16c57bbec7a5ad2f3f6119bcddc46a4dce9f10d7fb1fa3f1268d39fe56a71bc6e40ceca723b5a57c2b7f88dc4601a22a419480009bab3a087a203d36ce4c0b8245eee338218f24106fd1d9e3d19ebe39f724518037dd1ba3839ba07f7ee751c849259e9897df857f89fb9135b0a247d0003373c64c7504ffb2a7e70c917f60c4b12c1656a4823d09";
+/// A version 1 wrap: the bytes this vector pinned before the recovery public
+/// key joined the payload. It is refused by its version.
+const WRAP_V1_HEX: &str = "0103a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b87d9c24316539825c1896e57f28197746793ce60cbee3ad47da9d07b85fa55e2aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1db48257e1237976a74ad8cfedca00213408fe89ac6251f1b930245f242b5c31abfda3768f927db529fe9f0f6ee4ba469e432c93bb6fbb8ed5d04e87ed0a45d7b8485868788898a8b8c8d8e8f909192939495969798999a9b471661ec839b246fba5ac00ef64c69bb6b165e93d2bfbf746d5a16c57bbec7a5ad2f3f6119bcddc46a4dce9f10d7fb1fa3f1268d39fe56a71bc6e40ceca723b5a57c2b7f88dc4601a22a419480009bab3a087a203d36ce4c0b8245eee338218f24106fd1d9e3d19ebe39f724518037dd1ba3839ba07f7ee751c849259e9897df857f89fb9135b0a247d0003373c64c7504ffb2a7e70c917f60c4b12c1656a4823d09";
+const WRAP_HEX: &str = "0203a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b87d9c24316539825c1896e57f28197746793ce60cbee3ad47da9d07b85fa55e2aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1db48257e1237976a74ad8cfedca00213408fe89ac6251f1b930245f242b5c31abfda3768f927db529fe9f0f6ee4ba469e432c93bb6fbb8ed5d04e87ed0a45d7b8485868788898a8b8c8d8e8f909192939495969798999a9b471661ec839b246fba5ac00ef64c69bb6b165e93d2bfbf746d5a16c57bbec7a5ad2f3f6119bcddc46a4dce9f10d7fb1fa3f181ca02dff3c06ca510f05a9659dc9b5e1d73d1b10e252b5ece49789dfba56a264e21f66398538676c7f1a0ed80b6cd9da2c33452da68102c5070efdc216d87f86579c5a496d3bedcc08d122eb414b052925f5f19ce8cfdfcc26a3ca9ddf4e4bb338b6462a243530e449d4dcfb9e8af0bacf4d4e39000a496bcff2991874e1cb106a0508614cdfab7e5dfd45202f49c02";
 const WRAP_FP: &str = "56475aa75463474c0285df5dbf2bcab7";
 const MANUAL_KEY: &str = "2a20cbb61c2a7da0e6e0d58a59eeb03d6d92cd59ad52bc5f5ef7f56e68f9c6c0";
 const LINK_HEX: &str = "01000308080808080808080808080808080808080808080808080860ba3260742a0c0ff2c2e2557986006b20e8ba96b6e5dd9fa0e020081966e23fc34db03d2ed22fc7d9d2738a8edc0b0e";
@@ -181,6 +184,7 @@ fn pairing_join_and_wrap_vectors() {
         vault_key: VaultKey::from_bytes([9; 32]),
         epoch: 4,
         head_manifest_id: BlobId::from_bytes([8; 16]),
+        recovery_public: [7; 32],
     };
     // The recipient secrets are fixed-source draws (0xB2 static, 0xC3 ephemeral),
     // so the test reconstructs them exactly as the generator did.
@@ -361,4 +365,41 @@ fn request_signing_vector() {
     let signature = sign_request(&key, &canonical);
     assert_eq!(hex_of(&signature), REQ_SIG);
     assert_eq!(verify_request(&public, &canonical, &signature), Ok(()));
+}
+
+#[test]
+fn a_version_1_wrap_is_refused_by_its_version() {
+    let ctx = pair_ctx();
+    let key = pair_key(&[11u8; 32], ctx).unwrap();
+    let old: Vec<u8> = (0..WRAP_V1_HEX.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&WRAP_V1_HEX[i..i + 2], 16).unwrap())
+        .collect();
+    let mut rcpt_rng = SequenceRandomSource::new(vec![0xB2u8; 32]);
+    let recipient = generate_wrap_secret(&mut rcpt_rng).unwrap();
+    let mut eph_rng = SequenceRandomSource::new(vec![0xC3u8; 32]);
+    let recipient_eph = generate_wrap_secret(&mut eph_rng).unwrap();
+    let mut fingerprint = [0u8; 16];
+    for (i, byte) in fingerprint.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&WRAP_FP[2 * i..2 * i + 2], 16).unwrap();
+    }
+    assert_eq!(
+        open_wrap(
+            &recipient,
+            &recipient_eph,
+            &[0xA1; 32],
+            &key,
+            ctx,
+            fingerprint,
+            &old,
+        )
+        .map(|opened| opened.payload),
+        Err(delu_crypt::Error::UnknownVersion(1))
+    );
+    let mut approver_public = [0u8; 32];
+    approver_public.copy_from_slice(&old[1..33]);
+    assert_eq!(
+        verify_wrap_signature(&approver_public, ctx, &old).map(|_| ()),
+        Err(delu_crypt::Error::UnknownVersion(1))
+    );
 }

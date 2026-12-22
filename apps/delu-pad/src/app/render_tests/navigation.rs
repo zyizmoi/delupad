@@ -1939,8 +1939,8 @@ fn a_touch_tap_on_a_folder_row_puts_arrows_on_the_tree(cx: &mut TestAppContext) 
     }
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    let focused = cx.update(|window, cx| ws.read_with(cx, |w, _| w.focus.is_focused(window)));
-    assert!(focused, "the tap gave the window's own keys back");
+    let focused = cx.update(|window, cx| ws.read_with(cx, |w, _| w.tree_has_keys(window)));
+    assert!(focused, "the tap gave the tree the keys");
     cx.simulate_keystrokes("down");
     draw(cx, &ws, (1440., 900.));
     let (lit, cursor) = ws.read_with(cx, |w, _| (w.tree_lit.clone(), w.tree_cursor.clone()));
@@ -2122,6 +2122,172 @@ fn clicking_a_folder_row_puts_arrows_on_the_tree(cx: &mut TestAppContext) {
         "↓ moved: {before:?} {after:?}"
     );
     assert_eq!(lit, after, "the row the keys are on is ringed");
+}
+
+/// ↩ on the open note's own row, where Tab lands, gives the note the keys.
+#[gpui::test]
+fn return_on_the_open_notes_row_gives_the_note_the_keys(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1440., 900.));
+    assert!(editor_focused(&ws, cx));
+}
+
+/// New note's Tab ring is drawn inside the row, which clips anything outside it.
+#[gpui::test]
+fn the_new_note_rows_ring_is_inside_the_row(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    with_tree(cx, &ws);
+    for _ in 0..40 {
+        press(cx, &ws, "tab");
+        let new_note = cx.update(|window, _| {
+            window
+                .context_stack()
+                .iter()
+                .any(|c| c.contains("NewNoteRow"))
+        });
+        if new_note {
+            let ring = cx.debug_bounds("focus-ring").expect("a ring");
+            let row = cx.debug_bounds("sb-new-note").expect("the row");
+            assert!(
+                ring.top() >= row.top() && ring.bottom() <= row.bottom(),
+                "{ring:?} outside {row:?}"
+            );
+            return;
+        }
+    }
+    panic!("Tab never reached New note");
+}
+
+/// The drawer lies over the page behind a scrim: Tab stays in it and reaches its tree.
+#[gpui::test]
+fn tab_stays_in_the_open_drawer(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    draw(cx, &ws, (768., 900.));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (768., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    let mut tree = false;
+    for _ in 0..12 {
+        cx.simulate_keystrokes("tab");
+        draw(cx, &ws, (768., 900.));
+        cx.update(|window, cx| {
+            let w = ws.read(cx);
+            let drawer = w.mobile.drawer_focus.as_ref().expect("the drawer's focus");
+            let at = window.focused(cx).expect("something has the keys");
+            assert!(drawer.contains(&at, window), "Tab left the drawer");
+            tree |= at == w.tree_focus;
+        });
+    }
+    assert!(tree, "Tab reaches the drawer's tree");
+}
+
+/// The switcher, New note and the fixed rows are each a Tab stop with its ring (DESIGN.md: every
+/// control is reachable by keyboard).
+#[gpui::test]
+fn tab_reaches_every_row_above_the_tree(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    with_tree(cx, &ws);
+    for row in [
+        "dl-vault",
+        "dl-search",
+        "sb-new-note",
+        "dl-quick-Today",
+        "dl-quick-Inbox",
+        "dl-quick-Pinned",
+        "dl-graph-row",
+    ] {
+        super::graph::tab_to(cx, &ws, row);
+    }
+}
+
+/// ↩ on a note in the drawer closes it: the keys do not land on a page behind the scrim.
+#[gpui::test]
+fn return_in_the_drawer_closes_it_over_the_note(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    draw(cx, &ws, (768., 900.));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (768., 900.));
+    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
+    draw(cx, &ws, (768., 900.));
+    cx.simulate_keystrokes("enter");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (768., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer closed"
+    );
+    assert!(editor_focused(&ws, cx));
+}
+
+/// "Show all n" is a row the arrows reach: ↩ on it brings the folder's hidden notes in.
+#[gpui::test]
+fn return_on_show_all_shows_the_hidden_notes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned()),
+            ("Essays/B".to_owned(), "# B\n\nTwo.\n".to_owned()),
+            (
+                ".delu/folder-order".to_owned(),
+                "Essays\nEssays/*\nEssays/A.md\n".to_owned(),
+            ),
+        ],
+    );
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.expanded.insert(essays.clone());
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
+    ws.update(cx, |w, cx| {
+        w.tree_cursor = Some(format!("more:{essays}"));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.show_all_folders.contains(&essays));
+        assert!(w.sidebar_model.rows.iter().all(|r| r.hidden.is_none()));
+    });
 }
 
 /// QA 45 item 5: the ⋯ has the mockup's gap from the title, not its last glyph.
@@ -3145,4 +3311,178 @@ fn compact_submenus_drill_in_without_overlapping_the_parent(cx: &mut TestAppCont
         cx.debug_bounds("dm-note").is_some(),
         "its back row returned to the parent menu (menu={menu_open} sub={sub_now:?})"
     );
+}
+
+/// The sidebar with its tree drawn, the keys on the window's root.
+fn with_tree(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, ws, (1440., 900.));
+    }
+    ws.update_in(cx, |w, window, cx| window.focus(&w.focus.clone(), cx));
+}
+
+fn on_tree(cx: &mut VisualTestContext, ws: &Entity<Workspace>) -> bool {
+    cx.update(|window, cx| ws.read(cx).tree_focus.is_focused(window))
+}
+
+fn press(cx: &mut VisualTestContext, ws: &Entity<Workspace>, key: &str) {
+    cx.simulate_keystrokes(key);
+    cx.run_until_parked();
+    draw(cx, ws, (1440., 900.));
+}
+
+fn tab_to_tree(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    for _ in 0..40 {
+        press(cx, ws, "tab");
+        if on_tree(cx, ws) {
+            return;
+        }
+    }
+    panic!("Tab never reached the tree");
+}
+
+fn row_titled(cx: &mut VisualTestContext, ws: &Entity<Workspace>, title: &str) -> String {
+    ws.read_with(cx, |w, _| {
+        w.sidebar_model
+            .rows
+            .iter()
+            .find(|r| &*r.title == title)
+            .map(|r| r.id.clone())
+            .unwrap_or_else(|| panic!("no row {title}"))
+    })
+}
+
+/// The tree is one Tab stop: unfolding a folder adds rows and their buttons, and no stop.
+#[gpui::test]
+fn the_sidebar_tree_is_one_tab_stop(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    with_tree(cx, &ws);
+    let count = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let (part, tree) = {
+                let w = ws.read(cx);
+                (w.parts.sidebar.clone(), w.tree_focus.clone())
+            };
+            let stops = crate::design::focus::stops(Some(&part), window);
+            assert_eq!(stops.iter().filter(|s| **s == tree).count(), 1, "the tree");
+            stops.len()
+        })
+    };
+    ws.update(cx, |w, cx| {
+        w.expanded.clear();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let (shut, rows_shut) = (
+        count(cx),
+        ws.read_with(cx, |w, _| w.sidebar_model.rows.len()),
+    );
+    ws.update(cx, |w, cx| {
+        let folders: Vec<String> = w
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .collect();
+        w.expanded.extend(folders);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.sidebar_model.rows.len()) > rows_shut,
+        "there are more rows"
+    );
+    assert_eq!(count(cx), shut, "a row or its buttons added a Tab stop");
+}
+
+/// Tab comes to the tree on the open note's row, also after the arrows had walked elsewhere.
+#[gpui::test]
+fn tab_lands_on_the_open_notes_row(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    with_tree(cx, &ws);
+    let open = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    tab_to_tree(cx, &ws);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.tree_lit.clone()),
+        Some(open.clone())
+    );
+    assert!(cx.debug_bounds("sidebar-label-focused").is_some(), "ringed");
+    press(cx, &ws, "up");
+    assert_ne!(
+        ws.read_with(cx, |w, _| w.tree_lit.clone()),
+        Some(open.clone())
+    );
+    press(cx, &ws, "tab");
+    assert!(!on_tree(cx, &ws), "one Tab leaves the tree");
+    assert_eq!(ws.read_with(cx, |w, _| w.tree_lit.clone()), None);
+    press(cx, &ws, "shift-tab");
+    assert!(on_tree(cx, &ws), "and ⇧Tab comes back");
+    assert_eq!(ws.read_with(cx, |w, _| w.tree_lit.clone()), Some(open));
+}
+
+/// APG's type-ahead: a letter goes to the next row starting with it, round the end. The window's
+/// root leaves letters alone.
+#[gpui::test]
+fn a_letter_jumps_along_the_tree(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = ["Apple", "Banana", "Berry"]
+        .map(|n| (n.to_owned(), format!("# {n}\n\nWords.\n")))
+        .to_vec();
+    let (ws, cx) = open_files(cx, &files);
+    with_tree(cx, &ws);
+    let [banana, berry] = ["Banana", "Berry"].map(|t| row_titled(cx, &ws, t));
+    press(cx, &ws, "b");
+    assert_eq!(ws.read_with(cx, |w, _| w.tree_cursor.clone()), None);
+    tab_to_tree(cx, &ws);
+    ws.update(cx, |w, _| w.tree_cursor = Some(banana.clone()));
+    press(cx, &ws, "b");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.tree_lit.clone()),
+        Some(berry.clone())
+    );
+    press(cx, &ws, "shift-b");
+    assert_eq!(ws.read_with(cx, |w, _| w.tree_lit.clone()), Some(banana));
+}
+
+/// The row's + and … from the keyboard: ⇧F10 opens the row's menu, and Esc gives the keys back.
+#[gpui::test]
+fn shift_f10_opens_the_tree_rows_menu_and_returns(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    with_tree(cx, &ws);
+    tab_to_tree(cx, &ws);
+    let at = ws.read_with(cx, |w, _| w.tree_lit.clone().expect("a row is lit"));
+    press(cx, &ws, "shift-f10");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.row_menu.as_ref().map(|m| m.id.clone())),
+        Some(at.clone())
+    );
+    press(cx, &ws, "escape");
+    draw(cx, &ws, (1440., 900.));
+    assert!(ws.read_with(cx, |w, _| w.row_menu.is_none()));
+    assert!(on_tree(cx, &ws), "the tree has the keys again");
+    assert_eq!(ws.read_with(cx, |w, _| w.tree_lit.clone()), Some(at));
+}
+
+/// ↩ on a folder opens its page and the keys stay on the tree, so Tab goes on from it.
+#[gpui::test]
+fn return_on_a_folder_keeps_the_keys_on_the_tree(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    with_tree(cx, &ws);
+    tab_to_tree(cx, &ws);
+    let essays = row_titled(cx, &ws, "Essays");
+    ws.update(cx, |w, cx| {
+        w.tree_cursor = Some(essays.clone());
+        cx.notify();
+    });
+    press(cx, &ws, "enter");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.folder_current.clone()),
+        Some(essays)
+    );
+    assert!(on_tree(cx, &ws));
 }

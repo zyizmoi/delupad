@@ -612,6 +612,7 @@ impl Editor {
             || self.selecting.is_some()
             || self.slash.is_some()
             || self.block_drag.as_ref().is_some_and(|d| d.started)
+            || self.text_drag_is_moving()
         {
             return None;
         }
@@ -2409,7 +2410,8 @@ impl Editor {
             };
             div()
                 .id(id)
-                .when(cfg!(test), |d| d.debug_selector(move || id.into()))
+                // tests/e2e clicks it too
+                .debug_selector(move || id.into())
                 .flex_none()
                 .h(px(32.))
                 .w(px(w))

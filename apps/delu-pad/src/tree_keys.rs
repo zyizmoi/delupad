@@ -1,10 +1,12 @@
-//! The sidebar's tree from the keyboard (WAI-ARIA's tree view, VS Code's Explorer): with the keys
-//! on the sidebar (`Workspace::sidebar_keys`) a cursor row takes ↑ ↓ Home End Page Up / Down, → opens
-//! a folder or goes to its first row, ← shuts it or goes to its parent, ↩ opens the row (the page
-//! then has the keys), Space opens it and keeps them here, F2 renames, ⇧F10 or the menu key opens
-//! its menu. F6 brings the keys here with the cursor on the open page's row. The cursor row shows
-//! the focus ring while the keyboard moved last. See the retired design notes.
-use crate::app::{RowMenu, Workspace};
+//! The sidebar's tree from the keyboard (WAI-ARIA APG's tree view, as Zed's project panel: one
+//! focus for the whole tree, `Workspace::tree_focus`). It is one Tab stop; with the keys there a
+//! cursor row takes ↑ ↓ Home End Page Up / Down, → opens a folder or goes to its first row, ← shuts
+//! it or goes to its parent, a letter jumps to the next row starting with it, ↩ opens the row (a
+//! note then has the keys), Space opens it and keeps them here, F2 renames, ⇧F10 or the menu key
+//! opens its menu, which is also how the row's + and … are reached. Tab and F6 land on the open
+//! page's row. The window's own focus (a folder's page) takes the same keys, without the letters.
+//! The cursor row shows the focus ring while the keyboard moved last.
+use crate::app::{RowMenu, View, Workspace};
 use gpui::*;
 
 /// The keyboard's row id for a refused file, as its row draws with it (`refused:<top>:<id>`):
@@ -71,6 +73,39 @@ impl Workspace {
             .or_else(|| pick(&self.folder_current))
     }
 
+    /// The keys are the tree's: its own Tab stop, or the window's root.
+    pub(crate) fn tree_has_keys(&self, window: &Window) -> bool {
+        self.tree_focus.is_focused(window) || self.focus.is_focused(window)
+    }
+
+    /// Gives the keys to the sidebar's tree where it is drawn, else to the window's root.
+    pub(crate) fn focus_tree(&self, window: &mut Window, cx: &mut App) {
+        let drawn = self.tree_focus.is_rendered(window);
+        window.focus(if drawn { &self.tree_focus } else { &self.focus }, cx);
+    }
+
+    /// The cursor's row among `rows`; on the tree's own Tab stop, the first when there is none.
+    pub(crate) fn tree_cursor_row(
+        &self,
+        rows: &[(String, usize)],
+        window: &Window,
+    ) -> Option<usize> {
+        self.tree_at(rows)
+            .or((self.tree_focus.is_focused(window) && !rows.is_empty()).then_some(0))
+    }
+
+    /// The next row after `at` whose title starts with `letter`, round the end (APG's type-ahead).
+    fn tree_typed(&self, at: Option<usize>, letter: &str) -> Option<usize> {
+        let names: Vec<Option<&str>> = self
+            .sidebar_model
+            .rows
+            .iter()
+            .map(|r| r.hidden.is_none().then_some(&*r.title))
+            .chain(self.refused.iter().map(|f| Some(f.rel.as_str())))
+            .collect();
+        crate::design::menu::typed_row(&names, at, letter)
+    }
+
     /// F6 into the sidebar: the keys here, the cursor on the open page's row, as VS Code's F6 to
     /// the Explorer lands on the current file — a row the arrow keys walked earlier is where the
     /// keys resume, not where they start (QA 48 C10: the first F6 ringed a stale row).
@@ -102,7 +137,7 @@ impl Workspace {
         };
         self.tree_cursor = Some(rows[i].0.clone());
         self.tree_reveal(i);
-        window.focus(&self.focus, cx);
+        self.focus_tree(window, cx);
         crate::design::focus::show(window);
         cx.notify();
         true
@@ -127,15 +162,47 @@ impl Workspace {
         let m = &k.modifiers;
         let menu =
             (k.key == "f10" && m.shift && !m.platform && !m.control && !m.alt) || k.key == "menu";
-        if !menu && (m.modified() && !(m.shift && k.key == "f10")) {
+        // a printable letter (with ⇧ or without), only on the tree's own stop: the window's root
+        // leaves letters to the page (the Graph's)
+        let letter = k.key_char.as_deref().filter(|c| {
+            !(m.platform || m.control || m.alt)
+                && self.tree_focus.is_focused(window)
+                && c.chars().count() == 1
+                && c.chars().all(|c| !c.is_whitespace() && !c.is_control())
+        });
+        if !menu && letter.is_none() && (m.modified() && !(m.shift && k.key == "f10")) {
             return false;
         }
         let rows = self.tree_rows();
-        let at = self.tree_at(&rows);
+        let at = self.tree_cursor_row(&rows, window);
         let id_at = |i: usize| rows[i].0.clone();
+        if let Some(letter) = letter {
+            let Some(i) = self.tree_typed(at, letter) else {
+                return false;
+            };
+            crate::design::focus::show(window);
+            self.tree_cursor = Some(id_at(i));
+            self.tree_reveal(i);
+            cx.notify();
+            return true;
+        }
         match k.key.as_str() {
             "enter" | "space" | "f2" if at.is_some() => {
                 let id = id_at(at.unwrap());
+                // "Show all n" is a row of its own: it brings its folder's hidden notes in
+                if let Some(folder) = id.strip_prefix("more:") {
+                    if k.key != "f2" {
+                        self.show_all_folders.insert(folder.to_string());
+                        self.tree_cursor = Some(folder.to_string());
+                        cx.notify();
+                    }
+                    return true;
+                }
+                // ↩ opens a page: a drawer over it closes, as at a tap in the touch drawer
+                let closing = k.key == "enter" && std::mem::take(&mut self.mobile.drawer);
+                if closing {
+                    self.mobile.notify_layer(cx);
+                }
                 match k.key.as_str() {
                     "f2" => self.start_rename(&id, window, cx),
                     // a refused file opens its explanation, not a document (§2.3)
@@ -151,9 +218,23 @@ impl Workspace {
                     }
                     "space" => {
                         self.sidebar_click(&id, window, cx);
-                        window.focus(&self.focus, cx);
+                        self.focus_tree(window, cx);
                     }
-                    _ => self.sidebar_click(&id, window, cx),
+                    _ => {
+                        self.sidebar_click(&id, window, cx);
+                        if self.view == View::Doc
+                            && self.current.as_deref() == Some(self.note_or(&id).as_str())
+                        {
+                            // the open note: opening it again moves no keys, so hand them to it
+                            self.escape_to_page(window, cx);
+                        } else if !closing && self.focus.is_focused(window)
+                        // a folder's page leaves the keys on the window: they stay on the tree, so
+                        // Tab goes on from it (an empty folder's New note takes them itself)
+                            && !self.level_entries(Some(&id)).is_empty()
+                        {
+                            self.focus_tree(window, cx);
+                        }
+                    }
                 }
                 cx.notify();
                 return true;
@@ -210,9 +291,15 @@ impl Workspace {
     }
     /// The row the keyboard focus ring marks in the tree.
     pub(crate) fn tree_ring(&self, window: &Window) -> Option<String> {
-        (crate::design::focus::visible() && self.focus.is_focused(window))
-            .then(|| self.tree_cursor.clone())
-            .flatten()
+        if !crate::design::focus::visible() || !self.tree_has_keys(window) {
+            return None;
+        }
+        if self.focus.is_focused(window) {
+            return self.tree_cursor.clone();
+        }
+        let rows = self.tree_rows();
+        self.tree_cursor_row(&rows, window)
+            .map(|i| rows[i].0.clone())
     }
 }
 

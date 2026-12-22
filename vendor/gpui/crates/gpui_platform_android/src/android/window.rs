@@ -8,11 +8,11 @@ use std::{
 };
 
 use android_activity::AndroidAppWaker;
-use android_activity::input::{ImeOptions, TextInputState, TextSpan};
+use android_activity::input::{ImeOptions, KeyMapChar, Keycode, MetaState};
 use anyhow::{Context as _, Result};
 use gpui::{
     AnyWindowHandle, AtlasKey, AtlasTextureId, AtlasTile, Bounds, Capslock, DevicePixels,
-    DispatchEventResult, FocusId,
+    DispatchEventResult, FocusId, ImeOp, ImeOutcome, ImeSession,
     GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
     Scene, Size, TextInputConfiguration, TouchEvent, TouchPhase, WindowAppearance,
@@ -51,9 +51,8 @@ impl PlatformAtlas for NoopAtlas {
         false
     }
 }
-use super::ime_edit::{
-    AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, PushReason, text_as_ime, utf16_len,
-};
+use super::ime_queue::{ImeCall, QueuedImeCall, ShownField};
+use super::input::KeyPress;
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use ndk::native_window::NativeWindow;
 use parking_lot::Mutex;
@@ -83,44 +82,18 @@ struct WindowCallbacks {
     back_sync: Option<Box<dyn FnMut()>>,
 }
 
-/// RAII depth guard for `dispatch_text_event` (round 5, spec step 3):
-/// decrements `text_dispatch_depth` and drains queued inputs even if the
-/// dispatch unwinds (a handler panic must not strand the queue).
-struct TextDispatchGuard<'w>(&'w AndroidWindow);
-
-impl<'w> TextDispatchGuard<'w> {
-    fn new(window: &'w AndroidWindow) -> Self {
-        window.state.borrow_mut().text_dispatch_depth += 1;
-        Self(window)
-    }
-}
-
-impl Drop for TextDispatchGuard<'_> {
-    fn drop(&mut self) {
-        let outermost = {
-            let mut state = self.0.state.borrow_mut();
-            state.text_dispatch_depth -= 1;
-            state.text_dispatch_depth == 0
-        };
-        if outermost {
-            loop {
-                let next = self.0.state.borrow_mut().deferred_inputs.pop_front();
-                let Some(event) = next else { break };
-                match event {
-                    DeferredInput::Input(event) => {
-                        self.0.dispatch_input(event);
-                    }
-                    DeferredInput::Text(state) => self.0.dispatch_text_event(state),
-                }
-            }
-        }
-    }
-}
-
-/// An input queued while a text dispatch runs (see `text_dispatch_depth`).
-enum DeferredInput {
-    Input(PlatformInput),
-    Text(TextInputState),
+/// What the window knows of its keyboard (delu 0189).
+#[derive(Default)]
+struct KeyboardLink {
+    /// The composing region the keyboard's calls left.
+    session: ImeSession,
+    /// The number of the last call applied, which a report is answered to.
+    seq: i64,
+    /// The focused field and the number the keyboard knows it by.
+    focus: Option<FocusId>,
+    field: i32,
+    /// What the keyboard was last told; `None` while it has been told nothing since it hid.
+    shown: Option<ShownField>,
 }
 
 struct WindowState {
@@ -146,27 +119,7 @@ struct WindowState {
     /// Most-recent `GpuSpecs` reported by wgpu, captured the first time the
     /// renderer initialised.
     gpu_specs: Option<GpuSpecs>,
-    /// delu 0174 android-ime-push-generation: the dispatch decision machine
-    /// (baseline, push generations, superseded bases). Every
-    /// `set_text_input_state` call goes through `note_push` here exactly once.
-    ime_dispatch: ImeDispatch,
-    /// Depth of nested `dispatch_text_event` calls (IME echoes reenter).
-    /// While > 0, key/motion/text inputs queue in `deferred_inputs` instead
-    /// of running: the foreground executor can flush queued inputs
-    /// reentrantly from editor handler calls inside a text dispatch, and an
-    /// Enter split (hardware Enter arrives as a "\n" TextState commit, not
-    /// only as a key event) landing between the machine's editor read and
-    /// its apply lost the edit on the wrong block (round 4: settle readback
-    /// editor_len=0, the trailing 'b' vanished). Drained in FIFO order when
-    /// the outermost dispatch exits.
-    text_dispatch_depth: u32,
-    deferred_inputs: std::collections::VecDeque<DeferredInput>,
-    /// Reentry guard for `drain_ime_store`: nested drains return at once
-    /// (the outer drain loop keeps polling until empty).
-    draining_store: bool,
-    /// The focused field the last delivery was diffed for. A delivery whose handler's
-    /// focus identity differs belongs to the previous field (see `dispatch_text_event`).
-    last_handler_focus: Option<FocusId>,
+    keyboard: KeyboardLink,
     /// Whether we've asked Android to display the soft keyboard and no
     /// dismissal has been seen since. Compared against a frame's want
     /// (`input_handler.is_some() && !keyboard_dismissed`) once per run-loop
@@ -222,8 +175,8 @@ struct WindowState {
     /// The IME descriptor the focused text region asked for, applied by
     /// [`AndroidWindow::reconcile_keyboard`].
     pending_editor_info: Option<(android_activity::input::InputType, android_activity::input::TextInputAction)>,
-    /// The focused field reads as dots ([`TextInputConfiguration::secret`]): the IME's text
-    /// stands for it wherever the two are compared (`ime_edit::text_as_ime`).
+    /// The focused field reads as dots ([`TextInputConfiguration::secret`]), so the keyboard's
+    /// copy of it holds dots too.
     secret_input: bool,
     /// Y in window-space (logical pixels) of the focused input's cursor /
     /// selection bottom edge, captured the last time `update_ime_position`
@@ -234,18 +187,6 @@ struct WindowState {
     focused_field_bottom_y: Option<Pixels>,
     /// What the system covers (bars, cutout, keyboard): the surface lies under all of it.
     insets: WindowInsets,
-}
-
-fn snapshot_of(state: &TextInputState) -> ImeSnapshot {
-    ImeSnapshot {
-        text: state.text.clone(),
-        selection: state.selection.start..state.selection.end,
-        compose: state
-            .compose_region
-            .as_ref()
-            .map(|span| span.start..span.end),
-        generation: state.generation,
-    }
 }
 
 /// Cheap clone-able handle to a `NativeWindow` that satisfies wgpu's
@@ -345,11 +286,7 @@ impl AndroidWindow {
                 // the activity loop has delivered `MainEvent::InitWindow`.
                 sprite_atlas: Some(Arc::new(NoopAtlas) as Arc<dyn PlatformAtlas>),
                 gpu_specs: None,
-                ime_dispatch: ImeDispatch::default(),
-                text_dispatch_depth: 0,
-                deferred_inputs: std::collections::VecDeque::new(),
-                draining_store: false,
-                last_handler_focus: None,
+                keyboard: KeyboardLink::default(),
                 keyboard_visible: false,
                 keyboard_dismissed: false,
                 ime_inset_seen: false,
@@ -571,6 +508,19 @@ impl AndroidWindow {
             if state.insets == insets {
                 return;
             }
+            // delu 0189: the system also raises the keyboard by itself (Gboard does when a key
+            // event reaches it). The inset is the ground truth both ways, as in
+            // `note_system_keyboard`: without this, a later hide or a focus that left found
+            // `keyboard_visible` false and the keyboard stayed on screen.
+            if !state.keyboard_visible
+                && state.insets.ime.bottom <= px(0.)
+                && insets.ime.bottom > px(0.)
+            {
+                state.keyboard_visible = true;
+                state.keyboard_dismissed = false;
+                state.ime_inset_seen = true;
+                state.ime_hidden_ticks = 0;
+            }
             state.insets = insets.clone();
         log::info!(
             "window insets: safe={:?} ime={:?}",
@@ -614,57 +564,181 @@ impl AndroidWindow {
         // `PlatformWindow::modifiers` reports them too; input.rs folds them into each key event.
         let translated =
             super::input::translate(event, scale, &mut self.touches.borrow_mut(), &mut state.modifiers);
-        let defer = state.text_dispatch_depth > 0;
         drop(state);
         match translated {
             super::input::Translated::Motion(events) => {
-                if defer {
-                    self.state
-                        .borrow_mut()
-                        .deferred_inputs
-                        .extend(events.into_iter().map(DeferredInput::Input));
-                } else {
-                    for event in events {
-                        self.dispatch_input(event);
-                    }
-                }
-            }
-            super::input::Translated::Key(event) => {
-                if defer {
-                    self.state
-                        .borrow_mut()
-                        .deferred_inputs
-                        .push_back(DeferredInput::Input(event));
-                } else {
+                for event in events {
                     self.dispatch_input(event);
                 }
             }
+            super::input::Translated::Key(press, device) => {
+                let typed = super::android_app()
+                    .and_then(|app| app.device_key_character_map(device).ok())
+                    .and_then(|map| match map.get(press.code, press.meta) {
+                        Ok(KeyMapChar::Unicode(c)) => Some(c),
+                        _ => None,
+                    });
+                self.press_key(&press, typed);
+            }
             super::input::Translated::Back(pressed) => return self.dispatch_back(pressed),
-            super::input::Translated::TextState(state) => {
-                if defer {
-                    self.state
-                        .borrow_mut()
-                        .deferred_inputs
-                        .push_back(DeferredInput::Text(state));
-                } else {
-                    self.dispatch_text_event(state);
-                }
-            }
-            super::input::Translated::EditorAction => {
-                for event in super::input::enter_press() {
-                    if defer {
-                        self.state
-                            .borrow_mut()
-                            .deferred_inputs
-                            .push_back(DeferredInput::Input(event));
-                    } else {
-                        self.dispatch_input(event);
-                    }
-                }
-            }
             super::input::Translated::None => {}
         }
         true
+    }
+
+    /// Delivers a key, and types what it types when nothing in the app takes it, as GPUI's
+    /// desktop platforms do (`zed:crates/gpui_linux/src/linux/x11/window.rs`).
+    fn press_key(&self, press: &KeyPress, typed: Option<char>) {
+        let held = self.state.borrow().modifiers;
+        let Some(event) = super::input::key_input(press, held, typed) else {
+            return;
+        };
+        let text = match &event {
+            PlatformInput::KeyDown(down) => {
+                self.forget_composing();
+                down.keystroke.key_char.clone()
+            }
+            _ => None,
+        };
+        let unhandled = self.dispatch_input(event).propagate;
+        if unhandled && let Some(text) = text {
+            let handler = self.state.borrow_mut().input_handler.take();
+            if let Some(mut handler) = handler {
+                handler.replace_text_in_range(None, &text);
+                self.state.borrow_mut().input_handler.get_or_insert(handler);
+            }
+        }
+    }
+
+    /// Applies the keyboard's queued calls (delu 0189), oldest first, then tells the keyboard what
+    /// the editor holds. Returns whether there were any.
+    pub(crate) fn drain_keyboard(&self) -> bool {
+        let mut applied = false;
+        while let Some(queued) = super::ime_queue::pop() {
+            self.apply_keyboard_call(queued);
+            applied = true;
+        }
+        if applied {
+            self.report_to_keyboard();
+        }
+        applied
+    }
+
+    fn apply_keyboard_call(&self, queued: QueuedImeCall) {
+        self.state.borrow_mut().keyboard.seq = queued.seq;
+        match queued.call {
+            ImeCall::Edit(op) => self.apply_edit(queued.field, op),
+            ImeCall::Key { code, down, repeat, meta, typed } => {
+                let press = KeyPress {
+                    code: Keycode::from(code),
+                    down,
+                    meta: MetaState(meta),
+                    repeat,
+                };
+                super::input::observe_modifier(press.code, down, &mut self.state.borrow_mut().modifiers);
+                self.press_key(&press, typed);
+            }
+            ImeCall::Action => {
+                self.forget_composing();
+                for event in super::input::enter_press() {
+                    self.dispatch_input(event);
+                }
+            }
+            ImeCall::Restarted => self.forget_composing(),
+        }
+    }
+
+    /// One change of text or selection, `made_on` the field the keyboard knew by that number.
+    fn apply_edit(&self, made_on: i32, op: ImeOp) {
+        let handler = self.state.borrow_mut().input_handler.take();
+        let Some(mut handler) = handler else {
+            log::warn!("android keyboard: no field has the keys; call dropped");
+            return;
+        };
+        let field = self.field_number(handler.focus_id());
+        let mut session = std::mem::take(&mut self.state.borrow_mut().keyboard.session);
+        // A call made on a field that no longer has the keys would write into the next one.
+        // 0: made before the keyboard was told of any field.
+        let outcome = (made_on == 0 || made_on == field)
+            .then(|| handler.apply_ime_op(&mut session, op))
+            .flatten();
+        {
+            let mut state = self.state.borrow_mut();
+            state.keyboard.session = session;
+            state.input_handler.get_or_insert(handler);
+        }
+        if outcome == Some(ImeOutcome::Backspace) {
+            let backspace = KeyPress {
+                code: Keycode::Del,
+                down: true,
+                meta: MetaState(0),
+                repeat: false,
+            };
+            self.press_key(&backspace, None);
+            self.press_key(&KeyPress { down: false, ..backspace }, None);
+        }
+    }
+
+    /// Drops the composing text the keyboard's calls left.
+    fn forget_composing(&self) {
+        let composing = {
+            let mut state = self.state.borrow_mut();
+            let composing = state.keyboard.session.composing().is_some();
+            state.keyboard.session.reset();
+            composing
+        };
+        if !composing {
+            return;
+        }
+        let handler = self.state.borrow_mut().input_handler.take();
+        if let Some(mut handler) = handler {
+            handler.unmark_text();
+            self.state.borrow_mut().input_handler.get_or_insert(handler);
+        }
+    }
+
+    /// The number the keyboard knows the focused field by; it goes up when the focus moves.
+    fn field_number(&self, focus: Option<FocusId>) -> i32 {
+        let mut state = self.state.borrow_mut();
+        let keyboard = &mut state.keyboard;
+        if focus.is_some() && keyboard.focus != focus {
+            keyboard.focus = focus;
+            keyboard.field += 1;
+            keyboard.session.reset();
+        }
+        keyboard.field
+    }
+
+    /// The focused field as the keyboard is to see it, read from the input handler.
+    fn read_field(&self) -> Option<ShownField> {
+        // Move the handler out while asking it: its foreground-executor re-entry can borrow
+        // `state`.
+        let mut handler = self.state.borrow_mut().input_handler.take()?;
+        let selection = handler.selected_text_range(true);
+        let mut adjusted: Option<Range<usize>> = None;
+        let text = handler.text_for_range(0..usize::MAX, &mut adjusted).unwrap_or_default();
+        let focus = handler.focus_id();
+        self.state.borrow_mut().input_handler.get_or_insert(handler);
+        let selection = selection?;
+        let field = self.field_number(focus);
+        let (start, end) = (selection.range.start, selection.range.end);
+        let (anchor, head) = if selection.reversed { (end, start) } else { (start, end) };
+        let composing = self.state.borrow().keyboard.session.composing();
+        Some(ShownField { field, text, anchor, head, composing })
+    }
+
+    /// Tell the keyboard what the editor holds now. It starts over only if that is not what its
+    /// own calls left.
+    fn report_to_keyboard(&self) {
+        let Some(shown) = self.read_field() else {
+            return;
+        };
+        let (seq, secret) = {
+            let state = self.state.borrow();
+            (state.keyboard.seq, state.secret_input)
+        };
+        super::ime_queue::report(&shown, seq, secret);
+        self.state.borrow_mut().keyboard.shown = Some(shown);
     }
 
     /// The system Back action no longer arrives as a key event: the host
@@ -741,257 +815,6 @@ impl AndroidWindow {
         });
     }
 
-    /// Translate an android-activity `TextInputState` (the IME's view of the
-    /// editor's text) into GPUI's `PlatformInputHandler` calls.
-    ///
-    /// We diff the new state against the last one we observed and apply only
-    /// the delta — passing `state.text` whole-cloth would mean re-inserting
-    /// the entire IME buffer at the cursor on every keystroke (because the
-    /// generic `EntityInputHandler::replace_text_in_range` impl falls back
-    /// to inserting at the selection when the range is `None`). Composing
-    /// edits go through `replace_and_mark_text_in_range` so the IME's
-    /// preedit shows up underlined; finalised edits go through
-    /// `replace_text_in_range`; transitions out of compose state call
-    /// `unmark_text`.
-    ///
-    /// **Echo prevention.** The IME re-broadcasts `TextInputState` every
-    /// time a side updates it — including after our own `set_text_input_state`
-    /// pushes. We snapshot the state we apply and ignore re-deliveries that
-    /// match it bit-for-bit, mirroring the makepad pattern.
-    pub(crate) fn dispatch_text_event(&self, state: TextInputState) {
-        // Lengths and ranges only: the text is the user's note (CONSTITUTION Article 6).
-        log::debug!(
-            "dispatch_text_event: text utf16 {} compose={:?} selection={:?}",
-            utf16_len(&state.text),
-            state.compose_region,
-            state.selection,
-        );
-        let snapshot = snapshot_of(&state);
-        // Serialize against key/motion/text inputs for the whole dispatch
-        // (see `text_dispatch_depth`): queued inputs drain at the outermost
-        // exit. RAII so an early exit or panic cannot strand the queue.
-        let _guard = TextDispatchGuard::new(self);
-        // Take the handler so the PlatformInputHandler (which re-enters
-        // `state.borrow*` via the foreground executor) doesn't deadlock on a
-        // borrow held across the machine call. Every early return in the old
-        // inline order now lives in `ImeDispatch::on_snapshot` (delu 0174);
-        // this function only reads the editor text the machine needs, executes
-        // its action, and pushes through `note_push` exactly once per push.
-        // delu 0143 android-ime-handler-change: a delivery diffed against the previous
-        // handler's baseline inserts the old field's text into the new one (the palette
-        // opened preseeded with the sentence at the editor caret, UI audit F05). The
-        // handler's focus identity is the seam: when it changes, this delivery belongs
-        // to the old field — the machine drops it and the new field's state is pushed.
-        // Round 5: read the focus identity before taking the handler, and
-        // drain the store first (focus change drains before it clears): the
-        // old field's queued snapshots dispatch against the old handler
-        // still installed, in arrival order ahead of this delivery.
-        let focus_changed = {
-            let mut state_borrow = self.state.borrow_mut();
-            match state_borrow.input_handler.as_mut() {
-                Some(handler_ref) => {
-                    let fid = handler_ref.focus_id();
-                    let changed = fid.is_some()
-                        && state_borrow.last_handler_focus.is_some()
-                        && state_borrow.last_handler_focus != fid;
-                    if fid.is_some() {
-                        state_borrow.last_handler_focus = fid;
-                    }
-                    changed
-                }
-                None => false,
-            }
-        };
-        if focus_changed && let Some(app) = super::android_app() {
-            self.drain_ime_store(&app);
-        }
-        let mut handler = self.state.borrow_mut().input_handler.take();
-        let handler_present = handler.is_some();
-        // The editor text is only consulted when the baseline text differs or
-        // the snapshot was built on an older push (stale/crossed checks);
-        // reading it is a focused-block clone, so skip the common path.
-        let needs_editor = {
-            let state_borrow = self.state.borrow();
-            let machine = &state_borrow.ime_dispatch;
-            matches!(machine.baseline(), Some(base) if base.text != snapshot.text || snapshot.generation < machine.newest_gen())
-        };
-        let editor_text: String = if needs_editor && handler_present {
-            let mut adjusted = None;
-            let read = handler
-                .as_mut()
-                .expect("handler present when needs_editor")
-                .text_for_range(0..usize::MAX, &mut adjusted)
-                .unwrap_or_default();
-            let state_borrow = self.state.borrow();
-            let baseline = state_borrow.ime_dispatch.baseline().map(|b| b.text.as_str());
-            text_as_ime(read, baseline, state_borrow.secret_input)
-        } else {
-            String::new()
-        };
-        // Queried lazily: the machine only consults it for an empty snapshot
-        // (the keyboard-down connection-reset guard).
-        let keyboard_up = !snapshot.text.is_empty() || super::ime::keyboard_bottom_inset() > px(0.);
-        let action = self.state.borrow_mut().ime_dispatch.on_snapshot(
-            snapshot.clone(),
-            &editor_text,
-            handler_present,
-            focus_changed,
-            keyboard_up,
-        );
-
-        // Debug builds only (delu round 4): cumulative letters in vs applied,
-        // lengths only, so a lost character shows up by itself in the log.
-        // Compiled only under --cfg delu_ime_counters (local trial builds);
-        // never into release, beta or default dev builds.
-        #[cfg(delu_ime_counters)]
-        {
-            let (kind, ins_len, del_len) = match &action {
-                ImeAction::Drop => ("drop", 0, 0),
-                ImeAction::SetBaseline => ("set-baseline", 0, 0),
-                ImeAction::PushEditorDrop(_) => ("push-drop", 0, 0),
-                ImeAction::UnmarkOnly => ("unmark", 0, 0),
-                ImeAction::ApplyPlain { range, inserted } => {
-                    ("plain", utf16_len(inserted), range.end - range.start)
-                }
-                ImeAction::ApplyMark { range, composed, .. } => {
-                    ("mark", utf16_len(composed), range.end - range.start)
-                }
-                ImeAction::ApplyCrossed { range, inserted } => {
-                    ("crossed", utf16_len(inserted), range.end - range.start)
-                }
-            };
-            let (in_ins, in_del, app_ins, app_del, drop_push, fallback) =
-                self.state.borrow().ime_dispatch.debug_counters();
-            log::info!(
-                target: "delu_pad::ime_counters",
-                "ime-counters: kind={kind} gen={} snap_len={} editor_len={} ins_len={ins_len} del_len={del_len} in_ins={in_ins} in_del={in_del} app_ins={app_ins} app_del={app_del} drop_push={drop_push} fallback={fallback}",
-                snapshot.generation,
-                utf16_len(&snapshot.text),
-                utf16_len(&editor_text),
-            );
-        }
-        match action {
-            ImeAction::Drop | ImeAction::SetBaseline => {
-                if !handler_present {
-                    // The keyboard ending a composition as it hides changes no text. A real edit in
-                    // this gap would be dropped, so it must not become the baseline either.
-                    let typed = self
-                        .state
-                        .borrow()
-                        .ime_dispatch
-                        .baseline()
-                        .is_some_and(|last| last.text != state.text);
-                    if typed {
-                        log::warn!("dispatch_text_event: no input handler bound — text dropped");
-                    } else {
-                        log::debug!("dispatch_text_event: no input handler bound; nothing typed");
-                    }
-                }
-                self.state.borrow_mut().input_handler = handler;
-            }
-            ImeAction::PushEditorDrop(reason) => {
-                let why = match reason {
-                    PushReason::StaleBaseline => "stale baseline",
-                    PushReason::CrossedEdit => "crossed edit dropped with push",
-                    PushReason::UnknownBase => "unknown push base dropped with push",
-                };
-                log::info!(
-                    "dispatch_text_event: {why}; editor utf16 {} snapshot utf16 {} generation {} newest {}",
-                    utf16_len(&editor_text),
-                    utf16_len(&state.text),
-                    snapshot.generation,
-                    self.state.borrow().ime_dispatch.newest_gen(),
-                );
-                self.state.borrow_mut().input_handler = handler;
-                if let Some(app) = super::android_app() {
-                    self.push_editor_state_to_ime(&app);
-                }
-            }
-            ImeAction::UnmarkOnly | ImeAction::ApplyPlain { .. } | ImeAction::ApplyMark { .. } | ImeAction::ApplyCrossed { .. } => {
-                let handler_ref = handler.as_mut().expect("apply actions require a handler");
-                match &action {
-                    ImeAction::UnmarkOnly => handler_ref.unmark_text(),
-                    ImeAction::ApplyPlain { range, inserted } => {
-                        handler_ref.replace_text_in_range(Some(range.clone()), inserted)
-                    }
-                    ImeAction::ApplyMark { range, composed, selection } => {
-                        handler_ref.replace_and_mark_text_in_range(
-                            Some(range.clone()),
-                            composed,
-                            Some(selection.clone()),
-                        )
-                    }
-                    ImeAction::ApplyCrossed { range, inserted } => {
-                        handler_ref.replace_text_in_range(Some(range.clone()), inserted)
-                    }
-                    _ => unreachable!(),
-                }
-                // Settle against the editor's post-edit state: normally it now
-                // equals the snapshot and nothing is pushed back (pushing would
-                // cancel composing mid-word); on divergence (editor transforms,
-                // crossed edits) push the editor's authoritative state once.
-                // Key/motion inputs cannot interleave here: they queue while
-                // `text_dispatch_depth > 0` (see WindowState).
-                let mut adjusted = None;
-                let read = handler_ref
-                    .text_for_range(0..usize::MAX, &mut adjusted)
-                    .unwrap_or_default();
-                let text = text_as_ime(
-                    read,
-                    Some(&snapshot.text),
-                    self.state.borrow().secret_input,
-                );
-                let selection = handler_ref
-                    .selected_text_range(true)
-                    .map(|s| s.range)
-                    .unwrap_or(0..0);
-                let utf16_total = utf16_len(&text);
-                // Debug trial builds only: did the editor actually land the
-                // snapshot text? Lengths and a bool only, never text.
-                #[cfg(delu_ime_counters)]
-                log::info!(
-                    target: "delu_pad::ime_counters",
-                    "ime-settle: gen={} snap_len={} editor_len={utf16_total} equal={}",
-                    snapshot.generation,
-                    utf16_len(&snapshot.text),
-                    text == snapshot.text,
-                );
-                let editor_snap = ImeSnapshot {
-                    text,
-                    selection: selection.start.min(utf16_total)..selection.end.min(utf16_total),
-                    compose: None,
-                    generation: 0,
-                };
-                let after = self
-                    .state
-                    .borrow_mut()
-                    .ime_dispatch
-                    .finish_edit(&editor_snap);
-                // Restore the handler so the IME push (which can echo a TextEvent
-                // synchronously on some Android versions) can re-enter
-                // dispatch_text_event without panicking.
-                self.state.borrow_mut().input_handler = handler;
-                if after == AfterEdit::PushEditor
-                    && let Some(app) = super::android_app()
-                {
-                    let authoritative = TextInputState {
-                        text: editor_snap.text.clone(),
-                        selection: TextSpan {
-                            start: editor_snap.selection.start,
-                            end: editor_snap.selection.end,
-                        },
-                        compose_region: None,
-                        generation: 0,
-                    };
-                    self.state.borrow_mut().ime_dispatch.note_push(editor_snap);
-                    app.set_text_input_state(authoritative);
-                }
-            }
-        }
-        // (Queued inputs drain in TextDispatchGuard::drop at the outermost
-        // exit, after the handler is restored above.)
-    }
-
     /// Whether GPUI has another frame to draw. The platform loop arms the display's frame clock
     /// while it is true; `schedule_frame` and the platform waker set it.
     pub(crate) fn has_frame_demand(&self) -> bool {
@@ -1060,11 +883,6 @@ impl AndroidWindow {
     }
 
     pub(crate) fn take_input_handler_inner(&self) -> Option<PlatformInputHandler> {
-        // Don't clear the dispatch baseline here — GPUI runs a take/set cycle on
-        // every paint, so resetting per-frame would defeat diff-based delta
-        // application in `dispatch_text_event`. The state is reset instead
-        // when the soft keyboard transitions hidden in
-        // [`Self::reconcile_keyboard`].
         self.state.borrow_mut().input_handler.take()
     }
 
@@ -1092,8 +910,7 @@ impl AndroidWindow {
             if state.ime_hidden_ticks >= 2 {
                 state.keyboard_visible = false;
                 state.keyboard_dismissed = true;
-                state.ime_dispatch.hide();
-                // (the companion queued-snapshot clear runs in hide_soft_keyboard)
+                state.keyboard.shown = None;
                 state.ime_inset_seen = false;
                 state.ime_hidden_ticks = 0;
             }
@@ -1141,7 +958,7 @@ impl AndroidWindow {
             && self.state.borrow().input_handler.is_some()
         {
             self.state.borrow_mut().ime_needs_push = false;
-            self.push_editor_state_to_ime(&app);
+            self.report_to_keyboard();
         }
         let want_visible = self.state.borrow().input_handler.is_some()
             && !self.state.borrow().keyboard_dismissed;
@@ -1164,7 +981,7 @@ impl AndroidWindow {
         }
         if want_visible == already_visible {
             if want_visible {
-                self.resync_ime(&app);
+                self.resync_keyboard();
             }
             return;
         }
@@ -1180,145 +997,52 @@ impl AndroidWindow {
                 state.ime_hidden_ticks = 0;
                 state.ime_needs_push = false;
             }
-            // Sync the IME's view of the editor with what the input handler
-            // thinks is current. Without this the IME starts with an empty
-            // buffer and the first delta would replace position 0 — even if
-            // the editor's cursor is somewhere else entirely.
-            self.push_editor_state_to_ime(&app);
+            // The keyboard starts from the editor's text and caret, not from an empty field.
+            self.report_to_keyboard();
         } else {
-            // Round 5: drain before hide/clear so queued snapshots land
-            // before the queue is cleared below.
-            self.drain_ime_store(&app);
             app.hide_soft_input(false);
-            // Forget the IME's last state so the next time the keyboard
-            // pops we re-baseline against the editor's *then-current* text
-            // rather than diffing against a stale buffer.
-            self.state.borrow_mut().ime_dispatch.hide();
-            if let Some(app) = super::android_app() {
-                app.clear_text_input_state_queue();
-            }
+            self.state.borrow_mut().keyboard.shown = None;
         }
         self.state.borrow_mut().keyboard_visible = want_visible;
     }
 
-    /// The editor's text and selection as the IME's `TextInputState`, read from the input handler.
-    fn editor_state(&self) -> Option<TextInputState> {
-        // Move the handler out while asking it: its foreground-executor re-entry can borrow
-        // `state`.
-        let mut handler = self.state.borrow_mut().input_handler.take();
-        let handler_ref = handler.as_mut()?;
-        let selection = handler_ref.selected_text_range(true).map(|s| s.range).unwrap_or(0..0);
-        let mut adjusted: Option<Range<usize>> = None;
-        let read = handler_ref.text_for_range(0..usize::MAX, &mut adjusted).unwrap_or_default();
-        self.state.borrow_mut().input_handler = handler;
-        let text = {
-            let state = self.state.borrow();
-            let baseline = state.ime_dispatch.baseline().map(|b| b.text.as_str());
-            text_as_ime(read, baseline, state.secret_input)
-        };
-        let utf16_total = utf16_len(&text);
-        Some(TextInputState {
-            text,
-            selection: TextSpan {
-                start: selection.start.min(utf16_total),
-                end: selection.end.min(utf16_total),
-            },
-            compose_region: None,
-            generation: 0,
-        })
-    }
-
-    /// Drain-before-destroy (spec round 5, step 3): poll the store until
-    /// empty, dispatching every queued snapshot through the normal input
-    /// path, so no push/clear/hide ever overwrites or discards text the
-    /// keyboard committed but the editor has not taken yet. Bounded
-    /// (4096 events per call) so a keyboard that keeps sending cannot
-    /// starve the frame; on bound exhaustion returns false and the caller
-    /// defers its push (the editor state is re-pushed by reconcile; text
-    /// stays queued in the store, nothing dropped). Nested calls return
-    /// true at once: the outer drain loop keeps polling until empty.
-    /// With nothing typed, the first iterator pass finds no event and this
-    /// is a no-op (no poll loop, no repaint).
-    pub(crate) fn drain_ime_store(&self, app: &android_activity::AndroidApp) -> bool {
-        if self.state.borrow().draining_store {
-            return true;
-        }
-        self.state.borrow_mut().draining_store = true;
-        let drained = (|| {
-            let mut iter = match app.input_events_iter() {
-                Ok(iter) => iter,
-                Err(_) => return false,
-            };
-            let mut consumed = 0usize;
-            loop {
-                let mut any = false;
-                let more = iter.next(|event| {
-                    any = true;
-                    consumed += 1;
-                    if self.handle_android_input(event) {
-                        android_activity::InputStatus::Handled
-                    } else {
-                        android_activity::InputStatus::Unhandled
-                    }
-                });
-                if !more {
-                    return true;
-                }
-                if consumed >= 4096 {
-                    log::warn!("ime-drain: store still delivering after 4096 events; push deferred");
-                    return false;
-                }
-                let _ = any;
-            }
-        })();
-        self.state.borrow_mut().draining_store = false;
-        drained
-    }
-
-    /// Send the editor's current text + selection to the IME so subsequent `TextInputState`
-    /// deliveries diff against a known baseline.
-    fn push_editor_state_to_ime(&self, app: &android_activity::AndroidApp) {
-        if !self.drain_ime_store(app) {
-            return;
-        }
-        let Some(pushed) = self.editor_state() else { return };
-        // delu 0174: number the push in the dispatch machine exactly once for
-        // this `set_text_input_state` call (the native counter increments in
-        // lockstep inside GameTextInput_setState).
-        let snapshot = snapshot_of(&pushed);
-        self.state.borrow_mut().ime_dispatch.note_push(snapshot);
-        app.set_text_input_state(pushed);
-    }
-
-    /// While the keyboard is up, the editor may move under the IME: a tap moves the caret, the
-    /// focus moves to another block. Typing then diffs against the IME's stale buffer and lands
-    /// in the wrong place, so when the editor's text or selection differs from the last state the
-    /// IME and the editor agreed on (and nothing is being composed), push the editor's.
+    /// The editor can change under the keyboard: a tap moves the caret, a key joins two blocks,
+    /// the focus moves. When it has, the composing text is dropped and the keyboard is told.
     ///
-    /// delu 0110: only after input that can move the caret or the text. This used to run on every
-    /// frame, and each run clones the focused block's text twice (once for the state, once for
-    /// the snapshot) and compares them, on the main thread after every draw.
-    fn resync_ime(&self, app: &android_activity::AndroidApp) {
+    /// delu 0110: only after input that can move the caret or the text, when the focus moved and
+    /// as a slow fallback. Each look clones the focused block's text.
+    fn resync_keyboard(&self) {
+        let handler = self.state.borrow_mut().input_handler.take();
+        let focus = handler.and_then(|handler| {
+            let focus = handler.focus_id();
+            self.state.borrow_mut().input_handler.get_or_insert(handler);
+            focus
+        });
         let now = Instant::now();
         {
             let mut state = self.state.borrow_mut();
             let stale = state
                 .ime_resynced_at
                 .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(500));
-            if !std::mem::take(&mut state.ime_recheck) && !stale {
+            let moved = focus.is_some() && state.keyboard.focus != focus;
+            if !std::mem::take(&mut state.ime_recheck) && !stale && !moved {
                 return;
             }
             state.ime_resynced_at = Some(now);
         }
-        let Some(last) = self.state.borrow().ime_dispatch.baseline().cloned() else {
+        let Some(shown) = self.read_field() else {
             return;
         };
-        if last.compose.is_some() {
-            return;
-        }
-        let Some(now) = self.editor_state() else { return };
-        if !snapshot_of(&now).same_buffer(&last) {
-            self.push_editor_state_to_ime(app);
+        let changed = self
+            .state
+            .borrow()
+            .keyboard
+            .shown
+            .as_ref()
+            .is_none_or(|last| !last.same_editor(&shown));
+        if changed {
+            self.forget_composing();
+            self.report_to_keyboard();
         }
     }
 }
@@ -1335,6 +1059,11 @@ impl AndroidWindow {
         // <https://developer.android.com/develop/ui/views/touch-and-input/keyboard-input/style>
         if matches!(configuration.input_action, Action::Unspecified | Action::Enter) {
             input_type |= InputType::TYPE_TEXT_FLAG_MULTI_LINE;
+        }
+        // A key or password: the keyboard learns nothing from a password field.
+        // <https://developer.android.com/reference/android/text/InputType#TYPE_TEXT_VARIATION_PASSWORD>
+        if configuration.secret {
+            input_type |= InputType::TYPE_TEXT_VARIATION_PASSWORD;
         }
         if configuration.autocorrect {
             input_type |= InputType::TYPE_TEXT_FLAG_AUTO_CORRECT;
@@ -1659,10 +1388,6 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn hide_soft_keyboard(&self) {
-        // Round 5: drain before the hide clears queued snapshots below.
-        if let Some(app) = super::android_app() {
-            self.drain_ime_store(&app);
-        }
         // delu 0144: park the hide for the post-frame reconcile instead of
         // calling `hide_soft_input` here. Callers include render (the app's
         // drawer sync), where the synchronous Binder call can sleep tens of
@@ -1674,11 +1399,7 @@ impl PlatformWindow for AndroidWindow {
             let mut state = self.state.borrow_mut();
             state.keyboard_dismissed = true;
             state.ime_hide_pending = state.keyboard_visible;
-            state.ime_dispatch.hide();
-            // delu 0174 round 3: keyboard restart drops queued snapshots.
-            if let Some(app) = super::android_app() {
-                app.clear_text_input_state_queue();
-            }
+            state.keyboard.shown = None;
             state.ime_inset_seen = false;
             state.ime_hidden_ticks = 0;
             state.ime_needs_push = false;

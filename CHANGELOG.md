@@ -8,6 +8,23 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Changed
+
+- **The sidebar's notes are one Tab stop.** Tab used to stop at every row's + and …,
+  and never at a note or a folder. Now it lands once, on the open note; arrows move,
+  Right and Left open and close a folder, a letter jumps, Return opens, and Shift+F10
+  opens the row's menu. In a narrow window, Return on a note also closes the sidebar.
+- **Tab reaches the rows above the notes.** The library's name, Today, Inbox, Pinned and
+  Graph are Tab stops now.
+- **Tensions says its order in plain words.** "Most recent first" looked like a menu
+  and did nothing.
+
+### Fixed
+
+- In a narrow window, Tab stays inside the open sidebar instead of walking the page
+  behind it.
+- New note shows its ring when you reach it with Tab.
+
 ### Added
 
 - **Share a note by a read-only link.** With your own server (a sync server built
@@ -28,6 +45,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   row. Models that Ollama runs online are not offered and never sent to.
 - **A Delu Sync server you can run yourself.** One program and one folder, which
   keeps every library over a restart. [How to run it](docs/sync-server.md).
+- **Removing a device changes the key.** In Delu Sync (not yet switched on in
+  released builds), everything saved after a removal uses a new key that the
+  removed device never gets. A device that cannot be given the new key is
+  named before you press and removed with it, and can be added again. An
+  app used with a sync server that is older than it says to update the
+  server.
 - **You see when syncing has stopped.** "Not syncing" appears in the status bar, or
   as a strip on a phone, when Delu Sync waits for you: a removed device, a full
   server, an older copy of the server and so on. Press it for the reason and what
@@ -37,6 +60,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 - A duplicated note is a note of its own: it no longer shows the Delu comments of
   the note it was copied from.
+- **Dragged paragraphs show where they will land.** While you hold several
+  paragraphs, or parts of them, the note shows them in their new place, as letting
+  go leaves it. Words dropped into a folded section open it, and a moved word stays
+  selected.
+- **Duplicating a code block's last line selects the copy,** and ⌘D with a second
+  caret inside the word no longer deletes twice.
 - Every button on the Graph can be reached with Tab, in the order you see them, and
   pressed with Return or Space. The arrow keys move between Links and Table, and
   between the side card's depths. Loose notes and the Table's rows are one Tab stop
@@ -159,6 +188,17 @@ the builds where it is on.
 
 ### Fixed
 
+- **Android: what you type is what lands.** After a correction, Enter could split
+  the word just typed ("Recei" and "ve"). Delupad now answers the keyboard
+  itself, and typed text no longer goes to the system log. It also asks the
+  keyboard to learn nothing from a key field, and composing over two chosen
+  paragraphs puts the word where the selection began.
+- **The permission sheet takes only a deliberate press.** A second quick tap
+  where the keyboard's Enter had been, or a held Enter, could turn Delu on. The
+  sheet now closes the keyboard, and takes a press only once it has stood still
+  for half a second.
+- **Phone: one press on a key field opens the keyboard.** After the keyboard
+  had been put away, the field took the cursor but no keyboard came up.
 - **Android: swiping back from the screen's edge no longer slides the sidebar
   in.** Only what Back is about to close moves with your finger.
 - **Check me always answers.** On a page Delu cannot read, it now says why in

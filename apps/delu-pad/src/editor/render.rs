@@ -250,6 +250,14 @@ impl Editor {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<super::page::Decoration> {
+        self.with_held(|e| e.row_decorations(ix, cx))
+    }
+
+    fn row_decorations(
+        &mut self,
+        ix: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<super::page::Decoration> {
         use super::page::Decoration;
         let Some(Item::Block { path, gap }) = self.items.get(ix) else {
             return vec![];
@@ -935,6 +943,9 @@ impl R<'_> {
         };
         let doc_text = text.text.as_str();
         let text = preview.map_or(text, |p| &p.text);
+        // The same-block preview is painted beside its stable layout, under a key
+        // of its own; a held picture's rows are laid out under their blocks' keys.
+        let same_block = self.ed.text_drag_same_block(id);
         spec.link_underline = !bm && self.focused && sel.head.block == id;
         // Vim's Visual covers the character under the caret, and the caret stays shown in it.
         let visual = !bm && self.ed.vim_in_visual();
@@ -1012,7 +1023,9 @@ impl R<'_> {
             } else {
                 None
             },
-            cache_id: preview.map(|_| super::text_drag::preview_cache_id(id)),
+            cache_id: preview
+                .filter(|_| same_block)
+                .map(|_| super::text_drag::preview_cache_id(id)),
             paint_glyphs: true,
             place_equations: true,
             tint: preview.map_or(Vec::new(), |p| p.tints.clone()),
@@ -1045,21 +1058,19 @@ impl R<'_> {
                         p.map_range(range, doc_text, &p.text.text)
                     }
                 };
-                let carried_from = p.mark_source.unwrap_or(id);
-                let carried = self
-                    .ed
-                    .find_hits(carried_from)
-                    .into_iter()
-                    .filter_map(|(range, current)| map(carried_from, range).map(|r| (r, current)));
-                let native = if carried_from == id {
-                    Vec::new()
+                let own = [id];
+                let from: &[BlockId] = if p.mark_sources.is_empty() {
+                    &own
                 } else {
-                    self.ed.find_hits(id)
+                    &p.mark_sources
                 };
-                carried
-                    .chain(native.into_iter().filter_map(|(range, current)| {
-                        map(id, range).map(|range| (range, current))
-                    }))
+                from.iter()
+                    .flat_map(|&block| {
+                        let hits = self.ed.find_hits(block).into_iter();
+                        hits.filter_map(move |(range, current)| {
+                            map(block, range).map(|r| (r, current))
+                        })
+                    })
                     .collect()
             } else {
                 self.ed.find_hits(id)
@@ -1086,26 +1097,20 @@ impl R<'_> {
                             ..m
                         })
                 };
-                let carried_from = p.mark_source.unwrap_or(id);
-                let carried = self
-                    .ed
-                    .margin
-                    .marks(carried_from.0)
-                    .into_iter()
-                    .filter_map(|m| {
-                        let range = map(carried_from, m.range.clone())?;
-                        quote(m, range)
-                    });
-                let native = if carried_from == id {
-                    Vec::new()
+                let own = [id];
+                let from: &[BlockId] = if p.mark_sources.is_empty() {
+                    &own
                 } else {
-                    self.ed.margin.marks(id.0)
+                    &p.mark_sources
                 };
-                carried
-                    .chain(native.into_iter().filter_map(|m| {
-                        let range = map(id, m.range.clone())?;
-                        quote(m, range)
-                    }))
+                from.iter()
+                    .flat_map(|&block| {
+                        let marks = self.ed.margin.marks(block.0).into_iter();
+                        marks.filter_map(move |m| {
+                            let range = map(block, m.range.clone())?;
+                            quote(m, range)
+                        })
+                    })
                     .collect()
             } else {
                 self.ed.margin.marks(id.0)
@@ -1738,7 +1743,8 @@ impl R<'_> {
         if self.ghost {
             return el.into_any_element();
         }
-        let Some(p) = self.ed.text_drag_preview(id) else {
+        let same_block = self.ed.text_drag_same_block(id);
+        let Some(p) = self.ed.text_drag_preview(id).filter(|_| same_block) else {
             return el.into_any_element();
         };
         let mut stable = self.text_el_inner(id, &p.stable, spec, align, None);
@@ -2465,10 +2471,118 @@ pub(super) const TOP: Env = Env {
 };
 
 impl Editor {
+    /// The rows, lit words and cursor units of this paint, read from the note or
+    /// from the held picture in its place. `swapped`: one has just replaced the other.
+    fn sync_rows(&mut self, focused: bool, swapped: bool, window: &mut Window) {
+        let _s = crate::devtools::span("editor: items");
+        self.sync_items(focused, swapped);
+        #[allow(
+            dropping_copy_types,
+            reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
+        )]
+        drop(_s);
+        // The held gap's page rows, once for the whole paint: every row reads its shift from
+        // here, so a table's cells cost nothing extra (`text_drag::gap_rows`).
+        *self.paint_gap_rows.borrow_mut() = self.gap_rows();
+
+        // Fill the atlas for glyphs the next screens will need. Zed's prewarm_fonts does this
+        // for system font caches; atlas tiles belong to this window, so the editor chooses the
+        // glyphs from the items just ahead of the scroll. One bounded pass per moved range, on
+        // the frame after the scroll: nothing is scheduled while the page is still.
+        let top = self.page.logical_scroll_top().item_ix;
+        let now = crate::clock::now();
+        let due = (top.saturating_add(6) >= self.warm.to || top < self.warm.from.saturating_add(6))
+            && self
+                .warm
+                .last
+                .is_none_or(|t| now.duration_since(t) >= web_time::Duration::from_millis(180));
+        if due && !self.items.is_empty() {
+            let (from, to) = if top >= self.warm.to {
+                (top.saturating_sub(4), (top + 40).min(self.items.len()))
+            } else {
+                (top.saturating_sub(24), (top + 8).min(self.items.len()))
+            };
+            let chars = self.warm_chars(from..to);
+            if !chars.is_empty() {
+                self.warm = GlyphWarm {
+                    from,
+                    to,
+                    last: Some(now),
+                };
+                let mut font = gpui::font(theme::body_font());
+                font.weight = crate::theme::prose_weight();
+                let size = px(theme::body_size());
+                let color = Theme::text();
+                window.on_next_frame(move |window, _| {
+                    let runs = [TextRun {
+                        len: chars.len(),
+                        font,
+                        color,
+                        ..Default::default()
+                    }];
+                    if let Ok(lines) = window.text_system().shape_text(
+                        SharedString::from(chars),
+                        size,
+                        &runs,
+                        None,
+                        None,
+                    ) {
+                        for line in lines {
+                            let _ = window.warm_glyphs(&line.unwrapped_layout, color, 4);
+                        }
+                    }
+                });
+            }
+        }
+        self.sync_lit(window);
+        let generation = self.core.generation;
+        let _s = crate::devtools::span("editor: units");
+        let (units, eqnos) = match self.frame.generation == Some(generation) {
+            true => (self.frame.units.clone(), self.frame.eqnos.clone()),
+            false => (
+                // The cursor units follow the document's structure only (`structure_key`).
+                match self.frame.struct_gen == Some(self.struct_gen) {
+                    true => self.frame.units.clone(),
+                    false => Rc::new(self.core.units()),
+                },
+                Rc::new(equation_numbers(&self.core.doc)),
+            ),
+        };
+        // Walking a long document for the selected blocks costs ~10ms
+        // (1M chars): only when the selection or the document changed.
+        // While blocks are dragged none is drawn as selected: the source is dimmed instead.
+        let dragging = self.block_drag.as_ref().is_some_and(|d| d.started);
+        let (selected, frame_sel) = if dragging {
+            (Rc::new(HashSet::new()), None)
+        } else {
+            let selected = match self.frame.generation == Some(generation)
+                && self.frame.sel == self.core.block_sel
+            {
+                true => self.frame.selected.clone(),
+                false => Rc::new(self.core.block_sel_ids().into_iter().collect()),
+            };
+            (selected, self.core.block_sel)
+        };
+        #[allow(
+            dropping_copy_types,
+            reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
+        )]
+        drop(_s);
+        self.frame = Frame {
+            generation: Some(generation),
+            struct_gen: Some(self.struct_gen),
+            units,
+            eqnos,
+            selected,
+            sel: frame_sel,
+            focused,
+        };
+    }
+
     /// Rebuilds the list items from the document and tells the list which of
     /// them changed (only those are re-measured; off-screen ones keep their
     /// heights).
-    fn sync_items(&mut self, focused: bool) {
+    fn sync_items(&mut self, focused: bool, swapped: bool) {
         let mut items = vec![];
         let mut h = FxHasher::default();
         // Every row re-measures when the text column changes width.
@@ -2602,7 +2716,22 @@ impl Editor {
             // (the list would otherwise snap to its first line).
             let top = self.page.logical_scroll_top();
             self.page.splice(range.clone(), count);
-            if range.contains(&top.item_ix) {
+            // Over a held picture the row at the top edge may only have moved: the
+            // page stays on it. The nearest of rows that look alike.
+            let moved_to = old
+                .get(top.item_ix)
+                .filter(|_| swapped)
+                .and_then(|top_key| {
+                    let at = keys.iter().enumerate().filter(|(_, key)| *key == top_key);
+                    at.map(|(ix, _)| ix)
+                        .min_by_key(|ix| ix.abs_diff(top.item_ix))
+                });
+            if let Some(item_ix) = moved_to.filter(|ix| *ix != top.item_ix) {
+                self.page.scroll_to(ListOffset {
+                    item_ix,
+                    offset_in_item: top.offset_in_item,
+                });
+            } else if range.contains(&top.item_ix) {
                 self.page.scroll_to(match count {
                     0 => ListOffset {
                         item_ix: pre,
@@ -2682,6 +2811,10 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.with_held(|e| e.render_row(ix, window, cx))
+    }
+
+    fn render_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(item) = self.items.get(ix).cloned() else {
             return div().into_any_element();
         };
@@ -3345,9 +3478,6 @@ impl Editor {
         // Sets the margins `sync_items` keys on.
         let _s = crate::devtools::span("editor: outline");
         self.update_catalogue(window);
-        // The held gap's page rows, once for the whole paint: every row reads its shift from
-        // here, so a table's cells cost nothing extra (`text_drag::gap_rows`).
-        *self.paint_gap_rows.borrow_mut() = self.gap_rows();
         // A moving glide needs a frame every time, and the cached view only re-renders when it
         // is dirtied: the next-frame callback dirties it (and asks for the frame), and this
         // render schedules the next one. `frame` clears the state the frame a glide lands, so
@@ -3413,106 +3543,14 @@ impl Editor {
         }
         self.which_key.2 = active;
         self.below_h = self.below_height();
-        let _s = crate::devtools::span("editor: items");
-        self.sync_items(focused);
-        #[allow(
-            dropping_copy_types,
-            reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
-        )]
-        drop(_s);
-
-        // Fill the atlas for glyphs the next screens will need. Zed's prewarm_fonts does this
-        // for system font caches; atlas tiles belong to this window, so the editor chooses the
-        // glyphs from the items just ahead of the scroll. One bounded pass per moved range, on
-        // the frame after the scroll: nothing is scheduled while the page is still.
-        let top = self.page.logical_scroll_top().item_ix;
-        let now = crate::clock::now();
-        let due = (top.saturating_add(6) >= self.warm.to || top < self.warm.from.saturating_add(6))
-            && self
-                .warm
-                .last
-                .is_none_or(|t| now.duration_since(t) >= web_time::Duration::from_millis(180));
-        if due && !self.items.is_empty() {
-            let (from, to) = if top >= self.warm.to {
-                (top.saturating_sub(4), (top + 40).min(self.items.len()))
-            } else {
-                (top.saturating_sub(24), (top + 8).min(self.items.len()))
-            };
-            let chars = self.warm_chars(from..to);
-            if !chars.is_empty() {
-                self.warm = GlyphWarm {
-                    from,
-                    to,
-                    last: Some(now),
-                };
-                let mut font = gpui::font(theme::body_font());
-                font.weight = crate::theme::prose_weight();
-                let size = px(theme::body_size());
-                let color = Theme::text();
-                window.on_next_frame(move |window, _| {
-                    let runs = [TextRun {
-                        len: chars.len(),
-                        font,
-                        color,
-                        ..Default::default()
-                    }];
-                    if let Ok(lines) = window.text_system().shape_text(
-                        SharedString::from(chars),
-                        size,
-                        &runs,
-                        None,
-                        None,
-                    ) {
-                        for line in lines {
-                            let _ = window.warm_glyphs(&line.unwrapped_layout, color, 4);
-                        }
-                    }
-                });
-            }
+        // A held picture has rows of its own: the note's rows come back with it.
+        let held = self.held_generation();
+        let swapped = held != self.held_shown;
+        if swapped {
+            self.held_shown = held;
+            self.struct_gen += 1;
         }
-        self.sync_lit(window);
-        let generation = self.core.generation;
-        let _s = crate::devtools::span("editor: units");
-        let (units, eqnos) = match self.frame.generation == Some(generation) {
-            true => (self.frame.units.clone(), self.frame.eqnos.clone()),
-            false => (
-                // The cursor units follow the document's structure only (`structure_key`).
-                match self.frame.struct_gen == Some(self.struct_gen) {
-                    true => self.frame.units.clone(),
-                    false => Rc::new(self.core.units()),
-                },
-                Rc::new(equation_numbers(&self.core.doc)),
-            ),
-        };
-        // Walking a long document for the selected blocks costs ~10ms
-        // (1M chars): only when the selection or the document changed.
-        // While blocks are dragged none is drawn as selected: the source is dimmed instead.
-        let dragging = self.block_drag.as_ref().is_some_and(|d| d.started);
-        let (selected, frame_sel) = if dragging {
-            (Rc::new(HashSet::new()), None)
-        } else {
-            let selected = match self.frame.generation == Some(generation)
-                && self.frame.sel == self.core.block_sel
-            {
-                true => self.frame.selected.clone(),
-                false => Rc::new(self.core.block_sel_ids().into_iter().collect()),
-            };
-            (selected, self.core.block_sel)
-        };
-        #[allow(
-            dropping_copy_types,
-            reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
-        )]
-        drop(_s);
-        self.frame = Frame {
-            generation: Some(generation),
-            struct_gen: Some(self.struct_gen),
-            units,
-            eqnos,
-            selected,
-            sel: frame_sel,
-            focused,
-        };
+        self.with_held(|e| e.sync_rows(focused, swapped, window));
         // Filled in as the list renders its visible items.
         self.handle_targets.clear();
 

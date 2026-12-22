@@ -132,7 +132,7 @@ impl HttpClient for FakeHttp {
                         .unwrap_or("0");
                     let next = if since == "111" { "222" } else { "111" };
                     let body = format!(
-                        r#"{{"changes":[{{"seq":1,"blob_id":"AAAAAAAAAAAAAAAAAAAAAAAAAA","size":1,"kind":1}}],"next_cursor":"{next}","has_more":true}}"#
+                        r#"{{"changes":[{{"seq":1,"blob_id":"AAAAAAAAAAAAAAAAAAAAAAAAAA","size":1,"kind":1}}],"next_cursor":"{next}","has_more":true,"epoch":1,"record":null}}"#
                     );
                     return Ok(HttpResponse {
                         status: 200,

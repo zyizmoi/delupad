@@ -76,6 +76,27 @@ In a build where Delu Sync is on, open Settings, then Sync:
 2. Under **Advanced**, add the **Creation secret**. Show it with `cat delu-sync-data/creation-secret`. You need it only to start a new library.
 3. Press **Turn on Delu Sync**.
 
+## Remove a device
+
+In Settings, under Sync, press **Remove…** next to the device. From then on it cannot sync: your other devices move to a new key that it never gets, and what they save with that key it cannot read. It keeps what it already has. A device that cannot be given the new key, such as one you have only just added, is named before you press and removed with it. Add it again afterwards. Then look down the list: a device you no longer trust could have added another before you removed it.
+
+If your recovery key is saved on the device you remove, removing is not enough: the recovery key can add it again. Delete the synced copy and turn sync on again to get a new one.
+
+**Turn off** is different. It stops syncing on one device, and that device stays on your list.
+
+### What removing cannot do
+
+These all need your server to be dishonest, or to have gone back to a backup. A server you run yourself and trust does none of the first three.
+
+- **Keep the news from a device.** A device that has not yet heard of the removal still saves with the old key, which the removed device has. A dishonest server can keep it that way, showing one device something different from another. Once a device has heard, it never goes back to the old key without you pressing **Merge and sync**.
+- **Pass on the removed device's changes.** A dishonest server working with that device can hand your devices notes it wrote after you removed it, sealed with the old key. They arrive as ordinary changes.
+- **Fool a recovery.** If you have lost every device and come back with only your recovery key, the same pair can show you your library as it was before the removal, followed by changes that device made. The recovery key alone cannot tell the difference.
+- **Undo the removal by going back.** A server restored from a backup made before the removal lets the removed device in again, and devices that never heard of the removal go on using the old key. On a device that did hear of it, press **Merge and sync**: it removes the device again. So sync that device soon after a restore. If no device you still have heard of the removal, remove it again yourself.
+
+A device you add is given the recovery key's public half by the device that adds it, and checks it against your server's copy before it removes anything. If both lie, a removal made from that device can hand the new key to them. Removing from the device where you set up sync does not depend on either.
+
+If you do not trust your server, check what came back before you carry on, and set up sync again with a new library on a server you do trust.
+
 ## Settings for the server
 
 All are optional environment variables.
@@ -163,8 +184,9 @@ Each such device asks once, in any order.
 
 Check two things as well:
 
-- **A device you removed after the backup was made is back.** The device that removed it names it and offers **Remove it again**. Do that before you merge. On other devices, check the device list.
+- **A device you removed after the backup was made is back.** A device that knows of the removal names it, and **Merge and sync** removes it again with a new key before anything is sent. A device that knows of no removal points you at the device list.
 - **A device you added after the backup was made is unknown to the server.** It says so. Press **Add this device again**.
+- **A device added after the restore has changed the key**, for instance by removing another. An older device cannot tell it from a removed device under a new name, so **Merge and sync** takes nothing and says "Syncing stopped: the sync key was changed by a device this one doesn't know." If you added that device, press **Add this device again** and get the code from it. What you wrote on the older device is kept and sent. If you added no device, do not add this one again: someone else may be using your server.
 
 If you did not restore the server, find out why it went back before you press anything.
 
@@ -179,7 +201,9 @@ git pull
 cargo build --release -p delu-sync-server --features axum
 ```
 
-A server never opens a folder made by a newer version, so keep the backup until you are happy.
+A server never opens a folder made by a newer version, so keep the backup until you are happy. The first start of this version marks an older folder as version 2.
+
+Update the server and the app together: an app that changes keys needs a server that keeps them.
 
 ## If something is wrong
 

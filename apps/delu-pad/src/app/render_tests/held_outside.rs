@@ -313,7 +313,7 @@ fn go_to(place: Place, ws: &Entity<Workspace>, cx: &mut VisualTestContext, card:
             });
         }
         Place::SidebarButton => {
-            // the second Tab stop: the sidebar's New note
+            // the second Tab stop: a button of the sidebar
             let stop = cx.update(|window, _| crate::design::focus::stops(None, window))[1].clone();
             cx.update(|window, cx| window.focus(&stop, cx));
             frame(ws, cx);

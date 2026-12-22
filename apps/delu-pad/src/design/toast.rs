@@ -218,6 +218,7 @@ impl Toast {
                 let close = close.clone();
                 d.child(
                     Button::primary(("toast-action", id as usize))
+                        .debug_name("toast-action")
                         .sized(ButtonSize::Xs)
                         .label(crate::settings::label(&name))
                         .on_click(move |_, window, cx| {

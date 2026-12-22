@@ -2626,6 +2626,28 @@ fn click_and_draw(
     draw(cx, ws, at);
 }
 
+/// A press that opens the key field asks for the keyboard: focus alone does not bring back one
+/// that was put down on a phone, and keys that then raise it lose their first letters.
+#[gpui::test]
+fn a_press_that_opens_the_key_field_asks_for_the_keyboard(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    // the row's button, then the closed field itself
+    for press in ["reader-right-OpenAi", "reader-key"] {
+        ws.update(cx, |_, cx| {
+            cx.global_mut::<crate::delu_settings::ReaderUi>().editing = false;
+            cx.notify();
+        });
+        draw(cx, &ws, (1440., 1200.));
+        crate::editor::view::take_keyboard_requests();
+        click_and_draw(cx, &ws, press, (1440., 1200.));
+        assert!(crate::editor::view::take_keyboard_requests() > 0, "{press}");
+    }
+}
+
 /// The sentence names the provider in use as plain text (a screen-reader
 /// line, not a control), looking at another row changes nothing, Use
 /// switches with Undo, and the switch is announced in the sentence.
@@ -2955,8 +2977,8 @@ fn remembered_models_survive_switching(cx: &mut TestAppContext) {
     );
     draw(cx, &ws, (1440., 2400.));
     draw(cx, &ws, (1440., 2400.));
-    // The first click after a switch's deferred sentence focus is
-    // swallowed in the harness; prime with the More row, then Use lands.
+    // The switch asks for permission: a press beside the sheet, once it has stood, closes it.
+    super::read_the_sheet();
     click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
     click_and_draw(cx, &ws, "reader-right-Anthropic", (1440., 2400.));
     assert_eq!(
@@ -4524,6 +4546,7 @@ fn a_local_model_without_permission_offers_review(cx: &mut TestAppContext) {
         Some(Provider::OnThisComputer),
         "Review opens the sheet for this computer"
     );
+    super::read_the_sheet();
     click_and_draw(cx, &ws, "consent-turn-on", AT);
     draw(cx, &ws, AT);
     assert!(

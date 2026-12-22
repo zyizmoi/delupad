@@ -33,15 +33,18 @@ pub enum StoreError {
     /// A device with this fingerprint is already enrolled.
     #[error("device exists")]
     DeviceExists,
-    /// No enrolled device with this fingerprint.
-    #[error("device not found")]
-    DeviceNotFound,
+    /// This fingerprint was removed from the vault and cannot be enrolled.
+    #[error("device removed")]
+    DeviceRemoved,
     /// No pairing session in this state or at all.
     #[error("pairing not found")]
     PairingNotFound,
     /// A pairing session with this id already exists in the vault.
     #[error("pairing exists")]
     PairingExists,
+    /// The key record is not for the next epoch.
+    #[error("key epoch taken")]
+    EpochTaken,
 }
 
 /// A vault's lifecycle state (§7.5 deletion: soft-delete, then purge).
@@ -68,6 +71,10 @@ pub struct VaultRecord {
     pub slot: Vec<u8>,
     /// The enrolment public key derived from the vault key (public half only).
     pub enrol_pub: [u8; 32],
+    /// The recovery public key, as the creating device sent it: what a
+    /// device handed its copy by another compares against. `None` for a
+    /// vault made before it was sent.
+    pub recovery_pub: Option<[u8; 32]>,
     /// Lifecycle state.
     pub state: VaultState,
 }
@@ -237,16 +244,19 @@ pub trait Store {
     fn device(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<DeviceRecord>;
     /// All enrolled devices, sorted by fingerprint.
     fn devices(&self, vault_id: &VaultId) -> Vec<DeviceRecord>;
-    /// Enrols a device (clearing any revoked tombstone for its fingerprint).
+    /// Enrols a device. A removed fingerprint stays out for good.
     ///
     /// # Errors
-    /// [`StoreError::VaultNotFound`] or [`StoreError::DeviceExists`].
+    /// [`StoreError::VaultNotFound`], [`StoreError::DeviceExists`] or
+    /// [`StoreError::DeviceRemoved`].
     fn add_device(&mut self, vault_id: &VaultId, record: DeviceRecord) -> Result<(), StoreError>;
     /// Revokes a device: deletes its keys and leaves a fingerprint tombstone
-    /// so later calls answer `revoked`, not `bad_signature`.
+    /// so later calls answer `revoked`, not `bad_signature`. A fingerprint
+    /// that is not enrolled gets the tombstone alone: a server restored from
+    /// a backup may never have heard of a device that holds its key.
     ///
     /// # Errors
-    /// [`StoreError::DeviceNotFound`] if not enrolled.
+    /// [`StoreError`] on a storage failure.
     fn remove_device(
         &mut self,
         vault_id: &VaultId,
@@ -254,6 +264,23 @@ pub trait Store {
     ) -> Result<(), StoreError>;
     /// Whether this fingerprint was revoked from this vault.
     fn is_revoked(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> bool;
+
+    /// The current key epoch: 1, plus one for every key record.
+    fn epoch(&self, vault_id: &VaultId) -> u16;
+    /// The key records that start epochs after `since`, oldest first, as
+    /// `(epoch, bytes)`.
+    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)>;
+    /// Stores the record that starts `epoch`, the one after the current.
+    ///
+    /// # Errors
+    /// [`StoreError::VaultNotFound`], or [`StoreError::EpochTaken`] if
+    /// `epoch` is not the next one.
+    fn add_key_record(
+        &mut self,
+        vault_id: &VaultId,
+        epoch: u16,
+        record: Vec<u8>,
+    ) -> Result<(), StoreError>;
 
     /// Create-only blob store (§7.5): never overwrites existing bytes.
     fn put_blob(
@@ -383,6 +410,8 @@ pub struct MemoryStore {
     vaults: HashMap<VaultId, VaultRecord>,
     devices: HashMap<(VaultId, [u8; 16]), DeviceRecord>,
     revoked: HashSet<(VaultId, [u8; 16])>,
+    /// The record of epoch `n` at index `n - 2`.
+    key_records: HashMap<VaultId, Vec<Vec<u8>>>,
     blobs: HashMap<(VaultId, BlobId), BlobRecord>,
     last_seq: HashMap<VaultId, u64>,
     changes: HashMap<VaultId, Vec<ChangeEntry>>,
@@ -449,6 +478,7 @@ impl Store for MemoryStore {
         self.vaults.remove(vault_id);
         self.devices.retain(|(v, _), _| v != vault_id);
         self.revoked.retain(|(v, _)| v != vault_id);
+        self.key_records.remove(vault_id);
         self.blobs.retain(|(v, _), _| v != vault_id);
         self.last_seq.remove(vault_id);
         self.changes.remove(vault_id);
@@ -482,7 +512,9 @@ impl Store for MemoryStore {
         if self.devices.contains_key(&key) {
             return Err(StoreError::DeviceExists);
         }
-        self.revoked.remove(&key);
+        if self.revoked.contains(&key) {
+            return Err(StoreError::DeviceRemoved);
+        }
         self.devices.insert(key, record);
         Ok(())
     }
@@ -492,15 +524,45 @@ impl Store for MemoryStore {
         vault_id: &VaultId,
         fingerprint: &[u8; 16],
     ) -> Result<(), StoreError> {
-        if self.devices.remove(&(*vault_id, *fingerprint)).is_none() {
-            return Err(StoreError::DeviceNotFound);
-        }
+        self.devices.remove(&(*vault_id, *fingerprint));
         self.revoked.insert((*vault_id, *fingerprint));
         Ok(())
     }
 
     fn is_revoked(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> bool {
         self.revoked.contains(&(*vault_id, *fingerprint))
+    }
+
+    fn epoch(&self, vault_id: &VaultId) -> u16 {
+        let records = self.key_records.get(vault_id).map_or(0, Vec::len);
+        u16::try_from(records).map_or(u16::MAX, |n| n.saturating_add(1))
+    }
+
+    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)> {
+        let Some(records) = self.key_records.get(vault_id) else {
+            return Vec::new();
+        };
+        (2u16..)
+            .zip(records)
+            .filter(|(epoch, _)| *epoch > since)
+            .map(|(epoch, record)| (epoch, record.clone()))
+            .collect()
+    }
+
+    fn add_key_record(
+        &mut self,
+        vault_id: &VaultId,
+        epoch: u16,
+        record: Vec<u8>,
+    ) -> Result<(), StoreError> {
+        if !self.vaults.contains_key(vault_id) {
+            return Err(StoreError::VaultNotFound);
+        }
+        if self.epoch(vault_id).checked_add(1) != Some(epoch) {
+            return Err(StoreError::EpochTaken);
+        }
+        self.key_records.entry(*vault_id).or_default().push(record);
+        Ok(())
     }
 
     fn put_blob(
@@ -749,6 +811,7 @@ mod tests {
             vault_id: VaultId::from_bytes([id; 16]),
             slot: vec![1, 2, 3],
             enrol_pub: [7; 32],
+            recovery_pub: Some([8; 32]),
             state: VaultState::Active,
         }
     }

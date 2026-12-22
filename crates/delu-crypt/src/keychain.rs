@@ -1,4 +1,4 @@
-//! The key chain for rotation (§7.2, format fixed now, screens later).
+//! The key chain for rotation (§7.2).
 //!
 //! Each epoch stores the previous vault key encrypted under the new one, so
 //! the current key opens every epoch: a device that joins or recovers after
@@ -34,10 +34,10 @@ use crate::keys::{sign_bytes, signing_public_bytes, verify_bytes};
 pub const KEYCHAIN_VERSION: u8 = 1;
 /// HKDF info / AAD label for chain links and rotation wraps (§7.3 registry).
 pub const KEYCHAIN_LABEL: &[u8] = b"delu-sync-keychain-v1";
-const LINK_LEN: usize = 1 + 2 + 24 + 32 + 16;
+pub(crate) const LINK_LEN: usize = 1 + 2 + 24 + 32 + 16;
 /// Rotation-wrap format version written by this build.
 pub const ROTATION_WRAP_VERSION: u8 = 1;
-const ROTATION_WRAP_LEN: usize = 1 + 32 + 32 + 24 + 50 + 64;
+pub(crate) const ROTATION_WRAP_LEN: usize = 1 + 32 + 32 + 24 + 50 + 64;
 
 /// One link of the key chain: the epoch `e-1` vault key sealed under epoch `e`.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -33,7 +33,7 @@ use crate::sqlite::{Fault, SqliteExec, is_full};
 use crate::{MemoryStore, Request, Response, ServerConfig, Store as _, handle, purge_if_due};
 
 /// The folder format this build reads and writes.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const PURGING: &str = ".purge-";
 /// Bound on the bad-signature counts held in memory.
 const MAX_BAD_SIG_SOURCES: usize = 4096;
@@ -166,6 +166,10 @@ impl DataDir {
             Ok(text) => match text.trim().parse::<u32>() {
                 Ok(FORMAT) => {}
                 Ok(newer) if newer > FORMAT => return Err(DataError::Newer(newer)),
+                // Format 1 had no key records. An older server must not open
+                // the folder once there are some: it would take uploads under
+                // a key that a removed device holds.
+                Ok(1) => replace(&format, format!("{FORMAT}\n").as_bytes())?,
                 _ => return Err(DataError::NotOurs),
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
