@@ -435,9 +435,9 @@ pub(crate) mod say {
     /// The same beside the lock on a narrow bar.
     pub(crate) const PERMISSION_NARROW: &str = "permission";
     /// No AI is connected.
-    pub(crate) const CONNECT: &str = "Connect an AI and Delu can read this note.";
+    pub(crate) const CONNECT: &str = "Set up an AI and Delu can read this note.";
     /// The same where the Graph panel says where to connect one.
-    pub(crate) const CONNECT_IN_SETTINGS: &str = "Connect an AI in Settings \u{203a} Delu AI";
+    pub(crate) const CONNECT_IN_SETTINGS: &str = "Set up an AI in Settings \u{203a} Delu AI";
     /// The line a comment leaves beside its Undo.
     pub(crate) const DISMISSED: &str = "Dismissed";
     /// The same for a comment that was deleted.

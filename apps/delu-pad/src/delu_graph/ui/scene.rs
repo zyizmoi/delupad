@@ -6,31 +6,33 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use delu_graph::{AreaView, Card, CardWord, Cards, EdgeId, EdgeType, GraphData, NoteKey, Point};
 
-use super::note_cards::is_linked;
+use super::note_cards::Group;
 
-/// The eight relation chips, in key order 1 to 8 (spec 6.8).
+/// The eight line types, in key order 1 to 8 (spec 6.8): first the three homes, which are
+/// the Connections list's chips and between them hold every line once; then the kinds, which
+/// say what a line is within its home.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Filter {
     Links,
     Similar,
+    Pulls,
+    Backs,
+    Expands,
     SameQuestion,
     Cites,
     Tags,
-    Backs,
-    Expands,
-    Pulls,
 }
 
 impl Filter {
     pub(crate) const ALL: [Filter; 8] = [
         Self::Links,
         Self::Similar,
+        Self::Pulls,
+        Self::Backs,
+        Self::Expands,
         Self::SameQuestion,
         Self::Cites,
         Self::Tags,
-        Self::Backs,
-        Self::Expands,
-        Self::Pulls,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -72,6 +74,11 @@ impl Filter {
     pub(crate) fn bit(self) -> u16 {
         1 << (self as u16)
     }
+
+    /// Whether this is a home rather than a kind within one.
+    pub(crate) fn is_home(self) -> bool {
+        self.bit() & KINDS == 0
+    }
 }
 
 /// The line type of a card's word.
@@ -86,14 +93,29 @@ pub(crate) fn word_filter(word: CardWord) -> Filter {
     }
 }
 
-/// The chips that hold a pair: the type of its card's word, and Links when a note links.
-pub(crate) fn filter_bits(card: &Card) -> u16 {
-    let linked = if is_linked(card) {
-        Filter::Links.bit()
+/// The line types of a card's pair: its one home, and the kinds it is within it. A
+/// disagreement is its own home.
+pub(crate) fn card_bits(card: &Card) -> u16 {
+    let home = match Group::of(card) {
+        Group::Tensions => return Filter::Pulls.bit(),
+        Group::Similar => Filter::Similar,
+        Group::Links => Filter::Links,
+    };
+    let kind = match word_filter(card.word()) {
+        f if f.is_home() => 0,
+        f => f.bit(),
+    };
+    let cites = if card.line().iter().any(|r| r.0 == EdgeType::Cites) {
+        Filter::Cites.bit()
     } else {
         0
     };
-    word_filter(card.word()).bit() | linked
+    home.bit() | kind | cites
+}
+
+/// Whether what is of these types shows under `mask`: its home and every kind it is are on.
+pub(crate) fn line_shown(bits: u16, mask: u16) -> bool {
+    bits & !mask == 0
 }
 
 /// The cards of a graph built by hand, for tests that build a scene from one.
@@ -105,11 +127,18 @@ pub(crate) fn cards_of(data: &GraphData) -> Cards {
 /// Every chip on.
 pub(crate) const ALL_ON: u16 = 0xff;
 
+/// The chips that are kinds within a home.
+pub(crate) const KINDS: u16 = 0b1111_1000;
+
 /// What the shared set of shown line types hides, in the words of the chips; `None` while
 /// nothing is hidden. Whichever list is shorter is named: what is gone, or what is left.
+/// While every kind is on, only the three homes are counted.
 pub(crate) fn hidden_words(mask: u16) -> Option<String> {
-    let (shown, hidden): (Vec<Filter>, Vec<Filter>) =
-        Filter::ALL.into_iter().partition(|f| mask & f.bit() != 0);
+    let kinds_on = mask & KINDS == KINDS;
+    let (shown, hidden): (Vec<Filter>, Vec<Filter>) = Filter::ALL
+        .into_iter()
+        .filter(|f| f.is_home() || !kinds_on)
+        .partition(|f| mask & f.bit() != 0);
     let named = |types: &[Filter]| {
         let words: Vec<&str> = types.iter().map(|f| f.chip()).collect();
         match words.split_last() {
@@ -127,8 +156,8 @@ pub(crate) fn hidden_words(mask: u16) -> Option<String> {
         Some(format!("Only {} shown", named(&shown)))
     }
 }
-/// "Only tensions": Pulls against alone.
-pub(crate) const ONLY_TENSIONS: u16 = 1 << 7;
+/// "Only tensions": the Tensions home alone.
+pub(crate) const ONLY_TENSIONS: u16 = KINDS | 1 << (Filter::Pulls as u16);
 
 /// Strongest line first (spec 6.1): tension, backs up, expands on, same question, cites, links, similar, tags.
 pub(crate) fn rank(ty: EdgeType) -> u8 {
@@ -474,12 +503,7 @@ impl Scene {
                 continue;
             }
             rels.sort_by_key(|r| rank(r.0));
-            let cites = if rels.iter().any(|r| r.0 == EdgeType::Cites) {
-                Filter::Cites.bit()
-            } else {
-                0
-            };
-            let mask = filter_bits(card) | cites;
+            let mask = card_bits(card);
             for f in Filter::ALL {
                 s.filter_counts[f as usize] += usize::from(mask & f.bit() != 0);
             }
@@ -626,7 +650,10 @@ impl Scene {
 
     /// Lines that pass the relation chips `mask`: the ones that are drawn.
     pub(crate) fn lines_visible(&self, mask: u16) -> usize {
-        self.edges.iter().filter(|e| e.mask & mask != 0).count()
+        self.edges
+            .iter()
+            .filter(|e| line_shown(e.mask, mask))
+            .count()
     }
 
     /// Notes that connect to something: the ones the canvas draws.
@@ -687,7 +714,7 @@ impl Scene {
             for n in frontier {
                 for &e in self.adj.get(n as usize).map(Vec::as_slice).unwrap_or(&[]) {
                     let edge = &self.edges[e as usize];
-                    if edge.mask & mask == 0 {
+                    if !line_shown(edge.mask, mask) {
                         continue;
                     }
                     let o = if edge.a == n { edge.b } else { edge.a };
@@ -1329,7 +1356,7 @@ impl Scene {
         let mut agg: HashMap<(u32, u32), (u16, bool, [f32; 2], [f32; 2])> = HashMap::new();
         let mut cands: Vec<(u32, [f32; 2], [f32; 2], EdgeType, bool)> = Vec::new();
         for (ei, e) in self.edges.iter().enumerate() {
-            if e.mask & mask == 0 {
+            if !line_shown(e.mask, mask) {
                 continue;
             }
             let (na, nb) = (&self.nodes[e.a as usize], &self.nodes[e.b as usize]);
@@ -1359,12 +1386,8 @@ impl Scene {
             {
                 continue;
             }
-            // The style of the first edge the chips still show.
-            let ty = e
-                .rels
-                .iter()
-                .find(|r| Filter::of(r.0).bit() & mask != 0)
-                .map_or(e.rels[0].0, |r| r.0);
+            // The style of the line's strongest relation.
+            let ty = e.rels[0].0;
             if ca.is_some() || cb.is_some() {
                 if ca.is_some() && ca == cb {
                     continue;
@@ -2308,6 +2331,9 @@ fn seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::delu_graph::ui::PanelFilter;
+    use crate::delu_graph::ui::note_cards::in_filter;
+    use delu_graph::CardSource;
 
     /// Agrees is told from a link without colour: it carries "=", as Disagrees carries "≠".
     #[test]
@@ -2320,7 +2346,11 @@ mod tests {
         );
         assert_eq!(
             hidden_words(ALL_ON & !(bit(Filter::Links) | bit(Filter::Pulls))).as_deref(),
-            Some("Links and Tensions hidden")
+            Some("Only Similar shown")
+        );
+        assert_eq!(
+            hidden_words(ALL_ON & !bit(Filter::Backs)).as_deref(),
+            Some("Agrees hidden")
         );
         assert_eq!(
             hidden_words(ONLY_TENSIONS).as_deref(),
@@ -2331,6 +2361,81 @@ mod tests {
             Some("Only Links and Similar shown")
         );
         assert_eq!(hidden_words(0).as_deref(), Some("Everything hidden"));
+        // a set that is one of the list's chips is named as the chip
+        for chip in [
+            PanelFilter::Tensions,
+            PanelFilter::Similar,
+            PanelFilter::Links,
+        ] {
+            assert_eq!(
+                hidden_words(chip.mask()),
+                Some(format!("Only {} shown", chip.label()))
+            );
+        }
+    }
+
+    /// Every connection has one home: exactly one of the list's chips shows it, that is the
+    /// chip of the group it is listed under, and the Graph's three home chips hold each line
+    /// once. A kind switched off hides its lines in their home. Tried over every set of
+    /// relations a pair can hold.
+    #[test]
+    fn every_connection_is_under_exactly_one_chip() {
+        const TYPES: [EdgeType; 7] = [
+            EdgeType::LinksTo,
+            EdgeType::Cites,
+            EdgeType::SimilarTo,
+            EdgeType::SameQuestion,
+            EdgeType::Supports,
+            EdgeType::PullsAgainst,
+            EdgeType::ExpandsOn,
+        ];
+        const CHIPS: [PanelFilter; 3] = [
+            PanelFilter::Tensions,
+            PanelFilter::Similar,
+            PanelFilter::Links,
+        ];
+        assert_eq!(CHIPS.iter().fold(0, |m, c| m | c.mask()), ALL_ON);
+        for set in 1u32..(1 << TYPES.len()) {
+            let mut g = GraphData::default();
+            let a = g.add_note(NoteKey::new("a.md").unwrap(), "A", 1, 1, false);
+            let b = g.add_note(NoteKey::new("b.md").unwrap(), "B", 1, 2, false);
+            for (i, ty) in TYPES.into_iter().enumerate() {
+                if set & (1 << i) != 0 {
+                    g.add_edge(said_by(ty, a, b));
+                }
+            }
+            let s = build(&g);
+            for card in cards_of(&g).all() {
+                let by_hand = card.sources().iter().any(|source| {
+                    matches!(source, CardSource::Link { .. } | CardSource::Marked { .. })
+                });
+                let home = if card.word() == CardWord::Disagrees {
+                    Group::Tensions
+                } else if by_hand {
+                    Group::Links
+                } else {
+                    Group::Similar
+                };
+                assert_eq!(Group::of(card), home, "{set:07b}");
+                let under: Vec<Option<Group>> = CHIPS
+                    .into_iter()
+                    .filter(|chip| in_filter(card, chip.mask()))
+                    .map(PanelFilter::group)
+                    .collect();
+                assert_eq!(under, [Some(home)], "{set:07b}");
+                // every bit of a line has to be on for it to show
+                let bits = card_bits(card);
+                for f in Filter::ALL.into_iter().filter(|f| bits & f.bit() != 0) {
+                    assert!(!in_filter(card, ALL_ON & !f.bit()), "{set:07b}: {f:?}");
+                }
+            }
+            let homes: usize = Filter::ALL
+                .into_iter()
+                .filter(|f| f.is_home())
+                .map(|f| s.filter_counts[f as usize])
+                .sum();
+            assert_eq!(homes, s.edges.len(), "{set:07b}");
+        }
     }
 
     /// Agrees is told from a link without colour: it carries "=", as Disagrees carries "≠".
@@ -2774,7 +2879,7 @@ mod tests {
         for (with, chips) in [
             (None, vec![Filter::Similar]),
             (Some(EdgeType::LinksTo), vec![Filter::Links]),
-            (Some(EdgeType::Supports), vec![Filter::Backs]),
+            (Some(EdgeType::Supports), vec![Filter::Links, Filter::Backs]),
             (Some(EdgeType::PullsAgainst), vec![Filter::Pulls]),
         ] {
             let mut g = GraphData::default();
@@ -2808,8 +2913,8 @@ mod tests {
         }
         let s = build(&g);
         assert_eq!(s.edges.len(), 1);
-        // The pair is one of the tensions and one of the links, as the list has it.
-        assert_eq!(s.filter_counts[Filter::Links as usize], 1);
+        // The pair is one of the tensions and nothing else, as the list has it.
+        assert_eq!(s.filter_counts[Filter::Links as usize], 0);
         assert_eq!(s.filter_counts[Filter::Similar as usize], 0);
         assert_eq!(s.filter_counts[Filter::Pulls as usize], 1);
         assert_eq!(s.filter_counts[Filter::Tags as usize], 0);

@@ -526,7 +526,7 @@ fn buttons_on_the_top_strip_do_not_drag(cx: &mut TestAppContext) {
             draw(cx, &ws, (w, h));
             let at = format!("{w}x{h} {page}");
             let mut seen = 0;
-            for sel in ["gx-pill-tb-tens", "gx-pill-table", "gx-pill-tb-props"] {
+            for sel in ["gx-pill-tb-tens", "gx-layout", "gx-pill-tb-props"] {
                 let Some(b) = cx.debug_bounds(sel) else {
                     continue;
                 };

@@ -3941,8 +3941,12 @@ impl Workspace {
         if view != View::Doc {
             // Capture before the transient sheet is cleared below: `remember_scroll`
             // re-captures the note's position, and a capture taken after the clear
-            // would record the panel as closed, so Back would not restore it.
-            self.remember_scroll(cx);
+            // would record the panel as closed, so Back would not restore it. Only when a
+            // document is being left: between pages the capture would write the page being
+            // opened over the entry of the one being left.
+            if self.view == View::Doc {
+                self.remember_scroll(cx);
+            }
             self.gx.note_connections = false;
             self.outline_sheet = false;
             self.doc_sheet = None;
@@ -6773,7 +6777,7 @@ impl Workspace {
                     }
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
-                    if w.close_connections(cx) {
+                    if w.close_connections(window, cx) {
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -6932,7 +6936,7 @@ impl Workspace {
                     }
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
-                    if w.close_connections(cx) {
+                    if w.close_connections(window, cx) {
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -7021,6 +7025,17 @@ impl Workspace {
                 }
                 if k.key == "escape" && w.esc_spent_here() {
                     // The action handler already spent this press.
+                    cx.stop_propagation();
+                    return;
+                }
+                // Tab from the bare window goes into the open Connections panel: the note's
+                // editor comes before it in the order and keeps Tab, so nothing past it
+                // could be reached.
+                if k.key == "tab"
+                    && !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && w.gx_tab_into_panel(!k.modifiers.shift, window, cx)
+                {
+                    press_took(cx, window, PressTook::Walk);
                     cx.stop_propagation();
                     return;
                 }
@@ -7173,7 +7188,7 @@ impl Workspace {
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|w, _: &ToggleConnections, window, cx| {
-                w.gx_toggle_panel(window, cx);
+                w.gx_toggle_panel_by_key(window, cx);
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|w, _: &FocusSearch, window, cx| {

@@ -5817,9 +5817,9 @@ impl Workspace {
                     .items_center()
                     .gap(px(8.))
                     .child(mark)
-                    .child(div().flex_1().min_w_0().child("Delu isn't connected yet"))
+                    .child(div().flex_1().min_w_0().child("No AI set up yet"))
                     .into_any_element(),
-                "Delu isn't connected yet".to_owned(),
+                "No AI set up yet".to_owned(),
             ),
         };
         // The whole sentence is one debug text (its aria label), so tests
@@ -10289,7 +10289,7 @@ impl Workspace {
         };
         let local = in_use.is_some_and(Provider::is_local);
         let text = match in_use {
-            None => "Nothing sent today \u{b7} no AI connected".to_owned(),
+            None => "Nothing sent today \u{b7} no AI set up".to_owned(),
             Some(_) if local => count,
             Some(_) => {
                 let resets = if compact {
