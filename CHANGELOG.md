@@ -10,9 +10,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
-- **Read-only share links, server side.** A sync server built with
-  `crates/delu-sync-server/scripts/build.sh` can keep them. The app cannot make
-  links yet.
+- **Share a note by a read-only link.** With your own server (a sync server built
+  with `crates/delu-sync-server/scripts/build.sh`), **Share link…** in a note's
+  menu makes a link anyone can read. The link shows your later edits and lasts
+  until you stop it, or for 1, 7 or 30 days. Settings › Sharing keeps the server
+  and lists your links. Comments, properties and linked notes are not sent. Not
+  in the web app yet.
 
 - **Whole words in Chinese and Japanese.** A double-click or a long press takes the
   whole word instead of one character, and dragging on takes whole words. Option or
