@@ -503,7 +503,9 @@ impl Workspace {
                         w.dsync_join_open(cx);
                     }));
                 rows.push(stop_row(
-                    DeluFailure::UnknownDevice.sentence(&host),
+                    failed
+                        .clone()
+                        .unwrap_or_else(|| DeluFailure::UnknownDevice.sentence(&host)),
                     None,
                     vec![again.into_any_element()],
                 ));
@@ -2558,10 +2560,12 @@ impl Workspace {
                         | DeluFailure::ServerWentBack
                         | DeluFailure::UnknownDevice
                         | DeluFailure::UncheckedKey
+                        | DeluFailure::LeftOut
                 ) {
                     n.delu_stopped = true;
                 }
-                n.delu_unknown_device = f == DeluFailure::UnknownDevice;
+                n.delu_unknown_device =
+                    matches!(f, DeluFailure::UnknownDevice | DeluFailure::LeftOut);
                 n.delu_went_back = (f == DeluFailure::ServerWentBack).then(Vec::new);
                 if matches!(f, DeluFailure::VaultGone) {
                     // H5: clear the dead binding and this vault's sync state

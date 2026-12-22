@@ -515,6 +515,24 @@ fn a_device_no_list_here_names_is_reported_before_a_removal() {
 }
 
 #[test]
+fn a_device_left_out_of_a_key_change_is_told_so() {
+    let mut w = World::new(3);
+    // Added by the third device, which the removing one has not heard from.
+    let new = w.add(2);
+    w.remove(0, 1).expect("removed");
+    let left_out = w.round(new);
+    assert!(
+        matches!(
+            left_out,
+            Err(EngineError::Client(ClientError::Crypto(
+                delu_crypt::Error::NotWrapped
+            )))
+        ),
+        "{left_out:?}"
+    );
+}
+
+#[test]
 fn a_removed_device_joins_again_with_new_keys() {
     let mut w = World::new(2);
     w.remove(0, 1).expect("removed");

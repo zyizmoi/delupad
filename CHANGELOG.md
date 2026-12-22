@@ -23,7 +23,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   keeps every library over a restart. [How to run it](docs/sync-server.md).
 - **Removing a device changes the key.** In Delu Sync (not yet switched on in
   released builds), everything saved after a removal uses a new key that the
-  removed device never gets.
+  removed device never gets. A device left out of that change stops and can
+  be added again.
 
 ### Fixed
 

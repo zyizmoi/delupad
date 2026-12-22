@@ -1134,6 +1134,9 @@ pub(crate) enum DeluFailure {
     /// The server sent a key that no device this one trusts signed. Syncing
     /// stays stopped until the person has seen to the server.
     UncheckedKey,
+    /// Another device changed the sync key without this one. Only adding
+    /// this device again gets it the new key.
+    LeftOut,
     /// Anything else, with a sentence safe to show.
     Other(String),
 }
@@ -1198,6 +1201,10 @@ impl DeluFailure {
                 "This server sent a key that Delupad could not check, so syncing stopped. Your notes are unchanged. Check the server address, or ask whoever runs the server."
                     .to_owned()
             }
+            Self::LeftOut => {
+                "This device was left out when the sync key changed, so syncing stopped here. Your notes are unchanged."
+                    .to_owned()
+            }
             Self::Other(why) => why.clone(),
         }
     }
@@ -1242,6 +1249,7 @@ pub(crate) fn failure_of_client(
         },
         ClientError::Pending => DeluFailure::Expired,
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
+        ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -1310,6 +1318,7 @@ pub(crate) fn retry_edit_at(
         | DeluFailure::ServerWentBack
         | DeluFailure::UnknownDevice
         | DeluFailure::UncheckedKey
+        | DeluFailure::LeftOut
         | DeluFailure::MassDeletePaused(_) => (None, failures_before),
         DeluFailure::RateLimited { retry_after_secs } => {
             let wait_ms = retry_after_secs
@@ -3136,7 +3145,22 @@ mod flow_tests {
                 .0
                 .is_some()
         );
-        for stop in [DeluFailure::UnknownDevice, DeluFailure::ServerWentBack] {
+        let crypto = |error| {
+            failure_of_engine(&delu_sync::engine::EngineError::Client(
+                delu_sync::client::ClientError::Crypto(error),
+            ))
+        };
+        assert_eq!(
+            crypto(delu_crypt::Error::BadSignature),
+            DeluFailure::UncheckedKey
+        );
+        assert_eq!(crypto(delu_crypt::Error::NotWrapped), DeluFailure::LeftOut);
+        for stop in [
+            DeluFailure::UnknownDevice,
+            DeluFailure::ServerWentBack,
+            DeluFailure::UncheckedKey,
+            DeluFailure::LeftOut,
+        ] {
             assert_eq!(super::retry_edit_at(&stop, 0, now).0, None);
         }
     }
