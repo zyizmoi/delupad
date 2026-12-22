@@ -22,7 +22,24 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **A Delu Sync server you can run yourself.** One program and one folder, which
   keeps every library over a restart. [How to run it](docs/sync-server.md).
 
+### Fixed
+
+- Settings → Delu AI: a model on your computer that you haven't allowed yet now
+  asks for permission and offers **Review**, instead of saying it already sends
+  paragraphs.
+- Getting started → **Open** works in a library that has folders but no notes.
+- The close button on the first Getting started screen is no longer hidden under
+  the sample page.
+- Linux without a keyring, and on the web: a key kept only until you quit is no
+  longer shown as saved after a restart or a reload.
+- Linux: a keyring that starts while Delupad is open is used, unless a key is
+  already being kept until you quit.
+
 ### Changed
+
+- Linux without a keyring: Delupad says a key is kept until you quit, where you
+  enter it and on the provider's row, and no longer says such a key is saved. The
+  installer notes a missing keyring, and the [install guide](docs/beta/tester-guide.md) says how to get one.
 
 Delu Sync is still switched off in beta and web builds; the sync entries change
 the builds where it is on.
