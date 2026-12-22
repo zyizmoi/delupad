@@ -79,14 +79,20 @@ esac
 host=$root/platforms/android/app/src/main
 if (( clean )); then
   echo "android-build.sh: removing the personal build artifacts for $abi (they carry the key)"
-  if ! cargo clean -p delu-pad --target "$target"; then
-    echo "android-build.sh: cargo clean failed; the OUT_DIR personal_key.rs may remain" >&2
-    exit 1
-  fi
-  # cargo clean -p leaves the build script's OUT_DIR behind (the generated personal_key.rs), so
-  # remove the package's build-script directories for this target as well.
-  for d in "${CARGO_BUILD_BUILD_DIR:-$root/target}/$target"/*/build/delu-pad*(N); do
-    rm -rf "$d" && echo "removed $d"
+  # A build leaves its parts and OUT_DIR in the target directory's build-dir (scripts/lib/build-paths.sh), in
+  # the target directory itself for a plain cargo build, or in a build folder the caller chose: clean each.
+  td=${CARGO_TARGET_DIR:-$root/target}
+  typeset -U places=($td $td/build-dir ${CARGO_BUILD_BUILD_DIR:-$td})
+  for place in $places; do
+    if ! CARGO_BUILD_BUILD_DIR=$place cargo clean -p delu-pad --target "$target"; then
+      echo "android-build.sh: cargo clean failed; the OUT_DIR personal_key.rs may remain" >&2
+      exit 1
+    fi
+    # cargo clean -p leaves the build script's OUT_DIR behind (the generated personal_key.rs), so
+    # remove the package's build-script directories for this target as well.
+    for d in "$place/$target"/*/build/delu-pad*(N); do
+      rm -rf "$d" && echo "removed $d"
+    done
   done
   lib=$host/jniLibs/$abi/libdelu_pad.so
   if [ -e "$lib" ]; then rm -f "$lib" && echo "removed $lib"; else echo "no $lib"; fi
@@ -207,10 +213,6 @@ fi
 cd "$root"
 # After ANDROID_HOME and ANDROID_NDK_HOME are set, so the toolchain's own folders are remapped too. cargo-ndk keeps
 # the rustflags it finds (it adds its linker flags to CARGO_ENCODED_RUSTFLAGS).
-# OpenSSL, built from source for the NDK, writes its install folder (inside the build script's OUT_DIR) into the
-# library as a string macro that no path remap reaches. A neutral, fixed build folder keeps it free of the
-# builder's names. Not for a personal build: its OUT_DIR holds the provider key, which stays under target/.
-(( personal )) || export CARGO_BUILD_BUILD_DIR=/tmp/delupad-android-build
 delu_remap_paths "$root" --clang
 if (( preflight )); then
   echo "android-build.sh: cargo ndk -t $abi check --profile $profile -p delu-pad --lib ${features[*]+"${features[*]}"} (no APK)"
