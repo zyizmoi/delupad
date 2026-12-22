@@ -11,7 +11,7 @@ use web_time::Instant;
 // The shared look (`design::scroll`, shadcn's ScrollArea): a 7pt `border` thumb 1pt in, shown while
 // the pointer is on the bar, while the page scrolls and while held, fading out after.
 use crate::design::scroll::{
-    HELD, HOVER, PAD as INSET, THUMB as W, WINDOW_R, ends_for, thumb_tone,
+    HELD, HOVER, PAD as INSET, THUMB as W, ends_for, thumb_tone, window_r,
 };
 const MIN_H: f32 = 32.;
 /// The grab zone is wider than the thumb.
@@ -139,7 +139,7 @@ impl Editor {
                     }
                 }
                 // under the top bar a straight edge; at the bottom the page runs into the window's corner
-                let (ends, ends_b) = (px(INSET), px(ends_for(WINDOW_R)));
+                let (ends, ends_b) = (px(INSET), px(ends_for(window_r())));
                 let track = (bounds.size.height - ends - ends_b).max(px(1.));
                 let (y, h) = thumb(offset, content, view, track, grab)?;
                 let top = bounds.top() + ends + y;
@@ -213,7 +213,7 @@ impl Editor {
                         match sb.held.get().filter(|g| g.down) {
                             Some(g) if ev.pressed_button == Some(MouseButton::Left) => {
                                 let travel =
-                                    (bounds.size.height - px(INSET + ends_for(WINDOW_R)) - g.h)
+                                    (bounds.size.height - px(INSET + ends_for(window_r())) - g.h)
                                         .max(px(1.));
                                 let f = ((ev.position.y - g.dy - bounds.top() - px(INSET))
                                     / travel)

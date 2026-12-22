@@ -43,7 +43,7 @@ stored files after it: a note the flow did not name must be the same bytes, with
 | `comments` | dismiss, undo, pin and accept; reload |
 | `graph` | confirm a link in Connections |
 | `settings` | theme, text size and page width after a reload |
-| `second-tab` | a second tab is read-only (and one known fault, below) |
+| `second-tab` | a second tab changes nothing, and takes over when the first closes or crashes |
 | `consent`, `no-provider` | no words sent without a yes, none with no provider |
 | `check-me`, `refused` | a read and a reply; the provider answers 401, 429, 500 |
 | `touch` | the phone layout at 390 x 844: make a note, hold a word, drag it, undo, Connections |
@@ -53,9 +53,7 @@ Not here: find in note. The app's own tests press its keys and check what it fin
 thing a browser could add, its own find bar taking the key, does not happen in a headless one.
 
 A test marked `test.fail` records a fault in the app, with the reason: it passes while the fault is
-there and turns red when it is fixed, which is when the mark comes off. Today:
-
-- `second-tab`: the second tab never takes over when the first closes, and says it has unsaved edits.
+there and turns red when it is fixed, which is when the mark comes off. None is marked today.
 
 ## Rules
 

@@ -9099,11 +9099,17 @@ fn nth_line(text: &str, index: usize) -> (usize, usize) {
     (text.len(), text.len())
 }
 
-/// The line index and byte range of the line containing `offset`.
-fn line_at(text: &str, offset: usize) -> (usize, usize, usize) {
+/// The byte range of the line containing `offset`.
+pub(crate) fn line_bounds(text: &str, offset: usize) -> (usize, usize) {
     let off = text.floor_char_boundary(offset);
     let start = text[..off].rfind('\n').map_or(0, |i| i + 1);
     let end = text[off..].find('\n').map_or(text.len(), |i| off + i);
+    (start, end)
+}
+
+/// The line index and byte range of the line containing `offset`.
+fn line_at(text: &str, offset: usize) -> (usize, usize, usize) {
+    let (start, end) = line_bounds(text, offset);
     (line_index(text, start), start, end)
 }
 

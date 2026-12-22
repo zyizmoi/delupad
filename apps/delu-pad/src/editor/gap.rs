@@ -144,7 +144,6 @@ impl Editor {
         let b = Block::text("");
         let id = b.id;
         self.core.insert_blocks_at(vec![b], target, place);
-        self.core.clear_block_sel();
         self.set_caret(Pos::new(id, 0), false);
         self.restart_blink(window, cx);
         self.changed(window, cx);

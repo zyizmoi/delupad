@@ -47,6 +47,11 @@ pub const WINDOW_R: f32 = if cfg!(target_os = "macos") {
     0.
 };
 
+/// [`WINDOW_R`], or the corner of the frame the app draws itself (`window_frame`).
+pub fn window_r() -> f32 {
+    WINDOW_R.max(crate::window_frame::foot_radius())
+}
+
 /// The room the thumb takes in from the box's right edge: `PAD`, then the thumb.
 pub const LANE: f32 = PAD + THUMB;
 /// What the box's content keeps clear of the thumb: a menu's `p-1`, as its rows keep from the edge.

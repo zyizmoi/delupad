@@ -745,7 +745,7 @@ impl Workspace {
             let b = self.gx.table_scroll.0.borrow();
             let base = &b.base_handle;
             let at = -f32::from(base.offset().y);
-            let height = f32::from(window.viewport_size().height)
+            let height = f32::from(crate::window_frame::content(window).size.height)
                 - 44.
                 - 28.
                 - super::page::chips_h(self.gx_touch())

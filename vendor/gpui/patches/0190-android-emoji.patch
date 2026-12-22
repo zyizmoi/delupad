@@ -1,0 +1,463 @@
+android-emoji
+
+TODO: describe what this changes and why.
+
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index bd0342b1eb16a7d28872237bbb935e1439da5f72..2b4674b2a37c71c301ecdc9186458b42d70a2e27 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -10,6 +10,7 @@ mod bell;
+ mod clipboard;
+ mod dispatcher;
+ mod display;
++mod emoji;
+ mod fonts;
+ pub mod ime;
+ mod input;
+diff --git a/crates/gpui_platform_android/src/android/emoji.rs b/crates/gpui_platform_android/src/android/emoji.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8d7e6403a4b6ced5d3abb6673279ee1ff612149
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/emoji.rs
+@@ -0,0 +1,94 @@
++//! Emoji, drawn by Android (delu 0190).
++//!
++//! Since Android 13 the system emoji face is COLR version 1, which swash draws as nothing, and
++//! the flags' own face is sbix bitmaps, which swash puts on the baseline without the glyph box,
++//! half a letter too high. cosmic-text still shapes both (skin tones, joined families, keycaps,
++//! flags), so only the drawing is handed over: `ImeActivity.drawEmoji` paints the shaped glyph id from the same file with
++//! `Canvas.drawGlyphs`. The bitmap goes to the glyph atlas like any other; nothing is kept here.
++
++use std::sync::Arc;
++
++use anyhow::{Context as _, Result};
++use gpui::GlyphId;
++use gpui_renderer_wgpu::{ColorGlyphImage, ColorGlyphPainter};
++use jni::{
++    jni_sig, jni_str,
++    objects::{JIntArray, JValue},
++};
++
++use super::{app::android_app, fonts, jni_glue::with_activity};
++
++/// The painter the text system hands to cosmic-text.
++pub(super) fn painter() -> ColorGlyphPainter {
++    Arc::new(|face, glyph, size| {
++        draw(face, glyph, size).unwrap_or_else(|error| {
++            log::warn!("android emoji: cannot draw glyph {}: {error:#}", glyph.0);
++            None
++        })
++    })
++}
++
++fn draw(face: &str, glyph: GlyphId, size: f32) -> Result<Option<ColorGlyphImage>> {
++    let (Some(path), Some(app)) = (fonts::emoji_font_path(face), android_app()) else {
++        return Ok(None);
++    };
++    let path = path.to_str().context("font path is not text")?;
++    let glyph = i32::try_from(glyph.0).context("glyph id")?;
++    let drawn = with_activity(&app, |env, activity| {
++        let path = env.new_string(path).context("alloc font path")?;
++        let result = env
++            .call_method(
++                activity,
++                jni_str!("drawEmoji"),
++                jni_sig!((path: "java.lang.String", glyph: jint, size: jfloat) -> [jint]),
++                &[
++                    JValue::Object(&path),
++                    JValue::Int(glyph),
++                    JValue::Float(size),
++                ],
++            )
++            .and_then(|value| value.l());
++        let array = match result {
++            Ok(array) => array,
++            Err(error) => {
++                // A Java exception left pending would abort the next JNI call.
++                env.exception_clear();
++                return Err(anyhow::anyhow!("Activity.drawEmoji: {error}"));
++            }
++        };
++        let array = env
++            .cast_local::<JIntArray>(array)
++            .context("drawEmoji returned no int[]")?;
++        let mut values = vec![0i32; array.len(env).context("int[].length")?];
++        array
++            .get_region(env, 0, &mut values)
++            .context("int[] copy out")?;
++        Ok(values)
++    })?;
++    Ok(decode(&drawn))
++}
++
++/// `{left, top, width, height, ARGB pixels}`, as `EmojiPainter.draw` returns it.
++fn decode(drawn: &[i32]) -> Option<ColorGlyphImage> {
++    let [left, top, width, height, pixels @ ..] = drawn else {
++        return None;
++    };
++    let (width, height) = (u32::try_from(*width).ok()?, u32::try_from(*height).ok()?);
++    if pixels.is_empty() || pixels.len() != width as usize * height as usize {
++        return None;
++    }
++    let rgba = pixels
++        .iter()
++        .flat_map(|argb| {
++            let [a, r, g, b] = argb.to_be_bytes();
++            [r, g, b, a]
++        })
++        .collect();
++    Some(ColorGlyphImage {
++        left: *left,
++        top: *top,
++        width,
++        height,
++        rgba,
++    })
++}
+diff --git a/crates/gpui_platform_android/src/android/fonts.rs b/crates/gpui_platform_android/src/android/fonts.rs
+index c7d1dfb085efd58034be53208a57e99c75c0c1d2..fca1dc4d62bb2471586165168cb7e4e7a4cc7d98 100644
+--- a/crates/gpui_platform_android/src/android/fonts.rs
++++ b/crates/gpui_platform_android/src/android/fonts.rs
+@@ -12,7 +12,7 @@
+ //! while the system has a face for it.
+ 
+ use std::borrow::Cow;
+-use std::path::Path;
++use std::path::{Path, PathBuf};
+ 
+ use gpui::PlatformTextSystem;
+ 
+@@ -28,10 +28,14 @@ const SYSTEM_FONT_ALLOWLIST: &[&str] = &[
+     "DroidSansMono.ttf",
+ ];
+ 
+-/// The colour emoji face, loaded on first need (patch 0148): at over 20 MB resident it was the
+-/// largest single font byte-range at startup, paid by every launch including emoji-free ones.
++/// The colour emoji face, loaded on first need (patch 0148): paid by no launch without emoji.
++/// Android 13 and later ship it as COLR version 1, which only the platform draws (`emoji.rs`);
++/// it is 3 MB there, and a bitmap font of about 10 MB before.
+ const EMOJI_FONT: &str = "NotoColorEmoji.ttf";
+ 
++/// The country flags, a file of their own (11 MB) since Android 12L, loaded on the first flag.
++const FLAG_FONT: &str = "NotoColorEmojiFlags.ttf";
++
+ /// Family file stems whose regular faces cover Chinese, Japanese and Korean. Android ships the
+ /// collections as `.ttc` (`NotoSansCJK-Regular.ttc`); phones with a per-locale build ship
+ /// `NotoSansSC`, `NotoSansTC`, `NotoSansJP` or `NotoSansKR`.
+@@ -143,7 +147,17 @@ pub(super) fn is_emoji_char(ch: char) -> bool {
+         '\u{1F000}'..='\u{1FAFF}'
+         | '\u{2600}'..='\u{27BF}'
+         | '\u{2300}'..='\u{23FF}'
+-        | '\u{2B00}'..='\u{2BFF}')
++        | '\u{2B00}'..='\u{2BFF}'
++        | '\u{25FD}'..='\u{25FE}'
++        // The emoji form of any character (▶️), and the box of a keycap (1️⃣).
++        | '\u{FE0F}'
++        | '\u{20E3}')
++}
++
++/// Whether a line has a country flag: a pair of regional indicators.
++pub(super) fn is_flag_text(text: &str) -> bool {
++    text.chars()
++        .any(|ch| matches!(ch, '\u{1F1E6}'..='\u{1F1FF}'))
+ }
+ 
+ /// Whether a line (or any text) contains a character that wants the colour emoji face.
+@@ -154,15 +168,37 @@ pub(super) fn is_emoji_text(text: &str) -> bool {
+ /// Load the system's colour emoji face, the first time a line needs it. Returns how many files
+ /// were read (0 when the system has no such face; emoji then show tofu as before).
+ pub(super) fn load_emoji_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) -> usize {
+-    let (bytes, count) = read_font_files(|name| name == EMOJI_FONT);
++    load_named(text_system, EMOJI_FONT, "Android emoji")
++}
++
++/// Load the system's flag face, the first time a line has a flag. A system that keeps its flags
++/// in the emoji face has none.
++pub(super) fn load_flag_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) -> usize {
++    load_named(text_system, FLAG_FONT, "Android flag")
++}
++
++fn load_named(text_system: &gpui_renderer_wgpu::CosmicTextSystem, file: &str, what: &str) -> usize {
++    let (bytes, count) = read_font_files(|name| name == file);
+     if bytes.is_empty() {
+-        log::info!("No Android colour emoji font found; emoji have no colour face");
++        log::info!("No {what} font found");
+         return 0;
+     }
+-    register(text_system, bytes, count, "Android emoji");
++    register(text_system, bytes, count, what);
+     count
+ }
+ 
++/// The file behind an emoji face, for the platform to draw from: the same file the glyph ids
++/// were shaped with. Android names these two files after their PostScript names.
++pub(super) fn emoji_font_path(postscript_name: &str) -> Option<PathBuf> {
++    let file = [EMOJI_FONT, FLAG_FONT]
++        .into_iter()
++        .find(|file| file.strip_suffix(".ttf") == Some(postscript_name))?;
++    FONT_DIRS
++        .iter()
++        .map(|dir| Path::new(dir).join(file))
++        .find(|path| path.is_file())
++}
++
+ /// Read the font files under [`FONT_DIRS`] whose file name `select` accepts.
+ fn read_font_files(select: impl Fn(&str) -> bool) -> (Vec<Cow<'static, [u8]>>, usize) {
+     let mut bytes = Vec::new();
+@@ -216,9 +252,23 @@ fn register(
+ mod tests {
+     use super::{
+         is_cjk_char, is_cjk_serif_font, is_cjk_system_font, is_cjk_text, is_emoji_char,
+-        is_emoji_text,
++        is_emoji_text, is_flag_text,
+     };
+ 
++    #[test]
++    fn a_keycap_or_an_emoji_form_alone_loads_the_emoji_face() {
++        for text in ["1\u{FE0F}\u{20E3}", "\u{25B6}\u{FE0F}", "\u{25FD}"] {
++            assert!(is_emoji_text(text), "{text} should load the emoji face");
++        }
++        assert!(!is_emoji_text("1 plain digit"));
++    }
++
++    #[test]
++    fn only_a_flag_loads_the_flag_face() {
++        assert!(is_flag_text("from \u{1F1F8}\u{1F1EC}"));
++        assert!(!is_flag_text("a face \u{1F600} and a star \u{2B50}"));
++    }
++
+     #[test]
+     fn the_cjk_allowlist_takes_the_regular_collections_and_not_the_weights() {
+         for name in [
+diff --git a/crates/gpui_platform_android/src/android/text_system.rs b/crates/gpui_platform_android/src/android/text_system.rs
+index 4c16bac9b12eabafa37f6a1e3b83800faeff1e30..576eb5412115616ba0a8cff4039a3b563dba9e85 100644
+--- a/crates/gpui_platform_android/src/android/text_system.rs
++++ b/crates/gpui_platform_android/src/android/text_system.rs
+@@ -27,6 +27,8 @@ pub(crate) struct AndroidTextSystem {
+     cjk_checked: AtomicBool,
+     /// Set before the colour emoji face is read (patch 0148), for the same reason.
+     emoji_checked: AtomicBool,
++    /// And the flag face's.
++    flags_checked: AtomicBool,
+ }
+ 
+ impl AndroidTextSystem {
+@@ -34,10 +36,12 @@ impl AndroidTextSystem {
+     pub(crate) fn new() -> Self {
+         let inner = gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Roboto");
+         fonts::load_system_fonts(&inner);
++        inner.set_color_glyph_painter(super::emoji::painter());
+         Self {
+             inner,
+             cjk_checked: AtomicBool::new(false),
+             emoji_checked: AtomicBool::new(false),
++            flags_checked: AtomicBool::new(false),
+         }
+     }
+ 
+@@ -57,17 +61,20 @@ impl AndroidTextSystem {
+         }
+     }
+ 
+-    /// Load the colour emoji face once, when a line first needs it (patch 0148).
++    /// Load the colour emoji face once, when a line first needs it (patch 0148), and the flag
++    /// face once, when a line first has a flag.
+     fn load_emoji_if_needed(&self, text: &str) {
+-        if self.emoji_checked.load(Ordering::Relaxed) || !fonts::is_emoji_text(text) {
+-            return;
+-        }
+-        if self.emoji_checked.swap(true, Ordering::Relaxed) {
+-            return;
++        if !self.emoji_checked.load(Ordering::Relaxed)
++            && fonts::is_emoji_text(text)
++            && !self.emoji_checked.swap(true, Ordering::Relaxed)
++        {
++            fonts::load_emoji_fonts(&self.inner);
+         }
+-        let loaded = fonts::load_emoji_fonts(&self.inner);
+-        if loaded == 0 {
+-            log::info!("Emoji text has no Android colour emoji face");
++        if !self.flags_checked.load(Ordering::Relaxed)
++            && fonts::is_flag_text(text)
++            && !self.flags_checked.swap(true, Ordering::Relaxed)
++        {
++            fonts::load_flag_fonts(&self.inner);
+         }
+     }
+ }
+diff --git a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index b94ee7d192c78644c639cfb390146cc44ae39227..d35173c2f7e4c2800a3d3b19af8b46ef6c637b8a 100644
+--- a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -23,6 +23,29 @@ use unicode_segmentation::UnicodeSegmentation;
+ 
+ pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
+ 
++// delu: swash draws COLR version 1 (the emoji font of Android 13 and later)
++// as nothing and places sbix bitmaps without the glyph box, so a platform with
++// its own colour glyph renderer draws them.
++/// Draws a colour glyph in place of the built-in rasterizer, given the face's
++/// PostScript name, the glyph and the size in device pixels. `None` leaves the
++/// glyph to the rasterizer.
++pub type ColorGlyphPainter =
++    Arc<dyn Fn(&str, GlyphId, f32) -> Option<ColorGlyphImage> + Send + Sync>;
++
++/// One glyph drawn by a [`ColorGlyphPainter`].
++pub struct ColorGlyphImage {
++    /// Pixels from the pen to the left edge.
++    pub left: i32,
++    /// Pixels from the baseline to the top edge, down being positive.
++    pub top: i32,
++    /// Width in pixels.
++    pub width: u32,
++    /// Height in pixels.
++    pub height: u32,
++    /// `width * height` RGBA pixels, not premultiplied.
++    pub rgba: Vec<u8>,
++}
++
+ #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+ struct FontKey {
+     family: SharedString,
+@@ -59,6 +82,7 @@ struct CosmicTextSystemState {
+     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
+     system_font_fallback: String,
+     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
++    color_glyph_painter: Option<ColorGlyphPainter>,
+ }
+ 
+ struct LoadedFont {
+@@ -141,6 +165,7 @@ impl CosmicTextSystem {
+             font_ids_by_family_cache: FxHashMap::default(),
+             system_font_fallback: system_font_fallback.to_string(),
+             missing_glyph_sink: None,
++            color_glyph_painter: None,
+         }))
+     }
+ 
+@@ -160,10 +185,18 @@ impl CosmicTextSystem {
+             font_ids_by_family_cache: FxHashMap::default(),
+             system_font_fallback: system_font_fallback.to_string(),
+             missing_glyph_sink: None,
++            color_glyph_painter: None,
+         }))
+     }
+ }
+ 
++impl CosmicTextSystem {
++    /// Sets who draws the colour glyphs that come out empty here.
++    pub fn set_color_glyph_painter(&self, painter: ColorGlyphPainter) {
++        self.0.write().color_glyph_painter = Some(painter);
++    }
++}
++
+ impl PlatformTextSystem for CosmicTextSystem {
+     // delu: swash's unscaled outline (font units, y up); like the
+     // rasterizer here, no synthetic oblique or bold.
+@@ -573,6 +606,13 @@ impl CosmicTextSystemState {
+         let loaded_font = &self.loaded_fonts[params.font_id.0];
+         let font_ref = loaded_font.font.as_swash();
+         let pixel_size = f32::from(params.font_size);
++        // delu: a platform with its own colour glyph renderer goes first; the
++        // rasterizer below draws what it declines.
++        if params.is_emoji
++            && let Some(painted) = self.paint_color_glyph(params, pixel_size * params.scale_factor)
++        {
++            return Ok(Some(painted));
++        }
+ 
+         let subpixel_offset = Vector::new(
+             params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
+@@ -607,7 +647,29 @@ impl CosmicTextSystemState {
+         }
+ 
+         let glyph_id: u16 = params.glyph_id.0.try_into()?;
+-        Ok(renderer.render(&mut scaler, glyph_id))
++        let image = renderer.render(&mut scaler, glyph_id);
++        Ok(image)
++    }
++
++    fn paint_color_glyph(
++        &self,
++        params: &RenderGlyphParams,
++        size: f32,
++    ) -> Option<swash::scale::image::Image> {
++        let painter = self.color_glyph_painter.as_ref()?;
++        let id = self.loaded_font(params.font_id).font.id();
++        let face = self.font_system.db().face(id)?;
++        let glyph = painter(&face.post_script_name, params.glyph_id, size)?;
++        let mut image = swash::scale::image::Image::new();
++        image.content = swash::scale::image::Content::Color;
++        image.placement = swash::zeno::Placement {
++            left: glyph.left,
++            top: -glyph.top,
++            width: glyph.width,
++            height: glyph.height,
++        };
++        image.data = glyph.rgba;
++        Some(image)
+     }
+ 
+     /// This is used when cosmic_text has chosen a fallback font instead of using the requested
+@@ -1344,6 +1406,61 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[test]
++    fn a_platform_painter_draws_colour_glyphs_before_the_rasterizer() -> Result<()> {
++        let platform_text_system = CosmicTextSystem::new_without_system_fonts("GpuiTestColor");
++        platform_text_system.add_fonts(vec![Cow::Borrowed(include_bytes!(
++            "../../gpui/test_fonts/GpuiTestColor.ttf"
++        ))])?;
++        let font_id = platform_text_system.font_id(&gpui::font("GpuiTestColor"))?;
++        let asked = Arc::new(parking_lot::Mutex::new(Vec::new()));
++        let log = asked.clone();
++        // Draws at 32 px and declines every other size.
++        platform_text_system.set_color_glyph_painter(Arc::new(move |face, glyph, size| {
++            log.lock().push((face.to_string(), glyph.0, size));
++            (size == 32.0).then(|| ColorGlyphImage {
++                left: 1,
++                top: -20,
++                width: 2,
++                height: 1,
++                rgba: vec![10, 20, 30, 255, 40, 50, 60, 128],
++            })
++        }));
++        let params = |glyph_id, scale_factor| RenderGlyphParams {
++            font_id,
++            glyph_id: GlyphId(glyph_id),
++            font_size: gpui::px(16.0),
++            subpixel_variant: Default::default(),
++            scale_factor,
++            is_emoji: true,
++            subpixel_rendering: false,
++            dilation: 0,
++        };
++
++        // Glyph 1 has ink the rasterizer can draw, as a flag bitmap has: the
++        // painter's picture and place win.
++        let bounds = platform_text_system.glyph_raster_bounds(&params(1, 2.0))?;
++        assert_eq!(bounds.origin, point(DevicePixels(1), DevicePixels(-20)));
++        assert_eq!(bounds.size, size(DevicePixels(2), DevicePixels(1)));
++        let (_, pixels) = platform_text_system.rasterize_glyph(&params(1, 2.0), bounds)?;
++        assert_eq!(pixels, [30, 20, 10, 255, 60, 50, 40, 128]);
++        assert_eq!(
++            asked.lock()[0],
++            ("GpuiTestColor-Regular".to_string(), 1, 32.0)
++        );
++
++        // Glyph 3 comes out empty from the rasterizer, as every COLR version 1
++        // glyph does.
++        let empty = platform_text_system.glyph_raster_bounds(&params(3, 2.0))?;
++        assert_eq!(empty, bounds);
++
++        // Declined: the rasterizer draws it.
++        let own = platform_text_system.glyph_raster_bounds(&params(1, 3.0))?;
++        assert!(!own.is_zero());
++        assert_ne!(own, bounds);
++        Ok(())
++    }
++
+     fn fid(i: usize) -> FontId {
+         FontId(i)
+     }
