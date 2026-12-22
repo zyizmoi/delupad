@@ -3086,18 +3086,29 @@ impl Core {
         };
         self.delete_selection_inner();
         let mut mapped = mapped;
-        // A word edge after the source is an offset in the pre-delete text:
-        // the source join can add or remove one byte before it. Rebase only
-        // targets at or after the source; a target before it keeps its byte
-        // (QA 71 X1, QA 75 N34).
+        // The blanks around the source, before its join closes them up.
+        let (from, till) = self.text_of(s.block).map_or((s.offset, s.offset), |t| {
+            let (left, right) = t.text.split_at(s.offset.min(t.len()));
+            let after = right.len() - right.trim_start_matches(' ').len();
+            (left.trim_end_matches(' ').len(), left.len() + after)
+        });
+        // A target is an offset in that text. One before the blanks keeps its
+        // byte, one after them shifts with what the join added or removed
+        // (QA 71 X1, QA 75 N34), and one among them stays among what is left.
         let source_shift = self.join_seam(s.block, s.offset, op.source_seam, true);
         if mapped.block == s.block
-            && mapped.offset >= s.offset
+            && mapped.offset > from
             && let Some(t) = self.text_of(s.block)
         {
             let text = t.text.as_str();
             let len = text.len();
-            let mut off = (mapped.offset as isize + source_shift).clamp(0, len as isize) as usize;
+            let shifted = if mapped.offset >= till {
+                mapped.offset as isize + source_shift
+            } else {
+                let left = ((till - from) as isize + source_shift).max(0);
+                from as isize + left.min((mapped.offset - from) as isize)
+            };
+            let mut off = shifted.clamp(0, len as isize) as usize;
             while off > 0 && !text.is_char_boundary(off) {
                 off -= 1;
             }
@@ -12046,7 +12057,7 @@ mod tests {
             "3.5",
             " ",
             " ",
-            " ",
+            "  ",
             ".",
             ",",
             "(",
@@ -12166,6 +12177,34 @@ mod tests {
         !before.zip(after).is_some_and(|((_, x), (_, y))| {
             x.code && y.code || x.link.is_some() && x.link == y.link
         })
+    }
+
+    /// A drop between two blanks that the move is about to close up still lands there: no
+    /// panic in Chinese, and no word cut in two.
+    #[test]
+    fn a_drop_between_two_blanks_cuts_nothing() {
+        let mut wrong = vec![];
+        for (text, run, at, want) in [
+            ("我  に", "に", "我 ", "我に"),
+            ("ab  cd", "cd", "ab ", "ab cd"),
+            ("abc X   def", "X", "abc X ", "abc X def"),
+            ("abc X   def", "X", "abc X  ", "abc X def"),
+            ("abc   X def", "X", "abc ", "abc X def"),
+            ("abc   X def", "X", "abc  ", "abc X def"),
+        ] {
+            let mut c = doc(&format!("<p>{text}</p>"));
+            let a = id(&c, 1);
+            let s = text.find(run).unwrap();
+            let source = (Pos::new(a, s), Pos::new(a, s + run.len()));
+            let _ = c.move_range(source, Pos::new(a, at.len()));
+            let got = &c.text_of(a).unwrap().text;
+            if got != want {
+                wrong.push(format!(
+                    "{run} to {at:?} in {text:?}: {got:?}, not {want:?}"
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

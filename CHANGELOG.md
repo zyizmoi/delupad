@@ -99,7 +99,8 @@ the builds where it is on.
 - **Dragged text drops inside a Chinese or Japanese sentence.** It can go between
   any two words and beside punctuation, not only at spaces and line ends, and no
   space is added there or lost next to English or digits. In any language, a drop
-  no longer lands inside a link or inline code.
+  no longer lands inside a link or inline code. Dropping between two spaces no
+  longer cuts a word in two or crashes.
 - **Phone: dragging a selection up stops at the start of the text** instead of
   jumping to the end of the title.
 - **Android: key fields keep every letter.** Fast typing or pasting into a hidden
