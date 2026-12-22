@@ -121,10 +121,10 @@ impl Store {
     }
 
     /// 新建子文档: `doc` saved as a new child page of document `id` (or of
-    /// the folder whose 正文 it is), the last one. A document without children
+    /// the folder whose 正文 it is), the last one, in Markdown or the old format. A document without children
     /// is first moved into a folder of its own name, which takes its place.
     /// Returns the new document's id; the steps are recorded for 撤销.
-    pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> {
+    pub fn create_child(&mut self, id: &str, doc: &Document, markdown: bool) -> Result<String> {
         anyhow::ensure!(
             self.can_have_children(id),
             crate::model::tr("不能在这里新建子文档", "A sub-note can't be created here")
@@ -136,7 +136,11 @@ impl Store {
                 None => self.wrap_in_folder(id)?,
             },
         };
-        self.create_copy(doc, false, Some(&folder))
+        if markdown {
+            self.create_markdown_in(doc, "", Some(&folder))
+        } else {
+            self.create_from_in(doc, Some(&folder))
+        }
     }
 
     /// Put document `id` in a new folder named like its file, as its 正文

@@ -1348,7 +1348,7 @@ impl SharedStore {
     }
     /// A child page of document `id` (#357): `id` becomes its folder's 正文, in its own top-level folder.
     pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> {
-        self.on_res(id, |s| s.create_child(id, doc))
+        self.on_res(id, |s| s.create_child(id, doc, true))
     }
     /// A top-level folder's own row is a folder, never a 正文: it takes no child page this way.
     pub fn can_have_children(&self, id: &str) -> bool {

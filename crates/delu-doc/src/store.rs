@@ -11621,7 +11621,7 @@ mod tests {
         let imported = s.import(&file).unwrap();
         assert_eq!(rel(&s, &imported), "Imported.md");
 
-        let child = s.create_child(&a, &Document::default()).unwrap();
+        let child = s.create_child(&a, &Document::default(), true).unwrap();
         assert!(rel(&s, &child).ends_with(".md"), "{}", rel(&s, &child));
 
         let md = s.create_markdown(&doc("Note"), "").unwrap();
@@ -18218,7 +18218,7 @@ mod tests {
         s.save(&other, &linking("其他", &[(&plan, "方案")]))
             .unwrap();
         let journal = s.track_file_changes();
-        let child = s.create_child(&plan, &doc("子页")).unwrap();
+        let child = s.create_child(&plan, &doc("子页"), false).unwrap();
         assert_eq!(
             journal.take().len(),
             3,
@@ -18226,7 +18226,7 @@ mod tests {
         );
         assert!(
             s.abs("方案/方案.xml").fs_is_file()
-                && s.abs("方案/子页.md").fs_is_file()
+                && s.abs("方案/子页.xml").fs_is_file()
                 && !s.abs("方案.xml").fs_exists()
         );
         assert!(
@@ -18266,25 +18266,23 @@ mod tests {
             [plan.as_str(), child.as_str()]
         );
         // A second one goes straight into the folder, under the page or the folder alike.
-        let second = s.create_child(&plan, &doc("子页二")).unwrap();
-        let third = s.create_child(&folder, &doc("子页三")).unwrap();
-        assert!(s.abs("方案/子页二.md").fs_is_file() && s.abs("方案/子页三.md").fs_is_file());
-        // Deeper: an old-format child page gets children of its own.
-        let parent = s.index[&child].parent.clone();
-        let old = s.create_from_in(&doc("旧页"), parent.as_deref()).unwrap();
-        let grandchild = s.create_child(&old, &doc("孙页")).unwrap();
+        let second = s.create_child(&plan, &doc("子页二"), false).unwrap();
+        let third = s.create_child(&folder, &doc("子页三"), false).unwrap();
+        assert!(s.abs("方案/子页二.xml").fs_is_file() && s.abs("方案/子页三.xml").fs_is_file());
+        // Deeper: a child page gets children of its own.
+        let grandchild = s.create_child(&child, &doc("孙页"), false).unwrap();
         assert!(
-            s.abs("方案/旧页/旧页.xml").fs_is_file() && s.abs("方案/旧页/孙页.md").fs_is_file()
+            s.abs("方案/子页/子页.xml").fs_is_file() && s.abs("方案/子页/孙页.xml").fs_is_file()
         );
         assert!(
-            s.folder_of_note(&old).is_some()
-                && s.index[&grandchild].parent == s.folder_of_note(&old)
+            s.folder_of_note(&child).is_some()
+                && s.index[&grandchild].parent == s.folder_of_note(&child)
         );
         assert_eq!(s.index[&second].parent, s.index[&third].parent);
         // Undo and redo.
         let lone = s.create_from(&doc("单页")).unwrap();
         let journal = s.track_file_changes();
-        let kid = s.create_child(&lone, &doc("新页")).unwrap();
+        let kid = s.create_child(&lone, &doc("新页"), false).unwrap();
         let changes = journal.take();
         assert!(s.abs("单页/单页.xml").fs_is_file());
         s.apply_file_history(&changes, false).unwrap();
@@ -18297,7 +18295,7 @@ mod tests {
         s.apply_file_history(&changes, true).unwrap();
         assert!(
             s.abs("单页/单页.xml").fs_is_file()
-                && s.abs("单页/新页.md").fs_is_file()
+                && s.abs("单页/新页.xml").fs_is_file()
                 && !s.abs("单页.xml").fs_exists()
         );
         assert!(s.folder_of_note(&lone).is_some());
@@ -18323,7 +18321,7 @@ mod tests {
             top.iter().map(|e| e.title.clone()).collect::<Vec<_>>()
         };
         assert_eq!(order(&mut s), ["新", "中", "旧"]);
-        s.create_child(&mid, &doc("子")).unwrap();
+        s.create_child(&mid, &doc("子"), false).unwrap();
         assert_eq!(
             order(&mut s),
             ["新", "中", "旧"],
@@ -18332,7 +18330,7 @@ mod tests {
         // Placed by hand: the folder takes the page's position.
         s.move_in_tree(&old, None, Some(&new)).unwrap();
         assert_eq!(order(&mut s), ["旧", "新", "中"]);
-        s.create_child(&old, &doc("子")).unwrap();
+        s.create_child(&old, &doc("子"), false).unwrap();
         assert_eq!(
             order(&mut s),
             ["旧", "新", "中"],
@@ -18350,7 +18348,7 @@ mod tests {
         s.save(&other, &linking("其他", &[(&plan, "方案")]))
             .unwrap();
         let journal = s.track_file_changes();
-        s.create_child(&plan, &doc("子页")).unwrap();
+        s.create_child(&plan, &doc("子页"), false).unwrap();
         let changes = journal.take();
         s.apply_file_history(&changes, false).unwrap();
         assert!(s.abs("方案.xml").fs_is_file() && !s.abs("方案").fs_exists());
@@ -18361,10 +18359,10 @@ mod tests {
         );
         // Only documents get children: not folders without a 正文.
         let f = s.create_folder("夹", None).unwrap();
-        assert!(!s.can_have_children(&f) && s.create_child(&f, &doc("x")).is_err());
+        assert!(!s.can_have_children(&f) && s.create_child(&f, &doc("x"), false).is_err());
         // Nor a Markdown file: it stays where it is, no folder is made.
         let md = s.create_markdown(&doc("笔记"), "").unwrap();
-        assert!(!s.can_have_children(&md) && s.create_child(&md, &doc("x")).is_err());
+        assert!(!s.can_have_children(&md) && s.create_child(&md, &doc("x"), false).is_err());
         assert!(
             s.abs("笔记.md").fs_is_file()
                 && !s.abs("笔记").fs_exists()
@@ -18379,7 +18377,7 @@ mod tests {
         let lib = Lib::new("subdoc-rename");
         let mut s = lib.open();
         let plan = s.create_from(&doc("方案")).unwrap();
-        let child = s.create_child(&plan, &doc("子页")).unwrap();
+        let child = s.create_child(&plan, &doc("子页"), false).unwrap();
         let folder = s.folder_of_note(&plan).unwrap();
         let ref_ = s
             .create_from(&linking("引用", &[(&child, "子页"), (&plan, "方案")]))
@@ -18388,13 +18386,13 @@ mod tests {
         s.save(&plan, &doc("计划")).unwrap();
         assert!(
             s.abs("计划/计划.xml").fs_is_file()
-                && s.abs("计划/子页.md").fs_is_file()
+                && s.abs("计划/子页.xml").fs_is_file()
                 && !s.abs("方案").fs_exists()
         );
         assert_eq!(s.folder_of_note(&plan).as_deref(), Some(folder.as_str()));
         let text = crate::vfs::read_to_string(s.path(&ref_)).unwrap();
         assert!(
-            text.contains("href=\"计划/子页.md\"") && text.contains("href=\"计划/计划.xml\""),
+            text.contains("href=\"计划/子页.xml\"") && text.contains("href=\"计划/计划.xml\""),
             "{text}"
         );
         // From the sidebar, on the folder or on the page.
@@ -18417,7 +18415,7 @@ mod tests {
         s.rename(&plan, "甲").unwrap();
         assert!(s.abs("甲/甲.xml").fs_is_file(), "back to the plain name");
         // A child page holding the new name inside makes way.
-        let _kid = s.create_from_in(&doc("丙"), Some(&folder)).unwrap();
+        let _kid = s.create_child(&plan, &doc("丙"), false).unwrap();
         s.rename(&plan, "丙").unwrap();
         assert!(s.abs("丙/丙.xml").fs_is_file() && s.abs("丙/丙 (2).xml").fs_is_file());
         assert_eq!(s.note_of(&folder).as_deref(), Some(plan.as_str()));
@@ -18430,17 +18428,17 @@ mod tests {
         let lib = Lib::new("subdoc-move");
         let mut s = lib.open();
         let plan = s.create_from(&doc("方案")).unwrap();
-        let child = s.create_child(&plan, &doc("子页")).unwrap();
+        let child = s.create_child(&plan, &doc("子页"), false).unwrap();
         let folder = s.folder_of_note(&plan).unwrap();
         let dest = s.create_folder("归档", None).unwrap();
         s.set_parent(&folder, Some(&dest)).unwrap();
         assert!(
-            s.abs("归档/方案/方案.xml").fs_is_file() && s.abs("归档/方案/子页.md").fs_is_file()
+            s.abs("归档/方案/方案.xml").fs_is_file() && s.abs("归档/方案/子页.xml").fs_is_file()
         );
         assert_eq!(s.note_of(&folder).as_deref(), Some(plan.as_str()));
         // The last child moved out: the folder stays, still the page's.
         s.set_parent(&child, Some(&dest)).unwrap();
-        assert!(s.abs("归档/方案/方案.xml").fs_is_file() && s.abs("归档/子页.md").fs_is_file());
+        assert!(s.abs("归档/方案/方案.xml").fs_is_file() && s.abs("归档/子页.xml").fs_is_file());
         assert_eq!(s.note_of(&folder).as_deref(), Some(plan.as_str()));
         s.delete(&folder, None).unwrap();
         assert!(!s.abs("归档/方案").fs_exists());
@@ -19983,7 +19981,7 @@ mod tests {
         let mut s = lib.open();
         let outer = s.create_folder("外", None).unwrap();
         let plan = s.create_from_in(&doc("方案"), Some(&outer)).unwrap();
-        s.create_child(&plan, &linking("子页", &[(&plan, "方案")]))
+        s.create_child(&plan, &linking("子页", &[(&plan, "方案")]), false)
             .unwrap();
         let folder = s.folder_of_note(&plan).unwrap();
         let copy = s.duplicate(&folder, "方案 副本").unwrap();
