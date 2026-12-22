@@ -171,8 +171,13 @@ impl Sharing {
         }
         let shared = kept.shared.clone();
         // Uploading it again could only be refused again.
-        if self.too_large.get(link) == Some(&built.draft.built) {
-            self.wait(link, Wait::TooLarge, cx);
+        let refused = self
+            .refused
+            .get(link)
+            .filter(|(what, _)| *what == built.draft.built)
+            .map(|(_, why)| why.clone());
+        if let Some(why) = refused {
+            self.wait(link, why, cx);
             return None;
         }
         let Ok(stored) = self.stored() else {
@@ -364,8 +369,13 @@ impl Workspace {
                 let built = job.draft.built.clone();
                 let done = cx.background_spawn(job.run()).await;
                 sharing.update(cx, |s, cx| {
-                    if matches!(done.1, Err(Refusal::TooLarge)) {
-                        s.too_large.insert(link.clone(), built);
+                    // What another try cannot mend. A wrong clock is not one: it is
+                    // set right outside the app, unseen.
+                    if let Err(refusal) = &done.1 {
+                        let why = Wait::from(refusal);
+                        if matches!(why, Wait::TooLarge | Wait::NotAllowed | Wait::Full) {
+                            s.refused.insert(link.clone(), (built, why));
+                        }
                     }
                     s.sent(&link, done, cx);
                 });
@@ -423,6 +433,20 @@ impl Workspace {
                 book.of_note(&note)
             })
             .cloned()
+    }
+
+    /// Whether a stopped link of `entry` still waits for the server in use. It reads no file.
+    pub(crate) fn share_stop_waits(&self, entry: &str, cx: &mut Context<Self>) -> bool {
+        let sharing = sharing(cx);
+        let book = &sharing.read(cx).book;
+        // A link never confirmed is not one the person knows of.
+        let mut waiting = book.links.iter().filter(|k| {
+            k.stopping && k.shared.sent_at.is_some() && book.server.as_deref() == Some(&k.server)
+        });
+        waiting.any(|k| {
+            k.file == entry
+                || self.store.cached_note_id(entry).flatten().as_ref() == Some(&k.shared.note)
+        })
     }
 
     /// A save landed.

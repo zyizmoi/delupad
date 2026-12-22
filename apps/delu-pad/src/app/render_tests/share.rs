@@ -29,8 +29,9 @@ fn exchange(request: &HttpRequest) -> Result<HttpResponse, PortError> {
     let io = |e: std::io::Error| PortError::Io(e.to_string());
     let rest = request.url.strip_prefix("http://").expect("loopback");
     let (host, path) = rest.split_at(rest.find('/').expect("a path"));
-    let mut stream =
-        TcpStream::connect(host.parse::<SocketAddr>().expect("address")).map_err(io)?;
+    // `localhost` is this computer too: the server calls itself by its number.
+    let at = host.replace("localhost", "127.0.0.1");
+    let mut stream = TcpStream::connect(at.parse::<SocketAddr>().expect("address")).map_err(io)?;
     let method = match request.method {
         HttpMethod::Get => "GET",
         HttpMethod::Delete => "DELETE",
@@ -93,8 +94,8 @@ struct Wire {
     held: Mutex<Vec<Held>>,
     /// Carry publishes to the server and answer as a gateway that gave up would.
     bad_gateway: AtomicBool,
-    /// Answer publishes as a server with a smaller limit would.
-    too_large: AtomicBool,
+    /// Answer publishes with this status and code, as a server that refuses them would.
+    refuse: Mutex<Option<(u16, &'static str)>>,
     /// The server's clock, set to the app's test clock at each request.
     server_time: Arc<AtomicI64>,
     cut: AtomicBool,
@@ -138,8 +139,11 @@ impl HttpClient for Wire {
             }
             let now = i64::try_from(crate::clock::unix_ms()).unwrap_or_default();
             self.server_time.store(now, Ordering::SeqCst);
-            if is_publish(&line) && self.too_large.load(Ordering::SeqCst) {
-                return Ok(status(413));
+            let refuse = *self.refuse.lock().expect("lock");
+            if let Some((code, why)) = refuse.filter(|_| is_publish(&line)) {
+                let mut answer = status(code);
+                answer.body = format!(r#"{{"error":{{"code":"{why}"}}}}"#).into_bytes();
+                return Ok(answer);
             }
             let answer = exchange(&request);
             if is_publish(&line) && self.bad_gateway.load(Ordering::SeqCst) {
@@ -201,7 +205,7 @@ fn rig<'a>(cx: &'a mut TestAppContext, files: &[(&str, &str)]) -> (Rig, &'a mut 
     let wire = Arc::new(Wire {
         held: Mutex::default(),
         bad_gateway: AtomicBool::new(false),
-        too_large: AtomicBool::new(false),
+        refuse: Mutex::default(),
         server_time,
         cut: AtomicBool::new(false),
         sent: Mutex::default(),
@@ -888,7 +892,7 @@ fn a_keychain_that_does_not_answer_says_nothing_false(cx: &mut TestAppContext) {
 fn a_note_refused_as_too_large_waits_for_a_change(cx: &mut TestAppContext) {
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
-    rig.wire.too_large.store(true, Ordering::SeqCst);
+    *rig.wire.refuse.lock().expect("lock") = Some((413, "too_large"));
     rig.write(cx, "alpha ");
     wait(cx, 40);
     assert_eq!(link(cx).and_then(|k| k.wait), Some(Wait::TooLarge));
@@ -899,9 +903,161 @@ fn a_note_refused_as_too_large_waits_for_a_change(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(rig.wire.take(), Vec::<String>::new());
-    rig.wire.too_large.store(false, Ordering::SeqCst);
+    *rig.wire.refuse.lock().expect("lock") = None;
     rig.write(cx, "beta ");
     wait(cx, 40);
     assert!(shows(&url, "beta"));
     assert_eq!(link(cx).and_then(|k| k.wait), None);
+}
+
+/// The same for a note refused for this device or for room, until something changes that could
+/// mend it: here, the server typed again.
+#[gpui::test]
+fn a_refused_note_waits_until_something_changes(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let url = rig.make(cx);
+    let cases = [
+        (401, "bad_signature", Wait::NotAllowed, "alpha "),
+        (403, "not_your_link", Wait::NotAllowed, "beta "),
+        (507, "storage_full", Wait::Full, "gamma "),
+    ];
+    for (code, why, waits, word) in cases {
+        *rig.wire.refuse.lock().expect("lock") = Some((code, why));
+        rig.write(cx, word);
+        wait(cx, 40);
+        assert_eq!(link(cx).and_then(|k| k.wait), Some(waits.clone()));
+        rig.wire.take();
+        rig.ws.update(cx, |w, cx| {
+            w.share_retry(cx);
+            w.share_flush(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(rig.wire.take(), Vec::<String>::new(), "{code}");
+        assert_eq!(link(cx).and_then(|k| k.wait), Some(waits));
+        *rig.wire.refuse.lock().expect("lock") = None;
+        let origin = rig.origin.clone();
+        cx.update(|_, cx| {
+            sharing(cx).update(cx, |s, cx| s.set_server(&origin, PASSWORD.to_owned(), cx));
+        });
+        cx.run_until_parked();
+        rig.ws.update(cx, |w, cx| w.share_retry(cx));
+        cx.run_until_parked();
+        assert!(shows(&url, word), "{code}");
+        assert_eq!(link(cx).and_then(|k| k.wait), None);
+    }
+}
+
+/// A keychain that holds nothing: the sharing key is gone.
+struct Forgot;
+
+impl SecretStore for Forgot {
+    fn get<'a>(&'a self, _: &'a str) -> PortFuture<'a, Result<Option<SecretValue>, PortError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn set<'a>(&'a self, _: &'a str, _: SecretValue) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn delete<'a>(&'a self, _: &'a str) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[gpui::test]
+fn a_gone_sharing_key_is_said_in_the_panel(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    rig.make(cx);
+    cx.update(|_, cx| {
+        sharing(cx).update(cx, |s, _| {
+            s.set_secrets(crate::delu_settings::Secrets::over(Arc::new(Forgot)));
+        });
+    });
+    rig.ws
+        .update_in(cx, |w, window, cx| w.open_share_panel(window, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("share-key-gone").is_some());
+}
+
+/// Make link with an address the server does not call itself: the key was let in a moment
+/// before, so the words send the person to the address and not to Reset.
+#[gpui::test]
+fn an_address_the_server_does_not_call_itself_is_said_so(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let typed = rig.origin.replace("127.0.0.1", "localhost");
+    cx.update(|_, cx| {
+        sharing(cx).update(cx, |s, cx| s.set_server(&typed, PASSWORD.to_owned(), cx));
+    });
+    cx.run_until_parked();
+    rig.press_make(cx);
+    wait(cx, 3);
+    let said = rig
+        .ws
+        .read_with(cx, |w, _| {
+            w.share_panel.as_ref().and_then(|p| p.error.clone())
+        })
+        .expect("said");
+    assert!(said.contains("Check that the address"), "{said}");
+    assert!(!said.contains("eset"), "{said}");
+    assert_eq!(rig.server_links(), 0);
+}
+
+#[gpui::test]
+fn the_panel_says_a_stopped_link_waits_for_the_server(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    rig.make(cx);
+    rig.wire.cut.store(true, Ordering::SeqCst);
+    let made = link(cx).expect("kept").shared.link;
+    cx.update(|_, cx| sharing(cx).update(cx, |s, cx| s.stop(&[made], cx)));
+    cx.run_until_parked();
+    rig.ws
+        .update_in(cx, |w, window, cx| w.open_share_panel(window, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("share-make").is_some());
+    assert!(cx.debug_bounds("share-old-link").is_some());
+    rig.wire.cut.store(false, Ordering::SeqCst);
+    rig.ws.update(cx, |w, cx| w.share_retry(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("share-old-link").is_none());
+}
+
+/// A stop left behind with a removed server says how to finish it, the Reset sheet warns of it,
+/// and adding that server again finishes it at once.
+#[gpui::test]
+fn a_stop_left_for_a_removed_server_says_how_to_finish_it(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let url = rig.make(cx);
+    rig.wire.cut.store(true, Ordering::SeqCst);
+    let made = link(cx).expect("kept").shared.link;
+    cx.update(|_, cx| {
+        sharing(cx).update(cx, |s, cx| {
+            s.stop(&[made], cx);
+            s.remove_server(cx);
+        });
+    });
+    cx.run_until_parked();
+    let said: Vec<String> = cx.update(|_, cx| {
+        let state = sharing(cx);
+        let lines = rig.ws.read(cx).share_lines(state.read(cx));
+        lines.into_iter().map(|line| line.said).collect()
+    });
+    let origin = rig.origin.clone();
+    assert_eq!(
+        said,
+        [format!(
+            "This link may still work. Add {origin} again to stop it."
+        )]
+    );
+    let sheet = rig.ws.update(cx, |w, cx| w.share_reset_says(cx));
+    assert!(
+        sheet.contains("1 link is still waiting to stop."),
+        "{sheet}"
+    );
+    rig.wire.cut.store(false, Ordering::SeqCst);
+    cx.update(|_, cx| {
+        sharing(cx).update(cx, |s, cx| s.set_server(&origin, PASSWORD.to_owned(), cx));
+    });
+    wait(cx, 3);
+    assert_eq!(read(&url), None);
+    assert_eq!(link(cx), None);
 }

@@ -201,7 +201,9 @@ impl Workspace {
                     None if state.read(cx).keychain_refused() => {
                         text(super::NO_KEYCHAIN).into_any_element()
                     }
-                    None => text("The link cannot be shown: this device's sharing key is gone.")
+                    None => div()
+                        .debug_selector(|| "share-key-gone".into())
+                        .child(text(words::KEY_GONE))
                         .into_any_element(),
                 })
                 .when_some(as_of, |d, s| d.child(text(s)))
@@ -253,6 +255,7 @@ impl Workspace {
             return body.child(text(why)).into_any_element();
         }
         let making = state.read(cx).making.contains(&panel.entry);
+        let stop_waits = self.share_stop_waits(&panel.entry, cx);
         let days = panel.days;
         let pictures = panel.holds.as_ref().map_or(0, |h| h.pictures);
         // Said before the press: what goes, then what stays.
@@ -316,17 +319,31 @@ impl Workspace {
                 )
             })
             .child(
-                div().flex().justify_end().child(
-                    Button::primary("share-make")
-                        .label(if making {
-                            "Making link\u{2026}"
-                        } else {
-                            "Make link"
-                        })
-                        .disabled(making)
-                        .debug_name("share-make")
-                        .on_click(cx.listener(|w, _, _, cx| w.share_make(cx))),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(12.))
+                    .when(stop_waits, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "share-old-link".into())
+                                .flex_1()
+                                .min_w_0()
+                                .child(muted(words::OLD_LINK)),
+                        )
+                    })
+                    .child(
+                        Button::primary("share-make")
+                            .label(if making {
+                                "Making link\u{2026}"
+                            } else {
+                                "Make link"
+                            })
+                            .disabled(making)
+                            .debug_name("share-make")
+                            .on_click(cx.listener(|w, _, _, cx| w.share_make(cx))),
+                    ),
             )
             .into_any_element()
     }

@@ -64,10 +64,10 @@ fn note(s: impl Into<SharedString>) -> Div {
 }
 
 /// One link as the page shows it.
-struct Line {
+pub(crate) struct Line {
     link: String,
     title: String,
-    said: String,
+    pub(crate) said: String,
     stopping: bool,
 }
 
@@ -171,7 +171,24 @@ impl Workspace {
         .detach();
     }
 
-    fn share_lines(&self, s: &Sharing) -> Vec<Line> {
+    /// What the Reset sheet says before the press: also which stops it would strand.
+    pub(crate) fn share_reset_says(&self, cx: &mut Context<Self>) -> String {
+        const SAYS: &str =
+            "Every link on this server stops, and a new sharing key is made. You cannot undo it.";
+        match sharing(cx).read(cx).stops_elsewhere() {
+            0 => SAYS.to_owned(),
+            1 => format!(
+                "{SAYS} 1 link is still waiting to stop. After a reset it can only be stopped by \
+                 adding its server again."
+            ),
+            n => format!(
+                "{SAYS} {n} links are still waiting to stop. After a reset they can only be \
+                 stopped by adding their server again."
+            ),
+        }
+    }
+
+    pub(crate) fn share_lines(&self, s: &Sharing) -> Vec<Line> {
         let now = now_ms();
         let server = s.book.server.as_deref();
         let title_here = |entry: &str| {
@@ -214,8 +231,13 @@ impl Workspace {
             let title = title_here(&kept.file)
                 .or_else(|| on_server.and_then(|row| row.title.clone()))
                 .unwrap_or_else(|| "A note that is not here".to_owned());
-            let said = if kept.stopping {
+            let said = if kept.stopping && server == Some(kept.server.as_str()) {
                 "Stopping: the server has not answered yet.".to_owned()
+            } else if kept.stopping {
+                format!(
+                    "This link may still work. Add {} again to stop it.",
+                    kept.server
+                )
             } else if kept.wait == Some(delu_share::Wait::NotFound) {
                 "Note not found".to_owned()
             } else {
@@ -271,7 +293,7 @@ impl Workspace {
         let server_rows = match &server {
             None => vec![
                 row("Address", None, field("share-address", &address_field)).into_any_element(),
-                password_row("Your server says where to find it when it starts.", cx),
+                password_row(words::PASSWORD_WHERE, cx),
             ],
             Some(address) => {
                 let mut rows = vec![

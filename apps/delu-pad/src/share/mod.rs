@@ -21,7 +21,7 @@ use std::time::SystemTime;
 use delu_native::OsRandomSource;
 use delu_ports::{Clock, HttpClient, SecretStore as _, SecretValue};
 use delu_share::{
-    Auth, Book, Client, Fingerprint, LinkId, Listed, Refusal, ServerAddress, SharingKey,
+    Auth, Book, Client, Fingerprint, LinkId, Listed, Refusal, ServerAddress, SharingKey, Wait,
 };
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use serde::{Deserialize, Serialize};
@@ -112,8 +112,9 @@ pub(crate) struct Sharing {
     /// How often every link was stopped, sharing reset or the server removed: a link still on
     /// its way up when that happens is stopped as it lands.
     stops: u64,
-    /// What the server last refused as too large, by link: it is not sent again until it changes.
-    too_large: HashMap<String, Fingerprint>,
+    /// What the server last refused, by link, and why: not sent again until the note, the links
+    /// or the server change.
+    refused: HashMap<String, (Fingerprint, Wait)>,
     pub(crate) settings: SettingsState,
 }
 
@@ -154,7 +155,7 @@ impl Sharing {
             timers: HashMap::new(),
             seen: HashMap::new(),
             stops: 0,
-            too_large: HashMap::new(),
+            refused: HashMap::new(),
             settings: SettingsState::default(),
         }
     }
@@ -260,6 +261,16 @@ impl Sharing {
             .map_or(here, |listed| listed.len().max(here))
     }
 
+    /// Stops that wait for a server no longer in use: only adding it again is sure to do them.
+    pub(crate) fn stops_elsewhere(&self) -> usize {
+        self.book
+            .links
+            .iter()
+            .filter(|k| k.stopping && k.shared.sent_at.is_some())
+            .filter(|k| self.book.server.as_deref() != Some(k.server.as_str()))
+            .count()
+    }
+
     /// Stop, on one row of Settings: a link made here is asked for until the server answers; one
     /// made elsewhere is asked for once.
     pub(crate) fn stop_one(&mut self, link: &str, cx: &mut Context<Self>) {
@@ -292,6 +303,7 @@ impl Sharing {
             let _ = this.update(cx, |s, cx| match result {
                 Ok(()) | Err(Refusal::Stopped) => {
                     s.settings.busy = false;
+                    s.refused.clear();
                     if let Some(rows) = &mut s.settings.listed {
                         rows.retain(|row| row.link != link);
                     }
@@ -377,6 +389,7 @@ impl Sharing {
                     s.stopping_now.remove(&link);
                     if matches!(result, Ok(()) | Err(Refusal::Stopped)) {
                         s.book.forget(&link);
+                        s.refused.clear();
                         if let Some(rows) = &mut s.settings.listed {
                             rows.retain(|row| row.link != link);
                         }
@@ -452,6 +465,8 @@ impl Sharing {
                         s.book.server = Some(address.as_str().to_owned());
                         s.settings = SettingsState::default();
                         s.adopt(listed, &stored, &HashSet::new(), cx);
+                        // A stop that waited for this server goes now.
+                        s.retry_stops(cx);
                     }
                     Err(e) => s.fail(e, cx),
                 }
@@ -517,6 +532,8 @@ impl Sharing {
                 || !asked.contains(&k.shared.link)
                 || listed.iter().any(|l| l.id == k.shared.link)
         });
+        // The server may have room again, or take what it refused.
+        self.refused.clear();
         self.settings.listed = Some(
             listed
                 .into_iter()
@@ -568,6 +585,7 @@ impl Sharing {
                     for link in &here {
                         s.book.forget(link);
                     }
+                    s.refused.clear();
                     s.settings.listed = Some(Vec::new());
                     s.changed(cx);
                     Ok(())
@@ -669,6 +687,7 @@ impl Sharing {
                     s.book.forget(link);
                 }
                 s.timers.clear();
+                s.refused.clear();
                 s.settings = SettingsState {
                     listed: Some(Vec::new()),
                     ..SettingsState::default()

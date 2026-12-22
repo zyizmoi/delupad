@@ -1517,7 +1517,7 @@ impl Workspace {
             #[cfg(not(target_family = "wasm"))]
             Confirm::ResetSharing => (
                 "Reset sharing?".to_string(),
-                "Every link on this server stops, and a new sharing key is made. You cannot undo it.".to_string(),
+                self.share_reset_says(cx),
                 "Reset",
                 true,
             ),

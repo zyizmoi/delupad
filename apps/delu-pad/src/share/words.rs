@@ -2,13 +2,24 @@
 
 use delu_share::{BadAddress, Refusal, Wait};
 
+pub(super) const KEY_GONE: &str =
+    "This device can no longer show the link. Stop it and make a new one.";
+pub(super) const OLD_LINK: &str = "The old link stops when your server can be reached.";
+pub(super) const PASSWORD_WHERE: &str =
+    "When it starts, your server says which file holds the publish password.";
+
 /// Why the server did not do what was asked.
 pub(super) fn refused(refusal: &Refusal) -> &'static str {
     match refusal {
         Refusal::Offline => "Could not reach the server.",
         Refusal::NotSharing => "This server does not keep share links.",
         Refusal::WrongPassword => "The publish password is wrong.",
-        Refusal::UnknownKey => "The server no longer takes this device. Reset sharing in Settings.",
+        // Only a signed request gets this, and Make link sends one straight after the server let
+        // the key in: what differs then is the address the request is signed for.
+        Refusal::UnknownKey => {
+            "The server refused this device. Check that the address in Settings is the one your \
+             server prints."
+        }
         Refusal::Clock => "This device's clock is wrong. Set it and try again.",
         Refusal::Stopped => "This link has ended.",
         Refusal::NotYours => "Another device made this link.",
@@ -30,7 +41,7 @@ pub(super) fn waiting(wait: &Wait) -> String {
             format!("Waiting: the picture \u{201c}{name}\u{201d} cannot be read.")
         }
         Wait::TwoFiles(a, b) => format!(
-            "Nothing is sent: \u{201c}{a}\u{201d} and \u{201c}{b}\u{201d} have the same id. Keep one of them."
+            "Nothing is sent: \u{201c}{a}\u{201d} and \u{201c}{b}\u{201d} are two copies of one note. Keep one."
         ),
         Wait::NotFound => "Note not found. Readers still see the last version.".into(),
         Wait::Unreadable => "Waiting: the note's file cannot be read.".into(),
@@ -83,5 +94,21 @@ pub(super) fn moment(ms: i64, now_ms: i64) -> String {
         format!("{hour:02}:{minute:02}")
     } else {
         format!("{}, {hour:02}:{minute:02}", day(ms, now_ms))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_person_reads_names_no_ids_or_unnamed_things() {
+        let two = waiting(&Wait::TwoFiles("A".into(), "B".into()));
+        assert_eq!(
+            two,
+            "Nothing is sent: \u{201c}A\u{201d} and \u{201c}B\u{201d} are two copies of one note. Keep one."
+        );
+        assert!(PASSWORD_WHERE.ends_with("which file holds the publish password."));
+        assert!(!refused(&Refusal::UnknownKey).contains("Reset"));
     }
 }
