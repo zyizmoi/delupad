@@ -84,6 +84,8 @@ mod one_yes;
 
 mod overlap_marks;
 
+mod paging;
+
 mod palette;
 
 #[cfg(feature = "perf-hud")]

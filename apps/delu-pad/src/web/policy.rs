@@ -59,6 +59,18 @@ pub(crate) fn may_reload(unsaved: bool, held: usize) -> bool {
     !unsaved && held == 0
 }
 
+/// Whether a changed path holds the person's own work: a note or folder of the library at
+/// `root`, none of the app's own files in a dot folder or outside it. A tab that does not save
+/// reloads to take over only while it holds none.
+pub(crate) fn person_words(path: &Path, root: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|rel| {
+        !rel.as_os_str().is_empty()
+            && !rel
+                .components()
+                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    })
+}
+
 /// A path read back from storage or a served bundle, used only when it stays inside the library:
 /// no empty, `.` or `..` segment, not absolute, no backslash.
 pub(crate) fn safe_rel(rel: &str) -> bool {
@@ -94,6 +106,24 @@ mod tests {
         assert!(may_reload(false, 0));
         assert!(!may_reload(true, 0));
         assert!(!may_reload(false, 2));
+    }
+
+    #[test]
+    fn only_notes_and_folders_are_the_persons_words() {
+        let root = Path::new("/Lib");
+        for theirs in ["/Lib/Monday.md", "/Lib/Essays/Ferry.md", "/Lib/New folder"] {
+            assert!(person_words(Path::new(theirs), root), "{theirs}");
+        }
+        for ours in [
+            "/Lib",
+            "/Lib/.delu/library/meta/a.json",
+            "/Lib/Essays/.delu/x",
+            "/Lib/.web/times",
+            "/.config/prefs.json",
+            "/Other/Monday.md",
+        ] {
+            assert!(!person_words(Path::new(ours), root), "{ours}");
+        }
     }
 
     #[test]

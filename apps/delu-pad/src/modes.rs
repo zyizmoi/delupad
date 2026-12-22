@@ -93,6 +93,7 @@ const VIM: &[Option<(&str, &str, &str)>] = &[
     Some(("上一个 / 下一个标题", "Previous / next heading", "[h / ]h")),
     Some(("上一段 / 下一段", "Previous / next paragraph", "{ / }")),
     Some(("向下 / 向上半页", "Half a page down / up", "⌃D / ⌃U")),
+    Some(("向下 / 向上一页", "A page down / up", "⌃F / ⌃B")),
     Some((
         "在行内找字符",
         "Find a character in the line",
@@ -330,6 +331,9 @@ impl Workspace {
     }
 
     pub fn set_mode(&mut self, reading: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         cx.notify();
         let Some(id) = self.current.clone() else {
             return;
@@ -367,7 +371,10 @@ impl Workspace {
         );
     }
 
-    pub fn set_info_row(&mut self, info: crate::store::InfoRow) {
+    pub fn set_info_row(&mut self, info: crate::store::InfoRow, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some(id) = self.current.clone() else {
             return;
         };

@@ -199,6 +199,9 @@ impl Workspace {
 
     /// Put `id` last in `folder` (a drop on a folder card), saved like a sidebar drop.
     pub(crate) fn move_into_folder(&mut self, id: &str, folder: &str, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let mut movement = PendingMove {
             id: id.to_string(),
             parent: Some(folder.to_string()),
@@ -223,6 +226,9 @@ impl Workspace {
         before: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let parent = self
             .entries
             .iter()

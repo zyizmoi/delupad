@@ -1004,7 +1004,8 @@ fn slot_sweep(cx: &mut TestAppContext, only_width: usize, only_run: usize) {
                             .read(cx)
                             .text_drag_preview_stable_of_real_debug(at)
                     })
-                    .expect("the seam");
+                    .expect("the seam")
+                    .min(stable_text.len());
                 let bytes = stable_text.as_bytes();
                 let space = if bytes.get(seam) == Some(&b' ') {
                     Some(seam)
@@ -4223,6 +4224,97 @@ fn text_drag_several_paragraphs_held_over_a_scrolled_note_keep_the_page_still(
     draw(cx, &ws, (1200., 600.));
     assert_eq!(painted_rows(&ws, cx), held, "letting go moves no row");
     motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// A run held where no word changes order, or with the pointer back at its
+/// press, is at its own place: the rows are the note's and letting go edits
+/// nothing and adds no undo step.
+#[gpui::test]
+fn text_drag_several_paragraphs_beside_their_own_place_change_nothing(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note = "# N\n\nAlpha one two.\n\nBravo three four.\n\nCharlie five six.\n";
+    let from = ("Alpha", 6);
+    let to = ("Bravo", 11);
+    // Just after the run, where only the space before "four." lies between.
+    let (ws, cx, rows, beside) = hold_paragraphs(cx, "beside", note, from, to, ("Bravo", 12));
+    let before = note_state(&ws, cx);
+    assert_eq!(painted_rows(&ws, cx), rows, "no paragraph is cut");
+    // On to the end of the note, where the run does move, and back to the press.
+    let first = block_with_text(&ws, cx, "Alpha");
+    let press = caret_point(&ws, cx, first, 7) + point(px(1.), px(6.));
+    let last = block_with_text(&ws, cx, "Charlie");
+    let end = caret_point(&ws, cx, last, 17) + point(px(30.), px(6.));
+    let held_button = Some(gpui::MouseButton::Left);
+    cx.simulate_mouse_move(end, held_button, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    assert_ne!(painted_rows(&ws, cx), rows, "the end is within reach");
+    cx.simulate_mouse_move(press, held_button, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    assert_eq!(painted_rows(&ws, cx), rows, "back home");
+    cx.simulate_mouse_move(beside, held_button, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    assert_eq!(painted_rows(&ws, cx), rows, "still its own place");
+    cx.simulate_mouse_up(beside, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    assert_eq!(note_state(&ws, cx), before, "letting go edits nothing");
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, _| assert!(!e.core.undo(), "no undo step"));
+    });
+    motion::set_test_level(None);
+}
+
+/// The sentence that starts a paragraph joins the one above, the held rows
+/// show it, and the pointer back at the press puts every row back.
+#[gpui::test]
+fn text_drag_a_sentence_joins_the_paragraph_above_and_comes_home(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note = "# N\n\nAlpha one two.\n\nBravo three. Four five six.\n\nCharlie.\n";
+    let (ws, cx) = open_files(cx, &[("join".to_owned(), note.to_owned())]);
+    draw(cx, &ws, (1200., 900.));
+    let above = block_with_text(&ws, cx, "Alpha");
+    let own = block_with_text(&ws, cx, "Bravo");
+    select_text(&ws, cx, own, 0, 12);
+    draw(cx, &ws, (1200., 900.));
+    let rows = painted_rows(&ws, cx);
+    let press = caret_point(&ws, cx, own, 2) + point(px(1.), px(6.));
+    let join = caret_point(&ws, cx, above, 14) + point(px(30.), px(6.));
+    let held_button = Some(gpui::MouseButton::Left);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(join, held_button, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    let held: Vec<String> = painted_rows(&ws, cx).into_iter().map(|r| r.1).collect();
+    assert_eq!(
+        held,
+        [
+            "N",
+            "Alpha one two. Bravo three.",
+            "Four five six.",
+            "Charlie."
+        ]
+    );
+    cx.simulate_mouse_move(press, held_button, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    draw(cx, &ws, (1200., 900.));
+    // Held inside its own paragraph, that paragraph's row is the layout without the run:
+    // the text on screen is the preview's.
+    let held = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.text_drag_preview_texts_debug()
+            .map(|(_, _, text, _)| text.plain_text())
+    });
+    let mut now = painted_rows(&ws, cx);
+    if let Some(text) = held {
+        now.iter_mut().find(|r| r.0 == own).expect("its row").1 = text;
+    }
+    assert_eq!(now, rows, "back home");
+    let before = note_state(&ws, cx);
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    assert_eq!(note_state(&ws, cx), before, "letting go edits nothing");
     motion::set_test_level(None);
 }
 

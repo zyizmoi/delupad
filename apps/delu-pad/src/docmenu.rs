@@ -217,6 +217,9 @@ impl Workspace {
     }
 
     pub fn set_page_width(&mut self, width: PageWidth, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let Some(id) = self.current.clone() else {
             return;
         };
@@ -366,6 +369,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.store.file_task_busy() || self.file_history.busy || self.tree_writes_pending() {
             return;
         }
@@ -451,6 +457,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.store.file_task_busy() || self.file_history.busy {
             return;
         }

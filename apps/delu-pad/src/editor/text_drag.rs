@@ -358,9 +358,12 @@ impl PreviewFrame {
     }
 
     /// Whether a stable byte edge is the run's own seam: the deletion point and the two sides
-    /// of the space the source seam joined. Both sides of that space are home.
+    /// of the space the source seam joined. Both sides of that space are home. A run at the end
+    /// of its paragraph takes the space before it along, so its cut is the end of the text.
     fn home_edge(&self, stable: usize) -> bool {
-        let seam = self.real_to_stable(self.run.start);
+        let seam = self
+            .real_to_stable(self.run.start)
+            .min(self.stable.text.len());
         let b = self.stable.text.as_bytes();
         let space = if b.get(seam) == Some(&b' ') {
             Some(seam)
@@ -1356,6 +1359,9 @@ pub(super) struct TextDrag {
     /// The press in the paragraph's coordinates: the home slop compares the
     /// pointer here, so a scroll under an unmoved pointer is not home.
     pub press_para: Point<Pixels>,
+    /// The page's scroll at the press: with `press`, the place in the page a
+    /// pointer comes back to when the held picture is read.
+    press_scroll: Pixels,
     pub at: Point<Pixels>,
     pub phase: Phase,
     /// The last valid insertion point under the pointer.
@@ -1442,6 +1448,7 @@ impl TextDrag {
             layout_width: 0.,
             press,
             press_para,
+            press_scroll: px(0.),
             at: press,
             phase: Phase::Armed,
             target: None,
@@ -3045,6 +3052,7 @@ impl Editor {
             .get(&sel.anchor.block)
             .map_or(Point::default(), |l| l.bounds.origin);
         let mut drag = TextDrag::new(sel, at, at - origin);
+        drag.press_scroll = self.page.scroll_top_px();
         drag.grab = grab;
         drag.grab_word = grab_word;
         drag.grab_in_word = grab_in_word;
@@ -3963,8 +3971,16 @@ impl Editor {
 
     /// The place in the note under the pointer. Over a held picture the rows are
     /// read as drawn and the place is taken back to the note; a pointer on the
-    /// carried words keeps the slot they are in.
+    /// carried words keeps the slot they are in. A pointer back at its press is
+    /// home, whatever the held picture has drawn there since.
     fn cross_slot_at(&mut self, at: Point<Pixels>) -> Option<Pos> {
+        let scrolled = self.page.scroll_top_px();
+        if self.text_drag.as_ref().is_some_and(|d| {
+            let back = at - d.press + point(px(0.), scrolled - d.press_scroll);
+            back.magnitude() <= home_slop()
+        }) {
+            return None;
+        }
         if self.held_generation() == 0 {
             return self.cross_hit(at);
         }

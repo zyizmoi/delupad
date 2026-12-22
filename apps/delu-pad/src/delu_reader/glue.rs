@@ -1886,6 +1886,7 @@ impl Workspace {
             || self.reader.path.is_none()
             || self.reader.bridge.is_none()
             || self.reader.read_only
+            || crate::app::tab_follower()
         {
             return;
         }
@@ -2893,6 +2894,9 @@ impl Workspace {
         rechecked: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.reader.path.is_none() {
             self.reader_press_off(cx);
             return;
@@ -4072,6 +4076,9 @@ impl Workspace {
 
     /// Fair point, Dismiss or Pin on a note.
     pub(crate) fn reader_act(&mut self, id: &str, action: Action, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.reader_switched(cx) {
             return;
         }
@@ -4326,6 +4333,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         // With no AI nothing could answer: Argue back leads to Set up, not to a field.
         if self.reader.refusal.is_some()
             && crate::delu_settings::in_use_provider(&crate::settings::prefs().reader).is_none()
@@ -5943,6 +5953,9 @@ impl Workspace {
     }
 
     fn reader_annotate(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if let Some(why) = self.reader_annotate_once(kind, window, cx) {
             self.reader_trouble(why, cx);
         }
@@ -6146,6 +6159,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         self.reader_stash_drafts(cx);
         if self.reader.editing.as_deref() == Some(id) {
             // Already editing this note: the words in the field are newer
@@ -6463,6 +6479,9 @@ impl Workspace {
     /// at once and Undo brings them back; the deletion is written when the offer closes
     /// ([`Self::reader_close_undos`]).
     pub(crate) fn reader_delete_all(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         // A stale card from the note before must never delete from it (or
         // from this note) while another note is open.
         if self.reader_switched(cx) {
@@ -6573,6 +6592,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         let compact = self.layout_seen == crate::delu_mobile::Layout::Compact;
         let no_selection = self
             .reader_selection(cx)
@@ -6625,6 +6647,9 @@ impl Workspace {
 
     /// "Re-attach": a detached annotation moves onto the text now selected in the note.
     pub(crate) fn reader_reattach(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.tab_refuses(cx) {
+            return;
+        }
         if self.reader_switched(cx) {
             return;
         }
