@@ -7,11 +7,15 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use delu_ports::{HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, PortFuture};
+use delu_ports::{
+    HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, PortFuture, SecretStore,
+    SecretValue,
+};
 use delu_share::{Kept, LinkId, Opening, ReadingKey, Wait};
 use delu_sync_server::http_axum::{AxumState, router};
 use delu_sync_server::share::{ReaderFiles, ShareLimits, ShareStore, Sharing as ServerSharing};
 use delu_sync_server::{CreationGate, Limits, ServerConfig};
+use futures::channel::oneshot;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use super::{open_files, track_test_dir};
@@ -65,8 +69,32 @@ fn exchange(request: &HttpRequest) -> Result<HttpResponse, PortError> {
     })
 }
 
+fn is_publish(request: &str) -> bool {
+    request.starts_with("Put /v1/shares/") && !request.contains("pieces")
+}
+
+fn is_new_key(request: &str) -> bool {
+    request == "Put /v1/share-keys"
+}
+
+fn status(status: u16) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: Vec::new(),
+        body: Vec::new(),
+    }
+}
+
+/// One request the wire keeps back, until the test lets it go.
+type Held = (fn(&str) -> bool, oneshot::Receiver<()>);
+
 /// The wire to the server: cut on demand, and every request noted.
 struct Wire {
+    held: Mutex<Vec<Held>>,
+    /// Carry publishes to the server and answer as a gateway that gave up would.
+    bad_gateway: AtomicBool,
+    /// Answer publishes as a server with a smaller limit would.
+    too_large: AtomicBool,
     /// The server's clock, set to the app's test clock at each request.
     server_time: Arc<AtomicI64>,
     cut: AtomicBool,
@@ -80,10 +108,14 @@ impl Wire {
 
     /// How many new versions went up since the last look.
     fn published(&self) -> usize {
-        self.take()
-            .iter()
-            .filter(|r| r.starts_with("Put /v1/shares/") && !r.contains("pieces"))
-            .count()
+        self.take().iter().filter(|r| is_publish(r)).count()
+    }
+
+    /// Keeps back the next request `which` matches, until the returned end is sent.
+    fn hold(&self, which: fn(&str) -> bool) -> oneshot::Sender<()> {
+        let (release, held) = oneshot::channel();
+        self.held.lock().expect("lock").push((which, held));
+        release
     }
 }
 
@@ -94,13 +126,26 @@ impl HttpClient for Wire {
                 return Err(PortError::Io("cut".into()));
             }
             let path = request.url.split('/').skip(3).collect::<Vec<_>>().join("/");
-            self.sent
-                .lock()
-                .expect("lock")
-                .push(format!("{:?} /{path}", request.method));
+            let line = format!("{:?} /{path}", request.method);
+            self.sent.lock().expect("lock").push(line.clone());
+            let held = {
+                let mut held = self.held.lock().expect("lock");
+                let at = held.iter().position(|(which, _)| which(&line));
+                at.map(|at| held.remove(at).1)
+            };
+            if let Some(held) = held {
+                let _ = held.await;
+            }
             let now = i64::try_from(crate::clock::unix_ms()).unwrap_or_default();
             self.server_time.store(now, Ordering::SeqCst);
-            exchange(&request)
+            if is_publish(&line) && self.too_large.load(Ordering::SeqCst) {
+                return Ok(status(413));
+            }
+            let answer = exchange(&request);
+            if is_publish(&line) && self.bad_gateway.load(Ordering::SeqCst) {
+                return Ok(status(502));
+            }
+            answer
         })
     }
 }
@@ -110,6 +155,7 @@ struct Rig {
     ws: Entity<Workspace>,
     wire: Arc<Wire>,
     library: PathBuf,
+    origin: String,
     _server: tokio::runtime::Runtime,
 }
 
@@ -153,6 +199,9 @@ fn rig<'a>(cx: &'a mut TestAppContext, files: &[(&str, &str)]) -> (Rig, &'a mut 
     let service = router(state).into_make_service_with_connect_info::<SocketAddr>();
     runtime.spawn(async move { axum::serve(listener, service).await });
     let wire = Arc::new(Wire {
+        held: Mutex::default(),
+        bad_gateway: AtomicBool::new(false),
+        too_large: AtomicBool::new(false),
         server_time,
         cut: AtomicBool::new(false),
         sent: Mutex::default(),
@@ -183,6 +232,7 @@ fn rig<'a>(cx: &'a mut TestAppContext, files: &[(&str, &str)]) -> (Rig, &'a mut 
         ws,
         wire,
         library,
+        origin,
         _server: runtime,
     };
     (rig, cx)
@@ -225,6 +275,31 @@ fn read(url: &str) -> Option<String> {
 }
 
 impl Rig {
+    /// How many links the server holds.
+    fn server_links(&self) -> usize {
+        let request = HttpRequest::new(HttpMethod::Get, format!("{}/v1/shares", self.origin))
+            .header("x-delu-publish-password", PASSWORD);
+        let answer = exchange(&request).expect("an answer");
+        let list: serde_json::Value = serde_json::from_slice(&answer.body).expect("a list");
+        list["links"].as_array().expect("links").len()
+    }
+
+    /// Opens the Share panel of the open note and presses Make link, without waiting for it.
+    fn press_make(&self, cx: &mut VisualTestContext) {
+        self.ws
+            .update_in(cx, |w, window, cx| w.open_share_panel(window, cx));
+        cx.run_until_parked();
+        self.ws.update(cx, |w, cx| w.share_make(cx));
+        cx.run_until_parked();
+    }
+
+    /// Another program copied the note, and words went into the copy.
+    fn private_copy(&self, cx: &mut VisualTestContext) {
+        let text = self.text("Parking.md") + "\nPRIVATE draft.\n";
+        std::fs::write(self.file("Parking copy.md"), text).expect("copy");
+        self.changed_outside(cx);
+    }
+
     /// Opens the Share panel of the open note and presses Make link.
     fn make(&self, cx: &mut VisualTestContext) -> String {
         self.ws
@@ -584,4 +659,249 @@ fn stop_all_leaves_nothing_readable(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(read(&url), None);
     assert_eq!(link(cx), None);
+}
+
+/// Duplicate makes a note of its own: the link goes on following the original, and nothing
+/// typed into the copy goes out, even once the original is deleted.
+#[gpui::test]
+fn duplicating_a_shared_note_leaves_its_link_on_the_original(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
+    let url = rig.make(cx);
+    let id = rig.id_of(cx, "Parking.md");
+    rig.ws
+        .update_in(cx, |w, window, cx| w.duplicate_doc(&id, window, cx));
+    wait(cx, 3);
+    // The copy is the open note now.
+    rig.write(cx, "PRIVATE ");
+    wait(cx, 40);
+    std::fs::write(
+        rig.file("Parking.md"),
+        rig.text("Parking.md") + "\nEdited since.\n",
+    )
+    .expect("edited");
+    rig.changed_outside(cx);
+    assert!(shows(&url, "Edited since"), "{:?}", link(cx));
+    assert!(!shows(&url, "PRIVATE"));
+}
+
+/// The link is of the file it was made on: deleting that file stops it, though another file
+/// carries the same id line. The other one was never shared.
+#[gpui::test]
+fn deleting_the_linked_note_stops_its_link_though_a_copy_remains(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
+    let url = rig.make(cx);
+    let original = rig.id_of(cx, "Parking.md");
+    rig.private_copy(cx);
+    // Looking at the copy's panel does not move the link to the copy.
+    let copy = rig.id_of(cx, "Parking copy.md");
+    rig.ws.update_in(cx, |w, window, cx| {
+        w.open(&copy, window, cx);
+        w.open_share_panel(window, cx);
+        w.close_share_panel(cx);
+    });
+    cx.run_until_parked();
+    rig.ws.update(cx, |w, cx| w.ask_delete(&original, cx));
+    assert!(
+        rig.ws
+            .read_with(cx, |w, _| matches!(w.confirm, Some(Confirm::Delete { .. }))),
+        "the delete asks"
+    );
+    rig.ws
+        .update_in(cx, |w, window, cx| w.confirm_ok(window, cx));
+    wait(cx, 3);
+    rig.changed_outside(cx);
+    wait(cx, 40);
+    assert_eq!(read(&url), None);
+    assert_eq!(link(cx), None);
+}
+
+#[gpui::test]
+fn a_linked_note_trashed_by_sync_stops_though_a_copy_remains(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
+    let url = rig.make(cx);
+    rig.private_copy(cx);
+    let original = rig.id_of(cx, "Parking.md");
+    // As a sync round applies another device's delete: no dialog here.
+    rig.ws
+        .update(cx, |w, _| w.store.delete(&original).expect("trashed"));
+    rig.changed_outside(cx);
+    wait(cx, 40);
+    assert_eq!(read(&url), None, "the copy went out instead");
+    assert_eq!(link(cx), None);
+}
+
+/// Stop all, and removing the server, count the link that is still on its way up.
+#[gpui::test]
+fn stop_all_reaches_a_link_still_being_made(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let release = rig.wire.hold(is_publish);
+    rig.press_make(cx);
+    cx.update(|_, cx| sharing(cx).update(cx, |s, cx| s.stop_all_pressed(cx)));
+    cx.run_until_parked();
+    release.send(()).expect("held");
+    wait(cx, 3);
+    assert_eq!(rig.server_links(), 0);
+    assert_eq!(link(cx), None);
+}
+
+#[gpui::test]
+fn removing_the_server_reaches_a_link_still_being_made(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let release = rig.wire.hold(is_publish);
+    rig.press_make(cx);
+    cx.update(|_, cx| sharing(cx).update(cx, |s, cx| s.remove_server(cx)));
+    cx.run_until_parked();
+    release.send(()).expect("held");
+    wait(cx, 3);
+    assert_eq!(rig.server_links(), 0);
+    assert_eq!(link(cx), None);
+}
+
+#[gpui::test]
+fn reset_reaches_a_link_still_being_made(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let publish = rig.wire.hold(is_publish);
+    rig.press_make(cx);
+    // The link goes up after the reset has listed, before the old key is put out.
+    let new_key = rig.wire.hold(is_new_key);
+    cx.update(|_, cx| sharing(cx).update(cx, |s, cx| s.reset(cx)));
+    cx.run_until_parked();
+    publish.send(()).expect("held");
+    cx.run_until_parked();
+    new_key.send(()).expect("held");
+    wait(cx, 3);
+    assert_eq!(rig.server_links(), 0);
+    assert_eq!(link(cx), None);
+}
+
+/// "Remove and leave links live" does what it says, after a stop that could not reach.
+#[gpui::test]
+fn links_left_live_are_left_live(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let url = rig.make(cx);
+    rig.wire.cut.store(true, Ordering::SeqCst);
+    rig.ws.update(cx, |w, cx| w.share_stop_and_remove(1, cx));
+    cx.run_until_parked();
+    assert!(rig.ws.read_with(cx, |w, _| matches!(
+        w.confirm,
+        Some(Confirm::RemoveShareServer {
+            unreachable: true,
+            ..
+        })
+    )));
+    rig.ws
+        .update_in(cx, |w, window, cx| w.confirm_ok(window, cx));
+    cx.run_until_parked();
+    rig.wire.cut.store(false, Ordering::SeqCst);
+    rig.ws.update(cx, |w, cx| w.share_retry(cx));
+    wait(cx, 3);
+    assert!(shows(&url, "parking quota"));
+    assert!(link(cx).is_some_and(|k| !k.stopping));
+}
+
+/// The server took the link and the answer was an error: nobody is left with a live link that
+/// the panel says was not made.
+#[gpui::test]
+fn a_first_send_the_server_may_have_taken_is_stopped(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    rig.wire.bad_gateway.store(true, Ordering::SeqCst);
+    rig.press_make(cx);
+    wait(cx, 3);
+    assert_eq!(rig.server_links(), 0);
+    assert_eq!(link(cx), None);
+}
+
+/// What is read is checked to be the linked note: the list's cache goes by time and size.
+#[gpui::test]
+fn another_note_put_under_the_linked_name_is_not_sent(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let url = rig.make(cx);
+    rig.wire.cut.store(true, Ordering::SeqCst);
+    rig.write(cx, "alpha ");
+    wait(cx, 40);
+    rig.changed_outside(cx);
+    let path = rig.file("Parking.md");
+    let len = rig.text("Parking.md").len();
+    let written = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .expect("a time");
+    let mut other = "# Diary\n\nPRIVATE words.\n".to_owned();
+    other.push_str(&"x".repeat(len - other.len()));
+    std::fs::write(&path, other).expect("swapped");
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|f| f.set_modified(written))
+        .expect("the old time");
+    rig.wire.cut.store(false, Ordering::SeqCst);
+    rig.ws.update(cx, |w, cx| w.share_retry(cx));
+    cx.run_until_parked();
+    assert!(!shows(&url, "PRIVATE"));
+}
+
+#[gpui::test]
+fn make_link_leaves_an_empty_note_as_it_was(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", "")]);
+    rig.press_make(cx);
+    wait(cx, 3);
+    assert_eq!(rig.text("Parking.md"), "");
+    assert_eq!(rig.server_links(), 0);
+}
+
+/// A keychain that does not answer.
+struct Refuses;
+
+impl SecretStore for Refuses {
+    fn get<'a>(&'a self, _: &'a str) -> PortFuture<'a, Result<Option<SecretValue>, PortError>> {
+        Box::pin(async { Err(PortError::Io("refused".into())) })
+    }
+
+    fn set<'a>(&'a self, _: &'a str, _: SecretValue) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async { Err(PortError::Io("refused".into())) })
+    }
+
+    fn delete<'a>(&'a self, _: &'a str) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async { Err(PortError::Io("refused".into())) })
+    }
+}
+
+/// An unread keychain is not a refusal of the server's: the panel does not say to stop the link.
+#[gpui::test]
+fn a_keychain_that_does_not_answer_says_nothing_false(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    rig.make(cx);
+    cx.update(|_, cx| {
+        sharing(cx).update(cx, |s, _| {
+            s.set_secrets(crate::delu_settings::Secrets::over(Arc::new(Refuses)));
+        });
+    });
+    rig.write(cx, "alpha ");
+    wait(cx, 40);
+    let kept = link(cx).expect("kept");
+    assert!(kept.pending);
+    assert_eq!(kept.wait, None);
+}
+
+/// A note the server refused as too large is not uploaded again until it changes: not on coming
+/// back to the app, nor on leaving it.
+#[gpui::test]
+fn a_note_refused_as_too_large_waits_for_a_change(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let url = rig.make(cx);
+    rig.wire.too_large.store(true, Ordering::SeqCst);
+    rig.write(cx, "alpha ");
+    wait(cx, 40);
+    assert_eq!(link(cx).and_then(|k| k.wait), Some(Wait::TooLarge));
+    rig.wire.take();
+    rig.ws.update(cx, |w, cx| {
+        w.share_retry(cx);
+        w.share_flush(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(rig.wire.take(), Vec::<String>::new());
+    rig.wire.too_large.store(false, Ordering::SeqCst);
+    rig.write(cx, "beta ");
+    wait(cx, 40);
+    assert!(shows(&url, "beta"));
+    assert_eq!(link(cx).and_then(|k| k.wait), None);
 }

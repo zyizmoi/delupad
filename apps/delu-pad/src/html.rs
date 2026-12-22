@@ -1138,6 +1138,46 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// A path in a note cannot reach outside the library: not by `..`, not by a full path or a
+    /// `file:` address, not through a link file.
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_page_takes_no_picture_from_outside_the_library() {
+        let base = std::env::temp_dir().join(format!("delu-share-out-{}", uuid::Uuid::new_v4()));
+        let root = base.join("library");
+        std::fs::create_dir_all(root.join(".assets")).unwrap();
+        let outside = base.join("secret.png");
+        std::fs::write(&outside, two_colours(image::ImageFormat::Png)).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(".assets/link.png")).unwrap();
+        let full = outside.to_str().unwrap().to_owned();
+        let blocks = [
+            "../secret.png".to_owned(),
+            ".assets/../../secret.png".to_owned(),
+            ".assets/link.png".to_owned(),
+            format!("file://{full}"),
+            full,
+        ]
+        .iter()
+        .map(|src| picture_block(src, None))
+        .collect();
+        let out = share_page(
+            &Document {
+                title: RichText::plain("T"),
+                cover: Some(Cover {
+                    src: "../secret.png".into(),
+                    x: 0.,
+                    y: 0.,
+                }),
+                blocks,
+                ..Default::default()
+            },
+            &root,
+        )
+        .unwrap();
+        assert!(out.page.pictures.is_empty() && out.files.is_empty());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     /// The reader's browser is never sent to another server for a picture.
     #[test]
     fn a_shared_page_fetches_no_picture_from_the_web() {

@@ -177,6 +177,13 @@ impl Sharing {
         self.http = Some(http);
     }
 
+    /// Keeps secrets in `secrets` from now on: a test's keychain.
+    #[cfg(test)]
+    pub(crate) fn set_secrets(&mut self, secrets: Secrets) {
+        self.secrets = secrets;
+        self.read.replace(None);
+    }
+
     /// The server in use.
     pub(crate) fn server(&self) -> Option<ServerAddress> {
         ServerAddress::parse(self.book.server.as_deref()?).ok()
