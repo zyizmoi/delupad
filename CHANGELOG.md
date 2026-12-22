@@ -8,6 +8,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Fixed
+
+- A number or a comparison between dollar signs, such as `$2$` or `$0 < p < 2$`,
+  is a formula when you type it, paste it or open a file. Amounts such as
+  `$5 and $10` stay as text.
+
 ## [0.2.0-beta.5] - 2026-12-21
 
 *This build replaces `0.2.0-beta.4` (its stamp in Settings → About should read `0.2.0-beta.5` followed by the build time; please include it in every bug report).*

@@ -2088,11 +2088,7 @@ pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> 
         };
         let inner = &body[..end];
         let after = body[end + delim.len()..].chars().next();
-        // A lone number after `$` is money; operators make it math.
-        let digit = delim == "$"
-            && inner.starts_with(|c: char| c.is_ascii_digit())
-            && !is_numeric_math(inner);
-        if digit
+        if (delim == "$" && is_money(inner))
             || inner.trim().is_empty()
             || inner.starts_with(' ')
             || !math_boundary(after)
@@ -2133,13 +2129,11 @@ pub fn markdown_equation_source(src: &str) -> String {
     out
 }
 
-pub fn is_numeric_math(src: &str) -> bool {
-    src.contains('\\')
-        || src.contains('=')
-        || src.contains('+')
-        || src.contains('/')
-        || src.contains("×")
-        || src.contains("÷")
+/// Whether the words between two `$` are an amount and the text after it, as in
+/// `$5 and $10`: a number, with a space before the second `$`. A formula's closing
+/// `$` follows its last character.
+pub(crate) fn is_money(inner: &str) -> bool {
+    inner.starts_with(|c: char| c.is_ascii_digit()) && inner.ends_with(char::is_whitespace)
 }
 
 /// Inline Markdown: code spans, equations, links, bare URLs and the emphasis
@@ -3035,6 +3029,37 @@ mod tests {
         assert_eq!(equations, vec!["10 亿页 \\times 500k = 500 TB"]);
     }
 
+    /// The equations `md_inline` reads from `s`.
+    fn equations_in(s: &str) -> Vec<String> {
+        super::md_inline(s)
+            .spans()
+            .filter_map(|(_, m)| {
+                m.inline
+                    .as_ref()
+                    .and_then(|i| i.equation().map(str::to_string))
+            })
+            .collect()
+    }
+
+    /// Money is a number then words up to a `$` with a space before it; a number alone, or with
+    /// operators, between dollar signs is an equation.
+    #[test]
+    fn a_number_between_dollars_is_an_equation_unless_it_is_money() {
+        assert_eq!(equations_in("$2$"), ["2"]);
+        assert_eq!(equations_in("so $0 < p < 2$ holds"), ["0 < p < 2"]);
+        assert_eq!(equations_in("$3.5$ and $10 + 2$"), ["3.5", "10 + 2"]);
+        assert_eq!(equations_in("$1 / 2 = 3$"), ["1 / 2 = 3"]);
+        for money in [
+            "$5 and $10",
+            "between $5 and $10.",
+            "$20 + $30",
+            "$5, $6 and $7",
+            "paid $5 for it, then $",
+        ] {
+            assert!(equations_in(money).is_empty(), "{money}");
+        }
+    }
+
     #[test]
     fn emphasis_after_chinese_punctuation() {
         let t = super::md_inline("中文，_强调_，后续");
@@ -3044,7 +3069,7 @@ mod tests {
 
     #[test]
     fn math_delimiters_and_latex_line_breaks() {
-        let t = super::md_inline("Total: $x / 2$; tax($7$) not math, matrix $a \\\\ b$ is.");
+        let t = super::md_inline("Total: $x / 2$; tax($7$) too, matrix $a \\\\ b$ is.");
         let equations: Vec<_> = t
             .spans()
             .filter_map(|(_, m)| {
@@ -3053,7 +3078,7 @@ mod tests {
                     .and_then(|i| i.equation().map(str::to_string))
             })
             .collect();
-        assert_eq!(equations, vec!["x / 2", "a \\\\ b"]);
+        assert_eq!(equations, vec!["x / 2", "7", "a \\\\ b"]);
     }
 
     #[test]

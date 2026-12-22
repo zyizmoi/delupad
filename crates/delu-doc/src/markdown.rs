@@ -5789,6 +5789,21 @@ mod tests {
         assert!(!crate::docxml::serialize(&parse_file(&md, "", None)).contains("<latex"));
     }
 
+    /// A number alone between dollars is an equation to the reader, so it is one on the way back;
+    /// the same words as text are written so that they stay text.
+    #[test]
+    fn a_number_equation_is_read_back_and_dollar_text_stays_text() {
+        let md = "so $2$ and $0 < p < 2$ hold\n";
+        let doc = parse_file(md, "", None);
+        let xml = crate::docxml::serialize(&doc);
+        assert_eq!(xml.matches("<latex").count(), 2, "{xml}");
+        assert_eq!(write_file(&doc, "", None), md);
+        let words = crate::docxml::parse("<title></title><p>so $2$ and $0 &lt; p &lt; 2$ hold</p>")
+            .unwrap();
+        let back = parse_file(&write_file(&words, "", None), "", None);
+        assert!(!crate::docxml::serialize(&back).contains("<latex"));
+    }
+
     /// Found by the format fuzzer: a run written apart (spaces alone, a wiki link) after one that
     /// kept spaces outside its markers left those counted, and the next cut into a character.
     #[test]

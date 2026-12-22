@@ -9025,10 +9025,7 @@ pub fn looks_like_math(src: &str) -> bool {
 /// (`$5 and $`), on boundaries, not in code or around an inline object.
 fn equation_between(t: &RichText, open: usize, close: usize, delim: &str) -> Option<String> {
     let inner = &t.text[open + delim.len()..close];
-    let money = delim == "$"
-        && inner.starts_with(|c: char| c.is_ascii_digit())
-        && !crate::paste::is_numeric_math(inner);
-    if money
+    if (delim == "$" && crate::paste::is_money(inner))
         || inner.trim().is_empty()
         || inner.starts_with('$')
         || inner.ends_with('$')
@@ -10663,6 +10660,10 @@ mod tests {
             ("x$a$", None),
             ("$ $", None),
             ("价格：$5", None),
+            ("$2$", Some("2")),
+            ("x $0 < p < 2$", Some("0 < p < 2")),
+            ("pay $5 and $10", None),
+            ("pay $20 + $30", None),
             ("QPS：$1000 / 30 = 33$", Some("1000 / 30 = 33")),
             ("外推：$1 \\\\times 2 = 2$", Some("1 \\times 2 = 2")),
         ] {
