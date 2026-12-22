@@ -142,7 +142,7 @@ impl ImeSession {
 
     /// Forgets the composing region: the keyboard was restarted or another field has the keys.
     pub fn reset(&mut self) {
-        self.composing = None;
+        *self = Self::default();
     }
 
     /// Applies one call to the focused field.

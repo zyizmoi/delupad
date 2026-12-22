@@ -24,7 +24,7 @@ index d0e226d3a3af03be20385e327f3d2e1d126b5d5f..966ea46bc9667f13a5743f8d6a71e317
  pub use interactive::*;
 diff --git a/crates/gpui/src/ime_ops.rs b/crates/gpui/src/ime_ops.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ecd7bf6a5626b04b8cfb5e3c08ddfc7dbfd29677
+index 0000000000000000000000000000000000000000..512d1834d3122ea25d1d686d141033390fa1f0d9
 --- /dev/null
 +++ b/crates/gpui/src/ime_ops.rs
 @@ -0,0 +1,464 @@
@@ -172,7 +172,7 @@ index 0000000000000000000000000000000000000000..ecd7bf6a5626b04b8cfb5e3c08ddfc7d
 +
 +    /// Forgets the composing region: the keyboard was restarted or another field has the keys.
 +    pub fn reset(&mut self) {
-+        self.composing = None;
++        *self = Self::default();
 +    }
 +
 +    /// Applies one call to the focused field.
