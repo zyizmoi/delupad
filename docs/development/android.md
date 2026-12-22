@@ -1,5 +1,10 @@
 # Android build
 
+**Android is experimental.** There is no release file for it, so you build it yourself. Known problems, both being fixed:
+
+- The text you type, including an API key typed in Settings, is written to the phone's system log. Other apps cannot read that log, but a computer connected with USB debugging can, and an Android bug report includes it.
+- When the keyboard corrects a word as you press Enter, the word can be split over two lines. Undo puts it back.
+
 A native Android app: the same GPUI program (`apps/delu-pad/src/main.rs`, built as the `delu_pad` cdylib from `src/android_lib.rs`) on the `gpui_android` backend (vendor patch 0061), loaded by a GameActivity host (platforms/android/, package `app.delu.pad`). The library is app-private storage (`files/Demo`), seeded on first launch from the demo bundle in the APK's assets (`assets/demo.qmdb`, packed from `platforms/web/delu-demo` by `platforms/web/demo_bundle.py`; src/bundle.rs, src/welcome.rs, src/android.rs). The desktop build embeds the same bundle for its first launch.
 
 One-time tools: `cargo install cargo-ndk`, `rustup target add aarch64-linux-android`, the Android SDK with an NDK (tested with 30.0.16248370), platform 36 and build-tools, a JDK 17+ (`JAVA_HOME`), and network access for Gradle's first run.
