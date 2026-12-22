@@ -27,6 +27,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::disk::{create_private_dir, replace};
 
+/// What the smallest file takes on disk. The limits count at least this for each.
+const DISK_BLOCK: u64 = 4096;
 /// Sharing keys a server takes.
 const MAX_KEYS: usize = 32;
 /// Pieces one link may name.
@@ -157,7 +159,7 @@ pub struct Listed {
     pub expires_at: Option<i64>,
     /// When the live version arrived.
     pub updated_at: i64,
-    /// Bytes it holds.
+    /// Bytes it takes, each file counted as at least a disk block.
     pub bytes: u64,
     /// The sharer's sealed record of it, base64url.
     pub record: String,
@@ -541,6 +543,8 @@ fn names(dir: &Path) -> io::Result<Vec<String>> {
     Ok(out)
 }
 
+/// The bytes the files under `dir` take, each at least a [`DISK_BLOCK`], so that many tiny
+/// ones cannot fill the disk under a limit that counts their lengths.
 fn folder_bytes(dir: &Path) -> io::Result<u64> {
     let mut total = 0;
     for name in names(dir)? {
@@ -552,7 +556,7 @@ fn folder_bytes(dir: &Path) -> io::Result<u64> {
         total += if meta.is_dir() {
             folder_bytes(&path)?
         } else {
-            meta.len()
+            meta.len().max(DISK_BLOCK)
         };
     }
     Ok(total)

@@ -475,6 +475,25 @@ async fn a_new_key_can_put_the_others_out() {
     assert!(server.read(&note).await.unwrap().contains("Hello"));
 }
 
+/// A small file still takes a disk block, so it counts as one against the server's limit.
+#[tokio::test]
+async fn tiny_pieces_cannot_pass_the_server_limit() {
+    let server = Server::with(ShareLimits {
+        server_bytes: 64 * 1024,
+        ..ShareLimits::default()
+    })
+    .await;
+    let note = Note::new(1);
+    let mut kept = 0;
+    for n in 0..40u128 {
+        let id = delu_crypt::BlobId::from_bytes(n.to_be_bytes());
+        let path = format!("/v1/shares/{}/pieces/{id}", note.link);
+        let reply = server.signed(&server.key, "PUT", &path, vec![1]).await;
+        kept += u32::from(reply.status == 200);
+    }
+    assert_eq!(kept, 16);
+}
+
 #[tokio::test]
 async fn limits_refuse_and_leave_the_last_good_copy() {
     let server = Server::with(ShareLimits {
