@@ -1355,6 +1355,17 @@ impl Workspace {
         let env = delu_mobile::env(cx);
         let pm = Pm::of(&env);
         let kb = env.keyboard.max(env.safe.bottom);
+        // a dialog the keyboard would cut short starts at the top of the window instead
+        let top = if env.keyboard > 0. && vh - pm.top - env.keyboard < 240. {
+            env.safe.top + 8.
+        } else {
+            pm.top
+        };
+        let dialog_foot = if env.keyboard > 0. {
+            env.keyboard + 8.
+        } else {
+            crate::delu_mobile::insets::foot(24.)
+        };
 
         let ib = |id: &'static str, name: &'static str| {
             div()
@@ -1556,10 +1567,11 @@ impl Workspace {
         });
         let palette = div()
             .id("search-dialog")
+            .debug_selector(|| "search-dialog".into())
             .when_some(pm.width, |d, w| {
                 d.w(px(w))
                     .max_w(px((vw - 2. * PALETTE_EDGE).max(240.)))
-                    .max_h(px((vh - pm.top - 24.).max(200.)))
+                    .max_h(px((vh - top - dialog_foot).max(120.)))
             })
             .when(pm.compact(), |d| d.size_full().pt(px(0.)))
             .flex()
@@ -1634,7 +1646,9 @@ impl Workspace {
                         .flex()
                         .justify_center()
                         .items_start()
-                        .pt(px(pm.top))
+                        .pt(px(if pm.compact() { pm.top } else { top }))
+                        .pl(px(env.safe.left))
+                        .pr(px(env.safe.right))
                         .when(pm.compact(), |d| {
                             d.pb(px(kb + chips_bar_h())).bg(ink(Token::Raised))
                         })

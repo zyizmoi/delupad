@@ -2509,7 +2509,7 @@ impl Workspace {
         // as the note's status bar and the library's footer do (design-notes 11.10). The bar
         // itself keeps its 28 px and adds the inset below the line.
         let safe_bottom = if self.gx_touch() {
-            crate::delu_mobile::env(cx).safe.bottom
+            crate::delu_mobile::insets::under_page()
         } else {
             0.
         };

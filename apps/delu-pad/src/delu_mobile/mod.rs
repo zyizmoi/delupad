@@ -19,6 +19,7 @@ pub(crate) mod bottom_bar;
 pub(crate) mod demo;
 pub(crate) mod gutter;
 pub(crate) mod input;
+pub(crate) mod insets;
 pub(crate) mod layer;
 pub(crate) mod metrics;
 #[cfg(test)]
@@ -138,20 +139,26 @@ pub(crate) const TWO_COLUMN_MIN: f32 = 760.;
 /// The touch sidebar pinned beside the page (design-notes 11.1).
 pub(crate) const TOUCH_SIDEBAR_W: f32 = 280.;
 
+/// The touch sidebar's painted width: its 280 px, and the cutout or side bar it reaches under.
+pub(crate) fn touch_sidebar_w() -> f32 {
+    TOUCH_SIDEBAR_W + insets::safe().left
+}
+
 /// The width of the page pane: the window minus the sidebar beside it (the 280 px touch sidebar
-/// at touch density, the dragged width with a pointer).
+/// at touch density, the dragged width with a pointer) and the side insets.
 pub(crate) fn pane_width(
     layout: Layout,
     window_w: f32,
     sidebar_open: bool,
     desktop_sidebar_w: f32,
 ) -> f32 {
+    let safe = insets::safe();
     if !sidebar_beside(layout, sidebar_open) {
-        window_w
+        window_w - safe.left - safe.right
     } else if touch_density() {
-        window_w - TOUCH_SIDEBAR_W
+        window_w - touch_sidebar_w() - safe.right
     } else {
-        window_w - desktop_sidebar_w
+        window_w - desktop_sidebar_w - safe.left - safe.right
     }
 }
 
@@ -333,6 +340,13 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
         .max(web::keyboard_override())
         .max(test_keyboard)
         .max(0.);
+    let gestures = (
+        f32::from(ins.system_gestures.left),
+        f32::from(ins.system_gestures.right),
+    );
+    #[cfg(test)]
+    let gestures = tests::gestures_override().unwrap_or(gestures);
+    insets::record(env.safe, gestures, env.keyboard);
     if !env.started {
         env.started = true;
         env.input = InputState::new(native_touch() || web::coarse(cx));
@@ -548,7 +562,7 @@ mod web {
 }
 
 #[cfg(test)]
-pub(crate) use tests::{clear_safe, set_keyboard, set_safe};
+pub(crate) use tests::{clear_safe, set_gestures, set_keyboard, set_safe};
 
 #[cfg(test)]
 mod tests {
@@ -558,6 +572,7 @@ mod tests {
     thread_local! {
         /// A safe area a render test wants instead of the test window's (always zero).
         static SAFE: Cell<Option<Insets>> = const { Cell::new(None) };
+        static GESTURES: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
         /// An on-screen keyboard height a render test wants (none by default).
         static KEYBOARD: Cell<f32> = const { Cell::new(0.) };
     }
@@ -575,6 +590,16 @@ mod tests {
     /// Back to the test window's own (zero) insets.
     pub(crate) fn clear_safe() {
         SAFE.with(|s| s.set(None));
+        GESTURES.with(|g| g.set(None));
+    }
+
+    pub(super) fn gestures_override() -> Option<(f32, f32)> {
+        GESTURES.with(Cell::get)
+    }
+
+    /// Stands in for a device's sideways system gestures (left, right) in a render test.
+    pub(crate) fn set_gestures(sides: (f32, f32)) {
+        GESTURES.with(|g| g.set(Some(sides)));
     }
 
     /// What [`sync`] should read as the on-screen keyboard's height in tests.

@@ -92,7 +92,6 @@ impl Workspace {
         let content_h = header_h + entries.len() as f32 * ROW_H;
         let max_h = vh * MAX_FRACTION;
         let sheet_h = content_h.min(max_h);
-        let safe_b = crate::delu_mobile::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
 
         let mut rows = div().flex().flex_col();
@@ -101,6 +100,7 @@ impl Workspace {
         }
         let list = div()
             .id("outline-list")
+            .debug_selector(|| "outline-list".into())
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -123,7 +123,7 @@ impl Workspace {
             .overflow_hidden()
             .px(px(18.))
             .pt(px(8.))
-            .pb(px(safe_b + 6.))
+            .pb(px(crate::delu_mobile::insets::foot(6.)))
             .occlude()
             .child(
                 div()

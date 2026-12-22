@@ -8,6 +8,7 @@
 
 use super::base::{element, under};
 use super::{color, geo, shadow};
+use crate::delu_mobile::insets;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -15,9 +16,15 @@ use gpui::*;
 /// which GPUI cannot), filling its parent, the dialog centred. It takes the pointer: nothing under it
 /// lights up or answers a click (#472: the header's 搜索 under the search dialog opened it again).
 pub fn scrim() -> Div {
+    // the scrim covers the screen; what it centres stays clear of the system's bars
+    let safe = insets::safe();
     div()
         .absolute()
         .inset_0()
+        .pt(px(safe.top))
+        .pb(px(safe.bottom))
+        .pl(px(safe.left))
+        .pr(px(safe.right))
         .bg(color::overlay())
         .flex()
         .items_center()
@@ -145,8 +152,9 @@ impl RenderOnce for Dialog {
         // A dialog never wider than the window it sits in (UI audit F16: at phone widths the
         // fixed 448/512 card ran off the edge and its text with it).
         let vp = window.viewport_size();
-        let max_w = (f32::from(vp.width) - 24.).max(240.);
-        let max_h = (f32::from(vp.height) - 32.).max(240.);
+        let safe = insets::safe();
+        let max_w = (f32::from(vp.width) - safe.left - safe.right - 24.).max(240.);
+        let max_h = (f32::from(vp.height) - safe.top - safe.bottom - 32.).max(240.);
         // DialogTitle text-sm `leading-none`; AlertDialogTitle text-lg (its line, 28); a long one (a
         // document's name in 是否删除) wraps, as shadcn's does (#521)
         let (title_size, title_line) = if alert { (18., 28.) } else { (g.text, g.text) };
