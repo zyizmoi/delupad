@@ -76,6 +76,20 @@ impl World {
             .any(|p| p == path)
     }
 
+    /// How many manifests a device has a copy of.
+    fn stored_copies(&self, device: usize) -> usize {
+        let state = &self.devices[device].state;
+        self.rows_after(0)
+            .iter()
+            .filter(|(_, blob)| {
+                let key = format!("sealed/{}/{blob}", self.vault_id);
+                futures::executor::block_on(state.get(&key))
+                    .expect("read")
+                    .is_some()
+            })
+            .count()
+    }
+
     fn enrolled(&self, fingerprint: [u8; 16]) -> bool {
         self.h
             .server
@@ -440,4 +454,33 @@ fn a_removed_device_cannot_rewrite_an_older_key_record() {
         );
         assert!(!w.has(device, "late.md"), "device {device}");
     }
+}
+
+/// The remover trimmed its history, so it reads the removed device's last
+/// changes from the server again, and the server limits how fast.
+#[test]
+fn a_removal_that_meets_the_read_limit_gets_further_each_time() {
+    let mut w = World::new(3);
+    for n in 0..130 {
+        w.write(1, "long.md", &format!("edit {n}\n"));
+        w.h.wait_a_minute();
+        w.round(1).expect("sends");
+    }
+    for device in [0, 2, 0] {
+        w.round(device).expect("reads");
+    }
+    assert!(w.stored_manifests(0) < 100, "trimmed");
+    let held = w.stored_copies(0);
+    w.h.server.lock().unwrap().config.limits.get_blob_per_min = 10;
+    let mut tries = 0;
+    while let Err(error) = w.remove(0, 1) {
+        tries += 1;
+        assert!(tries < 30, "never removed: {error:?}");
+    }
+    assert!(tries > 0, "the limit was not met");
+    assert_eq!(
+        w.stored_copies(0),
+        held,
+        "what it read on the way is let go"
+    );
 }

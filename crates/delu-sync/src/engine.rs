@@ -53,6 +53,16 @@ const MOVED: [&str; 3] = [STALE_EPOCH, "changes_arrived", "devices_changed"];
 /// changes build on each other, so it has one, or a few after a restore.
 const MAX_TIPS_PER_DEVICE: usize = 64;
 
+/// What a removal is made from.
+struct LastChanges {
+    /// The last changes of the devices being removed.
+    tips: Vec<ChangeRef>,
+    /// The feed number of the newest manifest read.
+    after: u64,
+    /// The manifests read.
+    read: Vec<String>,
+}
+
 fn is_moved(error: &EngineError) -> bool {
     matches!(error, EngineError::Client(ClientError::Rejected { code, .. }) if MOVED.contains(&code.as_str()))
 }
@@ -1538,13 +1548,17 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         Ok(())
     }
 
-    /// What a removal of `gone` names: their last changes the server holds,
-    /// and the feed number of the newest manifest read. Read from the server
-    /// alone, so nothing is named that other devices cannot find.
+    /// What a removal of `gone` names: their last changes the server holds.
+    /// Read from the server alone, so nothing is named that other devices
+    /// cannot find.
+    ///
+    /// Each manifest read is kept until the removal is made
+    /// ([`Self::forget_read`]): one trimmed from here is fetched again, and
+    /// with a long history the server's read limit can end a try partway.
     async fn last_changes(
         &mut self,
         gone: &BTreeSet<[u8; 16]>,
-    ) -> Result<(Vec<ChangeRef>, u64), EngineError> {
+    ) -> Result<LastChanges, EngineError> {
         let vault_id = self.session.vault_id;
         let mut graph = BTreeMap::new();
         let mut order: HashMap<String, u64> = HashMap::new();
@@ -1571,7 +1585,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 };
                 // One that cannot be read names nothing, and does not stop a
                 // removal: the device being removed may have written it.
-                let held = self.state_store.get(&sealed_key(vault_id, id)).await?;
+                let key = sealed_key(vault_id, id);
+                let held = self.state_store.get(&key).await?;
                 let mut node = held.and_then(|b| self.decode_manifest(blob_id, kind_byte, &b).ok());
                 if node.is_none() {
                     let path = format!("/v1/vaults/{vault_id}/blobs/{blob_id}");
@@ -1579,6 +1594,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         Ok(bytes) => {
                             if self.check_arrived(blob_id, &bytes).is_ok() {
                                 node = self.decode_manifest(blob_id, kind_byte, &bytes).ok();
+                                if node.is_some() {
+                                    self.state_store.put(&key, &bytes).await?;
+                                }
                             }
                         }
                         Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {}
@@ -1614,7 +1632,23 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             *count += 1;
             *count <= MAX_TIPS_PER_DEVICE
         });
-        Ok((tips, after))
+        Ok(LastChanges {
+            tips,
+            after,
+            read: order.into_keys().collect(),
+        })
+    }
+
+    /// Lets go of what [`Self::last_changes`] read and this device does not
+    /// hold as its history.
+    async fn forget_read(&self, read: &[String]) -> Result<(), EngineError> {
+        let held: BTreeSet<String> = self.load_state().await?.manifest_ids.into_iter().collect();
+        for id in read.iter().filter(|id| !held.contains(*id)) {
+            self.state_store
+                .delete(&sealed_key(self.session.vault_id, id))
+                .await?;
+        }
+        Ok(())
     }
 
     /// Fetches (or reuses) one sealed manifest's bytes in the sealed store.
@@ -3106,7 +3140,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             return Err(EngineError::UnnamedDevices);
         }
         self.confirm_recovery_copy(&known).await?;
-        let (tips, after) = self.last_changes(&remove.iter().copied().collect()).await?;
+        let last = self.last_changes(&remove.iter().copied().collect()).await?;
         let mut client = Client::try_new(
             self.http,
             self.secrets,
@@ -3115,8 +3149,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             self.rng,
         )?;
         let keys = client
-            .post_key_record(&self.session, &recipients, &remove, &left, &tips, after)
+            .post_key_record(
+                &self.session,
+                &recipients,
+                &remove,
+                &left,
+                &last.tips,
+                last.after,
+            )
             .await?;
+        self.forget_read(&last.read).await?;
         Ok(Some(keys))
     }
 
