@@ -539,3 +539,44 @@ fn a_device_added_again_can_count_what_it_shares() {
     w.add_again(new, &[0]);
     w.round(new).expect("syncs");
 }
+
+/// History long enough to be trimmed, under three keys: a device that was
+/// away for both changes, and one added afterwards, end with every line.
+#[test]
+fn history_trimmed_under_older_keys_loses_nothing() {
+    let mut w = World::new(4);
+    let mut lines = Vec::new();
+    let mut fill = |w: &mut World, part: &str| {
+        for number in 0..105 {
+            let line = format!("{part} {number}");
+            let text = format!("{}{line}\n", w.read(0, "long.md"));
+            w.write(0, "long.md", &text);
+            w.round(0).expect("sends");
+            lines.push(line);
+        }
+    };
+    w.round(1).expect("in step");
+    fill(&mut w, "first key");
+    w.round(1).expect("reads");
+    w.write(1, "away.md", "written while away\n");
+    w.remove(0, 3).expect("removed");
+    fill(&mut w, "second key");
+    w.remove(0, 2).expect("removed");
+    fill(&mut w, "third key");
+    w.round(1).expect("catches up");
+    w.round(0).expect("reads");
+    let new = w.add(0);
+    w.round(new).expect("joins");
+    let kept = w.stored_manifests(0);
+    assert!(kept < lines.len(), "nothing was trimmed: {kept} kept");
+    for device in [0, 1, new] {
+        let text = w.files_text(device);
+        for line in lines
+            .iter()
+            .map(String::as_str)
+            .chain(["written while away"])
+        {
+            assert!(text.contains(line), "{device} lost {line}");
+        }
+    }
+}
