@@ -32,6 +32,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- A formula typed right against a number, a letter, a date or another formula is
+  still a formula when the note is opened again. The file keeps an empty
+  `<span></span>` between them, which other Markdown apps show as nothing.
+- A `$$` formula closed right after its last line no longer loses that line.
+- A formula with a `$` of its own, inline code that runs over a line break, and
+  a web address right before a `[[link]]` or a space that ends a line read back
+  as you typed them.
+- Editing the line under one that ends in a backslash no longer joins the two.
 - **Dragged text moves once.** A drag across paragraphs could leave an indented
   paragraph behind and add a second copy of it; moving a selection with ⌘⌥↑ or
   ⌘⌥↓ could copy what a folded item hides. A drag that moves nothing now changes

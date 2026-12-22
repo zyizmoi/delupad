@@ -664,19 +664,9 @@ fn random_documents_round_trip_docxml() {
 }
 
 /// What a Markdown file can't hold and keeps as words, which may take more than one round to
-/// settle: a paragraph's or heading's indented blocks (losses() says so), an equation right
-/// next to a word or another (`a$x$`, `$x$$y$`, which no reader takes for one, money being
-/// written so).
+/// settle: a paragraph's or heading's indented blocks (losses() says so).
 fn lossy(blocks: &[Block]) -> bool {
-    let glued = |t: &RichText| {
-        t.spans().any(|(r, m)| {
-            m.inline.as_ref().and_then(Inline::equation).is_some()
-                && (t.text[r.clone()].chars().count() > 1
-                    || !(crate::paste::math_boundary(t.text[..r.start].chars().last())
-                        && crate::paste::math_boundary(t.text[r.end..].chars().next())))
-        })
-    };
-    blocks.iter().any(|b| matches!(b.kind, BlockKind::Text | BlockKind::Heading { .. }) && !b.children.is_empty() || glued(&b.text) || lossy(&b.children)
+    blocks.iter().any(|b| matches!(b.kind, BlockKind::Text | BlockKind::Heading { .. }) && !b.children.is_empty() || lossy(&b.children)
         || matches!(&b.kind, BlockKind::Table(t) if t.rows.iter().flatten().any(|c| lossy(&c.blocks))))
 }
 
