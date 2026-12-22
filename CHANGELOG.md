@@ -21,6 +21,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Dragging a selection next to its own place changes nothing.** Holding words from
+  several paragraphs just beside where they were could cut a paragraph in two and stay
+  stuck like that. Now the note moves only when the words would change order, and the
+  pointer back where you pressed puts everything back.
 - **The Graph and Tensions no longer say Delu reads your notes before it may.** Sorting
   your notes for links happens on your device and now says "Indexing your notes on this
   device". An empty Tensions page, the Graph's first card, the status line and Settings
