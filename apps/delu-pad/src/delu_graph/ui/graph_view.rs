@@ -13,8 +13,14 @@ use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS, hidden_words};
 use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
+use crate::design::focus::{RING_REACH, Roving, focusable, follow};
 use crate::design::icon;
 use crate::ui::{TipExt, TitleBarExt};
+
+/// The scope button's widest (a long folder or tag name is cut there) and narrowest ("…" and the
+/// arrow).
+const SCOPE_MAX_W: f32 = 280.;
+const SCOPE_MIN_W: f32 = 56.;
 
 impl Workspace {
     /// How many relations of one filter the scene holds, all of them (before the
@@ -42,7 +48,7 @@ impl Workspace {
         count: Option<usize>,
         available: bool,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> crate::design::focus::Focusable {
         let on = self.gx.mask & f.bit() != 0;
         let (bg, fg) = if !available {
             (c(Token::Paper), c(Token::Ink3))
@@ -62,9 +68,10 @@ impl Workspace {
             .iter()
             .position(|x| *x == f)
             .map_or(0, |i| i + 1);
-        div()
+        let h = super::page::chip_h(self.gx_touch());
+        let chip = div()
             .id(SharedString::from(format!("fc-{n}")))
-            .h(px(super::page::chip_h(self.gx_touch())))
+            .h(px(h))
             .debug_selector(|| format!("gx-chip-{n}"))
             .pl(px(7.))
             .pr(px(8.))
@@ -102,7 +109,8 @@ impl Workspace {
                     w.gx.toggle(f);
                     cx.notify();
                 }))
-            })
+            });
+        focusable(chip, h / 2.).disabled(!available)
     }
 
     pub(super) fn gx_top_bar(
@@ -145,7 +153,7 @@ impl Workspace {
                      on: bool,
                      m: Mode,
                      cx: &mut Context<Self>| {
-            div()
+            let chip = div()
                 .id(id)
                 .no_drag()
                 .debug_selector(|| format!("gx-pill-{id}"))
@@ -174,14 +182,15 @@ impl Workspace {
                     let to = if w.gx.mode == m { Mode::Graph } else { m };
                     w.gx.card = 0;
                     w.gx_set_mode(to, cx);
-                }))
+                }));
+            focusable(chip, 6.)
         };
         let scope_open = self.gx.scope.open;
         let scope_rec = self.gx.scope.bounds.clone();
         // Built per form (wide parts / compact bar): the same element, drawn once either way.
         let make_scope = |cx: &mut Context<Self>| {
             let scope_rec = scope_rec.clone();
-            div()
+            let button = div()
                 .id("gx-scope")
                 .when(cfg!(test), |d| d.debug_selector(|| "gx-scope".into()))
                 .relative()
@@ -192,8 +201,10 @@ impl Workspace {
                 .h(px(28.))
                 .px(px(10.))
                 .flex()
-                .flex_none()
-                .when(pane_w < 1060., |d| d.flex_shrink(1.).min_w_0())
+                // gives way where the bar is short: the name is cut with "…", never below
+                // room for that and the arrow
+                .min_w(px(SCOPE_MIN_W))
+                .max_w(px(SCOPE_MAX_W))
                 .items_center()
                 .gap(px(6.))
                 .rounded(px(6.))
@@ -204,13 +215,17 @@ impl Workspace {
                 .font_weight(FontWeight(600.))
                 .child(
                     div()
+                        .debug_selector(|| "gx-scope-label".into())
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .truncate()
                         .child(self.gx.scope.scope.label()),
                 )
-                .child(icon("dl-chev-d", 16., c(Token::Ink3)))
+                .child(
+                    div()
+                        .debug_selector(|| "gx-scope-chevron".into())
+                        .flex_none()
+                        .child(icon("dl-chev-d", 16., c(Token::Ink3))),
+                )
                 .child(
                     canvas(move |b, _, _| scope_rec.set(Some(b)), |_, _, _, _| {})
                         .absolute()
@@ -220,7 +235,8 @@ impl Workspace {
                 .on_click(cx.listener(|w, _, _, cx| {
                     w.gx.scope.open = !w.gx.scope.open;
                     cx.notify();
-                }))
+                }));
+            focusable(button, 6.)
         };
         // the first segment goes back to the graph, as Esc does
         let table = mode == Mode::Table;
@@ -249,36 +265,40 @@ impl Workspace {
                         d.font_weight(FontWeight(550.)).text_color(c(Token::Ink2))
                     })
             };
-            div()
-                .debug_selector(|| "gx-layout".into())
-                .no_drag()
-                .flex()
-                .flex_none()
-                .gap(px(2.))
-                .p(px(2.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(c(Token::Rule2))
-                .bg(c(Token::Paper2))
-                .child(
-                    segment("lay-links", !table)
-                        .child("Links")
-                        .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx))),
-                )
-                .child(
-                    segment("lay-table", table)
-                        .child(icon("dl-table", 14., c(Token::Ink2)))
-                        .map(|d| {
-                            if icon_only {
-                                d.role(gpui::Role::Button)
-                                    .aria_label("Table")
-                                    .tip("Table", None)
-                            } else {
-                                d.child("Table")
-                            }
-                        })
-                        .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx))),
-                )
+            let links = focusable(segment("lay-links", !table).child("Links"), 4.)
+                .picked(!table)
+                .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx)));
+            let words = segment("lay-table", table)
+                .child(icon("dl-table", 14., c(Token::Ink2)))
+                .map(|d| {
+                    if icon_only {
+                        d.role(gpui::Role::Button)
+                            .aria_label("Table")
+                            .tip("Table", None)
+                    } else {
+                        d.child("Table")
+                    }
+                });
+            let words = focusable(words, 4.)
+                .picked(table)
+                .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx)));
+            Roving::new(
+                "gx-layout",
+                div()
+                    .debug_selector(|| "gx-layout".into())
+                    .no_drag()
+                    .flex()
+                    .flex_none()
+                    .gap(px(2.))
+                    .p(px(2.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Paper2))
+                    .child(links)
+                    .child(words),
+            )
+            .picks()
         };
         let find_field = self.gx.find_field.clone();
         // `fill`: as wide as the room it is given (the narrow bar's search), else the wide
@@ -321,8 +341,9 @@ impl Workspace {
             .when(!find_on, |d| d.child(div().ml_auto().child(kbd("/"))))
         };
         let back = |cx: &mut Context<Self>| {
-            div()
+            let word = div()
                 .id("gx-crumb-graph")
+                .debug_selector(|| "gx-crumb-graph".into())
                 .no_drag()
                 .px(px(4.))
                 .mx(px(-4.))
@@ -331,7 +352,8 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.bg(c(Token::Paper3)).text_color(c(Token::Ink)))
                 .child("Graph")
-                .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx)))
+                .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx)));
+            focusable(word, 4.)
         };
         let text_w =
             |s: &str, size: f32, w: FontWeight| crate::delu_shell::bar_text_w(window, s, size, w);
@@ -382,7 +404,8 @@ impl Workspace {
         let layout_w =
             2. + 4. + seg_w("Links") + 2. + 18. + 14. + 5. + text_w("Table", 12., FontWeight(650.));
         let scope_label = self.gx.scope.scope.label();
-        let scope_w = 2. + 20. + text_w(&scope_label, 12.5, FontWeight(600.)) + 6. + 16.;
+        let scope_w =
+            (2. + 20. + text_w(&scope_label, 12.5, FontWeight(600.)) + 6. + 16.).min(SCOPE_MAX_W);
         let mut parts: Vec<(f32, AnyElement)> = Vec::new();
         if wide_candidate {
             parts.push((
@@ -475,6 +498,10 @@ impl Workspace {
             if tight {
                 self.gx.more.tensions.set(Some(tens_text.clone()));
             }
+            let back_w = (!phone && mode == Mode::Tensions).then(|| {
+                let size = if touch { 14.5 } else { 13. };
+                text_w("Graph", size, FontWeight::NORMAL)
+            });
             // the menu is built before the bar: one that is open hears of the change
             if tight != was_in_menu && self.gx.more.open {
                 cx.defer_in(window, |_, _, cx| cx.notify());
@@ -520,6 +547,8 @@ impl Workspace {
                             .flex()
                             .flex_1()
                             .min_w_0()
+                            // "Graph" is the way back from Tensions: the scope gives way first
+                            .when_some(back_w, |d, w| d.min_w(px(w)))
                             .child(crate::shell::chrome::by(
                                 group_dx,
                                 crumb_touch(mode, phone, cx),
@@ -531,31 +560,29 @@ impl Workspace {
                 })
                 .when(phone, |d| {
                     // the relation chips live in a sheet on the phone (spec 6.13)
-                    d.child(
-                        icon_btn("gx-filters", "dl-filter")
-                            .debug_selector(|| "gx-filters".into())
-                            .size(px(44.))
-                            .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
-                            .on_click(cx.listener(|w, _, _, cx| {
-                                w.gx.filters = !w.gx.filters;
-                                cx.notify();
-                            })),
-                    )
+                    let filters = icon_btn("gx-filters", "dl-filter")
+                        .debug_selector(|| "gx-filters".into())
+                        .size(px(44.))
+                        .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.gx.filters = !w.gx.filters;
+                            cx.notify();
+                        }));
+                    d.child(focusable(filters, 6.))
                 })
                 // both halves of the switch, so the bar says which view is on
                 .when(!phone, |d| {
                     d.when(!searching, |d| {
-                        d.child(
-                            icon_btn("gx-find-btn", "dl-search")
-                                .debug_selector(|| "gx-find-btn".into())
-                                .flex_none()
-                                .size(px(if touch { 44. } else { 28. }))
-                                .on_click(cx.listener(|w, _, window, cx| {
-                                    w.gx_find_ensure(window, cx);
-                                    w.gx_focus_find(window, cx);
-                                    cx.notify();
-                                })),
-                        )
+                        let find = icon_btn("gx-find-btn", "dl-search")
+                            .debug_selector(|| "gx-find-btn".into())
+                            .flex_none()
+                            .size(px(if touch { 44. } else { 28. }))
+                            .on_click(cx.listener(|w, _, window, cx| {
+                                w.gx_find_ensure(window, cx);
+                                w.gx_focus_find(window, cx);
+                                cx.notify();
+                            }));
+                        d.child(focusable(find, 6.))
                     })
                     .child(make_layout(tight, cx))
                 })
@@ -674,35 +701,34 @@ impl Workspace {
                     .into_any_element()
             }))
             .when(!all_fit, |d| {
-                d.child(
-                    div()
-                        .id("gx-chip-more")
-                        .debug_selector(|| "gx-chip-more".into())
-                        .h(px(super::page::chip_h(touch)))
-                        .pl(px(10.))
-                        .pr(px(7.))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(3.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(c(Token::Rule2))
-                        .bg(c(Token::Paper))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight(550.))
-                        .text_color(c(Token::Ink3))
-                        .cursor_pointer()
-                        .whitespace_nowrap()
-                        .child("More")
-                        .child(icon("dl-chev-r", 14., c(Token::Ink3)))
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            w.gx.page.chips_from = next_from;
-                            cx.notify();
-                        })),
-                )
+                let more = div()
+                    .id("gx-chip-more")
+                    .debug_selector(|| "gx-chip-more".into())
+                    .h(px(super::page::chip_h(touch)))
+                    .pl(px(10.))
+                    .pr(px(7.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(3.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Paper))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight(550.))
+                    .text_color(c(Token::Ink3))
+                    .cursor_pointer()
+                    .whitespace_nowrap()
+                    .child("More")
+                    .child(icon("dl-chev-r", 14., c(Token::Ink3)))
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.gx.page.chips_from = next_from;
+                        cx.notify();
+                    }));
+                d.child(focusable(more, super::page::chip_h(touch) / 2.))
             })
-            .child(
+            .child(focusable(
                 div()
                     .id("fc-only")
                     .debug_selector(|| "gx-chip-only".into())
@@ -740,7 +766,8 @@ impl Workspace {
                         };
                         cx.notify();
                     })),
-            )
+                super::page::chip_h(touch) / 2.,
+            ))
     }
 
     pub(crate) fn gx_touch_phone(&self) -> bool {
@@ -761,7 +788,7 @@ impl Workspace {
         scope: super::scope::Scope,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
+        let row = div()
             .id(id)
             .when(cfg!(test) && !probe.is_empty(), |d| {
                 d.debug_selector(move || probe.into())
@@ -770,6 +797,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
+            .rounded(px(8.))
             .when(disabled, |d| d.opacity(0.5))
             .when(!disabled, |d| {
                 d.cursor_pointer().on_click(cx.listener(move |w, _, _, cx| {
@@ -798,8 +826,8 @@ impl Workspace {
                     .text_size(px(12.))
                     .text_color(c(Token::Ink3))
                     .child(count.to_string()),
-            )
-            .into_any_element()
+            );
+        focusable(row, 8.).disabled(disabled).into_any_element()
     }
 
     /// "A folder" / "A tag": opens its list in the sheet; a second press folds it.
@@ -813,7 +841,7 @@ impl Workspace {
         tags: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
+        let toggle = div()
             .id(id)
             .when(cfg!(test) && !probe.is_empty(), |d| {
                 d.debug_selector(move || probe.into())
@@ -822,6 +850,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
+            .rounded(px(8.))
             .cursor_pointer()
             .on_click(cx.listener(move |w, _, _, cx| {
                 w.gx.sheet_scope = if open { None } else { Some(tags) };
@@ -851,8 +880,8 @@ impl Workspace {
                     .text_size(px(12.))
                     .text_color(c(Token::Ink3))
                     .child(count.to_string()),
-            )
-            .into_any_element()
+            );
+        focusable(toggle, 8.).into_any_element()
     }
 
     /// The sheet's Scope section: everything, one folder, one tag, the last 30 days,
@@ -914,12 +943,19 @@ impl Workspace {
                 cx,
             ));
         if self.gx.sheet_scope == Some(false) {
+            let scroll = crate::design::scroll::handle("gx-scope-folder-list");
             let mut rows = div()
                 .id("gx-scope-folder-list")
                 .flex()
                 .flex_col()
                 .max_h(px(240.))
-                .overflow_y_scroll();
+                // the list clips: room for the rows' rings
+                .mx(px(-RING_REACH))
+                .px(px(RING_REACH))
+                .py(px(RING_REACH))
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .child(follow(&scroll));
             for (i, (f, n)) in folders.iter().enumerate() {
                 rows = rows.child(self.gx_scope_row(
                     ("gx-scope-sheet-f", i),
@@ -944,12 +980,19 @@ impl Workspace {
             cx,
         ));
         if self.gx.sheet_scope == Some(true) {
+            let scroll = crate::design::scroll::handle("gx-scope-tag-list");
             let mut rows = div()
                 .id("gx-scope-tag-list")
                 .flex()
                 .flex_col()
                 .max_h(px(240.))
-                .overflow_y_scroll();
+                // the list clips: room for the rows' rings
+                .mx(px(-RING_REACH))
+                .px(px(RING_REACH))
+                .py(px(RING_REACH))
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .child(follow(&scroll));
             for (i, (t, n)) in tags.iter().enumerate() {
                 rows = rows.child(self.gx_scope_row(
                     ("gx-scope-sheet-t", i),
@@ -1019,12 +1062,13 @@ impl Workspace {
                             .child("Filters"),
                     )
                     .child(div().flex_1())
-                    .child(btn("gx-filters-reset", "Reset").on_click(cx.listener(
-                        |w, _, _, cx| {
+                    .child(focusable(
+                        btn("gx-filters-reset", "Reset").on_click(cx.listener(|w, _, _, cx| {
                             w.gx.mask = ALL_ON;
                             cx.notify();
-                        },
-                    ))),
+                        })),
+                        6.,
+                    )),
             )
             .child({
                 let tens = self.gx_counts(cx);
@@ -1034,7 +1078,7 @@ impl Workspace {
                             on: bool,
                             to: Mode,
                             cx: &mut Context<Self>| {
-                    div()
+                    let pill = div()
                         .id(id)
                         .h(px(36.))
                         // Item 7 (follow-up): tighter pills so View (Links, Table,
@@ -1059,7 +1103,8 @@ impl Workspace {
                             w.gx.filters = false;
                             w.gx_set_mode(to, cx);
                             cx.notify();
-                        }))
+                        }));
+                    focusable(pill, 8.)
                 };
                 let mut row = div()
                     .flex()
@@ -1125,7 +1170,7 @@ impl Workspace {
                     })),
             )
             .child(
-                div().mt(px(10.)).child(
+                div().mt(px(10.)).flex().child(focusable(
                     div()
                         .id("fc-only-sheet")
                         .h(px(36.))
@@ -1160,7 +1205,8 @@ impl Workspace {
                             };
                             cx.notify();
                         })),
-                ),
+                    18.,
+                )),
             )
             .child(
                 div()
@@ -1185,12 +1231,15 @@ impl Workspace {
                         )
                     })
                     .child(div().flex_1())
-                    .child(btn_primary("gx-filters-done", "Done").on_click(cx.listener(
-                        |w, _, _, cx| {
-                            w.gx.filters = false;
-                            cx.notify();
-                        },
-                    ))),
+                    .child(focusable(
+                        btn_primary("gx-filters-done", "Done").on_click(cx.listener(
+                            |w, _, _, cx| {
+                                w.gx.filters = false;
+                                cx.notify();
+                            },
+                        )),
+                        6.,
+                    )),
             )
             .into_any_element()
     }
@@ -1612,9 +1661,10 @@ impl Workspace {
         // otherwise they wait in the pill
         let loose = self.gx_loose_rows(scene).len();
         let as_row = scene.areas.is_empty() && !self.gx_touch() && scene.connected() > 0;
-        let zb_size = if self.gx_touch() { 44. } else { 32. };
+        let touch = self.gx_touch();
+        let zb_size = if touch { 44. } else { 32. };
         let zb = |id: &'static str, name: &'static str, f: Option<f32>, cx: &mut Context<Self>| {
-            div()
+            let button = div()
                 .id(id)
                 .debug_selector(move || id.into())
                 .size(px(zb_size))
@@ -1632,9 +1682,94 @@ impl Workspace {
                         w.gx.selected = None;
                         cx.notify();
                     }
-                }))
+                }));
+            // the stack's corners are each end button's own: a clip on the stack would cut a ring
+            match id {
+                "z-in" => button.rounded_t(px(5.)),
+                "z-out" if touch => button.rounded_b(px(5.)),
+                "z-fit" => button.rounded_b(px(5.)),
+                _ => button,
+            }
         };
-        let mut v = vec![
+        // Drawn in the order they are read, which is the order Tab takes them: the loose notes at
+        // the left, then Fit above the zoom stack.
+        let mut v = Vec::new();
+        if as_row && loose > 0 {
+            v.push(self.gx_loose_row(scene, cx));
+        } else if loose > 0 {
+            v.push(
+                focusable(
+                    div()
+                        .id("gx-loose-pill")
+                        .debug_selector(|| "gx-loose-pill".into())
+                        .absolute()
+                        .left(px(20.))
+                        .bottom(px(16.))
+                        .occlude()
+                        .h(px(28.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(c(Token::Rule2))
+                        .bg(c(Token::Raised))
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight(600.))
+                        .text_color(c(Token::Ink2))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(Token::Paper3)))
+                        .on_click(cx.listener(|w, _, _, cx| w.gx_open_loose(cx)))
+                        .child(super::loose::ring(9.))
+                        .child("Loose notes")
+                        .child(num(loose.to_string())),
+                    6.,
+                )
+                .into_any_element(),
+            );
+        }
+        if touch {
+            // Item 3 (follow-up): on touch the labelled Fit chip above the stack is
+            // the one Fit (the stack's icon Fit would duplicate it); the stack
+            // keeps only + and -. A labelled way back after a pan (UI audit F11).
+            v.push(
+                focusable(
+                    div()
+                        .id("gx-fit-chip")
+                        .debug_selector(|| "gx-fit-chip".into())
+                        .absolute()
+                        .right(px(16.))
+                        .bottom(px(16. + zb_size * 2. + 11.))
+                        .occlude()
+                        .h(px(44.))
+                        .px(px(14.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(22.))
+                        .border_1()
+                        .border_color(c(Token::Rule2))
+                        .bg(c(Token::Raised))
+                        .shadow(crate::design::shadow::popover())
+                        .text_size(px(13.))
+                        .font_weight(FontWeight(600.))
+                        .text_color(c(Token::Ink))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(Token::Paper3)))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.gx_fit(cx);
+                            w.gx.selected = None;
+                            cx.notify();
+                        }))
+                        .child(icon("dl-fit", 16., c(Token::Ink2)))
+                        .child("Fit"),
+                    22.,
+                )
+                .into_any_element(),
+            );
+        }
+        v.push(
             div()
                 .absolute()
                 .right(px(16.))
@@ -1649,85 +1784,15 @@ impl Workspace {
                 .border_1()
                 .border_color(c(Token::Rule2))
                 .bg(c(Token::Raised))
-                .overflow_hidden()
-                .child(zb("z-in", "dl-plus", Some(1.3), cx))
+                .child(focusable(zb("z-in", "dl-plus", Some(1.3), cx), 5.))
                 .child(div().h(px(1.)).bg(c(Token::Rule)))
-                .child(zb("z-out", "dl-minus", Some(1. / 1.3), cx))
-                .when(!self.gx_touch(), |d| {
+                .child(focusable(zb("z-out", "dl-minus", Some(1. / 1.3), cx), 5.))
+                .when(!touch, |d| {
                     d.child(div().h(px(1.)).bg(c(Token::Rule)))
-                        .child(zb("z-fit", "dl-fit", None, cx))
+                        .child(focusable(zb("z-fit", "dl-fit", None, cx), 5.))
                 })
                 .into_any_element(),
-        ];
-        if self.gx_touch() {
-            // Item 3 (follow-up): on touch the labelled Fit chip above the stack is
-            // the one Fit (the stack's icon Fit would duplicate it); the stack
-            // keeps only + and -. A labelled way back after a pan (UI audit F11).
-            v.push(
-                div()
-                    .id("gx-fit-chip")
-                    .debug_selector(|| "gx-fit-chip".into())
-                    .absolute()
-                    .right(px(16.))
-                    .bottom(px(16. + zb_size * 2. + 11.))
-                    .occlude()
-                    .h(px(44.))
-                    .px(px(14.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(22.))
-                    .border_1()
-                    .border_color(c(Token::Rule2))
-                    .bg(c(Token::Raised))
-                    .shadow(crate::design::shadow::popover())
-                    .text_size(px(13.))
-                    .font_weight(FontWeight(600.))
-                    .text_color(c(Token::Ink))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c(Token::Paper3)))
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.gx_fit(cx);
-                        w.gx.selected = None;
-                        cx.notify();
-                    }))
-                    .child(icon("dl-fit", 16., c(Token::Ink2)))
-                    .child("Fit")
-                    .into_any_element(),
-            );
-        }
-        if as_row && loose > 0 {
-            v.push(self.gx_loose_row(scene, cx));
-        } else if loose > 0 {
-            v.push(
-                div()
-                    .id("gx-loose-pill")
-                    .debug_selector(|| "gx-loose-pill".into())
-                    .absolute()
-                    .left(px(20.))
-                    .bottom(px(16.))
-                    .occlude()
-                    .h(px(28.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(c(Token::Rule2))
-                    .bg(c(Token::Raised))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight(600.))
-                    .text_color(c(Token::Ink2))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c(Token::Paper3)))
-                    .on_click(cx.listener(|w, _, _, cx| w.gx_open_loose(cx)))
-                    .child(super::loose::ring(9.))
-                    .child("Loose notes")
-                    .child(num(loose.to_string()))
-                    .into_any_element(),
-            );
-        }
+        );
         v
     }
 
@@ -1892,8 +1957,9 @@ impl Workspace {
                         .gap(px(6.))
                         .mt(px(6.))
                         .when(similar, |d| {
-                            d.child(
+                            d.child(focusable(
                                 btn("pk-no", "Not related")
+                                    .debug_selector(|| "pk-no".into())
                                     .h(px(26.))
                                     .px(px(8.))
                                     .text_size(px(12.))
@@ -1901,10 +1967,12 @@ impl Workspace {
                                         w.gx_dismiss(&id, window, cx);
                                         w.gx.peek = None;
                                     })),
-                            )
+                                6.,
+                            ))
                         })
-                        .child(
+                        .child(focusable(
                             btn("pk-open", "Open note")
+                                .debug_selector(|| "pk-open".into())
                                 .h(px(26.))
                                 .px(px(8.))
                                 .text_size(px(12.))
@@ -1913,7 +1981,8 @@ impl Workspace {
                                     w.gx.peek = None;
                                     w.gx_open_note(&open_rel, window, cx);
                                 })),
-                        ),
+                            6.,
+                        )),
                 )
                 .into_any_element(),
         )
@@ -2028,7 +2097,7 @@ impl Workspace {
             );
         }
         section = section.child(
-            div().mt(px(4.)).child(
+            div().mt(px(4.)).child(focusable(
                 btn_primary("sp-open-idea", "Open at this idea")
                     .h(px(26.))
                     .px(px(7.))
@@ -2036,7 +2105,8 @@ impl Workspace {
                     .on_click(cx.listener(move |w, _, window, cx| {
                         w.gx_open_at_quote(&me_o, ordinal, &needle, window, cx);
                     })),
-            ),
+                6.,
+            )),
         );
         Some(section.into_any_element())
     }
@@ -2116,8 +2186,9 @@ impl Workspace {
                     .flex_wrap()
                     .gap(px(5.))
                     .items_center()
-                    .child(
+                    .child(focusable(
                         btn_primary("sp-open", "Open note")
+                            .debug_selector(|| "sp-open".into())
                             .h(px(26.))
                             .px(px(7.))
                             .text_size(px(12.))
@@ -2126,9 +2197,11 @@ impl Workspace {
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx_open_note(&me_o, window, cx)
                             })),
-                    )
-                    .child(
+                        6.,
+                    ))
+                    .child(focusable(
                         btn("sp-focus", "Focus note")
+                            .debug_selector(|| "sp-focus".into())
                             .h(px(26.))
                             .px(px(7.))
                             .text_size(px(12.))
@@ -2142,9 +2215,11 @@ impl Workspace {
                                     w.gx_move_to(s.centre_on(*ix, z), cx);
                                 }
                             })),
-                    )
-                    .child(
+                        6.,
+                    ))
+                    .child(focusable(
                         btn("sp-path", "Path from here")
+                            .debug_selector(|| "sp-path".into())
                             .h(px(26.))
                             .px(px(7.))
                             .text_size(px(12.))
@@ -2157,7 +2232,8 @@ impl Workspace {
                                 });
                                 cx.notify();
                             })),
-                    ),
+                        6.,
+                    )),
             )
             .child(
                 div()
@@ -2169,41 +2245,48 @@ impl Workspace {
                     .text_color(c(Token::Ink3))
                     .child("Depth")
                     .child(
-                        div()
-                            .flex()
-                            .gap(px(2.))
-                            .p(px(2.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(c(Token::Rule2))
-                            .bg(c(Token::Paper2))
-                            .children((1u8..=3).map(|d| {
-                                div()
-                                    .id(SharedString::from(format!("dp-{d}")))
-                                    .w(px(30.))
-                                    .h(px(22.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(4.))
-                                    .text_size(px(12.))
-                                    .cursor_pointer()
-                                    .when(d == depth, |x| {
-                                        x.bg(c(Token::Raised))
-                                            .font_weight(FontWeight(650.))
-                                            .text_color(c(Token::Ink))
-                                    })
-                                    .when(d != depth, |x| {
-                                        x.text_color(c(Token::Ink2))
-                                            .hover(|h| h.bg(c(Token::Paper3)))
-                                    })
-                                    .child(d.to_string())
-                                    .on_click(cx.listener(move |w, _, _, cx| {
-                                        w.gx.depth = d;
-                                        cx.notify();
-                                    }))
-                                    .into_any_element()
-                            })),
+                        Roving::new(
+                            "gx-depth",
+                            div()
+                                .flex()
+                                .gap(px(2.))
+                                .p(px(2.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(c(Token::Rule2))
+                                .bg(c(Token::Paper2))
+                                .children((1u8..=3).map(|d| {
+                                    let step = div()
+                                        .id(SharedString::from(format!("dp-{d}")))
+                                        .debug_selector(move || format!("dp-{d}"))
+                                        .w(px(30.))
+                                        .h(px(22.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(4.))
+                                        .text_size(px(12.))
+                                        .cursor_pointer()
+                                        .when(d == depth, |x| {
+                                            x.bg(c(Token::Raised))
+                                                .font_weight(FontWeight(650.))
+                                                .text_color(c(Token::Ink))
+                                        })
+                                        .when(d != depth, |x| {
+                                            x.text_color(c(Token::Ink2))
+                                                .hover(|h| h.bg(c(Token::Paper3)))
+                                        })
+                                        .child(d.to_string());
+                                    focusable(step, 4.)
+                                        .picked(d == depth)
+                                        .on_click(cx.listener(move |w, _, _, cx| {
+                                            w.gx.depth = d;
+                                            cx.notify();
+                                        }))
+                                        .into_any_element()
+                                })),
+                        )
+                        .picks(),
                     )
                     .child(kbd("["))
                     .child(kbd("]")),
@@ -2222,6 +2305,7 @@ impl Workspace {
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.gx.list_scroll)
+                .child(follow(&self.gx.list_scroll))
                 .flex()
                 .flex_col()
                 .child(compass)
@@ -2237,6 +2321,7 @@ impl Workspace {
         };
         div()
             .id("gx-side")
+            .debug_selector(|| "gx-side".into())
             .flex()
             .flex_col()
             .flex_none()
@@ -2295,12 +2380,15 @@ impl Workspace {
                         .child("Pick a second note"),
                 )
                 .child("Click a note, or search above.")
-                .child(
-                    btn("pp-cancel", "Cancel").on_click(cx.listener(|w, _, _, cx| {
-                        w.gx.path = None;
-                        cx.notify();
-                    })),
-                )
+                .child(focusable(
+                    btn("pp-cancel", "Cancel")
+                        .debug_selector(|| "pp-cancel".into())
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.gx.path = None;
+                            cx.notify();
+                        })),
+                    6.,
+                ))
                 .into_any_element();
         };
         let found = self.graph.read(cx).path_avoiding(&from, &to, &ps.avoid);
@@ -2422,11 +2510,14 @@ impl Workspace {
             }
         }
         let note = direct.then(|| div().mt(px(12.)).text_size(px(12.5)).text_color(c(Token::Ink3)).child("They also pull against each other. That line is left out so this path shows the rest."));
+        let scroll = crate::design::scroll::handle("gx-chain");
         div()
             .id("gx-chain")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .child(follow(&scroll))
             .flex()
             .flex_col()
             .child(col.children(note))
@@ -2439,20 +2530,22 @@ impl Workspace {
                     .border_color(c(Token::Rule))
                     .flex()
                     .gap(px(6.))
-                    .child(btn("pp-another", "Another route").on_click(cx.listener(
-                        |w, _, _, cx| {
+                    .child(focusable(
+                        btn("pp-another", "Another route").on_click(cx.listener(|w, _, _, cx| {
                             if let Some(ps) = w.gx.path.as_mut() {
                                 ps.route += 1;
                             }
                             w.gx_another_route(cx);
-                        },
-                    )))
-                    .child(
+                        })),
+                        6.,
+                    ))
+                    .child(focusable(
                         btn("pp-clear", "Clear path").on_click(cx.listener(|w, _, _, cx| {
                             w.gx.path = None;
                             cx.notify();
                         })),
-                    ),
+                        6.,
+                    )),
             )
             .into_any_element()
     }
@@ -2552,6 +2645,8 @@ impl Workspace {
                 }
             }
         }
+        /// The strip's one line of text.
+        const LINE: f32 = 16.;
         let guard = frame.as_ref().is_some_and(|f| f.guard);
         let phone = self.gx_touch_phone();
         // a phone's line is one run that ends in an ellipsis: what is hidden leads it
@@ -2565,6 +2660,17 @@ impl Workspace {
             crate::delu_mobile::insets::under_page()
         } else {
             0.
+        };
+        let link = |id: &'static str, words: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .flex_none()
+                .rounded(px(4.))
+                .text_color(c(Token::Ink2))
+                .underline()
+                .cursor_pointer()
+                .child(words)
         };
         let mut row = div()
             .w_full()
@@ -2598,10 +2704,14 @@ impl Workspace {
                         .child(left.join("  ")),
                 )
             })
-            .when(!phone, |d| {
-                d.children(
-                    left.into_iter()
-                        .map(|s| div().flex_none().child(s).into_any_element()),
+            // where the window is short the counts are cut, and what comes after them stays
+            .when(!phone && !left.is_empty(), |d| {
+                d.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .debug_selector(|| "gx-strip-text".into())
+                        .child(left.join("   ")),
                 )
             });
         // never a modal: a failure is one plain line in the strip (spec 6.5, Error;
@@ -2627,51 +2737,57 @@ impl Workspace {
                             .child(words),
                     )
                 })
-                .child(
-                    div()
-                        .id("st-all")
-                        .flex_none()
-                        .debug_selector(|| "st-all".into())
-                        .text_color(c(Token::Ink2))
-                        .underline()
-                        .cursor_pointer()
-                        .child("Show all")
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.gx.mask = ALL_ON;
-                            cx.notify();
-                        })),
-                );
+                .child(focusable(
+                    link("st-all", "Show all").on_click(cx.listener(|w, _, _, cx| {
+                        w.gx.mask = ALL_ON;
+                        cx.notify();
+                    })),
+                    4.,
+                ));
         }
         if guard {
             row = row
                 .when(!phone, |d| {
                     d.child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_color(c(Token::Ink2))
                             .child("Showing area links only"),
                     )
                 })
-                .child(
-                    div()
-                        .id("st-show")
-                        .flex_none()
-                        .text_color(c(Token::Ink2))
-                        .underline()
-                        .cursor_pointer()
-                        .child("Show all links")
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.gx.show_all = true;
-                            cx.notify();
-                        })),
-                );
+                .child(focusable(
+                    link("st-show", "Show all links").on_click(cx.listener(|w, _, _, cx| {
+                        w.gx.show_all = true;
+                        cx.notify();
+                    })),
+                    4.,
+                ));
         }
         if phone {
             // the phone's line is the one thing in the strip: a second flex spacer would split
             // the room with it and leave the ellipsis half-way (QA 57)
             row
         } else {
-            row.child(div().flex_1())
-                .child(div().child("on this device"))
+            // In the room left over, or not at all: it wraps under the strut, out of the strip.
+            row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(LINE))
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .overflow_hidden()
+                    .line_height(px(LINE))
+                    .child(div().h(px(LINE)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "st-device".into())
+                            .child("on this device"),
+                    ),
+            )
         }
     }
 
@@ -2826,7 +2942,7 @@ impl Workspace {
             .text_color(c(Token::Ink2))
             .child(div().min_w_0().flex_1().child(words));
         if let Some(line) = line {
-            strip = strip.child(
+            strip = strip.child(focusable(
                 btn("nt-on", line.button())
                     .debug_selector(|| "gx-notice-btn".into())
                     .flex_none()
@@ -2836,11 +2952,12 @@ impl Workspace {
                         w.gx_press_line(line, cx);
                         w.gx_line_not_in_list();
                     })),
-            );
+                6.,
+            ));
         }
         // Download now is no offer to put away.
         if !matches!(line, Some(EndLine::DownloadNow)) {
-            strip = strip.child(
+            strip = strip.child(focusable(
                 div()
                     .id("nt-x")
                     .debug_selector(|| "gx-notice-x".into())
@@ -2850,6 +2967,7 @@ impl Workspace {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
+                    .rounded(px(6.))
                     .role(Role::Button)
                     .aria_label("Hide this line")
                     .child(icon("dl-x", 16., c(Token::Ink3)))
@@ -2863,7 +2981,8 @@ impl Workspace {
                             cx.notify();
                         }
                     })),
-            );
+                6.,
+            ));
         }
         Some(strip.into_any_element())
     }
@@ -2979,24 +3098,29 @@ impl Workspace {
                             } else {
                                 b.flex_row_reverse().child(kg_plum(20.))
                             };
-                            b.on_click(cx.listener(move |w, _, _, cx| {
-                                w.gx_dismiss_onboarding(cx);
-                                if to_loose {
-                                    w.gx_open_loose(cx);
-                                } else {
-                                    w.gx_set_mode(Mode::Tensions, cx);
-                                }
-                                cx.notify();
-                            }))
+                            let b = b.debug_selector(|| "ob-tens".into()).on_click(cx.listener(
+                                move |w, _, _, cx| {
+                                    w.gx_dismiss_onboarding(cx);
+                                    if to_loose {
+                                        w.gx_open_loose(cx);
+                                    } else {
+                                        w.gx_set_mode(Mode::Tensions, cx);
+                                    }
+                                    cx.notify();
+                                },
+                            ));
+                            focusable(b, 6.)
                         })
-                        .child(
+                        .child(focusable(
                             btn_primary("ob-ok", "Got it")
+                                .debug_selector(|| "ob-ok".into())
                                 .h(px(26.))
                                 .on_click(cx.listener(|w, _, _, cx| {
                                     w.gx_dismiss_onboarding(cx);
                                     cx.notify();
                                 })),
-                        ),
+                            6.,
+                        )),
                 )
                 .into_any_element(),
         )
@@ -3173,20 +3297,25 @@ fn crumb_touch(mode: Mode, phone: bool, cx: &mut Context<Workspace>) -> Div {
         Some(t) if phone => {
             crumb.child(crate::shell::chrome::crumb_title_named(t, "gx-crumb-view"))
         }
-        Some(t) => crumb
-            .child(
-                crate::shell::chrome::crumb_word("Graph")
-                    .id("gx-crumb-graph")
-                    .no_drag()
-                    .rounded(px(4.))
-                    .px(px(4.))
-                    .mx(px(-4.))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(c(Token::Ink)))
-                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx))),
-            )
-            .child(crate::shell::chrome::crumb_sep())
-            .child(crate::shell::chrome::crumb_title(t)),
+        Some(t) => {
+            let back = crate::shell::chrome::crumb_word("Graph")
+                .id("gx-crumb-graph")
+                .debug_selector(|| "gx-crumb-graph".into())
+                .no_drag()
+                .rounded(px(4.))
+                .px(px(4.))
+                .mx(px(-4.))
+                .cursor_pointer()
+                .hover(|s| s.text_color(c(Token::Ink)))
+                .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx)));
+            crumb
+                // the crumb clips what runs past it: room for the ring round "Graph"
+                .p(px(8.))
+                .m(px(-8.))
+                .child(focusable(back, 4.))
+                .child(crate::shell::chrome::crumb_sep())
+                .child(crate::shell::chrome::crumb_title(t))
+        }
     }
 }
 #[cfg(test)]

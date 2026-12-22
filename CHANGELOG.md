@@ -32,6 +32,17 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- Every button on the Graph can be reached with Tab, in the order you see them, and
+  pressed with Return or Space. The arrow keys move between Links and Table, and
+  between the side card's depths. Loose notes and the Table's rows are one Tab stop
+  each. The sidebar button, Back, Forward and Close can be reached on every screen.
+- Where the window is narrow, the Graph's scope button cuts a long folder or tag name
+  with "…", and the status line no longer pushes "Show all" off the screen.
+- With some line types switched off in the Graph, the counts in Connections match
+  what is listed.
+- Shared tags in Connections stay on one line each.
+- ⌘⇧C is Copy as Markdown only. It no longer also opens Connections, which you open
+  with its button or from the command palette.
 - A line break in front of a block id (`^abc` at the end of a line) is no longer
   lost when the note is saved, and nor is a tab there.
 - A comment whose quoted words run across a Shift+Return break no longer reads

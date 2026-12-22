@@ -12,7 +12,11 @@ use super::panel::{plain_evidence, shown_quote};
 use super::scene::{Filter, Scene};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
+use crate::design::focus::{HoldsFocus as _, Roving, focusable};
 use crate::design::icon;
+
+/// The Table's rows as a tab stop.
+const TABLE_ROWS: &str = "gx-table-rows";
 
 fn serif() -> &'static str {
     "Newsreader"
@@ -32,6 +36,7 @@ fn well_quote(
     let rel = rel.to_owned();
     let open = div()
         .id(SharedString::from(id))
+        .rounded(px(4.))
         .flex_none()
         .font_family(mono())
         .text_size(px(12.))
@@ -40,6 +45,7 @@ fn well_quote(
         .cursor_pointer()
         .child("open")
         .on_click(cx.listener(move |w, _, window, cx| w.gx_open_note(&rel, window, cx)));
+    let open = focusable(open, 4.);
     let meta = |text: String| {
         div()
             .font_family(mono())
@@ -159,7 +165,7 @@ impl Workspace {
     pub(crate) fn gx_view_row(&self, cx: &mut Context<Self>) -> Div {
         let only = self.gx.only_this;
         let one = |label: &'static str, on: bool, v: bool, cx: &mut Context<Self>| {
-            div()
+            let segment = div()
                 .id(SharedString::from(format!("vr-{label}")))
                 .when(cfg!(test), |d| {
                     let name = format!("vr-{label}");
@@ -187,7 +193,9 @@ impl Workspace {
                         inset: false,
                     }])
                 })
-                .child(label)
+                .child(label);
+            focusable(segment, 4.)
+                .picked(on)
                 .on_click(cx.listener(move |w, _, _, cx| {
                     w.gx.only_this = v;
                     cx.notify();
@@ -227,16 +235,20 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .child(plain("Show"))
             .child(
-                div()
-                    .flex()
-                    .gap(px(2.))
-                    .p(px(2.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(c(Token::Rule2))
-                    .bg(c(Token::Paper2))
-                    .child(one("All notes", !only, false, cx))
-                    .child(one("Only this note", only, true, cx)),
+                Roving::new(
+                    "gx-view-scope",
+                    div()
+                        .flex()
+                        .gap(px(2.))
+                        .p(px(2.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(c(Token::Rule2))
+                        .bg(c(Token::Paper2))
+                        .child(one("All notes", !only, false, cx))
+                        .child(one("Only this note", only, true, cx)),
+                )
+                .picks(),
             );
         row = if self.gx.mode == Mode::Tensions {
             row.child(div().w(px(10.)))
@@ -286,6 +298,7 @@ impl Workspace {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.gx.list_scroll)
+            .child(crate::design::focus::follow(&self.gx.list_scroll))
             .child(col)
             .into_any_element()
     }
@@ -340,7 +353,7 @@ impl Workspace {
                 .aria_label(SharedString::from(format!("{label}, unavailable")))
                 .into_any_element()
         } else {
-            crate::design::focus::focusable(button, 6.)
+            focusable(button, 6.)
                 .on_click(cx.listener(move |w, _, _, cx| {
                     let asked_by = cx.entity_id();
                     w.graph.update(cx, |g, cx| {
@@ -626,7 +639,7 @@ impl Workspace {
                                 .flex()
                                 .flex_wrap()
                                 .gap(px(8.))
-                                .child(
+                                .child(focusable(
                                     btn_primary(
                                         SharedString::from(format!("tn-both-{idx}")),
                                         "Open both",
@@ -639,9 +652,11 @@ impl Workspace {
                                             w.gx_compare(side_a.clone(), side_b.clone(), cx)
                                         },
                                     )),
-                                )
-                                .child(
+                                    6.,
+                                ))
+                                .child(focusable(
                                     btn(SharedString::from(format!("tn-pin-{idx}")), "Pin")
+                                        .debug_selector(move || format!("tn-pin-{idx}"))
                                         .h(px(if phone { 44. } else { 28. }))
                                         .children((!phone).then(|| kbd_s("P", c(Token::Ink3))))
                                         .on_click(cx.listener(move |w, _, _, cx| {
@@ -650,7 +665,8 @@ impl Workspace {
                                             }
                                             cx.notify();
                                         })),
-                                ),
+                                    6.,
+                                )),
                         ),
                 );
                 idx += 1;
@@ -663,9 +679,12 @@ impl Workspace {
     pub(crate) fn gx_table(
         &mut self,
         scene: &Scene,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // the rows are one tab stop: up, down and Return are the page's keys (`gx_key`)
+        let keys = crate::design::focus::handle(&TABLE_ROWS.into(), window, cx);
+        let ringed = crate::design::focus::visible() && keys.is_focused(window);
         let rows = self.gx_table_rows(scene, cx);
         let n = rows.len();
         self.gx.table_row = self.gx.table_row.min(n.saturating_sub(1));
@@ -676,7 +695,7 @@ impl Workspace {
                 let rows = rows.clone();
                 move |w, range: std::ops::Range<usize>, _, cx| {
                     range
-                        .map(|i| w.gx_table_line(&rows, i, cx))
+                        .map(|i| w.gx_table_line(&rows, i, ringed, cx))
                         .collect::<Vec<_>>()
                 }
             }),
@@ -684,6 +703,15 @@ impl Workspace {
         .track_scroll(&self.gx.table_scroll)
         .flex_1()
         .min_h_0();
+        let list = div()
+            .id(TABLE_ROWS)
+            .debug_selector(|| TABLE_ROWS.into())
+            .holds(&keys)
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list);
         let compact = self.gx_touch_phone();
         let widths = table_widths(compact);
         let head = |i: usize, label: &'static str, cx: &mut Context<Self>| {
@@ -694,19 +722,21 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .overflow_hidden()
+                .rounded(px(4.))
                 .whitespace_nowrap()
-                .text_ellipsis()
                 .text_size(px(12.5))
                 .font_weight(FontWeight(600.))
                 .text_color(c(Token::Ink3))
                 .cursor_pointer();
+            let d = d.debug_selector(move || format!("th-{i}"));
             let d = if i < 5 {
                 d.w(px(widths[i]))
             } else {
                 d.flex_1()
             };
-            d.child(label)
+            // the name is cut inside the cell: a clip on the cell would cut its ring too
+            let cell = d
+                .child(div().min_w_0().truncate().child(label))
                 .when(on, |d| d.child(icon("dl-sort", 12., c(Token::Ink2))))
                 .on_click(cx.listener(move |w, _, _, cx| {
                     w.gx.sort = (
@@ -718,7 +748,8 @@ impl Workspace {
                         },
                     );
                     cx.notify();
-                }))
+                }));
+            focusable(cell, 4.)
         };
         let header = div()
             .h(px(26.))
@@ -791,7 +822,13 @@ impl Workspace {
     }
 
     /// One visible Table row. Only here is a Similar edge asked for its evidence.
-    fn gx_table_line(&self, rows: &[TableRow], i: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn gx_table_line(
+        &self,
+        rows: &[TableRow],
+        i: usize,
+        ringed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(r) = rows.get(i) else {
             return div().h(px(28.)).into_any_element();
         };
@@ -829,6 +866,9 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .when(focus, |d| d.bg(c(Token::Paper3)))
+            .when(focus && ringed, |d| {
+                d.relative().child(crate::design::focus::inset_ring(0.))
+            })
             .text_size(px(13.))
             .on_click(cx.listener(move |w, _, _, cx| {
                 w.gx.table_row = i;
