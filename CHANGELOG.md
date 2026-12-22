@@ -21,6 +21,13 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **The Graph and Tensions no longer say Delu reads your notes before it may.** Sorting
+  your notes for links happens on your device and now says "Indexing your notes on this
+  device". An empty Tensions page, the Graph's first card, the status line and Settings
+  only promise what Delu will really do: nothing before you say yes, or with AI off.
+- **Tab no longer skips Check me.** It and the other buttons it passed by (the folder name,
+  the status words, the permission line's ×, Back, the phone's bars and comment buttons)
+  can now be reached and pressed from the keyboard.
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.

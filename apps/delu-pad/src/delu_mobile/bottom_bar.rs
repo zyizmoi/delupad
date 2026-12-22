@@ -117,38 +117,41 @@ pub(crate) fn phone_search_button(
     width: f32,
     s: Rc<dyn Fn(&mut Window, &mut App)>,
 ) -> impl IntoElement {
-    div()
-        .id("bb-search")
-        .debug_selector(|| "bb-search".into())
-        .aria_label(crate::settings::tr("搜索", "Search"))
-        .relative()
-        .flex_none()
-        .h(px(CONTROL))
-        .when(width >= SEARCH_LABEL_MIN, |d| d.px(px(14.)).gap(px(6.)))
-        .when(width < SEARCH_LABEL_MIN, |d| {
-            d.w(px(CONTROL)).justify_center()
-        })
-        .rounded_full()
-        .border_1()
-        .border_color(delu::color(Token::Rule2))
-        .bg(delu::color(Token::Raised))
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .text_size(px(14.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(delu::color(Token::Ink))
-        .on_click(move |_, w, cx| s(w, cx))
-        .child(crate::design::icon("search", 20., delu::color(Token::Ink)))
-        .when(width >= SEARCH_LABEL_MIN, |d| {
-            d.child(
-                div()
-                    .debug_selector(|| "bb-search-label".into())
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(crate::settings::tr("搜索", "Search")),
-            )
-        })
+    crate::design::focus::focusable(
+        div()
+            .id("bb-search")
+            .debug_selector(|| "bb-search".into())
+            .aria_label(crate::settings::tr("搜索", "Search"))
+            .relative()
+            .flex_none()
+            .h(px(CONTROL))
+            .when(width >= SEARCH_LABEL_MIN, |d| d.px(px(14.)).gap(px(6.)))
+            .when(width < SEARCH_LABEL_MIN, |d| {
+                d.w(px(CONTROL)).justify_center()
+            })
+            .rounded_full()
+            .border_1()
+            .border_color(delu::color(Token::Rule2))
+            .bg(delu::color(Token::Raised))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .text_size(px(14.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(delu::color(Token::Ink))
+            .on_click(move |_, w, cx| s(w, cx))
+            .child(crate::design::icon("search", 20., delu::color(Token::Ink)))
+            .when(width >= SEARCH_LABEL_MIN, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "bb-search-label".into())
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(crate::settings::tr("搜索", "Search")),
+                )
+            }),
+        CONTROL / 2.,
+    )
 }
 
 /// The dock's New note pen: a plain 48 px circle. Shared by the note dock and
@@ -352,7 +355,7 @@ pub(crate) fn phone_bottom_bar(
                     }),
             )
         })
-        .child(
+        .child(crate::design::focus::focusable(
             div()
                 .id("bb-check")
                 .debug_selector(|| "bb-check".into())
@@ -404,7 +407,8 @@ pub(crate) fn phone_bottom_bar(
                     .absolute()
                     .inset_0(),
                 ),
-        )
+            CONTROL / 2.,
+        ))
 }
 
 #[cfg(test)]
