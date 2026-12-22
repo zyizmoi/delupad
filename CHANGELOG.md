@@ -47,8 +47,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   asks for permission and offers **Review**, instead of saying it already sends
   paragraphs.
 - Getting started → **Open** works in a library that has folders but no notes.
-- A PDF or printout no longer holds the cut-away part of a cropped picture, or a
-  photo's location and camera details.
+- A PDF or printout no longer holds the cut-away part of a cropped picture, a
+  photo's location and camera details, or an SVG drawing that names files on your
+  computer.
 - The close button on the first Getting started screen is no longer hidden under
   the sample page.
 - Linux without a keyring, and on the web: a key kept only until you quit is no
