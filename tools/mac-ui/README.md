@@ -1,6 +1,20 @@
 # Tests of the real Mac app
 
-Short tests that drive Delupad on macOS from outside, with Appium and its [Mac2 driver](https://github.com/appium/appium-mac2-driver) (on Apple's XCTest). They cover what only the real app can show: the menu bar, the window, quitting and the saved file.
+Short tests that drive Delupad on macOS from outside, with Appium and its [Mac2 driver](https://github.com/appium/appium-mac2-driver) (on Apple's XCTest). They cover what only the real app can show: the menu bar, the window, quitting, the real pasteboard and open panel, and the saved file.
+
+| Flow | What it does | Checks a third argument can break |
+|---|---|---|
+| `newnote` | writes a note, quits, opens again | `typed saved reopen quit kept` |
+| `menu` | Undo and Redo from the menu bar | `undo redo` |
+| `resize` | narrow, back, full screen, back | `narrow narrow-layout wide full windowed untouched` |
+| `drag` | holds a word and drags it | `word-found moved` |
+| `firstrun` | the introduction on an empty library, then no introduction the second time | `intro once` |
+| `disk` | opens a Markdown file from the File menu, adds a sentence: every other byte stays | `opened bytes` |
+| `outside` | another program changes the open note, once while it is still and once while you type | `seen merged` |
+| `clipboard` | Edit › Copy and Paste through the Mac's pasteboard | `copied pasted` |
+| `trash` | deletes a note from its menu and restores it from Trash | `deleted restored` |
+
+Renaming a note by its title is not here: `render_tests/title_file.rs` already drives it through the whole window on real files.
 
 They open the app and type into it, so they only run in a **throwaway macOS virtual machine** and refuse anywhere else. Each run uses a fresh copy of a sample library, keeps keys in memory and needs no AI key.
 
@@ -22,10 +36,12 @@ appium server -a 127.0.0.1 &
 DELUPAD_APP="$HOME/Delupad Dev.app" node flows.mjs
 ```
 
-`node flows.mjs <flow> <runs>` runs one flow (`newnote`, `menu`, `resize`, `drag`) several times. A third argument breaks one check on purpose, to prove it can fail: `node flows.mjs newnote 1 reopen`. The exit code is 1 when a run fails. Results go to `results.jsonl` and pictures of failures to `fail/`, both under `~/delupad-ui` (`DELUPAD_UI_DIR`).
+`node flows.mjs <flow> <runs>` runs one flow (or `all`) several times and prints one line per flow. A third argument breaks one check on purpose, to prove it can fail: `node flows.mjs newnote 1 reopen`. The exit code is 1 when a run fails. Every run goes to `results.jsonl` and pictures of failures to `fail/`, both under `~/delupad-ui` (`DELUPAD_UI_DIR`).
 
 ## Writing more
 
 - Find controls by name. The names are the ones a screen reader gets, so a test that cannot name a control has found a fault in the app.
 - Judge a note by its saved file. Its words are not in the accessibility tree.
 - In the app's own menus, click a row by its rectangle (`macos: click`). On 23 Dec, `element.click` on one took 53 seconds and did nothing.
+- Wait for something you can name before the next key: the window redraws after the file changes, and a key sent in between is lost.
+- Paste long text into system panels. Appium types one key every 0.2 s, and a typed path once outlasted a call's three minutes.

@@ -1,8 +1,9 @@
 // Short tests of the real Mac app. Run them in a throwaway macOS virtual machine only (README.md).
-//   node flows.mjs [newnote|menu|resize|drag|all] [runs] [check-to-break]
+//   node flows.mjs [flow|all] [runs] [check-to-break]     flow: newnote menu resize drag firstrun disk
+//   outside clipboard trash
 import { Session, sleep, changed, decode } from './lib.mjs';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, appendFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync, existsSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 const [which = 'all', count = '1', broken = ''] = process.argv.slice(2);
@@ -58,12 +59,8 @@ async function launch() {
 const quit = () => s.menu('Delupad Dev', 'Quit Delupad');
 const gone = () => appPids().length === 0 || 'still running';
 
-/** The library every run starts from: a first run of the app with the introduction skipped. */
-async function makeTemplate() {
-  if (existsSync(TEMPLATE)) return;
-  mkdirSync(TEMPLATE);
-  home = TEMPLATE;
-  await s.exec('macos: launchApp', { path: APP, environment: environment() });
+/** From the first screen of the introduction to a window with a note in it. */
+async function walkIntro() {
   await s.click(await s.pred(button('Begin'), 30000));
   for (let step = 0; step < 12; step++) {
     await sleep(1200);
@@ -72,6 +69,15 @@ async function makeTemplate() {
     await s.click(next[0]);
   }
   await s.pred(button('More'), 15000);
+}
+
+/** The library every run starts from: a first run of the app with the introduction skipped. */
+async function makeTemplate() {
+  if (existsSync(TEMPLATE)) return;
+  mkdirSync(TEMPLATE);
+  home = TEMPLATE;
+  await s.exec('macos: launchApp', { path: APP, environment: environment() });
+  await walkIntro();
   await quit();
   await check('template-quit', gone);
 }
@@ -88,6 +94,22 @@ async function typeIntoNote(text) {
   await s.text(text);
   await sleep(2500);
 }
+/** A row of the app's own menus, clicked where it is: `element.click` on one does nothing. */
+async function row(title) {
+  const item = '**/XCUIElementTypeDialog/**/XCUIElementTypeMenuItem[`title == "' + title + '"`]';
+  const rect = await s.rect(await s.chain(item));
+  await s.exec('macos: click', { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+}
+/** Writes to a file as another program would: in its own process, past the app. */
+const elsewhere = (path, text, how) =>
+  execFileSync('/usr/bin/tee', how === 'append' ? ['-a', path] : [path], { input: text, stdio: ['pipe', 'ignore', 'inherit'] });
+const pasteboard = () => execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' });
+const putOnPasteboard = (text) => execFileSync('/usr/bin/pbcopy', { input: text });
+
+// A file as other tools write one. A rewrite of any of these lines would show.
+const LETTER = '---\ntags: [post,  draft]\n---\n\nSetext Title\n============\n\n*   a star bullet\n*   another\n\n'
+  + '1) one\n2) two\n\nSoft __bold__ and _lean_.  \nAfter a hard break.\n\n| a|b |\n|--|--|\n| 1|2 |\n\nLast line.\n';
+
 const TWO = ['First paragraph.', 'Second one.'];
 const BOTH = TWO.join('\n\n') + '\n';
 
@@ -188,7 +210,137 @@ const FLOWS = {
     }
     await check('moved', saved('Drag note.md', 'bravo charlie delta alpha\n'));
   },
+
+  /** A Mac that never had Delupad: the introduction, a first note, and no introduction after. */
+  async firstrun() {
+    if (broken === 'intro') execFileSync('/bin/cp', ['-R', TEMPLATE + '/.', home]);
+    await s.exec('macos: launchApp', { path: APP, environment: environment() });
+    await check('intro', async () => (await s.all('-ios predicate string', button('Begin'))).length > 0 || 'no Begin', 30000);
+    await walkIntro();
+    await newNote('First note', ...TWO);
+    await check('saved', saved('First note.md', BOTH));
+    await quit();
+    await check('quit', gone);
+    if (broken === 'once') {
+      rmSync(home, { recursive: true });
+      mkdirSync(home);
+    }
+    await s.exec('macos: launchApp', { path: APP, environment: environment() });
+    await check('once', async () => {
+      const note = await s.all('-ios predicate string', editor + " AND title BEGINSWITH 'First note.'");
+      return note.length > 0 || 'the first note is not open';
+    });
+  },
+
+  /** A Markdown file from disk, opened from the File menu: only the line typed on changes. */
+  async disk() {
+    const dir = home + '-disk';
+    const file = dir + '/Letter.md';
+    mkdirSync(dir);
+    writeFileSync(file, LETTER);
+    await s.menu('File', 'Open Markdown File…');
+    await s.pred("identifier == 'open-panel'", 15000);
+    await sleep(1500);
+    await s.chord('g', 'command', 'shift');
+    await sleep(1500);
+    // Pasted, not typed: typed into the panel's field, a path once took longer than the three minutes a call gets.
+    putOnPasteboard(file);
+    await s.chord('v', 'command');
+    await sleep(1500);
+    await s.keys(['XCUIKeyboardKeyReturn']);
+    await sleep(1500);
+    await s.keys([broken === 'opened' ? 'XCUIKeyboardKeyEscape' : 'XCUIKeyboardKeyReturn']);
+    const note = editor + " AND title BEGINSWITH 'Letter.'";
+    await check('opened', async () => (await s.all('-ios predicate string', note)).length > 0 || 'not open', 15000);
+    await s.click(await s.pred(note));
+    if (broken === 'bytes') {
+      await s.chord('XCUIKeyboardKeyUpArrow', 'command');
+      await s.text('x');
+    }
+    await s.chord('XCUIKeyboardKeyDownArrow', 'command');
+    await s.text(' Added.');
+    const want = LETTER.replace('Last line.', 'Last line. Added.');
+    const same = () => readFileSync(file, 'utf8') === want || readFileSync(file, 'utf8');
+    await check('bytes', same);
+    await quit();
+    await check('quit', gone);
+    await check('bytes-after-quit', same, 1000);
+  },
+
+  /** Another program changes the open note: its lines and yours are both kept. */
+  async outside() {
+    const name = 'Outside note.md';
+    await newNote('Outside note', 'First paragraph.');
+    await check('typed', saved(name, 'First paragraph.\n'));
+    // While the note is still: the app takes the change in, and typing goes on after it.
+    if (broken !== 'seen') elsewhere(home + '/' + name, '\nFrom outside.\n', 'append');
+    await sleep(3000);
+    await s.chord('XCUIKeyboardKeyDownArrow', 'command');
+    await s.text(' Mine.');
+    await check('seen', saved(name, 'First paragraph.\n\nFrom outside. Mine.\n'));
+    // While you are typing, so that some of it is not saved yet: a key takes Appium about 0.2 s.
+    const sentence = ' And more while it writes again.';
+    let over = false;
+    const typing = s.text(sentence).then(() => (over = true));
+    await check('mid-typing', () => read(name)?.includes(' And') || read(name));
+    if (broken !== 'merged') elsewhere(home + '/' + name, '\nAdded meanwhile.\n', 'append');
+    if (over) throw new Error('check mid-typing: the typing was over before the other program wrote');
+    await typing;
+    const both = 'First paragraph.\n\nFrom outside. Mine.' + sentence + '\n\nAdded meanwhile.\n';
+    await check('merged', saved(name, both));
+    await sleep(3000);
+    await check('merged-stays', saved(name, both), 1000);
+  },
+
+  /** Copy to and paste from the Mac's own pasteboard, through the Edit menu. */
+  async clipboard() {
+    putOnPasteboard('');
+    await newNote('Clip note', 'alpha bravo.');
+    await check('typed', saved('Clip note.md', 'alpha bravo.\n'));
+    await s.chord('XCUIKeyboardKeyLeftArrow', 'command', 'shift');
+    if (broken !== 'copied') await s.menu('Edit', 'Copy');
+    await check('copied', () => pasteboard() === 'alpha bravo.' || pasteboard());
+    putOnPasteboard('From another app.');
+    await s.chord('XCUIKeyboardKeyRightArrow', 'command');
+    await s.keys(['XCUIKeyboardKeyReturn']);
+    if (broken !== 'pasted') await s.menu('Edit', 'Paste');
+    await check('pasted', saved('Clip note.md', 'alpha bravo.\n\nFrom another app.\n'));
+  },
+
+  /** Delete a note from its menu, then bring it back from Trash. */
+  async trash() {
+    const name = 'Bin note.md';
+    const bin = () => {
+      const dir = home + '/.delu/library/trash';
+      return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => readFileSync(dir + '/' + f, 'utf8')) : [];
+    };
+    await newNote('Bin note', ...TWO);
+    await check('typed', saved(name, BOTH));
+    // The window's own More is the rightmost: the sidebar's rows have one too.
+    const more = await s.all('-ios predicate string', button('More'));
+    const rects = await Promise.all(more.map((e) => s.rect(e)));
+    await s.click(more[rects.indexOf(rects.reduce((a, b) => (b.x > a.x ? b : a)))]);
+    await sleep(500);
+    if (broken !== 'deleted') await row('Delete');
+    await check('deleted', () => (read(name) === null && bin().includes(BOTH)) || { note: read(name), trash: bin() });
+    // The file moves before the window redraws; a key sent in between is lost.
+    await s.pred("elementType == 3 AND title == 'Moved to Trash'");
+    await s.chord('k', 'command');
+    // 49 is a text field.
+    const search = "elementType == 49 AND title BEGINSWITH 'Search or do anything'";
+    await s.pred(search);
+    await s.text('trash');
+    await s.click(await s.pred(button('Trash deleted notes')));
+    await s.click(await s.pred(button('More for Bin note')));
+    await sleep(500);
+    await row('Restore');
+    await sleep(800);
+    await s.keys([broken === 'restored' ? 'XCUIKeyboardKeyEscape' : 'XCUIKeyboardKeyReturn']);
+    await check('restored', () => (read(name) === BOTH && bin().length === 0) || { note: read(name), trash: bin() });
+  },
 };
+// The one flow that starts where there is no library yet.
+FLOWS.firstrun.fresh = true;
 
 /** The screen's size in points: the menu bar is as wide as it, and a screenshot gives the shape. */
 async function screenSize() {
@@ -201,16 +353,25 @@ mkdirSync(ROOT + '/runs', { recursive: true });
 mkdirSync(ROOT + '/fail', { recursive: true });
 s = await Session.start();
 await makeTemplate();
+// Only the template: how the prepared machine gets it, and Appium's runner built on the way.
+if (which === 'template') {
+  await s.end();
+  process.exit(0);
+}
 let failed = 0;
 const stamp = Date.now();
 for (const flow of which === 'all' ? Object.keys(FLOWS) : [which]) {
+  const times = [], misses = [];
   for (let n = 1; n <= Number(count); n++) {
     home = ROOT + '/runs/' + flow + '-' + stamp + '-' + n;
     const start = Date.now();
     let error = '';
     try {
-      execFileSync('/bin/cp', ['-R', TEMPLATE, home]);
-      await launch();
+      if (FLOWS[flow].fresh) mkdirSync(home);
+      else {
+        execFileSync('/bin/cp', ['-R', TEMPLATE, home]);
+        await launch();
+      }
       await FLOWS[flow]();
     } catch (e) {
       error = e.message.slice(0, 400);
@@ -218,11 +379,16 @@ for (const flow of which === 'all' ? Object.keys(FLOWS) : [which]) {
       await s.screenshot().then((png) => writeFileSync(picture, Buffer.from(png, 'base64')), () => {});
     }
     await s.exec('macos: terminateApp', { path: APP }).catch((e) => (error ||= 'terminate: ' + e.message));
-    const line = JSON.stringify({ flow, broken, n, ok: !error, s: (Date.now() - start) / 1000, error });
-    console.log(line);
-    appendFileSync(ROOT + '/results.jsonl', line + '\n');
-    if (error) failed++;
+    const seconds = (Date.now() - start) / 1000;
+    appendFileSync(ROOT + '/results.jsonl', JSON.stringify({ flow, broken, n, ok: !error, s: seconds, error }) + '\n');
+    times.push(seconds);
+    if (error) misses.push('run ' + n + ': ' + error.replaceAll('\n', ' '));
   }
+  // One line per flow; every run is in results.jsonl.
+  const median = times.sort((a, b) => a - b)[Math.floor(times.length / 2)];
+  console.log([misses.length ? 'FAIL' : 'ok  ', flow.padEnd(9), times.length - misses.length + '/' + times.length,
+    Math.round(median) + ' s', ...misses].join('  '));
+  failed += misses.length;
 }
 await s.end();
 process.exitCode = failed ? 1 : 0;
