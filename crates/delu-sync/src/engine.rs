@@ -2092,17 +2092,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let unseen = self.held_unseen(&state.synced, &reached).await?;
             state.came_back |= self.put_back_own_words(root, &unseen).await?;
             let files = root.snapshot.as_ref().map(|snapshot| &snapshot.files);
-            let mut dropped = Vec::new();
-            state.snapshot.retain(|path, base| {
-                let same = files
-                    .and_then(|files| files.get(path))
-                    .is_some_and(|entry| entry.h == base.h);
-                if !same {
-                    dropped.push((path.clone(), base.h.clone()));
-                }
-                same
-            });
-            for (path, hash) in dropped {
+            for (path, hash) in own_words::drop_unseen_base(&mut state.snapshot, files) {
                 // A file that now differs from the new history is kept beside
                 // its copy there, or comes back to it.
                 state.came_back |= self.differs_here(&path, files).await?;

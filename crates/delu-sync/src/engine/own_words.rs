@@ -213,6 +213,26 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 }
 
+/// Rule 3, for a copy the new history had not seen: takes out of `base` every
+/// entry `files` does not hold as it is, so those paths are treated as when
+/// joining. Returns each path that left with its hash.
+pub(super) fn drop_unseen_base(
+    base: &mut BTreeMap<String, ManifestEntry>,
+    files: Option<&BTreeMap<String, ManifestEntry>>,
+) -> Vec<(String, String)> {
+    let mut dropped = Vec::new();
+    base.retain(|path, entry| {
+        let same = files
+            .and_then(|files| files.get(path))
+            .is_some_and(|there| there.h == entry.h);
+        if !same {
+            dropped.push((path.clone(), entry.h.clone()));
+        }
+        same
+    });
+    dropped
+}
+
 /// The ids and envelope hashes a device saved of what it last synced.
 fn named(synced: &[(String, String)]) -> Vec<(String, [u8; 32])> {
     synced
@@ -299,4 +319,99 @@ fn own_versions_under_removed(
         .into_iter()
         .map(|(_, _, path, entry)| (path, entry))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::planner::{
+        FileState, FileStates, PlannedAction, PlannerNames, Side, TextLoader, plan_paths,
+    };
+
+    /// Each version of a file is one line saying which it is.
+    struct Versions<'a> {
+        here: Option<&'a str>,
+        new: Option<&'a str>,
+    }
+
+    impl TextLoader for Versions<'_> {
+        fn text(&self, side: Side, _: &str) -> Option<String> {
+            let version = match side {
+                Side::Base => None,
+                Side::Ours => self.here,
+                Side::Theirs => self.new,
+            };
+            version.map(|v| format!("version {v}\n"))
+        }
+    }
+
+    fn entry(version: &str) -> ManifestEntry {
+        ManifestEntry {
+            b: Vec::new(),
+            sz: 0,
+            h: version.into(),
+            extra: serde_json::Map::new(),
+        }
+    }
+
+    /// Every way one file can stand at the last sync, here and in the new
+    /// history, for a note and for a file that does not merge: with the base
+    /// the rule leaves, no plan takes away or writes over what is here.
+    #[test]
+    fn a_copy_not_seen_takes_nothing_away_however_a_file_stands() {
+        let names = PlannerNames {
+            our_device: "Here",
+            their_device: "There",
+            date: "2026-12-23",
+        };
+        let versions = [None, Some("a"), Some("b")];
+        for path in ["n.md", "p.bin"] {
+            for last in versions {
+                for here in [None, Some("a"), Some("b"), Some("c")] {
+                    for new in versions {
+                        let case = format!("{path}: last {last:?}, here {here:?}, new {new:?}");
+                        let map = |version: Option<&str>| -> BTreeMap<String, ManifestEntry> {
+                            version
+                                .map(|v| (path.to_string(), entry(v)))
+                                .into_iter()
+                                .collect()
+                        };
+                        let states = |files: &BTreeMap<String, ManifestEntry>| -> FileStates {
+                            files
+                                .iter()
+                                .map(|(path, e)| (path.clone(), FileState::new(e.h.clone())))
+                                .collect()
+                        };
+                        let mut base = map(last);
+                        drop_unseen_base(&mut base, Some(&map(new)));
+                        assert_eq!(!base.is_empty(), last.is_some() && last == new, "{case}");
+                        let plans = plan_paths(
+                            &states(&base),
+                            &states(&map(here)),
+                            &states(&map(new)),
+                            &names,
+                            &Versions { here, new },
+                        )
+                        .expect("planned");
+                        let Some(here) = here else {
+                            continue;
+                        };
+                        for plan in plans {
+                            match plan.action {
+                                PlannedAction::TakeTheirs => {
+                                    assert_eq!(new, Some(here), "{case}");
+                                }
+                                PlannedAction::Merged(text) => {
+                                    assert!(text.contains(&format!("version {here}")), "{case}");
+                                }
+                                PlannedAction::KeepOurs
+                                | PlannedAction::ConflictCopy { .. }
+                                | PlannedAction::SetAside { .. } => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
