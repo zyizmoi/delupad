@@ -1754,14 +1754,12 @@ fn keep_as_own(
             .into_iter()
             .filter_map(|id| graph.get(&id).map(|node| (id, node.clone())))
             .collect();
-        // A device can only have taken a change it could fold, parents and
-        // all. A removed one can name a parent no server has.
-        while let Some(id) = taken
-            .iter()
-            .find(|(_, node)| !node.counted && node.parents.iter().any(|p| !taken.contains_key(p)))
-            .map(|(id, _)| id.clone())
-        {
-            taken.remove(&id);
+        // A refused change can lack a parent: its signer named one no server
+        // has, or the server no longer has one this device trimmed. Cut that
+        // link alone. It may not stop the round, or unsay what was taken.
+        let known: BTreeSet<String> = taken.keys().cloned().collect();
+        for node in taken.values_mut().filter(|node| !node.counted) {
+            node.parents.retain(|parent| known.contains(parent));
         }
         let now = fold(&taken)?.files;
         for (id, node) in &mut taken {
@@ -4847,6 +4845,43 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn delta(parents: &[&str], text: &str, counted: bool) -> GraphManifest {
+        let mut node = GraphManifest::from_delta(DeltaManifest {
+            v: crate::manifest::MANIFEST_VERSION,
+            parents: parents.iter().map(ToString::to_string).collect(),
+            parent_hashes: BTreeMap::new(),
+            key_epoch: 1,
+            at: 0,
+            device: String::new(),
+            device_name: String::new(),
+            upserts: BTreeMap::from([("a.md".into(), placeholder_entry(text))]),
+            deletes: Vec::new(),
+            extra: serde_json::Map::new(),
+        });
+        node.counted = counted;
+        node
+    }
+
+    /// A change this device did take stays taken when the server no longer
+    /// has one of its parents: what it added must not be left to be replaced.
+    #[test]
+    fn a_taken_change_with_a_parent_gone_is_still_disputed() {
+        let graph = BTreeMap::from([
+            ("base".to_string(), delta(&[], "one\n", true)),
+            (
+                "refused".to_string(),
+                delta(&["base", "gone"], "one\ntwo\n", false),
+            ),
+        ]);
+        let mut state = SyncState {
+            snapshot: BTreeMap::from([("a.md".into(), placeholder_entry("one\ntwo\n"))]),
+            ..SyncState::default()
+        };
+        let disputed = keep_as_own(&mut state, &["refused".to_string()], &graph).expect("no error");
+        assert_eq!(disputed.len(), 1);
+        assert!(!state.snapshot.contains_key("a.md"));
+    }
 
     /// A removed device can sign a change that names a parent no server has.
     /// A device that keeps its id must not be stopped by it for good.
