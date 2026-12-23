@@ -619,6 +619,13 @@ pub(super) struct Env {
     pub row_shift: f32,
 }
 
+/// What a screen reader says where the note is, until it can read the note's words.
+fn spoken_note(title: &str) -> String {
+    let title = title.trim();
+    let name = if title.is_empty() { "Your note" } else { title };
+    format!("{name}. Delupad can't read notes aloud yet.")
+}
+
 fn text_placeholder() -> &'static str {
     crate::settings::tr("输入“/”快速插入内容", "Type / to insert content")
 }
@@ -2748,16 +2755,20 @@ impl Editor {
                 });
             }
         }
-        // 阅读位置: the document reopens where it was left. Applied here, after
-        // the rows are known, because the item count is what `scroll_to` clamps
-        // against.
-        if let Some((ix, y)) = self.restore_top.take()
-            && ix < keys.len()
-        {
-            self.page.scroll_to(ListOffset {
+        // 阅读位置: the document reopens where it was left, or at its top when all of it
+        // fits. Applied here, after the rows are known, because the item count is what
+        // `scroll_to` clamps against. A page rebuilt under the reader only keeps its place.
+        let row = |(ix, y): (usize, f32)| {
+            (ix < keys.len()).then(|| ListOffset {
                 item_ix: ix,
                 offset_in_item: px(y),
-            });
+            })
+        };
+        if let Some(top) = self.restore_top.take().and_then(row) {
+            self.page.reopen_at(top);
+        }
+        if let Some(top) = self.keep_top.take().and_then(row) {
+            self.page.scroll_to(top);
         }
         self.items = items;
         self.item_keys = keys;
@@ -3900,6 +3911,11 @@ impl Editor {
             .child(
                 div()
                     .id("editor-page")
+                    // What a screen reader is told of the note: one thing to press (which puts
+                    // the caret in it) until its words can be read. Not an edit box, which it
+                    // could not fill.
+                    .role(Role::Group)
+                    .aria_label(spoken_note(&self.core.doc.title.text))
                     .size_full()
                     // The note's own labels (list numbers, captions) keep the
                     // platform face; the menus over it follow 界面字体.

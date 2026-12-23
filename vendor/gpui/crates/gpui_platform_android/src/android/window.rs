@@ -248,6 +248,8 @@ pub(crate) struct AndroidWindow {
     frame_rate: Cell<super::display::FrameRate>,
     /// What was last sent to the *current* surface; `None` after an attach so it is re-sent.
     frame_rate_sent: Cell<Option<super::display::FrameRate>>,
+    /// delu: a11y-names
+    a11y: RefCell<Option<super::a11y::Accessibility>>,
 }
 
 impl AndroidWindow {
@@ -310,6 +312,7 @@ impl AndroidWindow {
             frame_demand: Arc::new(AtomicBool::new(false)),
             frame_rate: Cell::new(super::display::FrameRate::Idle),
             frame_rate_sent: Cell::new(None),
+            a11y: RefCell::new(None),
             waker: super::android_app().map(|app| app.create_waker()),
             touches: RefCell::new(super::input::TouchTracker::default()),
         }
@@ -1280,6 +1283,21 @@ impl PlatformWindow for AndroidWindow {
 
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.callbacks.borrow_mut().appearance_changed = Some(callback);
+    }
+
+    // delu: a11y-names
+    fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+        match super::a11y::Accessibility::new(callbacks) {
+            Ok(a11y) => *self.a11y.borrow_mut() = Some(a11y),
+            Err(error) => log::warn!("accessibility unavailable: {error:#}"),
+        }
+    }
+
+    fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        let size = self.state.borrow().physical_size;
+        if let Some(a11y) = self.a11y.borrow_mut().as_mut() {
+            a11y.update(tree_update, (f64::from(size.width.0), f64::from(size.height.0)));
+        }
     }
 
     fn draw(&self, scene: &Scene) {

@@ -30,13 +30,21 @@ pub const VAULT_BUDGET_PER_MIN: u32 = 120;
 /// source, never per vault: one holder of a vault id cannot lock the
 /// vault out for its owner.
 pub const BAD_SIG_PER_SOURCE_PER_MIN: u32 = 60;
-/// The body cap for one route: only `PUT …/blobs/{id}` may carry an
-/// envelope (up to [`ADAPTER_BODY_CAP`]); everything else is small.
+/// The body cap for `POST …/epochs`: a key record for the most devices one
+/// vault is expected to hold, in base64.
+pub const EPOCH_BODY_CAP: usize = 256 * 1024;
+
+/// The body cap for one route: `PUT …/blobs/{id}` may carry an envelope (up to
+/// [`ADAPTER_BODY_CAP`]) and `POST …/epochs` a key record (up to
+/// [`EPOCH_BODY_CAP`]); everything else is small.
 #[must_use]
 pub fn body_cap_for(method: &str, path: &str) -> usize {
     let segments: Vec<&str> = segments_of(path);
     if method == "PUT" && segments.len() == 6 && segments[4] == "blobs" {
         return ADAPTER_BODY_CAP;
+    }
+    if method == "POST" && segments.len() == 5 && segments[4] == "epochs" {
+        return EPOCH_BODY_CAP;
     }
     SMALL_BODY_CAP
 }
@@ -399,6 +407,7 @@ mod tests {
             SMALL_BODY_CAP
         );
         assert_eq!(body_cap_for("POST", "/v1/vaults"), SMALL_BODY_CAP);
+        assert_eq!(body_cap_for("POST", "/v1/vaults/v/epochs"), EPOCH_BODY_CAP);
         for (method, suffix) in [
             ("GET", "changes"),
             ("PUT", "blobs/x"),

@@ -1055,6 +1055,18 @@ pub enum Confirm {
     /// 设置 › 关于 → 移除 Delupad 的数据: the sheet's plan and its unchecked option.
     #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
     RemoveData(crate::remove_data::Ask),
+    /// Settings › Sharing › Remove server, with links live on it. `unreachable`: the server did
+    /// not answer, so they cannot be stopped; `asked` are the links it was asked to stop.
+    #[cfg(not(target_family = "wasm"))]
+    RemoveShareServer {
+        live: usize,
+        unreachable: bool,
+        asked: Vec<String>,
+    },
+    #[cfg(not(target_family = "wasm"))]
+    StopAllLinks,
+    #[cfg(not(target_family = "wasm"))]
+    ResetSharing,
 }
 
 /// What to do once the open document is safely on disk (or its changes given up).
@@ -1349,6 +1361,8 @@ pub struct Workspace {
     pub doc_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The Note sheet (⋯ › Note…): Details / Properties / History snapshot (`note_sheet.rs`).
     pub doc_sheet: Option<crate::note_sheet::NoteSheet>,
+    /// The open note's Share panel (⋯ › Share link…).
+    pub(crate) share_panel: Option<crate::share::SharePanel>,
     /// 版本历史 drawer, open for `HistoryView::id`.
     pub history: Option<crate::history::HistoryView>,
     /// A snapshot is on screen: the editor state to put back, and which one.
@@ -1458,6 +1472,8 @@ pub struct Workspace {
     /// Undo or Redo in the document: its next save refreshes the graph without waiting for the
     /// debounce, so the pill never sits on the discarded edit's count.
     pub(crate) graph_undo_pending: bool,
+    /// "Restored that version · Undo" is on screen (`drop_restore_undo`).
+    pub(crate) restore_undo_up: bool,
     /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
     pub(crate) edits: u64,
     /// The `edits` count at which this window last agreed to close or quit
@@ -1846,6 +1862,7 @@ impl Workspace {
                     crate::settings::paper_refresh(cx);
                     // Another window may have typed, sent or thrown away a reply meanwhile.
                     this.reader_keep_drafts(cx);
+                    this.share_retry(cx);
                     // The phone's sync strip may come or go on return.
                     this.sync.native.delu_strip.returned();
                     cx.notify();
@@ -2112,6 +2129,7 @@ impl Workspace {
             doc_sub: None,
             doc_sub_bounds: Rc::new(Cell::new(None)),
             doc_sheet: None,
+            share_panel: None,
             history: None,
             preview: None,
             version_rename: None,
@@ -2166,6 +2184,7 @@ impl Workspace {
             dirty_since: None,
             unsaved: false,
             graph_undo_pending: false,
+            restore_undo_up: false,
             edits: 0,
             close_agreed_at: None,
             save_pulse: None,
@@ -2389,6 +2408,7 @@ impl Workspace {
         self.entries.set(entries);
         self.sort();
         self.refresh_refusals(cx);
+        self.share_retry(cx);
         self.load_page_view();
         if unbound {
             self.bind_listed_row(window, cx);
@@ -2770,6 +2790,7 @@ impl Workspace {
                 w.entries.set(entries);
                 w.sort();
                 w.refresh_refusals(cx);
+                w.share_listed(cx);
                 cx.notify();
             });
         })
@@ -3253,6 +3274,15 @@ impl Workspace {
                             }
                             this.reader.pending_move = Some(moved);
                         }
+                        this.drop_restore_undo(cx);
+                        // The same note typed in another window: its message goes too.
+                        for peer in Self::other_workspaces(cx) {
+                            peer.update(cx, |w, cx| {
+                                if w.current == this.current {
+                                    w.drop_restore_undo(cx);
+                                }
+                            });
+                        }
                         this.reader_changed(window, cx);
                         this.sync_document(window, cx);
                         this.schedule_save(window, cx);
@@ -3370,11 +3400,15 @@ impl Workspace {
             window.focus(&f, cx);
         }
         self.schedule_view_state(cx);
+        if let Some(previous) = self.current.clone().filter(|previous| previous != id) {
+            self.share_left(&previous, cx);
+        }
         if let Some(previous) = &self.current
             && self.document_peers(previous, window, cx).is_empty()
         {
             self.forget_loaded(previous, cx);
         }
+        self.drop_restore_undo(cx);
         self.editor = Some(editor);
         // Another note starts its panel at the top (review Low): the previous
         // note's panel scroll and preview do not carry over. Back/Forward apply
@@ -3410,6 +3444,7 @@ impl Workspace {
         self.doc_sub = None;
         self.outline_sheet = false;
         self.doc_sheet = None;
+        self.close_share_panel(cx);
         self.shell.lib_open = false;
         self.gx.scope.open = false;
         self.gx.more.open = false;
@@ -3603,6 +3638,12 @@ impl Workspace {
         // The Trash keeps it for 30 days and the toast offers 撤销 (Apple Notes
         // asks nothing): no dialog. A document with children goes with them, folder and all.
         let ids = vec![self.row_of(id)];
+        // A note with a link asks first: undo brings back the note, not the link.
+        if !self.share_in(&ids, cx).is_empty() {
+            self.confirm = Some(Confirm::Delete { ids, batch: false });
+            cx.notify();
+            return;
+        }
         let (window, me) = (self.window, cx.entity());
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
@@ -3692,6 +3733,8 @@ impl Workspace {
                 return;
             }
         }
+        // Asked while the files are still there to say which notes they are.
+        let linked = self.share_in(ids, cx);
         let Some(task_guard) = self.store.begin_file_task() else {
             return;
         };
@@ -3806,6 +3849,7 @@ impl Workspace {
                 w.sync_peers(cx, &listed.entries, Some(&listed.trash));
                 w.entries.set(listed.entries);
                 w.trash = listed.trash;
+                w.share_deleted(&linked, &done.deleted, cx);
                 if w.folder_current
                     .as_ref()
                     .is_some_and(|id| done.deleted.contains(id))
@@ -3921,6 +3965,7 @@ impl Workspace {
             || self.search_open
             || self.confirm.is_some()
             || self.doc_sheet.is_some()
+            || self.share_panel.is_some()
             || self.export_md.is_some()
             || self.import_apps.is_some()
             || self.rename.is_some()
@@ -4002,6 +4047,10 @@ impl Workspace {
             self.gx.note_connections = false;
             self.outline_sheet = false;
             self.doc_sheet = None;
+            self.close_share_panel(cx);
+            if let Some(current) = self.current.clone() {
+                self.share_left(&current, cx);
+            }
         }
         // One transient layer at a time (QA3): Settings replaces an open drawer instead of
         // opening behind it, where only the drawer's toggle could reach it.
@@ -4684,6 +4733,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let id = &id;
+        self.share_saved(id, cx);
         self.shell.note_saved_wiki(id, meta.modified, wiki);
         self.graph_saved(cx);
         if std::mem::take(&mut self.graph_undo_pending) {
@@ -4928,6 +4978,8 @@ impl Workspace {
                 }
                 self.spawn_landed_flush(window, cx);
             }
+            // A shared note's waiting change goes now rather than after its pause.
+            self.share_flush(cx);
             #[cfg(not(target_family = "wasm"))]
             self.dsync_background_flush(cx);
         }
@@ -5844,6 +5896,7 @@ impl Workspace {
             || self.confirm.is_some()
             || self.refused_dialog.is_some()
             || self.doc_sheet.is_some()
+            || self.share_panel.is_some()
             || self.export_md.is_some()
             || self.import_apps.is_some()
             || self.preview.is_some()
@@ -6189,6 +6242,7 @@ impl Workspace {
         let outline_sheet = self.render_outline_sheet(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
         let doc_sheet = self.render_note_sheet(window, cx);
+        let share_panel = self.render_share_panel(window, cx);
         let history = self.render_history(window, cx);
         let dsync_dialog = self.dsync_overlay(window, cx);
         let epoch_prompt = self.epoch_prompt_layer(window, cx);
@@ -6196,6 +6250,7 @@ impl Workspace {
         self.dialog_focus.sync(
             self.export_md.is_some()
                 || self.doc_sheet.is_some()
+                || self.share_panel.is_some()
                 || self.import_apps.is_some()
                 || self.refused_dialog.is_some()
                 || self.guide.is_some()
@@ -6991,6 +7046,7 @@ impl Workspace {
                 if ev.keystroke.key == "escape"
                     && !w.doc_menu
                     && w.doc_sheet.is_none()
+                    && w.share_panel.is_none()
                     && w.history.is_none()
                     && w.escape_to_page(window, cx)
                 {
@@ -6999,6 +7055,12 @@ impl Workspace {
                     return;
                 }
                 // One layer at a time, as in the editor's capture handler below.
+                if ev.keystroke.key == "escape" && w.share_panel.is_some() {
+                    w.close_share_panel(cx);
+                    w.esc_spend();
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape" && w.doc_sheet.is_some() {
                     w.close_note_sheet(cx);
                     w.esc_spend();
@@ -7047,6 +7109,12 @@ impl Workspace {
                     }
                     if w.outline_sheet {
                         w.close_outline_sheet(cx);
+                        w.esc_spend();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.share_panel.is_some() {
+                        w.close_share_panel(cx);
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -7339,6 +7407,7 @@ impl Workspace {
             .children(doc_menu)
             .children(nav_menu)
             .children(doc_sheet)
+            .children(share_panel)
             .children(dsync_dialog)
             .children(epoch_prompt)
             .children(trash_menu)

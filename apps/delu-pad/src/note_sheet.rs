@@ -703,14 +703,50 @@ fn compact_sheet(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
+    let content = vec![tab_bar(tab, cx), body];
+    bottom_sheet(
+        SheetIds {
+            sheet: "note-sheet",
+            close: "note-sheet-close",
+            mask: "note-sheet-mask",
+        },
+        crate::settings::tr("文档信息", "Note").into(),
+        content,
+        Workspace::close_note_sheet,
+        true,
+        window,
+        cx,
+    )
+}
+
+/// What tests find a bottom sheet's parts by.
+#[derive(Clone, Copy)]
+pub(crate) struct SheetIds {
+    pub sheet: &'static str,
+    pub close: &'static str,
+    pub mask: &'static str,
+}
+
+/// A titled sheet rising from the bottom edge, with a ✕ and a veil that closes it. `tall`: it
+/// takes the height of a sheet that scrolls, rather than its content's.
+pub(crate) fn bottom_sheet(
+    ids: SheetIds,
+    title: SharedString,
+    content: Vec<AnyElement>,
+    on_close: fn(&mut Workspace, &mut Context<Workspace>),
+    tall: bool,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
     let vh = f32::from(crate::window_frame::content(window).size.height);
     let vw = f32::from(crate::window_frame::content(window).size.width);
     let inner = div()
-        .id("note-sheet")
-        .debug_selector(|| "note-sheet".into())
+        .id(ids.sheet)
+        .debug_selector(move || ids.sheet.into())
         .relative()
         .w(px(vw))
-        .h(px(vh * 0.85))
+        .max_h(px(vh * 0.85))
+        .when(tall, |d| d.h(px(vh * 0.85)))
         .flex()
         .flex_col()
         .bg(crate::design::color::popover())
@@ -740,30 +776,25 @@ fn compact_sheet(
                 .flex()
                 .items_center()
                 .justify_between()
+                .child(div().text_size(px(16.)).line_height(px(20.)).child(title))
                 .child(
-                    div()
-                        .text_size(px(16.))
-                        .line_height(px(20.))
-                        .child(crate::settings::tr("文档信息", "Note")),
-                )
-                .child(
-                    crate::design::Button::ghost("note-sheet-close")
-                        .debug_selector(|| "note-sheet-close".into())
+                    crate::design::Button::ghost(ids.close)
+                        .debug_selector(move || ids.close.into())
                         .sized(crate::design::ButtonSize::Sm)
                         .icon("x")
-                        .on_click(cx.listener(|w, _, _, cx| w.close_note_sheet(cx))),
+                        .aria_label("Close")
+                        .on_click(cx.listener(move |w, _, _, cx| on_close(w, cx))),
                 ),
         )
-        .child(tab_bar(tab, cx))
-        .child(body)
+        .children(content)
         .child(
             div()
                 .flex_none()
                 .h(px(crate::delu_mobile::insets::foot(12.))),
         );
     let scrim = div()
-        .id("note-sheet-mask")
-        .debug_selector(|| "note-sheet-mask".into())
+        .id(ids.mask)
+        .debug_selector(move || ids.mask.into())
         .absolute()
         .inset_0()
         .occlude()
@@ -771,7 +802,7 @@ fn compact_sheet(
         .round_window()
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|w, _, _, cx| w.close_note_sheet(cx)),
+            cx.listener(move |w, _, _, cx| on_close(w, cx)),
         );
     div()
         .absolute()

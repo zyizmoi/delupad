@@ -641,6 +641,9 @@ fn prepaint_view(
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && !window.dirty_views.contains(&entity_id)
                     && !window.refreshing
+                    // delu: a11y-names — a replayed view pushes no nodes, so it would drop out of
+                    // the accessibility tree for as long as it stays cached.
+                    && !window.a11y.is_active()
                 {
                     #[cfg(feature = "render-counts")]
                     crate::render_counts::reuse(entity_id); // delu:

@@ -459,6 +459,7 @@ impl Workspace {
             .child(
                 crate::ui::header_icon("trash-search", "search")
                     .has_popup()
+                    .aria_label("Search")
                     .tip_label(
                         crate::shortcuts::keys(crate::settings::text("搜索(⌘ + J)")).into(),
                         crate::ui::TipSide::Below,
@@ -597,6 +598,7 @@ impl Workspace {
             let more = Button::ghost(SharedString::from(slot.clone()))
                 .sized(ButtonSize::Xs)
                 .icon("ellipsis")
+                .aria_label(format!("More for {title}"))
                 .has_popup()
                 .selected(menu_open)
                 .relative()
@@ -927,6 +929,11 @@ impl Workspace {
             Button::ghost(id)
                 .sized(ButtonSize::Xs)
                 .icon(ic)
+                .aria_label(if ic == "minus" {
+                    "Fewer days"
+                } else {
+                    "More days"
+                })
                 .disabled(!on)
                 .on_click(set(n, false))
         };
@@ -1293,6 +1300,18 @@ impl Workspace {
             Confirm::AddFolder(ask) => self.add_asked_folder(ask, window, cx),
             #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
             Confirm::RemoveData(ask) => self.remove_data(ask, cx),
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::RemoveShareServer {
+                unreachable: true,
+                asked,
+                ..
+            } => self.share_remove_server(&asked, cx),
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::RemoveShareServer { live, .. } => self.share_stop_and_remove(live, cx),
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::StopAllLinks => self.share_stop_all(cx),
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::ResetSharing => self.share_reset(cx),
         }
         cx.notify();
     }
@@ -1351,6 +1370,16 @@ impl Workspace {
                 })
                 .unwrap_or_default()
         };
+        // Links that a delete would stop, one each.
+        let links = match c {
+            Confirm::Delete { ids, .. } => self
+                .share_in(ids, cx)
+                .into_iter()
+                .map(|(_, link)| link)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            _ => 0,
+        };
         let (title, body, action, danger) = match c {
             Confirm::Delete { ids, batch } => (
                 if *batch || ids.len() > 1 { crate::localized_count!(ids.len(), "是否删除所选的 {} 项？", "Delete the {} selected item?", "Delete the {} selected items?", ids.len()) } else { crate::localized_format!("是否删除： {}？", "Delete {}?", title_of(&ids[0])) },
@@ -1362,13 +1391,24 @@ impl Workspace {
                     else { crate::localized_format!("删除的内容将进入回收站，{} 天后自动彻底删除", "Moved to Trash, then deleted for good after {} days.", days) };
                     // A folder that is (or holds) a top-level folder of its own (workspaces.md 2.6): it leaves the sidebar too.
                     let dirs: Vec<std::path::PathBuf> = ids.iter().filter(|id| self.entries.iter().any(|e| e.id == **id && e.meta.folder.is_some())).filter_map(|id| self.store.folder_dir(Some(id))).collect();
+                    // Said first: it is the part that Undo does not bring back.
+                    let body = match links {
+                        0 => body,
+                        1 if ids.len() == 1 && m == 0 => format!("This note has a link. Deleting it stops the link; if you are offline, it stops when you are online again. Undo brings the note back, not the link. {body}"),
+                        1 => format!("1 of these notes has a link. Deleting it stops the link; if you are offline, it stops when you are online again. Undo brings the note back, not the link. {body}"),
+                        n => format!("{n} of these notes have links. Deleting them stops the links; if you are offline, they stop when you are online again. Undo brings the notes back, not the links. {body}"),
+                    };
                     match self.store.tops_within(&dirs).as_slice() {
                         [] => body,
                         [(_, name)] => format!("{} {}", crate::localized_format!("「{}」也是侧栏里的一个顶层文件夹，会一起从侧栏移除。", "“{}” is also a top-level folder in the sidebar and leaves it too.", name), body),
                         more => format!("{} {}", crate::localized_count!(more.len(), "其中有 {} 个也是侧栏里的顶层文件夹，会一起从侧栏移除。", "{} of them is also a top-level folder in the sidebar and leaves it too.", "{} of them are also top-level folders in the sidebar and leave it too.", more.len()), body),
                     }
                 },
-                crate::settings::text("删除"),
+                match links {
+                    0 => crate::settings::text("删除"),
+                    1 => "Delete and stop link",
+                    _ => "Delete and stop links",
+                },
                 true,
             ),
             Confirm::Restore(_) => (crate::settings::text("确认恢复？").to_string(), crate::settings::text("确认后将恢复至原位置").to_string(), crate::settings::text("恢复"), false),
@@ -1465,6 +1505,53 @@ impl Workspace {
                 crate::settings::text("重试"),
                 false,
             ),
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::RemoveShareServer { live, unreachable: false, .. } => (
+                "Remove the server?".to_string(),
+                match live {
+                    1 => "1 link is live on it. Adding the same server again brings the list back.".to_string(),
+                    n => format!("{n} links are live on it. Adding the same server again brings the list back."),
+                },
+                // Named with its number below.
+                "",
+                false,
+            ),
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::RemoveShareServer { unreachable: true, .. } => (
+                "Remove the server?".to_string(),
+                "It cannot be reached, so its links cannot be stopped now. Remove it and they stay live.".to_string(),
+                "Remove and leave links live",
+                true,
+            ),
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::StopAllLinks => (
+                "Stop all links?".to_string(),
+                "Nobody can open them after this. You cannot undo it.".to_string(),
+                "Stop all",
+                true,
+            ),
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::ResetSharing => (
+                "Reset sharing?".to_string(),
+                self.share_reset_says(cx),
+                "Reset",
+                true,
+            ),
+        };
+        let action: SharedString = match c {
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::RemoveShareServer {
+                live: 1,
+                unreachable: false,
+                ..
+            } => "Stop 1 link and remove".into(),
+            #[cfg(not(target_family = "wasm"))]
+            Confirm::RemoveShareServer {
+                live,
+                unreachable: false,
+                ..
+            } => format!("Stop {live} links and remove").into(),
+            _ => action.into(),
         };
         // The wide sheets: a long body (a save error, a migration, the data removal).
         #[cfg(any(target_family = "wasm", target_os = "android"))]
@@ -1479,6 +1566,10 @@ impl Workspace {
                 | Confirm::CommentSaveFailed
                 | Confirm::Migrate(_)
                 | Confirm::RemoveData(_)
+                | Confirm::RemoveShareServer {
+                    unreachable: false,
+                    ..
+                }
         );
         // The focus goes to the button ↩ answers (`autofocus`): 取消 on one that deletes or empties (Radix's
         // AlertDialog focuses Cancel), so a stray ↩ never throws anything away; the action on the others.
@@ -1512,11 +1603,13 @@ impl Workspace {
             .title(title)
             .description(body)
             .footer(
+                // Buttons that do not fit the card (long labels, a small window) take a second row.
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
+                    .justify_end()
                     .gap(px(8.))
-                    .child(div().flex_1())
                     .child(
                         Button::outline("confirm-cancel")
                             .debug_name("confirm-cancel")
@@ -1563,6 +1656,30 @@ impl Workspace {
                                     w.resolve_save_failed(false, window, cx);
                                 })),
                         )
+                    })
+                    .map(|d| {
+                        #[cfg(not(target_family = "wasm"))]
+                        let d = d.when(
+                            matches!(
+                                c,
+                                Confirm::RemoveShareServer {
+                                    unreachable: false,
+                                    ..
+                                }
+                            ),
+                            |d| {
+                                d.child(
+                                    Button::outline("confirm-leave-links")
+                                        .debug_name("confirm-leave-links")
+                                        .label("Remove and leave links live")
+                                        .on_click(cx.listener(|w, _, _, cx| {
+                                            w.confirm = None;
+                                            w.share_remove_server(&[], cx);
+                                        })),
+                                )
+                            },
+                        );
+                        d
                     })
                     .child(ok.on_click(cx.listener(|w, _, window, cx| w.confirm_ok(window, cx)))),
             );

@@ -1057,6 +1057,7 @@ impl Workspace {
                     .children(many.then(|| {
                         div()
                             .id("voice-next-spot")
+                            .aria_label("Next place")
                             .cursor_pointer()
                             .child(crate::design::icon("dl-refresh", 16., c(Token::Ink3)))
                             .on_click(cx.listener(|w, _, _, cx| {

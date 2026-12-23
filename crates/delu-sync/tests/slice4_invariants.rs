@@ -1167,8 +1167,10 @@ fn raw_remove(
 ) {
     let path = format!("/v1/vaults/{vault_id}/epochs");
     let body = format!(
-        r#"{{"epoch":2,"remove":["{fingerprint}"],"record":"{}"}}"#,
-        b64(&[1; 40])
+        r#"{{"epoch":2,"remove":["{fingerprint}"],"record":"{}","keep":["{}"],"after":{}}}"#,
+        b64(&[1; 40]),
+        delu_crypt::device_fingerprint_text(&identity.ed_pub()),
+        u64::MAX,
     )
     .into_bytes();
     let nonce = [9u8; 16];
@@ -1297,6 +1299,7 @@ fn put_manifest(
         body.as_bytes(),
     )
     .unwrap();
+    let (sealed, _) = delu_crypt::sign_change(&identity.signing, vault_id, blob, sealed).unwrap();
     raw_put(h, identity, vault_id, blob, &sealed, now(h));
 }
 
@@ -2910,6 +2913,7 @@ fn n9_fold_memory_budget_at_reference_size() {
         device: "d".into(),
         device_name: "Laptop".into(),
         parents: vec![],
+        parent_hashes: BTreeMap::new(),
         files,
         roster: vec![],
         extra: serde_json::Map::new(),
@@ -2921,6 +2925,7 @@ fn n9_fold_memory_budget_at_reference_size() {
         let delta = DeltaManifest {
             v: 1,
             parents: vec![format!("{parent_n:026}")],
+            parent_hashes: BTreeMap::new(),
             key_epoch: 1,
             at,
             device: "d".into(),
@@ -4650,6 +4655,7 @@ fn rm8_merge_parents_taken_in_id_order() {
         device: "d".into(),
         device_name: "D".into(),
         parents,
+        parent_hashes: BTreeMap::new(),
         files: f,
         roster: vec![],
         extra: serde_json::Map::new(),
@@ -4668,6 +4674,7 @@ fn rm8_merge_parents_taken_in_id_order() {
     let merge = DeltaManifest {
         v: 1,
         parents: vec![id(2), id(1)],
+        parent_hashes: BTreeMap::new(),
         key_epoch: 1,
         at: 5,
         device: "d".into(),

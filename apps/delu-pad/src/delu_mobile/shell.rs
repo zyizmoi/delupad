@@ -518,6 +518,7 @@ impl Workspace {
             let record = (slot.clone(), self.more_bounds.clone());
             let more = div()
                 .id(gpui::SharedString::from(format!("tr-more-{id}")))
+                .aria_label(format!("More for {label}"))
                 // tests find the button by it
                 .when(cfg!(test), |d| {
                     let name = format!("tr-more-{id}");
@@ -1110,6 +1111,11 @@ impl Workspace {
                         let fold_id = r.id.clone();
                         let lead = div()
                             .id(gpui::SharedString::from(format!("fold-{}", r.id)))
+                            .aria_label(format!(
+                                "{} {}",
+                                if r.open { "Fold" } else { "Unfold" },
+                                r.title
+                            ))
                             .when(cfg!(test), |d| d.debug_selector(|| "folder-fold".into()))
                             .flex()
                             .items_center()
@@ -1420,6 +1426,7 @@ impl Workspace {
             .child(crate::design::focus::focusable(
                 div()
                     .id("lib-folder")
+                    .aria_label("New folder")
                     .debug_selector(|| "lib-folder".into())
                     .size(px(48.))
                     .flex_none()
@@ -1534,6 +1541,7 @@ impl Workspace {
             .child(crate::design::focus::focusable(
                 div()
                     .id("lib-settings")
+                    .aria_label("Settings")
                     .debug_selector(|| "lib-settings".into())
                     .size(px(48.))
                     .flex()
@@ -1706,6 +1714,7 @@ impl Workspace {
                 crate::design::focus::focusable(
                     div()
                         .id("sb-settings")
+                        .aria_label("Settings")
                         .debug_selector(|| "sb-settings".into())
                         // Its click opens a page with a bar of its own: never the bar's press.
                         .no_drag()
@@ -1827,6 +1836,7 @@ impl Workspace {
                 .child(crate::design::focus::focusable(
                     div()
                         .id("sb-settings")
+                        .aria_label("Settings")
                         .debug_selector(|| "sb-settings".into())
                         .size(px(48.))
                         .flex()
@@ -2529,6 +2539,12 @@ impl Workspace {
                             crate::design::focus::focusable(
                                 div()
                                     .id("phone-count")
+                                    // a face and a number: neither says what it opens
+                                    .aria_label(match count {
+                                        0 => "Comments".to_owned(),
+                                        1 => "1 comment".to_owned(),
+                                        n => format!("{n} comments"),
+                                    })
                                     .when(cfg!(test), |d| d.debug_selector(|| "phone-count".into()))
                                     .no_drag()
                                     .overflow_hidden()
@@ -2580,8 +2596,15 @@ impl Workspace {
                             )
                         }),
                     )
+                    .children(
+                        self.current
+                            .clone()
+                            .is_some_and(|id| self.share_marked(&id, cx))
+                            .then(|| crate::delu_shell::share_mark(48., cx)),
+                    )
                     .child(
                         crate::ui::header_icon("doc-more", "dots")
+                            .aria_label("More")
                             .debug_selector(|| "doc-more".into())
                             .size(px(48.))
                             .relative()

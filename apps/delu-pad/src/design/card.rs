@@ -153,6 +153,7 @@ impl RenderOnce for Item {
             disabled,
             actions,
         } = self;
+        let field = title.clone();
         let words = if disabled {
             color::disabled()
         } else {
@@ -190,6 +191,7 @@ impl RenderOnce for Item {
         });
         let caller = std::mem::take(d.style());
         let mut d = d
+            .a11y_field(field)
             .w_full()
             .px(px(g.item_px))
             .py(px(g.item_py))

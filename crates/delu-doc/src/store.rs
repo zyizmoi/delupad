@@ -473,13 +473,27 @@ pub struct TrashEntry {
 /// The 回收站 is emptied after 30 days.
 pub const TRASH_DAYS: u64 = 30;
 
+/// The part of a file's front matter a person wrote: LF line ends, without Delupad's own
+/// `delu-id:` and `delu-title:`; empty when nothing else is left. What a
+/// [`TypedFront`](crate::model::TypedFront) is made of.
+pub fn own_front(front: &str) -> String {
+    let own = ["delu-id", "delu-title"]
+        .iter()
+        .fold(front.replace("\r\n", "\n"), |f, key| {
+            delu_md::frontmatter_remove(&f, key)
+        });
+    if own.trim().is_empty() {
+        String::new()
+    } else {
+        own
+    }
+}
+
 /// The front matter to write where `typed` applies to what the file holds (`front`), Delupad's
 /// `delu-id:` kept; None: the file keeps its own (it says so already, or another writer's is there).
 fn typed_front(front: &str, typed: &crate::model::TypedFront, crlf: bool) -> Option<String> {
     let unix = front.replace("\r\n", "\n");
-    let own = ["delu-id", "delu-title"]
-        .iter()
-        .fold(unix.clone(), |f, key| delu_md::frontmatter_remove(&f, key));
+    let own = own_front(front);
     let (own, now) = (own.trim_end(), typed.now.trim_end());
     if own == now || !(own.is_empty() || own == typed.was.trim_end()) {
         return None;
@@ -757,6 +771,12 @@ impl ParsedMap {
     fn get(&self, id: &str, now: Option<Stamp>) -> Option<&Parsed> {
         let (modified, len, parsed) = self.0.get(id)?;
         (now == Some((*modified, *len))).then_some(parsed)
+    }
+
+    /// `id`'s entry whatever its file says now: for picking candidates only
+    /// (`Store::may_carry_note_id`).
+    fn listed(&self, id: &str) -> Option<&Parsed> {
+        self.0.get(id).map(|(_, _, parsed)| parsed)
     }
 
     fn insert(&mut self, id: String, (modified, len): Stamp, parsed: Parsed) {
@@ -1512,10 +1532,11 @@ pub(crate) fn write_atomic_with(
         // (where the folder will not open or flush, the rename is left as
         // far as it went). Elsewhere (wasm) there is no folder to sync.
         #[cfg(windows)]
-        if sync_dir && let Some(parent) = path.parent() {
-            if let Ok(dir) = crate::vfs::File::open(parent) {
-                let _ = sync_file(&dir, flush);
-            }
+        if sync_dir
+            && let Some(parent) = path.parent()
+            && let Ok(dir) = crate::vfs::File::open(parent)
+        {
+            let _ = sync_file(&dir, flush);
         }
         #[cfg(not(any(unix, windows)))]
         let _ = sync_dir;
@@ -6493,6 +6514,13 @@ impl Store {
         self.parse_doc(id, &self.read_doc_text(id)?)
     }
 
+    /// [`Self::load`] with the file text it was parsed from: one read, so the two agree.
+    pub fn load_with_text(&self, id: &str) -> Result<(String, Document)> {
+        let text = self.read_doc_text(id)?;
+        let doc = self.parse_doc(id, &text)?;
+        Ok((text, doc))
+    }
+
     /// Only opening an editor establishes a new save baseline; previews must
     /// not hide external changes from an already open editor.
     pub fn load_for_edit(&self, id: &str, shared: bool) -> Result<Document> {
@@ -7419,6 +7447,25 @@ impl Store {
             .is_empty()
     }
 
+    /// Whether the 回收站 holds a Markdown file whose note id is `note`. Links are not followed.
+    pub fn note_in_trash(&self, note: &str) -> bool {
+        fn holds(page: &Path, note: &str) -> bool {
+            let Ok(kind) = page.fs_symlink_metadata() else {
+                return false;
+            };
+            if kind.is_dir() {
+                crate::vfs::read_dir(page)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|e| holds(&e.path(), note))
+            } else {
+                kind.is_file() && note_id_in(page).as_deref() == Some(note)
+            }
+        }
+        holds(&self.internal().join("trash"), note)
+    }
+
     /// Sets (or, with `None`, removes) a Markdown note's `delu-id:` — the
     /// reader's durable note identity, the only frontmatter key that is
     /// ours — touching nothing else in the
@@ -7522,6 +7569,15 @@ impl Store {
         };
         crate::vfs::metadata(&path)
             .is_ok_and(|m| m.modified().is_ok_and(|t| t == want.0) && m.len() == want.1)
+    }
+
+    /// Whether `id`'s file may carry the note id `note`, by what `list` last read and with no
+    /// look at the disk: false only when that reading had another id or none. It picks
+    /// candidates out of a large library; [`Self::cached_note_id`] or the file itself says.
+    pub fn may_carry_note_id(&self, id: &str, note: &str) -> bool {
+        self.parsed
+            .listed(id)
+            .is_none_or(|p| p.delu_id.as_deref() == Some(note))
     }
 
     /// The note's `delu-id:` from the parsed cache: `None` (outer) when
@@ -10679,6 +10735,97 @@ mod tests {
         );
     }
 
+    /// Every snapshot, and its label and pin, `secs` older: a pause, without a clock.
+    fn pause(lib: &Lib, id: &str, secs: u64) {
+        let dir = lib.0.join(".delu/library/history").join(id);
+        for e in crate::vfs::read_dir(&dir).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some((ms, rest)) = name.split_once('-') else {
+                continue;
+            };
+            let ms: u64 = ms.parse().unwrap();
+            let older = format!("{:013}-{rest}", ms - secs * 1000);
+            crate::vfs::rename(e.path(), dir.join(older)).unwrap();
+        }
+    }
+
+    /// Notes must be recoverable: the first change after a pause keeps the text
+    /// from before it, whatever was kept earlier. The text now in the note is
+    /// not a version, so one edit after the first text makes one entry.
+    #[test]
+    fn an_edit_after_a_pause_keeps_the_text_from_before_it() {
+        let lib = Lib::new("edit-after-pause");
+        let mut s = lib.open();
+        let parse = |body: &str| crate::markdown::parse_file(body, "Note", None);
+        let id = s.create_markdown(&parse(""), "").unwrap();
+        let file = lib.0.join("Note.md");
+        let read = || crate::vfs::read_to_string(&file).unwrap();
+        let kept = |s: &Store| -> Vec<String> {
+            s.versions(&id)
+                .iter()
+                .map(|v| s.version_text(&id, &v.name).unwrap())
+                .collect()
+        };
+        s.load_for_edit(&id, false).unwrap();
+        // The first text, a pause, more: one version, the first text.
+        s.save_editor(&id, &parse("First.\n")).unwrap();
+        let first = read();
+        s.save_editor(&id, &parse("First. Second.\n")).unwrap();
+        assert_eq!(kept(&s), std::slice::from_ref(&first));
+        // Typing on within five minutes of that version adds none.
+        s.save_editor(&id, &parse("First. Second. Third.\n"))
+            .unwrap();
+        assert_eq!(kept(&s), std::slice::from_ref(&first));
+        // A pause longer than five minutes: the text from before the next change.
+        pause(&lib, &id, crate::versions::MIN_INTERVAL + 1);
+        let before_pause = read();
+        s.save_editor(&id, &parse("First. Second. Third. Fourth.\n"))
+            .unwrap();
+        assert_eq!(kept(&s), [before_pause, first]);
+    }
+
+    /// Restore this version, then Undo and Redo: the file is byte for byte the
+    /// note from before, and then the version again, properties and all.
+    #[test]
+    fn a_restore_is_undone_properties_and_all() {
+        for (was, now) in [
+            (
+                "---\nstatus: draft\n---\n\n",
+                "---\nstatus: sent\ntags: [a]\n---\n\n",
+            ),
+            ("", "---\nstatus: sent\n---\n\n"),
+            ("---\nstatus: draft\n---\n\n", ""),
+            ("", ""),
+        ] {
+            let lib = Lib::new("restore-undo");
+            let mut s = lib.open();
+            let d = crate::markdown::parse_file("Old words.\n", "Note", None);
+            let id = s.create_markdown(&d, was).unwrap();
+            let file = lib.0.join("Note.md");
+            let read = || crate::vfs::read_to_string(&file).unwrap();
+            let old = read();
+            assert!(s.save_version_now(&id).unwrap());
+            let name = s.versions(&id)[0].name.clone();
+            let new = format!("{now}New words.\n");
+            s.replace_text(&id, &new, &old).unwrap();
+
+            let mut core = crate::editor::core::Core::new(s.load_for_edit(&id, false).unwrap());
+            let before = own_front(&s.front_matter_of(&id));
+            let restored = s.restore_version(&id, &name).unwrap();
+            s.save(&id, &restored).unwrap();
+            core.restore_document(restored, before, own_front(&s.front_matter_of(&id)));
+            assert_eq!(read(), old, "{was:?} {now:?}");
+
+            assert!(core.undo());
+            s.save_editor(&id, &core.doc).unwrap();
+            assert_eq!(read(), new, "undone: {was:?} {now:?}");
+
+            assert!(core.redo());
+            s.save_editor(&id, &core.doc).unwrap();
+            assert_eq!(read(), old, "redone: {was:?} {now:?}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn replace_text_failed_write_leaves_the_old_file() {
@@ -11322,6 +11469,65 @@ mod tests {
             crate::markdown::parse_file(held, "Note？", None).title.text,
             "Note?"
         );
+    }
+
+    /// A share link stops when its note is in the Trash and not otherwise, so the two must be
+    /// told apart by the note id.
+    #[test]
+    fn a_trashed_note_is_found_by_its_note_id() {
+        let note = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let text = format!("---\ndelu-id: {note}\n---\n\nBody words.\n");
+        let (_lib, mut s) = lib_with("trash-note-id", &[("Note.md", text.as_str())]);
+        let id = id_of(&mut s, "Note.md");
+        let (read, doc) = s.load_with_text(&id).unwrap();
+        assert_eq!(read, text);
+        assert!(!doc.blocks.is_empty());
+        assert!(!s.note_in_trash(note), "still in the library");
+        s.delete(&id, None).unwrap();
+        assert!(s.note_in_trash(note));
+        assert!(!s.note_in_trash("01BX6F3KP00000000000000000"));
+        s.restore(&id).unwrap();
+        let id = id_of(&mut s, "Note.md");
+        assert!(s.may_carry_note_id(&id, note));
+        assert!(!s.may_carry_note_id(&id, "01BX6F3KP00000000000000000"));
+        assert!(
+            s.may_carry_note_id("never-listed", note),
+            "unknown is looked at"
+        );
+        assert!(!s.note_in_trash(note));
+    }
+
+    /// A duplicate is a note of its own. With the original's `delu-id:` the two would be one note
+    /// to its comments and to a share link.
+    #[test]
+    fn a_duplicate_does_not_carry_the_note_id() {
+        let note = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        for (name, front, kept) in [
+            (
+                "dup-own-id",
+                format!("tags: [x]\ndelu-id: {note}\n"),
+                "tags: [x]",
+            ),
+            (
+                "dup-legacy-id",
+                format!("tags: [y]\nid: {note}\n"),
+                "tags: [y]",
+            ),
+            ("dup-their-id", "id: mine-7\n".to_owned(), "id: mine-7"),
+        ] {
+            let text = format!("---\n{front}---\n\nBody words.\n");
+            let (_lib, mut s) = lib_with(name, &[("Note.md", text.as_str())]);
+            let id = id_of(&mut s, "Note.md");
+            let copy = s.duplicate(&id, "Copy").unwrap();
+            let copied = std::fs::read_to_string(s.file_path(&copy).unwrap()).unwrap();
+            assert!(!copied.contains(note), "{copied}");
+            assert!(
+                copied.contains(kept) && copied.contains("Body words."),
+                "{copied}"
+            );
+            let original = std::fs::read_to_string(s.file_path(&id).unwrap()).unwrap();
+            assert_eq!(original, text);
+        }
     }
 
     /// The reader's `id:` splice: only that line changes, the editor's next

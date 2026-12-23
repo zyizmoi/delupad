@@ -8,6 +8,7 @@
 //! | `guard <name>` | a repo gate: `brand`, `build-paths [--deny text] <files or folders>`, `network`, `no-dev-keys [--web [--web-built]] [files]`, `no-keychain-dev`, `no-hotpatch`, `no-perf-hud`, `no-voice`, `no-trial-ledger`, `patches`, `secrets [--staged] [files]`, `version`, `size`, `screenshots`, `english`, `no-nucleo` |
 //! | `fmt [--check]` | rustfmt over the tracked .rs files outside vendor/ (works in nested worktrees, unlike cargo fmt --all) |
 //! | `core-wasm <build\|clippy>` | the core crates for wasm32-unknown-unknown |
+//! | `windows-clippy` | Clippy of the app for Windows, from a host without the Windows SDK |
 //! | `vendor <sync\|check\|save\|refresh>` | the vendored GPUI tree (vendor/PATCHES.md) |
 //! | `links` | every relative link in a tracked Markdown file resolves |
 //! | `shot <name>` | one picture tool (an ignored test that writes PNGs when its variable is set) |
@@ -23,6 +24,7 @@ mod shot;
 mod test_affected;
 mod util;
 mod vendor;
+mod windows;
 
 use anyhow::{Result, bail};
 
@@ -44,11 +46,12 @@ fn run(args: &[String]) -> Result<()> {
         Some("fmt") => fmt::run_fmt(rest),
         Some("core-wasm") => core_wasm::run(rest),
         Some("vendor") => vendor::run(rest),
+        Some("windows-clippy") => windows::run(rest),
         Some("links") => links::run(),
         Some("shot") => shot::run(rest),
         Some("test-affected") => test_affected::run_affected(rest),
         _ => bail!(
-            "usage: cargo xtask <guard <brand|build-paths|network|no-dev-keys|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-test-flush|no-voice|no-trial-ledger|patches|secrets|version|size|screenshots|english|no-nucleo> | fmt [--check] | core-wasm <build|clippy> | vendor <sync|check|save|refresh> | links | test-affected [--base <ref>] [--dry-run] [--no-doc] [--profile <name>] [-- <nextest args>] | shot <note-page|dsync|ai-settings|tone-sheet|state-word|narrow-reading|mermaid-dump>>"
+            "usage: cargo xtask <guard <brand|build-paths|network|no-dev-keys|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-test-flush|no-voice|no-trial-ledger|patches|secrets|version|size|screenshots|english|no-nucleo> | fmt [--check] | core-wasm <build|clippy> | windows-clippy | vendor <sync|check|save|refresh> | links | test-affected [--base <ref>] [--dry-run] [--no-doc] [--profile <name>] [-- <nextest args>] | shot <note-page|dsync|ai-settings|tone-sheet|state-word|narrow-reading|mermaid-dump>>"
         ),
     }
 }

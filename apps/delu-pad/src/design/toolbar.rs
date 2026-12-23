@@ -184,6 +184,11 @@ impl RenderOnce for Toggle {
             } else {
                 super::focus::touch_target(d)
             };
+            // what a screen reader is told; it is named by the tooltip, else by its label
+            let d = d
+                .role(Role::Button)
+                .aria_toggled(pressed.into())
+                .aria_disabled(disabled);
             d.flex_none()
                 .h(px(h))
                 .min_w(px(h))

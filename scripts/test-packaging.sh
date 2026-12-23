@@ -7,7 +7,14 @@ export PATH="$HOME/.cargo/bin:$PATH"
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/delu-packaging-test.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+# The build-folder links the runs below leave in /tmp (scripts/lib/build-paths.sh) go with the work folder.
+cleanup() {
+  for l in "/tmp/delupad-$(id -u)"/*; do
+    case $(readlink "$l") in "$work"/* | "$(cd "$work" && pwd -P)"/*) rm -f "$l" ;; esac
+  done
+  rm -rf "$work"
+}
+trap cleanup EXIT
 fail() { echo "test-packaging: FAIL: $*" >&2; exit 1; }
 pass() { echo "test-packaging: ok: $*"; }
 # Nothing a caller exported may change what the scripts decide.
@@ -223,6 +230,27 @@ case $twice in
 esac
 pass "delu_remap_paths is idempotent and gives the C compilers one quoted word per prefix"
 
+# Strings no remap reaches name OUT_DIR (vendored OpenSSL's engines and modules folders), so the build folder is
+# named by a link outside the home folder, its files in the target directory. A caller's own choice is kept.
+folder() {
+  env -u CARGO_BUILD_BUILD_DIR -u CARGO_TARGET_DIR -u DELU_REMAP_PATHS HOME="$work/machome" "$@" bash -c '
+    . "$1/scripts/lib/build-paths.sh"
+    delu_remap_paths "$2" 2>/dev/null &&
+      printf "%s\n%s\n" "$CARGO_BUILD_BUILD_DIR" "$(cd "$CARGO_BUILD_BUILD_DIR" 2>/dev/null && pwd -P)"
+  ' _ "$root" "$mac"
+}
+neutral=$(folder)
+case $neutral in
+  "/tmp/delupad-$(id -u)/"*[0-9]$'\n'"$(cd "$mac" && pwd -P)/target/build-dir") ;;
+  *) fail "build-paths.sh: the build folder is not a neutral link into the target directory: $neutral" ;;
+esac
+[ "$(folder)" = "$neutral" ] || fail "build-paths.sh: a second run names another build folder, so it would rebuild"
+case $(folder CARGO_BUILD_BUILD_DIR=/chosen) in
+  "/chosen") ;;
+  *) fail "build-paths.sh: a build folder the caller set was replaced" ;;
+esac
+pass "delu_remap_paths names the build folder neutrally and keeps its files in the target directory"
+
 # --clang (the NDK): the C maps go in the driver's environment and not in CFLAGS, where a library that records its
 # compiler line (OpenSSL) would carry the paths. A folder with a space cannot be written there and is left out.
 drv=$(HOME="$work/machome" CARGO_HOME="$work/machome/with space/cargo" bash -c '
@@ -242,7 +270,7 @@ pass "delu_remap_paths --clang keeps the C maps out of CFLAGS"
 nested=$(HOME="$work" ANDROID_HOME="$work" bash -c '
   . "$1/scripts/lib/build-paths.sh"
   delu_remap_paths "$2" 2>/dev/null
-  printf "%s" "$CARGO_ENCODED_RUSTFLAGS" | tr "\037" "\n" | sed -n "s/^--remap-path-prefix=.*=//p" | tr "\n" " "
+  printf "%s" "$CARGO_ENCODED_RUSTFLAGS" | tr "\037" "\n" | sed -n "s/^--remap-path-prefix=.*=//p" | grep -vx /build-dir | tr "\n" " "
 ' _ "$root" "$mac")
 case $nested in
   "/build-home /android-sdk /build-home /android-sdk /delupad /delupad /rustup"* | "/build-home /android-sdk"*" /delupad "*"/target"*) ;;
@@ -371,6 +399,15 @@ apk release
 tr '\037' '\n' < "$CALLS.flags" | grep -q -- "--remap-path-prefix=$(cd "$repo" && pwd -P)=/delupad" || fail "android-build.sh does not remap the workspace: $(cat "$CALLS.flags")"
 tr '\037' '\n' < "$CALLS.flags" | grep -q -- "--remap-path-prefix=$work=/android-ndk" || fail "android-build.sh does not remap the NDK"
 pass "android-build.sh remaps the workspace and the NDK for cargo-ndk"
+# --clean takes the generated provider key out of every place a build may have left it.
+keys=("$repo"/target{,/build-dir}/aarch64-linux-android/debug/build/delu-pad-0/out/personal_key.rs)
+for key in "${keys[@]}"; do mkdir -p "${key%/*}" && : >"$key"; done # nonempty-array
+printf '#!/bin/sh\necho "${CARGO_BUILD_BUILD_DIR:-}" >>"$CALLS.places"\n' >"$work/home/.cargo/bin/cargo"
+env -u CARGO_BUILD_BUILD_DIR -u CARGO_TARGET_DIR HOME="$work/home" DELU_NO_QUEUE=1 \
+  zsh "$repo/scripts/android-build.sh" --clean >"$work/out.log" 2>&1 || fail "android-build.sh --clean failed: $(tail -3 "$work/out.log")"
+for key in "${keys[@]}"; do [ ! -e "$key" ] || fail "android-build.sh --clean left $key"; done # nonempty-array
+grep -q '/target/build-dir$' "$CALLS.places" || fail "android-build.sh --clean did not clean the build folder: $(cat "$CALLS.places")"
+pass "android-build.sh --clean removes the personal key from the target directory and its build folder"
 grep -q 'delu_remap_paths "$root" --clang' "$here/android-build.sh" || fail "android-build.sh does not use the clang form (the NDK's compiler records no maps in its compiler line)"
 pass "android-build.sh keeps the C maps out of CFLAGS"
 

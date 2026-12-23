@@ -387,6 +387,16 @@ impl RenderOnce for Button {
                     cx,
                 )
             };
+            // what a screen reader is told; it is named by the tooltip, else by its label (and not
+            // by the key cap beside it)
+            let d = d
+                .role(Role::Button)
+                .when_some(label_s.clone().filter(|_| kbd.is_some()), |d, s| {
+                    d.aria_label(s)
+                })
+                .when(disabled, |d| d.aria_disabled(true))
+                .when(has_popup, |d| d.aria_expanded(selected))
+                .when(selected && !has_popup, |d| d.aria_selected(true));
             d.when_some(icon_l, |d, n| {
                 d.child(if editor {
                     crate::editor_ui::icon(&n, sz.icon(square), fg)

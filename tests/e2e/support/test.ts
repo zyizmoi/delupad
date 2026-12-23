@@ -13,7 +13,11 @@ export class Errors {
 
   watch(context: BrowserContext) {
     // A wasm panic reaches both: the panic hook logs it, then the trap is an uncaught error.
-    context.on('console', (m) => m.type() === 'error' && this.seen.push(`console: ${m.text()}`));
+    context.on('console', (m) => {
+      if (m.type() !== 'error') return;
+      const { url } = m.location();
+      this.seen.push(`console: ${m.text()} (${url})`);
+    });
     context.on('weberror', (e) => this.seen.push(`page error: ${e.error().stack ?? e.error()}`));
     const crash = (page: { on(event: 'crash', f: () => void): unknown }) =>
       page.on('crash', () => this.seen.push('the page crashed'));

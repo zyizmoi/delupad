@@ -210,8 +210,10 @@ impl BlobState {
 pub enum RateClass {
     /// Blob PUTs (120/min hosted default).
     Put,
-    /// Blob GETs (600/min).
+    /// Blob GETs (6,000/min).
     GetBlob,
+    /// Bytes read by blob GETs (1 GiB/min).
+    GetBytes,
     /// Change-feed polls (60/min).
     Changes,
     /// Pairing-session creation (10/min hosted default).
@@ -281,6 +283,28 @@ pub trait Store {
         epoch: u16,
         record: Vec<u8>,
     ) -> Result<(), StoreError>;
+
+    /// The number of the newest manifest in the change feed, 0 with none.
+    fn latest_manifest(&self, vault_id: &VaultId) -> u64;
+    /// Takes no write from `fingerprint` until `until_ms`: a removal of it is
+    /// under way.
+    ///
+    /// # Errors
+    /// [`StoreError`] on a storage failure.
+    fn hold_device(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        until_ms: i64,
+    ) -> Result<(), StoreError>;
+    /// Until when `fingerprint` is held, if it ever was.
+    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64>;
+    /// Forgets manifests staged but not yet committed, so that none sealed
+    /// before a key change joins the feed after it.
+    ///
+    /// # Errors
+    /// [`StoreError`] on a storage failure.
+    fn drop_pending_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError>;
 
     /// Create-only blob store (§7.5): never overwrites existing bytes.
     fn put_blob(
@@ -384,10 +408,17 @@ pub trait Store {
         now_ms: i64,
     );
 
-    /// Counts one hit in the current fixed window for `class`; returns false
-    /// (and does not count further) when `limit` is already reached.
-    fn rate_allow(&mut self, vault_id: &VaultId, class: RateClass, now_ms: i64, limit: u32)
-    -> bool;
+    /// Counts `cost` (one hit, or a number of bytes) in the current fixed
+    /// window for `class`; returns false (and does not count further) when
+    /// `limit` is already reached. The last cost allowed may pass it.
+    fn rate_allow(
+        &mut self,
+        vault_id: &VaultId,
+        class: RateClass,
+        now_ms: i64,
+        cost: u32,
+        limit: u32,
+    ) -> bool;
     // (Recovery attempts have no core counter: throttling unauthenticated
     // callers is the adapter's per-source job, verification N2.)
 }
@@ -419,7 +450,13 @@ pub struct MemoryStore {
     used_challenges: HashMap<(VaultId, [u8; 32]), i64>,
     replay: ReplayLog,
     rate: HashMap<(VaultId, RateClass, i64), u32>,
+    held: HashMap<(VaultId, [u8; 16]), i64>,
     pairing_polls: HashMap<(VaultId, PairingId, i64), u32>,
+}
+
+/// Whether a blob of this envelope kind is a manifest, delta or snapshot.
+pub(crate) fn is_manifest_kind(kind: u8) -> bool {
+    kind == 2 || kind == 3
 }
 
 impl MemoryStore {
@@ -486,6 +523,7 @@ impl Store for MemoryStore {
         self.used_challenges.retain(|(v, _), _| v != vault_id);
         self.replay.retain(|(v, _), _| v != vault_id);
         self.rate.retain(|(v, _, _), _| v != vault_id);
+        self.held.retain(|(v, _), _| v != vault_id);
         self.pairing_polls.retain(|(v, _, _), _| v != vault_id);
     }
 
@@ -562,6 +600,34 @@ impl Store for MemoryStore {
             return Err(StoreError::EpochTaken);
         }
         self.key_records.entry(*vault_id).or_default().push(record);
+        Ok(())
+    }
+
+    fn latest_manifest(&self, vault_id: &VaultId) -> u64 {
+        self.changes
+            .get(vault_id)
+            .and_then(|rows| rows.iter().rev().find(|row| is_manifest_kind(row.kind)))
+            .map_or(0, |row| row.seq)
+    }
+
+    fn hold_device(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        until_ms: i64,
+    ) -> Result<(), StoreError> {
+        self.held.insert((*vault_id, *fingerprint), until_ms);
+        Ok(())
+    }
+
+    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64> {
+        self.held.get(&(*vault_id, *fingerprint)).copied()
+    }
+
+    fn drop_pending_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
+        self.blobs.retain(|(vault, _), record| {
+            vault != vault_id || record.stored || !is_manifest_kind(record.kind)
+        });
         Ok(())
     }
 
@@ -784,6 +850,7 @@ impl Store for MemoryStore {
         vault_id: &VaultId,
         class: RateClass,
         now_ms: i64,
+        cost: u32,
         limit: u32,
     ) -> bool {
         let bucket = now_ms.div_euclid(MINUTE_MS);
@@ -797,7 +864,7 @@ impl Store for MemoryStore {
         if *count >= limit {
             return false;
         }
-        *count += 1;
+        *count = count.saturating_add(cost);
         true
     }
 }
@@ -990,10 +1057,10 @@ mod tests {
     fn rate_windows_roll() {
         let mut store = MemoryStore::new();
         let vid = VaultId::from_bytes([1; 16]);
-        assert!(store.rate_allow(&vid, RateClass::Put, 0, 2));
-        assert!(store.rate_allow(&vid, RateClass::Put, 1_000, 2));
-        assert!(!store.rate_allow(&vid, RateClass::Put, 2_000, 2));
-        assert!(store.rate_allow(&vid, RateClass::Put, 60_000, 2));
+        assert!(store.rate_allow(&vid, RateClass::Put, 0, 1, 2));
+        assert!(store.rate_allow(&vid, RateClass::Put, 1_000, 1, 2));
+        assert!(!store.rate_allow(&vid, RateClass::Put, 2_000, 1, 2));
+        assert!(store.rate_allow(&vid, RateClass::Put, 60_000, 1, 2));
         // Per-pairing poll budgets are independent of the vault's (N1).
         let pairing = PairingId::from_bytes([3; 16]);
         assert!(store.pairing_poll_allow(&vid, &pairing, 0, 1));

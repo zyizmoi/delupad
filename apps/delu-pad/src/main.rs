@@ -38,6 +38,8 @@ mod personal_key {
     include!(concat!(env!("OUT_DIR"), "/personal_key.rs"));
 }
 mod quick_note;
+#[cfg_attr(target_family = "wasm", path = "share_web.rs")]
+mod share;
 mod shared_store;
 #[cfg(test)]
 mod test_state;
@@ -446,6 +448,9 @@ fn local_offset_at(secs: i64) -> i64 {
             }
         }
     }
+    // No per-moment probe elsewhere: today's offset for every moment.
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+    let _ = secs;
     current_offset()
 }
 
