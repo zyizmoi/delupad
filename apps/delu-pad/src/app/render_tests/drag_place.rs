@@ -1,7 +1,7 @@
 //! Where a held run lands. The pointer is read in the note without the run, so a place
 //! answers to the pointer alone, however it got there. Library data is temporary.
 
-use super::{draw, open_with_text};
+use super::{Held, draw, open_files, open_with_text};
 use crate::app::Workspace;
 use crate::design::motion;
 use crate::editor::core::{Pos, Selection, TITLE};
@@ -180,22 +180,13 @@ fn paragraphs_land_on_the_nearest_boundary_however_the_pointer_came(cx: &mut Tes
         let p = point(press.x, y);
         y += px(47.);
         let last = closed[closed.len() - 1];
-        let over_table = closed.iter().any(|r| r.3 && r.1 <= p.y && p.y < r.2);
         let want = if (p - press).magnitude() <= 8. {
             None
         } else if p.y > last.2 {
             Some((Pos::new(last.0, lens[&last.0]), last.2))
-        } else if over_table {
-            None
         } else {
-            let above = closed.iter().enumerate().map(|(i, r)| {
-                let pos = if r.3 {
-                    Pos::new(closed[i - 1].0, lens[&closed[i - 1].0])
-                } else {
-                    Pos::new(r.0, 0)
-                };
-                (pos, r.1)
-            });
+            // Over the table too: before it, or before what follows it.
+            let above = closed.iter().map(|r| (Pos::new(r.0, 0), r.1));
             above
                 .chain([(Pos::new(last.0, lens[&last.0]), last.2)])
                 .min_by(|x, y| {
@@ -326,7 +317,13 @@ fn scroll_by(ws: &Entity<Workspace>, cx: &mut VisualTestContext, by: Pixels) {
 
 /// Scrolls until the paragraph's top is `hidden` above the page's.
 fn put_at_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: BlockId, hidden: f32) {
-    scroll_by(ws, cx, px(-100_000.));
+    // The list stops at rows it has not measured yet: go up until it is at the top.
+    for _ in 0..8 {
+        scroll_by(ws, cx, px(-100_000.));
+        if page(ws, cx).1 <= px(0.) {
+            break;
+        }
+    }
     for _ in 0..40 {
         let (view, _) = page(ws, cx);
         let by = match painted(ws, cx, id) {
@@ -532,8 +529,8 @@ fn held_paragraphs_stay_on_the_page_while_it_scrolls(cx: &mut TestAppContext) {
             "up {up}: the page did not scroll: {from:?} to {now:?}"
         );
         if !up {
-            // The run's own place is above the page by now. Off the text there is no place,
-            // and coming back gives one: neither moves the rows above it.
+            // The run's own place is above the page by now. Outside the page there is no
+            // place, and coming back gives one: neither moves the rows above it.
             let p = point(press.x, view.bottom() - px(120.));
             hold_at(&ws, cx, p);
             let (view, _) = page(&ws, cx);
@@ -542,9 +539,9 @@ fn held_paragraphs_stay_on_the_page_while_it_scrolls(cx: &mut TestAppContext) {
                 .find(|id| painted(&ws, cx, **id).is_some_and(|b| b.top() >= view.top()))
                 .expect("a row on the page");
             let top = painted(&ws, cx, seen).map(|b| b.top());
-            hold_at(&ws, cx, point(view.left() + px(2.), p.y));
+            hold_at(&ws, cx, point(view.left() - px(2.), p.y));
             assert_eq!(target(&ws, cx), None);
-            assert_eq!(painted(&ws, cx, seen).map(|b| b.top()), top, "off the text");
+            assert_eq!(painted(&ws, cx, seen).map(|b| b.top()), top, "off the page");
             hold_at(&ws, cx, p);
             assert!(target(&ws, cx).is_some());
             assert_eq!(
@@ -645,4 +642,364 @@ fn words_land_in_the_same_place_however_the_pointer_came(cx: &mut TestAppContext
     }
     assert!(placed > 6, "too few places in other paragraphs: {placed}");
     motion::set_test_level(None);
+}
+
+/// One block of each kind a run of paragraphs cannot go into.
+const BLOCKS: [(&str, &str); 4] = [
+    (
+        "table",
+        "| Day | Drawing |\n| --- | --- |\n| 1 | a mug |\n| 2 | a hand |\n| 3 | a bicycle |\n| 4 | a chair |",
+    ),
+    (
+        "code",
+        "```rust\nfn one() {}\nfn two() {}\nfn three() {}\nfn four() {}\nfn five() {}\n```",
+    ),
+    (
+        "diagram",
+        "```mermaid\nflowchart TD\n  A[Start] --> B[Look]\n  B --> C[Draw]\n```",
+    ),
+    ("picture", "![a mug](mug.png)"),
+];
+
+/// Columns take paragraphs, so a run goes into them.
+const COLUMNS: &str = "> [!columns]\n> > [!column]\n> > Left one here.\n> >\n> > Left two here.\n>\n> > [!column]\n> > Right one here.";
+
+fn block_note(block: &str) -> String {
+    let p = |i: usize| format!("P{i} alpha beta gamma.\n\n");
+    let before: String = (1..=4).map(p).collect();
+    let after: String = (5..=8).map(p).collect();
+    format!("# Blocks\n\n{before}{block}\n\n{after}")
+}
+
+/// Every block of the note's rows in order, by id.
+fn order(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<BlockId> {
+    rows(ws, cx).iter().map(|r| r.0).collect()
+}
+
+/// No copy of the run is drawn over the page.
+fn no_copy(ws: &Entity<Workspace>, cx: &mut VisualTestContext, what: &str) {
+    let copy = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.text_drag_floating_bounds_debug()
+    });
+    assert_eq!(copy, None, "{what}: a floating copy covers the words");
+    assert!(cx.debug_bounds("text-drag-carry").is_none(), "{what}");
+}
+
+/// Beside every block a run of paragraphs cannot go into, from above and from below, it has
+/// a place at every height: the block's nearer edge. A still pointer keeps it, no copy
+/// floats over the page, and the drop puts the run there.
+#[gpui::test]
+fn a_run_of_paragraphs_goes_before_or_after_every_block(cx: &mut TestAppContext) {
+    motion::set_test_level(Some(motion::Level::Off));
+    let (kind_names, notes): (Vec<_>, Vec<_>) = BLOCKS
+        .iter()
+        .map(|(kind, block)| (*kind, (kind.to_string(), block_note(block))))
+        .unzip();
+    let (ws, cx) = open_files(cx, &notes);
+    for kind in kind_names {
+        ws.update_in(cx, |w, window, cx| {
+            let entry = w.store.list().into_iter().find(|e| e.title == kind);
+            w.open(&entry.expect("the note").id, window, cx);
+        });
+        draw(cx, &ws, SIZE);
+        let p: Vec<BlockId> = [1, 2, 4, 5, 7, 8]
+            .iter()
+            .map(|i| paragraph(&ws, cx, &format!("P{i}")).0)
+            .collect();
+        let (p1, p2, p4, p5, p7, p8) = (p[0], p[1], p[2], p[3], p[4], p[5]);
+        for (run, from_above) in [((p1, p2), true), ((p7, p8), false)] {
+            let what = format!("{kind}, from above {from_above}");
+            let all = rows(&ws, cx);
+            let at_row = |id: BlockId| all.iter().position(|r| r.0 == id).expect("a row");
+            let block = all[at_row(p4) + 1];
+            // The note without the run: what follows it closes up.
+            let gone = if from_above {
+                all[at_row(run.1) + 1].1.top() - all[at_row(run.0)].1.top()
+            } else {
+                px(0.)
+            };
+            let top = block.1.top() - gone;
+            let next = all[at_row(p5)].1.top() - gone;
+            let press = at(&ws, cx, Pos::new(run.0, 3));
+            let grab = press.y - all[at_row(run.0)].1.top();
+            ws.update(cx, |w, cx| {
+                let ed = w.editor.clone().expect("the note is open");
+                ed.update(cx, |e, cx| {
+                    e.core.sel = Selection {
+                        anchor: Pos::new(run.0, 0),
+                        head: Pos::new(run.1, e.core.len_of(run.1)),
+                    };
+                    cx.notify();
+                });
+            });
+            draw(cx, &ws, SIZE);
+            cx.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+            draw(cx, &ws, SIZE);
+            // Down the block and back: before it in its upper part, else after it.
+            let count = 24;
+            let steps: Vec<usize> = (1..count).chain((1..count).rev()).collect();
+            for step in steps {
+                let aim = top + (block.1.bottom() - block.1.top()) * (step as f32 / count as f32);
+                if (aim - (top + next) / 2.).abs() < px(1.) {
+                    continue;
+                }
+                let p = point(press.x, aim + grab);
+                let want = if aim < (top + next) / 2. {
+                    Pos::new(block.0, 0)
+                } else {
+                    Pos::new(p5, 0)
+                };
+                move_to(&ws, cx, p);
+                for still in 0..3 {
+                    assert_eq!(
+                        target(&ws, cx),
+                        Some(want),
+                        "{what}, {aim:?}, frame {still}"
+                    );
+                    no_copy(&ws, cx, &what);
+                    draw(cx, &ws, SIZE);
+                }
+            }
+            cx.simulate_keystrokes("escape");
+            cx.simulate_mouse_up(press, MouseButton::Left, Modifiers::none());
+            draw(cx, &ws, SIZE);
+            // The drop, at each edge.
+            for (share, after) in [(0.2, false), (0.95, true)] {
+                let aim = top + (block.1.bottom() - block.1.top()) * share;
+                let p = point(press.x, aim + grab);
+                cx.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+                draw(cx, &ws, SIZE);
+                move_to(&ws, cx, p);
+                cx.simulate_mouse_up(p, MouseButton::Left, Modifiers::none());
+                draw(cx, &ws, SIZE);
+                let now = order(&ws, cx);
+                let b = now.iter().position(|id| *id == block.0).expect("the block");
+                let got = if after {
+                    [now[b + 1], now[b + 2]]
+                } else {
+                    [now[b - 2], now[b - 1]]
+                };
+                assert_eq!(got, [run.0, run.1], "{what}, after {after}: {now:?}");
+                cx.simulate_keystrokes("cmd-z");
+                draw(cx, &ws, SIZE);
+                assert_eq!(order(&ws, cx).len(), all.len(), "{what}: one undo");
+            }
+        }
+    }
+    motion::set_test_level(None);
+}
+
+/// Columns take paragraphs: every height beside them has a place, in document order going
+/// down, the same while the pointer rests, and no copy floats.
+#[gpui::test]
+fn a_run_of_paragraphs_goes_into_columns_from_above_and_below(cx: &mut TestAppContext) {
+    motion::set_test_level(Some(motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, &block_note(COLUMNS));
+    draw(cx, &ws, SIZE);
+    let p: Vec<BlockId> = [1, 2, 4, 5, 7, 8]
+        .iter()
+        .map(|i| paragraph(&ws, cx, &format!("P{i}")).0)
+        .collect();
+    let left = paragraph(&ws, cx, "Left one").0;
+    for run in [(p[0], p[1]), (p[4], p[5])] {
+        let all = rows(&ws, cx);
+        let at_row = |id: BlockId| all.iter().position(|r| r.0 == id).expect("a row");
+        let press = at(&ws, cx, Pos::new(run.0, 3));
+        let (from, to) = (all[at_row(p[2])].1.top(), all[at_row(p[3])].1.bottom());
+        let x = at(&ws, cx, Pos::new(left, 3)).x;
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.update(cx, |e, cx| {
+                e.core.sel = Selection {
+                    anchor: Pos::new(run.0, 0),
+                    head: Pos::new(run.1, e.core.len_of(run.1)),
+                };
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, SIZE);
+        cx.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+        draw(cx, &ws, SIZE);
+        let units: Vec<BlockId> = order(&ws, cx);
+        let index = |pos: Pos| {
+            let i = units.iter().position(|id| *id == pos.block).expect("a row");
+            i * 2 + usize::from(pos.offset > 0)
+        };
+        // Rows after the run stand a run's height higher in the note without it.
+        let gone = if at_row(run.0) < at_row(p[2]) {
+            all[at_row(run.1) + 1].1.top() - all[at_row(run.0)].1.top()
+        } else {
+            px(0.)
+        };
+        let grab = press.y - all[at_row(run.0)].1.top();
+        let (mut y, end) = (from - gone + grab, to - gone + grab);
+        let (mut last, mut seen) = (0, std::collections::HashSet::new());
+        while y < end {
+            move_to(&ws, cx, point(x, y));
+            let place = target(&ws, cx);
+            no_copy(&ws, cx, "columns");
+            draw(cx, &ws, SIZE);
+            assert_eq!(target(&ws, cx), place, "a still pointer at {y:?}");
+            if let Some(place) = place {
+                assert!(index(place) >= last, "{y:?}: the place went back");
+                last = index(place);
+                seen.insert((place.block, place.offset));
+            }
+            y += px(7.);
+        }
+        assert!(seen.len() >= 3, "too few places: {seen:?}");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_mouse_up(press, MouseButton::Left, Modifiers::none());
+        draw(cx, &ws, SIZE);
+    }
+    motion::set_test_level(None);
+}
+
+/// A note longer than the window, its paragraphs wrapped over two lines so that some are cut
+/// by the page's edge, with every kind of block in it, close together: the further a run is
+/// dragged, the more the held picture costs to draw.
+fn wrapped_note() -> String {
+    let long = "Look at the gap instead of the object, and then look again. ".repeat(2);
+    let mut note = String::from("# Wrapped\n\n");
+    let mut kinds = BLOCKS.iter().map(|b| b.1).chain([COLUMNS]);
+    for i in 0..30 {
+        note.push_str(&format!("P{i:02} {long}\n\n"));
+        if i >= 4
+            && i % 3 == 1
+            && let Some(block) = kinds.next()
+        {
+            note.push_str(block);
+            note.push_str("\n\n");
+        }
+    }
+    note
+}
+
+/// The paragraphs, but for those in `moving`, with a word drawn away from where the
+/// paragraph's own layout has it.
+fn astray(ws: &Entity<Workspace>, cx: &mut VisualTestContext, moving: &[BlockId]) -> Vec<String> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let off = |by: Point<Pixels>| by.x.abs() > px(0.5) || by.y.abs() > px(0.5);
+        e.core
+            .units()
+            .iter()
+            .filter(|u| u.text && u.id != TITLE && !moving.contains(&u.id))
+            .filter(|u| {
+                e.text_drag_preview_units_debug(u.id)
+                    .iter()
+                    .any(|w| off(w.1))
+                    || e.text_drag_flow_glyphs_debug(u.id)
+                        .iter()
+                        .any(|g| off(g.by))
+            })
+            .filter_map(|u| {
+                e.core
+                    .text_of(u.id)
+                    .map(|t| t.text.chars().take(3).collect())
+            })
+            .collect()
+    })
+}
+
+/// A held drag with the pointer resting at an edge scrolls rows into view. A row that only
+/// moved because the page scrolled does not glide: no word is drawn outside its own place,
+/// whether it is one of several paragraphs held or a few words of one.
+#[gpui::test]
+fn no_word_glides_for_being_scrolled_into_view(cx: &mut TestAppContext) {
+    let held = Held::new().level(motion::Level::Playful);
+    let (ws, cx) = open_with_text(cx, &wrapped_note());
+    // After the note opens: a fresh test state turns the glides off.
+    let _held = held.reflow();
+    draw(cx, &ws, SHORT);
+    let ids: Vec<BlockId> = (0..30)
+        .map(|i| paragraph(&ws, cx, &format!("P{i:02}")).0)
+        .collect();
+    for words in [false, true] {
+        for down in [true, false] {
+            let what = format!("words {words}, down {down}");
+            // Downwards the run is picked from the top of the page, upwards from below.
+            let first = if down { 2 } else { 22 };
+            put_at_top(&ws, cx, ids[first], 0.);
+            let (view, from) = page(&ws, cx);
+            let press = if words {
+                ws.update(cx, |w, cx| {
+                    let ed = w.editor.clone().expect("the note is open");
+                    ed.update(cx, |e, cx| {
+                        e.core.sel = Selection {
+                            anchor: Pos::new(ids[first], 4),
+                            head: Pos::new(ids[first], 16),
+                        };
+                        cx.notify();
+                    });
+                });
+                draw(cx, &ws, SHORT);
+                let press = at(&ws, cx, Pos::new(ids[first], 6));
+                cx.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+                draw(cx, &ws, SHORT);
+                press
+            } else {
+                pick(&ws, cx, (ids[first], ids[first + 1]), ids[first])
+            };
+            let y = if down {
+                view.bottom() - px(12.)
+            } else {
+                view.top() + px(8.)
+            };
+            hold_at(&ws, cx, point(press.x, y));
+            let widths = |cx: &mut VisualTestContext| {
+                [ids[first], ids[first + 1]].map(|id| painted(&ws, cx, id).map(|b| b.size.width))
+            };
+            let (mut last, mut rewrapped) = (widths(cx), 0);
+            // Far enough to bring every kind of block onto the page.
+            for frame in 0..70 {
+                // The longest step the scroll takes in one frame.
+                crate::clock::advance(std::time::Duration::from_millis(34));
+                draw(cx, &ws, SHORT);
+                // Words going into a paragraph move its own words, and leaving their
+                // source closes that one up: those two glide.
+                // So do several paragraphs going into or out of a column: they wrap to its
+                // width, and that glide lasts a few frames.
+                let now = widths(cx);
+                if now != last {
+                    (last, rewrapped) = (now, 8);
+                }
+                let moving: Vec<BlockId> = if words {
+                    target(&ws, cx)
+                        .map(|t| t.block)
+                        .into_iter()
+                        .chain([ids[first]])
+                        .collect()
+                } else if rewrapped > 0 {
+                    rewrapped -= 1;
+                    vec![ids[first], ids[first + 1]]
+                } else {
+                    Vec::new()
+                };
+                let found = astray(&ws, cx, &moving);
+                // A paragraph the words have just left is still closing up.
+                let left = usize::from(words);
+                assert!(
+                    found.len() <= left,
+                    "{what}, frame {frame}: words glide in {found:?}"
+                );
+                if !words {
+                    no_copy(&ws, cx, &what);
+                }
+            }
+            let now = page(&ws, cx).1;
+            assert!(
+                if down {
+                    now > from + px(1200.)
+                } else {
+                    now < from - px(1200.)
+                },
+                "{what}: the page did not scroll: {from:?} to {now:?}"
+            );
+            cx.simulate_keystrokes("escape");
+            cx.simulate_mouse_up(press, MouseButton::Left, Modifiers::none());
+            draw(cx, &ws, SHORT);
+        }
+    }
 }

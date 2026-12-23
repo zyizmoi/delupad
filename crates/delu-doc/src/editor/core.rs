@@ -3037,7 +3037,9 @@ impl Core {
         }
         let si = self.unit_index(&us, s.block)?;
         let ei = self.unit_index(&us, e.block)?;
-        let ti = self.unit_index(&us, to.block)?;
+        let ti = self.place_index(&us, to)?;
+        // A run of paragraphs also goes before or after a block that takes no words.
+        let beside = s.block != e.block && !self.takes_words(to.block);
         // Both ends text, and no atomic or table unit anywhere in the run.
         if !us[si].text
             || !us[ei].text
@@ -3048,7 +3050,10 @@ impl Core {
                 .any(|u| !u.text || self.is_code(u.id) || self.is_in_table(u.id))
             || [s.block, e.block, to.block]
                 .iter()
-                .any(|id| self.is_code(*id) || self.is_in_table(*id) || *id == TITLE)
+                .any(|id| self.is_in_table(*id) || *id == TITLE)
+            || self.is_code(s.block)
+            || self.is_code(e.block)
+            || (self.is_code(to.block) && !beside)
         {
             return None;
         }
@@ -3063,10 +3068,16 @@ impl Core {
         {
             return None;
         }
-        self.text_of(to.block)?;
+        if !beside {
+            self.text_of(to.block)?;
+        }
         let s = Pos::new(s.block, s.offset.min(self.len_of(s.block)));
         let e = Pos::new(e.block, e.offset.min(self.len_of(e.block)));
-        let to = Pos::new(to.block, to.offset.min(self.len_of(to.block)));
+        let to = if beside {
+            Pos::new(to.block, to.offset.min(1))
+        } else {
+            Pos::new(to.block, to.offset.min(self.len_of(to.block)))
+        };
         if self.clash_maybe.get() {
             let (sk, ek, tk) = ((si, s.offset), (ei, e.offset), (ti, to.offset));
             for span in self.pair_spans() {
@@ -3091,7 +3102,14 @@ impl Core {
         // keeps its order, so this is the run's own place too. One such edit is
         // kept: a run inside one paragraph may join the paragraph beside it.
         let (from, till) = if before { (to, s) } else { (e, to) };
-        if (from.block == till.block || s.block != e.block) && self.blank_between(&us, from, till) {
+        let own_place = if beside {
+            // Only the edge of the block that faces the run can be where the run is.
+            (before == (to.offset > 0))
+                && self.faces(&us, to.block, if before { s } else { e }, ti, before)
+        } else {
+            (from.block == till.block || s.block != e.block) && self.blank_between(&us, from, till)
+        };
+        if own_place {
             return None;
         }
         let mapped = if ti == ei && to.offset > e.offset {
@@ -3136,11 +3154,51 @@ impl Core {
         })
     }
 
+    /// Whether `id` holds words a run can join: not a code block, a table, a picture or
+    /// any other block without a line of its own.
+    pub fn takes_words(&self, id: BlockId) -> bool {
+        self.text_of(id).is_some() && !self.is_code(id)
+    }
+
+    /// Where the place `to` stands among the units. A table is no unit of its own: before
+    /// it (offset 0) is its first cell's place, after it its last cell's.
+    fn place_index(&self, us: &[Unit], to: Pos) -> Option<usize> {
+        self.unit_index(us, to.block).or_else(|| {
+            let cell = |u: &Unit| u.scope == Some(to.block);
+            if to.offset == 0 {
+                us.iter().position(cell)
+            } else {
+                us.iter().rposition(cell)
+            }
+        })
+    }
+
+    /// Whether the run's end `run` has only blank lines between it and `block`, its
+    /// neighbour in one container; `at` is the unit of `block` on the run's side.
+    fn faces(&self, us: &[Unit], block: BlockId, run: Pos, at: usize, before: bool) -> bool {
+        let parent = |id: BlockId| self.path(id).map(|p| parent_path(&p).map(<[Seg]>::to_vec));
+        let next = if before { at + 1 } else { at.wrapping_sub(1) };
+        let Some(next) = us.get(next) else {
+            return false;
+        };
+        let (from, till) = if before {
+            (Pos::new(next.id, 0), run)
+        } else {
+            (run, Pos::new(next.id, self.len_of(next.id)))
+        };
+        parent(block) == parent(run.block) && self.blank_between(us, from, till)
+    }
+
     /// Validate a move and extract what it carries, without touching the
     /// document: the shape [`Self::commit_move_op`] and [`Self::plan_move_frame`]
     /// both execute.
     fn plan_move_op(&self, source: (Pos, Pos), to: Pos) -> Option<MoveOp> {
         let (s, e, mapped) = self.plan_move(source, to)?;
+        // This move pastes the run into `to`'s line, so it needs one: only
+        // [`Self::plan_inline_move`] puts blocks beside a block without words.
+        if !self.takes_words(to.block) {
+            return None;
+        }
         let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
         let dest_mid = self.mid_word_at(to.block, to.offset);
         let source_space = self.char_at(s.block, s.offset) == Some(' ')
@@ -3431,7 +3489,7 @@ impl Core {
         let (Some(si), Some(ei), Some(ti)) = (
             self.unit_index(&us, s.block),
             self.unit_index(&us, e.block),
-            self.unit_index(&us, to.block),
+            self.place_index(&us, to),
         ) else {
             return Vec::new();
         };
@@ -3608,11 +3666,17 @@ impl Core {
         if s.block == e.block {
             return None;
         }
-        // Only between paragraphs: at the start of one or at its end.
-        let to = Pos::new(to.block, to.offset.min(self.len_of(to.block)));
-        if to.offset != 0 && to.offset != self.len_of(to.block) {
-            return None;
-        }
+        // Only between blocks: at the start of a paragraph or at its end, or before or
+        // after a block that takes no words.
+        let to = if self.takes_words(to.block) {
+            let to = Pos::new(to.block, to.offset.min(self.len_of(to.block)));
+            if to.offset != 0 && to.offset != self.len_of(to.block) {
+                return None;
+            }
+            to
+        } else {
+            to
+        };
         let mapped = if to.block == e.block {
             Pos::new(e.block, to.offset - e.offset)
         } else {
@@ -3793,7 +3857,8 @@ impl Core {
     /// Move a selection that spans blocks. The carried blocks go between
     /// paragraphs, as their own blocks: before `to`'s paragraph when `to` is its
     /// start, after it when `to` is its end. A place inside a paragraph is
-    /// refused, so no paragraph is cut. Single-block runs use
+    /// refused, so no paragraph is cut. A `to` in a block that takes no words
+    /// (see [`Self::takes_words`]) is before it at offset 0, else after it. Single-block runs use
     /// [`Self::move_range`]. The held preview works out the same move.
     pub fn move_range_inline(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
         let us = self.units();
@@ -12805,6 +12870,117 @@ mod tests {
         assert_eq!(text(&c, a), "날씨 좋다");
         assert_eq!(text(&c, b), "내일 비 오늘");
         assert_eq!(solid(&c).len(), before.len());
+    }
+
+    /// Several paragraphs also go before or after a block that takes no words: a table,
+    /// code, a diagram, a picture, a divider. From above and from below, the held picture
+    /// being what the drop makes; the edge the run is already at moves nothing.
+    #[test]
+    fn move_range_inline_goes_before_or_after_a_block_without_words() {
+        for block in [
+            "<table><tbody><tr><td><p>cell</p></td></tr></tbody></table>",
+            "<pre lang=\"rust\"><code>x</code></pre>",
+            "<pre lang=\"mermaid\"><code>flowchart LR</code></pre>",
+            "<pre lang=\"plaintext\"><code></code></pre>",
+            "<img src=\"a.png\"/>",
+            "<hr/>",
+        ] {
+            let note = format!(
+                "<title>t</title><p>one</p><p>two</p><p>mid</p>{block}<p>end</p><p>three</p><p>four</p>"
+            );
+            let top = |c: &Core| -> Vec<String> {
+                c.doc
+                    .blocks
+                    .iter()
+                    .map(|b| match b.kind {
+                        BlockKind::Text => b.text.text.clone(),
+                        _ => "#".to_owned(),
+                    })
+                    .collect()
+            };
+            let cases: [(&str, usize, Option<[&str; 7]>); 4] = [
+                (
+                    "one",
+                    0,
+                    Some(["mid", "one", "two", "#", "end", "three", "four"]),
+                ),
+                (
+                    "one",
+                    1,
+                    Some(["mid", "#", "one", "two", "end", "three", "four"]),
+                ),
+                (
+                    "three",
+                    0,
+                    Some(["one", "two", "mid", "three", "four", "#", "end"]),
+                ),
+                (
+                    "three",
+                    1,
+                    Some(["one", "two", "mid", "#", "three", "four", "end"]),
+                ),
+            ];
+            for (first, offset, want) in cases {
+                let mut c = doc(&note);
+                let before = xml(&c);
+                let at = |c: &Core, words: &str| {
+                    c.units()
+                        .iter()
+                        .find(|u| c.text_of(u.id).is_some_and(|t| t.text == words))
+                        .map(|u| u.id)
+                        .expect("the paragraph")
+                };
+                let second = if first == "one" { "two" } else { "four" };
+                let (a, b) = (at(&c, first), at(&c, second));
+                let source = (Pos::new(a, 0), Pos::new(b, c.len_of(b)));
+                let beside = c.doc.blocks[3].id;
+                let to = Pos::new(beside, offset);
+                let frame = c.plan_move_frame(source, to).expect("a place");
+                let held = c.after_move(&frame).expect("the held picture");
+                assert!(c.move_range_inline(source, to).is_some(), "{block}");
+                assert_eq!(
+                    Some(top(&c)),
+                    want.map(|w| w.map(String::from).to_vec()),
+                    "{block}"
+                );
+                assert_eq!(top(&held), top(&c), "{block}: held is what drops");
+                crate::editor::fuzz_tests::check(&c).expect("a sound note");
+                c.undo();
+                assert_eq!(xml(&c), before, "{block}: one undo");
+            }
+            // A run next to the block is already at its near edge.
+            let c = doc(&format!(
+                "<title>t</title><p>one</p><p>two</p>{block}<p>three</p><p>four</p>"
+            ));
+            let beside = c.doc.blocks[2].id;
+            let run = |a: usize, b: usize| {
+                let (a, b) = (c.doc.blocks[a].id, c.doc.blocks[b].id);
+                (Pos::new(a, 0), Pos::new(b, c.len_of(b)))
+            };
+            assert!(
+                c.plan_move_frame(run(0, 1), Pos::new(beside, 0)).is_none(),
+                "{block}"
+            );
+            assert!(
+                c.plan_move_frame(run(3, 4), Pos::new(beside, 1)).is_none(),
+                "{block}"
+            );
+            assert!(
+                c.plan_move_frame(run(0, 1), Pos::new(beside, 1)).is_some(),
+                "{block}"
+            );
+            assert!(
+                c.plan_move_frame(run(3, 4), Pos::new(beside, 0)).is_some(),
+                "{block}"
+            );
+            // Words of one paragraph still don't go there.
+            let one = c.doc.blocks[0].id;
+            let words = (Pos::new(one, 0), Pos::new(one, 3));
+            assert!(
+                c.plan_move_frame(words, Pos::new(beside, 1)).is_none(),
+                "{block}"
+            );
+        }
     }
 
     /// Several paragraphs go between paragraphs: before the target at its
