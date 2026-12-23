@@ -10,8 +10,8 @@
 //! be swapped. Nothing is saved until the whole chain has opened.
 
 use delu_crypt::{
-    BlobId, ChangeRef, HistoryRoot, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultId,
-    VaultKey, b64_encode, device_fingerprint_text, hex_decode, open_key_chain_link, parse_header,
+    BlobId, HistoryRoot, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultId, VaultKey,
+    b64_encode, device_fingerprint_text, hex_decode, open_key_chain_link, parse_header,
     seal_key_record, sha256_hex, verify_change,
 };
 use delu_ports::{HttpMethod, RandomSource};
@@ -184,13 +184,8 @@ impl<R: RandomSource + Send> Client<'_, R> {
         }
         if follow.rewind {
             // What the server holds now replaces what the lost records said
-            // about who the devices are; nobody removed comes back.
-            trust.members_epoch = 0;
-            trust.members.clear();
+            // about its history; nobody removed comes back.
             trust.history = None;
-            for (epoch, _) in trust.removals.values_mut() {
-                *epoch = (*epoch).min(common);
-            }
         }
 
         let mut listed = Vec::new();
@@ -358,9 +353,9 @@ impl<R: RandomSource + Send> Client<'_, R> {
     /// Posts the record that removes `remove` and starts the epoch after
     /// `session`'s, under `key` wrapped to `recipients`; `left` are
     /// devices that stay without it. `root` is the first manifest of the new
-    /// history, sealed under `key` and already sent. `tips` are the
-    /// last changes of the removed devices, and `after` the feed number the
-    /// caller had read when it found them. Returns the keys to adopt.
+    /// history, sealed under `key` and already sent. `after` is the feed
+    /// number the caller had read when it built the root. Returns the keys to
+    /// adopt.
     ///
     /// # Errors
     /// [`ClientError::Rejected`] with `stale_epoch` when another record got
@@ -377,7 +372,6 @@ impl<R: RandomSource + Send> Client<'_, R> {
         recipients: &[Recipient],
         remove: &[[u8; 16]],
         left: &[String],
-        tips: &[ChangeRef],
         after: u64,
     ) -> Result<Keys, ClientError> {
         let epoch = session
@@ -398,7 +392,6 @@ impl<R: RandomSource + Send> Client<'_, R> {
             root,
             recipients,
             remove,
-            tips,
         )?;
         let remove: Vec<String> = remove.iter().map(|fp| b64_encode(fp)).collect();
         let keep: Vec<String> = recipients

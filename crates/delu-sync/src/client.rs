@@ -22,14 +22,14 @@
 use std::collections::BTreeMap;
 
 use delu_crypt::{
-    ApproverHello, BlobId, ChangeRef, HistoryRoot, JoinPayload, KeyChainLink, Kind, ManualPake,
-    PairContext, PairingId, RecoveryKey, SealedSlot, Spake2Pake, Spake2Responder, VaultId,
-    VaultKey, WrapPayload, b64_decode as crypt_b64_decode, b64_encode, canonical_request,
-    device_fingerprint, device_fingerprint_text, generate_pairing_secret, generate_signing_key,
-    generate_wrap_secret, nonce_text, normalize_manual_code, open_join, open_slot,
-    open_vault_key_at_epoch, open_wrap, open_wrap_manual, pair_key, recovery_wrap_secret,
-    seal_join, seal_wrap, seal_wrap_manual, sign_change, sign_enrolment, sign_request,
-    signing_public_bytes, unwrap_vault_key_self, wrap_public_bytes, wrap_vault_key_self,
+    ApproverHello, BlobId, HistoryRoot, JoinPayload, KeyChainLink, Kind, ManualPake, PairContext,
+    PairingId, RecoveryKey, SealedSlot, Spake2Pake, Spake2Responder, VaultId, VaultKey,
+    WrapPayload, b64_decode as crypt_b64_decode, b64_encode, canonical_request, device_fingerprint,
+    device_fingerprint_text, generate_pairing_secret, generate_signing_key, generate_wrap_secret,
+    nonce_text, normalize_manual_code, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
+    open_wrap_manual, pair_key, recovery_wrap_secret, seal_join, seal_wrap, seal_wrap_manual,
+    sign_change, sign_enrolment, sign_request, signing_public_bytes, unwrap_vault_key_self,
+    wrap_public_bytes, wrap_vault_key_self,
 };
 use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, RandomSource, SecretStore,
@@ -315,7 +315,7 @@ pub struct VaultSession {
     pub links: Vec<KeyChainLink>,
     /// SHA-256 hex of the key record that started `epoch`, once seen.
     pub record: Option<String>,
-    /// What the key records say about whose changes count.
+    /// What the key records say: who was removed and where the history starts.
     pub trust: KeyTrust,
 }
 
@@ -366,9 +366,8 @@ struct StoredKeys {
 /// [`KeyTrust`] as saved, with base64url fingerprints and hashes.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct StoredTrust {
-    members_epoch: u16,
-    members: Vec<String>,
-    removals: Vec<StoredRemoval>,
+    #[serde(default)]
+    removed: Vec<String>,
     #[serde(default)]
     history: Option<StoredHistory>,
 }
@@ -382,35 +381,10 @@ struct StoredHistory {
     signer: String,
 }
 
-/// A removed device, the epoch of its removal and its last changes (id and
-/// hash).
-#[derive(serde::Serialize, serde::Deserialize)]
-struct StoredRemoval {
-    device: String,
-    epoch: u16,
-    tips: Vec<(String, String)>,
-}
-
 impl From<&KeyTrust> for StoredTrust {
     fn from(trust: &KeyTrust) -> Self {
         Self {
-            members_epoch: trust.members_epoch,
-            members: trust.members.iter().map(|fp| b64_encode(fp)).collect(),
-            removals: trust
-                .removals
-                .iter()
-                .map(|(gone, (epoch, tips))| {
-                    let tips = tips
-                        .iter()
-                        .map(|tip| (tip.blob_id.to_string(), b64_encode(&tip.hash)))
-                        .collect();
-                    StoredRemoval {
-                        device: b64_encode(gone),
-                        epoch: *epoch,
-                        tips,
-                    }
-                })
-                .collect(),
+            removed: trust.removed.iter().map(|fp| b64_encode(fp)).collect(),
             history: trust.history.map(|start| StoredHistory {
                 epoch: start.epoch,
                 root: start.root.blob_id.to_string(),
@@ -423,27 +397,9 @@ impl From<&KeyTrust> for StoredTrust {
 
 impl StoredTrust {
     fn open(&self) -> Result<KeyTrust, ClientError> {
-        let mut trust = KeyTrust {
-            members_epoch: self.members_epoch,
-            ..KeyTrust::default()
-        };
-        for member in &self.members {
-            trust.members.insert(decode_array(member)?);
-        }
-        for removal in &self.removals {
-            let signer = decode_array(&removal.device)?;
-            let tips = removal
-                .tips
-                .iter()
-                .map(|(blob_id, hash)| {
-                    Ok(ChangeRef {
-                        signer,
-                        blob_id: blob_id.parse().map_err(|_| ClientError::BadResponse)?,
-                        hash: decode_array(hash)?,
-                    })
-                })
-                .collect::<Result<Vec<_>, ClientError>>()?;
-            trust.removals.insert(signer, (removal.epoch, tips));
+        let mut trust = KeyTrust::default();
+        for device in &self.removed {
+            trust.removed.insert(decode_array(device)?);
         }
         if let Some(start) = &self.history {
             trust.history = Some(HistoryStart {

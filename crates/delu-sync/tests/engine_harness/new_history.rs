@@ -4,8 +4,10 @@
 use std::collections::BTreeMap;
 
 use delu_crypt::{content_hash, seal, sign_change, verify_change};
+use delu_sync::engine::RoundReport;
 use delu_sync::manifest::SnapshotManifest;
 
+use super::signed::Rows;
 use super::twin::comment;
 use super::*;
 
@@ -130,6 +132,111 @@ impl World {
     fn there(&self, device: usize, path: &str) -> bool {
         self.files(device).contains_key(path)
     }
+
+    fn report(&mut self, device: usize) -> RoundReport {
+        self.with(device, |e| futures::executor::block_on(e.sync_round()))
+            .expect("a round")
+    }
+
+    /// Every file of `device`, as text.
+    fn texts(&self, device: usize) -> Vec<String> {
+        self.files(device)
+            .into_values()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .collect()
+    }
+}
+
+/// The third device writes a line that only a lying server and the removed
+/// device see, takes the removed device's cut of it there, and is back on the
+/// real server, which shows none of that.
+fn cut_behind_the_removal() -> (World, MemoryStore, Rows) {
+    let mut w = World::new(3);
+    w.write(0, "top.md", "start\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(2, "top.md", "start\nfrom the third\n");
+        w.round(2).expect("sends");
+        w.round(1).expect("reads");
+        w.write(1, "top.md", "start\n");
+        w.round(1).expect("cuts");
+        w.round(2).expect("takes the cut");
+    });
+    (w, fork, rows)
+}
+
+/// The line comes back beside the note, which is left as the others have it,
+/// and the device that put it back says so once.
+#[test]
+fn a_line_put_back_reaches_every_device_and_is_said_once() {
+    let (mut w, fork, rows) = cut_behind_the_removal();
+    // The server shows what it held back as sent before the removal.
+    w.inject_before_removal(&fork, &rows);
+    assert!(w.report(2).came_back);
+    assert!(!w.report(2).came_back);
+    w.settle(&[2, 0]).expect("settles");
+    for device in [0, 2] {
+        assert_eq!(w.read(device, "top.md"), "start\n", "{device}");
+        let holding = w
+            .texts(device)
+            .iter()
+            .filter(|text| text.contains("from the third"))
+            .count();
+        assert_eq!(holding, 1, "{device}: {:?}", w.files(device).keys());
+    }
+}
+
+/// The same news by way of Merge and sync: the server never had what the
+/// device saw, so it stops first.
+#[test]
+fn merge_and_sync_puts_back_a_line_the_removed_device_cut() {
+    let (mut w, _, mut rows) = cut_behind_the_removal();
+    // It still has the text, and none of the changes.
+    rows.retain(|(_, kind, _)| *kind == Kind::DataBlob.byte());
+    w.inject(&rows);
+    let held = w.keys_of(1);
+    let since = w.last_seq();
+    assert!(matches!(w.round(2), Err(EngineError::Rollback)));
+    w.with(2, |e| futures::executor::block_on(e.merge_with_server()))
+        .expect("merge");
+    assert!(w.report(2).came_back);
+    w.settle(&[2, 0]).expect("settles");
+    for device in [0, 2] {
+        let all = w.texts(device).concat();
+        assert!(all.contains("from the third"), "{device}: {all:?}");
+    }
+    // Nothing of it goes out where the removed device can read it.
+    w.assert_closed_to(&held, since);
+}
+
+/// Only a removed device's change can have cut what a device wrote: one that
+/// merely was not seen keeps both, and no version is put back beside them.
+#[test]
+fn a_copy_the_remover_never_saw_and_nobody_cut_makes_no_extra_file() {
+    let mut w = World::new(3);
+    w.write(0, "top.md", "start\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    w.write(2, "top.md", "start\nfrom the third\n");
+    w.round(2).expect("sends");
+    let withheld = w.rows_after(0).last().expect("a row").1;
+    w.h.server.lock().unwrap().hidden_rows.push(withheld);
+    w.write(0, "other.md", "other\n");
+    w.remove(0, 1).expect("removed");
+    w.serve_honestly();
+    w.settle(&[2, 0]).expect("settles");
+    for device in [0, 2] {
+        assert_eq!(w.files(device).len(), 2, "{:?}", w.files(device).keys());
+        assert_eq!(
+            w.read(device, "top.md").matches("from the third").count(),
+            1
+        );
+    }
 }
 
 /// The root is what the remover had synced, merged: nothing it has not sent
@@ -227,7 +334,7 @@ fn assert_both_kept(w: &mut World) {
 #[test]
 fn a_walk_that_reaches_what_was_synced_merges_an_offline_edit() {
     let (mut w, _) = typed_offline();
-    w.round(2).expect("follows");
+    assert!(!w.report(2).came_back, "nothing comes back to one seen");
     assert_eq!(w.read(2, "top.md"), "zero\none\ntwo\n");
 }
 

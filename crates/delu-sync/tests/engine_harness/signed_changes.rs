@@ -7,7 +7,7 @@ use delu_sync_server::DeviceRecord;
 use super::*;
 
 /// Blobs as one server holds them: id, envelope kind, bytes.
-type Rows = Vec<(BlobId, u8, Vec<u8>)>;
+pub(super) type Rows = Vec<(BlobId, u8, Vec<u8>)>;
 
 impl World {
     /// What `write` stores on `fork`, an older or lying copy of the server.
@@ -121,20 +121,6 @@ impl World {
             .expect("a count")
     }
 
-    /// How many manifests a device has a copy of.
-    fn stored_copies(&self, device: usize) -> usize {
-        let state = &self.devices[device].state;
-        self.rows_after(0)
-            .iter()
-            .filter(|(_, blob)| {
-                let key = format!("sealed/{}/{blob}", self.vault_id);
-                futures::executor::block_on(state.get(&key))
-                    .expect("read")
-                    .is_some()
-            })
-            .count()
-    }
-
     pub(super) fn enrolled(&self, fingerprint: [u8; 16]) -> bool {
         self.h
             .server
@@ -186,7 +172,6 @@ impl World {
             no_root(),
             &recipients,
             &[gone],
-            &[],
         )
         .expect("record")
     }
@@ -543,7 +528,6 @@ fn what_a_removed_device_sent_survives_trimmed_history() {
 /// A line an honest device wrote that only a lying server and the removed
 /// device saw, before the removed device cut it there.
 #[test]
-#[ignore = "needs rule 4 (job 3): a device does not yet put its own words back beside the note"]
 fn a_line_the_remover_never_saw_and_the_removed_device_cut_comes_back() {
     let mut w = World::new(3);
     w.write(0, "top.md", "start\n");
@@ -739,33 +723,6 @@ fn merge_and_sync_does_not_send_on_a_removed_devices_cut() {
     }
 }
 
-/// The tries are each a fresh engine over what was stored, as after a restart,
-/// and another device removes someone between two of them.
-#[test]
-fn a_removal_cut_off_by_the_read_limit_finishes_after_another_one() {
-    let mut w = World::new(4);
-    for n in 0..130 {
-        w.write(1, "long.md", &format!("edit {n}\n"));
-        w.round(1).expect("sends");
-    }
-    for device in [0, 2, 3, 0] {
-        w.round(device).expect("reads");
-    }
-    let limit = w.h.server.lock().unwrap().config.limits.get_blob_per_min;
-    w.h.server.lock().unwrap().config.limits.get_blob_per_min = 10;
-    assert!(w.remove(0, 1).is_err(), "the limit was not met");
-    w.h.server.lock().unwrap().config.limits.get_blob_per_min = limit;
-    w.remove(2, 3).expect("the other removal");
-    w.remove(0, 1).expect("removed");
-    let gone = w.fingerprint(1);
-    assert!(w.noted_removed(2).contains(&gone) || w.round(2).is_ok());
-    w.settle(&[0, 2]).expect("settles");
-    for device in [0, 2] {
-        assert_eq!(w.read(device, "long.md"), "edit 129\n", "{device}");
-        assert!(w.noted_removed(device).contains(&gone), "{device}");
-    }
-}
-
 /// What a removed device and the server write under its old key after the
 /// removal, for the server to pass on.
 fn late_from(w: &mut World, fork: &MemoryStore, device: usize) -> Rows {
@@ -821,10 +778,10 @@ fn a_removed_device_cannot_rewrite_an_older_key_record() {
     }
 }
 
-/// The remover trimmed its history, so it reads the removed device's last
-/// changes from the server again, and the server limits how fast.
+/// The remover has folded the history: the root it sends is made from that,
+/// so a tight limit on reading old changes does not reach it.
 #[test]
-fn a_removal_that_meets_the_read_limit_gets_further_each_time() {
+fn a_removal_reads_no_history_it_has_already_folded() {
     let mut w = World::new(3);
     for n in 0..130 {
         w.write(1, "long.md", &format!("edit {n}\n"));
@@ -834,20 +791,8 @@ fn a_removal_that_meets_the_read_limit_gets_further_each_time() {
     for device in [0, 2, 0] {
         w.round(device).expect("reads");
     }
-    assert!(w.stored_manifests(0) < 100, "trimmed");
-    let held = w.stored_copies(0);
     w.h.server.lock().unwrap().config.limits.get_blob_per_min = 10;
-    let mut tries = 0;
-    while let Err(error) = w.remove(0, 1) {
-        tries += 1;
-        assert!(tries < 30, "never removed: {error:?}");
-    }
-    assert!(tries > 0, "the limit was not met");
-    assert_eq!(
-        w.stored_copies(0),
-        held,
-        "what it read on the way is let go"
-    );
+    w.remove(0, 1).expect("removed at the first try");
 }
 
 /// Nothing says who made a change from a newer version, so it is not kept: a
@@ -931,14 +876,9 @@ fn a_device_reads_only_so_much_of_key_records() {
     let key = held.key_for(1).expect("held");
     w.remove(0, 1).expect("removed");
     let mut records: Vec<Vec<u8>> = Vec::new();
-    let tip = delu_crypt::ChangeRef {
-        signer: [0; 16],
-        blob_id: BlobId::from_bytes([0; 16]),
-        hash: [0; 32],
-    };
     let mut rng = w.rng();
-    // Eight records of over 5 MB each.
-    for epoch in 2..10 {
+    // Forty records of a megabyte each.
+    for epoch in 2..42 {
         let previous = records.last().map_or([0; 32], |record| {
             let hex = delu_crypt::sha256_hex(record);
             delu_crypt::hex_decode(&hex)
@@ -958,7 +898,6 @@ fn a_device_reads_only_so_much_of_key_records() {
             no_root(),
             &[],
             &vec![[0; 16]; 65_535],
-            &vec![tip; 65_535],
         )
         .expect("record");
         records.push(record);

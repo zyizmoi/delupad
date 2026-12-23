@@ -238,7 +238,6 @@ fn a_key_record_keeps_its_root_and_a_changed_one_fails_its_signature_and_tag() {
             root,
             &[],
             &[[8; 16]],
-            &[],
         )
         .unwrap();
         let record = KeyRecord::parse(&bytes).unwrap();

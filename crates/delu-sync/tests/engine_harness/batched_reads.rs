@@ -119,19 +119,6 @@ fn a_server_that_bends_a_batched_reply_costs_no_change() {
     }
 }
 
-/// A removal reads the history it has trimmed in batches too, and an entry
-/// that does not hold is read alone.
-#[test]
-fn a_removal_reads_trimmed_history_through_a_bent_reply() {
-    let mut w = World::new(2);
-    w.history(105);
-    w.bend(Some(Bend::Spoil));
-    let (removed, single, batch) = w.reads_in(|w| w.remove(0, 1));
-    removed.expect("removed");
-    assert!(batch >= 1 && single >= 100, "{batch} and {single}");
-    w.assert_kept_are_checked(0);
-}
-
 /// `cargo test -p delu-sync --test engine_harness -- --ignored --nocapture ten_thousand`
 #[test]
 #[ignore = "a measurement: minutes, with real waiting"]

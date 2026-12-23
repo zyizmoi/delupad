@@ -249,7 +249,6 @@ impl World {
             no_root(),
             &[],
             &[],
-            &[],
         )
         .expect("record");
         self.h
