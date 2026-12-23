@@ -424,6 +424,8 @@ mod tests {
         #[test]
         fn filling_never_panics(html in "\\PC{0,200}(delu:[0-9]{0,30}[\"']?){0,3}") {
             let _ = fill_pictures(&html, &["x".to_string()]);
+            // with no picture to put in, not a byte is lost
+            prop_assert_eq!(fill_pictures(&html, &[]), html);
         }
     }
 }

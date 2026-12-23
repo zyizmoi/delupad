@@ -1566,12 +1566,12 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn delu_a_job_is_send_so_native_can_run_it_on_the_background_executor() {
-        fn is_send<T: Send>() {}
+    // A job is Send, so native can run it on the background executor: the build fails if not.
+    const _: () = {
+        const fn is_send<T: Send>() {}
         is_send::<BuildJob>();
         is_send::<Built>();
-    }
+    };
 
     #[test]
     fn delu_sliced_steps_give_the_same_graph_as_one_call() {

@@ -3990,7 +3990,7 @@ impl Core {
         if self.in_clash_pair_block(target.block) {
             return false;
         }
-        self.move_range((s, e), target).is_some()
+        self.move_range_inline((s, e), target).is_some()
     }
 
     // ---- line commands (the code editor shortcut mode)
@@ -13693,7 +13693,8 @@ mod tests {
         }
     }
 
-    /// The keyboard move of several paragraphs does not stop at an empty line.
+    /// The keyboard move of several paragraphs does not stop at an empty line, and they stay
+    /// paragraphs of their own, as after a drag.
     #[test]
     fn a_selection_over_paragraphs_moves_past_an_empty_line() {
         let mut c = doc("<p>one</p><p></p><p>two</p><p>three</p>");
@@ -13701,13 +13702,18 @@ mod tests {
             anchor: Pos::new(id(&c, 3), 0),
             head: Pos::new(id(&c, 4), 5),
         };
+        let lines = |c: &Core| -> String {
+            c.units()
+                .iter()
+                .filter(|u| u.text && u.id != TITLE)
+                .map(|u| c.text_of(u.id).unwrap().text.as_str())
+                .collect::<Vec<_>>()
+                .join("|")
+        };
         assert!(c.move_selection_paragraph(false));
-        let text = c
-            .units()
-            .iter()
-            .filter_map(|u| c.text_of(u.id))
-            .fold(String::new(), |all, t| all + &t.text + " ");
-        assert!(text.find("two") < text.find("one"), "{text}");
+        assert_eq!(lines(&c), "two|three|one|");
+        assert!(c.move_selection_paragraph(true));
+        assert_eq!(lines(&c), "one|two|three|");
     }
 
     #[test]

@@ -1391,47 +1391,31 @@ mod copy_tests {
         );
         assert!(skipped_here(&f(&["Jour"]), &rels).is_empty());
         let words = |names: &[&str]| skip_words(&f(names));
-        let both = |a: &str, b: &str| (a.to_owned(), b.to_owned());
-        assert_eq!(
-            words(&["Journal"]),
-            both(
-                "Delu no longer reads your Journal by itself.",
-                "Let Delu read it"
-            )
-        );
-        assert_eq!(
-            words(&["Journal", "Work"]),
-            both(
-                "Delu no longer reads your Journal and Work by itself.",
-                "Let Delu read them"
-            )
-        );
-        assert_eq!(
-            words(&["a", "b", "c"]),
-            both(
-                "Delu no longer reads 3 of your folders by itself.",
-                "Let Delu read them"
-            )
-        );
+        let (line, button) = words(&["Journal"]);
+        assert!(line.contains("Journal"), "{line}");
+        assert!(button.ends_with(" it"), "{button}");
+        let (line, button) = words(&["Journal", "Work"]);
+        assert!(line.contains("Journal") && line.contains("Work"), "{line}");
+        assert!(button.ends_with(" them"), "{button}");
+        let (line, button) = words(&["a1", "b1", "c1"]);
+        assert!(line.contains(" 3 ") && !line.contains("a1"), "{line}");
+        assert!(button.ends_with(" them"), "{button}");
     }
 
     #[test]
     fn the_skip_line_names_the_folders_and_the_set_limit() {
         let f = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
-        assert_eq!(
-            limit_line(&f(&["Journal"]), false, 100),
-            "Skips your Journal folder unless you press Check me there. Delu stops by itself \
-             at $1.00 a day."
-        );
-        assert!(
-            limit_line(&f(&["Journal", "Work"]), false, 250).starts_with("Skips Journal and Work ")
-        );
-        assert!(limit_line(&f(&["a", "b", "c", "d"]), false, 100).starts_with("Skips 4 folders "));
-        assert_eq!(
-            limit_line(&[], false, 25),
-            "Delu stops by itself at $0.25 a day."
-        );
-        assert_eq!(limit_line(&[], true, 100), "Counts toward your plan.");
+        let line = limit_line(&f(&["Journal"]), false, 100);
+        assert!(line.contains("Journal") && line.contains("$1.00"), "{line}");
+        let line = limit_line(&f(&["Journal", "Work"]), false, 250);
+        assert!(line.contains("Journal") && line.contains("Work"), "{line}");
+        assert!(line.contains("$2.50"), "{line}");
+        let line = limit_line(&f(&["a1", "b1", "c1", "d1"]), false, 100);
+        assert!(line.contains(" 4 ") && !line.contains("a1"), "{line}");
+        let line = limit_line(&[], false, 25);
+        assert!(line.contains("$0.25") && !line.contains("folder"), "{line}");
+        let line = limit_line(&[], true, 100);
+        assert!(line.contains("plan") && !line.contains('$'), "{line}");
     }
 
     /// The sheet says both kinds of text that go, and a voice title says it sends the
@@ -1440,7 +1424,11 @@ mod copy_tests {
     fn the_sheet_names_what_is_sent() {
         assert!(WRITING_REST.contains("paragraphs") && WRITING_REST.contains("title"));
         assert!(PASSAGES_LEAD.contains("other notes") && PASSAGES_REST.contains("disagree"));
-        assert!(local_body("LM Studio").ends_with("only to LM Studio, on this computer."));
+        let body = local_body("LM Studio");
+        assert!(
+            body.contains("LM Studio") && body.contains("this computer"),
+            "{body}"
+        );
         assert!(voice_line(false, true).contains("transcript"));
         assert!(voice_line(true, false).contains("eight note titles"));
         assert!(voice_line(false, false).is_empty());

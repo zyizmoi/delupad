@@ -304,6 +304,34 @@ fn page_keys_scroll_the_note_under_the_find_box(cx: &mut TestAppContext) {
     assert_eq!(n.head(), start);
 }
 
+/// The which-key card shows only after a pause on a pending key, sooner for the space leader;
+/// a count alone shows none.
+#[gpui::test]
+fn the_which_key_card_waits_for_a_pause(cx: &mut TestAppContext) {
+    let mut n = Note::open(cx, &paragraphs(1));
+    let mut prefs = crate::settings::prefs();
+    prefs.vim = true;
+    crate::settings::set_prefs_for_test(prefs);
+    n.ed.update(n.cx, |_, cx| cx.notify());
+    n.place(0, 0);
+    let mut card_after = |keys: &str, ms: u64| {
+        if !keys.is_empty() {
+            n.keys(keys);
+        }
+        n.cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        n.cx.run_until_parked();
+        n.draw();
+        n.cx.debug_bounds("popover:vim-which-key").is_some()
+    };
+    assert!(!card_after("d", 800), "typing on, one never sees it");
+    assert!(card_after("", 300), "after a pause");
+    assert!(!card_after("escape", 0), "gone with what waited");
+    assert!(!card_after("2", 2000), "a count alone");
+    assert!(!card_after("escape space", 250), "the leader's waits too");
+    assert!(card_after("", 250), "but not as long");
+}
+
 #[gpui::test]
 fn vim_ctrl_f_and_ctrl_b_move_a_page(cx: &mut TestAppContext) {
     let mut n = Note::open(cx, &paragraphs(200));

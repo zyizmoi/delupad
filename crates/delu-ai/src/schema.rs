@@ -353,9 +353,42 @@ mod tests {
     fn schema_lists_sixteen_fallacies_and_eight_kinds() {
         let s = critique_json_schema();
         let items = &s["properties"]["annotations"]["items"]["properties"];
-        assert_eq!(items["fallacy_name"]["enum"].as_array().unwrap().len(), 17);
-        assert_eq!(items["kind"]["enum"].as_array().unwrap().len(), 8);
-        assert_eq!(FallacyName::ALL.len(), 16);
+        assert_eq!(
+            items["kind"]["enum"],
+            json!([
+                "counterpoint",
+                "steelman",
+                "fallacy",
+                "assumption",
+                "contradiction",
+                "question",
+                "evidence_gap",
+                "ambiguity",
+            ])
+        );
+        // "" is "not a fallacy".
+        assert_eq!(
+            items["fallacy_name"]["enum"],
+            json!([
+                "",
+                "ad_hominem",
+                "straw_man",
+                "false_dilemma",
+                "slippery_slope",
+                "hasty_generalisation",
+                "circular_reasoning",
+                "appeal_to_authority",
+                "appeal_to_popularity",
+                "appeal_to_nature",
+                "post_hoc",
+                "equivocation",
+                "cherry_picking",
+                "burden_of_proof_shift",
+                "motte_and_bailey",
+                "composition_division",
+                "no_true_scotsman",
+            ])
+        );
     }
 
     #[test]

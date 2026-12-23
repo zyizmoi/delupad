@@ -924,12 +924,13 @@ fn every_button_on_the_page_is_the_add_key_button(cx: &mut TestAppContext) {
             .size
             .height
     };
+    let add_key = height(cx, "reader-right-OpenAi");
     for id in [
         "reader-ask-setup",
         "reader-agree-setup",
         "reader-folder-add",
     ] {
-        assert_eq!(height(cx, id), gpui::px(30.), "{id}");
+        assert_eq!(height(cx, id), add_key, "{id}");
     }
 }
 

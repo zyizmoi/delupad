@@ -93,7 +93,7 @@ clippy-app:
 fmt *args:
     cargo xtask fmt "$@"
 
-# A repo guard: brand, changes, network, no-keychain-dev, no-hotpatch, no-perf-hud, no-mock, no-test-flush, no-updater, no-voice, no-trial-ledger, patches, secrets, version, size, temp-dirs, screenshots, english, no-nucleo ('just guard brand'); 'just guard build-paths <files>' scans finished packages for build-machine paths.
+# A repo guard: brand, changes, network, no-keychain-dev, no-hotpatch, no-perf-hud, no-mock, no-test-flush, no-updater, no-voice, no-trial-ledger, patches, secrets, version, size, temp-dirs, test-checks, screenshots, english, no-nucleo ('just guard brand'); 'just guard build-paths <files>' scans finished packages for build-machine paths.
 guard *args:
     cargo xtask guard "$@"
 
@@ -120,7 +120,7 @@ sync-worker port="8841":
 # Everything .github/workflows/ci.yml checks, in its order (needs cargo-nextest and cargo-deny; left out: the app's tests, 'just test -p delu-pad', and the Windows cross-check, 'cargo xtask windows-clippy', about 3 minutes).
 check:
     cargo xtask fmt --check
-    for g in brand changes network no-keychain-dev no-hotpatch no-perf-hud no-mock no-test-flush no-updater no-voice no-trial-ledger patches secrets version size temp-dirs screenshots english no-nucleo; do cargo xtask guard "$g" || exit 1; done
+    for g in brand changes network no-keychain-dev no-hotpatch no-perf-hud no-mock no-test-flush no-updater no-voice no-trial-ledger patches secrets version size temp-dirs test-checks screenshots english no-nucleo; do cargo xtask guard "$g" || exit 1; done
     cargo xtask links
     cargo xtask vendor check
     cargo deny check bans licenses sources

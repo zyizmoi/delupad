@@ -1797,8 +1797,9 @@ mod tests {
     }
 
     /// The before/after table over the saved captures (run with
-    /// `DELU_MODELS_DIR` set; prints one line per capture/file pair).
+    /// `DELU_MODELS_DIR` set and `--ignored`; prints one line per capture/file pair).
     #[test]
+    #[ignore = "a report over saved captures, not a check"]
     #[allow(
         clippy::too_many_lines,
         reason = "one table run over every saved capture, printed in full"
