@@ -3,7 +3,7 @@
 //! Each list value is read with a small cursor over its own text, so a malformed value yields
 //! `None` instead of a partial list.
 
-use super::{find_key, locate, trim_eol, unquote};
+use super::{KeyValue, find_key, frontmatter_key, locate, split_key, trim_eol, unquote};
 
 /// Reads a list value from the frontmatter key `key`.
 ///
@@ -48,6 +48,92 @@ pub fn frontmatter_get_list(src: &str, key: &str) -> Option<Vec<String>> {
             Item::Empty => None,
         }
     }
+}
+
+/// Every top-level key of the frontmatter with what it holds, in the order written, for showing
+/// them to someone. A repeated key is listed once, with its first value.
+///
+/// A scalar is one value and a list one per item. A block scalar (`|`, `>`) is one value of its
+/// lines, and anything else, such as a nested map, one value per line as written. A key that holds
+/// nothing has no values.
+///
+/// ```
+/// use delu_md::frontmatter_properties;
+///
+/// let src = "---\nstatus: draft\ntags: [a, b]\nempty:\n---\nBody\n";
+/// let found = frontmatter_properties(src);
+/// assert_eq!(found[0], ("status".to_owned(), vec!["draft".to_owned()]));
+/// assert_eq!(found[1].1, ["a", "b"]);
+/// assert!(found[2].1.is_empty());
+/// ```
+#[must_use]
+pub fn frontmatter_properties(src: &str) -> Vec<(String, Vec<String>)> {
+    let layout = locate(src);
+    let Some(inner) = src.get(layout.open_end()..layout.close_start()) else {
+        return Vec::new();
+    };
+    if layout.front_matter.is_none() {
+        return Vec::new();
+    }
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in inner.lines() {
+        let Some((key, _)) = split_key(trim_eol(line)) else {
+            continue;
+        };
+        if !out.iter().any(|(k, _)| k == key) {
+            out.push((key.to_owned(), values(src, key)));
+        }
+    }
+    out
+}
+
+/// The values of one key that is there, as [`frontmatter_properties`] lists them.
+fn values(src: &str, key: &str) -> Vec<String> {
+    let layout = locate(src);
+    let Some(line) = find_key(src, &layout, key) else {
+        return Vec::new();
+    };
+    let raw = src.get(line.value.clone()).unwrap_or_default();
+    let below = src.get(line.next_line..line.cont_end).unwrap_or_default();
+    let lines = || {
+        below
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    };
+    // A bare link is not the list its brackets would make it.
+    if raw.starts_with("[[") && !raw.starts_with("[[[") {
+        return vec![raw.to_owned()];
+    }
+    if raw.starts_with(['|', '>']) {
+        let text = lines().collect::<Vec<_>>().join(" ");
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![text]
+        };
+    }
+    if let Some(items) = frontmatter_get_list(src, key) {
+        // A scalar that runs on to further lines holds them all.
+        let runs_on = !raw.is_empty()
+            && !raw.starts_with('[')
+            && matches!(frontmatter_key(src, key), KeyValue::Other);
+        return if runs_on {
+            vec![
+                std::iter::once(raw)
+                    .chain(lines())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ]
+        } else {
+            items
+        };
+    }
+    std::iter::once(raw)
+        .filter(|r| !r.is_empty() && *r != "[]")
+        .chain(lines())
+        .map(|l| unquote(l.strip_prefix("- ").unwrap_or(l)))
+        .collect()
 }
 
 /// Items of a block sequence in `lines`: each `- item` line, up to the first unindented
@@ -255,6 +341,37 @@ mod tests {
 
     fn owned(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn properties_read_every_form_in_order() {
+        let src = "---\ntitle: \"A: b\" # c\ntags:\n  - x\n  - \"[[Other]]\"\nrelated: [[Plan]]\n\
+                   note: >\n  one\n  two\nmeta:\n  who: me\nlong: one\n  two\nnone: []\ntags: y\n---\nk: v\n";
+        let found = frontmatter_properties(src);
+        let expected: [(&str, &[&str]); 7] = [
+            ("title", &["A: b"]),
+            ("tags", &["x", "[[Other]]"]),
+            ("related", &["[[Plan]]"]),
+            ("note", &["one two"]),
+            ("meta", &["who: me"]),
+            ("long", &["one two"]),
+            ("none", &[]),
+        ];
+        let expected: Vec<(String, Vec<String>)> = expected
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), owned(v)))
+            .collect();
+        assert_eq!(found, expected);
+        for none in ["no frontmatter\nk: v\n", "---\nopen: never closed\n"] {
+            assert_eq!(frontmatter_properties(none).len(), 0);
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn properties_never_panic(src in "---\n(\\PC{0,12}(: |\n|  - |\\[|\\]|\"|>)){0,12}\n---\n") {
+            let _ = frontmatter_properties(&src);
+        }
     }
 
     #[test]

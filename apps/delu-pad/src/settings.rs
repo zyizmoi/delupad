@@ -3758,6 +3758,7 @@ impl Workspace {
         if p.graph.ignore_folders != old.graph.ignore_folders {
             self.reader_sync_client(cx);
             self.reader_evaluate(cx);
+            self.share_skipped_changed(cx);
         }
         // The agree row gates the comparing of notes, which the graph holds, and whether what
         // Delu found is shown.
