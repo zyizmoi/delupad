@@ -49,6 +49,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **A fading scrollbar no longer redraws the window many times over.** Each moving thumb
+  asked for a new redraw at every paint; it now waits for one, which saves processor time
+  and power while you scroll.
 - **Nothing runs off the screen in a few more places.** The dialog that removes Delupad's
   data, the publish password's Save, find and replace on a phone, long folder paths and the
   sample question in Getting started, and stacked choices in Settings on a tablet at large

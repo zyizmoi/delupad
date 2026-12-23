@@ -292,13 +292,8 @@ struct Corpus {
     files: Vec<(String, Vec<u8>)>,
 }
 
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 fn build_corpus() -> Corpus {
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("delu-corpus-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("corpus dir");
+    let dir = delu_doc::test_dir::test_dir("delu-corpus");
     let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(main_count());
     for i in 0..NOTES {
         let name = if i % 101 == 0 && i > 0 {
@@ -323,12 +318,6 @@ fn build_corpus() -> Corpus {
         files.push((name, bytes));
     }
     Corpus { dir, files }
-}
-
-impl Drop for Corpus {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
 }
 
 /// The corpus covers its advertised ground: every category present, the long
@@ -609,10 +598,7 @@ fn corpus50_fixture_notes_byte_identical() {
         FIXTURE_NOTES + FIXTURE_BAD,
         "the committed corpus50 subset"
     );
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("delu-corpus50-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("corpus50 dir");
+    let dir = delu_doc::test_dir::test_dir("delu-corpus50");
     for (name, bytes) in &files {
         std::fs::write(dir.join(name), bytes).expect("write fixture");
     }

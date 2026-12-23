@@ -176,9 +176,7 @@ mod tests {
     use super::*;
 
     fn temp() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("delu-focus-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        delu_doc::test_dir::test_dir("delu-focus")
     }
 
     #[test]
@@ -198,7 +196,6 @@ mod tests {
             CatchUp::Stamps,
             "and its clock does not hide the new one"
         );
-        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
@@ -254,7 +251,6 @@ mod tests {
             ["Essays/b.md", "Essays/c.md"],
             "removed and added"
         );
-        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
@@ -264,6 +260,5 @@ mod tests {
         let stamps = notes(&d);
         assert_eq!(stamps.len(), 1, "{stamps:?}");
         assert!(stamps.contains_key("Plan (conflict 2026-12-04 laptop).png"));
-        let _ = std::fs::remove_dir_all(d);
     }
 }

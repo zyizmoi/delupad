@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn a_saved_voice_note_is_unfiled_until_the_log_says_filed() {
-        let d = std::env::temp_dir().join(format!("delu-voice-{}", uuid::Uuid::new_v4()));
+        let d = delu_doc::test_dir::test_dir("delu-voice");
         let (a, b) = (record("a1", 10), record("b2", 20));
         assert!(save_record(&d, &a) && save_record(&d, &b));
         for r in [&a, &b] {
@@ -140,6 +140,5 @@ mod tests {
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].0.as_str(), "b2");
         assert!(left[0].1.starts_with("Rent caps"));
-        let _ = std::fs::remove_dir_all(d);
     }
 }

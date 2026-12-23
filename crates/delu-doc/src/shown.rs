@@ -750,7 +750,7 @@ mod tests {
 
     #[test]
     fn a_folder_is_looked_at_before_it_is_added() {
-        let d = crate::vfs::temp_dir().join(format!("fdl-survey-{}", uuid::Uuid::new_v4()));
+        let d = crate::test_dir::test_dir("fdl-survey");
         let w = |rel: &str| {
             let p = d.join(rel);
             crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -768,7 +768,6 @@ mod tests {
         assert_eq!(survey(&d.join("repos/one")), Survey::Project);
         w("app/App.xcodeproj/project.pbxproj");
         assert_eq!(survey(&d.join("app")), Survey::Project);
-        let _ = crate::vfs::remove_dir_all(&d);
     }
 
     /// The stop is the limit, not a count of the real 20,000: a folder with more than `limit`
@@ -776,7 +775,7 @@ mod tests {
     /// exactly `limit` is not, and `survey` asks with `SURVEY_LIMIT`.
     #[test]
     fn a_big_folder_is_one_with_more_than_the_limit() {
-        let d = crate::vfs::temp_dir().join(format!("fdl-survey-big-{}", uuid::Uuid::new_v4()));
+        let d = crate::test_dir::test_dir("fdl-survey-big");
         let w = |rel: &str| {
             let p = d.join(rel);
             crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -802,7 +801,6 @@ mod tests {
         // `survey` asks with the real limit: a folder far over this test's is still plain.
         assert_eq!(SURVEY_LIMIT, 20_000);
         assert_eq!(survey(&d.join("edge")), Survey::Plain);
-        let _ = crate::vfs::remove_dir_all(&d);
     }
 
     #[test]

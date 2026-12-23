@@ -24,45 +24,14 @@ fn base() -> PathBuf {
 mod test_state {
     use super::*;
     use crate::vfs::PathExt as _;
-    use std::{
-        cell::RefCell,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    /// A test thread's root, removed when the thread ends (each libtest test runs on its own
-    /// thread) or a fresh root replaces it, so test runs leave nothing behind (A16-04).
-    /// An adopted root (`adopt`) is borrowed, never owned: its owner's thread
-    /// removes it, so a worker thread sharing another thread's root cannot
-    /// delete it from under the owner when the worker ends.
-    struct Root {
-        path: PathBuf,
-        owned: bool,
-    }
-
-    impl Drop for Root {
-        fn drop(&mut self) {
-            if !self.owned {
-                return;
-            }
-            // Only a root this module named, under the temp dir.
-            let ours = self.path.starts_with(std::env::temp_dir())
-                && self
-                    .path
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("delu-pad-test-"));
-            if ours {
-                let _ = std::fs::remove_dir_all(&self.path);
-            }
-        }
-    }
+    use std::cell::RefCell;
 
     thread_local! {
-        static ROOT: RefCell<Option<Root>> = const { RefCell::new(None) };
+        static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     }
 
-    /// A fresh temp root, named after the test that uses it.
+    /// A fresh temp root, named after the test that uses it. The root it replaces stays until the
+    /// test ends ([`crate::test_dir::test_dir`]): an app still holding it writes there as it quits.
     pub fn reset(name: &str) -> PathBuf {
         let safe: String = name
             .chars()
@@ -74,46 +43,21 @@ mod test_state {
                 }
             })
             .collect();
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("delu-pad-test-{}-{safe}-{n}", vfs::process_id()));
-        set(root.clone());
+        let root = crate::test_dir::test_dir(&format!("delu-pad-test-{safe}"));
+        adopt(root.clone());
         root
     }
 
-    /// Use this root on this test thread, owning it (removed when this
-    /// thread's root is replaced or the thread ends).
-    pub fn set(root: PathBuf) {
-        check(&root);
-        let _ = std::fs::create_dir_all(&root);
-        // The one it replaces is dropped (removed) after the borrow ends.
-        let old = ROOT.with(|r| {
-            r.borrow_mut().replace(Root {
-                path: root,
-                owned: true,
-            })
-        });
-        drop(old);
-    }
-
-    /// Borrow another thread's root on this thread, without owning it: the
-    /// owner's guard still removes it; this thread's exit leaves it be.
+    /// Use another thread's root on this thread: the thread that made it removes it.
     /// For a worker thread a test spawns beside the owning thread.
     pub fn adopt(root: PathBuf) {
         check(&root);
-        let _ = std::fs::create_dir_all(&root);
-        let old = ROOT.with(|r| {
-            r.borrow_mut().replace(Root {
-                path: root,
-                owned: false,
-            })
-        });
-        drop(old);
+        ROOT.with(|r| *r.borrow_mut() = Some(root));
     }
 
     /// The test thread's root, or a fresh one for a thread that never asked for one.
     pub fn root() -> PathBuf {
-        ROOT.with(|r| r.borrow().as_ref().map(|r| r.path.clone()))
+        ROOT.with(|r| r.borrow().clone())
             .unwrap_or_else(|| reset("thread"))
     }
 
@@ -140,9 +84,7 @@ mod test_state {
 }
 
 #[cfg(feature = "test-state-root")]
-pub use test_state::{
-    adopt as adopt_test_root, check, reset as reset_test_root, set as set_test_root,
-};
+pub use test_state::{adopt as adopt_test_root, check, reset as reset_test_root};
 
 static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
@@ -203,9 +145,7 @@ mod tests {
 
     #[test]
     fn the_containers_data_is_found_only_when_it_has_a_folder_list() {
-        let home =
-            crate::vfs::temp_dir().join(format!("delu-appdirs-{}", crate::vfs::process_id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let home = crate::test_dir::test_dir("delu-appdirs");
         assert_eq!(super::macos_container_data_dir(&home), None);
         let dir =
             home.join("Library/Containers/app.delu.pad/Data/Library/Application Support/delu-pad");
@@ -213,6 +153,5 @@ mod tests {
         assert_eq!(super::macos_container_data_dir(&home), None, "no list yet");
         std::fs::write(dir.join("folders.json"), "{}").unwrap();
         assert_eq!(super::macos_container_data_dir(&home), Some(dir));
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

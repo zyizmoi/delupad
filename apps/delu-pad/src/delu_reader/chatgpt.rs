@@ -1436,10 +1436,7 @@ mod tests {
         );
         let body = r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"scope":"chatgpt.tokens.use.direct"}"#.to_owned();
         let (url, hits, server) = refresh_server_reply(200, body);
-        let lock_path = std::env::temp_dir().join(format!(
-            "delu-chatgpt-refresh-test-{}.lock",
-            std::process::id()
-        ));
+        let lock_path = delu_doc::test_dir::test_dir("delu-chatgpt-refresh").join("refresh.lock");
         let holder = std::fs::File::create(&lock_path).unwrap();
         holder.try_lock().unwrap();
         let bearer = Bearer::with_urls(
@@ -1460,7 +1457,6 @@ mod tests {
         assert_eq!(got.unwrap().expose(), "new-access");
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
         server.join().unwrap();
-        let _ = std::fs::remove_file(&lock_path);
     }
 
     #[test]
@@ -1505,10 +1501,7 @@ mod tests {
         );
         let body = r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"scope":"chatgpt.tokens.use.direct"}"#.to_owned();
         let (url, hits, server) = refresh_server_reply(200, body);
-        let lock_path = std::env::temp_dir().join(format!(
-            "delu-chatgpt-refresh-timeout-test-{}.lock",
-            std::process::id()
-        ));
+        let lock_path = delu_doc::test_dir::test_dir("delu-chatgpt-refresh").join("refresh.lock");
         let holder = std::fs::File::create(&lock_path).unwrap();
         // The lock rides on the file itself: it holds until `holder` drops.
         holder.try_lock().unwrap();
@@ -1538,7 +1531,6 @@ mod tests {
         assert!(saved_tokens(&store).is_some(), "credentials kept");
         drop(holder);
         drop(server);
-        let _ = std::fs::remove_file(&lock_path);
     }
 
     #[test]

@@ -9460,8 +9460,7 @@ mod tests {
             concat!("Delu ", "Pad"),
             "the pre-rename default folder keeps its name on disk"
         );
-        let docs = crate::vfs::temp_dir().join(format!("fdl-test-docs-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&docs).unwrap();
+        let docs = crate::test_dir::test_dir("fdl-test-docs");
         let home = docs.join("Delupad").join("notes");
         assert_eq!(Store::default_in(&docs), home, "a new install");
         // A stranger's folder at the default path is never silently adopted or written into.
@@ -9538,15 +9537,12 @@ mod tests {
         crate::vfs::create_dir_all(chosen.join("notes")).unwrap();
         assert_eq!(Store::notes_in(&chosen), chosen.join("notes 2"));
         // The parent name itself taken by a file: the next free parent holds the notes.
-        let docs2 = crate::vfs::temp_dir().join(format!("fdl-test-docs2-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&docs2).unwrap();
+        let docs2 = crate::test_dir::test_dir("fdl-test-docs2");
         crate::vfs::write(docs2.join("Delupad"), b"a file").unwrap();
         assert_eq!(
             Store::default_in(&docs2),
             docs2.join("Delupad 2").join("notes")
         );
-        let _ = crate::vfs::remove_dir_all(&docs);
-        let _ = crate::vfs::remove_dir_all(&docs2);
     }
 
     /// Permissions remembered and put back on drop, panic included. Declare
@@ -9623,9 +9619,8 @@ mod tests {
 
     impl Lib {
         fn new(name: &str) -> Self {
-            let d =
-                crate::vfs::temp_dir().join(format!("fdl-test-{name}-{}", uuid::Uuid::new_v4()));
-            Lib(d)
+            // one level down: a test may put things beside the library
+            Lib(crate::test_dir::test_dir(&format!("fdl-test-{name}")).join("lib"))
         }
         fn open(&self) -> Store {
             Store::open_at(self.0.clone()).unwrap()
@@ -10513,7 +10508,7 @@ mod tests {
             let id = by_rel(rel, &s);
             let disk = s.markdown_text(&id).unwrap();
             // A folder that does not exist yet, outside the library: what a zip is made from.
-            let to = crate::vfs::temp_dir().join(format!("export-{}", uuid::Uuid::new_v4()));
+            let to = crate::test_dir::test_dir("export");
             let out = s
                 .export_markdown(
                     &id,
@@ -10974,7 +10969,7 @@ mod tests {
     /// and taking a file away leaves it in the library rather than destroying it.
     #[test]
     fn unused_assets_sweep_reads_the_old_layout() {
-        let d = std::env::temp_dir().join(format!("fdl-test-unused-{}", uuid::Uuid::new_v4()));
+        let d = crate::test_dir::test_dir("fdl-test-unused");
         std::fs::create_dir_all(d.join("docs")).unwrap();
         std::fs::create_dir_all(d.join("trash")).unwrap();
         std::fs::create_dir_all(d.join("assets")).unwrap();
@@ -11027,7 +11022,6 @@ mod tests {
             ),
             0
         );
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -11386,8 +11380,7 @@ mod tests {
     fn a_local_files_long_title_survives_its_rename() {
         let lib = Lib::new("local-title");
         let mut s = lib.open();
-        let dir = crate::vfs::temp_dir().join(format!("fdl-local-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::test_dir("fdl-local");
         let file = dir.join("Draft.md");
         std::fs::write(&file, "---\nauthor: me\n---\nBody.\n").unwrap();
         let id = s.open_local(&file).unwrap();
@@ -12212,7 +12205,7 @@ mod tests {
     fn wiki_embeds_show_as_pictures_and_stay_written() {
         let lib = Lib::new("wiki-embeds");
         let mut s = lib.open();
-        let outside = crate::vfs::temp_dir().join(format!("fdl-vault-{}", uuid::Uuid::new_v4()));
+        let outside = crate::test_dir::test_dir("fdl-vault");
         let md = "# Embeds\n\n![[red.png]]\n\n![[red.png|300]]\n\n![[pics/green.png]]\n\n![[blue.png]]\n\n![[Other]]\n\nend\n";
         for v in [lib.0.join("vault"), outside.clone()] {
             for d in [".obsidian", "attachments", "pics", "notes/deep"] {
@@ -12346,7 +12339,6 @@ mod tests {
                 assert_eq!(srcs[4].parent().unwrap(), real(&v.join("attachments")));
             }
         }
-        let _ = crate::vfs::remove_dir_all(&outside);
     }
 
     #[test]
@@ -12621,8 +12613,7 @@ mod tests {
     #[test]
     fn a_local_file_opened_in_place_has_its_own_times() {
         let lib = Lib::new("local-times");
-        let away = crate::vfs::temp_dir().join(format!("fdl-local-times-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&away).unwrap();
+        let away = crate::test_dir::test_dir("fdl-local-times");
         let (file, later) = (away.join("later.md"), now() + 86_400);
         crate::vfs::write(&file, "body\n").unwrap();
         crate::vfs::set_modified(&file, later).unwrap();
@@ -12652,7 +12643,6 @@ mod tests {
                 .created,
             1_600_000_000
         );
-        crate::vfs::remove_dir_all(away).unwrap();
     }
 
     /// A Markdown attachment (`.assets/files/<uuid>/<name>`) opened in its own
@@ -14132,7 +14122,6 @@ mod tests {
         );
         assert_eq!(crate::vfs::read(lib.0.join(&one)).unwrap(), b"png");
         assert!(s.import_attachment(&src.join("没有.png")).is_err());
-        let _ = crate::vfs::remove_dir_all(&src);
     }
 
     #[test]
@@ -19376,7 +19365,7 @@ mod tests {
                 RichText::default(),
             )
         };
-        let moved = crate::vfs::temp_dir()
+        let moved = crate::test_dir::test_dir("delu-elsewhere")
             .join("elsewhere/Delupad/assets/p.png")
             .to_string_lossy()
             .into_owned();
@@ -19397,7 +19386,7 @@ mod tests {
                 image(abs("assets/gone.png")),
                 // Only through `.assets/x/` once moved: the fallback must not follow it.
                 image(
-                    crate::vfs::temp_dir()
+                    crate::test_dir::test_dir("delu-elsewhere")
                         .join("elsewhere/Delupad/assets/x/../../secret.png")
                         .to_string_lossy()
                         .into_owned(),
@@ -19536,7 +19525,7 @@ mod tests {
             SyncService::Provider("OneDrive".into())
         );
         assert_eq!(
-            sync_of(&crate::vfs::temp_dir().join("x")),
+            sync_of(&crate::test_dir::test_dir("delu-elsewhere").join("x")),
             SyncService::Local
         );
         // An old library with a conflict copy left by syncing asks first.
@@ -20170,8 +20159,7 @@ mod tests {
         for f in ["p.png", "c.png", "files/u/说明.pdf"] {
             crate::vfs::write(crate::paths::resolve(f, &assets), b"x").unwrap();
         }
-        let outside =
-            crate::vfs::temp_dir().join(format!("qmd-outside-{}.png", uuid::Uuid::new_v4()));
+        let outside = crate::test_dir::test_dir("qmd-outside").join("outside.png");
         crate::vfs::write(&outside, b"x").unwrap();
         let abs = |p: &Path| crate::docxml::esc_attr(&p.to_string_lossy());
         let page = |c: &str, p: &str, o: &str, f: &str| {
@@ -20226,7 +20214,7 @@ mod tests {
             crate::vfs::write(crate::paths::resolve(f, &assets), b"x").unwrap();
         }
         let id = s.create_from(&doc("页")).unwrap();
-        let moved = crate::vfs::temp_dir()
+        let moved = crate::test_dir::test_dir("delu-elsewhere")
             .join("qmd-library-was-here")
             .join(".assets")
             .join("files")
@@ -20359,8 +20347,7 @@ mod tests {
         let md = s.create_markdown(&page, "").unwrap();
         s.set_parent(&md, Some(&folder)).unwrap();
         // A Markdown file outside the library: the library's files copied beside it.
-        let outside = crate::vfs::temp_dir().join(format!("qmd-outside-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&outside).unwrap();
+        let outside = crate::test_dir::test_dir("qmd-outside");
         let out = crate::markdown::write_file_with(
             &page,
             "",
@@ -20436,7 +20423,6 @@ mod tests {
             scanned += 1;
         }
         assert!(scanned >= 10 && mds >= 12, "{scanned} {mds}");
-        let _ = crate::vfs::remove_dir_all(&outside);
     }
 
     /// 创建副本 of a folder (批量管理): the folder with everything in it, each

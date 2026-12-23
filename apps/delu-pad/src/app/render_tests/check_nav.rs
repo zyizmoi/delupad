@@ -850,10 +850,7 @@ fn a_check_survives_a_step_to_another_library_folder(cx: &mut TestAppContext) {
     use crate::nav_history::Dir;
     crate::test_state::fresh(cx);
     let mk = |name: &str, text: &str| {
-        let dir =
-            std::env::temp_dir().join(format!("delu-two-top-{name}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("temp library");
-        super::track_test_dir(&dir);
+        let dir = delu_doc::test_dir::test_dir(&format!("delu-two-top-{name}"));
         std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
         dir
     };
@@ -1017,9 +1014,8 @@ fn leaving_the_app_resumes_each_notes_check_once(cx: &mut TestAppContext) {
 fn new_note_goes_into_the_library_picked_in_the_sidebar(cx: &mut TestAppContext) {
     crate::test_state::fresh(cx);
     let mk = |name: &str| {
-        let dir = std::env::temp_dir().join(format!("delu-picked-{name}-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir(&format!("delu-picked-{name}"));
         std::fs::create_dir_all(dir.join("Sub")).expect("temp library");
-        super::track_test_dir(&dir);
         std::fs::write(dir.join(format!("{name}.md")), "# Here\n\ntext\n").expect("note");
         // its own name: the same path in two libraries reads as one id
         std::fs::write(dir.join("Sub").join(format!("{name}Deep.md")), "# Deep\n").expect("note");
@@ -1153,10 +1149,7 @@ fn new_note_goes_into_the_library_picked_in_the_sidebar(cx: &mut TestAppContext)
 fn two_libraries_with_the_same_untitled_note_do_not_resume_each_other(cx: &mut TestAppContext) {
     crate::test_state::fresh(cx);
     let mk = |name: &str, text: &str| {
-        let dir =
-            std::env::temp_dir().join(format!("delu-same-name-{name}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("temp library");
-        super::track_test_dir(&dir);
+        let dir = delu_doc::test_dir::test_dir(&format!("delu-same-name-{name}"));
         std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
         dir
     };
@@ -1323,10 +1316,7 @@ fn a_renamed_notes_old_name_does_not_resume_another_note(cx: &mut TestAppContext
 fn argue_back_lands_in_its_own_folder_when_another_is_open(cx: &mut TestAppContext) {
     crate::test_state::fresh(cx);
     let mk = |name: &str, text: &str| {
-        let dir =
-            std::env::temp_dir().join(format!("delu-reply-top-{name}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("temp library");
-        super::track_test_dir(&dir);
+        let dir = delu_doc::test_dir::test_dir(&format!("delu-reply-top-{name}"));
         std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
         dir
     };
@@ -1988,10 +1978,7 @@ fn a_blocked_send_spends_only_its_own_marker(cx: &mut TestAppContext) {
 fn a_bridge_taken_back_from_parking_reads_the_current_settings(cx: &mut TestAppContext) {
     crate::test_state::fresh(cx);
     let mk = |name: &str, text: &str| {
-        let dir =
-            std::env::temp_dir().join(format!("delu-parked-top-{name}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("temp library");
-        super::track_test_dir(&dir);
+        let dir = delu_doc::test_dir::test_dir(&format!("delu-parked-top-{name}"));
         std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
         dir
     };
