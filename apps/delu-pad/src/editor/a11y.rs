@@ -17,7 +17,7 @@ use super::render::{
 use super::view::{Editor, EditorEvent};
 use crate::delu_reader::marks::Mark;
 use crate::model::*;
-use crate::settings::{display_title, text as said, tr};
+use crate::settings::{display_title, tr};
 use gpui::accesskit::{Action, Affine, Node, NodeId, Rect, Role, Toggled, Vec2};
 use gpui::*;
 use rustc_hash::FxHashMap;
@@ -363,7 +363,7 @@ fn file_card(id: BlockId, file: &FileBlock, editor: &Editor) -> Spoken {
     let name = match (&preview, size) {
         (Some(_), _) => file.name.clone(),
         (None, Some(size)) => format!("{}, {}", file.name, super::file::format_size(size)),
-        (None, None) => format!("{}, {}", file.name, said("文件不存在")),
+        (None, None) => format!("{}, {}", file.name, tr("文件不存在", "File not found")),
     };
     let mut node = labelled(Role::Button, name);
     node.set_role_description("file");
@@ -379,22 +379,30 @@ fn file_card(id: BlockId, file: &FileBlock, editor: &Editor) -> Spoken {
     match preview {
         Some((super::file::Kind::Audio, path)) => {
             let playing = editor.file.playing(path);
-            let play = if playing { "暂停" } else { "播放" };
-            button(0, said(play), Press::Play(id), Spot::Left);
-            let mute = if editor.file.muted {
-                "取消静音"
+            let play = if playing {
+                tr("暂停", "Pause")
             } else {
-                "静音"
+                tr("播放", "Play")
             };
-            button(1, said(mute), Press::Mute, Spot::Right);
+            button(0, play, Press::Play(id), Spot::Left);
+            let mute = if editor.file.muted {
+                tr("取消静音", "Unmute")
+            } else {
+                tr("静音", "Mute")
+            };
+            button(1, mute, Press::Mute, Spot::Right);
         }
         Some((super::file::Kind::Video, _)) if super::file::opens_outside() => {
-            button(0, said("播放"), Press::Open(id), Spot::Block);
+            button(0, tr("播放", "Play"), Press::Open(id), Spot::Block);
         }
         None if super::file::opens_outside() => {
             let av = matches!(kind, super::file::Kind::Video | super::file::Kind::Audio);
-            let name = if av { "播放" } else { "预览" };
-            button(0, said(name), Press::Open(id), Spot::Right);
+            let name = if av {
+                tr("播放", "Play")
+            } else {
+                tr("预览", "Preview")
+            };
+            button(0, name, Press::Open(id), Spot::Right);
         }
         _ => {}
     }
