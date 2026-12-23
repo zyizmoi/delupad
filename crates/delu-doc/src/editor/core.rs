@@ -13595,6 +13595,34 @@ mod tests {
         assert!(folded_lines(&c).is_empty(), "{}", xml(&c));
     }
 
+    /// The fuzzer's seeds 96, 651 and 2713: a version put back with both ends of the selection
+    /// in folded lines kept them there, and unfolding them showed a selection from one table
+    /// into the text beside it.
+    #[test]
+    fn a_restored_version_leaves_no_selection_in_what_it_folds() {
+        let mut c = doc(
+            "<title>t</title><h1 folded=\"true\">h</h1><table><tbody><tr><td><p>one</p></td></tr></tbody></table>\
+             <p>two</p>",
+        );
+        let version = c.doc.clone();
+        // The note since: the fold open, the cell's line now a paragraph of its own.
+        c.doc.blocks[0].folded = false;
+        let cell = match &mut c.doc.blocks[1].kind {
+            BlockKind::Table(t) => t.rows[0][0].blocks[0].clone(),
+            _ => panic!("a table"),
+        };
+        let two = c.doc.blocks[2].id;
+        c.sel = Selection {
+            anchor: Pos::new(cell.id, 0),
+            head: Pos::new(two, 1),
+        };
+        c.doc.blocks[1] = cell;
+        c.restore_document(version, String::new(), String::new());
+        c.reveal_caret();
+        crate::editor::fuzz_tests::check(&c).expect("a sound note");
+        assert!(c.sel.is_collapsed());
+    }
+
     /// A drag that empties a column takes the column with it, held or not.
     #[test]
     fn a_drag_out_of_a_column_leaves_no_empty_column() {
