@@ -557,8 +557,12 @@ fn a_device_added_again_can_count_what_it_shares() {
     w.round(new).expect("joins");
     w.round(new).expect("again");
     w.round(1).expect("resends");
-    // The new device has published no list, so it goes with the removal.
-    w.try_remove(0, 1).expect("removed");
+    // Both are named: whether the merged list still holds the new device
+    // depends on which head's list the merge takes.
+    w.round(0).expect("in step");
+    let gone = [w.removed(1), w.removed(new)];
+    w.with(0, |e| futures::executor::block_on(e.remove_devices(&gone)))
+        .expect("removed");
     for device in [0, 2] {
         w.round(device).expect("follows");
     }

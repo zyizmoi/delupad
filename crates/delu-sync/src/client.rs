@@ -1752,3 +1752,86 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         Ok(session)
     }
 }
+
+/// Takes apart the reply to `POST …/blobs:get` (§7.5 "Batched reads"): the
+/// entries for the first of `asked`, in that order, `None` for a blob the
+/// server does not have. `None` for any other reply, an empty one too, so a
+/// caller that asks for the rest always gets further.
+pub(crate) fn blobs_reply<'a>(reply: &'a [u8], asked: &[BlobId]) -> Option<Vec<Option<&'a [u8]>>> {
+    let mut left = reply;
+    let mut entries = Vec::new();
+    while !left.is_empty() {
+        let (id, after) = left.split_first_chunk::<16>()?;
+        let (length, after) = after.split_first_chunk::<4>()?;
+        if *id != asked.get(entries.len())?.as_bytes() {
+            return None;
+        }
+        let length = u32::from_le_bytes(*length);
+        if length == u32::MAX {
+            entries.push(None);
+            left = after;
+        } else {
+            let (bytes, after) = after.split_at_checked(usize::try_from(length).ok()?)?;
+            entries.push(Some(bytes));
+            left = after;
+        }
+    }
+    (!entries.is_empty()).then_some(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn id(n: u8) -> BlobId {
+        BlobId::from_bytes([n; 16])
+    }
+
+    fn entry(n: u8, bytes: Option<&[u8]>) -> Vec<u8> {
+        let length = bytes.map_or(u32::MAX, |b| u32::try_from(b.len()).unwrap());
+        [
+            &[n; 16][..],
+            &length.to_le_bytes(),
+            bytes.unwrap_or_default(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_batched_reply_is_the_start_of_what_was_asked() {
+        let asked = [id(1), id(2)];
+        let one = entry(1, Some(b"ab"));
+        let two = entry(2, None);
+        assert_eq!(
+            blobs_reply(&[one.clone(), two.clone()].concat(), &asked),
+            Some(vec![Some(&b"ab"[..]), None])
+        );
+        assert_eq!(blobs_reply(&one, &asked), Some(vec![Some(&b"ab"[..])]));
+        for bad in [
+            Vec::new(),
+            two.clone(),
+            [one.clone(), one.clone()].concat(),
+            [one.clone(), two.clone(), entry(3, None)].concat(),
+            one[..one.len() - 1].to_vec(),
+            one[..19].to_vec(),
+        ] {
+            assert_eq!(blobs_reply(&bad, &asked), None, "{bad:?}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn a_batched_reply_of_any_bytes_answers_at_most_what_was_asked(
+            reply in prop::collection::vec(any::<u8>(), 0..200),
+            start in prop::bool::ANY,
+        ) {
+            let asked = [id(1), id(2), id(3)];
+            let reply = if start { [entry(1, None), reply].concat() } else { reply };
+            if let Some(entries) = blobs_reply(&reply, &asked) {
+                prop_assert!(!entries.is_empty() && entries.len() <= asked.len());
+            }
+        }
+    }
+}
