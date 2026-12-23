@@ -19,10 +19,14 @@ mod attacks;
 mod batched;
 #[path = "removed_deletions.rs"]
 mod deletions;
+#[path = "new_history.rs"]
+mod history;
 #[path = "removal_rule.rs"]
 mod rule;
 #[path = "signed_changes.rs"]
 mod signed;
+#[path = "honest_twin.rs"]
+mod twin;
 
 /// What one device keeps between steps.
 struct Kept {

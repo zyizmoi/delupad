@@ -2353,7 +2353,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         };
         // Signed by the device that made the removal, and the bytes its record
         // names: nothing else starts a history.
-        if root.hash != start.root.hash || root.signer != start.signer || root.snapshot.is_none() {
+        if !start.names(root) {
             let key = sealed_key(self.session.vault_id, &id);
             self.state_store.delete(&key).await?;
             return Err(EngineError::RootRefused);

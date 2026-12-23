@@ -112,6 +112,14 @@ pub struct HistoryStart {
     pub signer: [u8; 16],
 }
 
+impl HistoryStart {
+    /// Whether `node` is the root the record names: a whole copy, in the bytes
+    /// named, signed by the device that made the removal.
+    pub(crate) fn names(&self, node: &GraphManifest) -> bool {
+        node.hash == self.root.hash && node.signer == self.signer && node.snapshot.is_some()
+    }
+}
+
 /// What the key records a device believes say: where the history starts and
 /// who a change counts from.
 ///
@@ -1077,6 +1085,91 @@ mod tests {
             deletes: deletes.iter().map(|p| (*p).to_string()).collect(),
             extra: serde_json::Map::new(),
         })
+    }
+
+    /// `node` under the hash `own`, naming each parent by the hash given.
+    fn linked(mut node: GraphManifest, own: u8, parents: &[(&str, u8)]) -> GraphManifest {
+        let hashes: BTreeMap<String, String> = parents
+            .iter()
+            .map(|(id, hash)| ((*id).to_string(), delu_crypt::hex_encode(&[*hash; 32])))
+            .collect();
+        node.hash = [own; 32];
+        node.parents = hashes.keys().cloned().collect();
+        if let Some(snapshot) = &mut node.snapshot {
+            snapshot.parent_hashes = hashes;
+        } else if let Some(delta) = &mut node.delta {
+            delta.parent_hashes = hashes;
+        }
+        node
+    }
+
+    /// Follows `root` over what `served` holds, for a device that had synced
+    /// `synced`.
+    fn walked(
+        root: &GraphManifest,
+        synced: &[(&str, u8)],
+        served: &BTreeMap<&str, GraphManifest>,
+    ) -> bool {
+        let synced: Vec<(String, [u8; 32])> = synced
+            .iter()
+            .map(|(id, hash)| ((*id).to_string(), [*hash; 32]))
+            .collect();
+        let mut walk = SeenWalk::new(root, &synced);
+        while let Some((id, named)) = walk.ask() {
+            if let Some(node) = served.get(id.as_str()) {
+                walk.read(named, node);
+            }
+        }
+        walk.seen()
+    }
+
+    #[test]
+    fn a_new_history_has_seen_only_what_its_links_reach() {
+        // x, then y, then the root.
+        let y = linked(delta(2, &[], &[], &[]), 2, &[("x", 1)]);
+        let root = linked(snap(3, &[]), 3, &[("y", 2)]);
+        let served = BTreeMap::from([("y", y.clone())]);
+        assert!(walked(&root, &[("x", 1)], &served));
+        // Its own parent needs no read.
+        assert!(walked(&root, &[("y", 2)], &BTreeMap::new()));
+        // Missing, so what is below it is not reached.
+        assert!(!walked(&root, &[("x", 1)], &BTreeMap::new()));
+        // Other bytes under the same id.
+        let other = linked(delta(2, &[], &[], &[]), 9, &[("x", 1)]);
+        assert!(!walked(&root, &[("x", 1)], &BTreeMap::from([("y", other)])));
+        // A link naming other bytes than were synced.
+        let bent = linked(delta(2, &[], &[], &[]), 2, &[("x", 7)]);
+        assert!(!walked(&root, &[("x", 1)], &BTreeMap::from([("y", bent)])));
+        // Every head, or not seen.
+        assert!(!walked(&root, &[("x", 1), ("z", 4)], &served));
+        // Nothing synced is nothing seen.
+        assert!(!walked(&root, &[], &served));
+    }
+
+    #[test]
+    fn a_root_is_only_the_copy_its_record_names() {
+        let mut root = snap(1, &[]);
+        root.hash = [3; 32];
+        root.signer = [5; 16];
+        let start = HistoryStart {
+            epoch: 2,
+            root: HistoryRoot {
+                blob_id: delu_crypt::BlobId::from_bytes([1; 16]),
+                hash: [3; 32],
+            },
+            signer: [5; 16],
+        };
+        assert!(start.names(&root));
+        let mut signed_by_another = root.clone();
+        signed_by_another.signer = [6; 16];
+        assert!(!start.names(&signed_by_another));
+        let mut other_bytes = root.clone();
+        other_bytes.hash = [4; 32];
+        assert!(!start.names(&other_bytes));
+        let mut a_change = delta(1, &[], &[], &[]);
+        a_change.hash = root.hash;
+        a_change.signer = root.signer;
+        assert!(!start.names(&a_change));
     }
 
     #[test]
