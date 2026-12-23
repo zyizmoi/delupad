@@ -40,6 +40,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Devices added at about the same time all stay in the list** (Delu Sync is still off
+  in the builds given out). One could drop out of it. Removing another device then meant
+  removing that one too, and if the one that dropped out did the removing, syncing could
+  stop for good on a third device.
 - **On a phone, a tap brings the keyboard back.** After Back had hidden it, a tap on the
   blank page under the text did nothing, and neither did a tap on a diagram. Both bring it
   back now. A tap that opens a comment, or a note from reading mode, no longer brings the
