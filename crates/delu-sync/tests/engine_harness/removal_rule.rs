@@ -702,6 +702,17 @@ impl Case {
 
     /// What a removed device does on the server as it was.
     fn late_act(&mut self, gone: usize, reached: &mut Reached) {
+        let before = self.files(gone);
+        self.late_change(gone, reached);
+        // Let back in by a restored server, what it takes out there is taken as
+        // any device's (§7.2 "Limits" 7).
+        if self.let_in.is_some() {
+            let after = self.files(gone);
+            self.concede(&before, &after);
+        }
+    }
+
+    fn late_change(&mut self, gone: usize, reached: &mut Reached) {
         let which = self.pick(if self.cuts_words { 8 } else { 7 });
         let n = self.pick(KEEP);
         match which {
