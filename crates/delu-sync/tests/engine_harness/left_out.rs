@@ -124,12 +124,13 @@ fn settle(w: &mut World, devices: &[usize]) {
 }
 
 /// A file the laptop has at "first", and the phone and the tablet at
-/// "second", which the server then loses. Device 3 is there to be removed.
+/// "second", which the server then loses. Removing the phone leaves the tablet
+/// as the only holder.
 fn lost_newer_version() -> World {
-    let mut w = World::new(4);
+    let mut w = World::new(3);
     w.ballast();
     w.write(0, "top.md", "first\n");
-    for device in [0, 1, 2, 3] {
+    for device in [0, 1, 2] {
         w.round(device).expect("shared");
     }
     w.write(1, "top.md", "second\n");
@@ -233,16 +234,30 @@ fn merge_and_sync_names_what_it_could_not_read() {
     assert!(w.all_of(2).contains("only the tablet"), "{:?}", w.all_of(2));
 }
 
+/// Two heads, the first device's first in the merge: it sends first, so it is
+/// the one that sees both, and its change has the smaller id.
+fn clash_seen_first() -> World {
+    for skip in 0..32 {
+        let mut w = World::new(2);
+        w.write(0, "a.md", "start\n");
+        for device in [0, 1] {
+            w.round(device).expect("shared");
+        }
+        w.seeds += skip;
+        clash(&mut w, "a.md");
+        let head = |device| w.saved_state(device)["head"].as_str().map(str::to_owned);
+        if head(0) < head(1) {
+            return w;
+        }
+    }
+    panic!("no order with the first device's change first");
+}
+
 /// Both sides of a clash are lost when it is merged, and the first comes back
 /// later. The other writer's text is not replaced by it.
 #[test]
 fn a_clash_with_both_sides_lost_replaces_neither() {
-    let mut w = World::new(2);
-    w.write(0, "a.md", "start\n");
-    for device in [0, 1] {
-        w.round(device).expect("shared");
-    }
-    clash(&mut w, "a.md");
+    let mut w = clash_seen_first();
     let blobs: Vec<BlobId> = [0, 1]
         .iter()
         .map(|device| {
@@ -253,24 +268,18 @@ fn a_clash_with_both_sides_lost_replaces_neither() {
                 .expect("an id")
         })
         .collect();
-    let rows = w.rows_after(0);
-    let [.., (_, first), (_, second)] = rows[..] else {
-        panic!("two changes");
-    };
-    // Its own side comes first in the merge for whoever wrote the smaller id.
-    let merger = usize::from(second.to_string() < first.to_string());
     {
         let mut server = w.h.server.lock().unwrap();
         server.bend = Some(Bend::Gone([blobs[0], blobs[1]]));
         server.served.extend(blobs.iter().map(|blob| (*blob, None)));
     }
-    let _ = w.round(merger);
+    let _ = w.round(0);
     {
         let mut server = w.h.server.lock().unwrap();
         server.bend = None;
         server.served.clear();
     }
-    settle(&mut w, &[1 - merger, merger]);
+    settle(&mut w, &[1, 0]);
     assert!(w.all_of(0).contains("from the laptop"), "{:?}", w.all_of(0));
     assert!(w.all_of(1).contains("from the phone"), "{:?}", w.all_of(1));
 }
@@ -295,6 +304,13 @@ fn a_lost_edit_is_not_deleted_by_the_other_side() {
         w.round(1).expect("sends beside it");
         w.h.server.lock().unwrap().hidden_rows.clear();
         w.server_loses(editor, "a.md");
+        // The third device cannot read the edit: it keeps what it has, and
+        // takes no deletion.
+        w.round(2).expect("merges");
+        assert!(
+            read(&w.devices[2].vault, "a.md").is_some(),
+            "editor {editor}"
+        );
         settle(&mut w, &[2, 0, 1]);
         assert_eq!(w.read(editor, "a.md"), "edited\n", "editor {editor}");
     }
@@ -325,7 +341,7 @@ fn an_edit_waits_for_a_version_that_cannot_be_read() {
 #[test]
 fn a_later_edit_keeps_the_name() {
     let mut w = lost_newer_version();
-    w.remove(0, 3).expect("removed");
+    w.remove(0, 1).expect("removed");
     w.write(0, "top.md", "first\nlater\n");
     w.round(0).expect("sends");
     w.round(2).expect("follows");
@@ -339,7 +355,7 @@ fn a_later_edit_keeps_the_name() {
 #[test]
 fn deleting_the_older_version_does_not_delete_the_lost_one() {
     let mut w = lost_newer_version();
-    w.remove(0, 3).expect("removed");
+    w.remove(0, 1).expect("removed");
     let gone = VaultPath::new("top.md").expect("a path");
     futures::executor::block_on(w.devices[0].vault.remove(&gone)).expect("removed");
     w.round(0).expect("sends");
@@ -386,7 +402,7 @@ impl SyncStateStore for Stops<'_> {
 /// What the tablet and then the laptop must end with, whatever cut the round
 /// in which the tablet follows the removal and keeps both texts.
 fn keeps_both_after(w: &mut World, cut: &str) {
-    settle(w, &[2, 0, 1]);
+    settle(w, &[2, 0]);
     for device in [0, 2] {
         assert!(
             w.all_of(device).contains("second"),
@@ -404,7 +420,7 @@ fn a_round_cut_off_at_each_step_loses_no_named_version() {
     let mut writes = 0;
     while !done {
         let mut w = lost_newer_version();
-        w.remove(0, 3).expect("removed");
+        w.remove(0, 1).expect("removed");
         w.write(0, "top.md", "first\nlater\n");
         w.round(0).expect("sends");
         let vault = w.devices[2].vault.clone();
@@ -415,7 +431,7 @@ fn a_round_cut_off_at_each_step_loses_no_named_version() {
     assert!(writes > 5, "nothing was cut: {writes}");
     for lost_reply in [false, true] {
         let mut w = lost_newer_version();
-        w.remove(0, 3).expect("removed");
+        w.remove(0, 1).expect("removed");
         if lost_reply {
             w.h.server.lock().unwrap().lose_manifest_reply = true;
         } else {
