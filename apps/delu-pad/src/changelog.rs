@@ -298,11 +298,7 @@ impl Workspace {
             return;
         }
         seen(cx);
-        // one layer at a time: the phone's drawer gives way
-        if self.mobile.drawer {
-            self.mobile.drawer = false;
-            self.mobile.notify_layer(cx);
-        }
+        // a phone's drawer stays under the sheet, as under its dialogs: closing comes back to it
         self.whats_new = Some(Sheet {
             scroll: ScrollHandle::new(),
             text: cx.focus_handle().tab_stop(true),

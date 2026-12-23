@@ -22,9 +22,10 @@ if (!APP || !existsSync(APP + '/Contents/MacOS/delu-pad')) {
 }
 
 const button = (title) => "elementType == 9 AND title == '" + title + "'";
-// The open note: a group named Note, with its title and each block inside as a screen reader gets them.
-const editor = "elementType == 3 AND title == 'Note'";
-const titled = (title) => "elementType == 1 AND title == '" + title + "'";
+// The open note: a text area named Note (52), with its title and each block inside as a screen reader gets
+// them, as static text (48). A heading, the note's title among them, has a title; a paragraph has a value only.
+const editor = "elementType == 52 AND title == 'Note'";
+const titled = (title) => "elementType == 48 AND title == '" + title + "'";
 const paragraph = (words) => "elementType == 48 AND value == '" + words + "'";
 const environment = () => ({ DELU_HOME: home, DELU_IN_MEMORY_SECRETS: '1' });
 /** The processes of the bundle under test, and no other copy of the app. */
@@ -98,7 +99,8 @@ async function typeIntoNote(text) {
 }
 /** A row of the app's own menus, clicked where it is: `element.click` on one does nothing. */
 async function row(title) {
-  const item = '**/XCUIElementTypeDialog/**/XCUIElementTypeMenuItem[`title == "' + title + '"`]';
+  // In the window: the menu bar has menus too.
+  const item = '**/XCUIElementTypeWindow/**/XCUIElementTypeMenu/XCUIElementTypeMenuItem[`title == "' + title + '"`]';
   const rect = await s.rect(await s.chain(item));
   await s.exec('macos: click', { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 }
@@ -183,8 +185,8 @@ const FLOWS = {
     await sleep(500);
     const note = await s.rect(await s.pred(editor));
     const left = 'XCUIKeyboardKeyLeftArrow', right = 'XCUIKeyboardKeyRightArrow';
-    // The words are not in the accessibility tree: put the caret at one end of the line, select the
-    // word there and see what lit up under the selection bar.
+    // The accessibility tree places a paragraph, not a word: put the caret at one end of the line, select
+    // the word there and see what lit up under the selection bar.
     const where = async (end, towards) => {
       await s.chord(end, 'command');
       await sleep(600);
@@ -250,9 +252,11 @@ const FLOWS = {
     await sleep(1500);
     await s.keys([broken === 'opened' ? 'XCUIKeyboardKeyEscape' : 'XCUIKeyboardKeyReturn']);
     await check('opened', async () => (await s.all('-ios predicate string', titled('Letter'))).length > 0 || 'not open', 15000);
-    // The bottom bar names the folder the file is in, not the library's.
-    const place = (broken === 'place' ? home : dir).split('/').pop() + '/Letter.md';
-    const bar = "elementType == 48 AND value ENDSWITH '" + place + "'";
+    // The bottom bar names the folder the file is in, not the library's. Matched whole: a text operator on
+    // `value` (ENDSWITH, CONTAINS) ends the app, because XCTest runs it inside the app and a heading's value
+    // is its level, a number.
+    const place = (broken === 'place' ? home : dir).replace(homedir(), '~') + '/Letter.md';
+    const bar = "elementType == 48 AND value == '" + place + "'";
     await check('place', async () => (await s.all('-ios predicate string', bar)).length > 0 || 'the bar names another place');
     if (broken === 'bytes') {
       await s.chord('XCUIKeyboardKeyLeftArrow', 'command');

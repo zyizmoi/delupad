@@ -41,7 +41,8 @@ DELUPAD_APP="$HOME/Delupad Dev.app" node flows.mjs
 ## Writing more
 
 - Find controls by name. The names are the ones a screen reader gets, so a test that cannot name a control has found a fault in the app.
-- Judge a note by its saved file. Its title and paragraphs are in the accessibility tree too (a group named `Note`): use them to find a note and to wait for it to redraw.
+- Judge a note by its saved file. Its title and paragraphs are in the accessibility tree too (a text area named `Note`): use them to find a note and to wait for it to redraw.
+- Match `value` whole. A text operator on it (`ENDSWITH`, `CONTAINS`) ends the app: XCTest runs it inside the app, and a heading's value is its level, a number.
 - In the app's own menus, click a row by its rectangle (`macos: click`). On 23 Dec, `element.click` on one took 53 seconds and did nothing.
 - Wait for something you can name before the next key: the window redraws after the file changes, and a key sent in between is lost.
 - Paste long text into system panels. Appium types one key every 0.2 s, and a typed path once outlasted a call's three minutes.

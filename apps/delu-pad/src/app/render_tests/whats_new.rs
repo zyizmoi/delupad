@@ -386,3 +386,27 @@ fn about_has_the_row_and_show_opens_the_notes(cx: &mut TestAppContext) {
         "seen from About, the card has done its work"
     );
 }
+
+/// 24 Dec, on the phone: closing the sheet opened from the drawer closed the drawer too.
+#[gpui::test]
+fn closing_the_sheet_on_a_phone_comes_back_to_the_drawer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    update(cx, &ws);
+    draw(cx, &ws, PHONE);
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+    faded(cx, &ws, PHONE);
+    for part in ["whats-new-see-all", "whats-new-sheet-close"] {
+        let b = cx
+            .debug_bounds(part)
+            .unwrap_or_else(|| panic!("{part} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        faded(cx, &ws, PHONE);
+        assert!(
+            ws.read_with(cx, |w, _| w.mobile.drawer),
+            "the drawer stays after {part}"
+        );
+    }
+    assert!(!sheet_open(cx, &ws));
+}
