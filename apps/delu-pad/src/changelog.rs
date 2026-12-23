@@ -548,8 +548,9 @@ fn version(i: usize, r: &'static Release<'static>, cx: &mut Context<Workspace>) 
             .font_weight(FontWeight::NORMAL)
             .text_size(px(12.))
             .text_color(ink3)
-            // GPUI lays a box on its lower edge, not its text's: up to the version's baseline
-            .mb(px(2.))
+            // GPUI aligns the boxes' lower edges, not the letters: up to the version's baseline
+            .relative()
+            .top(px(-2.5))
             .child(date),
     );
     let summary = r.summary.as_ref().map(|p| {
