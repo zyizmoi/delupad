@@ -17,7 +17,7 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   and pictures, formulas, files and page lists are read. Highlights, comments and Delu's notes are
   buttons after their paragraph, and plain text in Settings, dialogs and side panels is read too.
   VoiceOver and TalkBack can jump from heading to heading. An open menu is read as a menu, and
-  every dialog by its name.
+  dialogs by their names.
 - **Delu Sync has a way out when it stops for good** (sync is still off in the builds
   given out). Where the server holds a change or key that none of your devices made,
   **Start over…** beside Sync now makes a new synced copy from this device's notes.

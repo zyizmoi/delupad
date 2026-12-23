@@ -1,7 +1,7 @@
 Screen readers: text that stands in no control is told (delu)
 
 diff --git a/crates/gpui/src/elements/text.rs b/crates/gpui/src/elements/text.rs
-index 641588a40cc2a69eb00ca5a4fed7de753cbad148..e4e8ab4de6ea1a3a1808979784b20c0c43c23694 100644
+index b63779a536f61cd70a47b739ec6cfee55bf6cf29..71fd28b0202732545dc4ee8bde6c9643090c849b 100644
 --- a/crates/gpui/src/elements/text.rs
 +++ b/crates/gpui/src/elements/text.rs
 @@ -276,7 +276,7 @@ impl Element for &'static str {
@@ -32,10 +32,10 @@ index 641588a40cc2a69eb00ca5a4fed7de753cbad148..e4e8ab4de6ea1a3a1808979784b20c0c
      }
  
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index b396d0d96e0fc8d95eb4d80ca6b36322ab68826e..edb82ad9e64756f47806190c0deaca9a16567357 100644
+index ee2313103c95960fd95f5ad77e7fd61d9c8ceaac..7cb175b13f10e870789be80f8b31f5fcac3cb981 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -9152,12 +9152,36 @@ impl Window {
+@@ -9281,12 +9281,36 @@ impl Window {
          self.a11y.is_active()
      }
  
