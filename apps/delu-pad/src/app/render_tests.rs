@@ -512,7 +512,19 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) 
     cx.add_window_view(Workspace::new)
 }
 
-fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) {
+fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, size: (f32, f32)) {
+    draw_frames(cx, ws, size, 16);
+}
+
+/// [`draw`], giving the page at most `frames` further frames to settle in. A test that walks an
+/// animation or a held drag step by step takes one, as the display would: while a page asks for
+/// a frame on every frame, each further one is painted for nothing, the clock standing still.
+fn draw_frames(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    (w, h): (f32, f32),
+    frames: usize,
+) {
     cx.simulate_resize(size(px(w), px(h)));
     // The window draws its own root (deferred draws such as the palette need the real frame).
     ws.update(cx, |_, cx| cx.notify());
@@ -524,7 +536,7 @@ fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) 
     // presses the pointer, after a single frame then reads geometry that a later frame moves,
     // which is how five text-drag render tests failed only under load: how fast the machine took
     // the frames decided which of them had landed (a deferred relayout or a reveal's scroll).
-    for _ in 0..16 {
+    for _ in 0..frames {
         let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
         cx.run_until_parked();
         if ran == 0 {
@@ -833,7 +845,9 @@ fn open_files_with<'a>(
 /// against, one level down so that a test may put files beside it.
 fn temp_library() -> std::path::PathBuf {
     let name = format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple());
-    delu_doc::test_dir::test_dir("delu-voice-test").join(name)
+    let dir = delu_doc::test_dir::test_dir("delu-voice-test").join(name);
+    std::fs::create_dir_all(&dir).expect("temp library");
+    dir
 }
 
 /// [`open_files_with`], with `prepare` run on the app after the test state is fresh and before
