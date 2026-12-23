@@ -1836,10 +1836,10 @@ impl Core {
         } else {
             self.selected_blocks_content()
         };
-        // The text as it reads leaves out folded lines; those that travel with
-        // their item have to be in it, or a cut drops them for a plain paste.
+        // The text as it reads leaves out folded lines; those the copy takes have to be in
+        // it, or a cut drops them for a plain paste.
         let whole = self.in_block_mode() || cells || self.caret_on_atomic();
-        let text = if whole || (!self.sel.is_collapsed() && blocks.iter().any(holds_a_fold)) {
+        let text = if whole || (!self.sel.is_collapsed() && self.takes_folded(&blocks)) {
             Document {
                 blocks: blocks.clone(),
                 ..Default::default()
@@ -1926,6 +1926,16 @@ impl Core {
             wrote = true;
         }
         out
+    }
+
+    /// Whether a copy of the selection took lines a fold keeps out of sight.
+    fn takes_folded(&self, blocks: &[Block]) -> bool {
+        let lines: HashSet<BlockId> =
+            hidden_lines(&self.doc.blocks, &unit_positions(&self.units()))
+                .into_iter()
+                .map(|(_, line)| line)
+                .collect();
+        blocks.iter().any(|b| holds_any(b, &lines))
     }
 
     /// One text block per block the selection touches, marks included.
@@ -2387,20 +2397,21 @@ impl Core {
         }
     }
 
-    /// Removes a block a selection took whole: a folded one with what it
-    /// hides, any other leaves its children in its place.
-    fn remove_taken(&mut self, id: BlockId) {
-        if self.block(id).is_some_and(hides_children) {
-            self.remove_subtree(id);
-        } else {
-            self.remove_lift(id);
+    /// Opens the folded heading `id` if a deletion left its section reaching lines that
+    /// were in sight: `before` has what was hidden then.
+    fn open_if_it_took_in(&mut self, id: BlockId, before: &[(BlockId, BlockId)]) {
+        if !self
+            .block(id)
+            .is_some_and(|b| b.folded && matches!(b.kind, BlockKind::Heading { .. }))
+        {
+            return;
         }
-    }
-
-    /// Removes what a fold hides under `id`, whose whole text is going.
-    fn drop_hidden(&mut self, id: BlockId) {
-        if let Some(b) = self.block_mut(id).filter(|b| hides_children(b)) {
-            b.children.clear();
+        let now = hidden_lines(&self.doc.blocks, &unit_positions(&self.units()));
+        if now
+            .iter()
+            .any(|(_, line)| !before.iter().any(|(_, old)| old == line))
+            && let Some(b) = self.block_mut(id)
+        {
             b.folded = false;
         }
     }
@@ -2885,16 +2896,38 @@ impl Core {
             .iter()
             .map(|u| u.id)
             .collect();
-        // What a fold hides goes with its item, once: an item whose whole text
-        // is selected leaves with its hidden lines, as deleting the block does.
-        if s.offset == 0 {
-            self.drop_hidden(s.block);
+        // What a fold hides goes when the selection takes its title whole, and stays where
+        // it is when the selection only starts or ends in that title.
+        let seen = unit_positions(&us);
+        let lines = hidden_lines(&self.doc.blocks, &seen);
+        let (mut keeps_s, mut keeps_e) = (false, false);
+        let mut gone = Vec::new();
+        for &(title, line) in &lines {
+            if !seen.get(&title).is_some_and(|i| (si..=ei).contains(i)) {
+                continue;
+            }
+            if title == s.block && s.offset > 0 {
+                keeps_s = true;
+            } else if title == e.block && !self.takes_to_its_end(e) {
+                keeps_e = true;
+            } else {
+                gone.push((title, line));
+            }
         }
-        if self.takes_to_its_end(e) {
-            self.drop_hidden(e.block);
+        for (title, line) in gone {
+            self.remove_subtree(line);
+            if let Some(b) = self.block_mut(title).filter(|b| !b.kind.is_container()) {
+                b.folded = false;
+            }
         }
         if start_unit.text {
-            let tail = if s.block == TITLE {
+            // A title that keeps its hidden lines stays a line of its own.
+            let tail = if keeps_e {
+                if let Some(t) = self.text_mut(e.block) {
+                    t.replace(0..e.offset, &RichText::default());
+                }
+                RichText::default()
+            } else if s.block == TITLE {
                 // The title is one plain line (C07-08).
                 title_text(&tail)
             } else if self.is_code(s.block) {
@@ -2907,9 +2940,12 @@ impl Core {
                 t.replace(s.offset..len, &tail);
             }
             for id in middle.iter().rev() {
-                self.remove_taken(*id);
+                self.remove_lift(*id);
             }
-            if e.block != TITLE {
+            if keeps_s && !keeps_e && e.block != TITLE {
+                // Never into the fold: the end block's children stay where they are.
+                self.remove_lift(e.block);
+            } else if !keeps_e && e.block != TITLE {
                 // Children of the end block move under the start block when
                 // it can hold them; otherwise they follow it.
                 let kids = self
@@ -2927,12 +2963,13 @@ impl Core {
                 }
             }
             self.normalize();
+            self.open_if_it_took_in(s.block, &lines);
             self.sel = Selection::caret(s);
             s
         } else {
             // Selection starts on an atomic block: remove everything up to the end.
             for id in middle.iter().rev() {
-                self.remove_taken(*id);
+                self.remove_lift(*id);
             }
             if end_unit.text {
                 if let Some(t) = self.text_mut(e.block) {
@@ -3079,16 +3116,22 @@ impl Core {
         {
             return None;
         }
-        // Across blocks, what a fold hides would be copied and stay behind too,
-        // and a folded heading without its section hides what it lands before.
-        if s.block != e.block
-            && us[si..=ei].iter().any(|u| {
-                self.block(u.id).is_some_and(|b| {
-                    hides_children(b) || (b.folded && matches!(b.kind, BlockKind::Heading { .. }))
+        // Across blocks, a line out of sight under the run (folded under an item, or
+        // under a folded toggle's title) would be copied and stay behind too, and a
+        // folded heading without its section hides what it lands before.
+        if s.block != e.block {
+            let seen = unit_positions(&us);
+            let folds = hidden_lines(&self.doc.blocks, &seen)
+                .iter()
+                .any(|(title, _)| seen.get(title).is_some_and(|i| (si..=ei).contains(i)));
+            if folds
+                || us[si..=ei].iter().any(|u| {
+                    self.block(u.id)
+                        .is_some_and(|b| b.folded && matches!(b.kind, BlockKind::Heading { .. }))
                 })
-            })
-        {
-            return None;
+            {
+                return None;
+            }
         }
         if !beside {
             self.text_of(to.block)?;
@@ -9257,7 +9300,8 @@ impl Core {
                 (if i == si { s.offset } else { 0 })..(if i == ei { e.offset } else { len }),
             )
         };
-        // An item taken in part keeps what it hides, so the copy goes without.
+        // What a fold hides goes with its title when the title is taken whole. A title taken
+        // in part keeps its lines, so the copy goes without them: a cut removes what it copied.
         let mut in_part = Vec::new();
         if s.offset > 0 {
             in_part.push(s.block);
@@ -9265,7 +9309,29 @@ impl Core {
         if !self.takes_to_its_end(e) {
             in_part.push(e.block);
         }
-        for id in self.selected_blocks_in(sel, &us) {
+        let mut taken: HashMap<BlockId, Vec<BlockId>> = HashMap::default();
+        let mut left = HashSet::default();
+        for (title, line) in hidden_lines(&self.doc.blocks, &pos) {
+            let selected = pos.get(&title).is_some_and(|i| (si..=ei).contains(i));
+            if selected && !in_part.contains(&title) {
+                taken.entry(title).or_default().push(line);
+            } else {
+                left.insert(line);
+            }
+        }
+        let ids = if self.cell_sel.is_some() {
+            self.cell_blocks()
+        } else {
+            let mut ids = Vec::new();
+            for u in us.get(si..=ei).unwrap_or_default() {
+                if u.id != TITLE {
+                    ids.push(u.id);
+                }
+                ids.extend(taken.remove(&u.id).unwrap_or_default());
+            }
+            self.topmost_in(&ids, &path_index(&self.doc.blocks))
+        };
+        for id in ids {
             let Some(b) = index.get(&id) else { continue };
             let mut b = (*b).clone();
             if let Some(r) = range(id, b.text.len()) {
@@ -9273,7 +9339,7 @@ impl Core {
             }
             // Trim children that fall after the selection end.
             prune_after(&mut b, e, &pos);
-            leave_hidden(&mut b, &in_part);
+            leave_out(&mut b, &left, &in_part);
             out.push(b);
         }
         out
@@ -9604,25 +9670,58 @@ fn drop_empty_columns(cols: &mut Vec<Block>) {
     }
 }
 
-/// Whether `b` is folded over lines of its own.
-fn hides_children(b: &Block) -> bool {
-    // a container's `folded` is a toggle's view state, not lines of the block's own
-    !b.kind.is_container() && b.folded && !b.children.is_empty()
+/// The lines folds keep out of sight: each block that nothing of is in `seen` (the units),
+/// whole, in note order, after the last line in sight above it, its fold's title.
+fn hidden_lines(blocks: &[Block], seen: &HashMap<BlockId, usize>) -> Vec<(BlockId, BlockId)> {
+    fn inside(b: &Block) -> impl Iterator<Item = &Block> {
+        let cells = match &b.kind {
+            BlockKind::Table(t) => Some(t.rows.iter().flatten().flat_map(|c| &c.blocks)),
+            _ => None,
+        };
+        b.children.iter().chain(cells.into_iter().flatten())
+    }
+    fn in_sight(b: &Block, seen: &HashMap<BlockId, usize>) -> bool {
+        seen.contains_key(&b.id) || inside(b).any(|c| in_sight(c, seen))
+    }
+    fn walk<'a>(
+        blocks: impl Iterator<Item = &'a Block>,
+        seen: &HashMap<BlockId, usize>,
+        title: &mut BlockId,
+        out: &mut Vec<(BlockId, BlockId)>,
+    ) {
+        for b in blocks {
+            if !in_sight(b, seen) {
+                // (an empty quote or column hides nothing)
+                if !(b.kind.is_container() && b.children.is_empty()) {
+                    out.push((*title, b.id));
+                }
+                continue;
+            }
+            if seen.contains_key(&b.id) {
+                *title = b.id;
+            }
+            walk(inside(b), seen, title, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(blocks.iter(), seen, &mut { TITLE }, &mut out);
+    out
 }
 
-/// Whether `b` or a block in it is folded over lines of its own.
-fn holds_a_fold(b: &Block) -> bool {
-    hides_children(b) || b.children.iter().any(holds_a_fold)
+/// Whether `b` or a block in it is one of `ids`.
+fn holds_any(b: &Block, ids: &HashSet<BlockId>) -> bool {
+    ids.contains(&b.id) || b.children.iter().any(|c| holds_any(c, ids))
 }
 
-/// Takes out of a copy what a fold hides under the blocks in `in_part`.
-fn leave_hidden(b: &mut Block, in_part: &[BlockId]) {
-    if in_part.contains(&b.id) && hides_children(b) {
-        b.children.clear();
+/// Takes the folded lines in `left` out of a copy. A title taken in part (`in_part`) goes
+/// open: without its lines, a fold would hide whatever it is pasted above.
+fn leave_out(b: &mut Block, left: &HashSet<BlockId>, in_part: &[BlockId]) {
+    if in_part.contains(&b.id) && !b.kind.is_container() {
         b.folded = false;
     }
+    b.children.retain(|c| !left.contains(&c.id));
     for c in &mut b.children {
-        leave_hidden(c, in_part);
+        leave_out(c, left, in_part);
     }
 }
 
@@ -13348,6 +13447,152 @@ mod tests {
         let before = c.doc.clone();
         assert!(c.move_range(source, to).is_none());
         assert_eq!(c.doc, before);
+    }
+
+    /// The fuzzer's seeds 53 and 611: a folded toggle's title line with lines indented under
+    /// it. A move across lines that started, ended or passed there copied those hidden lines
+    /// and left them behind too, so they were in the note twice.
+    #[test]
+    fn a_move_across_lines_never_copies_what_a_folded_toggle_hides() {
+        let body = "<title>t</title><p>above</p><callout md-type=\"note-\">\
+                    <p>Title<checkbox done=\"false\">inside<hr/></checkbox></p><p>more</p></callout>\
+                    <p>below</p><p>end</p>";
+        // Ending in the title line, passing over it and starting in it.
+        for (from, till, to) in [
+            (("above", 2), ("Title", 3), ("end", 3)),
+            (("above", 2), ("below", 2), ("end", 3)),
+            (("Title", 2), ("below", 2), ("above", 0)),
+        ] {
+            let mut c = doc(body);
+            let at = |(words, offset): (&str, usize)| Pos::new(saying(&c, words), offset);
+            let (source, to) = ((at(from), at(till)), at(to));
+            let before = c.doc.clone();
+            assert!(!c.can_move_range(source, to), "{from:?} {till:?}");
+            assert_eq!(c.move_range(source, to), None, "{from:?} {till:?}");
+            assert_eq!(c.move_range_inline(source, to), None, "{from:?} {till:?}");
+            assert_eq!(c.doc, before, "{from:?} {till:?}");
+        }
+        // ⌘⌥↓, the way a writer reached it.
+        let mut c = doc(body);
+        c.sel = Selection {
+            anchor: Pos::new(saying(&c, "above"), 2),
+            head: Pos::new(saying(&c, "Title"), 3),
+        };
+        let before = c.doc.clone();
+        assert!(!c.move_selection_paragraph(true));
+        assert_eq!(c.doc, before);
+    }
+
+    /// A note with one fold, of each kind, over the line "inside".
+    const FOLDS: [&str; 3] = [
+        "<title>t</title><p>above</p><callout md-type=\"note-\"><p>Title</p><p>inside</p></callout>\
+         <p>below</p><p>end</p>",
+        "<title>t</title><p>above</p><h2 folded=\"true\">Title</h2><p>inside</p><h2>below</h2>\
+         <p>end</p>",
+        "<title>t</title><p>above</p><ul><li folded=\"true\">Title<ul><li>inside</li></ul></li></ul>\
+         <p>below</p><p>end</p>",
+    ];
+
+    fn select(c: &mut Core, from: (&str, usize), till: (&str, usize)) {
+        c.sel = Selection {
+            anchor: Pos::new(saying(c, from.0), from.1),
+            head: Pos::new(saying(c, till.0), till.1),
+        };
+    }
+
+    /// How often `word` is in the note, hidden lines included.
+    fn times(c: &Core, word: &str) -> usize {
+        c.doc.plain_text().matches(word).count()
+    }
+
+    /// Passing over a folded title, or taking all of it, takes what it hides: copied, cut
+    /// and put back by one undo.
+    #[test]
+    fn a_cut_over_a_folded_title_takes_the_hidden_lines_it_copies() {
+        for body in FOLDS {
+            for till in [("Title", 5), ("below", 2)] {
+                let mut c = doc(body);
+                select(&mut c, ("above", 2), till);
+                let before = c.doc.clone();
+                let (text, blocks) = c.copied().expect("a copy");
+                assert!(text.contains("Title\ninside"), "{body}: {text:?}");
+                let copy = Document {
+                    blocks,
+                    ..Default::default()
+                };
+                assert_eq!(copy.plain_text().matches("inside").count(), 1, "{body}");
+                c.delete_selection();
+                assert_eq!(times(&c, "inside"), 0, "{body} {till:?}");
+                assert!(c.undo());
+                assert_eq!(c.doc, before, "{body} {till:?}");
+            }
+        }
+    }
+
+    /// The fault: a cut starting above and ending in a folded toggle's title copied the lines
+    /// under that title and left them behind, so a paste made a second copy.
+    #[test]
+    fn a_cut_ending_in_a_folded_title_leaves_the_hidden_lines_where_they_are() {
+        for body in FOLDS {
+            let mut c = doc(body);
+            select(&mut c, ("above", 2), ("Title", 3));
+            let (text, blocks) = c.copied().expect("a copy");
+            assert_eq!(text, "ove\nTit", "{body}");
+            let copy = Document {
+                blocks,
+                ..Default::default()
+            };
+            assert!(!copy.plain_text().contains("inside"), "{body}");
+            c.delete_selection();
+            assert_eq!(times(&c, "inside"), 1, "{body}");
+            // The rest of the title stays a line of its own, still folded over them.
+            assert_eq!(folded_lines(&c), ["inside"], "{body}");
+            assert_eq!(c.text_of(saying(&c, "le")).map(|t| t.len()), Some(2));
+        }
+        // Lines indented under a toggle's title, in part and whole.
+        let body = "<title>t</title><p>above</p><callout md-type=\"note-\"><p>Title<p>inside</p></p>\
+                    </callout><p>end</p>";
+        for (till, copied, left) in [(3, 0, 1), (5, 1, 0)] {
+            let mut c = doc(body);
+            select(&mut c, ("above", 2), ("Title", till));
+            let (text, _) = c.copied().expect("a copy");
+            assert_eq!(text.matches("inside").count(), copied, "{till}");
+            c.delete_selection();
+            assert_eq!(times(&c, "inside"), left, "{till}");
+        }
+    }
+
+    #[test]
+    fn a_cut_starting_in_a_folded_title_keeps_the_hidden_lines() {
+        for body in FOLDS {
+            let mut c = doc(body);
+            select(&mut c, ("Title", 2), ("below", 2));
+            let (text, _) = c.copied().expect("a copy");
+            assert!(!text.contains("inside"), "{body}: {text:?}");
+            c.delete_selection();
+            assert_eq!(times(&c, "inside"), 1, "{body}");
+        }
+    }
+
+    /// Delete and typing over such a selection follow the cut. Where the heading that ended a
+    /// folded section goes, the section opens rather than take in the lines after it.
+    #[test]
+    fn typing_over_a_folded_title_hides_and_loses_nothing() {
+        for body in FOLDS {
+            for (from, till) in [(("above", 2), ("Title", 3)), (("Title", 2), ("below", 2))] {
+                let mut c = doc(body);
+                select(&mut c, from, till);
+                c.insert_text("!");
+                assert_eq!(times(&c, "inside"), 1, "{body} {from:?}");
+                assert_eq!(times(&c, "end"), 1, "{body} {from:?}");
+                assert!(!c.is_hidden(saying(&c, "end")), "{body} {from:?}");
+                assert!(!c.is_hidden(c.sel.head.block), "{body} {from:?}");
+            }
+        }
+        let mut c = doc(FOLDS[1]);
+        select(&mut c, ("Title", 2), ("below", 2));
+        c.delete_selection();
+        assert!(folded_lines(&c).is_empty(), "{}", xml(&c));
     }
 
     /// A drag that empties a column takes the column with it, held or not.
