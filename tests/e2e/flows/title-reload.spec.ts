@@ -10,7 +10,8 @@ const devices = (files: Map<string, Buffer>) =>
 test('the letters of a half-typed title come back after a reload', async ({ page, library }) => {
   await open(page);
   const wall = 'Essays/Harbour wall.md';
-  library.touched(wall);
+  const renamed = 'Essays/Harbour wall east.md';
+  library.touched(wall, renamed);
   await newNote(page, 'Harbour wall', 'Stones.');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('End');
@@ -26,12 +27,14 @@ test('the letters of a half-typed title come back after a reload', async ({ page
   expect(await library.file(wall)).toBe('Stones.\n');
   await library.checkUntouched();
 
-  // What this visit writes goes where the last one wrote: no folder for a new device.
+  // They go on writing: the title is finished, so the file takes its name. What this visit writes
+  // goes where the last one wrote: no folder for a new device.
   const at = await words(page, 'Stones');
   await page.mouse.click(at.x + at.w - 1, at.y + at.h / 2);
   await page.keyboard.press('End');
   await page.keyboard.type(' More.');
-  await saved(page);
+  await expect.poll(() => library.file(renamed)).toBe('Stones. More.\n');
+  expect(await library.file(wall)).toBeUndefined();
   expect(devices(await library.now())).toEqual(before);
 });
 
