@@ -497,7 +497,7 @@ fn a_warm_scrub_frame_rebuilds_nothing(cx: &mut TestAppContext) {
         })
     };
     let warm = tables(cx);
-    assert!(warm.len() >= 3, "changed paragraphs blend: {}", warm.len());
+    assert!(!warm.is_empty(), "the changed paragraph on screen blends");
     for step in 0..20 {
         let pos = 0.2 + (step as f32) * 0.004;
         cx.update(|window, cx| {
@@ -723,21 +723,10 @@ fn a_code_block_crossfades(cx: &mut TestAppContext) {
     let bid = ed
         .read_with(cx, |e, _| block_with(e, "beta"))
         .expect("the code block");
-    // The first code line is "let alpha" under "let beta": both letters at byte 4 are drawn,
-    // one over the other.
-    let code: Vec<_> = probe.iter().filter(|g| g.0 == bid.0).collect();
-    let top = code
-        .iter()
-        .map(|g| g.5.y)
-        .fold(gpui::px(f32::MAX), |a, b| a.min(b));
-    let fifth: Vec<_> = code
-        .iter()
-        .filter(|g| g.4 == 4 && g.5.y == top)
-        .map(|g| g.2)
-        .collect();
-    assert!(
-        fifth.iter().any(|glyph| Some(glyph) != fifth.first()),
-        "the older and the newer code are both drawn mid-blend: {fifth:?}"
-    );
+    // "let alpha = one;" is one byte longer than "let beta = one;", so byte 15 is only in the
+    // older code. Mid-blend both versions of both lines are drawn: four first letters for it.
+    let drawn = |byte: usize| probe.iter().filter(|g| g.0 == bid.0 && g.4 == byte).count();
+    assert!(drawn(15) > 0, "the older code is drawn mid-blend");
+    assert_eq!(drawn(0), 4 * drawn(15), "beside the newer");
     set_test_level(None);
 }

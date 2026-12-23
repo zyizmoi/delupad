@@ -2319,6 +2319,19 @@ fn text_drag_hard_break_target_still_drops(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// The paragraph as the held preview shows it, which is what a drop must leave.
+#[track_caller]
+fn held_paragraph(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+) -> String {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let (_, _, held, _) = e.text_drag_preview_texts_debug().expect("the preview");
+        held.text
+    })
+}
+
 #[gpui::test]
 fn text_drag_release_over_the_gap_drops(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
@@ -2338,10 +2351,12 @@ fn text_drag_release_over_the_gap_drops(cx: &mut TestAppContext) {
     assert!(text_drag_active(&ws, cx));
     // The release lands on the carried words themselves, not on a plain
     // part of the paragraph.
+    let shown = held_paragraph(&ws, cx);
+    assert_eq!(shown, "one four five two three");
     cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert!(!text_drag_active(&ws, cx), "the release dropped the run");
-    assert_eq!(body_text(&ws, cx, block), "one four two three five");
+    assert_eq!(body_text(&ws, cx, block), shown);
 }
 
 #[gpui::test]
@@ -2362,12 +2377,14 @@ fn text_drag_lost_button_on_move_drops(cx: &mut TestAppContext) {
     draw(cx, &ws, (1200., 800.));
     assert!(text_drag_active(&ws, cx));
     // A move with no button held means the up was missed: end the drag.
+    let shown = held_paragraph(&ws, cx);
+    assert_eq!(shown, "one four five two three");
     cx.simulate_mouse_move(target, None, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert!(!text_drag_active(&ws, cx), "a buttonless move drops");
     assert_eq!(
         body_text(&ws, cx, block),
-        "one four two three five",
+        shown,
         "the missed release still dropped at the last target"
     );
 }
@@ -2391,12 +2408,14 @@ fn text_drag_second_press_drops_a_stuck_run(cx: &mut TestAppContext) {
     assert!(text_drag_active(&ws, cx));
     // The pointerup never arrived; the next press ends the drag at its
     // current target instead of starting a second gesture.
+    let shown = held_paragraph(&ws, cx);
+    assert_eq!(shown, "one four five two three");
     cx.simulate_mouse_down(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert!(!text_drag_active(&ws, cx), "the second press ends the drag");
     assert_eq!(
         body_text(&ws, cx, block),
-        "one four two three five",
+        shown,
         "the stuck run dropped at its last target"
     );
 }

@@ -2227,6 +2227,18 @@ fn text_drag_v4_landing_drops_stale_ranges_after_an_edit(cx: &mut TestAppContext
         crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        let landing = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_landing_present()
+        });
+        assert_eq!(
+            landing,
+            level != motion::Level::Off,
+            "there is a glide home to go stale ({level:?})"
+        );
         // Type at the paragraph before the landing's first prepared frame.
         ws.update(cx, |w, cx| {
             if let Some(ed) = w.editor.clone() {
