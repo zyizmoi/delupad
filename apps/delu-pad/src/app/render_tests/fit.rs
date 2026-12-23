@@ -424,9 +424,7 @@ fn fit(test: &'static str, scenes: Vec<Scene>) {
         for v in variants(scene) {
             // said first, so a panic inside says where it was
             eprintln!("fit: {} @ {}", scene.name, v.label());
-            let began = std::time::Instant::now();
             let records = painted(test, scene, v, &fonts);
-            eprintln!("fit: drawn in {} ms", began.elapsed().as_millis());
             let mut root = None;
             for any in &wanted {
                 let drawn = any
