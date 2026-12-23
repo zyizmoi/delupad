@@ -2683,13 +2683,19 @@ impl PlatformWindow for MacWindow {
         };
         let action_handler = A11yActionHandler(callbacks.action);
 
-        let adapter = unsafe {
-            accesskit_macos::SubclassingAdapter::for_window(
-                lock.native_window as *mut c_void,
+        // delu: a11y-window-focus — on GPUI's view, not the window's content view: AppKit asks the
+        // first responder what has the focus, so with the adapter one view up it answers with the
+        // window and VoiceOver never follows.
+        let mut adapter = unsafe {
+            accesskit_macos::SubclassingAdapter::new(
+                lock.native_view.as_ptr() as *mut c_void,
                 activation_handler,
                 action_handler,
             )
         };
+        // delu: a11y-window-focus — a window that already has the keys sends no change to say so,
+        // and an adapter not told thinks no view does. No tree yet, so no events to raise.
+        let _ = adapter.update_view_focus_state(native_views::gpui_view_is_focused(&lock));
 
         lock.accesskit_adapter = Some(adapter);
     }
