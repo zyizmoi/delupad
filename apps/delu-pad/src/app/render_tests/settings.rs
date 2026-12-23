@@ -503,9 +503,11 @@ fn shortcut_names_and_search_keep_their_words_at_large_text(cx: &mut TestAppCont
         assert!(search.top() >= title.bottom(), "{width}: {search:?}");
         assert_eq!(search.left(), title.left(), "{width}: {search:?}");
         // at 360 a row with no key set can still hold its field beside the name
-        if width < 360. {
-            let keys = cx.debug_bounds("shortcut-keys").expect("a command's keys");
-            assert!(keys.top() >= name.bottom(), "{keys:?} under {name:?}");
+        let keys = cx.debug_bounds("shortcut-keys").expect("a command's keys");
+        let dropped = keys.top() >= name.bottom();
+        assert!(dropped || width >= 360., "{keys:?} under {name:?}");
+        // the hidden bin takes its own place: the keys themselves start under the name
+        if dropped {
             assert_eq!(keys.left(), name.left(), "{keys:?} under {name:?}");
         }
     }

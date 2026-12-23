@@ -1618,38 +1618,37 @@ impl Workspace {
                     .gap(px(2.))
                     .child(key_line(
                         title,
-                        div()
-                            .when(is_custom && !recording, |d| {
-                                d.child(
-                                    crate::settings::link_button(
-                                        SharedString::from(format!("reset-{reset}")),
-                                        tr("恢复默认", "Reset"),
-                                    )
+                        [
+                            (is_custom && !recording).then(|| {
+                                crate::settings::link_button(
+                                    SharedString::from(format!("reset-{reset}")),
+                                    tr("恢复默认", "Reset"),
+                                )
+                                .on_click(
+                                    cx.listener(move |w, _, _, cx| w.reset_shortcut(&reset, cx)),
+                                )
+                                .into_any_element()
+                            }),
+                            (!recording && !key.is_empty()).then(|| {
+                                clear_button(SharedString::from(format!("clear-{clear}")))
                                     .on_click(
                                         cx.listener(move |w, _, _, cx| {
-                                            w.reset_shortcut(&reset, cx)
-                                        }),
-                                    ),
-                                )
-                            })
-                            .when(!recording && !key.is_empty(), |d| {
-                                d.child(
-                                    clear_button(SharedString::from(format!("clear-{clear}")))
-                                        .on_click(cx.listener(move |w, _, _, cx| {
                                             w.clear_shortcut(&clear, cx)
-                                        })),
-                                )
-                            })
-                            .child(
-                                crate::settings::keycap(
-                                    SharedString::from(id.clone()),
-                                    &shown_key,
-                                    recording,
-                                )
-                                .on_click(cx.listener(
-                                    move |w, _, window, cx| w.start_recording(&rec, window, cx),
-                                )),
-                            ),
+                                        }),
+                                    )
+                                    .into_any_element()
+                            }),
+                        ],
+                        crate::settings::keycap(
+                            SharedString::from(id.clone()),
+                            &shown_key,
+                            recording,
+                        )
+                        .on_click(
+                            cx.listener(move |w, _, window, cx| {
+                                w.start_recording(&rec, window, cx)
+                            }),
+                        ),
                     ))
                     .when(recording, |d| d.child(self.shortcut_recorder(cx)))
                     .children(error.map(|e| {
@@ -1711,37 +1710,33 @@ impl Workspace {
                 .gap(px(2.))
                 .child(key_line(
                     title,
-                    div()
-                        .when(key != default && !recording, |d| {
-                            d.child(
-                                crate::settings::link_button(
-                                    SharedString::from(format!("{id}-reset")),
-                                    tr("恢复默认", "Reset"),
-                                )
-                                .on_click(cx.listener(move |w, _, _, cx| w.reset_shortcut(id, cx))),
+                    [
+                        (key != default && !recording).then(|| {
+                            crate::settings::link_button(
+                                SharedString::from(format!("{id}-reset")),
+                                tr("恢复默认", "Reset"),
                             )
-                        })
-                        .when(!recording && !key.is_empty(), |d| {
-                            d.child(
-                                clear_button(SharedString::from(format!("{id}-clear"))).on_click(
-                                    cx.listener(move |w, _, _, cx| w.clear_shortcut(id, cx)),
-                                ),
-                            )
-                        })
-                        .child(
-                            crate::settings::keycap(
-                                SharedString::from(format!("{id}-key")),
-                                &if recording {
-                                    self.shortcut_strokes.join(" ")
-                                } else {
-                                    key
-                                },
-                                recording,
-                            )
-                            .on_click(cx.listener(
-                                move |w, _, window, cx| w.start_recording(id, window, cx),
-                            )),
-                        ),
+                            .on_click(cx.listener(move |w, _, _, cx| w.reset_shortcut(id, cx)))
+                            .into_any_element()
+                        }),
+                        (!recording && !key.is_empty()).then(|| {
+                            clear_button(SharedString::from(format!("{id}-clear")))
+                                .on_click(cx.listener(move |w, _, _, cx| w.clear_shortcut(id, cx)))
+                                .into_any_element()
+                        }),
+                    ],
+                    crate::settings::keycap(
+                        SharedString::from(format!("{id}-key")),
+                        &if recording {
+                            self.shortcut_strokes.join(" ")
+                        } else {
+                            key
+                        },
+                        recording,
+                    )
+                    .on_click(
+                        cx.listener(move |w, _, window, cx| w.start_recording(id, window, cx)),
+                    ),
                 ))
                 .when(recording, |d| d.child(self.shortcut_recorder(cx)))
                 .children(error.map(|e| {
@@ -1818,9 +1813,14 @@ impl Workspace {
     }
 }
 
-/// A shortcut's name and its buttons: on one line where the name has room for its longest word
-/// at the system's text size, else the buttons drop to a line of their own.
-fn key_line(name: impl IntoElement, buttons: Div) -> Div {
+/// A shortcut's name, its Reset and bin, and its keys: on one line where the name has room for its
+/// longest word at the system's text size. Else what does not fit drops and starts under the name:
+/// each is the line's own item, so the bin, there only on hover, never pushes the keys in.
+fn key_line(
+    name: impl IntoElement,
+    extras: [Option<AnyElement>; 2],
+    keys: impl IntoElement,
+) -> Div {
     div()
         .w_full()
         .min_h(px(28.))
@@ -1831,20 +1831,18 @@ fn key_line(name: impl IntoElement, buttons: Div) -> Div {
         .child(
             div()
                 .when(cfg!(test), |d| d.debug_selector(|| "shortcut-name".into()))
+                // takes the line's spare room, so what stays beside it ends the line
                 .flex_1()
                 .min_w(px(60. * crate::themes::system_text_scale()))
                 .text_size(px(13.))
                 .line_height(px(20.))
                 .child(name),
         )
-        // the name takes the line's spare room, so buttons beside it end the line and buttons
-        // that drop start under the name
+        .children(extras.into_iter().flatten())
         .child(
-            buttons
+            div()
                 .when(cfg!(test), |d| d.debug_selector(|| "shortcut-keys".into()))
-                .flex()
-                .items_center()
-                .gap(px(12.)),
+                .child(keys),
         )
 }
 
