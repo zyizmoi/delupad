@@ -117,6 +117,16 @@ struct Case {
     /// Words that left every note that way, each with a device whose version
     /// history still has it.
     in_history: BTreeSet<(usize, String)>,
+    /// Devices a removal shut out.
+    dropped: BTreeSet<usize>,
+    /// The place among the devices of the one a restore let in.
+    let_in_at: Option<usize>,
+    /// Words and items that device's restored changes take off the others. Not
+    /// owed, though a device that loses one has to have it in its own History.
+    given_up: BTreeSet<String>,
+    /// What the last summary claiming more than it held left out: who sent it,
+    /// the path and the word.
+    lied_over: Vec<(usize, String, String)>,
     /// Devices that removed one.
     removers: BTreeSet<usize>,
     /// Whether the run still has to end with no second copy and nothing an
@@ -230,6 +240,10 @@ impl Case {
             lost_paths: BTreeSet::new(),
             sly: false,
             in_history: BTreeSet::new(),
+            lied_over: Vec::new(),
+            dropped: BTreeSet::new(),
+            let_in_at: None,
+            given_up: BTreeSet::new(),
             removers: BTreeSet::new(),
             exact: true,
             said: BTreeSet::new(),
@@ -347,6 +361,7 @@ impl Case {
     /// `d` is out until it is added again, its notes with it: a word or a
     /// renamed note that it alone holds is not owed by the others meanwhile.
     fn stop_owing_what_only_it_holds(&mut self, d: usize) {
+        self.stop_owing_what_is_lost_with(d);
         let its = self.files(d);
         let mut theirs: BTreeMap<String, String> = BTreeMap::new();
         for other in self.here() {
@@ -402,22 +417,53 @@ impl Case {
         self.exact = false;
     }
 
-    /// `d` is gone for good: what it alone held of content the server lost is
-    /// with no device that stays.
+    /// `d` is gone: what it alone held of content the server lost is with no
+    /// device that stays, and neither is what it typed into such a file while
+    /// waiting to read it (§7.2 "What cannot be read").
     fn stop_owing_what_is_lost_with(&mut self, d: usize) {
         let its = self.files(d);
         let theirs: Vec<_> = self.here().into_iter().map(|i| self.files(i)).collect();
+        let waiting = could_not_read(&self.w.saved_state(d));
         let holds = |files: &BTreeMap<String, String>, word: &str| {
             files.values().any(|text| text.contains(word))
         };
         self.words.retain(|word| {
+            let never_left = its.iter().any(|(path, text)| {
+                waiting.contains_key(path)
+                    && self.lost_paths.contains(path)
+                    && text.contains(word.as_str())
+            });
             theirs.iter().any(|files| holds(files, word))
-                || !(self.lost_words.contains(word) && holds(&its, word))
+                || !(never_left || (self.lost_words.contains(word) && holds(&its, word)))
         });
-        self.moved.retain(|path| {
-            theirs.iter().any(|files| kept(files, path))
-                || !(self.lost_paths.contains(path) && kept(&its, path))
-        });
+        self.stop_owing_lost_notes(&its);
+    }
+
+    /// Of what `its` held in content the server lost, the notes and list items
+    /// that no device that stays holds are not owed.
+    fn stop_owing_lost_notes(&mut self, its: &BTreeMap<String, String>) {
+        let theirs: Vec<_> = self.here().into_iter().map(|i| self.files(i)).collect();
+        let only_its = |path: &str| {
+            self.lost_paths.contains(path)
+                && kept(its, path)
+                && !theirs.iter().any(|files| kept(files, path))
+        };
+        self.moved.retain(|path| !only_its(path));
+        self.deleted
+            .extend((0..KEEP).map(keep).filter(|path| only_its(path)));
+        if let Some(list) = its.get("list.md")
+            && self.lost_paths.contains("list.md")
+        {
+            let held = |item: &str| {
+                theirs
+                    .iter()
+                    .any(|files| files.values().any(|text| text.contains(item)))
+            };
+            self.cut.extend((0..ITEMS).filter(|i| {
+                let item = format!("item{i}x");
+                list.contains(&item) && !held(&item)
+            }));
+        }
     }
 
     /// Takes what left a device off what is owed.
@@ -446,6 +492,7 @@ impl Case {
     }
 
     fn nothing_left(&mut self, d: usize, before: &BTreeMap<String, String>) {
+        self.kept_in_own_history(d, before);
         let after = self.files(d);
         // On a restored server, a device that has not heard takes what the
         // removed one did, before its removal or after (I2): what leaves it
@@ -470,7 +517,7 @@ impl Case {
                     .deleted
                     .iter()
                     .any(|path| before.get(path).is_some_and(|t| t.contains(word)));
-                if !held && !all.contains(word) {
+                if !held && !all.contains(word) && !self.given_up.contains(word) {
                     self.fail(&format!("{word} left device {d}\n{before:#?}\n{after:#?}"));
                 }
             }
@@ -608,7 +655,9 @@ impl Case {
         }
         let fork = self.w.h.backup();
         let epoch = self.w.server_epoch();
+        let before = self.files(by);
         let result = self.w.try_remove(by, gone);
+        self.kept_in_own_history(by, &before);
         self.log.push(format!("{by} removes {gone}: {result:?}"));
         if self.w.server_epoch() == epoch {
             return;
@@ -620,6 +669,7 @@ impl Case {
             let identity = self.w.session(d).identity.fingerprint();
             if !self.w.enrolled(identity) {
                 self.out[d] = true;
+                self.dropped.insert(d);
                 self.unsent.remove(&d);
                 self.stop_owing_what_is_lost_with(d);
             }
@@ -730,6 +780,18 @@ impl Case {
                 self.views(|v| v.hold(&fingerprint, [newest]));
                 self.log
                     .push(format!("{gone} names {word} of {t} and holds none"));
+                let its = self.files(gone);
+                self.lied_over = self
+                    .files(t)
+                    .into_iter()
+                    .flat_map(|(path, text)| {
+                        text.split_whitespace()
+                            .filter(|w| w.ends_with('q'))
+                            .filter(|w| !its.get(&path).is_some_and(|held| held.contains(*w)))
+                            .map(|w| (gone, path.clone(), w.to_owned()))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
                 reached.named_only += 1;
                 self.exact = false;
             }
@@ -791,12 +853,21 @@ impl Case {
         // What a device on a copy already lost to the removed one is not
         // owed: with the removal undone, nothing puts it back.
         self.owe_what_is_held();
+        // That summary is back with the server, and is taken as any device's
+        // (§7.2 "Limits" 7): where its file was lost, a device takes what it
+        // leaves out only later, from a newer list.
+        for (liar, path, word) in std::mem::take(&mut self.lied_over) {
+            if liar == gone && self.lost_paths.contains(&path) {
+                self.give_up_word(&word);
+            }
+        }
         self.cut.extend(&self.taken_items);
         for path in &self.taken_notes {
             self.moved.remove(path);
             self.deleted.insert(path.clone());
         }
         self.let_in = Some(self.w.fingerprint(gone));
+        self.let_in_at = Some(gone);
         self.log
             .push(format!("the server is restored; {gone} is in again"));
         self.w.h.restore(&backup);
@@ -836,12 +907,17 @@ impl Case {
 
     /// What a removed device does on the server as it was.
     fn late_act(&mut self, gone: usize, reached: &mut Reached) {
+        let mut before = self.files(gone);
         let which = self.pick(if self.cuts_words { 8 } else { 7 });
         let n = self.pick(KEEP);
         match which {
             7 => {
                 // It reads what others wrote, and takes a word out again.
-                if self.w.round(gone).is_err() || !self.cut_word(gone) {
+                if self.w.round(gone).is_err() {
+                    return;
+                }
+                before = self.files(gone);
+                if !self.cut_word(gone) {
                     return;
                 }
                 reached.words_cut += 1;
@@ -885,7 +961,81 @@ impl Case {
                 self.late.insert(word, false);
             }
         }
+        let let_in = self.let_in.as_ref();
+        if let_in.is_some_and(|device| *device == self.w.fingerprint(gone)) {
+            let after = self.files(gone);
+            self.give_up(&before, &after);
+        }
         let _ = self.w.round(gone);
+    }
+
+    /// What the device a restore let in just took out. There it is taken as
+    /// any device's, and another device's Merge and sync carries it into the
+    /// new history, to devices that had heard too (§7.2 "Limits" 7).
+    fn give_up(&mut self, before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) {
+        let all: String = after.values().cloned().collect();
+        for (path, text) in before {
+            if !after.contains_key(path) {
+                self.deleted.insert(path.clone());
+                self.moved.remove(path);
+            }
+            for word in text.split_whitespace().filter(|w| w.ends_with('q')) {
+                if !all.contains(word) {
+                    self.give_up_word(word);
+                }
+            }
+        }
+        if let (Some(was), Some(is)) = (before.get("list.md"), after.get("list.md")) {
+            for i in 0..ITEMS {
+                let item = format!("item{i}x");
+                if was.contains(&item) && !is.contains(&item) {
+                    self.cut.insert(i);
+                    self.given_up.insert(item);
+                }
+            }
+        }
+    }
+
+    fn give_up_word(&mut self, word: &str) {
+        self.words.remove(word);
+        for unsent in self.unsent.values_mut() {
+            unsent.remove(word);
+        }
+        self.given_up.insert(word.to_owned());
+    }
+
+    /// The devices whose version history has `text`, but for the one a restore
+    /// let in and those the real server never heard of.
+    fn histories_with(&self, text: &str) -> Vec<usize> {
+        (0..self.out.len())
+            .filter(|d| !self.ghost[*d] && self.let_in_at != Some(*d))
+            .filter(|d| self.history_has(*d, text))
+            .collect()
+    }
+
+    fn history_has(&self, d: usize, text: &str) -> bool {
+        let replaced = self.w.devices[d].history.replaced.lock().unwrap();
+        replaced.iter().any(|old| old.contains(text))
+    }
+
+    /// What was given up and a sync just took off `d` is in the History of
+    /// `d`, which is where its owner looks.
+    fn kept_in_own_history(&mut self, d: usize, before: &BTreeMap<String, String>) {
+        if self.ghost[d] || self.let_in_at == Some(d) {
+            return;
+        }
+        let after = self.files(d);
+        let has = |files: &BTreeMap<String, String>, text: &str| {
+            files.values().any(|file| file.contains(text))
+        };
+        let gone = self
+            .given_up
+            .iter()
+            .find(|text| has(before, text) && !has(&after, text) && !self.history_has(d, text));
+        if let Some(text) = gone {
+            let text = text.clone();
+            self.fail(&format!("{text} left device {d} and is not in its History"));
+        }
     }
 
     /// Takes one honest word out of a file the device holds.
@@ -932,6 +1082,7 @@ impl Case {
         if self.w.round(d).is_err() {
             return;
         }
+        self.kept_in_own_history(d, &before);
         self.took(d);
         self.exact = false;
         // What the removed device had deleted before its removal leaves a
@@ -951,6 +1102,8 @@ impl Case {
                 }
             }
         }
+        // Nor a note whose content the server lost, once none of them holds it.
+        self.stop_owing_lost_notes(&before);
         self.note_taken(d, &before);
         reached.met_late += 1;
         self.log.push(format!("  dark {d} takes"));
@@ -1261,12 +1414,7 @@ impl Case {
         let mut in_history = BTreeSet::new();
         for word in &self.words {
             if !all.contains(word.as_str()) {
-                let had: Vec<usize> = (0..self.out.len())
-                    .filter(|d| {
-                        let replaced = self.w.devices[*d].history.replaced.lock().unwrap();
-                        replaced.iter().any(|text| text.contains(word.as_str()))
-                    })
-                    .collect();
+                let had = self.histories_with(word);
                 if !self.sly || had.is_empty() {
                     self.fail(&format!("lost {word}: {first:#?}"));
                 }
@@ -1274,6 +1422,21 @@ impl Case {
             }
         }
         self.in_history.extend(in_history);
+        // The removed device's own words were never a person's to find.
+        for text in self.given_up.iter().filter(|t| !self.late.contains_key(*t)) {
+            // A device that has to be added again still has its notes.
+            let in_a_note = (0..self.out.len())
+                .filter(|d| !self.ghost[*d] && !self.dropped.contains(d))
+                .filter(|d| self.let_in_at != Some(*d))
+                .any(|d| {
+                    self.files(d)
+                        .values()
+                        .any(|file| file.contains(text.as_str()))
+                });
+            if !in_a_note && self.histories_with(text).is_empty() {
+                self.fail(&format!("{text} is in no note and no History"));
+            }
+        }
         for (word, taken) in &self.late {
             if !taken && all.contains(word.as_str()) {
                 self.fail(&format!(
@@ -1453,6 +1616,83 @@ fn a_note_moved_under_a_removed_devices_summary_comes_back_and_is_said() {
         files.contains_key("keep0.md") && files.contains_key("honest-keep0.md"),
         "moved and back: {files:?}"
     );
+}
+
+/// A whole run, lost files and lying devices included.
+fn run_as_found(seed: u64) -> Case {
+    let mut case = Case::new(seed);
+    case.run(22, &mut Reached::default());
+    case
+}
+
+/// The notes that have `word`, on the devices still syncing.
+fn notes_with(case: &mut Case, word: &str) -> Vec<(usize, String)> {
+    case.here()
+        .into_iter()
+        .flat_map(|d| {
+            case.files(d)
+                .into_iter()
+                .filter(|(_, text)| text.contains(word))
+                .map(move |(path, _)| (d, path))
+        })
+        .collect()
+}
+
+/// A device let in by a restore cuts a line from the list. **Merge and sync**
+/// carries that into the new history, to devices that had heard of the removal
+/// too (§7.2 "Limits" 7). The person finds the old list beside the note: the
+/// merging device had the old list, and keeps what it has.
+#[test]
+fn a_cut_by_a_let_in_device_leaves_the_old_list_beside_the_note() {
+    let mut case = run_as_found(3546);
+    let notes = notes_with(&mut case, "item0x");
+    for d in case.here() {
+        assert!(!notes.contains(&(d, "list.md".into())), "{notes:?}");
+        assert!(
+            notes
+                .iter()
+                .any(|(of, path)| *of == d && path.starts_with("list (conflict ")),
+            "device {d}: {notes:?}"
+        );
+    }
+}
+
+/// The same for a note it deletes, where the server had lost the note's
+/// content before the merging device could read it. There is no copy beside:
+/// the merging device never had the text, so it had none to keep. A device
+/// that had it takes the deletion, and finds the word in History only.
+#[test]
+fn a_deletion_by_a_let_in_device_leaves_a_lost_note_in_history_only() {
+    let mut case = run_as_found(8094);
+    let notes = notes_with(&mut case, "keepbody1q");
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(case.history_has(0, "keepbody1q"));
+}
+
+/// The only device that could still read a lost note is removed.
+#[test]
+fn a_lost_note_goes_with_the_last_device_that_had_it() {
+    run_as_found(2311);
+}
+
+/// A word typed into a file that waits to be read never leaves its device
+/// before that device is removed.
+#[test]
+fn a_word_waiting_on_a_lost_file_stays_with_a_device_that_is_removed() {
+    run_as_found(5169);
+}
+
+/// A removed device's file list, sent before its removal, claims a change it
+/// does not hold and lists the older text. A restore puts that list back, and
+/// the device whose word it leaves out could not read the file then: it takes
+/// it later, and its word goes from the note into its own History (§7.2
+/// "Limits" 7).
+#[test]
+fn a_restored_false_list_takes_a_word_into_its_writers_history() {
+    let mut case = run_as_found(6134);
+    let notes = notes_with(&mut case, "w2q");
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(case.history_has(1, "w2q"), "device 1 wrote w2q");
 }
 
 #[test]
