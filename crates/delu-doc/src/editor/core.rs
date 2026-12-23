@@ -769,72 +769,6 @@ pub struct MoveFrame {
     /// the app keeps a clone of the frame for every held block.
     replaced: Range<usize>,
     replacement: Arc<[Block]>,
-    /// The block the run was dropped on.
-    to: BlockId,
-    /// The result block whose text is the end of `to`'s, and where it starts there.
-    split: Option<(BlockId, usize)>,
-    /// The blocks text was lifted from, and where in each.
-    lifted: Vec<(BlockId, usize)>,
-}
-
-impl MoveFrame {
-    /// The place in the note as it is (`before`) that the place `at` of the
-    /// dropped note shows, so a pointer over the held picture can be read.
-    /// `None`: `at` is among the words that are moving.
-    #[must_use]
-    pub fn place_before(&self, before: &Core, at: Pos) -> Option<Pos> {
-        if self
-            .carried
-            .iter()
-            .any(|(id, r)| *id == at.block && (r.start..=r.end).contains(&at.offset))
-        {
-            return None;
-        }
-        let Some(new) = self.blocks.iter().find(|b| b.id == at.block) else {
-            return Some(at);
-        };
-        let (id, mut o) = match self.split {
-            Some((piece, start)) if piece == at.block => (self.to, start + at.offset),
-            _ => (at.block, at.offset),
-        };
-        let Some(old) = before.text_of(id) else {
-            // A picture or a divider: no text to place in.
-            return Some(Pos::new(id, 0));
-        };
-        let stable = self
-            .stable
-            .iter()
-            .find(|(i, _)| *i == id)
-            .map_or(old.len(), |(_, t)| t.len());
-        // Back through the move's two halves. First the paste: past words
-        // that went into this block's own line.
-        if self
-            .carried
-            .iter()
-            .any(|(i, r)| *i == at.block && at.offset > r.end)
-        {
-            o = (stable + at.offset).saturating_sub(new.text.len());
-        }
-        // Then the lift: past the place the words left.
-        if self.lifted.iter().any(|(i, cut)| *i == id && o >= *cut) {
-            o = (o + old.len()).saturating_sub(stable);
-        }
-        // A space tidied away at a join leaves the sum short of its character:
-        // the text that follows the place finds it again.
-        let mut o = old.text.floor_char_boundary(o);
-        let tail = new.text.text.get(at.offset..).unwrap_or_default();
-        let here = |o: usize| old.text.get(o..).and_then(|t| t.chars().next());
-        if !tail.is_empty() && here(o) != tail.chars().next() {
-            if old.text.ends_with(tail) {
-                o = old.text.len() - tail.len();
-            } else if !tail.starts_with(' ') {
-                while here(o) == Some(' ') {
-                    o += 1;
-                }
-            }
-        }
-        Some(Pos::new(id, o))
-    }
 }
 
 /// A move worked out on a copy of the top-level blocks it touches, containers
@@ -850,7 +784,6 @@ struct WorkedMove {
     stable: Vec<(BlockId, RichText)>,
     carried: Vec<(BlockId, Range<usize>)>,
     selection: (Pos, Pos),
-    split: Option<(BlockId, usize)>,
 }
 
 /// The one rule that maps marks, anchors and find hits through a move.
@@ -3415,7 +3348,6 @@ impl Core {
             }
             stable
         };
-        let mut split = None;
         let stable = match plan {
             Plan::Run(op) => {
                 let mapped = scratch.delete_move_op(&op)?;
@@ -3426,7 +3358,7 @@ impl Core {
             Plan::Blocks(mut op) => {
                 scratch.inline_delete(&mut op)?;
                 let stable = kept(&scratch, &[op.s.block, op.e.block, op.mapped.block]);
-                split = scratch.inline_paste(&op)?;
+                scratch.inline_paste(&op)?;
                 stable
             }
         };
@@ -3452,7 +3384,6 @@ impl Core {
             blocks,
             stable,
             carried,
-            split,
         })
     }
 
@@ -3553,17 +3484,6 @@ impl Core {
             .iter()
             .find(|(id, _)| *id != source_id)
             .cloned();
-        // The start of the run kept what stood before it; an end block of its own lost its start.
-        let mut lifted: Vec<(BlockId, usize)> = Vec::new();
-        for (id, at) in [(s.block, s.offset), (e.block, 0)] {
-            if let (Some(old), Some((_, kept))) = (
-                self.text_of(id),
-                moved.stable.iter().find(|(i, _)| *i == id),
-            ) && !lifted.iter().any(|(i, _)| *i == id)
-            {
-                lifted.push((id, common_prefix(&old.text, &kept.text, at)));
-            }
-        }
         let traces = old_ids
             .iter()
             .map(|id| {
@@ -3638,9 +3558,6 @@ impl Core {
             },
             replaced: moved.replaced,
             replacement: moved.replacement.into(),
-            to: to.block,
-            split: moved.split,
-            lifted,
         })
     }
 
@@ -3672,12 +3589,14 @@ impl Core {
     }
 }
 /// A validated multi-block move. The preview and the drop both execute it:
-/// the source keeps its paragraph break, the target splits at the slot, and
-/// the carried blocks are inserted as their own blocks.
+/// the source keeps its paragraph break, and the carried blocks are inserted
+/// as their own blocks before or after the target paragraph, which is never cut.
 struct InlineMove {
     s: Pos,
     e: Pos,
     mapped: Pos,
+    /// Before the target paragraph, else after it.
+    before: bool,
     source_seam: Seam,
     blocks: Vec<Block>,
 }
@@ -3689,7 +3608,11 @@ impl Core {
         if s.block == e.block {
             return None;
         }
+        // Only between paragraphs: at the start of one or at its end.
         let to = Pos::new(to.block, to.offset.min(self.len_of(to.block)));
+        if to.offset != 0 && to.offset != self.len_of(to.block) {
+            return None;
+        }
         let mapped = if to.block == e.block {
             Pos::new(e.block, to.offset - e.offset)
         } else {
@@ -3718,6 +3641,7 @@ impl Core {
             s,
             e,
             mapped,
+            before: to.offset == 0,
             source_seam,
             blocks,
         })
@@ -3748,21 +3672,10 @@ impl Core {
         Some(())
     }
 
-    /// Returns the block that now holds the end of the target's text, and where
-    /// that end starts in it.
-    fn inline_paste(&mut self, op: &InlineMove) -> Option<Option<(BlockId, usize)>> {
-        let target = self.block(op.mapped.block)?;
-        let (kind, align, bg) = (target.kind.clone(), target.align, target.bg.clone());
-        let t = target.text.clone();
-        let off = op.mapped.offset.min(t.len());
-        let head = {
-            let end = t.text[..off].trim_end().len();
-            t.slice(0..end)
-        };
-        let tail_start = off + (t.text[off..].len() - t.text[off..].trim_start().len());
-        let tail = t.slice(tail_start..t.len());
-        let mut split = None;
-        let mut inserted: Vec<Block> = op
+    fn inline_paste(&mut self, op: &InlineMove) -> Option<()> {
+        let target = op.mapped.block;
+        self.block(target)?;
+        let inserted: Vec<Block> = op
             .blocks
             .iter()
             .map(|b| {
@@ -3779,24 +3692,12 @@ impl Core {
             .collect();
         let first = inserted.first()?.id;
         let last = inserted.last()?.id;
-        if head.text.is_empty() && !tail.text.is_empty() {
-            // Dropped at the start of a paragraph: the run goes above it, and
-            // the paragraph keeps its block, so no empty line is left behind.
-            self.text_mut(op.mapped.block)?.replace(0..t.len(), &tail);
-            split = Some((op.mapped.block, tail_start));
+        if op.before {
             for block in inserted {
-                self.insert_before(op.mapped.block, block);
+                self.insert_before(target, block);
             }
         } else {
-            self.text_mut(op.mapped.block)?.replace(0..t.len(), &head);
-            if !tail.text.is_empty() {
-                let mut rest = Block::new(kind, tail);
-                rest.align = align;
-                rest.bg = bg;
-                split = Some((rest.id, tail_start));
-                inserted.push(rest);
-            }
-            self.insert_all_after(op.mapped.block, inserted);
+            self.insert_all_after(target, inserted);
         }
         self.normalize();
         let anchor = Pos::new(first, 0);
@@ -3806,7 +3707,7 @@ impl Core {
         // Before the selection is tidied: that would move it off a hidden block.
         self.reveal_caret();
         self.fix_selection();
-        Some(split)
+        Some(())
     }
 }
 impl Core {
@@ -3889,10 +3790,11 @@ impl Core {
         }
     }
 
-    /// Move a selection that spans blocks. The target splits at `to`; the carried
-    /// blocks are inserted there as their own blocks, so the writer's paragraph
-    /// breaks survive the move. Single-block runs use [`Self::move_range`].
-    /// The held preview works out the same move.
+    /// Move a selection that spans blocks. The carried blocks go between
+    /// paragraphs, as their own blocks: before `to`'s paragraph when `to` is its
+    /// start, after it when `to` is its end. A place inside a paragraph is
+    /// refused, so no paragraph is cut. Single-block runs use
+    /// [`Self::move_range`]. The held preview works out the same move.
     pub fn move_range_inline(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
         let us = self.units();
         let (s, e) = self.ordered_points(source.0, source.1, &us);
@@ -12243,41 +12145,20 @@ mod tests {
             "<title>t</title><h2>Head</h2><p>one two</p><p>three</p><hr/><ul><li>item one</li></ul><p>last words</p>",
         );
         let (one, three, item, last) = (id(&base, 2), id(&base, 3), id(&base, 5), id(&base, 6));
-        // Half of "one two" and all of "three", into the middle of the last paragraph.
+        // Half of "one two" and all of "three", before the last paragraph.
         let frame = base
-            .plan_move_frame((Pos::new(one, 4), Pos::new(three, 5)), Pos::new(last, 4))
+            .plan_move_frame((Pos::new(one, 4), Pos::new(three, 5)), Pos::new(last, 0))
             .expect("a move");
         let held = base.after_move(&frame).expect("a fresh frame");
         assert_eq!(
             outline(&held),
-            [
-                "Head", "one", "", "item one", "last", "two", "three", "words"
-            ]
+            ["Head", "one", "", "item one", "two", "three", "last words"]
         );
+        assert_eq!(item, id(&held, 4), "the item is the same block");
         let mut dropped = base.clone();
         dropped.commit_move_frame(&frame).expect("the drop");
         assert!(held.doc == dropped.doc && held.sel == dropped.sel);
         assert_eq!(base.undo_len(), 0, "holding makes no undo step");
-
-        // A pointer over the picture: the words that move keep the place, the rest reads back.
-        let tail = held.doc.blocks.last().expect("the tail").id;
-        assert_eq!(
-            frame.place_before(&base, Pos::new(tail, 2)),
-            Some(Pos::new(last, 7))
-        );
-        assert_eq!(
-            frame.place_before(&base, Pos::new(last, 2)),
-            Some(Pos::new(last, 2))
-        );
-        assert_eq!(
-            frame.place_before(&base, Pos::new(one, 1)),
-            Some(Pos::new(one, 1))
-        );
-        assert_eq!(frame.place_before(&base, Pos::new(three, 2)), None);
-        assert_eq!(
-            frame.place_before(&base, Pos::new(item, 3)),
-            Some(Pos::new(item, 3))
-        );
     }
 
     #[test]
@@ -12884,7 +12765,7 @@ mod tests {
     fn a_drag_over_an_empty_line_selects_only_the_moved_words() {
         let mut c = doc("<title>t</title><p>one</p><p></p><p>two</p><p>x y</p>");
         let source = (Pos::new(id(&c, 1), 0), Pos::new(id(&c, 3), 3));
-        let to = Pos::new(id(&c, 4), 1);
+        let to = Pos::new(id(&c, 4), 3);
         let (s, e) = c.move_range_inline(source, to).expect("the move");
         assert_eq!(
             (c.text_of(s.block).unwrap().text.as_str(), s.offset),
@@ -12926,199 +12807,118 @@ mod tests {
         assert_eq!(solid(&c).len(), before.len());
     }
 
+    /// Several paragraphs go between paragraphs: before the target at its
+    /// start, after it at its end. One undo gives the note back.
     #[test]
-    fn move_range_inline_two_blocks_mid_paragraph() {
-        let mut c =
-            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
-        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
-        let source = (Pos::new(a, 4), Pos::new(b, 4));
-        let before = text_blocks(&c);
-        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
-        assert_eq!(
-            text_blocks(&c),
-            [
-                "one",
-                "five six",
-                "seven",
-                "two three",
-                "four",
-                "eight nine"
-            ]
-        );
-        assert!(c.undo());
-        assert_eq!(text_blocks(&c), before);
+    fn move_range_inline_goes_before_or_after_a_paragraph() {
+        let three =
+            "<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>";
+        let four = "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>";
+        for (note, run, after, want) in [
+            (
+                three,
+                ((1, 4), (2, 4)),
+                false,
+                &["one", "five six", "two three", "four", "seven eight nine"][..],
+            ),
+            (
+                three,
+                ((1, 4), (2, 4)),
+                true,
+                &["one", "five six", "seven eight nine", "two three", "four"][..],
+            ),
+            // A run that starts and ends inside words.
+            (
+                three,
+                ((1, 6), (2, 2)),
+                false,
+                &["one tw", "ur five six", "o three", "fo", "seven eight nine"][..],
+            ),
+            (
+                four,
+                ((1, 4), (3, 3)),
+                false,
+                &[
+                    "one",
+                    "seven",
+                    "two three",
+                    "four five",
+                    "six",
+                    "eight nine ten",
+                ][..],
+            ),
+            (
+                four,
+                ((1, 4), (3, 3)),
+                true,
+                &[
+                    "one",
+                    "seven",
+                    "eight nine ten",
+                    "two three",
+                    "four five",
+                    "six",
+                ][..],
+            ),
+        ] {
+            let mut c = doc(note);
+            let at = |c: &Core, (n, o): (usize, usize)| Pos::new(id(c, n), o);
+            let source = (at(&c, run.0), at(&c, run.1));
+            let last = c.units().last().expect("a paragraph").id;
+            let to = Pos::new(last, if after { c.len_of(last) } else { 0 });
+            let before = text_blocks(&c);
+            let ids: Vec<_> = c.units().iter().map(|u| u.id).collect();
+            assert!(c.move_range_inline(source, to).is_some(), "{run:?}");
+            assert_eq!(text_blocks(&c), want, "{run:?} after {after}");
+            assert!(c.undo());
+            assert_eq!(text_blocks(&c), before);
+            assert_eq!(c.units().iter().map(|u| u.id).collect::<Vec<_>>(), ids);
+        }
     }
 
+    /// Paragraphs dragged anywhere cut nothing: a place inside a paragraph is
+    /// refused, and every paragraph outside the run reads as before.
     #[test]
-    fn move_range_inline_keeps_the_source_paragraph_break() {
-        let mut c =
-            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
-        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
-        let source = (Pos::new(a, 4), Pos::new(b, 4));
-        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
-        assert_eq!(
-            text_blocks(&c),
-            [
-                "one",
-                "five six",
-                "seven",
-                "two three",
-                "four",
-                "eight nine"
-            ],
-            "the source blocks stay separate after a multi-block move"
+    fn a_drag_of_paragraphs_cuts_no_other_paragraph() {
+        let c = doc(
+            "<title>t</title><h1>head words</h1><p>alpha beta</p><ul><li>item one<ul><li>nested item</li></ul></li><li>item two</li></ul><p></p><p>gamma delta</p><p>last words here</p>",
         );
-        assert!(c.undo());
-        assert_eq!(
-            text_blocks(&c),
-            ["one two three", "four five six", "seven eight nine"]
-        );
-    }
-
-    #[test]
-    fn move_range_inline_undo_restores_a_paragraph_break() {
-        let mut c = doc(
-            "<title>T</title><p>one two three</p><p>Nobody is born seeing better</p><p>seven eight nine</p>",
-        );
-        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
-        let before = text_blocks(&c);
-        let before_ids: Vec<_> = c.units().iter().map(|u| u.id).collect();
-        let source = (Pos::new(a, 13), Pos::new(b, 2));
-        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
-        assert!(c.undo());
-        assert_eq!(text_blocks(&c), before);
-        assert_eq!(
-            c.units().iter().map(|u| u.id).collect::<Vec<_>>(),
-            before_ids,
-            "the paragraph blocks come back"
-        );
-    }
-    #[test]
-    fn move_range_inline_splits_the_target_instead_of_joining_blocks() {
-        let mut c =
-            doc("<title>T</title><p>one two</p><p>Nobody is born</p><p>thirty-four.I know</p>");
-        let (b, t) = (id(&c, 2), id(&c, 3));
-        let source = (Pos::new(b, 0), Pos::new(t, 0));
-        assert!(c.move_range_inline(source, Pos::new(t, 12)).is_some());
-        assert_eq!(
-            text_blocks(&c),
-            ["one two", "thirty-four.", "Nobody is born", "I know"],
-            "the target is split and the carried block keeps its own paragraph"
-        );
-        assert!(c.undo());
-    }
-
-    #[test]
-    fn move_range_inline_two_blocks_at_the_end() {
-        let mut c =
-            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
-        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
-        let source = (Pos::new(a, 4), Pos::new(b, 4));
-        let before = text_blocks(&c);
-        assert!(c.move_range_inline(source, Pos::new(t, 16)).is_some());
-        assert_eq!(
-            text_blocks(&c),
-            ["one", "five six", "seven eight nine", "two three", "four"]
-        );
-        assert!(c.undo());
-        assert_eq!(text_blocks(&c), before);
-    }
-
-    #[test]
-    fn move_range_inline_two_blocks_mid_word() {
-        let mut c =
-            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
-        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
-        let source = (Pos::new(a, 6), Pos::new(b, 2));
-        let before = text_blocks(&c);
-        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
-        assert_eq!(
-            text_blocks(&c),
-            [
-                "one tw",
-                "ur five six",
-                "seven",
-                "o three",
-                "fo",
-                "eight nine"
-            ]
-        );
-        assert!(c.undo());
-        assert_eq!(text_blocks(&c), before);
-    }
-
-    #[test]
-    fn move_range_inline_three_blocks_mid_paragraph() {
-        let mut c = doc(
-            "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>",
-        );
-        let (a, _b, cc, t) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
-        let source = (Pos::new(a, 4), Pos::new(cc, 3));
-        let before = text_blocks(&c);
-        assert!(c.move_range_inline(source, Pos::new(t, 11)).is_some());
-        assert_eq!(
-            text_blocks(&c),
-            [
-                "one",
-                "seven",
-                "eight nine",
-                "two three",
-                "four five",
-                "six",
-                "ten"
-            ]
-        );
-        assert!(c.undo());
-        assert_eq!(text_blocks(&c), before);
-    }
-
-    #[test]
-    fn move_range_inline_three_blocks_mid_word_edge() {
-        let mut c = doc(
-            "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>",
-        );
-        let (a, _b, cc, t) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
-        let source = (Pos::new(a, 4), Pos::new(cc, 3));
-        let before = text_blocks(&c);
-        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
-        assert_eq!(
-            text_blocks(&c),
-            [
-                "one",
-                "seven",
-                "eight",
-                "two three",
-                "four five",
-                "six",
-                "nine ten"
-            ]
-        );
-        assert!(c.undo());
-        assert_eq!(text_blocks(&c), before);
-    }
-
-    #[test]
-    fn move_range_inline_three_blocks_at_the_end() {
-        let mut c = doc(
-            "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>",
-        );
-        let (a, _b, cc, t) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
-        let source = (Pos::new(a, 4), Pos::new(cc, 3));
-        let before = text_blocks(&c);
-        assert!(c.move_range_inline(source, Pos::new(t, 14)).is_some());
-        assert_eq!(
-            text_blocks(&c),
-            [
-                "one",
-                "seven",
-                "eight nine ten",
-                "two three",
-                "four five",
-                "six"
-            ]
-        );
-        assert!(c.undo());
-        assert_eq!(text_blocks(&c), before);
+        let ids: Vec<BlockId> = c
+            .units()
+            .iter()
+            .filter(|u| u.text && u.id != TITLE)
+            .map(|u| u.id)
+            .collect();
+        let mut moved = 0;
+        for (i, &a) in ids.iter().enumerate() {
+            for (j, &b) in ids.iter().enumerate().skip(i + 1) {
+                for (from, till) in [(0, c.len_of(b)), (c.len_of(a) / 2, c.len_of(b) / 2)] {
+                    let source = (Pos::new(a, from), Pos::new(b, till));
+                    for &t in &ids {
+                        for offset in 0..=c.len_of(t) {
+                            let to = Pos::new(t, offset);
+                            let Some(frame) = c.plan_move_frame(source, to) else {
+                                continue;
+                            };
+                            assert!(offset == 0 || offset == c.len_of(t), "cut at {offset}");
+                            let mut after = c.clone();
+                            after.commit_move_frame(&frame).expect("the drop");
+                            for (k, &other) in ids.iter().enumerate() {
+                                if k < i || k > j {
+                                    assert_eq!(
+                                        after.text_of(other),
+                                        c.text_of(other),
+                                        "{source:?} to {to:?}"
+                                    );
+                                }
+                            }
+                            moved += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(moved > 100, "too few moves: {moved}");
     }
 
     #[test]
@@ -13192,9 +12992,8 @@ mod tests {
         ));
         let (a, b, t) = (id(&c, 2), id(&c, 3), id(&c, 5));
         let before = text_blocks(&c);
-        let to = text(&c, t).find(" of us").expect("QA's target") + 1;
         assert!(
-            c.move_range_inline((Pos::new(a, 0), Pos::new(b, 1)), Pos::new(t, to))
+            c.move_range_inline((Pos::new(a, 0), Pos::new(b, 1)), Pos::new(t, 0))
                 .is_some()
         );
         let tail = text(&c, b);
@@ -13253,9 +13052,12 @@ mod tests {
             } else {
                 next() % si
             };
-            let tw = next() % spans[ti].len();
-            // The start of the paragraph right after the run is its own place.
-            if ti == ei + 1 && tw == 0 && ew + 1 == spans[ei].len() {
+            let at_end = next() % 2 == 1;
+            // The start of the paragraph right after the run, and the end of the
+            // one right before it, are its own place.
+            if (ti == ei + 1 && !at_end && ew + 1 == spans[ei].len())
+                || (ti + 1 == si && at_end && sw == 0)
+            {
                 continue;
             }
             let mut c = doc(&format!(
@@ -13271,7 +13073,8 @@ mod tests {
                 Pos::new(id(&c, si + 1), spans[si][sw].0),
                 Pos::new(id(&c, ei + 1), spans[ei][ew].1),
             );
-            let to = Pos::new(id(&c, ti + 1), spans[ti][tw].0);
+            let target = id(&c, ti + 1);
+            let to = Pos::new(target, if at_end { c.len_of(target) } else { 0 });
             assert!(
                 c.move_range_inline(source, to).is_some(),
                 "case {case}: a whole-word multi-block move was refused"
@@ -14532,7 +14335,7 @@ mod tests {
         );
         let (a, b, t) = (id(&c, 2), id(&c, 3), id(&c, 5));
         let frame = c
-            .plan_move_frame((Pos::new(a, 0), Pos::new(b, 1)), Pos::new(t, 6))
+            .plan_move_frame((Pos::new(a, 0), Pos::new(b, 1)), Pos::new(t, 24))
             .expect("a planned move");
         assert!(c.commit_move_frame(&frame).is_some());
         let mut seen = HashSet::default();
@@ -14582,7 +14385,7 @@ mod tests {
         let base = doc("<title>t</title><p>alpha beta</p><p>gamma delta</p><p>one two</p>");
         let (a, b, c) = (id(&base, 1), id(&base, 2), id(&base, 3));
         let source = (Pos::new(a, 6), Pos::new(b, 5));
-        let to = Pos::new(c, 4);
+        let to = Pos::new(c, 7);
         let frame = base
             .plan_move_frame(source, to)
             .expect("a planned multi-block move");
@@ -14595,7 +14398,7 @@ mod tests {
             .expect("the frame commits");
         assert_eq!(text(&committed, a), "alpha");
         assert_eq!(text(&committed, b), "delta");
-        assert_eq!(text(&committed, c), "one");
+        assert_eq!(text(&committed, c), "one two");
         let after: Vec<_> = committed
             .units()
             .into_iter()
@@ -14616,7 +14419,7 @@ mod tests {
             .collect();
         assert_eq!(
             texts,
-            ["alpha", "delta", "one", "beta", "gamma", "two"],
+            ["alpha", "delta", "one two", "beta", "gamma"],
             "every paragraph survives the move in order"
         );
     }
@@ -14784,7 +14587,13 @@ mod tests {
                 (so, eo)
             };
             let source = (Pos::new(a, s), Pos::new(b, e));
-            let dest = Pos::new(tb, boundary(&base, tb, &mut next));
+            // Several paragraphs go only to a paragraph's start or end.
+            let offset = if a == b {
+                boundary(&base, tb, &mut next)
+            } else {
+                base.len_of(tb) * (next() % 2)
+            };
+            let dest = Pos::new(tb, offset);
             let path = next() % 3;
             let mut c = Core::new(base.doc.clone());
             let before = c.doc.clone();
@@ -14866,7 +14675,7 @@ mod tests {
                 block_with(&c, "cc cc"),
             );
             let source = (Pos::new(a.id, 0), Pos::new(cc.id, 2));
-            let to = Pos::new(z.id, 2);
+            let to = Pos::new(z.id, 0);
             let before = c.doc.clone();
             let moved = if held {
                 let frame = c.plan_move_frame(source, to).expect("a frame");
@@ -14875,13 +14684,12 @@ mod tests {
                 c.move_range_inline(source, to)
             };
             assert!(moved.is_some(), "held {held}");
-            assert_eq!(text_blocks(&c), ["zz", "aa aa", "bb", "cc", "zz", "cc"]);
+            assert_eq!(text_blocks(&c), ["aa aa", "bb", "cc", "zz zz", "cc"]);
             assert_eq!(block_with(&c, "aa aa"), a, "held {held}");
             assert_eq!(block_with(&c, "bb"), bb, "held {held}");
             let blocks = &c.doc.blocks;
-            let (part, tail, rest) = (&blocks[3], &blocks[4], &blocks[5]);
+            let (part, rest) = (&blocks[2], &blocks[4]);
             assert_eq!((part.align, &part.md_id), (Align::Right, &None));
-            assert_eq!((tail.align, &tail.md_id), (Align::Center, &None));
             assert_eq!((rest.id, &rest.md_id), (cc.id, &cc.md_id));
             assert!(c.undo());
             assert_eq!(c.doc, before, "held {held}");
@@ -15004,7 +14812,8 @@ mod tests {
     /// Paragraphs dropped into a folded section used to vanish from view.
     #[test]
     fn a_drop_into_a_folded_section_opens_it() {
-        for offset in [1, 3] {
+        {
+            let offset = 3;
             for held in [false, true] {
                 let mut c = doc(
                     "<title>t</title><h2 folded=\"true\">two</h2><p>hid</p><h2>cc</h2><p>ee</p><p>ff</p>",

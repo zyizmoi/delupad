@@ -31,6 +31,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Dragged paragraphs stay under the pointer.** Several paragraphs now go between
+  paragraphs, never inside one, so none is cut in two, and the same pointer place gives
+  the same result however you got there. To split a paragraph, press Return.
 - **Menus on touch screens show no keyboard shortcuts.**
 - **A table's header stays put without a gap under it** while the note scrolls, and its
   first column has as much room for words as the others.

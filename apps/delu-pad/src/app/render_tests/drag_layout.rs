@@ -74,7 +74,8 @@ fn text_drag_multi_block_drop_restores_focus_for_one_undo(cx: &mut TestAppContex
     select_across(&ws, cx, (a, a_len), (b, 2));
     draw(cx, &ws, (1200., 800.));
     let press = caret_point(&ws, cx, b, 1);
-    let pointer = caret_point(&ws, cx, t, 6);
+    // Far enough down that the run, picked up on its second line, goes above the last paragraph.
+    let pointer = caret_point(&ws, cx, t, 6) + point(px(0.), px(60.));
     let stale = cx.update(|window, cx| {
         let h = cx.focus_handle();
         window.focus(&h, cx);
