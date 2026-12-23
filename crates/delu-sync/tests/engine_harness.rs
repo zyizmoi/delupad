@@ -45,6 +45,10 @@ impl Clock for FakeClock {
 /// Something that happens on the server between two requests.
 type Hook = Box<dyn FnOnce(&mut MemoryStore) + Send>;
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each switch of the fake server is set on its own by a scene"
+)]
 struct FakeServer {
     store: MemoryStore,
     config: ServerConfig,
@@ -85,6 +89,8 @@ struct FakeServer {
     old_server: bool,
     /// The next removal is carried out and its reply never arrives.
     lose_removal_reply: bool,
+    /// The next manifest is stored and its reply never arrives.
+    lose_manifest_reply: bool,
     /// The recovery public key a dishonest server says the vault was made
     /// with.
     shown_recovery: Option<[u8; 32]>,
@@ -362,6 +368,8 @@ impl HttpClient for FakeHttp {
                     body: format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#).into_bytes(),
                 });
             }
+            let is_manifest_put = method == "PUT"
+                && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3);
             let response = handle(
                 store,
                 config,
@@ -376,6 +384,11 @@ impl HttpClient for FakeHttp {
             );
             if records_read && let Some(hook) = guard.after_records.take() {
                 hook(&mut guard.store);
+            }
+            let lose_manifest = guard.lose_manifest_reply && is_manifest_put;
+            if lose_manifest {
+                guard.lose_manifest_reply = false;
+                return Err(PortError::Io("the reply was lost".into()));
             }
             if method_is_removal && std::mem::take(&mut guard.lose_removal_reply) {
                 return Err(PortError::Io("the reply was lost".into()));
@@ -481,6 +494,7 @@ impl Harness {
             shown_wrap_key: None,
             old_server: false,
             lose_removal_reply: false,
+            lose_manifest_reply: false,
             before_removal: None,
             after_records: None,
             real: None,

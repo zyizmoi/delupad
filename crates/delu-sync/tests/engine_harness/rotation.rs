@@ -21,6 +21,8 @@ mod batched;
 mod deletions;
 #[path = "new_history.rs"]
 mod history;
+#[path = "review4.rs"]
+mod review4;
 #[path = "removal_rule.rs"]
 mod rule;
 #[path = "signed_changes.rs"]
