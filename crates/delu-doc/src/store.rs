@@ -13322,7 +13322,10 @@ mod tests {
         let wrote = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let other = {
             let (root, key, wrote) = (lib.0.clone(), key.clone(), wrote.clone());
+            let data = crate::app_dirs::data_dir();
             std::thread::spawn(move || {
+                // The same computer: the locks are in its data folder.
+                crate::app_dirs::adopt_test_root(data);
                 let mut b = Store::open_as(root, &key, device()).unwrap();
                 b.create_from(&doc("乙")).unwrap();
                 wrote.store(true, std::sync::atomic::Ordering::SeqCst);
