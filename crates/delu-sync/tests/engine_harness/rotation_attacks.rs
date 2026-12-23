@@ -6,18 +6,18 @@ use delu_ports::{SecretStore, SecretValue};
 
 use super::*;
 
-/// Where a record's removed fingerprints start: version, epoch, signer, chain
-/// link, recovery wrap, count.
-const REMOVED_AT: usize = 1 + 2 + 32 + 75 + 203 + 2;
+/// Where a record's removed fingerprints start: version, epoch, signer, the
+/// record before, chain link, recovery wrap, count.
+const REMOVED_AT: usize = 1 + 2 + 32 + 32 + 75 + 203 + 2;
 
 impl World {
-    fn server_records(&self) -> Vec<Vec<u8>> {
+    pub(super) fn server_records(&self) -> Vec<Vec<u8>> {
         let server = self.h.server.lock().unwrap();
         let records = server.store.key_records(&self.vault_id, 0);
         records.into_iter().map(|(_, bytes)| bytes).collect()
     }
 
-    fn show_records(&self, records: Option<Vec<Vec<u8>>>) {
+    pub(super) fn show_records(&self, records: Option<Vec<Vec<u8>>>) {
         self.h.server.lock().unwrap().shown_records = records;
     }
 
@@ -176,6 +176,33 @@ fn a_removed_device_is_not_wrapped_to_under_another_devices_name() {
     let victim = w.fingerprint_bytes(second);
     let signer = w.session(0).identity.ed_pub();
     w.remove_as_shown(0, 1);
+    let record = w.server_records().remove(0);
+    let opened = KeyRecord::parse(&record).expect("record").open(
+        w.vault_id,
+        2,
+        &[signer],
+        &held.vault_key,
+        Reader::Device(victim),
+        &held.identity.x_secret,
+    );
+    assert!(opened.is_err(), "the removed device opened the new key");
+}
+
+/// The same with a server that helps: it says the victim registered the
+/// removed device's wrap key, and the device removing never added the victim.
+#[test]
+fn a_removed_device_and_the_server_cannot_take_another_devices_new_key() {
+    let mut w = World::new(3);
+    let held = w.session(0);
+    let victim = w.fingerprint_bytes(2);
+    let victim_text = w.fingerprint(2);
+    w.poison_list(0, 2);
+    w.write(0, "a.md", "sent with the poisoned list\n");
+    w.round(0).expect("publishes the poisoned list");
+    w.round(1).expect("reads it");
+    let signer = w.session(1).identity.ed_pub();
+    w.h.server.lock().unwrap().shown_wrap_key = Some((victim_text, held.identity.x_pub()));
+    w.remove_as_shown(1, 0);
     let record = w.server_records().remove(0);
     let opened = KeyRecord::parse(&record).expect("record").open(
         w.vault_id,

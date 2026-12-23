@@ -977,6 +977,7 @@ fn put_manifest(
         body.as_bytes(),
     )
     .unwrap();
+    let (sealed, _) = delu_crypt::sign_change(&identity.signing, vault_id, blob, sealed).unwrap();
     raw_put(h, identity, vault_id, blob, &sealed, now(h));
 }
 
@@ -1046,6 +1047,7 @@ fn put_snapshot(
         body.as_bytes(),
     )
     .unwrap();
+    let (sealed, _) = delu_crypt::sign_change(&identity.signing, vault_id, blob, sealed).unwrap();
     raw_put(h, identity, vault_id, blob, &sealed, now(h));
 }
 
@@ -4575,6 +4577,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         device: "d".into(),
         device_name: "Laptop".into(),
         parents: vec![],
+        parent_hashes: BTreeMap::new(),
         files: base.clone(),
         roster: vec![],
         extra: serde_json::Map::new(),
@@ -4583,6 +4586,7 @@ fn n9_stalled_fork_fold_memory_budget() {
     let d1 = DeltaManifest {
         v: 1,
         parents: vec![gid(0)],
+        parent_hashes: BTreeMap::new(),
         key_epoch: 1,
         at: 1,
         device: "d".into(),
@@ -4602,6 +4606,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         device: "d".into(),
         device_name: "Laptop".into(),
         parents: vec![gid(1)],
+        parent_hashes: BTreeMap::new(),
         files: s1_files,
         roster: vec![],
         extra: serde_json::Map::new(),
@@ -4617,6 +4622,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         device: "d".into(),
         device_name: "Laptop".into(),
         parents: vec![gid(1)],
+        parent_hashes: BTreeMap::new(),
         files: s2_files,
         roster: vec![],
         extra: serde_json::Map::new(),
@@ -4625,6 +4631,7 @@ fn n9_stalled_fork_fold_memory_budget() {
     let merge = DeltaManifest {
         v: 1,
         parents: vec![gid(1001), gid(1002)],
+        parent_hashes: BTreeMap::new(),
         key_epoch: 1,
         at: 4,
         device: "d".into(),
@@ -4639,6 +4646,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         let delta = DeltaManifest {
             v: 1,
             parents: vec![gid(idn - 1)],
+            parent_hashes: BTreeMap::new(),
             key_epoch: 1,
             at: i64::try_from(idn).unwrap_or(0),
             device: "d".into(),

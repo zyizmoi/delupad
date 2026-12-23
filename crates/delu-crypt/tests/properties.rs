@@ -167,6 +167,7 @@ fn join_and_wrap_roundtrip_for_random_devices() {
         let joiner = JoinPayload {
             ed_public: signing_public_bytes(&joiner_ed),
             x25519_public: wrap_public_bytes(&joiner_secret),
+            wrap_signature: [5; 64],
             ephemeral_public: wrap_public_bytes(&eph),
             device_name: format!("Device {case}"),
         };

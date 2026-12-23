@@ -719,9 +719,157 @@ fn epoch_body(epoch: u16, devices: &[&Client]) -> Vec<u8> {
         .iter()
         .map(|d| device_fingerprint_text(&d.ed_pub))
         .collect();
-    serde_json::json!({ "epoch": epoch, "remove": remove, "record": b64(&[epoch.to_be_bytes()[1]; 40]) })
+    // Every device a test makes stays unless removed, and the caller has read
+    // everything.
+    let keep: Vec<String> = (1..=9)
+        .map(|seed| device_fingerprint_text(&Client::new(seed).ed_pub))
+        .collect();
+    epoch_request(
+        epoch,
+        &remove,
+        &keep,
+        u64::MAX,
+        &[epoch.to_be_bytes()[1]; 40],
+    )
+}
+
+fn epoch_request(
+    epoch: u16,
+    remove: &[String],
+    keep: &[String],
+    after: u64,
+    record: &[u8],
+) -> Vec<u8> {
+    serde_json::json!({
+        "epoch": epoch,
+        "remove": remove,
+        "keep": keep,
+        "after": after,
+        "record": b64(record),
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn a_removal_made_from_a_stale_view_is_refused_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    let c = Client::new(3);
+    h.create_open(&mut a);
+    for other in [&b, &c] {
+        let body = serde_json::json!({
+            "ed_pub": b64(&other.ed_pub),
+            "x25519_pub": b64(&other.x_pub),
+        })
         .to_string()
-        .into_bytes()
+        .into_bytes();
+        let req = a.signed_at("POST", &h.vpath("/devices"), &body, h.now_ms);
+        assert_eq!(h.call(&req).status, 201);
+    }
+    let manifest = BlobId::from_bytes([70; 16]);
+    let sealed = h.seal_blob(manifest, Kind::Manifest, b"written by b");
+    let put = h.put(&mut b, manifest, &sealed);
+    assert_eq!(put.status, 201);
+    let seq = json(&put)["seq"].as_u64().expect("numbered");
+
+    let path = h.vpath("/epochs");
+    let [own, gone, third] = [&a, &b, &c].map(|d| device_fingerprint_text(&d.ed_pub));
+    let remove = [gone];
+    let everyone_else = [own.clone(), third];
+    let mut ask = |h: &mut Harness<S>, keep: &[String], after: u64| {
+        let body = epoch_request(2, &remove, keep, after, &[2; 40]);
+        let req = a.signed_at("POST", &path, &body, h.now_ms);
+        let resp = h.call(&req);
+        (resp.status, error_code(&resp))
+    };
+    // The caller has not read what the removed device sent.
+    assert_eq!(
+        ask(&mut h, &everyone_else, seq - 1),
+        (409, "changes_arrived".into())
+    );
+    // Held: it writes nothing more, so the next try cannot be raced again.
+    let late = BlobId::from_bytes([71; 16]);
+    let sealed = h.seal_blob(late, Kind::Manifest, b"one more");
+    let resp = h.put(&mut b, late, &sealed);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "removal_pending")
+    );
+    assert_eq!(
+        h.changes(&mut b, "since=0").status,
+        200,
+        "it may still read"
+    );
+    // A device that stays is not named: it would be left without the key.
+    let unnamed = [own];
+    assert_eq!(ask(&mut h, &unnamed, seq), (409, "devices_changed".into()));
+    assert_eq!(ask(&mut h, &everyone_else, seq), (201, String::new()));
+}
+
+fn a_held_device_can_still_remove_a_device_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    h.create_open(&mut a);
+    enrol(&mut h, &mut a, &b);
+    let path = h.vpath("/epochs");
+    let [first, second] = [&a, &b].map(|d| device_fingerprint_text(&d.ed_pub));
+    // The second device gets in first with a removal of the first that the
+    // server has to refuse, which holds the first.
+    let body = epoch_request(2, std::slice::from_ref(&first), &[], 0, &[2; 40]);
+    let req = b.signed_at("POST", &path, &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "devices_changed")
+    );
+    // Held, the first still removes the second: otherwise the second could
+    // hold it every ten minutes and never be removed.
+    let body = epoch_request(2, &[second], &[first], 0, &[2; 40]);
+    let req = a.signed_at("POST", &path, &body, h.now_ms);
+    assert_eq!(h.call(&req).status, 201);
+    // And it writes again at once: what it sends is looked at, and here turned
+    // down only for being sealed with the key before.
+    let blob = BlobId::from_bytes([72; 16]);
+    let sealed = h.seal_blob(blob, Kind::Manifest, b"after");
+    let resp = h.put(&mut a, blob, &sealed);
+    assert_eq!(error_code(&resp), "stale_epoch");
+}
+
+fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/epochs");
+    let keep = [device_fingerprint_text(&a.ed_pub)];
+    let mut post = |h: &mut Harness<S>, epoch: u16, record: &[u8]| {
+        // A device the server never heard of: nothing to enrol first.
+        let gone = [b64(&[u8::try_from(epoch).unwrap(); 16])];
+        let body = epoch_request(epoch, &gone, &keep, 0, record);
+        assert!(body.len() <= delu_sync_server::adapter_support::body_cap_for("POST", &path));
+        let req = a.signed_at("POST", &path, &body, h.now_ms);
+        h.now_ms += 60_000;
+        h.call(&req).status
+    };
+    // A record for 512 devices kept, as many removed and their last changes.
+    let largest = 1 + 2 + 32 + 75 + 203 + 2 + 512 * 16 + 2 + 512 * 80 + 2 + 512 * 219 + 32 + 64;
+    assert_eq!(post(&mut h, 2, &vec![1; largest]), 201);
+    assert_eq!(post(&mut h, 3, &vec![1; 160 * 1024 + 1]), 400);
+    for epoch in 3..=20 {
+        assert_eq!(post(&mut h, epoch, &[1; 40]), 201);
+    }
+    let mut read = |h: &mut Harness<S>, since: u16| {
+        let listing = h.vpath(&format!("/epochs?since={since}"));
+        let req = a.signed_at("GET", &listing, b"", h.now_ms);
+        json(&h.call(&req))
+    };
+    let first = read(&mut h, 0);
+    assert_eq!(first["records"].as_array().map(Vec::len), Some(16));
+    assert_eq!(first["has_more"], true);
+    let rest = read(&mut h, 17);
+    assert_eq!(rest["records"].as_array().map(Vec::len), Some(3));
+    assert_eq!(rest["has_more"], false);
 }
 
 fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
@@ -880,6 +1028,7 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestServer>() {
     let payload = JoinPayload {
         ed_public: joiner.ed_pub,
         x25519_public: joiner.x_pub,
+        wrap_signature: [0; 64],
         ephemeral_public: wrap_public_bytes(&eph_secret),
         device_name: "Phone".into(),
     };
@@ -973,6 +1122,7 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestServer>() {
     let other_payload = JoinPayload {
         ed_public: other.ed_pub,
         x25519_public: other.x_pub,
+        wrap_signature: [0; 64],
         ephemeral_public: wrap_public_bytes(&other_eph),
         device_name: "Other".into(),
     };
@@ -1383,6 +1533,48 @@ fn clock_skew_answer_shape_and_order_impl<S: TestServer>() {
         (resp.status, error_code(&resp).as_str()),
         (401, "bad_signature")
     );
+}
+
+fn a_long_history_is_read_at_once_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([80; 16]);
+    let sealed = h.seal_blob(blob, Kind::Manifest, b"one change");
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    // A new device reads every change there is: thousands of small blobs.
+    for read in 0..6_000 {
+        assert_eq!(h.get_blob(&mut a, blob).status, 200, "read {read}");
+    }
+    let resp = h.get_blob(&mut a, blob);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+}
+
+fn reads_are_limited_by_their_bytes_too_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([81; 16]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, &vec![7; 100_000]);
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    h.config.limits.get_blob_bytes_per_min = u32::try_from(sealed.len() * 2).unwrap();
+    for _ in 0..2 {
+        assert_eq!(h.get_blob(&mut a, blob).status, 200);
+    }
+    let resp = h.get_blob(&mut a, blob);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    assert!(resp.header("Retry-After").is_some());
+    // An id that is not there costs no bytes, and the next minute starts over.
+    let missing = BlobId::from_bytes([82; 16]);
+    assert_eq!(h.get_blob(&mut a, missing).status, 404);
+    h.now_ms += 60_000;
+    assert_eq!(h.get_blob(&mut a, blob).status, 200);
 }
 
 fn rate_limit_and_oversize_codes_impl<S: TestServer>() {
@@ -1831,11 +2023,16 @@ conformance! {
     concurrent_manifests_both_sequence: concurrent_manifests_both_sequence_impl,
     revoke_then_reads_and_writes_stop: revoke_then_reads_and_writes_stop_impl,
     a_new_epoch_removes_and_refuses_old_keys: a_new_epoch_removes_and_refuses_old_keys_impl,
+    a_removal_made_from_a_stale_view_is_refused: a_removal_made_from_a_stale_view_is_refused_impl,
+    a_held_device_can_still_remove_a_device: a_held_device_can_still_remove_a_device_impl,
+    key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices: key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl,
     wrong_scope_device_is_refused: wrong_scope_device_is_refused_impl,
     pairing_happy_path_forged_wrap_and_wrong_secret: pairing_happy_path_forged_wrap_and_wrong_secret_impl,
     pairing_expires: pairing_expires_impl,
     recovery_flow_slot_holder_enrols_nobody: recovery_flow_slot_holder_enrols_nobody_impl,
     clock_skew_answer_shape_and_order: clock_skew_answer_shape_and_order_impl,
+    a_long_history_is_read_at_once: a_long_history_is_read_at_once_impl,
+    reads_are_limited_by_their_bytes_too: reads_are_limited_by_their_bytes_too_impl,
     rate_limit_and_oversize_codes: rate_limit_and_oversize_codes_impl,
     vault_delete_grace_cancel_and_purge: vault_delete_grace_cancel_and_purge_impl,
     unknown_and_later_endpoints_answer_not_found: unknown_and_later_endpoints_answer_not_found_impl,
