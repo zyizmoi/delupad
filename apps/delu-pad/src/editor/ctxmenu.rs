@@ -15,7 +15,7 @@ use super::menus::{TURN_ITEMS, TurnItem};
 use super::overlays::{MENU_W, at, row, separator_h};
 use super::table::{CellSel, CellSelKind};
 use super::view::{BlockAct, CtxKind, CtxSub, Editor, Menu};
-use crate::design::menu::{PAD as MENU_PAD_Y, ROW_H as MENU_ROW_H, SEP_H};
+use crate::design::menu::{PAD as MENU_PAD_Y, SEP_H, row_h};
 use crate::design::{MenuItem, Popover};
 use crate::model::BlockKind;
 use gpui::{prelude::FluentBuilder, *};
@@ -209,9 +209,9 @@ impl Editor {
         // 插入, a rule, 转换为, 对齐, 上移块, 下移块. Each submenu hangs at its
         // own row, so these follow the same constants the panel is built from.
         let (insert_y, turn_y, align_y) = (
-            MENU_PAD_Y + 3. * MENU_ROW_H + SEP_H,
-            MENU_PAD_Y + 4. * MENU_ROW_H + 2. * SEP_H,
-            MENU_PAD_Y + 5. * MENU_ROW_H + 2. * SEP_H,
+            MENU_PAD_Y + 3. * row_h() + SEP_H,
+            MENU_PAD_Y + 4. * row_h() + 2. * SEP_H,
+            MENU_PAD_Y + 5. * row_h() + 2. * SEP_H,
         );
 
         match kind {

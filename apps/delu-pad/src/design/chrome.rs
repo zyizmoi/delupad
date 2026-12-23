@@ -39,6 +39,28 @@ pub const TRAFFIC_LIGHT_PADDING: f32 = 92.;
 /// The page margin a header keeps at its left when nothing is drawn there.
 pub const MARGIN: f32 = 12.;
 
+#[cfg(test)]
+thread_local! {
+    static HANDHELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A test draws a phone or a tablet: no window buttons, whatever machine runs it.
+#[cfg(test)]
+pub(crate) fn set_handheld_for_test(on: bool) {
+    HANDHELD.with(|c| c.set(on));
+}
+
+fn handheld() -> bool {
+    #[cfg(test)]
+    {
+        HANDHELD.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
 /// Which chrome the window has: the two facts the room depends on, explicit so tests can try
 /// every combination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +79,7 @@ impl Host {
     #[must_use]
     pub fn current() -> Self {
         Self {
-            mac: cfg!(target_os = "macos"),
+            mac: cfg!(target_os = "macos") && !handheld(),
             fullscreen: crate::theme::fullscreen(),
             left_buttons: crate::ui::caption_count(&crate::ui::caption_buttons().left),
         }

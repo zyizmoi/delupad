@@ -210,8 +210,9 @@ impl Editor {
             .get(m.start..sel.head.offset.max(m.start))
             .unwrap_or("");
         let prefix_ok = match m.kind {
+            // A typed "@", or a picker opened by a button (nothing typed, or a selection kept).
             MentionKind::At => {
-                matches!(text.get(m.trigger..m.start), Some("@") | Some("＠")) || m.label.is_some()
+                matches!(text.get(m.trigger..m.start), Some("" | "@" | "＠")) || m.label.is_some()
             }
             MentionKind::Wiki => text.get(m.trigger..m.start) == Some("[["),
         };
@@ -359,13 +360,11 @@ impl Editor {
             _ => {
                 let title = display_title(&d.title).to_string();
                 let (target, title_label) = wiki_parts(&title);
-                let (range, label) = match m.label {
-                    Some(words) => (m.trigger..m.start, words),
-                    None => (m.trigger..head.offset, title_label),
-                };
+                // What was typed to find the note goes with the pick.
+                let label = m.label.unwrap_or(title_label);
                 if self
                     .core
-                    .insert_wikilink(m.block, range, &target, &label)
+                    .insert_wikilink(m.block, m.trigger..head.offset, &target, &label)
                     .is_none()
                 {
                     self.core.sel = Selection::caret(head);
@@ -375,25 +374,22 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    /// "Link to a note" from the slash menu, the selection bars and the
-    /// palette: at a caret it types `@`, which opens the same picker;
-    /// over a one-block selection it opens the picker with the selection
-    /// kept as the link's label. A multi-block selection links from its
-    /// start instead of wrapping lines it cannot label.
+    /// "Link to a note" from the slash menu, the keyboard bar, the selection bars and the
+    /// palette: the picker at the caret. It types nothing, so closed without a choice it leaves
+    /// the note as it was. Over a one-block selection the selection is kept as the link's label.
+    /// A multi-block selection links from its start instead of wrapping lines it cannot label.
     pub fn open_note_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let h = self.core.sel.head;
-        if h.block == crate::editor::core::TITLE || self.core.is_code(h.block) {
-            return;
-        }
-        if !self.core.kind_of(h.block).is_some_and(|k| k.has_text()) {
-            return;
-        }
         let (start, end) = self.core.ordered();
-        if start == end {
-            self.touch_insert("@", window, cx);
+        if start.block == crate::editor::core::TITLE
+            || self.core.is_code(start.block)
+            || !self.core.kind_of(start.block).is_some_and(|k| k.has_text())
+        {
             return;
         }
-        let words = if start.block == end.block {
+        window.focus(&self.focus, cx);
+        // The word still being composed on a phone keyboard stays the person's.
+        self.unmark_text(window, cx);
+        let words = if start != end && start.block == end.block {
             self.core
                 .text_of(start.block)
                 .and_then(|t| t.text.get(start.offset..end.offset).map(str::to_string))
@@ -401,25 +397,18 @@ impl Editor {
         } else {
             None
         };
-        match words {
-            Some(words) => {
-                self.core.sel = Selection::caret(end);
-                self.mention = Some(Mention {
-                    block: start.block,
-                    kind: MentionKind::At,
-                    trigger: start.offset,
-                    start: end.offset,
-                    selected: 0,
-                    label: Some(words),
-                });
-                self.mention_scroll.set_offset(Point::default());
-                cx.notify();
-            }
-            None => {
-                self.core.sel = Selection::caret(start);
-                self.touch_insert("@", window, cx);
-            }
-        }
+        let caret = if words.is_some() { end } else { start };
+        self.core.sel = Selection::caret(caret);
+        self.mention = Some(Mention {
+            block: start.block,
+            kind: MentionKind::At,
+            trigger: start.offset,
+            start: caret.offset,
+            selected: 0,
+            label: words,
+        });
+        self.mention_scroll.set_offset(Point::default());
+        self.changed(window, cx);
     }
 
     /// 280 wide, the documents as 48px options, in the editor's list
@@ -599,7 +588,14 @@ impl Editor {
                     "Click a note, or press Enter, to link to it · Esc to cancel"
                 },
             )));
+        let editor = cx.weak_entity();
         let el = Popover::new("mention-box")
+            .dismiss(&[], move |_, cx| {
+                let _ = editor.update(cx, |e, cx| {
+                    e.mention = None;
+                    cx.notify();
+                });
+            })
             .w(px(280.) + crate::design::scroll::room("mention-list", pad))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(

@@ -98,7 +98,7 @@ fn with_reverse_deps(pkgs: &[Pkg], start: &BTreeSet<String>) -> BTreeSet<String>
 }
 
 /// The strings whose presence in a member's source means it reads `path` at build or test time:
-/// `docs/releases` for a file under it (the first two segments, as `include_str!` and `join` write
+/// `evals/cases` for a file under it (the first two segments, as `include_str!` and `join` write
 /// them), the file name for a file at the root or a Markdown file.
 fn needles(path: &str) -> Vec<String> {
     let segs: Vec<&str> = path.split('/').collect();
@@ -699,7 +699,7 @@ mod tests {
     #[test]
     fn docs_nobody_reads_are_ignored_and_ones_a_test_reads_are_not() {
         let reads = |n: &str| -> BTreeSet<String> {
-            if n == "docs/releases" {
+            if n == "evals/cases" {
                 ["delu-doc".to_string()].into()
             } else {
                 BTreeSet::new()
@@ -707,7 +707,7 @@ mod tests {
         };
         let p = plan(
             &graph(),
-            &files(&["docs/spec/BRIEF.md", "docs/releases/0.3.md", "scripts/x.sh"]),
+            &files(&["docs/spec/BRIEF.md", "evals/cases/one.md", "scripts/x.sh"]),
             &reads,
             &pad_whole,
         );

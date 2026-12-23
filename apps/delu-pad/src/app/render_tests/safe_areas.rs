@@ -369,6 +369,41 @@ fn assert_above_keyboard(cx: &mut VisualTestContext, h: f32, kb: f32, names: &[&
     }
 }
 
+/// A note row's menu is eleven rows of 44 under a finger (DESIGN.md 10b): taller than a small
+/// phone has left over its keyboard, so it stops there and scrolls.
+#[gpui::test]
+fn a_long_menu_stands_on_the_keyboard_and_scrolls(cx: &mut TestAppContext) {
+    const SMALL: Device = Device {
+        name: "small phone",
+        size: (360., 693.),
+        safe: inset(0., 0., 0., 0.),
+    };
+    let (ws, cx) = open_with_note(cx);
+    set_keyboard(320.);
+    show(cx, &ws, SMALL);
+    ws.update(cx, |w, cx| {
+        w.row_menu = Some(crate::app::RowMenu {
+            id: w.current.clone().expect("a note is open"),
+            pos: gpui::point(gpui::px(40.), gpui::px(160.)),
+            corner: gpui::Anchor::TopLeft,
+            sub: false,
+            batch: false,
+            from: None,
+        });
+        cx.notify();
+    });
+    show(cx, &ws, SMALL);
+    let menu = cx.debug_bounds("row-menu").expect("the menu");
+    assert_above_keyboard(cx, SMALL.size.1, 320., &["row-menu"]);
+    assert!(f32::from(menu.top()) >= 0., "off the top: {menu:?}");
+    assert!(
+        f32::from(menu.size.height) < crate::sidebar::row_menu_height(11, 2),
+        "the whole list is not there at once, so it scrolls: {menu:?}"
+    );
+    set_keyboard(0.);
+    clear_safe();
+}
+
 /// Seen on a phone: the keyboard, still up from the key field, covered the sheet's two answers.
 #[gpui::test]
 fn the_consent_sheet_stands_on_the_keyboard(cx: &mut TestAppContext) {

@@ -272,7 +272,11 @@ const TITLE_MAX: f32 = 420.;
 /// the scripts' proportions are not the constants' (QA 47: a title cut at 1000 although the plan
 /// said it fit). Measuring is exact on both and costs one shaped line per distinct string.
 /// Bounded: the bar asks for a handful of short strings and clears the list past [`BAR_TEXT_CACHE`].
+/// `size` is the size in the style: a shaped line knows nothing of the system's text size, which
+/// elements are drawn at, so it is applied here (without it every "does it fit" was answered for
+/// text 1.3 times narrower than what a large-text phone draws).
 pub(crate) fn bar_text_w(window: &Window, text: &str, size: f32, weight: FontWeight) -> f32 {
+    let size = size * crate::themes::system_text_scale();
     thread_local! {
         static WIDTHS: std::cell::RefCell<Vec<((String, u32, u16), f32)>> =
             const { std::cell::RefCell::new(Vec::new()) };
@@ -2098,8 +2102,9 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// One row of a quick page: 40 px, a hairline above, the page glyph and the title,
-    /// the folder it is in, and when it was last written.
+    /// One row of a quick page: 40 px (under a finger 48 on a phone and 44 on a tablet,
+    /// design-notes 11.5), a hairline above, the page glyph and the title, the folder it is in,
+    /// and when it was last written.
     fn quick_note_row(
         &self,
         kind: Quick,
@@ -2124,7 +2129,11 @@ impl Workspace {
                 move || format!("{slug}-row-{probe_id}")
             })
             .w_full()
-            .h(px(40.))
+            .h(px(match (crate::delu_mobile::touch_targets(), compact) {
+                (false, _) => 40.,
+                (true, false) => 44.,
+                (true, true) => 48.,
+            }))
             .flex()
             .items_center()
             .gap(px(16.))
@@ -3643,6 +3652,24 @@ pub(crate) fn share_mark(size: f32, cx: &mut Context<Workspace>) -> crate::desig
 
 #[cfg(test)]
 mod tests {
+    /// A bar asks whether its words fit before it draws them: the answer is for the
+    /// system's text size, which the drawn text takes.
+    #[gpui::test]
+    fn a_measured_line_is_the_size_it_is_drawn_at(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| {
+            let measure = |window: &gpui::Window| {
+                super::bar_text_w(window, "Tensions", 13., gpui::FontWeight(600.))
+            };
+            crate::themes::set_system_text_scale(1.);
+            let small = measure(window);
+            crate::themes::set_system_text_scale(1.3);
+            let large = measure(window);
+            crate::themes::set_system_text_scale(1.);
+            assert!(large > small * 1.25, "{small} {large}");
+        });
+    }
+
     use super::{chips, connections_name, status_name};
 
     /// The dot never stands unexplained: the button's name says what it is for.

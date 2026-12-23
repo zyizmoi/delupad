@@ -367,18 +367,11 @@ impl Editor {
             .collect()
     }
 
-    /// Types `s` at the caret as the on-screen keyboard would (the toolbar's "add block", `@`
-    /// and `[[`). The word still being composed is committed first: an insert with no range
-    /// would replace it, and the person's word would be gone.
-    pub(crate) fn touch_insert(&mut self, s: &str, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus, cx);
-        self.unmark_text(window, cx);
-        self.replace_text_in_range(None, s, window, cx);
-    }
-
     /// The toolbar's "add block": always opens the "/" menu (design-notes 11.8), also right after
-    /// a word, where a typed "/" is only a slash. The title and a code block take no "/" menu, so
-    /// it opens on a line of their own; a selection is kept, the menu opening at its end.
+    /// a word, where a typed "/" is only a slash. It types no "/", so closed without a choice it
+    /// leaves the line as it was; what is typed next filters the menu. The title and a code block
+    /// take no "/" menu, so it opens on a line of their own; a selection is kept, the menu opening
+    /// at its end.
     pub(crate) fn touch_add_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         self.unmark_text(window, cx);
@@ -390,11 +383,8 @@ impl Editor {
             let line = self.core.insert_paragraph_after(block);
             self.core.sel = Selection::caret(Pos::new(line, 0));
         }
-        self.touch_insert("/", window, cx);
-        if self.slash.is_none() {
-            self.open_slash("/".len());
-        }
-        cx.notify();
+        self.open_slash(0);
+        self.changed(window, cx);
     }
 
     /// "Turn into": the block menu of the block holding the caret.

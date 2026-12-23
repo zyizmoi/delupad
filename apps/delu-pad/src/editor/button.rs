@@ -53,6 +53,20 @@ pub const COLORS: [[&str; 8]; 2] = [
     ],
 ];
 
+/// The swatches' rows: the two of [`COLORS`], and under a finger four to a row so each can take
+/// 44 px, the light four over their deep ones, so a colour's two shades stay in one column.
+fn swatch_rows(touch: bool) -> Vec<&'static [&'static str]> {
+    let [light, deep] = &COLORS;
+    if !touch {
+        return vec![light, deep];
+    }
+    light
+        .chunks(4)
+        .zip(deep.chunks(4))
+        .flat_map(|(l, d)| [l, d])
+        .collect()
+}
+
 /// Existing documents write orange as `origin`; read both.
 pub fn normalize_color(name: &str) -> &str {
     match name {
@@ -736,15 +750,20 @@ impl Editor {
         let item = |last: bool| div().when(!last, |d| d.mb(px(16.)));
         let link = p.preview.action == ButtonAction::OpenLink;
 
-        let mut swatches = div().flex().flex_col().gap(px(6.));
-        for row in COLORS {
-            let mut r = div().flex().justify_between();
-            for name in row {
+        let touch = crate::delu_mobile::touch_density();
+        let mut swatches = div().flex().flex_col().gap(px(if touch { 0. } else { 6. }));
+        for row in swatch_rows(touch) {
+            let mut r = div()
+                .flex()
+                .justify_between()
+                // a row each, so one swatch's touch area stops where the next one's starts
+                .when(touch, |d| d.h(px(44.)).items_center().px(px(11.)));
+            for &name in row {
                 let pal = palette(name);
                 let on = normalize_color(&p.preview.color) == name;
                 // Colour chips: radius 6, a hairline inside; the chosen
                 // one ringed in the accent.
-                r = r.child(
+                r = r.child(crate::design::focus::touch_target_close(
                     div()
                         .id(SharedString::from(format!("btn-color-{name}")))
                         .aria_label(color_name(name))
@@ -775,7 +794,7 @@ impl Editor {
                             }
                             cx.notify();
                         })),
-                );
+                ));
             }
             swatches = swatches.child(r);
         }
@@ -941,7 +960,7 @@ impl Editor {
                     })),
             );
         }
-        let h = 2. * dmenu::PAD + dmenu::ROW_H * ACTIONS.len() as f32;
+        let h = 2. * dmenu::PAD + dmenu::row_h() * ACTIONS.len() as f32;
         let vh = f32::from(crate::window_frame::content(window).bottom());
         let below = f32::from(a.bottom()) + 4.;
         let y = if below + h > vh - 8. {
@@ -960,5 +979,21 @@ impl Editor {
             .into_any_element(),
         );
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn under_a_finger_a_colour_keeps_its_two_shades_in_one_column() {
+        let rows = super::swatch_rows(true);
+        assert_eq!(rows.len(), 4);
+        for pair in rows.chunks(2) {
+            for (light, deep) in pair[0].iter().zip(pair[1]) {
+                assert_eq!(light.strip_prefix("light-"), deep.strip_prefix("deep-"));
+            }
+            assert_eq!(pair[0].len(), 4);
+        }
+        assert_eq!(super::swatch_rows(false).len(), 2);
     }
 }
