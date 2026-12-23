@@ -5,14 +5,14 @@ Short tests that drive Delupad on macOS from outside, with Appium and its [Mac2 
 | Flow | What it does | Checks a third argument can break |
 |---|---|---|
 | `newnote` | writes a note, quits, opens again | `typed saved reopen quit kept` |
-| `menu` | Undo and Redo from the menu bar | `undo redo` |
+| `menu` | Undo and Redo from the menu bar | `typed undo redo` |
 | `resize` | narrow, back, full screen, back | `narrow narrow-layout wide full windowed untouched` |
 | `drag` | holds a word and drags it | `word-found moved` |
-| `firstrun` | the introduction on an empty library, then no introduction the second time | `intro once` |
-| `disk` | opens a Markdown file from the File menu, adds a sentence: every other byte stays | `opened bytes` |
-| `outside` | another program changes the open note, once while it is still and once while you type | `seen merged` |
-| `clipboard` | Edit › Copy and Paste through the Mac's pasteboard | `copied pasted` |
-| `trash` | deletes a note from its menu and restores it from Trash | `deleted restored` |
+| `firstrun` | the introduction on an empty library, then no introduction the second time | `intro saved quit once` |
+| `disk` | opens a Markdown file from the File menu, adds a sentence: every other byte stays | `opened bytes quit bytes-after-quit` |
+| `outside` | another program changes the open note, once while it is still and once while you type | `typed shown seen mid-typing merged merged-stays` |
+| `clipboard` | Edit › Copy and Paste through the Mac's pasteboard | `typed copied pasted` |
+| `trash` | deletes a note from its menu and restores it from Trash | `typed deleted restored` |
 
 Renaming a note by its title is not here: `render_tests/title_file.rs` already drives it through the whole window on real files.
 
@@ -41,7 +41,7 @@ DELUPAD_APP="$HOME/Delupad Dev.app" node flows.mjs
 ## Writing more
 
 - Find controls by name. The names are the ones a screen reader gets, so a test that cannot name a control has found a fault in the app.
-- Judge a note by its saved file. Its words are not in the accessibility tree.
+- Judge a note by its saved file. Its title and paragraphs are in the accessibility tree too (a group named `Note`): use them to find a note and to wait for it to redraw.
 - In the app's own menus, click a row by its rectangle (`macos: click`). On 23 Dec, `element.click` on one took 53 seconds and did nothing.
 - Wait for something you can name before the next key: the window redraws after the file changes, and a key sent in between is lost.
 - Paste long text into system panels. Appium types one key every 0.2 s, and a typed path once outlasted a call's three minutes.

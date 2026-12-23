@@ -22,8 +22,10 @@ if (!APP || !existsSync(APP + '/Contents/MacOS/delu-pad')) {
 }
 
 const button = (title) => "elementType == 9 AND title == '" + title + "'";
-// The note's text is one group, named by the note's title and this.
-const editor = "elementType == 3 AND title CONTAINS 'read notes aloud'";
+// The open note: a group named Note, with its title and each block inside as a screen reader gets them.
+const editor = "elementType == 3 AND title == 'Note'";
+const titled = (title) => "elementType == 1 AND title == '" + title + "'";
+const paragraph = (words) => "elementType == 48 AND value == '" + words + "'";
 const environment = () => ({ DELU_HOME: home, DELU_IN_MEMORY_SECRETS: '1' });
 /** The processes of the bundle under test, and no other copy of the app. */
 function appPids() {
@@ -126,10 +128,7 @@ const FLOWS = {
     if (broken !== 'quit') await quit();
     await check('quit', gone);
     await launch();
-    await check('reopen', async () => {
-      const name = await s.attr(await s.pred(editor), 'title');
-      return name.startsWith('Trial note.') || name;
-    });
+    await check('reopen', async () => (await s.all('-ios predicate string', titled('Trial note'))).length > 0 || 'another note');
     if (broken === 'kept') await typeIntoNote(' x');
     await check('kept', saved('Trial note.md', BOTH), 1000);
   },
@@ -217,9 +216,9 @@ const FLOWS = {
     await s.exec('macos: launchApp', { path: APP, environment: environment() });
     await check('intro', async () => (await s.all('-ios predicate string', button('Begin'))).length > 0 || 'no Begin', 30000);
     await walkIntro();
-    await newNote('First note', ...TWO);
+    await newNote('First note', ...(broken === 'saved' ? TWO.slice(0, 1) : TWO));
     await check('saved', saved('First note.md', BOTH));
-    await quit();
+    if (broken !== 'quit') await quit();
     await check('quit', gone);
     if (broken === 'once') {
       rmSync(home, { recursive: true });
@@ -227,7 +226,7 @@ const FLOWS = {
     }
     await s.exec('macos: launchApp', { path: APP, environment: environment() });
     await check('once', async () => {
-      const note = await s.all('-ios predicate string', editor + " AND title BEGINSWITH 'First note.'");
+      const note = await s.all('-ios predicate string', titled('First note'));
       return note.length > 0 || 'the first note is not open';
     });
   },
@@ -250,11 +249,9 @@ const FLOWS = {
     await s.keys(['XCUIKeyboardKeyReturn']);
     await sleep(1500);
     await s.keys([broken === 'opened' ? 'XCUIKeyboardKeyEscape' : 'XCUIKeyboardKeyReturn']);
-    const note = editor + " AND title BEGINSWITH 'Letter.'";
-    await check('opened', async () => (await s.all('-ios predicate string', note)).length > 0 || 'not open', 15000);
-    await s.click(await s.pred(note));
+    await check('opened', async () => (await s.all('-ios predicate string', titled('Letter'))).length > 0 || 'not open', 15000);
     if (broken === 'bytes') {
-      await s.chord('XCUIKeyboardKeyUpArrow', 'command');
+      await s.chord('XCUIKeyboardKeyLeftArrow', 'command');
       await s.text('x');
     }
     await s.chord('XCUIKeyboardKeyDownArrow', 'command');
@@ -262,8 +259,9 @@ const FLOWS = {
     const want = LETTER.replace('Last line.', 'Last line. Added.');
     const same = () => readFileSync(file, 'utf8') === want || readFileSync(file, 'utf8');
     await check('bytes', same);
-    await quit();
+    if (broken !== 'quit') await quit();
     await check('quit', gone);
+    if (broken === 'bytes-after-quit') elsewhere(file, 'x', 'append');
     await check('bytes-after-quit', same, 1000);
   },
 
@@ -273,10 +271,10 @@ const FLOWS = {
     await newNote('Outside note', 'First paragraph.');
     await check('typed', saved(name, 'First paragraph.\n'));
     // While the note is still: the app takes the change in, and typing goes on after it.
-    if (broken !== 'seen') elsewhere(home + '/' + name, '\nFrom outside.\n', 'append');
-    await sleep(3000);
+    if (broken !== 'shown') elsewhere(home + '/' + name, '\nFrom outside.\n', 'append');
+    await check('shown', async () => (await s.all('-ios predicate string', paragraph('From outside.'))).length > 0 || 'not shown');
     await s.chord('XCUIKeyboardKeyDownArrow', 'command');
-    await s.text(' Mine.');
+    await s.text(broken === 'seen' ? ' Min.' : ' Mine.');
     await check('seen', saved(name, 'First paragraph.\n\nFrom outside. Mine.\n'));
     // While you are typing, so that some of it is not saved yet: a key takes Appium about 0.2 s.
     const sentence = ' And more while it writes again.';
@@ -284,10 +282,12 @@ const FLOWS = {
     const typing = s.text(sentence).then(() => (over = true));
     await check('mid-typing', () => read(name)?.includes(' And') || read(name));
     if (broken !== 'merged') elsewhere(home + '/' + name, '\nAdded meanwhile.\n', 'append');
+    if (broken === 'mid-typing') await typing;
     if (over) throw new Error('check mid-typing: the typing was over before the other program wrote');
     await typing;
     const both = 'First paragraph.\n\nFrom outside. Mine.' + sentence + '\n\nAdded meanwhile.\n';
     await check('merged', saved(name, both));
+    if (broken === 'merged-stays') elsewhere(home + '/' + name, 'x', 'append');
     await sleep(3000);
     await check('merged-stays', saved(name, both), 1000);
   },
