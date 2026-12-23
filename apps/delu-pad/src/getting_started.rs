@@ -3147,7 +3147,9 @@ impl Workspace {
                         "A number here would make your case.",
                     )),
             );
-        let demo = div().relative().pb(px(96.)).child(page).child(
+        // the card's room under the draft grows with its words
+        let room = 96. * crate::themes::system_text_scale().max(1.);
+        let demo = div().relative().pb(px(room)).child(page).child(
             div()
                 .absolute()
                 .left(px(if compact { 16. } else { 32. }))
