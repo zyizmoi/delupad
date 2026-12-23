@@ -105,8 +105,12 @@ impl Views {
         feed.extend(news);
         let from = since.min(feed.len());
         let to = (from + 500).min(feed.len());
+        // Reordered and held back, never made up: a row the server has since
+        // lost is not listed again, its number left unused.
+        let there: BTreeSet<BlobId> = rows.iter().map(|row| row.blob_id).collect();
         let changes: Vec<serde_json::Value> = (BASE + from + 1..)
             .zip(&feed[from..to])
+            .filter(|(_, (blob, _))| there.contains(blob))
             .map(|(seq, (blob, kind))| {
                 serde_json::json!({
                     "seq": seq, "blob_id": blob.to_string(), "size": 0, "kind": kind,
