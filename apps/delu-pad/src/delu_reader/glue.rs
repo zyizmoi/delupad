@@ -5837,7 +5837,16 @@ impl Workspace {
             .chain(highlights.map(|h| (h.id.clone(), "highlighted".to_owned())))
             .collect();
         let selected = self.reader.selected.clone();
+        // Words that carry a mark do not join the title, where no comment would find them.
+        let anchored = by_block
+            .iter()
+            .filter_map(|(block, marks)| {
+                let end = marks.iter().map(|m| m.range.end).max()?;
+                Some((crate::model::BlockId(*block), end))
+            })
+            .collect();
         ed.update(cx, |e, cx| {
+            e.core.anchored = anchored;
             e.margin.by_block = by_block;
             e.margin.told = told;
             e.margin.active = active;

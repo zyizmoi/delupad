@@ -736,6 +736,30 @@ fn highlighting_a_selection_that_overlaps_a_highlight_adds_the_gaps(cx: &mut Tes
     ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
 }
 
+/// A highlighted paragraph does not join the title, where the highlight could not follow: the
+/// view tells the engine where the marked words are.
+#[gpui::test]
+fn a_highlighted_line_does_not_join_the_title(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection, TITLE};
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
+    crate::settings::set_prefs_for_test(prefs);
+    let (ws, cx) = open_with_text(cx, "Cities copy the same parking quota.\n");
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    ed.update(cx, |e, _| {
+        let title = e.core.doc.title.text.clone();
+        e.core.sel = Selection::caret(Pos::new(TITLE, title.len()));
+        e.core.delete_forward();
+        assert_eq!(e.core.doc.title.text, title);
+        assert!(e.core.doc.plain_text().contains("parking quota"));
+    });
+}
+
 /// The editor's selection is plain text; the mirror holds Markdown. An anchor written from
 /// inline marks must quote what reads, not the syntax characters around it.
 #[gpui::test]

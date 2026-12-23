@@ -2435,6 +2435,91 @@ fn the_held_picture_is_the_drop_over_random_moves() {
     assert!(fails.is_empty(), "{}", report(&fails));
 }
 
+/// The words in `blocks`, without their marks, and each block that has none.
+fn words(blocks: &[Block]) -> Vec<String> {
+    let mut all = solid_chars(&Document {
+        blocks: blocks.to_vec(),
+        ..Default::default()
+    });
+    all.retain(|x| !x.starts_with('^'));
+    for x in &mut all {
+        *x = x.split("Marks {").next().unwrap_or_default().into();
+    }
+    all.sort_unstable();
+    all
+}
+
+/// Indented lines and folds, then a selection across lines: the note after a cut and what the
+/// cut copied have each word of the note once, and one undo takes the cut back.
+fn run_cut(seed: u64) {
+    let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut c = Core::new(seed_doc(seed));
+    for _ in 0..rng.below(20) {
+        let ids: Vec<BlockId> = visible(&c, |_| true);
+        let id = *rng.pick(&ids);
+        match c.parent_of(id).filter(|p| p.is_toggle()).map(|p| p.id) {
+            Some(toggle) if rng.chance(30) => drop(c.toggle_callout(toggle)),
+            _ if rng.chance(60) => {
+                c.sel = Selection::caret(Pos::new(id, 0));
+                c.indent();
+            }
+            _ if c.can_fold(id) => c.toggle_fold(id),
+            _ => {}
+        }
+    }
+    let ids = visible(&c, |_| true);
+    if ids.len() < 2 {
+        return;
+    }
+    c.sel = Selection {
+        anchor: random_pos(&c, &ids, &mut rng),
+        head: random_pos(&c, &ids, &mut rng),
+    };
+    c.fix_selection();
+    let (s, e) = c.ordered();
+    if s.block == e.block {
+        return;
+    }
+    // The words after the selection were never chosen: their marks and objects stay with them.
+    let rest = c
+        .text_of(e.block)
+        .map(|t| t.slice(e.offset..t.len()))
+        .unwrap_or_default();
+    let at = format!("seed {seed}: {:?}\n{}", c.sel, serialize(&c.doc));
+    let before = c.doc.clone();
+    let Some((_, copy)) = c.copied() else { return };
+    c.delete_selection();
+    let mut kept = words(&c.doc.blocks);
+    kept.extend(words(&copy));
+    kept.sort_unstable();
+    assert_eq!(kept, words(&before.blocks), "{at}");
+    let styled = |m: &Marks| {
+        Marks {
+            code: false,
+            ..m.clone()
+        } != Marks::default()
+    };
+    if rest.runs.iter().any(|r| styled(&r.marks)) {
+        let still = |t: &RichText| {
+            t.len()
+                .checked_sub(rest.len())
+                .is_some_and(|from| t.text.is_char_boundary(from) && t.slice(from..t.len()) == rest)
+        };
+        let mut found = false;
+        c.doc.for_each_block(|b| found |= still(&b.text));
+        assert!(found, "{at}: the rest lost its marks, {rest:?}");
+    }
+    assert!(check(&c).is_ok(), "{at}");
+    assert!(c.undo(), "{at}");
+    assert_eq!(unfolded(&c.doc), unfolded(&before), "{at}");
+}
+
+#[test]
+fn a_cut_removes_what_it_copied_over_random_folds() {
+    let fails = run_seeds(seeds_from_env(300), run_cut);
+    assert!(fails.is_empty(), "{}", report(&fails));
+}
+
 #[test]
 fn move_range_seeds_20_and_24_keep_the_model_valid() {
     // A moved run next to an object replacement or CJK text must not leave a
