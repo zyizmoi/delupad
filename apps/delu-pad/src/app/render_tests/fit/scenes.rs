@@ -23,7 +23,7 @@ pub(super) const THEIRS: &[&str] = &[
     "Parking",
     "Appendix",
     "delu-voice-test",
-    "example.org",
+    "example.com",
 ];
 
 /// A file that is not UTF-8, by its name.
@@ -35,7 +35,7 @@ pub(super) const MENUS_TITLE: &str = "Municipal menus";
 pub(super) const MENUS_NOTE: &str = r#"<title>Municipal menus</title>
 <callout emoji="💡" background-color="light-orange" border-color="orange"><p>Check.</p></callout>
 <p>Cities copy the same parking quota.</p>
-<p>A formula <latex>E=mc^2</latex> and <button action="OpenLink" src="https://example.org">Open</button></p>
+<p>A formula <latex>E=mc^2</latex> and <button action="OpenLink" src="https://example.com">Open</button></p>
 <ol><li>One</li></ol>
 <pre lang="rust"><code>let spaces = 1200;</code></pre>"#;
 
@@ -46,13 +46,13 @@ pub(super) const FOLDER: &str = "Long-running municipal transport research and i
 /// Every kind of block a note can hold, with long words in the narrow places.
 pub(super) const NOTE: &str = r#"<title>A much longer argument about the municipal parking quota that every city copies</title>
 <h1 seq="auto">Why the municipal quota keeps being copied from one city to the next</h1>
-<p>Cities copy the same parking quota from each other and nobody checks the numbers. <b>Bold</b>, <em>italic</em>, <a href="https://example.org/a/very/long/path/to/the/study">the city's study</a> and <code>code</code>.</p>
+<p>Cities copy the same parking quota from each other and nobody checks the numbers. <b>Bold</b>, <em>italic</em>, <a href="https://example.com/a/very/long/path/to/the/study">the city's study</a> and <code>code</code>.</p>
 <ul><li>First point<ul><li>Nested point</li></ul></li></ul>
 <ol><li>One</li><li>Two</li></ol>
 <checkbox done="false">Check the municipal figures against the census</checkbox>
 <blockquote><p>A quoted line about municipal parking.</p></blockquote>
 <pre lang="rust" caption="Example"><code>fn quota(spaces: u32) -> u32 { spaces }</code></pre>
-<p>A formula <latex>E=mc^2</latex>, a button <button action="OpenLink" src="https://example.org">Open the study</button> and a reminder <time expire-time="1761200000000" notify-time="1761199700000" should-notify="false">x</time>.</p>
+<p>A formula <latex>E=mc^2</latex>, a button <button action="OpenLink" src="https://example.com">Open the study</button> and a reminder <time expire-time="1761200000000" notify-time="1761199700000" should-notify="false">x</time>.</p>
 <callout emoji="💡" background-color="light-orange" border-color="orange"><p>Worth checking.</p></callout>
 <table><colgroup><col width="160"/><col width="120"/><col width="120"/></colgroup><thead><tr><th><p>City</p></th><th><p>Spaces</p></th><th><p>Year</p></th></tr></thead><tbody><tr><td><p>Municipal north</p></td><td><p>1200</p></td><td><p>2019</p></td></tr></tbody></table>
 <countdown duration="60000" start-time="0" notify="false" color="blue" timing="false"/>
