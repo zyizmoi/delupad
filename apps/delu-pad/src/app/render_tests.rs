@@ -829,6 +829,13 @@ fn open_files_with<'a>(
     open_files_prepared(cx, files, open_first, |_| {})
 }
 
+/// Where a test's library goes: a long name of its own, which the footers' widths are measured
+/// against, one level down so that a test may put files beside it.
+fn temp_library() -> std::path::PathBuf {
+    let name = format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple());
+    delu_doc::test_dir::test_dir("delu-voice-test").join(name)
+}
+
 /// [`open_files_with`], with `prepare` run on the app after the test state is fresh and before
 /// the window opens: a relaunch with its settings and key store already in place.
 fn open_files_prepared<'a>(
@@ -838,7 +845,7 @@ fn open_files_prepared<'a>(
     prepare: impl FnOnce(&mut gpui::App),
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     crate::test_state::fresh(cx);
-    let dir = delu_doc::test_dir::test_dir("delu-voice-test");
+    let dir = temp_library();
     for (name, text) in files {
         // a name that starts with a dot is a library file as it is (`.delu/folder-order`)
         let path = if name.starts_with('.') || name.ends_with(".xml") {
@@ -1478,7 +1485,7 @@ fn open_bytes_with<'a>(
     open_first: bool,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     crate::test_state::fresh(cx);
-    let dir = delu_doc::test_dir::test_dir("delu-voice-test");
+    let dir = temp_library();
     for (name, bytes) in files {
         let path = dir.join(name);
         if let Some(parent) = path.parent() {

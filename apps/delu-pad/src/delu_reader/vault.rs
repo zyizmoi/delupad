@@ -1139,7 +1139,8 @@ mod tests {
     #[test]
     fn a_prerelease_never_raises_and_a_failed_backup_blocks_the_raise() {
         let dir = temp();
-        let backups = temp();
+        // nothing there yet: below, a file takes its place
+        let backups = temp().join("backups");
         std::fs::create_dir_all(dir.join(".delu")).unwrap();
         std::fs::write(dir.join(FORMAT_PATH), "{\"epoch\":1}\n").unwrap();
         assert_eq!(

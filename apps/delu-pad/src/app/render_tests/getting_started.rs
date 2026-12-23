@@ -2151,8 +2151,7 @@ fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppCont
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     // The chosen parent is a plain file: creating notes/ inside it must fail.
-    let parent = delu_doc::test_dir::test_dir("delu-gs-parent-file");
-    let _ = std::fs::remove_file(&parent);
+    let parent = delu_doc::test_dir::test_dir("delu-gs-parent-file").join("parent");
     std::fs::write(&parent, b"not a folder").expect("parent file");
     open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
