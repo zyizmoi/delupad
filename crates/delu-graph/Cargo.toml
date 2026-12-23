@@ -47,6 +47,7 @@ relate = { version = "=1.5.0", default-features = false, optional = true }
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 futures = { workspace = true, features = ["executor"] }
 dhat = { version = "0.3", default-features = false }
+proptest.workspace = true
 delu-graph = { path = ".", features = ["testing"] }
 
 [lints]

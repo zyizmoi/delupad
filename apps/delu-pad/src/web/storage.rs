@@ -649,6 +649,31 @@ pub(crate) fn save_all_later() {
     wasm_bindgen_futures::spawn_local(save_all());
 }
 
+/// Where the page keeps [`delu_doc::store::device_file`] between visits.
+const DEVICE_KEY: &str = "delu.device";
+
+/// Keeps this browser one device: the file that names it comes back from the browser's storage
+/// before anything asks for the id, as the in-memory application data folder ends with the page.
+/// A tab that does not `lead` only reads it. Where the storage is refused, each load is a new device.
+fn keep_device(lead: bool) {
+    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+        return;
+    };
+    let file = delu_doc::store::device_file();
+    let kept = storage.get_item(DEVICE_KEY).ok().flatten();
+    if let Some(kept) = &kept {
+        vfs::seed(&file, kept.clone().into_bytes());
+    }
+    // Reads that file, or names this browser and writes it: a missing or damaged one is made anew.
+    delu_doc::store::device();
+    if lead
+        && let Ok(now) = vfs::read_to_string(&file)
+        && kept.as_ref() != Some(&now)
+    {
+        let _ = storage.set_item(DEVICE_KEY, &now);
+    }
+}
+
 /// Takes the library's Web Lock, then starts the saver: asks the browser to keep the storage
 /// (once), saves changes after edits pause for [`DEBOUNCE_MS`], and saves at once when the page
 /// is hidden or closing.
@@ -673,6 +698,7 @@ pub(crate) async fn start() {
             s.enabled = false;
         }
     });
+    keep_device(leader);
     if !leader {
         follow();
     }

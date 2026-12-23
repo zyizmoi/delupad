@@ -2783,7 +2783,8 @@ fn preserve(
     // The file's own ending when its last block is still last.
     match (at.last().copied().flatten(), old.last()) {
         (Some(k), Some((_, (_, end), _, _))) if k + 1 == old.len() => {
-            if *end > 0 {
+            // (an unclosed code fence runs to the file's last byte: its ending is written)
+            if *end > 0 && *end < lines.len() {
                 out.push_str(eol_before(*end));
             }
             for i in *end..lines.len() {

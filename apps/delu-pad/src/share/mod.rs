@@ -132,13 +132,9 @@ pub(crate) fn sharing(cx: &mut App) -> Entity<Sharing> {
 
 impl Sharing {
     fn load(file: PathBuf, secrets: Secrets) -> Self {
-        let book = match delu_doc::vfs::read_to_string(&file) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-                crate::logging::write(&format!("Could not read the list of share links: {e}"));
-                Book::default()
-            }),
-            Err(_) => Book::default(),
-        };
+        // One that no longer reads is set aside: the next write must not replace the only record
+        // here of which links are public.
+        let book = crate::settings::read_json_or_set_aside::<Book>(&file).unwrap_or_default();
         Self {
             book,
             file,
@@ -722,4 +718,25 @@ async fn stop_listed(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_list_of_links_is_set_aside_not_overwritten() {
+        let file = delu_doc::app_dirs::data_dir().join(BOOK);
+        delu_doc::vfs::create_dir_all(file.parent().expect("a folder")).expect("made");
+        let torn = br#"{"server":"https://example.org","links":[{"id":"#;
+        delu_doc::vfs::write(&file, torn).expect("written");
+        let sharing = Sharing::load(file.clone(), Secrets::memory());
+        assert_eq!(sharing.book, Book::default());
+        let aside = file.with_file_name(format!("{BOOK}.bad"));
+        assert_eq!(delu_doc::vfs::read(&aside).expect("kept"), torn);
+        assert!(
+            delu_doc::vfs::read(&file).is_err(),
+            "nothing left to write over"
+        );
+    }
 }
