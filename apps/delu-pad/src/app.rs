@@ -3260,8 +3260,13 @@ impl Workspace {
                 }
                 EditorEvent::MarginHover(h) => this.reader_hover_span(h.clone(), cx),
                 // a press on the words of the card already open is a press into the text:
-                // the caret lands there and the keys stay with it
-                EditorEvent::MarginSelect(h) if h.is_some() && *h == this.reader.selected => {}
+                // the caret lands there and the keys stay with it. A phone's card is a sheet
+                // over those words, so it closes.
+                EditorEvent::MarginSelect(h) if h.is_some() && *h == this.reader.selected => {
+                    if this.layout_seen == crate::delu_mobile::Layout::Compact {
+                        this.reader_select(None, window, cx);
+                    }
+                }
                 EditorEvent::MarginSelect(Some(h)) => {
                     this.dismiss_soft_keyboard(window, cx);
                     this.reader_show(h.clone(), window, cx)

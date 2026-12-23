@@ -5033,11 +5033,6 @@ impl Editor {
         if self.text_drag.is_some() {
             return self.drop_text_drag(Some(ev.position), window, cx);
         }
-        // A tap on the page is an editing gesture: a keyboard dismissed by the system Back, or by
-        // the keyboard toolbar, leaves the editor focused without an IME, and repainting alone
-        // must not reopen it (`gpui::EntityInputHandler`). Android needs the request inside the
-        // gesture; desktop backends make it a no-op.
-        ask_for_keyboard(window);
         // A press inside a commented phrase opens its card only on a
         // release without movement (see `margin_press`): remembered here,
         // emitted in `end_drag`.
@@ -5061,6 +5056,22 @@ impl Editor {
             // The caret stays; the action runs on release.
             window.prevent_default();
             return cx.notify();
+        }
+        // A tap that puts the caret somewhere to write brings back a keyboard that the system
+        // Back or the keyboard toolbar put away: the editor stays focused without it, and
+        // repainting alone must not reopen it (`gpui::EntityInputHandler`). A tap that opens
+        // something asks for none: a button or chip (above), a link, or a note's words while
+        // its card is shut (the next tap on them writes). Nor does a page that takes no text.
+        // An ask outlives its tap, so it would cover whatever the tap opened.
+        // Android needs the request inside the gesture; desktop backends make it a no-op.
+        let link =
+            ev.click_count == 1 && !ev.modifiers.shift && self.link_under(ev.position).is_some();
+        let opens_card = self
+            .margin_press
+            .as_ref()
+            .is_some_and(|(note, _)| self.margin.selected.as_ref() != Some(note));
+        if !link && !opens_card && self.takes_text() {
+            ask_for_keyboard(window);
         }
         if ev.click_count == 1 && !ev.modifiers.shift && self.gap_at(ev.position).is_some() {
             // The paragraph comes on release (a drag inserts nothing).
@@ -5112,7 +5123,7 @@ impl Editor {
             return self.open_equation_editor(Pos::new(pos.block, ix), window, cx);
         }
         // A plain click opens a link (the caret still lands).
-        if ev.click_count == 1 && !ev.modifiers.shift && self.link_under(ev.position).is_some() {
+        if link {
             self.link_press(pos);
         }
         // A press inside the selection arms a move: the selection stays, and
@@ -5723,6 +5734,9 @@ impl Editor {
         let id = self.core.trailing_line();
         self.set_caret(Pos::new(id, 0), false);
         cx.stop_propagation();
+        if self.takes_text() {
+            ask_for_keyboard(window);
+        }
         self.changed(window, cx);
     }
 
