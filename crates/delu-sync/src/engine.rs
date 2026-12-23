@@ -3307,7 +3307,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .into_iter()
             .filter(|entry| !gone.contains(&entry.fingerprint.as_str()))
             .collect();
-        let (root, after) = self.send_root(from, seen, &removing, staying, &key).await?;
+        // Only a removal the person asked for can run a round and try again:
+        // Merge and sync's rounds stop on the server that went back.
+        let (root, after) = self
+            .send_root(from, seen, &removing, staying, &key, all_named)
+            .await?;
         let mut client = Client::try_new(
             self.http,
             self.secrets,
@@ -3327,6 +3331,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// names it, so both arrive or neither. It is made afresh for every try
     /// and never sent twice: the server takes a root only for the key to come.
     /// Returns it with the feed number it was built up to.
+    ///
+    /// Two versions not yet joined are left to a round where `can_wait`.
+    /// Else they are joined entry by entry, and the root names only those it
+    /// holds whole, so that a device with another keeps both texts.
     // Reason: one root from one read of the feed.
     #[allow(clippy::too_many_lines)]
     async fn send_root(
@@ -3336,6 +3344,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         removing: &BTreeSet<[u8; 16]>,
         roster: Vec<RosterEntry>,
         key: &VaultKey,
+        can_wait: bool,
     ) -> Result<(HistoryRoot, u64), EngineError> {
         let cursor = from.cursor.clone();
         // A newer version's change from a device being removed is passed
@@ -3351,25 +3360,24 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         if stopped {
             return Err(EngineError::UpdateNeeded);
         }
-        let (folded, files) = loop {
+        let (folded, files, parents) = loop {
             let merged = fold(&graph).and_then(|folded| {
+                let (files, whole) = crate::graph::join_heads(&graph, &folded.heads)?;
                 let heads: Vec<_> = folded
                     .heads
                     .iter()
                     .map(|head| snapshot_at(&graph, head))
                     .collect::<Result<_, _>>()?;
-                Ok((folded, heads))
+                Ok((folded, files, whole, heads))
             });
             match merged {
-                Ok((folded, mut heads)) => {
-                    let Some(files) = heads.pop() else {
-                        return Err(EngineError::BadState);
-                    };
+                Ok((folded, files, whole, heads)) => {
                     // Two changes sent at once and not merged yet: a round
                     // does that, and the removal is tried again.
-                    if !heads
-                        .iter()
-                        .all(|other| crate::graph::entries_content_equal(other, &files))
+                    if can_wait
+                        && !heads
+                            .iter()
+                            .all(|head| crate::graph::entries_content_equal(head, &files))
                     {
                         return Err(EngineError::Client(ClientError::Rejected {
                             status: 409,
@@ -3377,7 +3385,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                             retry_after_secs: None,
                         }));
                     }
-                    break (folded, files);
+                    break (folded, files, whole);
                 }
                 Err(
                     error @ (crate::graph::GraphError::MissingParent(_)
@@ -3407,12 +3415,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             at: self.clock.now_ms(),
             device: device_fingerprint_text(&self.session.identity.ed_pub()),
             device_name: self.config.device_name.clone(),
-            parent_hashes: folded
-                .heads
+            parent_hashes: parents
                 .iter()
                 .filter_map(|id| Some((id.clone(), hex_encode(&graph.get(id)?.hash))))
                 .collect(),
-            parents: folded.heads,
+            parents,
             files: files
                 .into_iter()
                 .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())

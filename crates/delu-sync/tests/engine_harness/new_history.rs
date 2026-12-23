@@ -529,3 +529,63 @@ fn two_devices_not_seen_one_after_the_other_leave_a_note_that_reads() {
         assert!(texts.contains(&"one\nthree\n".to_string()), "{texts:?}");
     }
 }
+
+/// A server restored to before a removal, holding two versions that no device
+/// had joined: what the second and third sent without reading each other.
+fn restored_with_two_versions(second: (&str, &str), third: (&str, &str)) -> World {
+    let mut w = World::new(4);
+    w.write(0, "top.md", "start\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let a = w.pass_on(&fork, |w| {
+        w.write(2, second.0, second.1);
+        w.round(2).expect("sends");
+    });
+    let b = w.pass_on(&fork, |w| {
+        w.write(3, third.0, third.1);
+        w.round(3).expect("sends");
+    });
+    w.h.restore(&fork);
+    w.inject(&a);
+    w.inject(&b);
+    w
+}
+
+/// No round can join them, as each stops on the server that went back: Merge
+/// and sync has to get on without one.
+fn merge_and_settle(w: &mut World, lines: &[&str]) {
+    let held = w.keys_of(1);
+    let since = w.last_seq();
+    assert!(matches!(w.round(0), Err(EngineError::Rollback)));
+    w.with(0, |e| futures::executor::block_on(e.merge_with_server()))
+        .expect("merge");
+    w.settle(&[0, 2, 3]).expect("settles");
+    for device in [0, 2, 3] {
+        let all = w.texts(device).concat();
+        for line in lines {
+            assert!(all.contains(line), "device {device}, {line}: {all:?}");
+        }
+    }
+    w.assert_closed_to(&held, since);
+}
+
+#[test]
+fn merge_and_sync_gets_on_with_two_versions_not_yet_joined() {
+    let mut w = restored_with_two_versions(("a.md", "second\n"), ("b.md", "third\n"));
+    merge_and_settle(&mut w, &["start", "second", "third"]);
+    for device in [0, 2, 3] {
+        assert_eq!(w.files(device).len(), 3, "{device}");
+    }
+}
+
+#[test]
+fn merge_and_sync_keeps_both_of_two_versions_of_one_note() {
+    let mut w = restored_with_two_versions(
+        ("top.md", "start\nfrom the second\n"),
+        ("top.md", "from the third\nstart\n"),
+    );
+    merge_and_settle(&mut w, &["start", "from the second", "from the third"]);
+}

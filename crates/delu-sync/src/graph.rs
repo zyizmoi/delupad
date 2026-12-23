@@ -798,12 +798,22 @@ pub fn entry_merge_snapshot(
     graph: &BTreeMap<String, GraphManifest>,
     parents: &[String],
 ) -> Result<BTreeMap<String, ManifestEntry>, GraphError> {
+    join_heads(graph, parents).map(|(files, _)| files)
+}
+
+/// What [`entry_merge_snapshot`] computes, with the parents it holds every
+/// change of: a parent that changed a path otherwise than one before it lost
+/// that change.
+pub(crate) fn join_heads(
+    graph: &BTreeMap<String, GraphManifest>,
+    parents: &[String],
+) -> Result<(BTreeMap<String, ManifestEntry>, Vec<String>), GraphError> {
     let mut sorted = parents.to_vec();
     sorted.sort();
     sorted.dedup();
     match sorted.len() {
-        0 => Ok(BTreeMap::new()),
-        1 => snapshot_at(graph, &sorted[0]),
+        0 => Ok((BTreeMap::new(), sorted)),
+        1 => Ok((snapshot_at(graph, &sorted[0])?, sorted)),
         _ => {
             let anc = settled_ancestor(graph, common_ancestor(graph, &sorted), &sorted)?;
             let mut targets = sorted.clone();
@@ -821,13 +831,18 @@ pub fn entry_merge_snapshot(
             let mut acc = snaps
                 .get(&sorted[0])
                 .map_or_else(BTreeMap::new, |s| s.files.clone());
+            let mut whole = vec![sorted[0].clone()];
             for parent in &sorted[1..] {
                 let parent_files = snaps
                     .get(parent)
                     .map_or_else(BTreeMap::new, |s| s.files.clone());
-                acc = merge_head_entries(&base_files, &acc, &parent_files).files;
+                let merged = merge_head_entries(&base_files, &acc, &parent_files);
+                if merged.conflicts.is_empty() {
+                    whole.push(parent.clone());
+                }
+                acc = merged.files;
             }
-            Ok(acc)
+            Ok((acc, whole))
         }
     }
 }
