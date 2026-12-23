@@ -10854,6 +10854,7 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_denied_key_read_is_unreachable_and_asking_again_is_answered() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         use crate::key_state::test_support::Flaky;
         let flaky = std::sync::Arc::new(Flaky::default());
         let secrets = Secrets::over(flaky.clone());
@@ -11209,16 +11210,17 @@ mod tests {
     /// cache is seen at once.
     #[test]
     fn the_keychain_is_read_once_per_name() {
+        let _leaks = crate::leak_check::watch(&["sk-made-up-0003"]);
         let s = Cached::new(Counting::default());
         let reads = || s.inner.reads.load(std::sync::atomic::Ordering::Relaxed);
         for _ in 0..5 {
             assert!(!has_key(&s, Provider::OpenAi));
         }
         assert_eq!(reads(), 1);
-        put_key(&s, Provider::OpenAi, "sk-a").unwrap();
+        put_key(&s, Provider::OpenAi, "sk-made-up-0003").unwrap();
         assert_eq!(
             secret_of(&s, Provider::OpenAi).map(|v| v.expose().to_owned()),
-            Some("sk-a".to_owned())
+            Some("sk-made-up-0003".to_owned())
         );
         put_key(&s, Provider::OpenAi, "").unwrap();
         assert!(!has_key(&s, Provider::OpenAi));
@@ -11228,23 +11230,25 @@ mod tests {
     /// A06-05: a key the store refuses is reported, not taken as saved.
     #[test]
     fn a_refused_key_is_an_error() {
+        let _leaks = crate::leak_check::watch(&["sk-made-up-0003"]);
         let s = Cached::new(Counting::default());
         s.inner
             .refuse
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        assert!(put_key(&s, Provider::OpenAi, "sk-a").is_err());
+        assert!(put_key(&s, Provider::OpenAi, "sk-made-up-0003").is_err());
         assert!(put_key(&s, Provider::OpenAi, "").is_err());
         assert!(!has_key(&s, Provider::OpenAi));
     }
 
     #[test]
     fn keys_live_only_in_the_store() {
+        let _leaks = crate::leak_check::watch(&["sk-made-up-0003"]);
         let s = MemorySecretStore::new();
         assert!(!has_key(&s, Provider::OpenAi));
-        put_key(&s, Provider::OpenAi, "sk-test").unwrap();
+        put_key(&s, Provider::OpenAi, "sk-made-up-0003").unwrap();
         assert_eq!(
             secret_of(&s, Provider::OpenAi).map(|v| v.expose().to_owned()),
-            Some("sk-test".to_owned())
+            Some("sk-made-up-0003".to_owned())
         );
         assert!(!has_key(&s, Provider::Anthropic));
         put_key(&s, Provider::OpenAi, "").unwrap();
@@ -11384,6 +11388,7 @@ mod tests {
     #[cfg(not(feature = "personal"))]
     #[test]
     fn an_ordinary_build_has_no_builtin_key() {
+        let _leaks = crate::leak_check::watch(&["sk-made-up-0003"]);
         let s = MemorySecretStore::new();
         for p in Provider::ALL {
             assert!(!builtin::present(p), "{p:?}");
@@ -11393,12 +11398,12 @@ mod tests {
                 assert!(!uses_builtin_key(&ReaderPrefs::default(), p), "{p:?}");
             }
         }
-        put_key(&s, Provider::Anthropic, "sk-own").unwrap();
+        put_key(&s, Provider::Anthropic, "sk-made-up-0003").unwrap();
         assert_eq!(
             resolve_key(&s, Provider::Anthropic)
                 .as_ref()
                 .map(SecretValue::expose),
-            Some("sk-own"),
+            Some("sk-made-up-0003"),
             "the user's own saved key is the key that runs"
         );
         assert!(has_key(&s, Provider::Anthropic));

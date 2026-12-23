@@ -908,6 +908,7 @@ fn open_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext, page: crate::se
 
 #[gpui::test]
 fn held_keys_on_delu_ai_with_nothing_connected(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = settings_for_walk(cx, false);
     open_page(&ws, cx, crate::settings::Page::Reader);
     let mut wrong = vec![];
@@ -922,6 +923,7 @@ fn held_keys_on_delu_ai_with_nothing_connected(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn held_keys_on_delu_ai_connected(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = settings_for_walk(cx, true);
     open_page(&ws, cx, crate::settings::Page::Reader);
     click(&ws, cx, "reader-advanced");
@@ -936,6 +938,7 @@ fn held_keys_on_delu_ai_connected(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn held_keys_on_delu_ai_with_a_key_field_open(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = settings_for_walk(cx, true);
     open_page(&ws, cx, crate::settings::Page::Reader);
     click(&ws, cx, "OpenAI");
@@ -947,6 +950,7 @@ fn held_keys_on_delu_ai_with_a_key_field_open(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn held_keys_on_general_settings(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = settings_for_walk(cx, true);
     open_page(&ws, cx, crate::settings::Page::General);
     let mut wrong = vec![];
@@ -958,6 +962,7 @@ fn held_keys_on_general_settings(cx: &mut TestAppContext) {
 /// listed.
 #[gpui::test]
 fn held_keys_on_every_other_settings_page(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::settings::Page;
     let (ws, cx) = settings_for_walk(cx, true);
     let mut wrong = vec![];
@@ -998,6 +1003,7 @@ fn saves(cx: &mut VisualTestContext) -> u64 {
 
 #[gpui::test]
 fn held_paste_into_the_empty_key_field_saves_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-first-0000001111", "sk-second-000002222"]);
     use crate::delu_settings::{Provider, key_hint_for};
     let (ws, cx) = open_with_text(cx, TEXT);
     draw(cx, &ws, SIZE);
@@ -1028,6 +1034,7 @@ fn held_paste_into_the_empty_key_field_saves_once(cx: &mut TestAppContext) {
 /// repeats from pasting again.
 #[gpui::test]
 fn held_paste_refused_by_the_key_field_stays_refused(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-second-000002222"]);
     let (ws, cx) = open_with_text(cx, TEXT);
     draw(cx, &ws, SIZE);
     open_key_field(&ws, cx);
@@ -1052,6 +1059,7 @@ fn held_paste_refused_by_the_key_field_stays_refused(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn held_return_in_the_key_field_saves_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-typed-0000003333"]);
     let (ws, cx) = open_with_text(cx, TEXT);
     draw(cx, &ws, SIZE);
     open_key_field(&ws, cx);
@@ -1070,6 +1078,7 @@ fn held_return_in_the_key_field_saves_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn held_keys_in_the_model_menu(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, TEXT);
     draw(cx, &ws, SIZE);

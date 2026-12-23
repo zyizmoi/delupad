@@ -259,6 +259,7 @@ fn the_sheets_clear_the_navigation_bar(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_consent_sheet_clears_the_bars(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     show(cx, &ws, GESTURE);
     super::ready_remote(&ws, cx);
@@ -407,6 +408,7 @@ fn a_long_menu_stands_on_the_keyboard_and_scrolls(cx: &mut TestAppContext) {
 /// Seen on a phone: the keyboard, still up from the key field, covered the sheet's two answers.
 #[gpui::test]
 fn the_consent_sheet_stands_on_the_keyboard(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     show(cx, &ws, GESTURE);
     super::ready_remote(&ws, cx);

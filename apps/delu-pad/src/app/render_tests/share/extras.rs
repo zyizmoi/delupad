@@ -55,6 +55,7 @@ const BOXES: [&str; 3] = ["share-comments", "share-properties", "share-linked"];
 
 #[gpui::test]
 fn nothing_beside_the_note_goes_without_its_tick(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = beside(cx);
     let url = rig.make(cx);
     assert!(shows(&url, "parking quota"));
@@ -66,6 +67,7 @@ fn nothing_beside_the_note_goes_without_its_tick(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn boxes_ticked_before_make_link_go_with_the_first_send(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = beside(cx);
     open_panel(&rig, cx);
     for name in BOXES {
@@ -99,6 +101,7 @@ fn boxes_ticked_before_make_link_go_with_the_first_send(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn a_box_ticked_on_a_link_sends_at_once_and_unticked_takes_back(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = beside(cx);
     let url = rig.make(cx);
     open_panel(&rig, cx);
@@ -116,6 +119,7 @@ fn a_box_ticked_on_a_link_sends_at_once_and_unticked_takes_back(cx: &mut TestApp
 
 #[gpui::test]
 fn an_untick_the_server_has_not_had_is_said_and_sent_later(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = beside(cx);
     let url = rig.make(cx);
     open_panel(&rig, cx);
@@ -134,6 +138,7 @@ fn an_untick_the_server_has_not_had_is_said_and_sent_later(cx: &mut TestAppConte
 
 #[gpui::test]
 fn a_note_linked_after_the_tick_waits_to_be_shared(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = beside(cx);
     let url = rig.make(cx);
     open_panel(&rig, cx);
@@ -152,6 +157,7 @@ fn a_note_linked_after_the_tick_waits_to_be_shared(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_linked_note_or_a_comment_that_changes_goes_again(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = beside(cx);
     let url = rig.make(cx);
     open_panel(&rig, cx);
@@ -172,6 +178,7 @@ fn a_linked_note_or_a_comment_that_changes_goes_again(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_note_in_a_folder_delu_skips_never_goes(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let main = "# Parking\n\nSee [[day]] and [the day](Journal/day.md).\n";
     let (rig, cx) = rig(
         cx,
@@ -189,6 +196,7 @@ fn a_note_in_a_folder_delu_skips_never_goes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_box_does_not_agree_to_a_picture_that_broke_in_the_note(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = beside(cx);
     let url = rig.make(cx);
     let text = rig.text("Parking.md") + "\n![](.assets/gone.png)\n";
@@ -205,6 +213,7 @@ fn a_box_does_not_agree_to_a_picture_that_broke_in_the_note(cx: &mut TestAppCont
 
 #[gpui::test]
 fn every_new_link_starts_with_no_box_ticked(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = beside(cx);
     rig.make(cx);
     open_panel(&rig, cx);
@@ -218,6 +227,7 @@ fn every_new_link_starts_with_no_box_ticked(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_box_with_nothing_to_cover_is_still_named(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = rig(cx, &[("Parking", "# Parking\n\nWords.\n")]);
     cx.update(|window, _| window.activate_a11y_for_test());
     open_panel(&rig, cx);
@@ -239,6 +249,7 @@ fn a_box_with_nothing_to_cover_is_still_named(cx: &mut TestAppContext) {
 /// A link this device can no longer change takes no tick and promises nothing.
 #[gpui::test]
 fn a_link_that_takes_no_change_offers_no_box(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
     let (rig, cx) = beside(cx);
     rig.make(cx);
     open_panel(&rig, cx);

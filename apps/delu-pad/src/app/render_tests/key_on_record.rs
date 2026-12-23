@@ -220,6 +220,7 @@ pub(super) fn toasts(cx: &mut VisualTestContext) -> Vec<String> {
 /// reads the key at the start or in Settings, and Check me reads it once and sends.
 #[gpui::test]
 fn a_saved_key_in_use_reads_nothing_until_check_me_and_then_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-000000000000", "sk-test-000000000000"]);
     let (ws, cx, kc) = open_over_record(cx, Keychain::Holds, true);
     let page = settings_page(&ws, cx);
     assert!(!page.heading_not_connected, "the heading says connected");
@@ -251,6 +252,7 @@ fn a_saved_key_in_use_reads_nothing_until_check_me_and_then_once(cx: &mut TestAp
 /// heading, the row and Check me agree, and the first read of the key is the press's.
 #[gpui::test]
 fn a_saved_key_not_yet_in_use_is_ready_to_use_and_one_press_reads_it(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-000000000000", "sk-test-000000000000"]);
     let (ws, cx, kc) = open_over(cx, Keychain::Holds, false, true);
     let page = settings_page(&ws, cx);
     assert!(page.heading_not_connected, "nothing is in use yet");
@@ -287,6 +289,7 @@ fn a_saved_key_not_yet_in_use_is_ready_to_use_and_one_press_reads_it(cx: &mut Te
 /// row agree, and Check me reads the key once.
 #[gpui::test]
 fn one_saved_key_and_nothing_in_use_is_in_use_at_start(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-000000000000", "sk-test-000000000000"]);
     let (ws, cx, kc) = open_over_record(cx, Keychain::Holds, false);
     assert_eq!(
         in_use_provider(&crate::settings::prefs().reader),
@@ -310,6 +313,7 @@ fn one_saved_key_and_nothing_in_use_is_in_use_at_start(cx: &mut TestAppContext) 
 /// reach a provider (no network under test), which used to leave the key saved and never in use.
 #[gpui::test]
 fn a_key_saved_now_is_in_use_before_and_whatever_its_check_says(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let flaky = Arc::new(Flaky::default());
     let store = flaky.clone();
     let (ws, cx) = open_files_prepared(
@@ -354,6 +358,7 @@ fn a_key_saved_now_is_in_use_before_and_whatever_its_check_says(cx: &mut TestApp
 /// the record heals, and the heading and the row both say there is nothing to use.
 #[gpui::test]
 fn a_press_that_finds_the_key_gone_makes_heading_and_row_say_add_key(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-000000000000", "sk-test-000000000000"]);
     let (ws, cx, kc) = open_over_record(cx, Keychain::Lacks, true);
     let (refusal, mock) = back_to_the_note(&ws, cx);
     assert_eq!(refusal, None, "the record says a key is saved");
@@ -378,6 +383,7 @@ fn a_press_that_finds_the_key_gone_makes_heading_and_row_say_add_key(cx: &mut Te
 /// itself (a person's own press is how it is asked again).
 #[gpui::test]
 fn a_refused_read_holds_and_nothing_asks_again(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-000000000000", "sk-test-000000000000"]);
     let (ws, cx, kc) = open_over_record(cx, Keychain::Refuses, true);
     let (refusal, mock) = back_to_the_note(&ws, cx);
     assert_eq!(refusal, None);

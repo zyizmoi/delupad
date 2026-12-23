@@ -1633,6 +1633,68 @@ fn a_second_non_utf8_refusal_still_parks_the_unsaved_tail(cx: &mut TestAppContex
     );
 }
 
+/// The library's look finds the open note is not text before the editor has locked, and by the
+/// time of the save it reads again (another program wrote it twice). The words typed meanwhile
+/// are in version history and on screen, and the file is the other program's.
+#[gpui::test]
+fn words_typed_into_a_file_that_stopped_being_text_are_kept(cx: &mut TestAppContext) {
+    const ORIGINAL: &[u8] = b"# Parking\n\nCities copy the same parking quota.\n";
+    const THEIRS: &[u8] = b"# Parking\n\nAnother program wrote this.\n";
+    let (ws, cx) = open_bytes_with(cx, &[("Parking.md", ORIGINAL)], true);
+    select_words(&ws, cx, "parking quota.");
+    cx.simulate_input("parking quota from the ferry town.");
+    cx.run_until_parked();
+    let path = ws.read_with(cx, |w, _| {
+        assert!(w.unsaved, "the words are not in the file yet");
+        w.current
+            .as_deref()
+            .and_then(|id| w.store.file_path(id))
+            .expect("the open note's file")
+    });
+    std::fs::write(&path, utf16("Parking")).expect("another program wrote it");
+    ws.update(cx, |w, cx| {
+        let keys = w
+            .store
+            .top_keys_dirs()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert!(w.relist(keys, cx), "the folder is listed again");
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        let id = w.current.as_ref();
+        assert!(
+            w.refused.iter().any(|f| Some(&f.id) == id),
+            "the list found the open note is not text"
+        );
+        assert!(w.unsaved, "and the save has not run");
+    });
+    std::fs::write(&path, THEIRS).expect("another program wrote it again");
+    ws.update(cx, |w, cx| w.flush(cx));
+    assert_eq!(
+        std::fs::read(&path).expect("the file"),
+        THEIRS,
+        "the file is never written over"
+    );
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert!(ed.core.doc.plain_text().contains("from the ferry town"));
+        let id = w.current.clone().expect("the open note");
+        let versions = w.store.versions(&id);
+        let newest = versions.first().expect("a kept version");
+        let kept = w
+            .store
+            .version_document(&id, &newest.name)
+            .expect("the kept version")
+            .plain_text();
+        assert!(
+            kept.contains("from the ferry town"),
+            "the typed words are in version history: {kept:?}"
+        );
+    });
+}
+
 /// The four effects have a Playful path and an instant one; these tests take the
 /// Playful path. Another test running beside this one may leave the process-wide
 /// level elsewhere, so each sets it here.
