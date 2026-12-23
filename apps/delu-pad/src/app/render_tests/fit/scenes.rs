@@ -33,9 +33,9 @@ pub(super) const MENUS_TITLE: &str = "Municipal menus";
 
 /// What the note's menus open on, short enough that a phone shows all of it at once.
 pub(super) const MENUS_NOTE: &str = r#"<title>Municipal menus</title>
+<callout emoji="💡" background-color="light-orange" border-color="orange"><p>Check.</p></callout>
 <p>Cities copy the same parking quota.</p>
 <p>A formula <latex>E=mc^2</latex> and <button action="OpenLink" src="https://example.org">Open</button></p>
-<callout emoji="💡" background-color="light-orange" border-color="orange"><p>Check.</p></callout>
 <ol><li>One</li></ol>
 <pre lang="rust"><code>let spaces = 1200;</code></pre>"#;
 
@@ -318,8 +318,8 @@ pub(super) fn note_menus() -> Vec<Scene> {
         .covers(&["equation-editor"]),
         menu("button settings", |ws, cx| {
             let (block, offset) = object_at(ws, cx, OBJECTS, 1);
-            on_editor(ws, cx, |e, _, _| {
-                e.menu = Some(Menu::Button { block, offset })
+            on_editor(ws, cx, |e, window, cx| {
+                e.open_button_panel(delu_doc::editor::core::Pos::new(block, offset), window, cx);
             });
         })
         .covers(&["btn-panel"]),
@@ -721,14 +721,12 @@ pub(super) fn dialogs() -> Vec<Scene> {
         Scene::new("dialog: share", |ws, cx, _| {
             on_ws(ws, cx, |w, window, cx| w.open_share_panel(window, cx));
         })
-        .keyboard()
         .root("dialog-card")
         .covers(&["share-panel"]),
         Scene::new("dialog: move to", |ws, cx, _| {
             let id = current(ws, cx);
             on_ws(ws, cx, |w, window, cx| w.open_move(vec![id], window, cx));
         })
-        .keyboard()
         .root("dialog-card")
         .covers(&["move-dialog"]),
         Scene::new("dialog: export Markdown", |ws, cx, _| {

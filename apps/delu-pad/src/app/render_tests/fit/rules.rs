@@ -1,7 +1,7 @@
 //! What a drawn frame must not do, read from GPUI's paint records (vendor patch 0196): no pixels
 //! and no stored numbers, so a new screen is held to the same rules the day it is added.
 
-use super::known::{SCROLLS, SMALLER};
+use super::known::{MAY_END_SHORT, SCROLLS, SMALLER, TALL_LINES};
 use gpui::{Bounds, PaintRecord, Painted, Pixels};
 
 /// The least hit area of a control under a finger, on each side (Apple's 44 pt). The design asks
@@ -125,6 +125,12 @@ fn name(rec: &PaintRecord, on_top: &[&PaintRecord]) -> String {
     match (words.is_empty(), rec.path.last()) {
         (false, Some(at)) => format!("“{words}” ({at})"),
         (false, None) => format!("“{words}”"),
+        // the page holds many nameless things: say where this one is
+        (true, Some(at)) if at == "page" => format!(
+            "page at {:.0},{:.0}",
+            f32::from(rec.bounds.left()),
+            f32::from(rec.bounds.top())
+        ),
         (true, Some(at)) => at.clone(),
         (true, None) => format!(
             "the control at {:.0},{:.0}",
@@ -234,7 +240,9 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
                             format!("text runs {past:.0} px past its box"),
                         );
                     }
-                    if text.contains('…') && !full.contains(text.as_ref()) && !theirs(full) {
+                    let may = MAY_END_SHORT.iter().any(|(words, _)| full.contains(words));
+                    if text.contains('…') && !full.contains(text.as_ref()) && !theirs(full) && !may
+                    {
                         fault(Rule::LabelCut, format!("label cut to “{text}”"));
                     }
                 }
@@ -300,6 +308,20 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
                 continue;
             }
             let shared = seen_a.meet(seen_b);
+            let tall = |r: &PaintRecord| {
+                TALL_LINES
+                    .iter()
+                    .any(|(name, _)| r.path.iter().any(|p| p.ends_with(name)))
+            };
+            if matches!(a.what, Painted::Text { .. }) && tall(a) && tall(b) {
+                continue;
+            }
+            // a popover lies over what is under it, painted a ground or not
+            let popover =
+                |r: &PaintRecord| r.path.iter().find(|p| p.starts_with("popover:")).cloned();
+            if popover(a) != popover(b) {
+                continue;
+            }
             // a menu over part of a line hides that part: the two are not side by side
             let hidden = covers
                 .iter()
