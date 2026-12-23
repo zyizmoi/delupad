@@ -1109,10 +1109,7 @@ mod tests {
         use std::sync::mpsc::{RecvTimeoutError, channel};
         use std::time::Duration;
 
-        let dir = crate::vfs::temp_dir().join(format!(
-            "fdl-test-relink-lock-{name}-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = crate::test_dir::test_dir(&format!("fdl-test-relink-lock-{name}"));
         for d in ["Journal", "Essays", "Other"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
@@ -1200,7 +1197,6 @@ mod tests {
             free_text.contains(&format!(" {}", LINKERS - 1)),
             "the last save landed: {free_text:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

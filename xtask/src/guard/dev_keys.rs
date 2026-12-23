@@ -273,11 +273,9 @@ mod tests {
 
     #[test]
     fn has_finds_a_dev_proxy_marker_and_not_a_dev_one() {
-        let path =
-            std::env::temp_dir().join(format!("delu-guard-proxy-{}.bin", std::process::id()));
+        let path = delu_doc::test_dir::test_dir("delu-guard-proxy").join("app.bin");
         std::fs::write(&path, b"prefix /opencode-go/systemone suffix").unwrap();
         assert!(has(&path, "/opencode-go/systemone").unwrap());
         assert!(!has(&path, "delu-pad-dev").unwrap());
-        std::fs::remove_file(&path).unwrap();
     }
 }

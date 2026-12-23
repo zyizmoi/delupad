@@ -1106,13 +1106,7 @@ mod tests {
     struct Tmp(PathBuf);
     impl Tmp {
         fn new(name: &str) -> Self {
-            Tmp(crate::vfs::temp_dir()
-                .join(format!("delu-migrate-{name}-{}", uuid::Uuid::new_v4())))
-        }
-    }
-    impl Drop for Tmp {
-        fn drop(&mut self) {
-            let _ = crate::vfs::remove_dir_all(&self.0);
+            Tmp(crate::test_dir::test_dir(&format!("delu-migrate-{name}")))
         }
     }
 

@@ -174,10 +174,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("xtask-root-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+        delu_doc::test_dir::test_dir(&format!("xtask-root-{name}"))
     }
 
     fn manifest(dir: &Path, workspace: bool) {
@@ -201,7 +198,6 @@ mod tests {
         // The bug: a binary built in another checkout answered with its build tree.
         let built = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         assert_ne!(find_root(&nested).as_deref(), Some(built));
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -211,7 +207,6 @@ mod tests {
         let nested = dir.join("src");
         fs::create_dir_all(&nested).unwrap();
         assert_ne!(find_root(&nested).as_deref(), Some(dir.as_path()));
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -89,7 +89,6 @@ fn delu_a_find_follows_a_note_moved_after_a_restart() {
                     edit_lots(&dir);
                 }
                 assert!(found(&open(&dir), NEW), "{what}");
-                let _ = std::fs::remove_dir_all(dir);
             }
         }
     }
@@ -141,7 +140,6 @@ fn delu_not_related_follows_a_note_moved_after_a_restart() {
                         "{what}: the answer about the pair"
                     );
                 }
-                let _ = std::fs::remove_dir_all(dir);
             }
         }
     }
@@ -165,7 +163,6 @@ fn delu_a_build_that_began_before_a_move_does_not_file_over_it() {
     assert_eq!(filed(&dir).resolve(OLD), NEW);
     edit_lots(&dir);
     assert!(found(&open(&dir), NEW));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -194,7 +191,6 @@ fn delu_a_folder_move_is_filed_in_one_write_and_no_note_changes() {
         let now = std::fs::read_to_string(dir.join(format!("Kept/Folder/N{i}.md"))).unwrap();
         assert_eq!(now, text(i));
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -208,5 +204,4 @@ fn delu_a_record_that_could_not_be_written_is_written_by_the_next_build() {
     std::fs::remove_dir_all(&path).unwrap();
     build(&mut core, None);
     assert_eq!(filed(&dir).resolve(OLD), NEW);
-    let _ = std::fs::remove_dir_all(dir);
 }

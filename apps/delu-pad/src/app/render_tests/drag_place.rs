@@ -1,7 +1,7 @@
 //! Where a held run lands. The pointer is read in the note without the run, so a place
 //! answers to the pointer alone, however it got there. Library data is temporary.
 
-use super::{Held, draw, open_files, open_with_text};
+use super::{Held, draw, draw_frames, open_files, open_with_text};
 use crate::app::Workspace;
 use crate::design::motion;
 use crate::editor::core::{Pos, Selection, TITLE};
@@ -956,7 +956,7 @@ fn no_word_glides_for_being_scrolled_into_view(cx: &mut TestAppContext) {
             for frame in 0..70 {
                 // The longest step the scroll takes in one frame.
                 crate::clock::advance(std::time::Duration::from_millis(34));
-                draw(cx, &ws, SHORT);
+                draw_frames(cx, &ws, SHORT, 1);
                 // Words going into a paragraph move its own words, and leaving their
                 // source closes that one up: those two glide.
                 // So do several paragraphs going into or out of a column: they wrap to its

@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn delu_lists_markdown_notes_and_skips_hidden_folders() {
-        let d = std::env::temp_dir().join(format!("delu-graph-lib-{}", uuid::Uuid::new_v4()));
+        let d = delu_doc::test_dir::test_dir("delu-graph-lib");
         std::fs::create_dir_all(d.join("Essays")).unwrap();
         std::fs::create_dir_all(d.join(".delu/graph")).unwrap();
         std::fs::write(d.join("Essays/a.md"), "# a").unwrap();
@@ -98,13 +98,11 @@ mod tests {
         assert_eq!(list_notes(&d), ["Essays/a.md", "b.MD"]);
         assert_eq!(read_note(&d, "Essays/a.md").as_deref(), Some("# a"));
         assert_eq!(read_note(&d, "missing.md"), None);
-        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
     fn the_head_never_splits_a_character_and_never_exceeds_the_cap() {
-        let d = std::env::temp_dir().join(format!("delu-graph-head-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = delu_doc::test_dir::test_dir("delu-graph-head");
         // 3-byte CJK chars: byte 4096 falls inside a char.
         let body = "\u{4e2d}".repeat(3000);
         std::fs::write(d.join("a.md"), body).unwrap();
@@ -120,6 +118,5 @@ mod tests {
         let big = vec![b'x'; (2 * 1024 * 1024 + 1) as usize];
         std::fs::write(d.join("big.md"), big).unwrap();
         assert_eq!(read_note_head(&d, "big.md", 4096), None);
-        let _ = std::fs::remove_dir_all(d);
     }
 }

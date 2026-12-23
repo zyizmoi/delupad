@@ -18,13 +18,7 @@ fn prefill() -> String {
 }
 
 fn setup(name: &str) -> (PathBuf, Store, String) {
-    let dir = std::env::temp_dir().join(format!(
-        "delu-typing-replay-{}-{}",
-        name,
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = delu_doc::test_dir::test_dir(&format!("delu-typing-replay-{name}"));
     std::fs::write(dir.join("Note.md"), format!("{}\n\n", prefill())).expect("note");
     let mut s = Store::open_at(dir.clone()).expect("open");
     let id = s
@@ -73,7 +67,6 @@ fn typed_paragraph_survives_every_save_path() {
         s.save_editor(&id, &doc2).expect("resave titled");
         let f = std::fs::read_to_string(dir.join("Note2.md")).unwrap_or_else(|_| on_disk(&dir));
         assert!(f.contains(PARA2), "titled resave lost text");
-        let _ = std::fs::remove_dir_all(&dir);
     }
     // A background writer holding an older snapshot lands after the newer
     // save: it must not put older text over the file.
@@ -91,7 +84,6 @@ fn typed_paragraph_survives_every_save_path() {
             on_disk(&dir).contains(PARA2),
             "older writer overwrote newer text"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
     // The typed paragraph with its runs split by marks (italic tail).
     {
@@ -110,6 +102,5 @@ fn typed_paragraph_survives_every_save_path() {
             .filter(|c| *c != '*' && *c != '_')
             .collect();
         assert!(stripped.contains(PARA2), "split-marks save lost characters");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

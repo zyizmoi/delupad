@@ -28,10 +28,8 @@ fn fixtures() -> Vec<(String, Vec<u8>)> {
 }
 
 /// A library holding only `name` with `bytes`; the page's id and file.
-fn open(tag: &str, name: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("fdl-splice-{tag}-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir");
+fn open(tag: &str, name: &str, bytes: &[u8]) -> (Store, String, PathBuf) {
+    let dir = delu_doc::test_dir::test_dir(&format!("fdl-splice-{tag}-{name}"));
     std::fs::write(dir.join(name), bytes).expect("write fixture");
     let mut s = Store::open_at(dir.clone()).expect("open");
     let id = s
@@ -44,7 +42,7 @@ fn open(tag: &str, name: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf
         .unwrap_or_else(|| panic!("{name} is not listed"))
         .id;
     let file = s.file_path(&id).expect("file path");
-    (s, id, file, dir)
+    (s, id, file)
 }
 
 /// One fixture of a [`Shelf`]: its name and bytes, and the page's id and file in the library.
@@ -60,15 +58,12 @@ struct Case {
 /// the next pass over the fixtures must start from the original bytes.
 struct Shelf {
     store: Store,
-    dir: PathBuf,
     cases: Vec<Case>,
 }
 
 impl Shelf {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("fdl-splice-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
+        let dir = delu_doc::test_dir::test_dir(&format!("fdl-splice-{tag}"));
         let fixtures = fixtures();
         for (name, bytes) in &fixtures {
             std::fs::write(dir.join(name), bytes).expect("write fixture");
@@ -97,13 +92,7 @@ impl Shelf {
                 }
             })
             .collect();
-        Self { store, dir, cases }
-    }
-}
-
-impl Drop for Shelf {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        Self { store, cases }
     }
 }
 
@@ -264,7 +253,7 @@ fn an_edit_to_one_paragraph_leaves_the_rest_byte_identical() {
 /// line; saving again does not touch the file.
 #[test]
 fn a_marked_line_saves_and_reopens_as_plain_text() {
-    let (mut s, id, file, dir) = open("marks", "Second.md", b"");
+    let (mut s, id, file) = open("marks", "Second.md", b"");
     let doc = s.load_for_edit(&id, false).expect("load");
     let mut c = Core::new(doc);
     let b = c.units()[1].id;
@@ -317,5 +306,4 @@ fn a_marked_line_saves_and_reopens_as_plain_text() {
     let second = std::fs::read(&file).expect("read again");
     assert_eq!(String::from_utf8(second).expect("utf8"), first);
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -203,13 +203,11 @@ mod tests {
 
     #[test]
     fn case_must_match_exactly() {
-        let dir = std::env::temp_dir().join(format!("xtask-links-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = delu_doc::test_dir::test_dir("xtask-links");
         std::fs::create_dir_all(dir.join("docs")).unwrap();
         std::fs::write(dir.join("docs/README.md"), "x").unwrap();
         assert!(exists_exact_case(&dir, Path::new("docs/README.md")));
         assert!(!exists_exact_case(&dir, Path::new("Docs/Readme.md")));
         assert!(!exists_exact_case(&dir, Path::new("docs/missing.md")));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

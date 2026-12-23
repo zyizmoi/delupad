@@ -16,8 +16,11 @@ readme = "../../README.md"
 # Tests only, and only through a dev-dependency (this crate's own, delu-cli's, delu-pad's): the drive flush
 # every durable write ends in is counted but not sent (`flush.rs`). It is the slowest thing a library test
 # does. `cargo xtask guard no-test-flush` proves that no app graph carries it.
+#
+# `test-dir`: the test folders that remove themselves (`test_dir.rs`), also dev-dependencies only.
 [features]
-test-state-root = []
+test-dir = ["dep:tempfile"]
+test-state-root = ["test-dir"]
 test-no-flush = []
 
 [dependencies]
@@ -44,6 +47,8 @@ delu-md.workspace = true
 delu-annot.workspace = true
 # What a copy or export leaves behind is found in the CommonMark parse (`leaving`).
 pulldown-cmark.workspace = true
+# Only with `test-dir`.
+tempfile = { workspace = true, optional = true }
 
 # file_ids: a file's NTFS index (GetFileInformationByHandle), what an inode is elsewhere.
 [target.'cfg(windows)'.dependencies]
@@ -54,8 +59,9 @@ uuid = { workspace = true, features = ["js"] }
 js-sys = "0.3"
 
 [dev-dependencies]
-# Its own test builds (unit, integration, bench) skip the drive flush: see `test-no-flush` above.
-delu-doc = { path = ".", features = ["test-no-flush"] }
+# Its own test builds (unit, integration, bench) skip the drive flush (`test-no-flush` above), and
+# each test has a data folder of its own: none reads or writes the one in the user's home.
+delu-doc = { path = ".", features = ["test-state-root", "test-no-flush"] }
 delu-sync = { workspace = true }
 dhat = { version = "0.3", default-features = false }
 proptest.workspace = true

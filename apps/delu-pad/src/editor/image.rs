@@ -4340,8 +4340,7 @@ mod tests {
             super::orientation_of(b"\x89PNG\r\n\x1a\n"),
             image::metadata::Orientation::NoTransforms
         );
-        let dir = std::env::temp_dir().join(format!("exif-turn-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("exif-turn");
         let path = dir.join("portrait.jpg");
         std::fs::write(&path, &jpeg).unwrap();
         assert_eq!(super::shown_dims(&path), Some((4, 8)));
@@ -4362,7 +4361,6 @@ mod tests {
             top[2] > top[0] && bottom[0] > bottom[2],
             "turned the wrong way: top {top:?} bottom {bottom:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn img(src: &str) -> Block {
@@ -4415,8 +4413,7 @@ mod tests {
     fn downloads_go_out_with_a_browser_user_agent() {
         use delu_doc::vfs::PathExt as _;
         use std::io::{Read, Write};
-        let dir = std::env::temp_dir().join(format!("qmd-img-dl-{}", delu_doc::vfs::process_id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("qmd-img-dl");
         let body = std::fs::read(photo(&dir, 8, 8)).unwrap();
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -4448,7 +4445,6 @@ mod tests {
         let ua = rx.recv().unwrap();
         assert!(ua.starts_with("user-agent: mozilla/5.0"), "got: {ua:?}");
         assert!(dest.fs_is_file());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `is_public`: loopback, LAN, link-local, CGNAT, reserved and IPv4-mapped loopback are
@@ -4604,7 +4600,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn an_oversized_download_is_refused() {
-        let dir = std::env::temp_dir().join(format!("qmd-img-big-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("qmd-img-big");
         let remote = dir.join("assets/remote");
         std::fs::create_dir_all(&remote).unwrap();
         let dest = remote.join("x");
@@ -4621,7 +4617,6 @@ mod tests {
             super::Fetched::Failed
         );
         assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// curl is a transport of its own: under test it leaves this computer for nothing,
@@ -4629,7 +4624,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_test_cannot_fetch_a_picture_from_a_real_host() {
-        let dir = std::env::temp_dir().join(format!("qmd-img-away-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("qmd-img-away");
         let remote = dir.join("assets/remote");
         std::fs::create_dir_all(&remote).unwrap();
         let dest = remote.join("x");
@@ -4645,7 +4640,6 @@ mod tests {
             super::Fetched::Refused
         );
         assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A loopback server answering `n` requests with `reply`; its port.
@@ -4753,7 +4747,7 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.set_nonblocking(true).unwrap();
         let port = l.local_addr().unwrap().port();
-        let dir = std::env::temp_dir().join(format!("qmd-img-refuse-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("qmd-img-refuse");
         let remote = dir.join("assets/remote");
         std::fs::create_dir_all(&remote).unwrap();
         let dest = remote.join("x");
@@ -4772,14 +4766,13 @@ mod tests {
         }
         assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
         assert!(l.accept().is_err(), "the policy let a request out");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A 404, a 500 and a redirect all fail the fetch and leave no `.part` behind.
     #[test]
     #[cfg(unix)]
     fn a_failed_fetch_leaves_nothing_behind() {
-        let dir = std::env::temp_dir().join(format!("qmd-img-fail-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("qmd-img-fail");
         let remote = dir.join("assets/remote");
         std::fs::create_dir_all(&remote).unwrap();
         let dest = remote.join("x");
@@ -4806,14 +4799,13 @@ mod tests {
             super::Fetched::Failed
         );
         assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A03-10: a picture an import cannot copy (missing, an svg, bad data) is counted, not
     /// dropped without a word; a paste still drops it silently.
     #[test]
     fn an_import_counts_pictures_it_could_not_copy() {
-        let dir = std::env::temp_dir().join(format!("qmd-uncopied-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("qmd-uncopied");
         let root = dir.join("picked");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("d.svg"), "<svg/>").unwrap();
@@ -4830,7 +4822,6 @@ mod tests {
         assert!(b.is_empty());
         let mut b = blocks();
         assert_eq!(localize_images_in(&assets, &mut b, None), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An import copies only the pictures inside the folder it was given: a picture
@@ -4840,7 +4831,7 @@ mod tests {
     fn imported_pictures_stay_inside_their_folder() {
         use base64::Engine as _;
         use delu_doc::vfs::PathExt as _;
-        let dir = std::env::temp_dir().join(format!("qmd-confine-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("qmd-confine");
         let root = dir.join("picked");
         let elsewhere = dir.join("elsewhere");
         std::fs::create_dir_all(&root).unwrap();
@@ -4892,7 +4883,6 @@ mod tests {
             assert_eq!(localize_images_in(&assets, &mut blocks, Some(&root)), 1);
             assert!(blocks.is_empty());
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4914,9 +4904,7 @@ mod tests {
     /// the hollow copy keeps id and size.
     #[test]
     fn pictures_decode_at_their_shown_size() {
-        let dir =
-            delu_doc::vfs::temp_dir().join(format!("qmd-pic-{}", delu_doc::vfs::process_id()));
-        delu_doc::vfs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("qmd-pic");
         let p = photo(&dir, 4032, 3024);
         for (c, long) in [(2048, 2016), (512, 504), (384, 384)] {
             let im = decode(&p, c).unwrap();
@@ -4931,7 +4919,6 @@ mod tests {
         let png = dir.join("wide.png");
         image::RgbaImage::new(3000, 1000).save(&png).unwrap();
         assert_eq!(decode(&png, 1024).unwrap().size(0).width.0, 1024);
-        let _ = delu_doc::vfs::remove_dir_all(&dir);
     }
 
     /// PNGs shrink row by row to the same size as `thumbnail_exact`, and close
@@ -4939,9 +4926,7 @@ mod tests {
     /// left to `image`.
     #[test]
     fn pngs_shrink_while_streaming() {
-        let dir =
-            delu_doc::vfs::temp_dir().join(format!("qmd-png-{}", delu_doc::vfs::process_id()));
-        delu_doc::vfs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("qmd-png");
         let px = |x: u32, y: u32| {
             image::Rgba([
                 (x * 255 / 2999) as u8,
@@ -4980,13 +4965,11 @@ mod tests {
         }
         assert!(decode_png(&dir.join("rgb.png"), 4096).is_none());
         assert!(decode_png(&dir.join("missing.png"), 512).is_none());
-        let _ = delu_doc::vfs::remove_dir_all(&dir);
     }
 
     #[test]
     fn local_image_path_takes_only_existing_image_files() {
-        let dir = std::env::temp_dir().join(format!("fdl-imgpath-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("fdl-imgpath");
         let png = dir.join("shot.png");
         std::fs::write(&png, b"not decoded, only named").unwrap();
         let shown = png.display().to_string();
@@ -5006,7 +4989,6 @@ mod tests {
         );
         assert_eq!(local_image_path("shot.png"), None);
         assert_eq!(local_image_path("https://example.com/a.png"), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -5080,7 +5062,7 @@ mod tests {
     /// `C:\…` and `C:/…` too), so an import copies it in; URLs and relative paths are not.
     #[test]
     fn local_file_takes_every_absolute_path() {
-        let here = std::env::temp_dir().join("pic.png");
+        let here = delu_doc::test_dir::test_dir("delu-pic").join("pic.png");
         assert_eq!(local_file(&here.to_string_lossy()), Some(here.clone()));
         for no in [
             "https://e.com/a.png",
@@ -5097,8 +5079,7 @@ mod tests {
             Some(std::path::PathBuf::from("/tmp/a b.png"))
         );
         // Obsidian's `?lastModify=…`: off when only the name without it is a file.
-        let dir = std::env::temp_dir().join(format!("delu-query-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-query");
         let pic = dir.join("fig 1.png");
         std::fs::write(&pic, b"png").unwrap();
         let url = format!(

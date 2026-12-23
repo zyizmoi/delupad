@@ -505,6 +505,8 @@ fn repeats(action: &str, decision: Held) -> bool {
 /// claimed the press (or its field keeps the keys), so the repeats go through.
 #[gpui::test]
 fn held_repeating_keys_go_on(cx: &mut TestAppContext) {
+    // Which presses are claimed has nothing to do with motion, and a still page draws far less.
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(cx, TEXT);
     cx.update(|_, cx| crate::editor::image::bind_keys(cx));
     draw(cx, &ws, SIZE);
@@ -616,6 +618,7 @@ fn held_repeating_keys_go_on(cx: &mut TestAppContext) {
         .filter(|(a, d)| repeats(a, *d) && !absent_here(a))
         .count();
     assert_eq!(tried, repeating, "each repeating action was pressed once");
+    crate::design::motion::set_test_level(None);
 }
 
 #[gpui::test]

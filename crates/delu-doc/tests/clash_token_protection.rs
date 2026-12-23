@@ -6,18 +6,13 @@ use delu_doc::markdown::{Options, clipboard, export, parse_file};
 use delu_doc::store::Store;
 use std::path::Path;
 
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 const BLOCK: &str = "Intro stays.\n\n<!-- delu-clash -->\nMine para.\n<!-- delu-clash-also -->\nOther para.\n<!-- /delu-clash -->\n\nEnd.\n";
 const INLINE: &str = "Intro.\n\nOne stays. <!-- delu-clash -->Two mine!<!-- delu-clash-also -->Two theirs?<!-- /delu-clash --> Three stays.\n\nEnd.\n";
 
 /// Opens `src` in a throwaway library, applies `edit` through Core, saves,
 /// and returns the bytes on disk.
 fn edited_bytes(src: &str, edit: &dyn Fn(&mut Core)) -> String {
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("delu-clash-protect-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = delu_doc::test_dir::test_dir("delu-clash-protect");
     std::fs::write(dir.join("Note.md"), src).unwrap();
     let mut store = Store::open_at(dir.clone()).unwrap();
     let id = store
