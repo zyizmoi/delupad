@@ -1672,14 +1672,29 @@ fn a_deletion_by_a_let_in_device_leaves_a_lost_note_in_history_only() {
 /// The only device that could still read a lost note is removed.
 #[test]
 fn a_lost_note_goes_with_the_last_device_that_had_it() {
-    run_as_found(2311);
+    let case = run_as_found(2311);
+    assert!(case.lost_paths.contains("keep3.md"));
+    assert!(case.out[1] && case.files(1).contains_key("keep3.md"));
+    for d in case.here() {
+        let files = case.files(d);
+        assert!(!files.contains_key("keep3.md"), "device {d}: {files:?}");
+        // Its words are in the note that was moved.
+        assert!(
+            files.values().any(|text| text.contains("keepbody3q")),
+            "device {d}: {files:?}"
+        );
+    }
 }
 
 /// A word typed into a file that waits to be read never leaves its device
 /// before that device is removed.
 #[test]
 fn a_word_waiting_on_a_lost_file_stays_with_a_device_that_is_removed() {
-    run_as_found(5169);
+    let mut case = run_as_found(5169);
+    assert!(case.lost_paths.contains("clash.md"));
+    assert!(case.out[2] && case.files(2)["clash.md"].contains("w4q"));
+    let notes = notes_with(&mut case, "w4q");
+    assert!(notes.is_empty(), "{notes:?}");
 }
 
 /// A removed device's file list, sent before its removal, claims a change it
