@@ -1741,3 +1741,38 @@ fn chips_pasted_into_code_stay_in_words(cx: &mut TestAppContext) {
         cx.update(|_, cx| ed.update(cx, |e, _| assert!(e.core.undo())));
     }
 }
+
+/// A copied mention says the name its page has now, as its chip does.
+#[gpui::test]
+fn a_copied_mention_says_the_pages_current_name(cx: &mut TestAppContext) {
+    use crate::editor::links::DocRef;
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(cx, "x\n");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let copied = cx.update(|_, cx| {
+        ed.update(cx, |e, cx| {
+            let page = DocRef {
+                id: "page".into(),
+                title: "New name".into(),
+                icon: None,
+                folder: false,
+                modified: 0,
+                opened: 0,
+            };
+            e.set_links_shared("me".into(), std::rc::Rc::new(vec![page]), cx);
+            let line = e.core.doc.blocks[0].id;
+            e.core.sel = Selection::caret(Pos::new(line, 0));
+            e.core.insert_doc_link(&delu_doc::model::InlineDocLink {
+                id: "page".into(),
+                title: "Old name".into(),
+            });
+            e.core.sel = Selection {
+                anchor: Pos::new(line, 0),
+                head: Pos::new(line, e.core.len_of(line)),
+            };
+            e.core.copied().expect("a selection").0
+        })
+    });
+    assert_eq!(copied, "New namex");
+}
