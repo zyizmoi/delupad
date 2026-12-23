@@ -16,6 +16,8 @@ pub struct DocInfo {
     pub size: u64,
     /// Where the file is, and whether it was opened on its own (本机文件) rather than inside a folder.
     pub path: Option<std::path::PathBuf>,
+    /// `path` as a person reads it (`Workspace::shown_path`).
+    pub shown: String,
     pub local: bool,
     /// The top-level folder it lives in (none for a file opened on its own).
     pub place: String,

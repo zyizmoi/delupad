@@ -346,15 +346,17 @@ impl Editor {
     pub(crate) fn page_decorations(
         &mut self,
         ix: usize,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<super::page::Decoration> {
-        self.with_held(|e| e.row_decorations(ix, cx))
+        let focused = self.has_keys(window, cx);
+        self.with_held(|e| e.row_decorations(ix, focused, cx))
     }
 
     fn row_decorations(
         &mut self,
         ix: usize,
+        focused: bool,
         cx: &mut Context<Self>,
     ) -> Vec<super::page::Decoration> {
         use super::page::Decoration;
@@ -380,14 +382,6 @@ impl Editor {
             ..TOP
         };
         let mut out = vec![];
-        if let Some((left, top, w, h, el)) = self.fold_button_body(b, env, false, cx) {
-            out.push(Decoration::At {
-                offset: point(px(self.layout.ml) + left, gap + top),
-                size: size(w, h),
-                shift: row_shift,
-                el,
-            });
-        }
         // A page-root list item's mark: the row keeps an invisible copy for the layout, the
         // page paints the visible one at the row's origin, centred on the first line.
         if matches!(
@@ -439,25 +433,47 @@ impl Editor {
                 });
             }
         }
+        // Last, so it lies over the handle where a narrow gutter holds both: a tap on the arrow
+        // never opens the block menu.
+        if let Some((left, top, w, h, el)) = self.fold_button_body(b, env, false, focused, cx) {
+            out.push(Decoration::At {
+                offset: point(px(self.layout.ml) + left, gap + top),
+                size: size(w, h),
+                shift: row_shift,
+                el,
+            });
+        }
         out
     }
 
     /// `.fold-handler`: the element without placement, for the page element to host at a
-    /// block's row (phase 4). Returns (left, top, width, height, element).
+    /// block's row (phase 4). Returns (left, top, width, height, element). Under a finger no
+    /// pointer brings it, so the line that holds the caret has it, and its target is the gutter's
+    /// width, up to 44, by 44.
     pub(super) fn fold_button_body(
         &self,
         b: &Block,
         env: Env,
         ghost: bool,
+        focused: bool,
         cx: &mut Context<Editor>,
     ) -> Option<(Pixels, Pixels, Pixels, Pixels, AnyElement)> {
         if env.cell || env.in_callout || ghost || !self.core.can_fold(b.id) {
             return None;
         }
-        if !b.folded && self.handle_block() != Some(b.id) {
+        let touch = crate::delu_mobile::touch_density();
+        let under_caret = || {
+            touch
+                && focused
+                && !self.read_only
+                && !self.core.in_block_mode()
+                && self.core.sel.head.block == b.id
+                && self.core.hides_lines(b.id)
+        };
+        if !b.folded && self.handle_block() != Some(b.id) && !under_caret() {
             return None;
         }
-        let top = (self.spec_for_block(b, env).line_height - 16.) / 2.;
+        let line = self.spec_for_block(b, env).line_height;
         // Grid columns drop the padding; a quote's own children sit left of its bar.
         let (left, pad) = match self.core.parent_of(b.id).map(|p| &p.kind) {
             Some(BlockKind::Column { .. }) => (-20., 0.),
@@ -471,14 +487,25 @@ impl Editor {
         let eased = 1. - (1. - k).powi(3);
         let turn = if b.folded { eased } else { 1. - eased };
         let id = b.id;
+        // The arrow is drawn where a pointer has it; under a finger only the box around it grows,
+        // towards the pane's edge and never over the text.
+        let (x, y, w, h) = if touch {
+            let x = f32::min(left, -self.layout.ml.min(44.));
+            (x, (line - 44.) / 2., -x, 44.)
+        } else {
+            (left, (line - 16.) / 2., 16. + pad, 16.)
+        };
         let el = div()
             // A new id per state, so the open tooltip restarts with the new label.
             .id((if b.folded { "unfold" } else { "fold" }, id.0))
+            .debug_selector(|| "fold-arrow".into())
             .a11y_bare()
             .group("fold-handler")
-            .w(px(16. + pad))
-            .h(px(16.))
-            .pl(px(pad))
+            .w(px(w))
+            .h(px(h))
+            .pl(px(left - x + pad))
+            .flex()
+            .items_center()
             .cursor_default()
             .child(
                 icon("triangle-down", 16., Theme::icon())
@@ -503,7 +530,7 @@ impl Editor {
                 }),
             )
             .into_any_element();
-        Some((px(left), px(top), px(16. + pad), px(16.), el))
+        Some((px(x), px(y), px(w), px(h), el))
     }
 
     /// A toggle's chevron, where a callout's glyph sits: a button that says whether the toggle
@@ -1881,7 +1908,9 @@ impl R<'_> {
     /// triangle turns −90° over .2s ease-out.
     /// The row places the fold button absolutely; the page element hosts it instead (phase 4).
     fn fold_button(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> Option<AnyElement> {
-        let (left, top, _w, _h, body) = self.ed.fold_button_body(b, env, self.ghost, cx)?;
+        let (left, top, _w, _h, body) =
+            self.ed
+                .fold_button_body(b, env, self.ghost, self.focused, cx)?;
         Some(
             div()
                 .absolute()

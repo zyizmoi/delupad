@@ -1898,3 +1898,27 @@ fn an_outside_file_is_shown_where_it_is(cx: &mut TestAppContext) {
         "a screen reader reads the status bar's path"
     );
 }
+
+/// 24 Dec, on the phone: the footer showed the app's private path. Where a path means nothing
+/// to a person, the note is its library's name and the file within it.
+#[gpui::test]
+fn a_phone_names_a_note_by_its_library_and_file(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = open_in_subfolder(cx);
+    let library = dir
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    ws.read_with(cx, |w, _| {
+        let id = w.current.as_deref().expect("the note is open");
+        assert_eq!(
+            w.shown_path(id, false),
+            format!("{library}/Essays/Parking.md")
+        );
+        // a computer still reads the whole path
+        assert_eq!(
+            w.shown_path(id, true),
+            format!("{}/Essays/Parking.md", crate::ui::tilde(&dir))
+        );
+    });
+}

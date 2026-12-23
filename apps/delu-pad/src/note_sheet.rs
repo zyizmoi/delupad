@@ -78,6 +78,7 @@ impl Workspace {
                 .store
                 .file_path(&id)
                 .or_else(|| self.store.local_path(&id)),
+            shown: self.shown_path(&id, crate::local_folders::PATHS_READABLE),
             local: meta.local(),
             place: self
                 .entries
@@ -457,7 +458,7 @@ fn details_body(info: &DocInfo, compact: bool) -> AnyElement {
                                         .text_size(px(13.))
                                         .line_height(px(20.))
                                         .text_color(crate::design::color::foreground())
-                                        .child(crate::ui::tilde(&path)),
+                                        .child(info.shown.clone()),
                                 )
                                 .child(
                                     div()
@@ -509,7 +510,7 @@ fn details_body(info: &DocInfo, compact: bool) -> AnyElement {
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
-                                        .child(crate::ui::tilde(&path)),
+                                        .child(info.shown.clone()),
                                 )
                                 .child(
                                     div()

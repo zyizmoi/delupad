@@ -95,6 +95,7 @@ fn toolbar_stills() -> AnyElement {
         .gap(px(10.))
         .child(toolbar(
             ToolbarMode::Full,
+            390.,
             &[super::toolbar::ToolKey::Redo],
             super::toolbar::CheckKey::default(),
             noop(),
@@ -102,6 +103,7 @@ fn toolbar_stills() -> AnyElement {
         ))
         .child(toolbar(
             ToolbarMode::Reduced,
+            390.,
             &[super::toolbar::ToolKey::Redo],
             super::toolbar::CheckKey::default(),
             noop(),

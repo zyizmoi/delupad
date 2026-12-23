@@ -11,7 +11,7 @@ use super::{
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
-use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext, point, px, size};
 
 /// QA 57: at 390 the Graph's status line and the phone's footers ran off their bars (the line was
 /// cut at the window edge, the library's footer under "New note"). A phone's strips and footers
@@ -4551,4 +4551,303 @@ fn swiping_a_comment_card_answers_it(cx: &mut TestAppContext) {
         assert_eq!(state, Some(answered), "swiped {reach}");
     }
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A finger's phone over a note in the folder Essays, and that folder's id.
+fn open_phone_folder(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, String) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx, _) = open_in_subfolder(cx);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title == "Essays")
+            .map(|e| e.id.clone())
+            .expect("the folder is listed")
+    });
+    (ws, cx, folder)
+}
+
+fn click_named(cx: &mut VisualTestContext, ws: &Entity<Workspace>, name: &str) {
+    let at = cx
+        .update(|window, _| window.debug_bounds(name))
+        .unwrap_or_else(|| panic!("{name} is drawn"))
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, ws, (390., 844.));
+    draw(cx, ws, (390., 844.));
+}
+
+/// The field is drawn, has the keys and asked for the phone's keyboard.
+fn assert_rename_field(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    assert!(
+        cx.debug_bounds("touch-rename").is_some(),
+        "no field in a row"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        let r = w.rename.as_ref().expect("renaming");
+        assert!(
+            r.field.read(cx).focus_handle(cx).is_focused(window),
+            "the field lost the keys"
+        );
+    });
+    assert!(
+        crate::editor::view::take_keyboard_requests() > 0,
+        "no keyboard was asked for"
+    );
+}
+
+fn type_name(cx: &mut VisualTestContext, ws: &Entity<Workspace>, name: &str) {
+    let field = ws.read_with(cx, |w, _| {
+        w.rename.as_ref().expect("renaming").field.clone()
+    });
+    field.update(cx, |f, cx| f.set_text(name, cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, ws, (390., 844.));
+}
+
+/// 24 Dec, on a phone: Rename in the drawer's row menu showed no field to type in.
+#[gpui::test]
+fn a_phone_rename_from_the_drawer_has_a_field_in_the_row(cx: &mut TestAppContext) {
+    let (ws, cx, folder) = open_phone_folder(cx);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    click_named(cx, &ws, "sidebar-toggle");
+    click_named(cx, &ws, &format!("tr-more-{folder}"));
+    crate::editor::view::take_keyboard_requests();
+    click_named(cx, &ws, "fr-rename");
+    assert_rename_field(cx, &ws);
+    type_name(cx, &ws, "Letters");
+    assert!(ws.read_with(cx, |w, _| w.rename.is_none()));
+    assert!(
+        ws.read_with(cx, |w, _| w.entries.iter().any(|e| e.title == "Letters")),
+        "the folder has its new name"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// The same from the folder page, where no list is on screen: the drawer opens on the row and
+/// does not take the keys from the field. Closing the drawer keeps what was typed.
+#[gpui::test]
+fn a_phone_rename_from_the_folder_page_opens_the_drawer_on_the_row(cx: &mut TestAppContext) {
+    let (ws, cx, folder) = open_phone_folder(cx);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update_in(cx, |w, window, cx| {
+        w.open_folder(&folder, window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let more = ws
+        .read_with(cx, |w, _| w.folder_page.anchor("tb-more"))
+        .expect("the header's menu");
+    cx.simulate_click(more.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    crate::editor::view::take_keyboard_requests();
+    click_named(cx, &ws, "fr-rename");
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    assert_rename_field(cx, &ws);
+    let field = ws.read_with(cx, |w, _| {
+        w.rename.as_ref().expect("renaming").field.clone()
+    });
+    field.update(cx, |f, cx| f.set_text("Drafts", cx));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.rename.is_none()));
+    assert!(ws.read_with(cx, |w, _| w.entries.iter().any(|e| e.title == "Drafts")));
+    crate::design::motion::freeze(None);
+}
+
+/// 24 Dec, on the phone: a note at the top of the second library had the first library's name
+/// in the top bar.
+#[gpui::test]
+fn the_phone_top_bar_names_the_library_the_note_is_in(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let second = delu_doc::test_dir::test_dir("delu-second-library").join("QA library");
+    std::fs::create_dir_all(&second).expect("a second library");
+    std::fs::write(second.join("Trip.md"), "Words.\n").expect("its note");
+    cx.update(|_, cx| {
+        cx.global::<crate::shared_store::SharedStore>()
+            .add_folder(&second)
+            .expect("added");
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let rows = w.store.list();
+        w.entries.set(rows);
+        let id = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel == "Trip.md")
+            .map(|e| e.id.clone())
+            .expect("the note is listed");
+        w.open(&id, window, cx);
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.crumb_folder().0), "QA library");
+}
+
+/// 24 Dec, on the phone: an open heading had no arrow, since only a pointer brought one. The line
+/// the caret is on has it, with a target beside the text, while there is something under it.
+#[gpui::test]
+fn a_phone_can_fold_the_line_the_caret_is_on(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(cx, "# Parking\n\n## Head one\n\nUnder one\n\n## Head two\n");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    draw(cx, &ws, (360., 780.));
+    let head = block_with_text(&ws, cx, "Head one");
+    let under = block_with_text(&ws, cx, "Under one");
+    let last = block_with_text(&ws, cx, "Head two");
+    let caret_on = |cx: &mut VisualTestContext, block| {
+        ws.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.update(cx, |e, cx| {
+                window.focus(&e.focus, cx);
+                e.core.sel = Selection::caret(Pos::new(block, 0));
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, (360., 780.));
+        draw(cx, &ws, (360., 780.));
+    };
+    let folded = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.as_ref().expect("the note is open").read(cx);
+            ed.core.block(head).is_some_and(|b| b.folded)
+        })
+    };
+    caret_on(cx, under);
+    assert!(
+        cx.debug_bounds("fold-arrow").is_none(),
+        "no arrow away from a heading"
+    );
+    caret_on(cx, head);
+    let arrow = cx
+        .debug_bounds("fold-arrow")
+        .expect("the caret's heading has its arrow");
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    assert!(
+        arrow.size.height >= px(44.) && arrow.size.width >= px(32.),
+        "{arrow:?}"
+    );
+    assert!(
+        arrow.left() >= px(0.) && arrow.right() <= text.left() + px(0.5),
+        "{arrow:?} {text:?}"
+    );
+    cx.simulate_click(arrow.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (360., 780.));
+    assert!(folded(cx), "a tap on the arrow folds");
+    caret_on(cx, last);
+    let arrow = cx
+        .debug_bounds("fold-arrow")
+        .expect("a folded heading keeps its arrow");
+    cx.simulate_click(arrow.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (360., 780.));
+    assert!(!folded(cx), "and opens by touch");
+    caret_on(cx, last);
+    assert!(
+        cx.debug_bounds("fold-arrow").is_none(),
+        "nothing under it, no arrow"
+    );
+
+    // a long press and a drag that start on the arrow are not presses of it
+    caret_on(cx, head);
+    let at = cx.debug_bounds("fold-arrow").expect("the arrow").center();
+    phone_touch(cx, 3, gpui::TouchPhase::Started, at);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    phone_touch(cx, 3, gpui::TouchPhase::Ended, at);
+    draw(cx, &ws, (360., 780.));
+    assert!(!folded(cx), "a long press does not fold");
+    let moved = point(at.x, at.y + px(80.));
+    phone_touch(cx, 4, gpui::TouchPhase::Started, at);
+    phone_touch(cx, 4, gpui::TouchPhase::Moved, moved);
+    phone_touch(cx, 4, gpui::TouchPhase::Ended, moved);
+    draw(cx, &ws, (360., 780.));
+    assert!(!folded(cx), "a drag does not fold");
+
+    // with a hover, as a mouse on a tablet leaves, the block handle shares the narrow gutter: the
+    // arrow is over it, and a tap there folds without opening the block menu
+    caret_on(cx, head);
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.hover = Some(head);
+            e.typing = false;
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (360., 780.));
+    let handle = cx.debug_bounds("block-handle").expect("the handle");
+    let at = cx.debug_bounds("fold-arrow").expect("the arrow").center();
+    assert!(handle.contains(&at), "they overlap: {handle:?} {at:?}");
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, (360., 780.));
+    assert!(folded(cx), "the tap folds");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        assert!(e.menu.is_none(), "and opens no block menu");
+    });
+}
+
+/// 24 Dec, on the phone: Undo sat past the right edge, behind the move keys, and was not found.
+/// It is pinned, and on a narrow bar the keys draw narrower so that Link is still whole.
+#[gpui::test]
+fn the_phone_keyboard_bar_pins_undo_and_keeps_link_whole(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(300.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nhello\n");
+    let body = block_with_text(&ws, cx, "hello");
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            window.focus(&e.focus, cx);
+            e.core.sel = Selection::caret(Pos::new(body, 5));
+            cx.notify();
+        });
+    });
+    for width in [360., 390., 412.] {
+        draw(cx, &ws, (width, 780.));
+        draw(cx, &ws, (width, 780.));
+        let row = cx.debug_bounds("tb-scroll").expect("the scrolling keys");
+        let link = cx.debug_bounds("tb-link").expect("Link");
+        let undo = cx.debug_bounds("tb-undo").expect("Undo");
+        let hide = cx.debug_bounds("tb-hide").expect("Hide keyboard");
+        assert!(
+            link.left() >= row.left() && link.right() <= row.right(),
+            "{width}: {link:?}"
+        );
+        // the edge fade lies over the last 24 of the row: not over Link's drawing
+        assert!(
+            link.center().x + px(12.) <= row.right() - px(24.),
+            "{width}: {link:?} {row:?}"
+        );
+        if width < 380. {
+            assert!(
+                link.right() <= row.right() - px(23.5),
+                "{width}: {link:?} {row:?}"
+            );
+        }
+        assert!(
+            undo.left() >= row.right(),
+            "{width}: Undo is pinned: {undo:?} {row:?}"
+        );
+        assert!(undo.right() <= hide.left(), "{width}: {undo:?} {hide:?}");
+    }
+    cx.simulate_input("x");
+    draw(cx, &ws, (412., 780.));
+    assert_eq!(body_text(&ws, cx, body), "hellox");
+    let undo = cx.debug_bounds("tb-undo").expect("Undo");
+    cx.simulate_click(undo.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (412., 780.));
+    assert_eq!(body_text(&ws, cx, body), "hello");
+    crate::delu_mobile::set_keyboard(0.);
 }
