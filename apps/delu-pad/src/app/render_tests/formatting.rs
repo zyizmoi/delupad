@@ -1707,7 +1707,10 @@ fn note_markdown_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Strin
 fn chips_pasted_into_code_stay_in_words(cx: &mut TestAppContext) {
     use crate::editor::core::{Pos, Selection};
     use gpui::Focusable as _;
-    let (ws, cx) = open_with_text(cx, "See [this](https://a.com) $x^2$\n\n```\ncode\n```\n");
+    let (ws, cx) = open_with_text(
+        cx,
+        "See [this](https://example.com) $x^2$\n\n```\ncode\n```\n",
+    );
     draw(cx, &ws, (1440., 900.));
     let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
     let (line, code) = ed.read_with(cx, |e, _| {
@@ -1736,7 +1739,7 @@ fn chips_pasted_into_code_stay_in_words(cx: &mut TestAppContext) {
         cx.run_until_parked();
         ed.read_with(cx, |e, _| {
             let text = &e.core.text_of(code).expect("the code block").text;
-            assert_eq!(text, "codeSee [this](https://a.com) $x^2$", "{paste}");
+            assert_eq!(text, "codeSee [this](https://example.com) $x^2$", "{paste}");
         });
         cx.update(|_, cx| ed.update(cx, |e, _| assert!(e.core.undo())));
     }
