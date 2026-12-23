@@ -45,6 +45,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **A choice in Connections is saved while the list is still filling.** Passages near the
+  paragraph could arrive as you pressed and push the open menu away, so the press opened another
+  note's card and the choice was lost. What you have open now stays open and in place; what
+  arrives is listed when you are done.
 - **Nothing runs off the screen in a few more places.** The dialog that removes Delupad's
   data, the publish password's Save, find and replace on a phone, long folder paths and the
   sample question in Getting started, and stacked choices in Settings on a tablet at large

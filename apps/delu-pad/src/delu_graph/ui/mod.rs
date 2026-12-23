@@ -279,8 +279,8 @@ pub(crate) struct UndoToast {
     pub(crate) retry: Option<Rc<(delu_graph::Card, delu_graph::Pick)>>,
 }
 
-/// Queries run, hits held and whether they are for this note.
-type LiveState = (usize, usize, bool);
+/// Queries run, hits held, whether they are for this note, and whether its list is kept as drawn.
+type LiveState = (usize, usize, bool, bool);
 
 /// What the engine answered for the last draw. Pan, zoom and hover redraw many times a second with the model
 /// unchanged, so these are asked once and dropped when the model changes (`gx_changed`).
@@ -445,9 +445,14 @@ pub(crate) struct GraphUi {
         Rc<std::cell::RefCell<HashMap<note_cards::CardKey, gpui::Bounds<gpui::Pixels>>>>,
     /// Each card line's focus.
     pub(crate) card_focus: HashMap<note_cards::CardKey, gpui::FocusHandle>,
-    /// The groups and order of the open note's cards as they were at its first pick: a
-    /// marked card keeps its place until the list is next opened.
-    pub(crate) kept: Option<(String, Vec<(delu_graph::NoteKey, note_cards::Group)>)>,
+    /// The list of connections as it was last drawn.
+    pub(crate) drawn: Option<note_cards::DrawnList>,
+    /// The list as it was drawn when a person pressed or opened something in it. It stays so
+    /// until that is shut and its message gone ([`Workspace::gx_kept`]): what arrives
+    /// meanwhile is listed afterwards, and moves nothing from under the pointer.
+    pub(crate) kept: Option<note_cards::DrawnList>,
+    /// A press is down on the list.
+    pub(crate) list_pressed: bool,
     /// The pending clear of the current toast. Stored (and replaced by each new
     /// toast) so an earlier toast's timer cannot clear a newer toast early.
     pub(crate) toast_task: Option<gpui::Task<()>>,
@@ -552,7 +557,9 @@ impl Default for GraphUi {
             card_menu: None,
             card_anchors: Rc::default(),
             card_focus: HashMap::new(),
+            drawn: None,
             kept: None,
+            list_pressed: false,
             toast_task: None,
             find_field: None,
             find_subs: Vec::new(),
@@ -624,6 +631,9 @@ impl GraphUi {
             *other = n;
         }
         *self.memo.borrow_mut() = Memo::default();
+        // The lists name notes by path.
+        self.drawn = None;
+        self.kept = None;
         self.dirty = true;
     }
 
@@ -1195,6 +1205,9 @@ impl Workspace {
 
     /// A note's shared tags (tag, how many notes share it), asked once per model change.
     pub(crate) fn gx_shared_tags(&self, me: &str, cx: &gpui::App) -> Rc<Vec<(String, usize)>> {
+        if let Some(kept) = self.gx_kept(me) {
+            return kept.tags.clone();
+        }
         if let Some((k, v)) = &self.gx.memo.borrow().tags
             && k == me
         {
@@ -1224,6 +1237,9 @@ impl Workspace {
 
     /// Sources this note and another both cite, one row per source (review High).
     pub(crate) fn gx_cites(&self, me: &str, cx: &gpui::App) -> Rc<Vec<super::core::SharedCite>> {
+        if let Some(kept) = self.gx_kept(me) {
+            return kept.cites.clone();
+        }
         if let Some((k, v)) = &self.gx.memo.borrow().cites
             && k == me
         {
@@ -1239,6 +1255,9 @@ impl Workspace {
     /// with a related suggestion or relation never appears here too — the
     /// suggestion wins and carries the passage (owner, 15 Dec 2026).
     pub(crate) fn gx_near_hits(&self, me: &str, cx: &gpui::App) -> Vec<LiveHit> {
+        if let Some(kept) = self.gx_kept(me) {
+            return kept.near.clone();
+        }
         if !self.gx.live_for.as_ref().is_some_and(|f| f.note_rel == me) {
             return Vec::new();
         }
@@ -1321,6 +1340,7 @@ impl Workspace {
                 .live_for
                 .as_ref()
                 .is_some_and(|f| f.note_rel == path),
+            self.gx_kept(path).is_some(),
         );
         // drawn on every key press: worked out once, then read
         if let Some((note, state, count)) = &self.gx.memo.borrow().chip

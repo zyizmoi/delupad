@@ -54,7 +54,15 @@ fn open<'a>(
         ("New tools".to_owned(), there.to_owned()),
     ];
     files.extend(log);
-    let (ws, cx) = open_files(cx, &files);
+    open_beside(cx, &files)
+}
+
+/// "Dull tools" open, with its connections beside it.
+fn open_beside<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (ws, cx) = open_files(cx, files);
     let id = ws.read_with(cx, |w, _| {
         w.entries
             .iter()
@@ -746,4 +754,190 @@ fn the_graphs_line_card_names_its_two_notes(cx: &mut TestAppContext) {
                 .debug_bounds("gx-peek-names New tools / Dull tools")
                 .is_some()
     );
+}
+
+/// "Dull tools" beside "New tools", which Delu finds agrees with it, and two notes that can
+/// come up near the paragraph.
+fn agreeing(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_beside(
+        cx,
+        &[
+            ("Dull tools".to_owned(), HERE.to_owned()),
+            ("New tools".to_owned(), THERE.to_owned()),
+            (
+                "Old tools".to_owned(),
+                "# Old tools\n\nMine is older.\n".to_owned(),
+            ),
+            (
+                "Lent tools".to_owned(),
+                "# Lent tools\n\nIt came back.\n".to_owned(),
+            ),
+            unanswered("supports", EdgeType::Supports),
+        ],
+    )
+}
+
+/// The passages near the paragraph arrive, one of each note, as the search on the device
+/// answers.
+fn near_arrive(ws: &Entity<Workspace>, cx: &mut VisualTestContext, notes: &[&str]) {
+    use crate::delu_graph::ui::{LiveHit, LiveQuery};
+    ws.update(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx.live_for = Some(LiveQuery {
+            note_rel: me.clone(),
+            block: 1,
+            hash: 0,
+            text: String::new(),
+            due_ms: 0,
+            done: true,
+            finished: false,
+        });
+        w.gx.live_hits = notes
+            .iter()
+            .map(|note| LiveHit {
+                key: delu_graph::NoteKey::new(note).expect("a note key"),
+                block: 1,
+                bytes: 0..10,
+                score: 0.9,
+                quote: format!("Words of {note}"),
+                hit_text: format!("Words of {note}"),
+                query_note: delu_graph::NoteKey::new(&me).expect("a note key"),
+                query_hash: 0,
+                cut: false,
+            })
+            .collect();
+        w.gx.live_queries_run += 1;
+        cx.notify();
+    });
+    draw(cx, ws, DESKTOP);
+}
+
+/// The passages near the paragraph can arrive while a card's menu is open. The menu stays under
+/// the pointer, so the press writes the choice it was made on; they are listed once its message
+/// is gone.
+#[gpui::test]
+fn a_choice_is_saved_when_near_passages_arrive_under_the_open_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = agreeing(cx);
+    click(&ws, cx, LINE);
+    let choice = cx.debug_bounds("gx-pick-0").expect("the first choice");
+    near_arrive(&ws, cx, &["Old tools.md"]);
+    assert_eq!(cx.debug_bounds("gx-pick-0"), Some(choice), "it stays put");
+    assert!(cx.debug_bounds("gx-group-near").is_none(), "not yet listed");
+    cx.simulate_click(choice.center(), gpui::Modifiers::none());
+    draw(cx, &ws, DESKTOP);
+    assert_eq!(
+        bytes(&ws, cx, "Dull tools"),
+        HERE.replacen("\n---\n", "\nsupports:\n  - \"[[New tools]]\"\n---\n", 1)
+    );
+    assert!(cx.debug_bounds("gx-group-near").is_none(), "still as drawn");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    cx.run_until_parked();
+    draw(cx, &ws, DESKTOP);
+    assert!(cx.debug_bounds("gx-group-near").is_some(), "listed now");
+}
+
+/// A press that is down when the list fills opens the menu it was made on.
+#[gpui::test]
+fn a_press_on_a_card_line_holds_while_near_passages_arrive(cx: &mut TestAppContext) {
+    let (ws, cx) = agreeing(cx);
+    let line = cx.debug_bounds(LINE).expect("the card's line").center();
+    let none = gpui::Modifiers::none();
+    cx.simulate_mouse_down(line, gpui::MouseButton::Left, none);
+    near_arrive(&ws, cx, &["Old tools.md"]);
+    cx.simulate_mouse_up(line, gpui::MouseButton::Left, none);
+    draw(cx, &ws, DESKTOP);
+    assert!(cx.debug_bounds("gx-pick-0").is_some(), "its menu opens");
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, DESKTOP);
+    draw(cx, &ws, DESKTOP);
+    assert!(cx.debug_bounds("gx-pick-0").is_none(), "shut");
+    assert!(cx.debug_bounds("gx-group-near").is_some(), "listed now");
+}
+
+/// A passage opened in the list stays open and in place when others arrive, and its Not related
+/// is about that passage. Writing on lets the list follow the text again.
+#[gpui::test]
+fn an_open_passage_stays_when_others_arrive(cx: &mut TestAppContext) {
+    let (ws, cx) = agreeing(cx);
+    near_arrive(&ws, cx, &["Old tools.md"]);
+    click(&ws, cx, "gx-live-hit-0");
+    const NO: &str = "gx-live-no-Old tools.md-1";
+    let no = cx.debug_bounds(NO).expect("its Not related");
+    near_arrive(&ws, cx, &["Lent tools.md", "Old tools.md"]);
+    assert_eq!(cx.debug_bounds(NO), Some(no), "open, and in place");
+    assert!(cx.debug_bounds("gx-live-hit-1").is_none(), "not yet listed");
+
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the open note");
+        ed.update(cx, |e, cx| e.changed(window, cx));
+    });
+    draw(cx, &ws, DESKTOP);
+    assert!(
+        cx.debug_bounds("gx-live-hit-1").is_some(),
+        "writing goes on"
+    );
+
+    near_arrive(&ws, cx, &["Old tools.md"]);
+    let no = cx.debug_bounds(NO).expect("still open").center();
+    // The answer is in, and the press comes before it is drawn.
+    ws.update(cx, |w, _| {
+        let mut lent = w.gx.live_hits[0].clone();
+        lent.key = delu_graph::NoteKey::new("Lent tools.md").expect("a note key");
+        w.gx.live_hits.insert(0, lent);
+    });
+    cx.simulate_click(no, gpui::Modifiers::none());
+    draw(cx, &ws, DESKTOP);
+    let left = ws.read_with(cx, |w, _| {
+        w.gx.live_hits
+            .iter()
+            .map(|h| h.key.as_str().to_owned())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(left, ["Lent tools.md"]);
+}
+
+/// A card above the open menu can go while a person chooses, as when a check takes back what it
+/// found. The menu stays where it is, and the card leaves once the menu is shut.
+#[gpui::test]
+fn an_open_menu_stays_when_a_card_above_it_goes(cx: &mut TestAppContext) {
+    const OLD: &str = "Old tools.md";
+    let edge = |other| {
+        delu_graph::EdgeId::derive(EdgeType::PullsAgainst, "Dull tools.md", other, "")
+            .as_str()
+            .to_owned()
+    };
+    let (log, agrees) = unanswered("supports", EdgeType::Supports);
+    let disagrees = unanswered("pulls_against", EdgeType::PullsAgainst)
+        .1
+        .replace(&edge(OTHER), &edge(OLD))
+        .replace(OTHER, OLD)
+        .replace("ev-card-1", "ev-card-2");
+    let (ws, cx) = open_beside(
+        cx,
+        &[
+            ("Dull tools".to_owned(), HERE.to_owned()),
+            ("New tools".to_owned(), THERE.to_owned()),
+            (
+                "Old tools".to_owned(),
+                THERE.replace("New", "Old").replace("CARDSRC", "CARDOLD"),
+            ),
+            (log, agrees + &disagrees),
+        ],
+    );
+    click(&ws, cx, LINE);
+    let choice = cx.debug_bounds("gx-pick-0").expect("the first choice");
+    assert!(cx.debug_bounds("gx-group-tensions").is_some(), "above it");
+    ws.update_in(cx, |w, window, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        let old = w.gx_card_with(&me, OLD, cx).expect("the card above");
+        w.graph_pick(&old, delu_graph::Pick::NotRelated, window, cx)
+            .expect("it goes");
+    });
+    draw(cx, &ws, DESKTOP);
+    assert_eq!(cx.debug_bounds("gx-pick-0"), Some(choice), "it stays put");
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, DESKTOP);
+    draw(cx, &ws, DESKTOP);
+    assert!(cx.debug_bounds("gx-group-tensions").is_none(), "gone now");
 }
