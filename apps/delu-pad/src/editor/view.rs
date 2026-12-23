@@ -1529,8 +1529,15 @@ impl Editor {
         subs.extend(btn_subs);
         let (rm, rm_subs) = super::reminder::RmUi::new(window, cx);
         subs.extend(rm_subs);
+        let mut core = Core::new(doc);
+        // A copied mention says the title its chip shows.
+        core.title_of = Some(std::rc::Rc::new(|id| {
+            super::text::DOC_TITLES
+                .with(|t| t.borrow().get(id))
+                .map(|(title, _)| crate::settings::display_title(&title).to_string())
+        }));
         let mut e = Editor {
-            core: Core::new(doc),
+            core,
             focus: cx.focus_handle().tab_stop(true),
             cache: Default::default(),
             block_bounds: Default::default(),
@@ -1929,6 +1936,7 @@ impl Editor {
         // when the incoming document came from a fresh parse).
         self.core.carry_split_seam_from(&old);
         self.core.address_of.clone_from(&old.address_of);
+        self.core.title_of.clone_from(&old.title_of);
         self.core.sel = sel;
         self.core.block_sel = None;
         self.core.cell_sel = None;

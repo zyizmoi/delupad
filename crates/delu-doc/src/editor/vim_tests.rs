@@ -1278,3 +1278,50 @@ fn a_line_put_into_code_keeps_its_chips_in_words() {
     keys(&mut c, &mut v, "yyjp");
     assert_eq!(texts(&c)[1], "end\nsee [this](https://a.com) $x^2$");
 }
+
+/// The words of the body's blocks, with their chips and marks, as `body` writes them.
+fn rich(body: &str) -> Vec<RichText> {
+    let doc = parse(&format!("<title></title>{body}")).unwrap();
+    doc.blocks.into_iter().map(|b| b.text).collect()
+}
+
+fn held_words(c: &Core) -> Vec<RichText> {
+    c.doc.blocks.iter().map(|b| b.text.clone()).collect()
+}
+
+/// `dd` and `yy` of one line of a Shift+Return paragraph, then `p` or `P`, keep its chips and
+/// marks.
+#[test]
+fn a_line_of_a_paragraph_is_put_back_with_its_chips_and_marks() {
+    let l = "b <b>bold</b> <latex>x^2</latex> <source path=\"/a/c.pdf\" name=\"c.pdf\"/>";
+    let start = format!("<p>a<br/>|{l}<br/>c</p><p>d</p>");
+    for (k, want) in [
+        ("yyp", format!("<p>a<br/>{l}<br/>{l}<br/>c</p><p>d</p>")),
+        ("yyP", format!("<p>a<br/>{l}<br/>{l}<br/>c</p><p>d</p>")),
+        ("ddp", format!("<p>a<br/>c<br/>{l}</p><p>d</p>")),
+        (
+            "yy2p",
+            format!("<p>a<br/>{l}<br/>{l}<br/>{l}<br/>c</p><p>d</p>"),
+        ),
+        // Into a paragraph of one line it goes as a paragraph of its own.
+        ("yyGp", format!("<p>a<br/>{l}<br/>c</p><p>d</p><p>{l}</p>")),
+    ] {
+        let (mut c, mut v) = doc(&start);
+        keys(&mut c, &mut v, k);
+        assert_eq!(held_words(&c), rich(&want), "{k}");
+    }
+    // One undo takes the put back.
+    let (mut c, mut v) = doc(&start);
+    keys(&mut c, &mut v, "yypu");
+    assert_eq!(held_words(&c), rich(&start.replace('|', "")));
+    // Beside a divider, which has no words to take them, as a paragraph of its own.
+    let (mut c, mut v) = doc(&format!("<p>|{l}<br/>c</p><hr/>"));
+    keys(&mut c, &mut v, "yyGp");
+    assert_eq!(held_words(&c)[2], rich(&format!("<p>{l}</p>"))[0]);
+    // Into code, as words.
+    let (mut c, mut v) = doc(&format!(
+        "<p>|{l}<br/>c</p><pre lang=\"rust\"><code>x</code></pre>"
+    ));
+    keys(&mut c, &mut v, "yyGp");
+    assert_eq!(texts(&c)[1], "x\nb bold $x^2$ [c.pdf](/a/c.pdf)");
+}

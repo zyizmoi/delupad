@@ -2522,10 +2522,11 @@ fn a_cut_removes_what_it_copied_over_random_folds() {
 
 /// What `t` says: its words with each chip and link written out, as code holds them.
 fn says(t: &RichText) -> String {
-    crate::markdown::plain_words(t, &mut |k| match k {
+    let mut address = |k: &InlineKind| match k {
         InlineKind::File(f) => Some(f.src.replace(' ', "%20")),
         _ => None,
-    })
+    };
+    crate::markdown::plain_words(t, crate::markdown::Spelled::Held(&mut address))
 }
 
 /// What `blocks` say, a line to each (indents aside), pictures and file cards by their address.
@@ -2556,7 +2557,12 @@ fn held(blocks: &[Block], out: &mut Vec<(String, bool)>) {
     for b in blocks {
         for (r, m) in b.text.spans() {
             if m.inline.is_some() {
-                out.push((says(&b.text.slice(r)).trim().to_string(), false));
+                // (chip by chip: two alike side by side may have words put between them)
+                for (i, chip) in b.text.text[r.clone()].char_indices() {
+                    let at = r.start + i;
+                    let one = b.text.slice(at..at + chip.len_utf8());
+                    out.push((says(&one).trim().to_string(), false));
+                }
             } else if let Some(url) = &m.link {
                 let url = match url.strip_prefix("delu-wiki:") {
                     Some(wiki) => wiki
@@ -2600,9 +2606,64 @@ fn wordless(blocks: &[Block]) -> usize {
     n
 }
 
-/// On a randomly edited note, one turn-into or one paste at a caret, again and again: every
-/// chip, link, picture and file of the note and of what was pasted is still there or says what
-/// it said, and one undo restores the note.
+/// A Vim `yy` of one line of a Shift+Return paragraph, making one first if need be: the line,
+/// as a paragraph of its own.
+fn yank_a_line(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState) -> Option<Block> {
+    let ids = visible(c, |b| {
+        b.kind.has_text() && !matches!(b.kind, BlockKind::Code { .. })
+    });
+    if ids.is_empty() {
+        return None;
+    }
+    let id = *rng.pick(&ids);
+    if !c.text_of(id)?.text.contains('\n') {
+        let at = offset_in(c, id, rng);
+        c.replace_in_block(id, at..at, "\n");
+    }
+    c.sel = Selection::caret(Pos::new(id, offset_in(c, id, rng)));
+    c.fix_selection();
+    *vim = Default::default();
+    vim.enter_normal(c);
+    let head = c.sel.head;
+    let t = c.text_of(head.block).filter(|t| t.text.contains('\n'))?;
+    let (from, to) = line_bounds(&t.text, head.offset);
+    let line = Block::new(BlockKind::Text, t.slice(from..to));
+    for _ in 0..2 {
+        vim.handle_key(c, super::vim::VimKey::char('y'));
+    }
+    Some(line)
+}
+
+/// The plain text of a copy says what every chip in the copied blocks shows.
+fn says_its_chips(text: &str, blocks: &[Block], at: &str) {
+    assert!(
+        !text.contains('\u{fffc}'),
+        "{at}: a chip as a box in {text:?}"
+    );
+    let mut chips = vec![];
+    Document {
+        blocks: blocks.to_vec(),
+        ..Default::default()
+    }
+    .for_each_block(|b| {
+        for (r, m) in b.text.spans() {
+            if m.inline.is_some() {
+                let words = crate::markdown::Spelled::Read(&|_| None);
+                chips.push(crate::markdown::plain_words(&b.text.slice(r), words));
+            }
+        }
+    });
+    for words in &chips {
+        assert!(
+            text.contains(words.as_str()),
+            "{at}: no {words:?} in {text:?}"
+        );
+    }
+}
+
+/// On a randomly edited note, one turn-into, one paste at a caret or one Vim line yank and put,
+/// again and again: every chip, link, picture and file of the note and of what was pasted is
+/// still there or says what it said, and one undo restores the note.
 fn run_words(seed: u64) {
     let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut c = Core::new(seed_doc(seed));
@@ -2615,17 +2676,29 @@ fn run_words(seed: u64) {
         (c.block_sel, c.cell_sel) = (None, None);
         c.clear_extras();
         random_selection(&mut c, &mut rng);
-        let how = rng.below(4);
+        let how = rng.below(5);
         let pasted = match how {
             0 | 1 => vec![],
+            4 => match yank_a_line(&mut c, &mut rng, &mut vim) {
+                Some(line) => vec![line],
+                None => continue,
+            },
             _ => match c.copied() {
-                Some((_, blocks)) => reparse(blocks),
+                Some((text, blocks)) => {
+                    says_its_chips(&text, &blocks, &format!("seed {seed}, round {round}"));
+                    reparse(blocks)
+                }
                 None => continue,
             },
         };
         // Pasted into the title or a code block as often as anywhere else.
         let ids = visible(&c, |_| true);
         let codes = visible(&c, |b| matches!(b.kind, BlockKind::Code { .. }));
+        // (a line is put only where there are words)
+        let ids: Vec<BlockId> = ids
+            .into_iter()
+            .filter(|&i| how != 4 || c.text_of(i).is_some())
+            .collect();
         let id = match rng.below(4) {
             0 => TITLE,
             1 if !codes.is_empty() => *rng.pick(&codes),
@@ -2685,6 +2758,9 @@ fn run_words(seed: u64) {
             1 => {
                 c.markdown_enter_shortcut();
             }
+            4 => {
+                vim.handle_key(&mut c, super::vim::VimKey::char('p'));
+            }
             _ => c.paste_blocks(pasted.clone()),
         }
         // (as the view does after every command: a paste into a fold opens it)
@@ -2694,6 +2770,7 @@ fn run_words(seed: u64) {
         // (the title takes a first line's words and lets its links go, unless it holds a chip)
         let mut kept = pasted.clone();
         if id == TITLE
+            && how != 4
             && let Some(first) = kept.first_mut()
             && first.kind.has_text()
             && first.text.runs.iter().all(|r| r.marks.inline.is_none())
