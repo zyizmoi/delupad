@@ -340,6 +340,12 @@ impl ImeSession {
         before: usize,
         after: usize,
     ) -> ImeOutcome {
+        if before > 0
+            && selection.is_empty()
+            && field.handler.backspace_is_a_command(field.window, field.cx)
+        {
+            return ImeOutcome::Backspace;
+        }
         let units = field.len();
         let keep = self.kept(field, &selection);
         let tail = keep.end..keep.end.saturating_add(after).min(units);

@@ -1,0 +1,41 @@
+Screen readers: an element that draws its own text can say the focus is on it (delu)
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index a651b24d9945295fb8fa387ea826899573956367..2b495fb0df057ad0042219dbe075a1438e3c8820 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -9325,6 +9325,21 @@ impl Window {
+             .place_text(rect, self.next_frame.hitboxes.len(), on_screen);
+     }
+ 
++    /// delu: a11y-text — for an element with a role that draws text of its own and takes the keys
++    /// through `handle`, which no element here tracks: a screen reader is told that the focus is on
++    /// its node, and one that asks to focus the node focuses the handle. Called while
++    /// prepainting; returns the node's id, to listen for requests of it.
++    pub fn a11y_focus(&mut self, id: &GlobalElementId, handle: &FocusHandle) -> accesskit::NodeId {
++        let node_id = id.accesskit_node_id();
++        if self.a11y.is_active() {
++            self.a11y.set_focusable(node_id, handle.id);
++            if handle.is_focused(self) {
++                self.a11y.set_focus(node_id);
++            }
++        }
++        node_id
++    }
++
+     /// delu: a11y-names — for an element that only draws a switch, a checkbox or a radio: the
+     /// enclosing row that takes the press is told to a screen reader as that control, and as on or
+     /// off. Called while prepainting.
+@@ -9372,6 +9387,12 @@ impl Window {
+         );
+     }
+ 
++    /// delu: a11y-text — for tests: a request that carries data, such as a new text selection.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn a11y_request_for_test(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
++        self.handle_a11y_action(request, cx);
++    }
++
+     /// Debug representation of the last frame's accessibility information.
+     pub fn debug_a11y_tree_json(&self) -> Option<String> {
+         self.a11y.debug_tree_json()

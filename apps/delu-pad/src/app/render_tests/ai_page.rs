@@ -187,6 +187,7 @@ fn set_up_moves_the_keys_to_the_first_provider(cx: &mut TestAppContext) {
 /// Connected, files here: all three on, the plain sentences, nothing extra.
 #[gpui::test]
 fn connected_everything_is_on(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, false, true);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -230,6 +231,7 @@ fn connected_everything_is_on(cx: &mut TestAppContext) {
 /// s-nodl: the download on its way, the agree row on and waiting.
 #[gpui::test]
 fn a_download_shows_its_bar_and_its_megabytes(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, false);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -261,6 +263,7 @@ fn a_download_shows_its_bar_and_its_megabytes(cx: &mut TestAppContext) {
 /// Asked for once and gone from the device: Download now, and nothing fetched until pressed.
 #[gpui::test]
 fn missing_files_wait_for_a_press(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, false);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -285,6 +288,7 @@ fn missing_files_wait_for_a_press(cx: &mut TestAppContext) {
 /// download named, the agree row held. The update downloads nothing.
 #[gpui::test]
 fn never_fetched_shows_off_and_the_agree_row_waits_for_it(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, false, false);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -308,6 +312,7 @@ fn never_fetched_shows_off_and_the_agree_row_waits_for_it(cx: &mut TestAppContex
 /// A failed download says why and offers another try.
 #[gpui::test]
 fn a_failed_download_offers_another_try(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, false);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -329,6 +334,7 @@ fn a_failed_download_offers_another_try(cx: &mut TestAppContext) {
 /// s-stopped: the notice, the full bar, When held; Raise the limit lets Delu on again.
 #[gpui::test]
 fn at_the_daily_limit_the_page_says_stopped(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, false, true);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -365,6 +371,7 @@ fn at_the_daily_limit_the_page_says_stopped(cx: &mut TestAppContext) {
 /// Rest 6: a $0.00 limit is reached before anything is spent, and the page says so.
 #[gpui::test]
 fn a_zero_limit_says_why_nothing_runs(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -386,6 +393,7 @@ fn a_zero_limit_says_why_nothing_runs(cx: &mut TestAppContext) {
 /// s-off: all three off. Each row says so with its switch, and When is held.
 #[gpui::test]
 fn all_off_keeps_the_sentences_and_holds_what_cannot_run(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(false, true, true);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -421,6 +429,7 @@ const ONE_WHEN_QUESTIONS_OFF: &str =
 /// When holds comparing too (§4.1), so it stays usable while either AI row is on.
 #[gpui::test]
 fn when_stays_usable_while_either_ai_row_is_on(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(false, true, true);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -443,6 +452,7 @@ fn when_stays_usable_while_either_ai_row_is_on(cx: &mut TestAppContext) {
 /// and no sheet opens.
 #[gpui::test]
 fn check_me_says_questions_are_off(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(false, false, false);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -468,6 +478,7 @@ fn check_me_says_questions_are_off(cx: &mut TestAppContext) {
 /// With questions switched off no schedule reads the note, so the status names none.
 #[gpui::test]
 fn the_status_names_no_schedule_while_questions_are_off(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(false, false, false);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -503,6 +514,7 @@ fn the_status_names_no_schedule_while_questions_are_off(cx: &mut TestAppContext)
 /// The limit's notice says Delu reads again and Check me works: not with questions off.
 #[gpui::test]
 fn the_limit_notice_promises_no_read_while_questions_are_off(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(false, true, true);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -522,6 +534,7 @@ fn the_limit_notice_promises_no_read_while_questions_are_off(cx: &mut TestAppCon
 /// again by itself.
 #[gpui::test]
 fn offline_before_the_yes_asks_for_permission(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     use crate::delu_settings::{KeyCheck, Provider, seed_test_key_check};
     let _device = Device::new(false, false, false);
     let (ws, cx) = open_with_note(cx);
@@ -560,6 +573,7 @@ fn skipped_folders_are_chips_that_can_go_and_come(cx: &mut TestAppContext) {
 /// More holds the single switches; each says why when it cannot move.
 #[gpui::test]
 fn more_has_the_single_switches(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, false, true);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -598,6 +612,7 @@ fn more_has_the_single_switches(cx: &mut TestAppContext) {
 /// again by the person turns both on.
 #[gpui::test]
 fn comparing_switched_off_says_the_paragraph_is_still_checked(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     const READING: &str =
         "Delu checks the paragraph you write. Comparing notes is switched off in More.";
     let _device = Device::new(true, true, true);
@@ -620,6 +635,7 @@ fn comparing_switched_off_says_the_paragraph_is_still_checked(cx: &mut TestAppCo
 /// Every state fits a phone: nothing sideways, the picture on top and the sentence across.
 #[gpui::test]
 fn the_rows_fit_a_phone(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, false, true);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -669,6 +685,7 @@ fn the_rows_fit_a_phone(cx: &mut TestAppContext) {
 /// tile, at both widths.
 #[gpui::test]
 fn the_similar_picture_is_two_joined_titles(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, false, true);
     let (ws, cx) = open_with_note(cx);
     connect(&ws, cx);
@@ -773,6 +790,7 @@ fn press_at(
 /// otherwise.
 #[gpui::test]
 fn the_library_check_is_beside_the_tensions(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     use crate::delu_graph::ui::Mode;
 
     let (ws, cx) = open_with_note(cx);
@@ -920,6 +938,7 @@ fn every_button_on_the_page_is_the_add_key_button(cx: &mut TestAppContext) {
 /// notes and the Tension kind. It never shows on with nothing running, and says which half.
 #[gpui::test]
 fn the_agree_row_says_only_what_runs(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let (ws, cx) = super::open_with_note(cx);
     connect(&ws, cx);
@@ -963,6 +982,7 @@ fn the_agree_row_says_only_what_runs(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn the_paragraph_is_read_when_the_row_says_so(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use delu_doc::editor::core::{Pos, Selection};
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
@@ -1108,6 +1128,7 @@ fn the_key_field_scrolls_above_the_keyboard(cx: &mut TestAppContext) {
 /// alone says what changed: no toast rides over its title, and the key field is let go.
 #[gpui::test]
 fn enter_in_the_key_field_connects_and_only_the_sheet_speaks(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-0000000000001234"]);
     use crate::delu_settings::Provider;
     let _device = Device::new(true, false, false);
     let (ws, cx) = open_with_note(cx);

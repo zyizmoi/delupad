@@ -6659,7 +6659,9 @@ impl Core {
             let inner: Vec<Block> = list.drain(i..i + g.len()).collect();
             list.insert(
                 i,
-                Block::new(kind.clone(), RichText::default()).with_children(inner),
+                Block::new(kind.clone(), RichText::default())
+                    .with_children(inner)
+                    .shown_open(),
             );
         }
     }
@@ -9846,6 +9848,28 @@ mod tests {
             .collect()
     }
 
+    /// A toggle just made is open, so Enter after its title goes on inside it; the file's sign
+    /// still says folded.
+    #[test]
+    fn a_new_toggle_is_open_and_takes_the_next_line() {
+        let mut c = doc("<title>T</title><p></p>");
+        let title = c.doc.blocks[0].id;
+        c.sel = Selection::caret(Pos::new(title, 0));
+        let sign = doc(TOGGLE).doc.blocks[1].kind.clone();
+        c.turn_into(&[title], sign.clone());
+        assert_eq!(c.doc.blocks[0].kind, sign);
+        assert!(!c.doc.blocks[0].is_folded());
+        for line in ["Sources", "inside", "", "below"] {
+            c.insert_text(line);
+            if line != "below" {
+                c.enter();
+            }
+        }
+        assert_eq!(texts(&c), ["T", "Sources", "inside", "below"]);
+        assert_eq!(c.doc.blocks.len(), 2);
+        assert_eq!(c.doc.blocks[0].children.len(), 2);
+    }
+
     /// A toggle opens as its sign says and shows one line folded; opening it changes the view
     /// and nothing that is saved.
     #[test]
@@ -12036,6 +12060,40 @@ mod tests {
         assert_eq!(c.text_of(b).unwrap().text, "");
         assert!(c.redo());
         assert_eq!(c.text_of(b).unwrap().text, "so --...");
+    }
+
+    #[test]
+    fn typing_in_two_paragraphs_is_two_undo_steps() {
+        let mut c = doc("<title>T</title><p></p><p></p>");
+        let (one, two) = (id(&c, 1), id(&c, 2));
+        let words = |c: &Core| [one, two].map(|b| c.text_of(b).unwrap().text.clone());
+        c.sel = Selection::caret(Pos::new(one, 0));
+        typed(&mut c, "first");
+        c.sel = Selection::caret(Pos::new(two, 0));
+        typed(&mut c, "second");
+        assert!(c.undo());
+        assert_eq!(words(&c), ["first", ""]);
+        assert!(c.undo());
+        assert_eq!(words(&c), ["", ""]);
+    }
+
+    #[test]
+    fn typing_after_a_pause_is_its_own_undo_step() {
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "before");
+        // the writer stops: the last keystroke is as old as the pause that ends a step
+        let last = c.last_edit.as_mut().expect("the last keystroke");
+        last.1 = last
+            .1
+            .checked_sub(Duration::from_millis(700))
+            .expect("a moment before now");
+        typed(&mut c, " after");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "before");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "");
     }
 
     #[test]

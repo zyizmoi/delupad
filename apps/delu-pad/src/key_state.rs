@@ -571,6 +571,7 @@ mod tests {
 
     #[test]
     fn a_save_puts_the_hint_in_the_record_and_a_removal_takes_it_out() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let secrets = Secrets::memory();
         let mut reader = ReaderPrefs::default();
         drive(secrets.set(name(), SecretValue::new(KEY)))
@@ -595,6 +596,7 @@ mod tests {
 
     #[test]
     fn a_key_the_record_names_but_the_store_lacks_is_gone_on_the_read_that_finds_out() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let (secrets, flaky) = flaky_secrets();
         let mut reader = recorded();
         assert!(reader.key_saved(Provider::OpenAi));
@@ -619,6 +621,7 @@ mod tests {
 
     #[test]
     fn a_read_that_finds_the_key_leaves_the_record_as_it_is() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let (secrets, flaky) = flaky_secrets();
         drive(flaky.set(name(), SecretValue::new(KEY)))
             .expect("the store answers")
@@ -632,6 +635,7 @@ mod tests {
 
     #[test]
     fn a_denial_leaves_the_record_alone_and_the_next_answer_says_it_recovered() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let (secrets, flaky) = flaky_secrets();
         drive(flaky.set(name(), SecretValue::new(KEY)))
             .expect("the store answers")
@@ -663,6 +667,7 @@ mod tests {
 
     #[test]
     fn a_removal_the_store_refuses_keeps_the_record() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let (secrets, flaky) = flaky_secrets();
         let mut reader = recorded();
         flaky.deny(true);
@@ -673,6 +678,7 @@ mod tests {
 
     #[test]
     fn an_open_that_fails_is_asked_again_and_not_remembered() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let opens = Arc::new(AtomicUsize::new(0));
         let store = Arc::new(MemorySecretStore::new());
         let secrets = {
@@ -725,6 +731,7 @@ mod tests {
 
     #[test]
     fn no_keychain_service_keeps_keys_in_memory_and_drops_the_record() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let secrets = Secrets::opening(|| Err(OpenFailure::NoService));
         let mut reader = recorded();
         assert!(reader.key_saved(Provider::OpenAi));
@@ -742,6 +749,7 @@ mod tests {
     /// it again, whether or not a keyring is running by then.
     #[test]
     fn a_key_held_until_quit_is_not_saved_across_a_launch() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let secrets = Secrets::opening(|| Err(OpenFailure::NoService));
         let mut reader = ReaderPrefs::default();
         drive(secrets.set(name(), SecretValue::new(KEY)))
@@ -780,6 +788,7 @@ mod tests {
 
     #[test]
     fn a_keyring_that_starts_later_takes_the_next_key_and_it_stays_saved() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let (secrets, ring, up) = late_keyring();
         assert_eq!(held(&secrets), None);
         assert_eq!(secrets.kept_in(), KeptIn::Session);
@@ -798,6 +807,7 @@ mod tests {
     /// Switching stores with a key in memory would lose it, so it stays there until quit.
     #[test]
     fn a_key_already_in_memory_stays_there_when_a_keyring_starts() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let (secrets, ring, up) = late_keyring();
         drive(secrets.set(name(), SecretValue::new(KEY)))
             .expect("answers")
@@ -810,6 +820,7 @@ mod tests {
 
     #[test]
     fn what_a_session_only_store_cannot_keep_is_not_in_the_record_at_load() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let mut reader = recorded();
         reader.chatgpt_signin = Some(ChatGptSignIn {
             account: "ada@example.test".into(),
@@ -828,6 +839,7 @@ mod tests {
     /// use at load, on the record alone (no store is opened here).
     #[test]
     fn one_saved_key_and_nothing_in_use_is_adopted_at_load() {
+        let _leaks = crate::leak_check::watch(&["sk-ant-0000", "sk-test-000000000000"]);
         let mut reader = recorded();
         assert_eq!(reader.provider, Provider::NotConnected);
         at_load(&mut reader);
@@ -856,6 +868,7 @@ mod tests {
     /// in use after the next (the window's own): the 18 Dec 2026 update, from the real file.
     #[test]
     fn the_adopted_provider_survives_the_loads_that_follow_the_first() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let name = "key_state_adopt_every_load";
         let _root = delu_doc::app_dirs::reset_test_root(name);
         crate::settings::clear_prefs_for_test();
@@ -880,6 +893,7 @@ mod tests {
     /// Two set up and none in use: Delu never picks between providers itself.
     #[test]
     fn two_saved_keys_and_nothing_in_use_are_left_for_the_person_at_load() {
+        let _leaks = crate::leak_check::watch(&["sk-ant-0000", "sk-test-000000000000"]);
         let mut reader = recorded();
         reader.set_key_hint(Provider::Anthropic, Some(key_hint_for("sk-ant-0000")));
         at_load(&mut reader);
@@ -900,6 +914,7 @@ mod tests {
     /// A debug run shares its file with a release build and leaves that build's record alone.
     #[test]
     fn a_dropped_record_stays_dropped_through_the_loads_that_follow_the_first() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let name = "key_state_drop_every_load";
         let _root = delu_doc::app_dirs::reset_test_root(name);
         let file = crate::store::Store::settings_dir().join("preferences.json");
@@ -927,6 +942,7 @@ mod tests {
 
     #[test]
     fn the_saved_file_of_a_session_only_run_drops_the_record_on_load() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let name = "key_state_load";
         let _root = delu_doc::app_dirs::reset_test_root(name);
         crate::settings::clear_prefs_for_test();
@@ -988,6 +1004,7 @@ mod tests {
 
     #[test]
     fn changes_that_change_nothing_are_not_changes() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         let reader = recorded();
         let same = [RecordChange::Hint {
             name: name().to_owned(),
@@ -1058,6 +1075,7 @@ mod tests {
 
     #[test]
     fn a_refusal_the_graph_meets_holds_the_reader_and_the_graph_for_ten_minutes() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         crate::clock::set_unix_ms(T0);
         let (_secrets, flaky, (reader_hold, reader_src), (graph_hold, graph_src)) = two_callers();
         flaky.deny(true);
@@ -1083,6 +1101,7 @@ mod tests {
 
     #[test]
     fn a_refusal_the_reader_meets_holds_the_graph_too() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         crate::clock::set_unix_ms(T0);
         let (_secrets, flaky, (reader_hold, reader_src), (graph_hold, graph_src)) = two_callers();
         flaky.deny(true);
@@ -1097,6 +1116,7 @@ mod tests {
 
     #[test]
     fn a_press_that_is_answered_clears_the_hold_for_every_caller() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         crate::clock::set_unix_ms(T0);
         let (secrets, flaky, (reader_hold, reader_src), (graph_hold, graph_src)) = two_callers();
         flaky.deny(true);
@@ -1125,6 +1145,7 @@ mod tests {
 
     #[test]
     fn a_new_key_or_a_sign_in_clears_the_hold() {
+        let _leaks = crate::leak_check::watch(&["sk-new-key-000000", "sk-test-000000000000"]);
         crate::clock::set_unix_ms(T0);
         let (secrets, flaky, (reader_hold, reader_src), _) = two_callers();
         flaky.deny(true);
@@ -1140,6 +1161,7 @@ mod tests {
 
     #[test]
     fn the_hold_is_per_credential_and_session_only() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         crate::clock::set_unix_ms(T0);
         let (secrets, flaky, (openai, openai_src), _) = two_callers();
         let other = KeyHold::for_choice(&secrets, &choice_for(Provider::Anthropic));
@@ -1160,6 +1182,7 @@ mod tests {
 
     #[test]
     fn a_hold_nobody_ends_lapses_after_a_day_and_keeps_its_first_moment() {
+        let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
         crate::clock::set_unix_ms(T0);
         let (_secrets, flaky, (hold, src), _) = two_callers();
         flaky.deny(true);

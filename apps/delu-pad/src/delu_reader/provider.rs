@@ -346,15 +346,17 @@ mod tests {
 
     #[test]
     fn a_key_picks_the_provider_kind_and_goes_into_the_credential_only() {
-        let t = target(&choice(Provider::OpenAi, Some("sk-test")))
+        let _leaks = crate::leak_check::watch(&["sk-made-up-0003"]);
+        let t = target(&choice(Provider::OpenAi, Some("sk-made-up-0003")))
             .unwrap()
             .unwrap();
         assert_eq!(t.kind, ProviderKind::OpenAi);
         assert!(
-            !format!("{:?}", choice(Provider::OpenAi, Some("sk-test"))).contains("sk-test"),
+            !format!("{:?}", choice(Provider::OpenAi, Some("sk-made-up-0003")))
+                .contains("sk-made-up-0003"),
             "Debug hides the key"
         );
-        assert!(!format!("{:?}", t.auth).contains("sk-test"));
+        assert!(!format!("{:?}", t.auth).contains("sk-made-up-0003"));
     }
 
     #[test]
@@ -377,6 +379,7 @@ mod tests {
 
     #[test]
     fn opencode_user_key_uses_the_console_kind_and_alpha_uses_go() {
+        let _leaks = crate::leak_check::watch(&["oc_sk_builtin", "oc_sk_test"]);
         let t = target(&choice(Provider::OpenCode, Some("oc_sk_test")))
             .unwrap()
             .unwrap();

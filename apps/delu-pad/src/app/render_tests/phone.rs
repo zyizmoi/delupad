@@ -3057,6 +3057,7 @@ fn phone_long_press_on_a_url_selects_instead_of_opening(cx: &mut TestAppContext)
 /// first as boxes running past the right edge (F10's guide subtitle).
 #[gpui::test]
 fn phone_surfaces_stay_inside_360(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let inside = |cx: &mut VisualTestContext, what: &'static str, sel: &'static str| {
         let b = cx

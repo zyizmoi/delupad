@@ -154,6 +154,9 @@ pub struct TextField {
     pub tab_events: bool,
     /// Shift+Enter breaks the line in a field whose Enter submits (a table's text cell).
     pub shift_newline: bool,
+    /// A screen reader is told of the field only while it has the keys: one drawn in a page it
+    /// reads otherwise (a caption in the note).
+    pub told_when_focused: bool,
     /// Draw no caret even when focused (a field that takes keys before it
     /// looks focused, like the emoji search).
     pub hide_caret: bool,
@@ -301,6 +304,7 @@ impl TextField {
             tab_events: false,
             shift_newline: false,
             hide_caret: false,
+            told_when_focused: false,
             ends_outside: false,
             selecting: false,
             pointer_hidden: false,
@@ -1229,7 +1233,9 @@ impl Render for TextField {
             // what a screen reader is told; a masked field never says what is in it, nor how long
             // it is
             .map(|d| {
-                if self.masked {
+                if self.told_when_focused && !self.focus.is_focused(window) {
+                    d.a11y_bare()
+                } else if self.masked {
                     d.role(Role::PasswordInput)
                         .aria_label(if self.text.is_empty() {
                             self.placeholder.clone()
@@ -1476,6 +1482,7 @@ mod undo_tests {
     /// saves the key hears it, whatever the field held.
     #[gpui::test]
     fn the_platforms_paste_reaches_the_key_hook(cx: &mut gpui::TestAppContext) {
+        let _leaks = crate::leak_check::watch(&["sk-pasted-1"]);
         let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
         let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
         let seen = got.clone();

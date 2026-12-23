@@ -207,6 +207,10 @@ mod tests {
             ("autosave.rs", "times what a save cost"),
             ("loading.rs", "logs what the listing cost"),
             ("app/frame_probe.rs", "times real frames"),
+            (
+                "app/render_tests/a11y.rs",
+                "what a screen reader costs, run by hand",
+            ),
             ("app/drag_bench.rs", "times real frames, run by hand"),
             (
                 "app/offscreen_capture.rs",
