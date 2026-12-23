@@ -3471,9 +3471,26 @@ impl Editor {
     /// Backspace at a list the Link or "+" key opened, with nothing typed for it: the character
     /// before the caret is the writer's own, so only the list closes, as Esc does.
     fn close_untyped_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.untyped_list() {
+            Some(UntypedList::Link) => {
+                self.mention_key(None, false, true, window, cx);
+            }
+            Some(UntypedList::Add) => {
+                self.slash = None;
+                cx.notify();
+            }
+            None => return false,
+        }
+        // Held, the key goes no further into the text.
+        crate::app::press_took(cx, window, crate::app::PressTook::Once);
+        true
+    }
+
+    /// The list the Link or "+" key opened, while nothing is typed for it.
+    fn untyped_list(&self) -> Option<UntypedList> {
         let at = self.core.sel.head;
         if !self.core.sel.is_collapsed() || self.core.in_block_mode() {
-            return false;
+            return None;
         }
         let here = |block, start| (block, start) == (at.block, at.offset);
         // A typed "@", "[[" or "/" stands before `start`; a key's list has nothing there.
@@ -3482,20 +3499,12 @@ impl Editor {
             .as_ref()
             .is_some_and(|m| here(m.block, m.start) && (m.label.is_some() || m.trigger == m.start))
         {
-            self.mention_key(None, false, true, window, cx);
-        } else if self
-            .slash
+            return Some(UntypedList::Link);
+        }
+        self.slash
             .as_ref()
             .is_some_and(|s| here(s.block, s.start) && s.trigger == s.start)
-        {
-            self.slash = None;
-            cx.notify();
-        } else {
-            return false;
-        }
-        // Held, the key goes no further into the text.
-        crate::app::press_took(cx, window, crate::app::PressTook::Once);
-        true
+            .then_some(UntypedList::Add)
     }
 
     fn on_backspace(&mut self, _: &k::Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -6279,7 +6288,17 @@ fn without_gone_pictures(blocks: Vec<Block>) -> Vec<Block> {
         .collect()
 }
 
+/// Which list a key opened: Link's, or "+".
+enum UntypedList {
+    Link,
+    Add,
+}
+
 impl EntityInputHandler for Editor {
+    fn backspace_is_a_command(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.untyped_list().is_some()
+    }
+
     /// A paste the platform delivers itself (the web's `paste` event), read as ⌘V reads one.
     /// Shift held with ⌘ or Ctrl is 粘贴为纯文本.
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
@@ -6488,7 +6507,7 @@ impl EntityInputHandler for Editor {
         {
             return;
         }
-        // A soft keyboard's Backspace is a replace with nothing, ending at the caret.
+        // A web keyboard's Backspace can be a replace with nothing, ending at the caret.
         if text.is_empty()
             && let Some(r) = range.as_ref()
             && !r.is_empty()

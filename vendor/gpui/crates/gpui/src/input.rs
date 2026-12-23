@@ -114,6 +114,11 @@ pub trait EntityInputHandler: 'static + Sized {
     ) {
     }
 
+    /// See [`InputHandler::backspace_is_a_command`] for details
+    fn backspace_is_a_command(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+
     /// See [`InputHandler::text_length_utf16`] for details
     fn text_length_utf16(
         &mut self,
@@ -278,6 +283,11 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
         self.view.update(cx, |view, cx| {
             view.set_selected_text_range(range_utf16, window, cx)
         })
+    }
+
+    fn backspace_is_a_command(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        self.view
+            .update(cx, |view, cx| view.backspace_is_a_command(window, cx))
     }
 
     fn element_bounds(&mut self, _window: &mut Window, _cx: &mut App) -> Option<Bounds<Pixels>> {

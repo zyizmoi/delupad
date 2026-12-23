@@ -2756,6 +2756,13 @@ pub trait InputHandler: 'static {
     ) {
     }
 
+    /// delu: ime-backspace — whether Backspace at the caret would act on something other than the
+    /// text before it now (close a list, say). A soft keyboard's delete is then sent on as the
+    /// key instead of being applied to the text. See [`crate::ImeOutcome::Backspace`].
+    fn backspace_is_a_command(&mut self, _window: &mut Window, _cx: &mut App) -> bool {
+        false
+    }
+
     /// Get the bounds of the focused text element in window coordinates, if known.
     ///
     /// This is the pull counterpart to the [`PlatformWindow::update_ime_position`]

@@ -1740,6 +1740,7 @@ const HUD: (f32, f32) = (344., 170.);
 
 /// The block whose text holds `needle`: any text unit but the title, headings
 /// included (the kind matrix needs them).
+#[track_caller]
 fn block_with_text(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -1758,8 +1759,9 @@ fn block_with_text(
                         .is_some_and(|t| t.text.contains(needle))
             })
             .map(|u| u.id)
-            .expect("a block with the run")
+            .ok_or_else(|| format!("{:#?}", e.core.doc.blocks))
     })
+    .unwrap_or_else(|note| panic!("no line in sight holds {needle:?}: {note}"))
 }
 
 /// The drop's text built from the stable paragraph and the run at `at`, with

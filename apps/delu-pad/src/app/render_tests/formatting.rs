@@ -1492,13 +1492,18 @@ fn the_plus_button_adds_its_line_only_with_the_choice(cx: &mut TestAppContext) {
     use crate::editor::menus::SlashKind;
     use crate::model::BlockKind;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    // the note's title is its file's name, over a divider that takes no writing
     for (text, at) in [
         ("# Alpha\n\n```\ncode\n```\n", "code"),
-        ("# Alpha\n", "Alpha"),
+        ("***\n", "Parking"),
     ] {
         let (ws, cx) = open_with_text(cx, text);
         draw(cx, &ws, (390., 844.));
-        let block = block_with_text(&ws, cx, at);
+        let block = if at == "code" {
+            block_with_text(&ws, cx, at)
+        } else {
+            crate::editor::core::TITLE
+        };
         let was = note_markdown_of(&ws, cx);
         let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
         let lines = |cx: &mut VisualTestContext| ed.read_with(cx, |e, _| e.core.units().len());
