@@ -825,6 +825,14 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// delu: a11y-nested-nodes — no node is made up for this element or a clickable one inside it.
+    /// For content whose words and presses are told to a screen reader some other way; an element
+    /// with a role of its own keeps its node.
+    fn a11y_bare(mut self) -> Self {
+        self.interactivity().aria.bare = true;
+        self
+    }
+
     /// Assign this element to a group of elements that can be styled together
     fn group(mut self, group: impl Into<SharedString>) -> Self {
         self.interactivity().group = Some(group.into());
@@ -2090,6 +2098,8 @@ impl Element for Div {
             Some(accesskit::Role::GenericContainer) => None,
             Some(role) => Some(role),
             None if self.interactivity.aria.modal => Some(accesskit::Role::Dialog),
+            // delu: a11y-nested-nodes — a bare element gets none made up for it either.
+            None if self.interactivity.aria.bare => None,
             // delu: a11y-names — a clickable element with no role gets a node, which becomes a
             // button if it turns out to have a name (its label, its fallback or the text in it).
             None => self
@@ -2308,6 +2318,8 @@ pub(crate) struct AriaProperties {
     pub(crate) disabled: bool,
     pub(crate) live: Option<accesskit::Live>,
     pub(crate) modal: bool,
+    // delu: a11y-nested-nodes
+    pub(crate) bare: bool,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -2632,11 +2644,17 @@ impl Interactivity {
                                 .field
                                 .as_ref()
                                 .map(|name| window.a11y.nodes.set_field(Some(name.clone())));
+                            // delu: a11y-nested-nodes
+                            let bare = self.aria.bare.then(|| window.a11y.nodes.set_bare(true));
                             let result = window.with_element_opacity(style.opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
                             if let Some(outer) = outer {
                                 window.a11y.nodes.set_field(outer);
+                            }
+                            // delu: a11y-nested-nodes
+                            if let Some(bare) = bare {
+                                window.a11y.nodes.set_bare(bare);
                             }
                             (result, element_state)
                         },

@@ -9314,9 +9314,20 @@ impl Window {
     /// delu: a11y-names — for tests: a screen reader's press on a node.
     #[cfg(any(test, feature = "test-support"))]
     pub fn a11y_press_for_test(&mut self, node: accesskit::NodeId, cx: &mut App) {
+        self.a11y_act_for_test(node, accesskit::Action::Click, cx);
+    }
+
+    /// delu: a11y-nested-nodes — for tests: a screen reader's request of a node.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn a11y_act_for_test(
+        &mut self,
+        node: accesskit::NodeId,
+        action: accesskit::Action,
+        cx: &mut App,
+    ) {
         self.handle_a11y_action(
             accesskit::ActionRequest {
-                action: accesskit::Action::Click,
+                action,
                 target_tree: accesskit::TreeId::ROOT,
                 target_node: node,
                 data: None,
