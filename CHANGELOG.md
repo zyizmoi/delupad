@@ -24,7 +24,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   **New** beside a note or folder say which one.
 - **Delu Sync has a way out when it stops for good** (sync is still off in the builds
   given out). Where the server holds a key or a copy of your library that none of your devices made,
-  **Start over…** beside Sync now makes a new synced copy from this device's notes.
+  or nothing your other devices send can be read from it, **Start over…** beside Sync now makes a
+  new synced copy from this device's notes.
   It says first what is deleted and what stays, deletes nothing until you have kept the
   new recovery key, and the other devices are offered **Add this device again**.
 
@@ -42,6 +43,7 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   given out). A change that cannot be read is left out, and a file that is missing on your
   sync server stays as it is on each device; the sync card says so once. A device that
   sent such a thing can still be removed, and server errors are told in plain words.
+  When nothing your other devices send can be read, the card says that instead of "Synced".
 - **Delu Sync knows which device made each change** (sync is still off in the builds
   given out), and a change that no device signed is not taken. A new device catches
   up on a long history far sooner, also on a slow connection. A library synced by a

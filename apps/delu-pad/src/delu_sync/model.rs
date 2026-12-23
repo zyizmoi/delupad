@@ -183,7 +183,8 @@ impl CardLine {
                 name: first.rsplit('/').next().unwrap_or(first).to_owned(),
                 count: report.missing.len(),
             })
-        } else if report.unread {
+        } else if report.unread && !report.nothing_read {
+            // With nothing arriving, the card's status says that instead.
             Some(Self::Unread)
         } else {
             report.came_back.then_some(Self::CameBack)

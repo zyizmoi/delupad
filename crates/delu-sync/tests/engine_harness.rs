@@ -131,6 +131,8 @@ enum Bend {
     AllAbsent,
     /// Honest, but never more than one entry: the client asks again each time.
     OneByOne,
+    /// These two are said to be missing, and the rest is honest.
+    Gone([BlobId; 2]),
 }
 
 impl Bend {
@@ -169,6 +171,13 @@ impl Bend {
             }
             Self::AllAbsent => entries.iter_mut().for_each(|e| e.1 = None),
             Self::OneByOne => entries.truncate(1),
+            Self::Gone(lost) => {
+                for entry in &mut entries {
+                    if lost.iter().any(|blob| entry.0 == blob.as_bytes()) {
+                        entry.1 = None;
+                    }
+                }
+            }
             _ => {}
         }
         let mut out = Vec::new();

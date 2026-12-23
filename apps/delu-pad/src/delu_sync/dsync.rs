@@ -1138,9 +1138,9 @@ pub(crate) enum DeluFailure {
     /// The server sent a key that no device this one trusts signed. Syncing
     /// stays stopped until the person has seen to the server.
     UncheckedKey,
-    /// The server sent a change that no device signed, or not in these
-    /// bytes. Syncing stays stopped until the person has seen to the server.
-    UnsignedChange,
+    /// What the other devices last sent cannot be read, so none of it is
+    /// arriving. Rounds go on, and end this when one of theirs reads again.
+    NothingReadable,
     /// The server's copy to start from after a removal is not one the devices
     /// made. Syncing stays stopped until the person has seen to the server.
     RootRefused,
@@ -1179,7 +1179,7 @@ impl DeluFailure {
             | Self::DamagedState
             | Self::UpdateNeeded
             | Self::UncheckedKey
-            | Self::UnsignedChange
+            | Self::NothingReadable
             | Self::RootRefused
             | Self::LeftOut
             | Self::NewSigner => true,
@@ -1253,8 +1253,8 @@ impl DeluFailure {
                 "This server sent a key that Delupad could not check, so syncing stopped. Your notes are unchanged. Check the server address, or ask whoever runs the server."
                     .to_owned()
             }
-            Self::UnsignedChange => {
-                "Syncing stopped: your server sent a change that can't be traced to one of your devices. Your notes are unchanged. Check the server address, or ask whoever runs the server."
+            Self::NothingReadable => {
+                "Your other devices' changes cannot be read from this sync server. Your notes here are unchanged. Check the server address, or ask whoever runs the server."
                     .to_owned()
             }
             Self::RootRefused => {
@@ -1372,7 +1372,6 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         EngineError::Port(_) => DeluFailure::Unreachable,
         EngineError::BadState => DeluFailure::DamagedState,
         EngineError::Rollback => DeluFailure::ServerWentBack,
-        EngineError::UnsignedChange => DeluFailure::UnsignedChange,
         EngineError::NotListed => DeluFailure::Other("Sync once, then remove the device.".into()),
         EngineError::RecoveryKeyDiffers { .. } => DeluFailure::Other(error.to_string()),
         EngineError::UnnamedDevices => DeluFailure::Other(
@@ -1430,7 +1429,7 @@ pub(crate) fn retry_edit_at(
         | DeluFailure::ServerWentBack
         | DeluFailure::UnknownDevice
         | DeluFailure::UncheckedKey
-        | DeluFailure::UnsignedChange
+        | DeluFailure::NothingReadable
         | DeluFailure::RootRefused
         | DeluFailure::LeftOut
         | DeluFailure::NewSigner
@@ -3355,9 +3354,7 @@ mod flow_tests {
             )),
             DeluFailure::NewSigner
         );
-        let unsigned = delu_sync::engine::EngineError::UnsignedChange;
-        assert_eq!(failure_of_engine(&unsigned), DeluFailure::UnsignedChange);
-        assert!(DeluFailure::UnsignedChange.needs_you());
+        assert!(DeluFailure::NothingReadable.needs_you());
         // A copy the devices did not make needs the person, and what only the
         // log can use is not put on the screen.
         let refused = failure_of_engine(&delu_sync::engine::EngineError::RootRefused);
@@ -3375,7 +3372,7 @@ mod flow_tests {
             DeluFailure::UnknownDevice,
             DeluFailure::ServerWentBack,
             DeluFailure::UncheckedKey,
-            DeluFailure::UnsignedChange,
+            DeluFailure::NothingReadable,
             DeluFailure::LeftOut,
             DeluFailure::NewSigner,
         ] {

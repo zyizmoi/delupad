@@ -147,10 +147,6 @@ pub enum EngineError {
     },
     /// The server sent a change that no signature holds for: it does not say
     /// which device made it (§7.2). Nothing was applied or sent.
-    #[error(
-        "Syncing stopped: your server sent a change that can't be traced to one of your devices. Your notes are unchanged. Check the server address, or ask whoever runs the server."
-    )]
-    UnsignedChange,
     /// A device that stays sent a change from a newer version, so the copy a
     /// removal starts from would be missing it. Nothing was removed.
     #[error("Update Delupad, then remove the device.")]
@@ -315,6 +311,12 @@ pub struct SyncState {
     /// One was newly left out, and no round has said so yet.
     #[serde(default)]
     pub unread: bool,
+    /// Changes of other devices left out since one of theirs was last read.
+    #[serde(default)]
+    pub unread_in_a_row: usize,
+    /// A change of another device has been read here.
+    #[serde(default)]
+    pub read_theirs: bool,
     /// Files whose content the server did not have, each with its hash.
     #[serde(default)]
     pub missing: BTreeMap<String, String>,
@@ -340,6 +342,8 @@ impl Default for SyncState {
             skipped: BTreeSet::new(),
             skipped_at: String::new(),
             unread: false,
+            unread_in_a_row: 0,
+            read_theirs: false,
             missing: BTreeMap::new(),
         }
     }
@@ -605,6 +609,18 @@ fn named_heads(graph: &BTreeMap<String, GraphManifest>, heads: &[String]) -> Vec
         .collect()
 }
 
+/// A root the server hands over that carries no signature, does not open or
+/// does not read is refused like any other that is not the record's: without
+/// it there is no history to follow.
+fn refused_root(error: EngineError) -> EngineError {
+    match error {
+        EngineError::Manifest(ManifestError::UnknownVersion(_))
+        | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_)) => error,
+        EngineError::Manifest(_) | EngineError::Crypto(_) => EngineError::RootRefused,
+        error => error,
+    }
+}
+
 /// Whether this is one change or blob the server does not have or that cannot
 /// be opened: a problem of that change or file, never of the round. Bytes from
 /// a newer version are not: they say to update.
@@ -612,7 +628,7 @@ fn is_unreadable(error: &EngineError) -> bool {
     match error {
         EngineError::Manifest(ManifestError::UnknownVersion(_))
         | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_)) => false,
-        EngineError::UnsignedChange | EngineError::Manifest(_) | EngineError::Crypto(_) => true,
+        EngineError::Manifest(_) | EngineError::Crypto(_) => true,
         EngineError::Client(ClientError::Rejected { status, code, .. }) => {
             *status == 404 && code == "not_found"
         }
@@ -685,6 +701,10 @@ pub struct RoundReport {
     pub came_back: bool,
     /// A change could not be read and was left out. Said once.
     pub unread: bool,
+    /// Nothing of the other devices is arriving: the changes they sent last
+    /// cannot be read. Unlike `unread`, said by every round until one of
+    /// theirs is read again. One bad change after good ones is not this.
+    pub nothing_read: bool,
     /// Files whose content the server does not have, not said before. Each was
     /// left as it is here.
     pub missing: Vec<String>,
@@ -1680,7 +1700,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let signed = match split_change(sealed) {
             Ok(signed) => signed,
             Err(error @ delu_crypt::Error::UnknownVersion(_)) => return Err(error.into()),
-            Err(_) => return Err(EngineError::UnsignedChange),
+            Err(_) => return Err(delu_crypt::Error::BadSignature.into()),
         };
         // What it is, as its header says: the seal binds that, so nothing
         // else opens.
@@ -1707,7 +1727,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         match verify_change(bytes, self.session.vault_id, blob_id) {
             Ok(_) => Ok(true),
             Err(delu_crypt::Error::UnknownVersion(_)) => Ok(false),
-            Err(_) => Err(EngineError::UnsignedChange),
+            Err(_) => Err(delu_crypt::Error::BadSignature.into()),
         }
     }
 
@@ -2023,6 +2043,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut unverified = seen;
         let mut last = None;
         let mut behind = Vec::new();
+        let (mut taken, mut retried) = (Vec::new(), Vec::new());
         // Feed guard (RC7/RM11): a page whose next_cursor revisits any
         // cursor already seen this round (including a two-cycle) fails
         // the round promptly instead of holding it open.
@@ -2104,7 +2125,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                             .take_change(&blob_text, state, &mut graph, passed_over)
                             .await?
                         {
-                            Took::Done => {}
+                            Took::Done => taken.push(blob_text.clone()),
                             Took::Behind => behind.push(blob_text.clone()),
                             Took::Newer => {
                                 stopped = true;
@@ -2147,7 +2168,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     .take_change(&id, state, &mut graph, passed_over)
                     .await?
                 {
-                    Took::Done => {}
+                    Took::Done => retried.push(id),
                     Took::Behind => behind.push(id),
                     Took::Newer => {
                         state.skipped.insert(id);
@@ -2177,6 +2198,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         drop_unfoldable(&mut graph, &mut state.skipped, whole);
         state.manifest_ids.retain(|id| !state.skipped.contains(id));
         state.unread |= state.skipped.iter().any(|id| !left_before.contains(id));
+        // What was read again is older than what is new, so it counts first.
+        self.count_theirs(state, &graph, retried.iter().chain(&taken));
         Ok(Pulled {
             again,
             graph,
@@ -2188,6 +2211,29 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             new_history,
             behind,
         })
+    }
+
+    /// Counts, in the order given, what was read and what was left out of the
+    /// other devices' changes (see [`RoundReport::nothing_read`]).
+    fn count_theirs<'a>(
+        &self,
+        state: &mut SyncState,
+        graph: &BTreeMap<String, GraphManifest>,
+        ids: impl Iterator<Item = &'a String>,
+    ) {
+        let own = self.session.identity.fingerprint();
+        for id in ids {
+            match graph.get(id) {
+                Some(node) if node.signer != own => {
+                    state.unread_in_a_row = 0;
+                    state.read_theirs = true;
+                }
+                None if state.skipped.contains(id) => {
+                    state.unread_in_a_row = state.unread_in_a_row.saturating_add(1);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Drops the kept copies of these manifests.
@@ -2246,10 +2292,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let switching = state.history < start.epoch;
         let id = start.root.blob_id.to_string();
         if switching && !graph.contains_key(&id) {
-            let sealed = self.ensure_sealed(start.root.blob_id).await?;
+            let sealed = self
+                .ensure_sealed(start.root.blob_id)
+                .await
+                .map_err(refused_root)?;
             let node = self
                 .decode_manifest_refetch(start.root.blob_id, &sealed)
-                .await?;
+                .await
+                .map_err(refused_root)?;
             graph.insert(id.clone(), node);
             state.manifest_ids.push(id.clone());
         }
@@ -2330,6 +2380,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         state.missing.clear();
+        // What could not be read of the old history is gone with it.
+        state.unread_in_a_row = 0;
         state.manifest_ids.retain(|id| graph.contains_key(id));
         state.history = start.epoch;
         state.head = Some(start.root.blob_id.to_string());
@@ -3182,6 +3234,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let heads = self.fold_settled(&mut scratch, &mut graph).await?.heads;
         state.unread |= scratch.skipped.difference(&state.skipped).next().is_some();
         state.skipped = scratch.skipped;
+        state.unread_in_a_row = scratch.unread_in_a_row;
+        state.read_theirs |= scratch.read_theirs;
         state.missing.clear();
         // What a returned device wrote while it was let back in stays: a server
         // that went back cannot tell it from what was written before.
@@ -3867,6 +3921,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .collect();
         report.came_back = std::mem::take(&mut state.came_back);
         report.unread = std::mem::take(&mut state.unread);
+        // One bad change after good ones is only left out.
+        report.nothing_read = state.unread_in_a_row > usize::from(state.read_theirs);
         let mut kept = if again {
             BTreeMap::new()
         } else {

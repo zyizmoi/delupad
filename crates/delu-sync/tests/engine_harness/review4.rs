@@ -361,6 +361,11 @@ fn a_device_shown_a_removal_by_the_removed_one_can_get_back() {
     assert!(matches!(w.round(2), Err(EngineError::Rollback)));
     let merged = w.merge(2);
     assert!(merged.is_ok(), "the tablet is stuck: {merged:?}");
+    // And it has stopped holding the removal against the laptop.
+    w.write(2, "after.md", "from the tablet\n");
+    w.round(2).expect("sends");
+    w.round(0).expect("the laptop is still in");
+    assert_eq!(w.read(0, "after.md"), "from the tablet\n");
 }
 
 /// The same with a device list: one that is no envelope at all, and one that
@@ -523,4 +528,107 @@ fn both_texts_are_kept_once_however_often_it_is_looked_at_again() {
         assert_eq!(w.all_text(2), kept, "{two_at_once}");
         assert_eq!(w.all_text(0), kept, "{two_at_once}");
     }
+}
+
+/// The new history keeps the last good version of a file whose content the
+/// server lost, or leaves it out. A device that holds the newer one does not
+/// take that for an edit or a deletion.
+#[test]
+fn a_newer_copy_is_not_replaced_by_what_the_new_history_could_still_read() {
+    let mut w = World::new(3);
+    w.write(0, "old.md", "first\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    w.write(1, "old.md", "second\n");
+    w.write(1, "new.md", "only the phone and tablet have this\n");
+    w.round(1).expect("sends");
+    w.round(2).expect("reads");
+    // The server loses what the phone sent.
+    let held = w.saved_state(2)["snapshot"].clone();
+    let lost =
+        ["old.md", "new.md"].map(|path| held[path]["b"][0].as_str().unwrap().parse().unwrap());
+    {
+        let mut server = w.h.server.lock().unwrap();
+        server.bend = Some(Bend::Gone(lost));
+        server.served.extend(lost.map(|blob| (blob, None)));
+    }
+    w.remove(0, 1).expect("removed");
+    w.round(2).expect("follows");
+    assert!(w.all_text(2).contains("second"), "{:?}", w.all_text(2));
+    assert!(
+        w.all_text(2).contains("only the phone"),
+        "{:?}",
+        w.all_text(2)
+    );
+}
+
+/// One change nobody can read, after good ones, is left out and said once. It
+/// does not mean nothing is arriving.
+#[test]
+fn one_bad_change_among_good_ones_is_only_left_out() {
+    let mut w = World::new(3);
+    w.write(0, "top.md", "start\n");
+    w.round(0).expect("sends");
+    for device in [1, 2] {
+        w.round(device).expect("reads");
+    }
+    w.write(1, "theirs.md", "good\n");
+    w.round(1).expect("sends");
+    w.round(2).expect("reads a good one");
+    w.send_by_hand(
+        1,
+        BlobId::from_bytes([81; 16]),
+        Kind::Manifest,
+        b"not a manifest",
+    );
+    let report = w.report(2);
+    assert!(report.unread && !report.nothing_read, "{report:?}");
+    assert!(!w.report(2).nothing_read, "nor later");
+}
+
+/// A server none of whose new changes from the others can be read is not a
+/// healthy one: every round says so, until one of theirs is read again.
+#[test]
+fn a_server_none_of_whose_changes_can_be_read_is_said_every_round() {
+    let mut w = World::new(2);
+    w.write(1, "theirs.md", "good\n");
+    w.round(1).expect("sends");
+    w.round(0).expect("reads a good one");
+    for id in [82, 83] {
+        w.send_by_hand(
+            1,
+            BlobId::from_bytes([id; 16]),
+            Kind::Manifest,
+            b"not a manifest",
+        );
+    }
+    assert!(w.report(0).nothing_read);
+    assert!(w.report(0).nothing_read, "and on an idle round");
+    // Its own words still go out meanwhile, over what it holds.
+    w.write(0, "mine.md", "sent all the same\n");
+    assert!(w.report(0).nothing_read);
+    w.write(1, "theirs.md", "good\nand again\n");
+    w.round(1).expect("sends");
+    assert!(!w.report(0).nothing_read, "arriving again");
+    assert_eq!(w.read(0, "theirs.md"), "good\nand again\n");
+    assert_eq!(w.read(1, "mine.md"), "sent all the same\n");
+}
+
+/// A device added a moment ago is read at once: nothing flashes.
+#[test]
+fn a_device_added_a_moment_ago_is_not_taken_for_an_unreadable_one() {
+    let mut w = World::new(3);
+    w.write(0, "top.md", "start\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    // Also under a key the reader does not have yet.
+    w.remove(0, 1).expect("removed");
+    let added = w.add(0);
+    w.write(added, "new.md", "from the new one\n");
+    w.round(added).expect("sends");
+    let report = w.report(2);
+    assert!(!report.unread && !report.nothing_read, "{report:?}");
+    assert_eq!(w.read(2, "new.md"), "from the new one\n");
 }

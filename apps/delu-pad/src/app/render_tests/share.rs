@@ -1173,7 +1173,7 @@ fn a_share_link_still_opens_after_start_over(cx: &mut TestAppContext) {
         p.delu_vault_id = old.to_string();
         p.delu_vault_origin = rig.origin.clone();
     });
-    set_stop(Some(DeluFailure::UnsignedChange), &root);
+    set_stop(Some(DeluFailure::NothingReadable), &root);
     rig.ws.update(cx, |w, _| {
         w.sync.native.delu_ports = Some(Ports {
             http: rig.wire.clone(),

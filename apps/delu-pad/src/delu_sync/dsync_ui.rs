@@ -565,7 +565,7 @@ impl Workspace {
             let extra = match &stop {
                 Some(
                     DeluFailure::UncheckedKey
-                    | DeluFailure::UnsignedChange
+                    | DeluFailure::NothingReadable
                     | DeluFailure::RootRefused,
                 ) => Some(
                     Button::outline("delu-start-over")
@@ -616,16 +616,12 @@ impl Workspace {
                                 .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
                                 .disabled(busy || p.delu_paused)
                                 .on_click(cx.listener(|w, _, _, cx| {
-                                    // An unchecked key or change stops the rounds
+                                    // An unchecked key or copy stops the rounds
                                     // Delupad starts itself; the person may have seen
                                     // to the server.
                                     if matches!(
                                         w.dsync_stop(),
-                                        Some(
-                                            DeluFailure::UncheckedKey
-                                                | DeluFailure::UnsignedChange
-                                                | DeluFailure::RootRefused
-                                        )
+                                        Some(DeluFailure::UncheckedKey | DeluFailure::RootRefused)
                                     ) {
                                         w.sync.native.delu_stopped = false;
                                     }
@@ -2940,6 +2936,12 @@ impl Workspace {
                 let waiting = report
                     .pending_push
                     .then(|| super::dsync::failure_of_refusal(report.refusal.as_ref()));
+                // Nor while nothing of the other devices can be read.
+                let unreadable = report.nothing_read.then_some(DeluFailure::NothingReadable);
+                let told = match &waiting {
+                    Some(why) if why.needs_you() => waiting.clone(),
+                    _ => unreadable.or_else(|| waiting.clone()),
+                };
                 if let Some(why) = &waiting {
                     let (next, failures) =
                         super::dsync::retry_edit_at(why, n.delu_failures, crate::time::now_ms());
@@ -2958,17 +2960,16 @@ impl Workspace {
                 n.delu_failed = if unknown {
                     Some(DeluFailure::UpdateNeeded.sentence(""))
                 } else {
-                    waiting
-                        .as_ref()
+                    told.as_ref()
                         .map(|why| why.sentence(&prefs::get().delu_host()))
                 };
-                if let Some(why) = n.delu_failed.clone().filter(|_| waiting.is_some()) {
+                if let Some(why) = n.delu_failed.clone().filter(|_| told.is_some()) {
                     self.sync.status = Status::Failed(why);
                 } else if !unknown {
                     let _ = prefs::update(|q| q.delu_last_sync_secs = at);
                     self.sync.status = Status::Synced(at);
                 }
-                self.dsync_after_round(unknown, waiting, cx);
+                self.dsync_after_round(unknown, told, cx);
                 if report.pulled > 0 || !report.clashes.is_empty() {
                     self.entries.set(self.store.list());
                     self.sort();
@@ -2996,7 +2997,6 @@ impl Workspace {
                         | DeluFailure::ServerWentBack
                         | DeluFailure::UnknownDevice
                         | DeluFailure::UncheckedKey
-                        | DeluFailure::UnsignedChange
                         | DeluFailure::RootRefused
                         | DeluFailure::LeftOut
                         | DeluFailure::NewSigner

@@ -117,6 +117,10 @@ impl Case {
             self.summarised.insert(d);
         }
         self.said |= result.as_ref().is_ok_and(|report| report.came_back);
+        assert!(
+            !result.as_ref().is_ok_and(|report| report.nothing_read),
+            "an honest server is never unreadable"
+        );
         if let Err(error) = &result {
             self.log.push(format!("round {d}: {error:?}"));
             assert!(
