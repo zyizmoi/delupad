@@ -1169,6 +1169,12 @@ fn dsync_offscreen() {
 #[test]
 #[ignore = "a picture tool, not a check: run it with cargo xtask shot ai-settings"]
 fn ai_settings_offscreen() {
+    let _leaks = crate::leak_check::watch(&[
+        "sk-ant-test-0000",
+        "sk-failed-save-7777",
+        "sk-openai-0000000000",
+        "sk-test-000000000",
+    ]);
     use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
     let Some(out_raw) = std::env::var("AI_SHOT").ok() else {
         return;
@@ -1584,6 +1590,7 @@ fn ai_settings_offscreen() {
 #[test]
 #[ignore = "a picture tool, not a check: run it with cargo xtask shot tone-sheet"]
 fn tone_sheet_offscreen() {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_reader::state::{Card, CoreKind};
     use delu_annot::{Anchor, Annotation, Author, Kind};
 

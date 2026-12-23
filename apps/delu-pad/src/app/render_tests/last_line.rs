@@ -176,6 +176,7 @@ fn case(cx: &mut TestAppContext, ai: Ai, similar_on: bool, want: &[&str]) {
 /// comparing on. The first-open card asks the same question before it says Delu finds them.
 #[gpui::test]
 fn the_empty_tensions_page_promises_only_what_delu_will_do(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     const WRITING: &str = "Delu looks for them while you write.";
     let _device = device(true, true);
     let (ws, cx) = library(cx, false);
@@ -228,26 +229,31 @@ fn the_empty_tensions_page_promises_only_what_delu_will_do(cx: &mut TestAppConte
 
 #[gpui::test]
 fn no_ai_and_no_similar_notes_offers_similar_notes(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     case(cx, Ai::None, false, &["cx-line-similar"]);
 }
 
 #[gpui::test]
 fn no_ai_with_similar_notes_on_offers_set_up(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     case(cx, Ai::None, true, &["cx-line-set-up"]);
 }
 
 #[gpui::test]
 fn ai_on_with_similar_notes_on_has_no_line(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     case(cx, Ai::On, true, &[]);
 }
 
 #[gpui::test]
 fn ai_on_with_similar_notes_off_offers_both(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     case(cx, Ai::On, false, &["cx-line-both"]);
 }
 
 #[gpui::test]
 fn ai_off_with_similar_notes_on_offers_turn_on(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     for way in [Off::AgreeRow, Off::CompareSwitch, Off::NotNow] {
         case(cx, Ai::Off(way), true, &["cx-line-agree"]);
     }
@@ -255,6 +261,7 @@ fn ai_off_with_similar_notes_on_offers_turn_on(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn ai_off_with_similar_notes_off_offers_both(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     case(cx, Ai::Off(Off::CompareSwitch), false, &["cx-line-both"]);
 }
 
@@ -345,6 +352,7 @@ fn set_up_waits_for_the_next_opening(cx: &mut TestAppContext) {
 /// Turn on with an AI and no yes yet: the sheet comes first. Not now changes nothing.
 #[gpui::test]
 fn turn_on_shows_the_sheet_first_and_not_now_leaves_both_off(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(false, false);
     let (ws, cx) = library(cx, true);
     connect(&ws, cx);
@@ -366,6 +374,7 @@ fn turn_on_shows_the_sheet_first_and_not_now_leaves_both_off(cx: &mut TestAppCon
 /// Turn on with both off switches both on, and a Tension kind switched off in More stays off.
 #[gpui::test]
 fn turn_on_with_both_off_switches_both_on(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(false, true);
     let (ws, cx) = library(cx, true);
     connect(&ws, cx);
@@ -391,6 +400,7 @@ fn turn_on_with_both_off_switches_both_on(cx: &mut TestAppContext) {
 /// place; a change in either fact brings the line that fits.
 #[gpui::test]
 fn the_cross_hides_the_line_until_a_fact_changes(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(true, true);
     let (ws, cx) = library(cx, true);
     settle(cx, &ws, WIDE);
@@ -419,6 +429,7 @@ fn the_cross_hides_the_line_until_a_fact_changes(cx: &mut TestAppContext) {
 /// line itself.
 #[gpui::test]
 fn one_fact_never_changes_the_other(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(true, true);
     let (ws, cx) = library(cx, true);
     connect(&ws, cx);
@@ -437,6 +448,7 @@ fn one_fact_never_changes_the_other(cx: &mut TestAppContext) {
 /// fetches at once.
 #[gpui::test]
 fn mobile_data_has_a_line_with_download_now(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(true, false);
     link::set_for_test(Link::Metered);
     let (ws, cx) = library(cx, true);
@@ -779,6 +791,7 @@ fn focused_card(cx: &mut VisualTestContext, ws: &Entity<Workspace>) -> Option<(S
 /// find changes its card where it stands and the list does not scroll.
 #[gpui::test]
 fn turn_on_sends_nothing_before_the_yes_then_one_look(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(true, true);
     let _model = Model::hand_in();
     let (ws, cx) = alike(cx);
@@ -827,6 +840,7 @@ fn turn_on_sends_nothing_before_the_yes_then_one_look(cx: &mut TestAppContext) {
 /// A look lights the cards it found something for, in the list, and the light goes.
 #[gpui::test]
 fn a_find_is_lit_where_it_stands(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(true, true);
     let _model = Model::hand_in();
     let (ws, cx) = alike(cx);
@@ -877,6 +891,7 @@ fn step(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
 /// The agree row switched off while the answer is on its way: nothing of it is shown.
 #[gpui::test]
 fn a_late_answer_after_switching_off_shows_nothing(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(true, true);
     let _model = Model::hand_in();
     let (ws, cx) = alike(cx);
@@ -907,6 +922,7 @@ fn a_late_answer_after_switching_off_shows_nothing(cx: &mut TestAppContext) {
 /// A call that fails is said at the foot, with its button, never in the line.
 #[gpui::test]
 fn a_failed_look_shows_only_at_the_foot(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(true, true);
     let _model = Model::hand_in();
     let (ws, cx) = alike(cx);
@@ -930,6 +946,7 @@ fn a_failed_look_shows_only_at_the_foot(cx: &mut TestAppContext) {
 /// back.
 #[gpui::test]
 fn set_up_looks_at_the_note_once_on_the_way_back(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = device(true, true);
     let _model = Model::hand_in();
     let (ws, cx) = alike(cx);
@@ -953,6 +970,7 @@ fn set_up_looks_at_the_note_once_on_the_way_back(cx: &mut TestAppContext) {
 /// Never two lines, also while the download runs, waits or has failed.
 #[gpui::test]
 fn never_two_lines_in_any_state_of_the_download(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     use crate::delu_sync::EmbedPhase;
     use crate::delu_sync::link::Wait;
     let _device = device(true, false);
@@ -1072,6 +1090,7 @@ fn in_an_empty_list_the_chosen_chip_has_the_keys(cx: &mut TestAppContext) {
 /// keys: one Enter returns to the note.
 #[gpui::test]
 fn after_the_yes_or_not_now_back_to_note_has_the_keys(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     use crate::delu_consent::{Action, Row};
     use crate::delu_settings::{Provider, save_test_key};
     for yes in [true, false] {

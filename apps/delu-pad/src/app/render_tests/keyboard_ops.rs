@@ -375,13 +375,13 @@ fn a_keyboard_backspace_at_an_untouched_list_closes_only_the_list(cx: &mut TestA
     keys.letters(cx, "one");
     ed.update_in(cx, |e, window, cx| e.touch_add_block(window, cx));
     cx.run_until_parked();
-    keys.send(
-        cx,
-        ImeOp::DeleteSurrounding {
-            before: 1,
-            after: 0,
-        },
-    );
+    let delete = ImeOp::DeleteSurrounding {
+        before: 1,
+        after: 0,
+    };
+    // the platform answers this with the key itself
+    assert_eq!(keys.send(cx, delete), ImeOutcome::Backspace);
+    cx.simulate_keystrokes("backspace");
     assert!(ed.read_with(cx, |e, _| e.slash.is_none()));
     assert_eq!(body(&ws, cx), ["one"]);
     keys.letters(cx, "x");

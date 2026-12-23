@@ -8,6 +8,8 @@
 
 mod a11y;
 mod ai;
+#[cfg(not(target_family = "wasm"))]
+mod ai_words;
 
 #[cfg(not(target_family = "wasm"))]
 mod build_keychains;
@@ -1597,9 +1599,19 @@ fn consent_pending(
 /// it until the prefs choice actually changes.
 #[cfg(not(target_family = "wasm"))]
 fn mock_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    mock_bridge_with(ws, cx, std::sync::Arc::new(delu_ai::MockLlm::new()));
+}
+
+/// [`mock_bridge`] over a mock with answers of the test's own.
+#[cfg(not(target_family = "wasm"))]
+fn mock_bridge_with(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    mock: std::sync::Arc<delu_ai::MockLlm>,
+) {
     use std::sync::Arc;
 
-    let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = Arc::new(delu_ai::MockLlm::new());
+    let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock;
     let client = crate::delu_egress::Egress::with_fake_llm_http(
         shared,
         delu_ports::ReplayHttp::new(),
@@ -1740,6 +1752,7 @@ const HUD: (f32, f32) = (344., 170.);
 
 /// The block whose text holds `needle`: any text unit but the title, headings
 /// included (the kind matrix needs them).
+#[track_caller]
 fn block_with_text(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -1758,8 +1771,15 @@ fn block_with_text(
                         .is_some_and(|t| t.text.contains(needle))
             })
             .map(|u| u.id)
-            .expect("a block with the run")
+            .ok_or_else(|| {
+                let mut lines = Vec::new();
+                e.core
+                    .doc
+                    .for_each_block(|b| lines.push((b.text.text.clone(), b.folded)));
+                lines
+            })
     })
+    .unwrap_or_else(|note| panic!("no line in sight holds {needle:?}: {note:?}"))
 }
 
 /// The drop's text built from the stable paragraph and the run at `at`, with

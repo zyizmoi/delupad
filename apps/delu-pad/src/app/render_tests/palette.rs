@@ -831,6 +831,7 @@ fn trash_title_is_localized(cx: &mut TestAppContext) {
 /// Settings › Delu AI: the model field opens its list, a second press closes it.
 #[gpui::test]
 fn a_second_press_on_the_model_field_closes_its_list(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-test-0000"]);
     let (ws, cx) = open_with_note(cx);
     // A saved key, so the model menu exists in the row's detail (no model
     // control before a key), and the row opened to show it: the person
