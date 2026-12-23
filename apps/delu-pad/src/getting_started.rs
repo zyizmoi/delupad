@@ -4437,7 +4437,13 @@ impl Workspace {
             });
         // Page: the four bundled themes as miniature pages.
         let current = pr.theme_id();
-        let mut thumbs = div().flex().flex_row().gap(px(8.));
+        // at large text a phone has no room for four names in a row: two rows of two
+        let two_up = compact && crate::themes::system_text_scale() > 1.15;
+        let mut thumbs = div()
+            .flex()
+            .flex_row()
+            .when(two_up, |d| d.flex_wrap())
+            .gap(px(8.));
         for (id, name) in PAGE_THEMES {
             let st = crate::themes::themes()
                 .iter()
@@ -4487,6 +4493,8 @@ impl Workspace {
                 .aria_label(name)
                 .flex_1()
                 .min_w_0()
+                // over a third of the row, so two stand in each
+                .when(two_up, |d| d.min_w(relative(0.4)))
                 .min_h(px(48.))
                 .p(px(if short { 4. } else { 6. }))
                 .rounded(px(10.))

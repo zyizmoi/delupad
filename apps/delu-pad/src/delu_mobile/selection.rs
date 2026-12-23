@@ -107,23 +107,24 @@ pub(crate) fn caret_slots() -> Vec<BarSlot> {
 }
 
 /// An estimate of an item's width, for centring the bar before it is laid out: the label at
-/// 14.5 semibold plus its 22 px of padding, with a few px of slack (measured in the UI font:
-/// "Copy" 36, "Copy all" 55, "Highlight" 62, "Note" 34).
+/// 14.5 semibold, at the system's text size, plus its 22 px of padding, with a few px of slack
+/// (measured in the UI font: "Copy" 36, "Copy all" 55, "Highlight" 62, "Note" 34).
 fn item_w(i: BarItem) -> f32 {
-    match i {
-        BarItem::Highlight => 114.,
-        BarItem::Note => 80.,
-        BarItem::Copy => 62.,
-        BarItem::CopyAll => 82.,
-        BarItem::Cut => 62.,
-        BarItem::Paste => 64.,
-        BarItem::LinkStep => 56.,
-        BarItem::LinkNote => 114.,
-        BarItem::LinkWeb => 134.,
-        BarItem::Bold | BarItem::Italic | BarItem::Aa | BarItem::Back => 44.,
-        // "Attach here" at 14.5 semibold: 11 glyphs plus 22 px of padding.
-        BarItem::AttachHere => 105.,
-    }
+    // what is not text, and the label at the normal text size
+    let (rest, label) = match i {
+        BarItem::Highlight => (52., 62.),
+        BarItem::Note => (46., 34.),
+        BarItem::Copy => (26., 36.),
+        BarItem::CopyAll => (27., 55.),
+        BarItem::Cut => (26., 36.),
+        BarItem::Paste => (28., 36.),
+        BarItem::LinkStep => (22., 34.),
+        BarItem::LinkNote => (22., 92.),
+        BarItem::LinkWeb => (22., 112.),
+        BarItem::Bold | BarItem::Italic | BarItem::Aa | BarItem::Back => (44., 0.),
+        BarItem::AttachHere => (22., 83.),
+    };
+    rest + label * crate::themes::system_text_scale()
 }
 
 /// The estimated width of a bar.
@@ -146,12 +147,15 @@ pub(crate) enum BarTight {
     /// closed bar's glyph buttons keep the full 48 target. The format group's glyphs go to
     /// [`TIGHT_ICON_W`] so it still fits a 320 px phone.
     Tight,
-    /// Note too shows only its bubble glyph: the last step, for viewports under 360 px.
+    /// Note too shows only its bubble glyph, for viewports under 360 px.
     Minimum,
+    /// The last step, for a narrow viewport at large text: the words keep less air.
+    Squeezed,
 }
 
 /// The bar's width in a viewport `view_w` wide, and how tight it has to be: the full bar when it
-/// fits with its 8 px edges, else [`BarTight::Tight`], else [`BarTight::Minimum`]. The closed
+/// fits with its 8 px edges, else [`BarTight::Tight`], else [`BarTight::Minimum`], else
+/// [`BarTight::Squeezed`]. The closed
 /// bar (Highlight · Note · Copy · Copy all · Aa) is roomy at 411 px, tight at 360, minimum at
 /// 320, with no closed-bar target under 48 at any of them.
 pub(crate) fn fit(slots: &[BarSlot], view_w: f32) -> (f32, BarTight) {
@@ -172,7 +176,26 @@ pub(crate) fn fit(slots: &[BarSlot], view_w: f32) -> (f32, BarTight) {
     if tight <= view_w - 2. * EDGE {
         return (tight, BarTight::Tight);
     }
-    (width(slots, minimum_item_w), BarTight::Minimum)
+    let minimum = width(slots, minimum_item_w);
+    if minimum <= view_w - 2. * EDGE {
+        return (minimum, BarTight::Minimum);
+    }
+    (width(slots, squeezed_item_w), BarTight::Squeezed)
+}
+
+/// The side padding of a word in the bar, and in a squeezed one.
+pub(crate) const PAD_W: f32 = 11.;
+/// See [`PAD_W`].
+pub(crate) const SQUEEZED_PAD_W: f32 = 6.;
+
+fn squeezed_item_w(i: BarItem) -> f32 {
+    let w = minimum_item_w(i);
+    match i {
+        BarItem::Copy | BarItem::CopyAll | BarItem::Cut | BarItem::Paste => {
+            (w - 2. * (PAD_W - SQUEEZED_PAD_W) - 4.).max(48.)
+        }
+        _ => w,
+    }
 }
 
 /// Highlight's width when only its glyph is shown: the 48 target (24 tile in 12 px padding).
@@ -388,11 +411,25 @@ mod tests {
                         BarTight::Roomy => item_w(*i),
                         BarTight::Tight => tight_item_w(*i),
                         BarTight::Minimum => minimum_item_w(*i),
+                        BarTight::Squeezed => squeezed_item_w(*i),
                     },
                 )),
                 BarSlot::Sep => None,
             })
             .collect()
+    }
+
+    /// Large text makes the words wider: the bar gives up more to stay on the screen.
+    #[test]
+    fn the_closed_bar_fits_320_and_360_at_large_text() {
+        let slots = bar_slots(false, false, false, false);
+        crate::themes::set_system_text_scale(1.3);
+        for (view, want) in [(360., BarTight::Minimum), (320., BarTight::Squeezed)] {
+            let (w, tight) = fit(&slots, view);
+            assert_eq!(tight, want, "{view}: {w}");
+            assert!(w <= view - 2. * EDGE, "{view}: {w}");
+        }
+        crate::themes::set_system_text_scale(1.);
     }
 
     /// The closed bar at phone widths: roomy on a 411 px phone (Pixel-class), tight at 360

@@ -315,7 +315,9 @@ fn painted(
 ) -> Vec<PaintRecord> {
     crate::delu_mobile::set_keyboard(if v.keyboard { KEYBOARD } else { 0. });
     crate::themes::set_system_text_scale(v.scale());
-    in_app(test, fonts.clone(), |cx| {
+    // a finger means a phone or a tablet, and neither has a Mac's window buttons
+    crate::design::chrome::set_handheld_for_test(v.touch());
+    let records = in_app(test, fonts.clone(), |cx| {
         let refused = scene.library == Library::Refused;
         let (ws, cx) = open_files_prepared(cx, &library(scene.library), false, |cx| {
             crate::delu_fonts::load(cx);
@@ -359,7 +361,9 @@ fn painted(
             window.draw(cx).clear(cx);
             window.debug_paint_records().to_vec()
         })
-    })
+    });
+    crate::design::chrome::set_handheld_for_test(false);
+    records
 }
 
 /// One line a scene and rule: every width it shows at, and the controls, each in the first

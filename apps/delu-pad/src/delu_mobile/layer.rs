@@ -635,6 +635,11 @@ pub(crate) fn bar_item(
         BarItem::AttachHere => "selbar-attach-here",
     };
     d = d.debug_selector(move || name.to_owned());
+    let pad = px(if tight == BarTight::Squeezed {
+        selection::SQUEEZED_PAD_W
+    } else {
+        selection::PAD_W
+    });
     d = match item {
         BarItem::Highlight => d
             .px(px(if tight == BarTight::Roomy { 11. } else { 12. }))
@@ -654,16 +659,16 @@ pub(crate) fn bar_item(
             )
             .children((tight == BarTight::Roomy).then_some("Highlight")),
         BarItem::Note => {
-            if tight == BarTight::Minimum {
+            if matches!(tight, BarTight::Minimum | BarTight::Squeezed) {
                 d.w(px(selection::MINIMUM_NOTE_W)).child(ico("note-bubble"))
             } else {
-                d.px(px(11.)).child(ico("note-bubble")).child("Note")
+                d.px(pad).child(ico("note-bubble")).child("Note")
             }
         }
-        BarItem::Copy => d.px(px(11.)).child("Copy"),
-        BarItem::CopyAll => d.px(px(11.)).child("Copy all"),
-        BarItem::Cut => d.px(px(11.)).child("Cut"),
-        BarItem::Paste => d.px(px(11.)).child("Paste"),
+        BarItem::Copy => d.min_w(px(48.)).px(pad).child("Copy"),
+        BarItem::CopyAll => d.px(pad).child("Copy all"),
+        BarItem::Cut => d.min_w(px(48.)).px(pad).child("Cut"),
+        BarItem::Paste => d.min_w(px(48.)).px(pad).child("Paste"),
         BarItem::Bold => d
             .w(px(if tight == BarTight::Roomy {
                 44.

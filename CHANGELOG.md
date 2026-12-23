@@ -32,6 +32,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **Large text fits.** With the system's text size turned up, bars and menus now measure
   their words at the size they are drawn, so titles stay whole and what does not fit moves
   into a menu. On a narrow phone the Graph's table heads and empty line are no longer cut.
+- **Narrow phones fit better.** The "+" and grip beside a line stay on the screen, as one
+  button under a finger; the emoji picker and the selection bar stay above the keyboard and
+  inside the screen.
 
 - **Delu Sync knows which device made each change** (sync is still off in the builds
   given out). A device that knows of a removal takes nothing the removed device signs

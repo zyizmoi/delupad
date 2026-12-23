@@ -54,80 +54,11 @@ pub(super) struct Known {
     pub why: &'static str,
 }
 
-const TRASH_TITLE: &str = "the Trash title gives way to its buttons at large text on 320";
-const GUTTER_PLUS: &str = "the note's gutter + is 21 by 26 and hangs off a phone's left edge";
-const SELECTION_BAR: &str = "the selection bar is wider than a 320 or 360 phone at large text";
-
 /// Faults still in main, each with what it is. A line that no longer matches fails the test.
-pub(super) const KNOWN: &[Known] = &[
-    Known {
-        test: "fit_screens",
-        scene: "getting started: 4",
-        control: "gs-thumb-obsidian",
-        what: "word broken",
-        why: "a theme's name has no room under its picture at large text on 320",
-    },
-    Known {
-        test: "fit_screens",
-        scene: "",
-        control: "trash-title",
-        what: "label cut",
-        why: TRASH_TITLE,
-    },
-    Known {
-        test: "fit_settings",
-        scene: "",
-        control: "settings-preview-page",
-        what: "",
-        why: "the preview page is narrower than its sample at large text on a tablet",
-    },
-    Known {
-        test: "fit_menus",
-        scene: "",
-        control: "trash-title",
-        what: "label cut",
-        why: TRASH_TITLE,
-    },
-    Known {
-        test: "fit_note_menus",
-        scene: "note menu:",
-        control: "page at",
-        what: "cut off by 16 px at the left",
-        why: GUTTER_PLUS,
-    },
-    Known {
-        test: "fit_note_menus",
-        scene: "note menu:",
-        control: "page at",
-        what: "21×26",
-        why: GUTTER_PLUS,
-    },
-    Known {
-        test: "fit_note_menus",
-        scene: "note menu: button settings",
-        control: "btn-panel",
-        what: "23×23",
-        why: "a small control in the button settings panel",
-    },
-    Known {
-        test: "fit_note_menus",
-        scene: "note menu: emoji",
-        control: "emoji-picker",
-        what: "under the keyboard",
-        why: "at 320 wide the emoji picker is taller than the room above the keyboard",
-    },
-    Known {
-        test: "fit_note_menus",
-        scene: "note menu:",
-        control: "selbar-aa",
-        what: "cut off",
-        why: SELECTION_BAR,
-    },
-    Known {
-        test: "fit_phone_and_toasts",
-        scene: "selection bar",
-        control: "selbar-aa",
-        what: "cut off",
-        why: SELECTION_BAR,
-    },
-];
+pub(super) const KNOWN: &[Known] = &[Known {
+    test: "fit_note_menus",
+    scene: "note menu: button settings",
+    control: "btn-panel",
+    what: "23×23",
+    why: "a small control in the button settings panel",
+}];

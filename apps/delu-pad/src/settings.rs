@@ -5033,7 +5033,17 @@ impl Workspace {
                         .when(!cfg!(target_os = "android"), |d| d.child(button("theme-edit", tr("编辑 CSS", "Edit CSS")).on_click(cx.listener(move |w, _, _, cx| w.edit_theme(&edit_id, cx)))))).into_any_element()
             })).collect()))
             .children(errors.into_iter().chain(warnings.into_iter().take(8).map(|w| format!("{}：{w}", tr("未生效", "Ignored")))).map(|e| div().px(px(4.)).text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.)).text_color(Theme::danger()).child(e)));
-        if compact {
+        // at large text a narrow window leaves the sample too little room beside the rows
+        let text = crate::themes::system_text_scale();
+        let beside_w = crate::design::menu::room_w()
+            - if crate::delu_mobile::metrics::current().docked() {
+                nav_w()
+            } else {
+                0.
+            }
+            - 460.
+            - 48.;
+        if compact || (text > 1.15 && beside_w < 280. * text) {
             div()
                 .w_full()
                 .flex()

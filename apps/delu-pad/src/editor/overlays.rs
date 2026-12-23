@@ -40,6 +40,8 @@ pub(super) const MENU_W: f32 = crate::design::menu_w::MD;
 /// Table handle: 44.5 left of the grid, centred on the column-dot row 16.5 above it.
 const TABLE_HANDLE_DX: f32 = 44.5;
 const TABLE_HANDLE_DY: f32 = 16.5 + 13.;
+/// The handle's height under a pointer.
+const HANDLE_H: f32 = 26.;
 /// The selection toolbar's items (design::toolbar): Highlight, Note, Copy and the
 /// Aa toggle form the primary row; the format group behind Aa adds turn-into,
 /// align (rich documents only), the eight marks (the two link kinds counted among them),
@@ -408,26 +410,44 @@ impl Editor {
                 _ => (b.top(), px(26.).min(b.size.height)),
             }
         };
-        let w = if add { px(28.) } else { px(42.) };
-        if matches!(self.core.kind_of(id), Some(BlockKind::Table(_))) {
-            return Some(Bounds::new(
-                point(
-                    b.left() - px(TABLE_HANDLE_DX),
-                    b.top() - px(TABLE_HANDLE_DY),
-                ),
-                size(w, px(26.)),
-            ));
-        }
+        let (left, w, h) = self.handle_box(id, add);
+        let top = if matches!(self.core.kind_of(id), Some(BlockKind::Table(_))) {
+            b.top() - px(TABLE_HANDLE_DY + (h - HANDLE_H) / 2.)
+        } else {
+            top + (lh - px(h)) / 2.
+        };
         Some(Bounds::new(
-            point(
-                b.left() + px(self.handle_dx(id, add)),
-                top + (lh - px(26.)) / 2.,
-            ),
-            size(w, px(26.)),
+            point(b.left() + px(left), top),
+            size(px(w), px(h)),
         ))
     }
 
     /// The handle's left edge relative to the block (tables aside).
+    /// The handle's left edge from its block's, its width and its height. It never leaves the
+    /// column's left margin (a phone's gutter is 32), and under a finger it is one button 44 high
+    /// and gutter-wide, up to 44 (design-notes, "Touch targets").
+    fn handle_box(&self, id: BlockId, add: bool) -> (f32, f32, f32) {
+        let margin = self.layout.ml;
+        let table = !add && matches!(self.core.kind_of(id), Some(BlockKind::Table(_)));
+        let dx = if table {
+            -TABLE_HANDLE_DX
+        } else {
+            self.handle_dx(id, add)
+        };
+        if !crate::delu_mobile::touch_density() {
+            let w = if add { 28. } else { 42. };
+            return (dx.max(-margin), w, HANDLE_H);
+        }
+        let w = margin.min(44.);
+        // what a fold arrow or a quote's bar already moves it by
+        let aside = if table {
+            0.
+        } else {
+            dx - if add { -34. } else { -48. }
+        };
+        ((aside - w).max(-margin), w, 44.)
+    }
+
     fn handle_dx(&self, id: BlockId, add: bool) -> f32 {
         let mut dx = if add { -34. } else { -48. };
         // Foldable blocks leave room for the fold arrow between handle and text.
@@ -658,15 +678,13 @@ impl Editor {
     ) -> Option<AnyElement> {
         let kind = self.core.kind_of(id)?.clone();
         let add = self.is_empty_line(id);
-        let (w, left) = match (add, &kind) {
-            (false, BlockKind::Table(_)) => (42., -TABLE_HANDLE_DX),
-            _ => (if add { 28. } else { 42. }, self.handle_dx(id, add)),
-        };
+        let touch = crate::delu_mobile::touch_density();
+        let (left, w, h) = self.handle_box(id, add);
         // Tables put the handle on the row of column dots above the grid.
         let top = if matches!(kind, BlockKind::Table(_)) {
-            -TABLE_HANDLE_DY
+            -TABLE_HANDLE_DY - (h - HANDLE_H) / 2.
         } else {
-            (first_line - 26.) / 2.
+            (first_line - h) / 2.
         };
         let active = matches!(&self.menu, Some(Menu::Block { block, .. }) | Some(Menu::Add { block, .. }) if *block == id);
         // design::toolbar::block_handle: an outline ButtonGroup
@@ -685,15 +703,22 @@ impl Editor {
             .justify_center()
             .gap(px(6.))
             .w(px(w))
-            .h(px(26.))
+            .h(px(h))
             .cursor(if add {
                 CursorStyle::Arrow
             } else {
                 CursorStyle::OpenHand
             })
-            .child(crate::design::icon("plus", 14., tone))
-            .when(!add, |d| {
-                d.child(crate::design::icon("delu-grip", 14., tone))
+            // under a finger one mark: the "+" of an empty line, else the grip, whose menu
+            // has "Add below"
+            .map(|d| match (touch, add) {
+                (true, true) => d.child(crate::design::icon("plus", 20., tone)),
+                (true, false) => d.child(crate::design::icon("delu-grip", 20., tone)),
+                (false, _) => d
+                    .child(crate::design::icon("plus", 14., tone))
+                    .when(!add, |d| {
+                        d.child(crate::design::icon("delu-grip", 14., tone))
+                    }),
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -718,7 +743,7 @@ impl Editor {
                 }),
             );
         // the plus opens the add menu, the grip the block menu (and drags)
-        let plus = (!add).then(|| {
+        let plus = (!add && !touch).then(|| {
             div()
                 .id(("handle-plus", id.0))
                 .absolute()
