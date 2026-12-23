@@ -104,7 +104,7 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, Hitbox, HitboxBehavior, Pixels, SharedString, Window};
+use crate::{App, Bounds, FocusId, Hitbox, HitboxBehavior, Pixels, Point, SharedString, Window};
 use accesskit::{Action, NodeId, Role, Toggled, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -150,6 +150,10 @@ pub(crate) struct A11y {
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    /// delu: a11y-menu-names — the name of the control pressed last, and what each menu on
+    /// screen was called when it opened.
+    pressed: Option<SharedString>,
+    menu_names: FxHashMap<NodeId, Option<SharedString>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
@@ -178,6 +182,8 @@ impl A11y {
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
+            pressed: None,
+            menu_names: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
@@ -279,6 +285,50 @@ impl A11y {
         }
     }
 
+    /// delu: a11y-menu-names — a press at `at`: the smallest control there, as the last frame had
+    /// it, is what a menu that opens next is called after. Nodes made up for a document's own
+    /// words are no opener.
+    pub(crate) fn note_press(&mut self, at: Point<Pixels>) {
+        let Some(update) = self.debug.last() else {
+            return;
+        };
+        let area = |bounds: &Bounds<Pixels>| bounds.size.width.0 * bounds.size.height.0;
+        self.pressed = update
+            .nodes
+            .iter()
+            .filter(|(id, node)| {
+                node.supports_action(Action::Click) && !self.nodes.synthetic.contains(id)
+            })
+            .filter_map(|(id, node)| {
+                let bounds = self.node_bounds.get(id)?;
+                bounds.contains(&at).then(|| (area(bounds), node))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .and_then(|(_, node)| node.label())
+            .map(|name| SharedString::from(name.to_owned()));
+    }
+
+    /// delu: a11y-menu-names — a key went down: a menu it opens is called after the control that
+    /// has the focus.
+    pub(crate) fn note_key(&mut self) {
+        match self.debug.last().map(|update| update.focus) {
+            Some(focus) => self.note_control(focus),
+            None => self.pressed = None,
+        }
+    }
+
+    /// delu: a11y-menu-names — the control `id` was used: a screen reader's press, or a key with
+    /// the focus on it.
+    pub(crate) fn note_control(&mut self, id: NodeId) {
+        self.pressed = self.debug.last().and_then(|update| {
+            let (_, node) = update
+                .nodes
+                .iter()
+                .find(|(node, data)| *node == id && data.supports_action(Action::Click))?;
+            Some(SharedString::from(node.label()?.to_owned()))
+        });
+    }
+
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
@@ -293,6 +343,8 @@ impl A11y {
         frame: debug::FrameDebugInfo,
         hitboxes: &[Hitbox],
     ) -> TreeUpdate {
+        self.nodes
+            .name_menus(self.pressed.as_ref(), &mut self.menu_names); // delu: a11y-menu-names
         self.nodes.hide_unreachable(&self.node_bounds, hitboxes); // delu: a11y-names
         let update = self.nodes.finalize();
         self.debug.capture(
@@ -723,6 +775,40 @@ impl A11yNodeBuilder {
                 }
             }
         }
+    }
+
+    /// delu: a11y-menu-names — names each open menu that has no name of its own: a submenu after
+    /// the row that shows it open, any other after `pressed`. A menu keeps the name it opened
+    /// with for as long as it is drawn, so `names` holds only this frame's menus afterwards.
+    fn name_menus(
+        &mut self,
+        pressed: Option<&SharedString>,
+        names: &mut FxHashMap<NodeId, Option<SharedString>>,
+    ) {
+        let open_row = self
+            .all_nodes
+            .iter()
+            .find(|(_, node)| {
+                matches!(node.role(), Role::MenuItem | Role::MenuItemCheckBox)
+                    && node.is_expanded() == Some(true)
+            })
+            .and_then(|(_, node)| node.label())
+            .map(|name| SharedString::from(name.to_owned()));
+        let mut shown = FxHashMap::default();
+        for (id, node) in &mut self.all_nodes {
+            if !(node.role() == Role::Menu || node.is_modal()) || node.label().is_some() {
+                continue;
+            }
+            let name = names
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| open_row.as_ref().or(pressed).cloned());
+            if let Some(name) = &name {
+                node.set_label(name.to_string());
+            }
+            shown.insert(*id, name);
+        }
+        *names = shown;
     }
 
     /// Add a leaf node as a child of the current top-of-stack node, without

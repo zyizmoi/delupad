@@ -7758,6 +7758,18 @@ impl Window {
             self.refresh();
         }
 
+        // delu: a11y-menu-names — a menu that opens next is called after what was pressed.
+        if self.a11y.is_active() {
+            match &event {
+                PlatformInput::MouseDown(down) => self.a11y.note_press(down.position),
+                PlatformInput::Touch(touch) if touch.phase == crate::TouchPhase::Started => {
+                    self.a11y.note_press(touch.position)
+                }
+                PlatformInput::KeyDown(_) => self.a11y.note_key(),
+                _ => {}
+            }
+        }
+
         // Handlers may set this to false by calling `stop_propagation`.
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.
@@ -9385,6 +9397,11 @@ impl Window {
 
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+        // delu: a11y-menu-names
+        if request.action == accesskit::Action::Click {
+            self.a11y.note_control(request.target_node);
+        }
+
         // Take listeners out temporarily so the closures can borrow Window
         // mutably, then restore them afterward.
         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
