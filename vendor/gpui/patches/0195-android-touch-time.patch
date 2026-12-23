@@ -1,0 +1,214 @@
+delu: a finger's speed on Android comes from the touches' own times.
+
+The recognizer stamped each touch with the time the app got to it. Moves handled back to back after
+a frame looked microseconds apart, so a hard flick often released at the 8000 px/s cap and went far
+past where the system's own apps stop. `PlatformWindow::input_time` (default none) carries
+`MotionEvent.getEventTime` to the recognizer, as Android's `VelocityTracker` reads it.
+
+diff --git a/crates/gpui/src/gestures.rs b/crates/gpui/src/gestures.rs
+index 6e56022baf4c8584d2e006fdcbb4d0ed63eadb24..370a8ee34676672a41ac4f9d9136ba77e57c667a 100644
+--- a/crates/gpui/src/gestures.rs
++++ b/crates/gpui/src/gestures.rs
+@@ -692,7 +692,8 @@ impl TouchGestureRecognizer {
+         self.free_pan = free_pan;
+     }
+ 
+-    pub(crate) fn handle_event(
++    #[cfg(test)]
++    fn handle_event(
+         &mut self,
+         event: &TouchEvent,
+     ) -> SmallVec<[RecognizedTouchGesture; 2]> {
+@@ -719,7 +720,7 @@ impl TouchGestureRecognizer {
+         tap_count
+     }
+ 
+-    fn handle_event_at(
++    pub(crate) fn handle_event_at(
+         &mut self,
+         event: &TouchEvent,
+         now: Instant,
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 1d088598a3a514da559a5cbb2568635b22ee4621..7c829d9d6a4bcfedf837c8b33c424a491c041b46 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1302,6 +1302,12 @@ pub enum TextInputStateChange {
+ #[expect(missing_docs)]
+ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn bounds(&self) -> Bounds<Pixels>;
++    /// delu: when the system saw the input being delivered, where the platform says (Android's
++    /// `MotionEvent`). A finger's speed is read from these times, not from when the app got to
++    /// the events.
++    fn input_time(&self) -> Option<Instant> {
++        None
++    }
+     fn is_maximized(&self) -> bool;
+     fn window_bounds(&self) -> WindowBounds;
+     fn content_size(&self) -> Size<Pixels>;
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 87600e75ba83251db8413532c562f2b1efdc700c..b8c2656ecc31414c289b85483b56e23b5911cc48 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -7847,7 +7847,9 @@ impl Window {
+             self.touch_gestures
+                 .set_free_pan(self.touch_pan_is_free(event.position));
+         }
+-        let recognized_gestures = self.touch_gestures.handle_event(&event);
++        // delu: the platform's time for the touch, where it has one
++        let at = self.platform_window.input_time().unwrap_or_else(Instant::now);
++        let recognized_gestures = self.touch_gestures.handle_event_at(&event, at);
+         if event.phase == crate::TouchPhase::Started
+             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
+         {
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index b38d5f824d2af6ccee0ef268528ad183c285e63e..9d38cd9dfcf90565cd2fd65fbf7853287f66e369 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -922,6 +922,9 @@ impl PlatformWindow for AndroidWindowHandle {
+     fn bounds(&self) -> gpui::Bounds<gpui::Pixels> {
+         self.0.bounds()
+     }
++    fn input_time(&self) -> Option<Instant> {
++        self.0.input_time()
++    }
+     fn is_maximized(&self) -> bool {
+         self.0.is_maximized()
+     }
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index f571d763cdef1929089928a931c0e602a6cf6e50..d673fc50f05de0b912eb9e836573cd173ac9c0d7 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -62,6 +62,7 @@ use raw_window_handle::{
+ };
+ 
+ use super::AndroidDisplay;
++use crate::touch_clock::TouchClock;
+ use crate::window_size::WindowSize;
+ 
+ fn logical_size(size: WindowSize) -> Size<Pixels> {
+@@ -241,6 +242,9 @@ pub(crate) struct AndroidWindow {
+     surface: Mutex<Option<WindowSurface>>,
+     /// Gives each finger contact a never-reused id (`input::TouchTracker`).
+     touches: RefCell<super::input::TouchTracker>,
++    /// delu: see [`TouchClock`]; `input_time` is set only while a motion event is delivered.
++    touch_clock: Cell<TouchClock>,
++    input_time: Cell<Option<Instant>>,
+     /// Mirrors whether the surface is currently alive. Read by `draw` to skip
+     /// frames that arrive after `surfaceDestroyed`.
+     surface_alive: Cell<bool>,
+@@ -319,6 +323,8 @@ impl AndroidWindow {
+             a11y: RefCell::new(None),
+             waker: super::android_app().map(|app| app.create_waker()),
+             touches: RefCell::new(super::input::TouchTracker::default()),
++            touch_clock: Cell::new(TouchClock::default()),
++            input_time: Cell::new(None),
+         }
+     }
+ 
+@@ -561,9 +567,11 @@ impl AndroidWindow {
+         drop(state);
+         match translated {
+             super::input::Translated::Motion(events) => {
++                self.input_time.set(self.motion_time(event));
+                 for event in events {
+                     self.dispatch_input(event);
+                 }
++                self.input_time.set(None);
+             }
+             super::input::Translated::Key(press, device) => {
+                 let typed = super::android_app()
+@@ -580,6 +588,18 @@ impl AndroidWindow {
+         true
+     }
+ 
++    /// When the system saw `event`, on the app's clock.
++    fn motion_time(&self, event: &android_activity::input::InputEvent<'_>) -> Option<Instant> {
++        let android_activity::input::InputEvent::MotionEvent(motion) = event else {
++            return None;
++        };
++        let starts = motion.action() == android_activity::input::MotionAction::Down;
++        let mut clock = self.touch_clock.get();
++        let time = clock.time(motion.event_time(), starts, Instant::now());
++        self.touch_clock.set(clock);
++        Some(time)
++    }
++
+     /// Delivers a key, and types what it types when nothing in the app takes it, as GPUI's
+     /// desktop platforms do (`zed:crates/gpui_linux/src/linux/x11/window.rs`).
+     fn press_key(&self, press: &KeyPress, typed: Option<char>) {
+@@ -1147,6 +1167,10 @@ impl PlatformWindow for AndroidWindow {
+         self.state.borrow().size.scale_factor()
+     }
+ 
++    fn input_time(&self) -> Option<Instant> {
++        self.input_time.get()
++    }
++
+     fn appearance(&self) -> WindowAppearance {
+         self.state.borrow().appearance
+     }
+diff --git a/crates/gpui_platform_android/src/gpui_platform_android.rs b/crates/gpui_platform_android/src/gpui_platform_android.rs
+index 07f1b6bab08690936df29f6eebddff529d881bcd..0931cf78eb8e5e583a365f27d6176ca332f35ede 100644
+--- a/crates/gpui_platform_android/src/gpui_platform_android.rs
++++ b/crates/gpui_platform_android/src/gpui_platform_android.rs
+@@ -94,6 +94,7 @@
+ 
+ #[cfg(target_os = "android")]
+ mod android;
++mod touch_clock;
+ mod window_size;
+ 
+ #[cfg(target_os = "android")]
+diff --git a/crates/gpui_platform_android/src/touch_clock.rs b/crates/gpui_platform_android/src/touch_clock.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d7865691a39dc02f86d77255799bfbb259150c96
+--- /dev/null
++++ b/crates/gpui_platform_android/src/touch_clock.rs
+@@ -0,0 +1,47 @@
++//! delu: when a touch happened: `MotionEvent`'s own time, not the time the app got to it. Two
++//! moves handled back to back after a frame would otherwise look microseconds apart, and the
++//! finger's speed at release, which sets how far a flick goes, came out too high. Android's
++//! `VelocityTracker` reads the same event times. Plain Rust, tested on the development machine.
++
++use std::time::{Duration, Instant};
++
++/// Places `MotionEvent` times (nanoseconds on the system's uptime clock) on [`Instant`]'s, from
++/// each gesture's first event.
++#[derive(Clone, Copy, Default)]
++pub(crate) struct TouchClock {
++    first: Option<(Instant, i64)>,
++}
++
++impl TouchClock {
++    /// The time of an event stamped `event_ns` and handled at `now`; `starts` marks the first
++    /// event of a gesture.
++    pub(crate) fn time(&mut self, event_ns: i64, starts: bool, now: Instant) -> Instant {
++        if !starts && let Some((at, first_ns)) = self.first {
++            let since = u64::try_from(event_ns.saturating_sub(first_ns)).unwrap_or(0);
++            return at.checked_add(Duration::from_nanos(since)).unwrap_or(now);
++        }
++        self.first = Some((now, event_ns));
++        now
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::TouchClock;
++    use std::time::{Duration, Instant};
++
++    #[test]
++    fn events_handled_back_to_back_keep_their_own_spacing() {
++        let mut clock = TouchClock::default();
++        let now = Instant::now();
++        let ms = Duration::from_millis;
++        assert_eq!(clock.time(5_000_000_000, true, now), now);
++        // Both moves reach the app together, one frame late.
++        let first = clock.time(5_008_000_000, false, now + ms(30));
++        let second = clock.time(5_016_000_000, false, now + ms(30));
++        assert_eq!(first, now + ms(8));
++        assert_eq!(second.duration_since(first), ms(8));
++        // The next gesture starts from when it is handled.
++        assert_eq!(clock.time(9_000_000_000, true, now + ms(500)), now + ms(500));
++    }
++}

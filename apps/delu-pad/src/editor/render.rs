@@ -1445,7 +1445,7 @@ impl R<'_> {
             BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } => {
                 self.list_item(b, siblings, idx, env, cx)
             }
-            BlockKind::Code { lang, wrap, .. } => self.code_block(b, lang, *wrap, cx),
+            BlockKind::Code { lang, wrap, .. } => self.code_block(b, lang, *wrap, env.width, cx),
             // The focus decoration: a 4pt bar at the column edge, the text
             // 12pt after it and unchanged.
             BlockKind::Quote => {
@@ -1959,14 +1959,16 @@ impl R<'_> {
         b: &Block,
         lang: &str,
         wrap: bool,
+        width: f32,
         cx: &mut Context<Editor>,
     ) -> AnyElement {
         if crate::settings::feishu() {
-            return self.code_block_feishu(b, lang, wrap, cx);
+            return self.code_block_feishu(b, lang, wrap, width, cx);
         }
 
         let id = b.id;
         let g = SharedString::from(format!("code-{}", id.0));
+        let narrow = width > 0. && width < CODE_TOOLBAR_WORDS;
         let st = theme::style();
         let (code_size, code_line, radius) = (
             theme::doc_len(st.num("pre.size")),
@@ -2044,6 +2046,7 @@ impl R<'_> {
         let header_btn = |id_s: &'static str| {
             div()
                 .id((id_s, id.0))
+                .debug_selector(move || id_s.into())
                 .relative()
                 .h(px(22.))
                 .pl(px(2.))
@@ -2059,12 +2062,13 @@ impl R<'_> {
                 .hover(|s| s.bg(Theme::fill_hover_strong()))
                 .active(|s| s.bg(crate::theme::adapt(rgba(0x1f232933).into())))
         };
-        // 1px divider centred in the 17px gap after a toolbar item.
+        // 1px divider in the gap after a toolbar item, never past the gap's middle.
+        let gap = toolbar_gap(narrow);
         let sep = |right: f32| {
             div()
                 .absolute()
                 .top(px(3.))
-                .right(px(right))
+                .right(px(right.max(-(gap + 1.) / 2.)))
                 .w(px(1.))
                 .h(px(16.))
                 .bg(Theme::line_divider())
@@ -2102,10 +2106,11 @@ impl R<'_> {
         let caption = self.ed.caption_field(id).map(|f| {
             div()
                 .id(("code-caption", id.0))
+                .debug_selector(|| "code-caption".into())
                 .flex_1()
                 .min_w(px(50.))
                 .ml(px(if gutter_w > 0. { gutter_w + 10. } else { 16. }))
-                .mr(px(16.))
+                .mr(px(if narrow { 0. } else { 16. }))
                 .h(px(28.))
                 .flex()
                 .child(f)
@@ -2219,58 +2224,61 @@ impl R<'_> {
                             .flex()
                             .flex_none()
                             .items_center()
-                            .gap(px(17.))
+                            .gap(px(gap))
                             .when(!editing, |d| {
                                 d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.))
                             })
                             .child(lang_btn)
                             .when(!folded, |d| {
                                 d.child(
-                                    header_btn("code-wrap")
-                                        .child(icon("wrap-text", 14., Theme::icon()))
-                                        .child(if wrap {
+                                    toolbar_action(
+                                        header_btn("code-wrap"),
+                                        "wrap-text",
+                                        14.,
+                                        if wrap {
                                             crate::settings::text("取消换行")
                                         } else {
                                             crate::settings::text("自动换行")
-                                        })
-                                        .child(sep(-3.))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |e, _, window, cx| {
-                                                cx.stop_propagation();
-                                                e.core.checkpoint(core::EditKind::Other);
-                                                if let Some(b) = e.core.block_mut(id)
-                                                    && let BlockKind::Code { wrap, .. } =
-                                                        &mut b.kind
-                                                {
-                                                    *wrap = !*wrap;
-                                                }
-                                                e.changed_preserving_viewport(window, cx);
-                                            }),
-                                        ),
+                                        },
+                                        narrow,
+                                    )
+                                    .child(sep(-3.))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |e, _, window, cx| {
+                                            cx.stop_propagation();
+                                            e.core.checkpoint(core::EditKind::Other);
+                                            if let Some(b) = e.core.block_mut(id)
+                                                && let BlockKind::Code { wrap, .. } = &mut b.kind
+                                            {
+                                                *wrap = !*wrap;
+                                            }
+                                            e.changed_preserving_viewport(window, cx);
+                                        }),
+                                    ),
                                 )
                             })
                             .when(mermaid, |d| {
                                 d.child(
-                                    header_btn("code-view")
-                                        .child(icon(
-                                            if show_code { "view-preview" } else { "code" },
-                                            14.,
-                                            Theme::icon(),
-                                        ))
-                                        .child(if show_code {
+                                    toolbar_action(
+                                        header_btn("code-view"),
+                                        if show_code { "view-preview" } else { "code" },
+                                        14.,
+                                        if show_code {
                                             crate::settings::tr("显示图表", "Show diagram")
                                         } else {
                                             crate::settings::tr("隐藏图表", "Hide diagram")
-                                        })
-                                        .child(sep(-3.))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |e, _, window, cx| {
-                                                cx.stop_propagation();
-                                                e.toggle_diagram(id, window, cx);
-                                            }),
-                                        ),
+                                        },
+                                        narrow,
+                                    )
+                                    .child(sep(-3.))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |e, _, window, cx| {
+                                            cx.stop_propagation();
+                                            e.toggle_diagram(id, window, cx);
+                                        }),
+                                    ),
                                 )
                             })
                             .child(
@@ -2346,6 +2354,33 @@ impl R<'_> {
 
 /// Code blocks: SF Mono 13 / 20, a 36pt line-number gutter.
 const GUTTER_W: f32 = 36.;
+
+/// The narrowest code block whose toolbar shows every word beside the block's name. Under it (a
+/// phone, a grid column) the wrap and diagram buttons are their icons alone.
+const CODE_TOOLBAR_WORDS: f32 = 540.;
+
+/// The space between a code block's toolbar items. A narrow block closes it up so the block's
+/// name keeps room.
+fn toolbar_gap(narrow: bool) -> f32 {
+    if narrow { 7. } else { 17. }
+}
+
+/// A code block toolbar button: its icon and word, or on a narrow block the icon alone, which
+/// then has the word as its tooltip and as its name for screen readers.
+fn toolbar_action(
+    button: Stateful<Div>,
+    mark: &str,
+    size: f32,
+    word: &'static str,
+    narrow: bool,
+) -> Stateful<Div> {
+    let button = button.child(icon(mark, size, Theme::icon()));
+    if narrow {
+        button.px(px(4.)).tip_above(word, None)
+    } else {
+        button.child(word)
+    }
+}
 
 impl R<'_> {
     /// A Mermaid block's diagram (mermaid.rs) with its state: below the code
@@ -4266,7 +4301,7 @@ impl R<'_> {
             BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } => {
                 self.list_item(b, siblings, idx, env, cx)
             }
-            BlockKind::Code { lang, wrap, .. } => self.code_block(b, lang, *wrap, cx),
+            BlockKind::Code { lang, wrap, .. } => self.code_block(b, lang, *wrap, env.width, cx),
             BlockKind::Quote => {
                 let st = theme::style();
                 let (indent, bar) = (st.num("quote.indent"), st.num("quote.bar"));
@@ -4758,11 +4793,13 @@ impl R<'_> {
         b: &Block,
         lang: &str,
         wrap: bool,
+        width: f32,
         cx: &mut Context<Editor>,
     ) -> AnyElement {
         let st = theme::style();
         let id = b.id;
         let g = SharedString::from(format!("code-{}", id.0));
+        let narrow = width > 0. && width < CODE_TOOLBAR_WORDS;
         let line = theme::doc_len(st.num("pre.line"));
         let spec = TextSpec {
             size: theme::doc_len(st.num("pre.size")),
@@ -4832,6 +4869,7 @@ impl R<'_> {
         let header_btn = |id_s: &'static str| {
             div()
                 .id((id_s, id.0))
+                .debug_selector(move || id_s.into())
                 .relative()
                 .h(px(22.))
                 .pl(px(2.))
@@ -4847,12 +4885,13 @@ impl R<'_> {
                 .hover(|s| s.bg(Theme::fill_hover_strong()))
                 .active(|s| s.bg(crate::theme::adapt(rgba(0x1f232933).into())))
         };
-        // 1px divider centred in the 17px gap after a toolbar item.
+        // 1px divider in the gap after a toolbar item, never past the gap's middle.
+        let gap = toolbar_gap(narrow);
         let sep = |right: f32| {
             div()
                 .absolute()
                 .top(px(3.))
-                .right(px(right))
+                .right(px(right.max(-(gap + 1.) / 2.)))
                 .w(px(1.))
                 .h(px(16.))
                 .bg(Theme::line_divider())
@@ -4890,10 +4929,11 @@ impl R<'_> {
         let caption = self.ed.caption_field(id).map(|f| {
             div()
                 .id(("code-caption", id.0))
+                .debug_selector(|| "code-caption".into())
                 .flex_1()
                 .min_w(px(50.))
                 .ml(px(28.))
-                .mr(px(16.))
+                .mr(px(if narrow { 0. } else { 16. }))
                 .h(px(30.))
                 .flex()
                 .child(f)
@@ -4990,58 +5030,61 @@ impl R<'_> {
                             .flex()
                             .flex_none()
                             .items_center()
-                            .gap(px(17.))
+                            .gap(px(gap))
                             .when(!editing, |d| {
                                 d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.))
                             })
                             .child(lang_btn)
                             .when(!folded, |d| {
                                 d.child(
-                                    header_btn("code-wrap")
-                                        .child(icon("wrap-text", 16., Theme::icon()))
-                                        .child(if wrap {
+                                    toolbar_action(
+                                        header_btn("code-wrap"),
+                                        "wrap-text",
+                                        16.,
+                                        if wrap {
                                             crate::settings::text("取消换行")
                                         } else {
                                             crate::settings::text("自动换行")
-                                        })
-                                        .child(sep(-9.))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |e, _, window, cx| {
-                                                cx.stop_propagation();
-                                                e.core.checkpoint(core::EditKind::Other);
-                                                if let Some(b) = e.core.block_mut(id)
-                                                    && let BlockKind::Code { wrap, .. } =
-                                                        &mut b.kind
-                                                {
-                                                    *wrap = !*wrap;
-                                                }
-                                                e.changed_preserving_viewport(window, cx);
-                                            }),
-                                        ),
+                                        },
+                                        narrow,
+                                    )
+                                    .child(sep(-9.))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |e, _, window, cx| {
+                                            cx.stop_propagation();
+                                            e.core.checkpoint(core::EditKind::Other);
+                                            if let Some(b) = e.core.block_mut(id)
+                                                && let BlockKind::Code { wrap, .. } = &mut b.kind
+                                            {
+                                                *wrap = !*wrap;
+                                            }
+                                            e.changed_preserving_viewport(window, cx);
+                                        }),
+                                    ),
                                 )
                             })
                             .when(mermaid, |d| {
                                 d.child(
-                                    header_btn("code-view")
-                                        .child(icon(
-                                            if show_code { "view-preview" } else { "code" },
-                                            16.,
-                                            Theme::icon(),
-                                        ))
-                                        .child(if show_code {
+                                    toolbar_action(
+                                        header_btn("code-view"),
+                                        if show_code { "view-preview" } else { "code" },
+                                        16.,
+                                        if show_code {
                                             crate::settings::tr("显示图表", "Show diagram")
                                         } else {
                                             crate::settings::tr("隐藏图表", "Hide diagram")
-                                        })
-                                        .child(sep(-9.))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |e, _, window, cx| {
-                                                cx.stop_propagation();
-                                                e.toggle_diagram(id, window, cx);
-                                            }),
-                                        ),
+                                        },
+                                        narrow,
+                                    )
+                                    .child(sep(-9.))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |e, _, window, cx| {
+                                            cx.stop_propagation();
+                                            e.toggle_diagram(id, window, cx);
+                                        }),
+                                    ),
                                 )
                             })
                             .child(
