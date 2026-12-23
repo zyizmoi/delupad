@@ -482,7 +482,8 @@ fn phone_shortcuts_title_stays_on_one_line(cx: &mut TestAppContext) {
 }
 
 /// At a large system text size on a narrow phone, a shortcut's name keeps room for its words
-/// and the search field for its own: each takes a line of its own rather than being cut.
+/// and the search field for its own: each takes a line of its own rather than being cut, and
+/// starts at the left edge of what it dropped under.
 #[gpui::test]
 fn shortcut_names_and_search_keep_their_words_at_large_text(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
@@ -496,8 +497,40 @@ fn shortcut_names_and_search_keep_their_words_at_large_text(cx: &mut TestAppCont
         let name = cx.debug_bounds("shortcut-name").expect("a command's name");
         // 60 at the text's size: the longest word of a command's name
         assert!(name.size.width >= px(78.), "{width}: {name:?}");
-        let search = cx.debug_bounds("shortcuts-actions").expect("the search");
+        let search = cx.debug_bounds("shortcuts-search-box").expect("the search");
         assert!(search.size.width >= px(170.), "{width}: {search:?}");
+        let title = cx.debug_bounds("settings-title").expect("the title");
+        assert!(search.top() >= title.bottom(), "{width}: {search:?}");
+        assert_eq!(search.left(), title.left(), "{width}: {search:?}");
+        // at 360 a row with no key set can still hold its field beside the name
+        if width < 360. {
+            let keys = cx.debug_bounds("shortcut-keys").expect("a command's keys");
+            assert!(keys.top() >= name.bottom(), "{keys:?} under {name:?}");
+            assert_eq!(keys.left(), name.left(), "{keys:?} under {name:?}");
+        }
+    }
+    crate::themes::set_system_text_scale(1.0);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A stacked choice beside two miniature pages asks for the whole row: it gives way to them.
+#[gpui::test]
+fn sample_pages_and_their_choice_stay_in_the_row_at_large_text(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    crate::themes::set_system_text_scale(1.3);
+    for width in [320., 360.] {
+        ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+        draw(cx, &ws, (width, 844.));
+        draw(cx, &ws, (width, 844.));
+        let row = cx.debug_bounds("settings-group").expect("a group of rows");
+        for name in ["dark-style", "paper-mode"] {
+            let choice = cx.debug_bounds(name).expect("the choice");
+            assert!(
+                choice.right() <= row.right() + px(0.5),
+                "{width}: {name} {choice:?} in {row:?}"
+            );
+        }
     }
     crate::themes::set_system_text_scale(1.0);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));

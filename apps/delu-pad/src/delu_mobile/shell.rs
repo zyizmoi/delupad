@@ -2165,7 +2165,7 @@ impl Workspace {
             .w(px(width))
             // a press on it is the drawer's own: it never reaches the note beneath
             .occlude()
-            .shadow(crate::design::shadow::popover())
+            .shadow(drawer_shadow(p))
             // A fresh press proves the last touch is over, even if its release was lost. Heard in
             // Capture: a button inside the drawer takes its own press (`no_drag` stops it), and the
             // press still has to count.
@@ -2730,6 +2730,25 @@ impl Workspace {
             self.mobile.check_dock.clone(),
             actions,
         )
+    }
+}
+
+/// The drawer's shadow at `p` of the way out. Parked off the left edge (the prewarm's frame, which
+/// can stay on screen until something else draws) it casts none: a shadow reaches back onto the page.
+fn drawer_shadow(p: f32) -> Vec<gpui::BoxShadow> {
+    if p > 0. {
+        crate::design::shadow::popover()
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod drawer_shadow_tests {
+    #[test]
+    fn a_parked_drawer_casts_no_shadow() {
+        assert!(super::drawer_shadow(0.).is_empty());
+        assert!(!super::drawer_shadow(0.5).is_empty());
     }
 }
 

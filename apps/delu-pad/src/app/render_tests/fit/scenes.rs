@@ -799,6 +799,17 @@ pub(super) fn phone() -> Vec<Scene> {
             select_words(ws, cx, "parking quota");
         })
         .prose(),
+        Scene::new("selection bar: link step", |ws, cx, size| {
+            select_words(ws, cx, "parking quota");
+            for step in ["selbar-aa", "selbar-link"] {
+                draw(cx, ws, size);
+                let at = cx.debug_bounds(step).expect("the bar's next step").center();
+                cx.simulate_click(at, gpui::Modifiers::none());
+            }
+            draw(cx, ws, size);
+            cx.debug_bounds("selbar-link-web").expect("the link step");
+        })
+        .on(On::Phone),
     ]
 }
 

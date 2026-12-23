@@ -1780,6 +1780,18 @@ fn swatch(bg: gpui::Hsla, line: gpui::Hsla, block: gpui::Hsla) -> Div {
         .child(div().w(px(10.)).h(px(3.)).rounded(px(1.)).bg(faint))
 }
 
+/// Two miniature pages and the control that picks between them. The control gives way to the
+/// pages: a stacked one asks for the whole row's width (large text on a phone).
+fn swatched(first: Div, second: Div, control: Segmented) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(first)
+        .child(second)
+        .child(control.flex_shrink(1.))
+}
+
 /// A `Switch` that takes the click (the switch itself only draws).
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
     switch_inner(id, on, None)
@@ -4370,7 +4382,9 @@ impl Workspace {
                                             // field beside it shrinks, then takes its own line.
                                             div()
                                                 .debug_selector(|| "settings-title".into())
-                                                .when(page == Page::Shortcuts, |d| d.flex_none())
+                                                .when(page == Page::Shortcuts, |d| {
+                                                    d.flex_none().flex_grow_1()
+                                                })
                                                 .when(page != Page::Shortcuts, |d| {
                                                     d.flex_1().min_w_0()
                                                 })
@@ -4391,7 +4405,7 @@ impl Workspace {
                                                 ),
                                         )
                                         .when(page == Page::Shortcuts, |d| {
-                                            d.child(self.shortcut_actions(cx))
+                                            d.children(self.shortcut_actions(cx))
                                         }),
                                 )
                                 .child(
@@ -4907,10 +4921,10 @@ impl Workspace {
                     } else {
                         tr("浅色外观时不用。", "Used when the look is dark.").into()
                     }),
-                        div().flex().items_center().gap(px(8.))
-                            .child(swatch(crate::delu_theme::dark(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)))
-                            .child(swatch(crate::delu_theme::black(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)))
-                            .child(segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
+                        swatched(
+                            swatch(crate::delu_theme::dark(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)),
+                            swatch(crate::delu_theme::black(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)),
+                            segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
                             !dark_look, false, None,
                             |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx))).into_any_element()
                 },
@@ -4932,10 +4946,10 @@ impl Workspace {
                     #[cfg(not(target_family = "wasm"))]
                     let control = segmented("paper-mode", &[tr("关闭", "Off"), tr("自动", "Auto"), tr("开启", "On")], sel,
                         |w, i, cx| w.set_pref(|p| p.paper = words[i].into(), cx), cx);
-                    div().flex().items_center().gap(px(8.))
-                        .child(swatch(crate::delu_theme::paper(crate::delu_theme::Token::Paper), crate::delu_theme::paper(crate::delu_theme::Token::Ink), crate::delu_theme::paper(crate::delu_theme::Token::Paper3)))
-                        .child(swatch(if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Ink) } else { crate::delu_theme::light(crate::delu_theme::Token::Ink) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper3) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper3) }))
-                        .child(control)
+                    swatched(
+                        swatch(crate::delu_theme::paper(crate::delu_theme::Token::Paper), crate::delu_theme::paper(crate::delu_theme::Token::Ink), crate::delu_theme::paper(crate::delu_theme::Token::Paper3)),
+                        swatch(if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Ink) } else { crate::delu_theme::light(crate::delu_theme::Token::Ink) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper3) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper3) }),
+                        control)
                 }).into_any_element(),
                 row(tr("标题滑入", "Title glides in"), Some(tr(if crate::design::motion::level() == crate::design::motion::Level::Playful {
                     "打开笔记时，标题会从列表滑到页面上。"

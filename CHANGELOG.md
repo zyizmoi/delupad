@@ -41,10 +41,13 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   their words at the size they are drawn, so titles stay whole and what does not fit moves
   into a menu. On a narrow phone the Graph's table heads and empty line are no longer cut, and
   its welcome card stands under the banner, not over it. Its filters scroll on a small phone,
-  and in Shortcuts command names and the search box keep their words whole.
+  and in Shortcuts command names and the search box keep their words whole; keys and the search
+  box that drop to a line of their own start under the name. The "Warm / Black" choice in
+  Appearance and the selection bar's two link kinds stay on the screen.
 - **Narrow phones fit better.** The "+" and grip beside a line stay on the screen, as one
   button under a finger; the emoji picker and the selection bar stay above the keyboard and
-  inside the screen.
+  inside the screen. Comment icons no longer sit on the find box, and Today and Inbox lose the
+  stray shadow down their left edge.
 
 - **Removing a device from Delu Sync gives the others a fresh start** (sync is still
   off in the builds given out). The device you remove it from sends one new list of your

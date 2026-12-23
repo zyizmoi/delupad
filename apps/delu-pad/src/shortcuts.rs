@@ -1526,37 +1526,34 @@ impl Workspace {
     }
 
     /// 快捷键's controls on the page title's line: 全部恢复默认 (once something
-    /// is changed) and a compact search field, like a toolbar search.
-    pub(crate) fn shortcut_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// is changed) and a compact search field, like a toolbar search. They are the header's
+    /// own items: what does not fit beside the title drops under it, at its left edge.
+    pub(crate) fn shortcut_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let customized = cx
             .try_global::<Shortcuts>()
             .is_some_and(|s| s.custom.keys().any(|k| !is_global(k)));
-        div()
+        // wide enough for the search field's own words, as far as it goes
+        let room = px((136. * crate::themes::system_text_scale()).min(200.));
+        let reset = customized.then(|| {
+            crate::settings::link_button("shortcuts-reset-all", tr("全部恢复默认", "Reset all"))
+                .on_click(cx.listener(|w, _, _, cx| w.reset_all_shortcuts(cx)))
+                // 8 from the field, not the header's 16
+                .mr(px(-8.))
+                .into_any_element()
+        });
+        // takes the line's spare room up to its full width; the title has what is left
+        let search = div()
             .when(cfg!(test), |d| {
-                d.debug_selector(|| "shortcuts-actions".into())
+                d.debug_selector(|| "shortcuts-search-box".into())
             })
-            .flex_1()
-            // wide enough for the search field's own words, or a line of its own
-            .min_w(px(136. * crate::themes::system_text_scale()))
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(8.))
-            .when(customized, |d| {
-                d.child(
-                    crate::settings::link_button(
-                        "shortcuts-reset-all",
-                        tr("全部恢复默认", "Reset all"),
-                    )
-                    .on_click(cx.listener(|w, _, _, cx| w.reset_all_shortcuts(cx))),
-                )
-            })
+            .flex_basis(room)
+            .flex_grow(999.)
+            .min_w(room)
+            .max_w(px(200.))
             .child(
                 crate::design::Field::new("shortcuts-search")
                     .sized(crate::design::FieldSize::Sm)
-                    .flex_1()
-                    .min_w_0()
-                    .max_w(px(200.))
+                    .w_full()
                     .child(crate::design::icon(
                         "search",
                         14.,
@@ -1564,7 +1561,8 @@ impl Workspace {
                     ))
                     .child(div().flex_1().min_w_0().child(self.settings_filter.clone())),
             )
-            .into_any_element()
+            .into_any_element();
+        reset.into_iter().chain([search]).collect()
     }
 
     pub(crate) fn shortcut_settings(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1839,7 +1837,15 @@ fn key_line(name: impl IntoElement, buttons: Div) -> Div {
                 .line_height(px(20.))
                 .child(name),
         )
-        .child(buttons.ml_auto().flex().items_center().gap(px(12.)))
+        // the name takes the line's spare room, so buttons beside it end the line and buttons
+        // that drop start under the name
+        .child(
+            buttons
+                .when(cfg!(test), |d| d.debug_selector(|| "shortcut-keys".into()))
+                .flex()
+                .items_center()
+                .gap(px(12.)),
+        )
 }
 
 #[cfg(test)]

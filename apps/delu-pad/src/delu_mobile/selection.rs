@@ -180,7 +180,17 @@ pub(crate) fn fit(slots: &[BarSlot], view_w: f32) -> (f32, BarTight) {
     if minimum <= view_w - 2. * EDGE {
         return (minimum, BarTight::Minimum);
     }
-    (width(slots, squeezed_item_w), BarTight::Squeezed)
+    let squeezed = width(slots, squeezed_item_w);
+    // the link step's two labels take a second line in what the viewport has
+    let wraps = slots
+        .iter()
+        .any(|s| matches!(s, BarSlot::Item(BarItem::LinkNote | BarItem::LinkWeb)));
+    let squeezed = if wraps {
+        squeezed.min(view_w - 2. * EDGE)
+    } else {
+        squeezed
+    };
+    (squeezed, BarTight::Squeezed)
 }
 
 /// The side padding of a word in the bar, and in a squeezed one.
@@ -191,9 +201,12 @@ pub(crate) const SQUEEZED_PAD_W: f32 = 6.;
 fn squeezed_item_w(i: BarItem) -> f32 {
     let w = minimum_item_w(i);
     match i {
-        BarItem::Copy | BarItem::CopyAll | BarItem::Cut | BarItem::Paste => {
-            (w - 2. * (PAD_W - SQUEEZED_PAD_W) - 4.).max(48.)
-        }
+        BarItem::Copy
+        | BarItem::CopyAll
+        | BarItem::Cut
+        | BarItem::Paste
+        | BarItem::LinkNote
+        | BarItem::LinkWeb => (w - 2. * (PAD_W - SQUEEZED_PAD_W) - 4.).max(48.),
         _ => w,
     }
 }
@@ -497,6 +510,22 @@ mod tests {
             vec![Back, LinkNote, LinkWeb],
             "the link step spells both link kinds out"
         );
+    }
+
+    /// At large text the link step squeezes its two labels like the bar's other words, and
+    /// wraps them where even that is too wide.
+    #[test]
+    fn the_link_bar_fits_320_and_360_at_large_text() {
+        let slots = bar_slots(true, true, false, false);
+        crate::themes::set_system_text_scale(1.3);
+        for view in [360., 320.] {
+            let (w, tight) = fit(&slots, view);
+            assert_eq!(tight, BarTight::Squeezed, "{view}: {w}");
+            assert!(w <= view - 2. * EDGE, "{view}: {w}");
+        }
+        // 360 holds both labels on one line, so its width is what they measure, not the view's
+        assert!(fit(&slots, 360.).0 < 360. - 2. * EDGE);
+        crate::themes::set_system_text_scale(1.);
     }
 
     /// The phone view below a 47 px top bar: left 0, right 390, top 47, bottom 844.

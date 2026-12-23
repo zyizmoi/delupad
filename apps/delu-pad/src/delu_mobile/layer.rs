@@ -695,8 +695,8 @@ pub(crate) fn bar_item(
                 d.w(px(selection::TIGHT_ICON_W)).child(ico("link-chain"))
             }
         }
-        BarItem::LinkNote => d.px(px(11.)).child("Link to a note"),
-        BarItem::LinkWeb => d.px(px(11.)).child("Link to a website"),
+        BarItem::LinkNote => link_kind(d, pad, tight).child("Link to a note"),
+        BarItem::LinkWeb => link_kind(d, pad, tight).child("Link to a website"),
         BarItem::Aa => d
             .w(px(match tight {
                 BarTight::Roomy => 44.,
@@ -717,8 +717,20 @@ pub(crate) fn bar_item(
     d.into_any_element()
 }
 
-/// The selection bar's surface around its items, at (`x`, `y`).
-pub(crate) fn bar(items: Vec<AnyElement>, x: f32, y: f32) -> impl IntoElement {
+/// One of the link step's two labels. A squeezed bar lets it give way and take a second line.
+fn link_kind<E: Styled>(d: E, pad: Pixels, tight: BarTight) -> E {
+    let d = d.px(pad);
+    if tight != BarTight::Squeezed {
+        return d;
+    }
+    d.flex_shrink(1.)
+        .whitespace_normal()
+        .line_height(gpui::relative(1.15))
+        .text_center()
+}
+
+/// The selection bar's surface around its items, at (`x`, `y`), no wider than `max_w`.
+pub(crate) fn bar(items: Vec<AnyElement>, x: f32, y: f32, max_w: f32) -> impl IntoElement {
     div()
         .id("selection-bar")
         .debug_selector(|| "selection-bar".into())
@@ -727,6 +739,7 @@ pub(crate) fn bar(items: Vec<AnyElement>, x: f32, y: f32) -> impl IntoElement {
         .absolute()
         .left(px(x))
         .top(px(y))
+        .max_w(px(max_w))
         .h(px(selection::BAR_H))
         .px(px(4.))
         .flex()
@@ -1189,7 +1202,8 @@ impl Render for TouchLayer {
                     .bg(delu::color(Token::Rule2))
                     .into_any_element(),
             });
-            root = root.child(bar(items.collect(), place.x, place.y));
+            let max_w = vw - 2. * selection::EDGE;
+            root = root.child(bar(items.collect(), place.x, place.y, max_w));
         } else {
             self.bar_up = false;
             // A caret with nothing selected: Paste, when a long press on an empty line asked for it.
@@ -1240,7 +1254,8 @@ impl Render for TouchLayer {
                         BarSlot::Item(i) => Some(bar_item(*i, &press, n, tight)),
                         BarSlot::Sep => None,
                     });
-                    root = root.child(bar(items.collect(), place.x, place.y));
+                    let max_w = vw - 2. * selection::EDGE;
+                    root = root.child(bar(items.collect(), place.x, place.y, max_w));
                 }
             }
         }
