@@ -19,6 +19,5 @@ Start with [CONSTITUTION.md](../CONSTITUTION.md) (the core values) and [spec/BRI
 | [development/perf-hud.md](development/perf-hud.md) | The Perf HUD in dev builds |
 | [development/android.md](development/android.md) | Building and running the Android app |
 | [development/demo-seed.md](development/demo-seed.md) | The demo library seed |
-| [releases/README.md](releases/README.md) | Release notes, commit footers and budgets |
-| [releases/TEMPLATE.md](releases/TEMPLATE.md) | The release notes template |
+| [../changes/README.md](../changes/README.md) | Release notes: the change files, their rules and the form of CHANGELOG.md |
 | [beta/tester-guide.md](beta/tester-guide.md) | Installing the beta, what it does not do, and reporting a bug |
