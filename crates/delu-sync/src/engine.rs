@@ -1712,17 +1712,39 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 }
 
+/// A note this device holds with a refused change in it: the version it holds
+/// and the one that counts.
+struct Disputed {
+    path: String,
+    held: ManifestEntry,
+    counted: ManifestEntry,
+}
+
+/// The lines `a` and `b` share, in order.
+fn common_lines(a: &str, b: &str) -> String {
+    let a: Vec<&str> = a.split_inclusive('\n').collect();
+    let b: Vec<&str> = b.split_inclusive('\n').collect();
+    similar::capture_diff_slices(similar::Algorithm::Myers, &a, &b)
+        .iter()
+        .filter(|op| op.tag() == similar::DiffTag::Equal)
+        .flat_map(|op| a.get(op.old_range()).unwrap_or_default())
+        .copied()
+        .collect()
+}
+
 /// A change this device took before it learned that it does not count stays in
 /// its notes: the paths it touched lose their merge base, so the device sends
 /// what it holds as its own change and every other merges it (§7.2 "Who a
 /// change counts from"). With no base, nothing a counted change holds is
-/// deleted or replaced by it: a note it deleted comes back, and text it took
-/// out is merged back in. `held` are the manifests it had taken.
+/// deleted by it: a note it deleted comes back. `held` are the manifests it
+/// had taken. Returns the paths with a version on both sides, which get a base
+/// again where their text can be merged ([`SyncEngine::common_base`]).
 fn keep_as_own(
     state: &mut SyncState,
     held: &[String],
     graph: &BTreeMap<String, GraphManifest>,
-) -> Result<(), EngineError> {
+) -> Result<Vec<Disputed>, EngineError> {
+    let mut disputed = Vec::new();
     let refused: BTreeSet<String> = graph
         .iter()
         .filter(|(_, node)| !node.counted)
@@ -1748,15 +1770,58 @@ fn keep_as_own(
             if was != now.get(path).map(|entry| &entry.h)
                 && state.snapshot.get(path).map(|entry| &entry.h) == was
             {
-                state.snapshot.remove(path);
+                if let Some(held) = state.snapshot.remove(path)
+                    && let Some(counted) = now.get(path)
+                {
+                    disputed.push(Disputed {
+                        path: path.clone(),
+                        held,
+                        counted: counted.clone(),
+                    });
+                }
             }
         }
     }
     state.refused = refused;
-    Ok(())
+    Ok(disputed)
 }
 
 impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
+    /// A merge base for a disputed note: the lines its two versions share.
+    /// Merged against it, what the refused change added is kept, what it cut
+    /// comes back, and what was cut by a change that counts stays cut; with no
+    /// base at all, that last one would come back too. `None` for a file that
+    /// is not merged by lines, or whose text cannot be read.
+    async fn common_base(&mut self, note: &Disputed) -> Result<Option<ManifestEntry>, EngineError> {
+        if crate::strategy::classify(&note.path) != crate::strategy::MergeStrategy::Markdown3Way {
+            return Ok(None);
+        }
+        let mut texts = Vec::new();
+        for entry in [&note.held, &note.counted] {
+            let bytes = match self.base_text(&entry.h).await? {
+                Some(bytes) => bytes,
+                None => match self.fetch_entry_text(&note.path, entry).await {
+                    Ok(bytes) => bytes,
+                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(error),
+                },
+            };
+            let Ok(text) = String::from_utf8(bytes) else {
+                return Ok(None);
+            };
+            texts.push(text);
+        }
+        let [held, counted] = texts.as_slice() else {
+            return Ok(None);
+        };
+        let text = common_lines(held, counted);
+        let entry = placeholder_entry(&text);
+        self.store_base_text(&entry.h, text.as_bytes()).await?;
+        Ok(Some(entry))
+    }
+
     /// Loads known manifests from the sealed store, refetching any whose
     /// sealed bytes went missing by id. Returns false when a gap cannot be
     /// refilled (caller resets the cursor and refolds from the feed).
@@ -3636,7 +3701,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         {
             return Err(EngineError::Rollback);
         }
-        keep_as_own(&mut state, &held_ids, &graph)?;
+        for note in keep_as_own(&mut state, &held_ids, &graph)? {
+            if let Some(base) = self.common_base(&note).await? {
+                state.snapshot.insert(note.path, base);
+            }
+        }
         // Cut short, not all of the history was read.
         if !stopped {
             state.judged = removals;

@@ -496,6 +496,36 @@ fn what_is_taken_out_in_the_round_of_a_summary_stays_out() {
     }
 }
 
+/// A device that took what the removed one cut hears after an honest device
+/// has cut something else: the first cut is undone, the second stands.
+#[test]
+fn what_an_honest_device_cut_stays_cut_when_the_news_comes_late() {
+    let mut w = World::new(4);
+    let shared = "# Plan\n\nfirst part\n\nsecond part\n\nthird part\n\nfourth part\n";
+    w.write(0, "plan.md", shared);
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(1, "plan.md", &shared.replace("second part\n\n", ""));
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+    });
+    w.inject(&rows);
+    w.write(3, "plan.md", &shared.replace("third part\n\n", ""));
+    w.round(3).expect("cuts");
+    w.settle(&[2, 0, 3]).expect("settles");
+    for device in [0, 2, 3] {
+        assert_eq!(
+            w.read(device, "plan.md"),
+            "# Plan\n\nfirst part\n\nsecond part\n\nfourth part\n",
+            "{device}"
+        );
+    }
+}
+
 /// What a removed device and the server write under its old key after the
 /// removal, for the server to pass on.
 fn late_from(w: &mut World, fork: &MemoryStore, device: usize) -> Rows {
