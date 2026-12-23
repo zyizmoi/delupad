@@ -1,3 +1,3 @@
 New
 
-**Screen readers read your notes.** VoiceOver and other screen readers go through a note paragraph by paragraph, and say the name of each button and menu.
+**Screen readers read your notes.** VoiceOver follows the cursor, the selection and what you type as you write, and says the names of buttons and menus.

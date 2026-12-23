@@ -191,17 +191,8 @@ impl Editor {
 
     /// A press on a block's fold button.
     pub(super) fn press_fold(&mut self, id: BlockId, window: &mut Window, cx: &mut Context<Self>) {
-        let selection = (self.core.sel, self.core.block_sel);
-        self.core.toggle_fold(id);
-        self.core.fix_selection();
-        self.keep_read_only_fold();
         self.fold_anim = Some((id, crate::clock::now()));
-        if selection == (self.core.sel, self.core.block_sel) {
-            self.changed_preserving_viewport(window, cx);
-        } else {
-            // A caret hidden by the fold was moved to its heading.
-            self.changed(window, cx);
-        }
+        self.press_any_fold(window, cx, |core| core.toggle_fold(id));
     }
 
     /// A press on a toggle's chevron.
@@ -211,13 +202,27 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.press_any_fold(window, cx, |core| {
+            core.toggle_callout(id);
+        });
+    }
+
+    /// Every fold arrow: a word still being composed is committed where it was typed, then the
+    /// fold, which takes a caret it would hide to its title line (`Core::leave_folds`).
+    fn press_any_fold(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        fold: impl FnOnce(&mut core::Core),
+    ) {
+        self.unmark_text(window, cx);
         let selection = (self.core.sel, self.core.block_sel);
-        self.core.toggle_callout(id);
+        fold(&mut self.core);
         self.keep_read_only_fold();
         if selection == (self.core.sel, self.core.block_sel) {
             self.changed_preserving_viewport(window, cx);
         } else {
-            // A caret folded away left for the toggle itself.
+            // The line the caret went to comes into view.
             self.changed(window, cx);
         }
     }
@@ -2328,11 +2333,10 @@ impl R<'_> {
                 MouseButton::Left,
                 cx.listener(move |e, _, window, cx| {
                     cx.stop_propagation();
-                    // Saved with the document; a caret in the hidden code leaves for the
-                    // block (it opens again if the caret comes back).
-                    e.core.set_code_folded(id, !folded);
-                    e.keep_read_only_fold();
-                    e.changed_preserving_viewport(window, cx);
+                    // Saved with the document.
+                    e.press_any_fold(window, cx, |core| {
+                        core.set_code_folded(id, !folded);
+                    });
                 }),
             );
         let border = if menu_on {
@@ -4205,10 +4209,6 @@ impl Editor {
             .child(
                 div()
                     .id("editor-page")
-                    // The page as a screen reader can press it; what it reads is the note tree
-                    // below (a11y.rs).
-                    .role(Role::Group)
-                    .aria_label("Note")
                     .size_full()
                     // The note's own labels (list numbers, captions) keep the
                     // platform face; the menus over it follow 界面字体.
@@ -4231,7 +4231,7 @@ impl Editor {
                     .children(
                         window
                             .is_a11y_active()
-                            .then(|| super::a11y::NoteTree::new(cx.entity())),
+                            .then(|| super::a11y::NoteTree::new(cx.entity(), self.read_only)),
                     )
                     .children(caret_glide)
                     .children(hint),
@@ -4282,6 +4282,9 @@ fn code_rows(cache: &HashMap<BlockId, super::text::TextLayout>) -> HashMap<Block
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t0 = web_time::Instant::now();
+        if !window.is_a11y_active() {
+            self.kept_lines.take();
+        }
         // This render's blocks refill the blink sink as they paint; a cached
         // replay (a blink frame) keeps last frame's rects, which still stand.
         {
@@ -5193,11 +5196,10 @@ impl R<'_> {
                 MouseButton::Left,
                 cx.listener(move |e, _, window, cx| {
                     cx.stop_propagation();
-                    // Saved with the document; a caret in the hidden code leaves for the
-                    // block (it opens again if the caret comes back).
-                    e.core.set_code_folded(id, !folded);
-                    e.keep_read_only_fold();
-                    e.changed_preserving_viewport(window, cx);
+                    // Saved with the document.
+                    e.press_any_fold(window, cx, |core| {
+                        core.set_code_folded(id, !folded);
+                    });
                 }),
             );
         let border = if menu_on {

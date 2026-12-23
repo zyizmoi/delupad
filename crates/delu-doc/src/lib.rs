@@ -38,6 +38,7 @@ pub mod pins;
 pub mod share_extras;
 pub mod shown;
 pub mod spacing;
+pub mod spoken;
 pub mod store;
 pub mod sync_removed;
 #[cfg(feature = "test-dir")]

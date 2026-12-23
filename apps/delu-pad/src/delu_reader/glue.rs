@@ -4997,7 +4997,7 @@ impl Workspace {
             && let Some(ed) = self.editor.clone()
         {
             ed.update(cx, |e, cx| {
-                e.open_toggles_around(crate::model::BlockId(block), cx)
+                e.open_folds_around(crate::model::BlockId(block), cx)
             });
         }
         // a card or the phone sheet arriving is a playful moment: Delu perks up (its limiter decides)

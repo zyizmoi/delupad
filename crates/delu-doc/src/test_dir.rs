@@ -54,6 +54,17 @@ pub fn test_dir(name: &str) -> PathBuf {
     path
 }
 
+/// Every folder [`test_dir`] has made on this thread, so a test can look through all it wrote.
+#[must_use]
+pub fn made() -> Vec<PathBuf> {
+    KEPT.with(|kept| {
+        kept.borrow()
+            .iter()
+            .map(|dir| dir.0.path().to_path_buf())
+            .collect()
+    })
+}
+
 /// Owner-writable again, all the way down. Never follows a link: its target may be a folder
 /// outside the test's own.
 fn make_removable(dir: &Path) {

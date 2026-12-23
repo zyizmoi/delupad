@@ -17508,6 +17508,26 @@ mod tests {
         assert_eq!(text, "One two three\n");
     }
 
+    /// A title half typed in the editor when the app was ended, then a name chosen in the list:
+    /// opening the note again shows the chosen one.
+    #[test]
+    fn a_rename_from_the_list_leaves_no_half_typed_title() {
+        let lib = Lib::new("title-renamed");
+        let mut s = lib.open();
+        let a = md_file(&mut s, "Plan.md", "Body.\n");
+        let mut d = s.load_for_edit(&a, false).unwrap();
+        save_title(&mut s, &a, &mut d, "Plan", "Rep", true);
+        let mut s = lib.open();
+        s.rename(&a, "Budget").unwrap();
+        let s = lib.open();
+        assert_eq!(name_of(&s, &a), "Budget.md");
+        // as the app fills the title on open: the letters kept for it, else the note's own
+        let shown = s
+            .title_draft(&a)
+            .unwrap_or_else(|| s.load(&a).unwrap().title.text);
+        assert_eq!(shown, "Budget");
+    }
+
     /// The person done with the title: one rename, the links with it, nothing more on later saves.
     #[test]
     fn a_finished_title_renames_once_and_links_follow() {

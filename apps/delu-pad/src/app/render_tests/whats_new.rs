@@ -234,8 +234,10 @@ fn a_short_window_keeps_only_the_title_row(cx: &mut TestAppContext) {
 fn the_phones_card_has_finger_sized_buttons_and_opens_a_bottom_sheet(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
     update(cx, &ws);
+    // the phone's library screen: asked for once the window is a phone's
+    draw(cx, &ws, PHONE);
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
     draw(cx, &ws, PHONE);
     draw(cx, &ws, PHONE);
     for part in ["whats-new-see-all", "whats-new-close"] {
@@ -312,7 +314,8 @@ fn the_sheets_text_scrolls_with_the_keys(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     update(cx, &ws);
     click(cx, &ws, "whats-new-see-all");
-    draw(cx, &ws, DESK);
+    // past the sheet's way in, which moves it
+    faded(cx, &ws, DESK);
     let top = cx
         .debug_bounds("whats-new-version-0")
         .expect("the newest")

@@ -1,0 +1,65 @@
+A soft keyboard's delete can be the Backspace key's command (delu)
+
+diff --git a/crates/gpui/src/ime_ops.rs b/crates/gpui/src/ime_ops.rs
+index 512d1834d3122ea25d1d686d141033390fa1f0d9..649790902274d788474f81db5705e55e895fd481 100644
+--- a/crates/gpui/src/ime_ops.rs
++++ b/crates/gpui/src/ime_ops.rs
+@@ -340,6 +340,12 @@ impl ImeSession {
+         before: usize,
+         after: usize,
+     ) -> ImeOutcome {
++        if before > 0
++            && selection.is_empty()
++            && field.handler.backspace_is_a_command(field.window, field.cx)
++        {
++            return ImeOutcome::Backspace;
++        }
+         let units = field.len();
+         let keep = self.kept(field, &selection);
+         let tail = keep.end..keep.end.saturating_add(after).min(units);
+diff --git a/crates/gpui/src/input.rs b/crates/gpui/src/input.rs
+index 815ea9246e87f0fe66d575ccab3554ab746848a6..1384aab1def24d226456593b3f97d220f2d2e163 100644
+--- a/crates/gpui/src/input.rs
++++ b/crates/gpui/src/input.rs
+@@ -114,6 +114,11 @@ pub trait EntityInputHandler: 'static + Sized {
+     ) {
+     }
+ 
++    /// See [`InputHandler::backspace_is_a_command`] for details
++    fn backspace_is_a_command(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
++        false
++    }
++
+     /// See [`InputHandler::text_length_utf16`] for details
+     fn text_length_utf16(
+         &mut self,
+@@ -280,6 +285,11 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
+         })
+     }
+ 
++    fn backspace_is_a_command(&mut self, window: &mut Window, cx: &mut App) -> bool {
++        self.view
++            .update(cx, |view, cx| view.backspace_is_a_command(window, cx))
++    }
++
+     fn element_bounds(&mut self, _window: &mut Window, _cx: &mut App) -> Option<Bounds<Pixels>> {
+         Some(self.element_bounds)
+     }
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 7c829d9d6a4bcfedf837c8b33c424a491c041b46..5febbe8ac8f530a70de4caea8ee0e093dcaeffab 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -2756,6 +2756,13 @@ pub trait InputHandler: 'static {
+     ) {
+     }
+ 
++    /// delu: ime-backspace — whether Backspace at the caret would act on something other than the
++    /// text before it now (close a list, say). A soft keyboard's delete is then sent on as the
++    /// key instead of being applied to the text. See [`crate::ImeOutcome::Backspace`].
++    fn backspace_is_a_command(&mut self, _window: &mut Window, _cx: &mut App) -> bool {
++        false
++    }
++
+     /// Get the bounds of the focused text element in window coordinates, if known.
+     ///
+     /// This is the pull counterpart to the [`PlatformWindow::update_ime_position`]

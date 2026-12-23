@@ -73,6 +73,7 @@ fn permitted(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
 
 #[gpui::test]
 fn a_quick_tap_never_answers_the_permission_sheet(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = sheet_up(cx);
     let yes = at(cx, "consent-turn-on");
     tap(cx, &ws, yes);
@@ -90,6 +91,7 @@ fn a_quick_tap_never_answers_the_permission_sheet(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_press_that_began_before_the_sheet_settled_does_not_count(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = sheet_up(cx);
     let yes = at(cx, "consent-turn-on");
     crate::clock::advance(SOON);
@@ -103,6 +105,7 @@ fn a_press_that_began_before_the_sheet_settled_does_not_count(cx: &mut TestAppCo
 
 #[gpui::test]
 fn a_mouse_button_held_from_before_does_not_count(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = sheet_up(cx);
     let yes = at(cx, "consent-turn-on");
     cx.simulate_mouse_down(yes, gpui::MouseButton::Left, gpui::Modifiers::none());
@@ -118,6 +121,7 @@ fn a_mouse_button_held_from_before_does_not_count(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_enter_held_or_repeated_never_presses_the_sheet(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = sheet_up(cx);
     cx.simulate_keystrokes("tab");
     draw(cx, &ws, PHONE);
@@ -139,6 +143,7 @@ fn an_enter_held_or_repeated_never_presses_the_sheet(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_sheet_that_moves_starts_the_wait_again(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = sheet_up(cx);
     crate::clock::advance(SETTLE);
     crate::delu_mobile::set_safe(crate::delu_mobile::Insets {
@@ -158,6 +163,7 @@ fn a_sheet_that_moves_starts_the_wait_again(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn opening_the_permission_sheet_closes_the_keyboard(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, PHONE);

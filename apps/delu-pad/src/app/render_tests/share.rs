@@ -375,6 +375,7 @@ fn shows(url: &str, words: &str) -> bool {
 
 #[gpui::test]
 fn nothing_leaves_and_no_file_changes_before_make_link(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     rig.ws
         .update_in(cx, |w, window, cx| w.open_share_panel(window, cx));
@@ -387,6 +388,7 @@ fn nothing_leaves_and_no_file_changes_before_make_link(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn make_link_sends_the_note_and_adds_only_the_id_line(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     assert!(shows(&url, "parking quota"));
@@ -402,6 +404,7 @@ fn make_link_sends_the_note_and_adds_only_the_id_line(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn pressing_make_again_while_it_is_being_made_makes_one_link(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     for _ in 0..2 {
         rig.ws
@@ -418,6 +421,7 @@ fn pressing_make_again_while_it_is_being_made_makes_one_link(cx: &mut TestAppCon
 
 #[gpui::test]
 fn a_save_goes_out_after_a_pause_and_at_most_every_thirty_seconds(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     wait(cx, 40);
@@ -437,6 +441,7 @@ fn a_save_goes_out_after_a_pause_and_at_most_every_thirty_seconds(cx: &mut TestA
 
 #[gpui::test]
 fn leaving_the_note_sends_at_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
     let url = rig.make(cx);
     rig.write(cx, "alpha ");
@@ -451,6 +456,7 @@ fn leaving_the_note_sends_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn leaving_the_app_sends_at_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     rig.write(cx, "alpha ");
@@ -463,6 +469,7 @@ fn leaving_the_app_sends_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn nothing_is_sent_while_nothing_changes(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     rig.make(cx);
     wait(cx, 600);
@@ -476,6 +483,7 @@ fn nothing_is_sent_while_nothing_changes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn offline_waits_and_goes_when_the_app_comes_back(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     rig.wire.cut.store(true, Ordering::SeqCst);
@@ -492,6 +500,7 @@ fn offline_waits_and_goes_when_the_app_comes_back(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_emptied_note_leaves_readers_the_last_version(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     let id = id_line(&rig.text("Parking.md")).to_owned();
@@ -503,6 +512,7 @@ fn an_emptied_note_leaves_readers_the_last_version(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn two_clashing_versions_leave_readers_the_last_good_one(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     let text = rig.text("Parking.md")
@@ -515,6 +525,7 @@ fn two_clashing_versions_leave_readers_the_last_good_one(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_renamed_and_moved_note_is_followed_by_its_id_line(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     let text = rig.text("Parking.md") + "\nMoved and edited.\n";
@@ -527,6 +538,7 @@ fn a_renamed_and_moved_note_is_followed_by_its_id_line(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn two_files_with_one_id_send_nothing_and_are_named(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     let text = rig.text("Parking.md") + "\nOnly in the copy.\n";
@@ -549,6 +561,7 @@ fn two_files_with_one_id_send_nothing_and_are_named(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_note_that_disappears_keeps_its_link(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     std::fs::remove_file(rig.file("Parking.md")).expect("gone");
@@ -559,6 +572,7 @@ fn a_note_that_disappears_keeps_its_link(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_note_trashed_elsewhere_stops_its_link(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     // As sync leaves a note that another device deleted.
@@ -572,6 +586,7 @@ fn a_note_trashed_elsewhere_stops_its_link(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn deleting_a_linked_note_asks_first_and_stops_the_link(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
     let url = rig.make(cx);
     let id = rig.id_of(cx, "Parking.md");
@@ -592,6 +607,7 @@ fn deleting_a_linked_note_asks_first_and_stops_the_link(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn deleting_a_copy_of_a_linked_note_keeps_its_link(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
     let url = rig.make(cx);
     std::fs::write(rig.file("Parking copy.md"), rig.text("Parking.md")).expect("copy");
@@ -607,6 +623,7 @@ fn deleting_a_copy_of_a_linked_note_keeps_its_link(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_note_without_a_link_is_deleted_without_asking(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
     rig.make(cx);
     let id = rig.id_of(cx, "Newsletter.md");
@@ -616,6 +633,7 @@ fn a_note_without_a_link_is_deleted_without_asking(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_stop_made_offline_is_asked_again_until_the_server_answers(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
     let url = rig.make(cx);
     rig.wire.cut.store(true, Ordering::SeqCst);
@@ -635,6 +653,7 @@ fn a_stop_made_offline_is_asked_again_until_the_server_answers(cx: &mut TestAppC
 
 #[gpui::test]
 fn only_a_newly_unreadable_picture_holds_an_update(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let note = "# Parking\n\nWords.\n\n![](missing.png)\n";
     let (rig, cx) = rig(cx, &[("Parking", note)]);
     // Unreadable when the person agreed: the link is made and follows edits.
@@ -658,6 +677,7 @@ fn only_a_newly_unreadable_picture_holds_an_update(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn stop_all_leaves_nothing_readable(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     cx.update(|_, cx| sharing(cx).update(cx, |s, cx| s.stop_all_pressed(cx)));
@@ -670,6 +690,7 @@ fn stop_all_leaves_nothing_readable(cx: &mut TestAppContext) {
 /// typed into the copy goes out, even once the original is deleted.
 #[gpui::test]
 fn duplicating_a_shared_note_leaves_its_link_on_the_original(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
     let url = rig.make(cx);
     let id = rig.id_of(cx, "Parking.md");
@@ -693,6 +714,7 @@ fn duplicating_a_shared_note_leaves_its_link_on_the_original(cx: &mut TestAppCon
 /// carries the same id line. The other one was never shared.
 #[gpui::test]
 fn deleting_the_linked_note_stops_its_link_though_a_copy_remains(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
     let url = rig.make(cx);
     let original = rig.id_of(cx, "Parking.md");
@@ -722,6 +744,7 @@ fn deleting_the_linked_note_stops_its_link_though_a_copy_remains(cx: &mut TestAp
 
 #[gpui::test]
 fn a_linked_note_trashed_by_sync_stops_though_a_copy_remains(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
     let url = rig.make(cx);
     rig.private_copy(cx);
@@ -738,6 +761,7 @@ fn a_linked_note_trashed_by_sync_stops_though_a_copy_remains(cx: &mut TestAppCon
 /// Stop all, and removing the server, count the link that is still on its way up.
 #[gpui::test]
 fn stop_all_reaches_a_link_still_being_made(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let release = rig.wire.hold(is_publish);
     rig.press_make(cx);
@@ -751,6 +775,7 @@ fn stop_all_reaches_a_link_still_being_made(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn removing_the_server_reaches_a_link_still_being_made(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let release = rig.wire.hold(is_publish);
     rig.press_make(cx);
@@ -764,6 +789,7 @@ fn removing_the_server_reaches_a_link_still_being_made(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn reset_reaches_a_link_still_being_made(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let publish = rig.wire.hold(is_publish);
     rig.press_make(cx);
@@ -782,6 +808,7 @@ fn reset_reaches_a_link_still_being_made(cx: &mut TestAppContext) {
 /// "Remove and leave links live" does what it says, after a stop that could not reach.
 #[gpui::test]
 fn links_left_live_are_left_live(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     rig.wire.cut.store(true, Ordering::SeqCst);
@@ -808,6 +835,7 @@ fn links_left_live_are_left_live(cx: &mut TestAppContext) {
 /// the panel says was not made.
 #[gpui::test]
 fn a_first_send_the_server_may_have_taken_is_stopped(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     rig.wire.bad_gateway.store(true, Ordering::SeqCst);
     rig.press_make(cx);
@@ -819,6 +847,7 @@ fn a_first_send_the_server_may_have_taken_is_stopped(cx: &mut TestAppContext) {
 /// What is read is checked to be the linked note: the list's cache goes by time and size.
 #[gpui::test]
 fn another_note_put_under_the_linked_name_is_not_sent(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     rig.wire.cut.store(true, Ordering::SeqCst);
@@ -846,6 +875,7 @@ fn another_note_put_under_the_linked_name_is_not_sent(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn make_link_leaves_an_empty_note_as_it_was(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", "")]);
     rig.press_make(cx);
     wait(cx, 3);
@@ -873,6 +903,7 @@ impl SecretStore for Refuses {
 /// An unread keychain is not a refusal of the server's: the panel does not say to stop the link.
 #[gpui::test]
 fn a_keychain_that_does_not_answer_says_nothing_false(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     rig.make(cx);
     cx.update(|_, cx| {
@@ -891,6 +922,7 @@ fn a_keychain_that_does_not_answer_says_nothing_false(cx: &mut TestAppContext) {
 /// back to the app, nor on leaving it.
 #[gpui::test]
 fn a_note_refused_as_too_large_waits_for_a_change(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     *rig.wire.refuse.lock().expect("lock") = Some((413, "too_large"));
@@ -915,6 +947,7 @@ fn a_note_refused_as_too_large_waits_for_a_change(cx: &mut TestAppContext) {
 /// mend it: here, the server typed again.
 #[gpui::test]
 fn a_refused_note_waits_until_something_changes(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     let cases = [
@@ -967,6 +1000,7 @@ impl SecretStore for Forgot {
 
 #[gpui::test]
 fn a_gone_sharing_key_is_said_in_the_panel(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     rig.make(cx);
     cx.update(|_, cx| {
@@ -984,6 +1018,7 @@ fn a_gone_sharing_key_is_said_in_the_panel(cx: &mut TestAppContext) {
 /// before, so the words send the person to the address and not to Reset.
 #[gpui::test]
 fn an_address_the_server_does_not_call_itself_is_said_so(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let typed = rig.origin.replace("127.0.0.1", "localhost");
     cx.update(|_, cx| {
@@ -1005,6 +1040,7 @@ fn an_address_the_server_does_not_call_itself_is_said_so(cx: &mut TestAppContext
 
 #[gpui::test]
 fn the_panel_says_a_stopped_link_waits_for_the_server(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     rig.make(cx);
     rig.wire.cut.store(true, Ordering::SeqCst);
@@ -1026,6 +1062,7 @@ fn the_panel_says_a_stopped_link_waits_for_the_server(cx: &mut TestAppContext) {
 /// and adding that server again finishes it at once.
 #[gpui::test]
 fn a_stop_left_for_a_removed_server_says_how_to_finish_it(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let url = rig.make(cx);
     rig.wire.cut.store(true, Ordering::SeqCst);
@@ -1076,6 +1113,7 @@ fn a_stop_left_for_a_removed_server_says_how_to_finish_it(cx: &mut TestAppContex
 /// the app and come back.
 #[gpui::test]
 fn a_waiting_stop_goes_once_the_server_answers(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     let stop_offline = |cx: &mut VisualTestContext| {
         rig.wire.cut.store(true, Ordering::SeqCst);
@@ -1104,6 +1142,7 @@ fn a_waiting_stop_goes_once_the_server_answers(cx: &mut TestAppContext) {
 /// the card, also in the smallest window.
 #[gpui::test]
 fn the_remove_server_buttons_stay_on_the_card(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
     for side in [1200., 480.] {
         cx.simulate_resize(size(px(side), px(side)));
@@ -1131,6 +1170,7 @@ fn the_remove_server_buttons_stay_on_the_card(cx: &mut TestAppContext) {
 /// on the same server too.
 #[gpui::test]
 fn a_share_link_still_opens_after_start_over(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
     use delu_sync::client::{Client, ClientConfig};
     use futures::executor::block_on;
 

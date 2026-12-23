@@ -365,6 +365,29 @@ fn a_keyboard_types_and_deletes_with_the_caret_on_a_divider(cx: &mut TestAppCont
     assert_eq!(keys.send(cx, delete), ImeOutcome::Backspace);
 }
 
+/// A soft keyboard's Backspace is a delete, not a key: at a list "+" just opened it closes the
+/// list and leaves the text, and the keyboard goes on typing in the right place.
+#[gpui::test]
+fn a_keyboard_backspace_at_an_untouched_list_closes_only_the_list(cx: &mut TestAppContext) {
+    let (ws, cx) = empty_paragraph(cx);
+    let ed = editor(&ws, cx);
+    let mut keys = Keyboard::connect(&ed);
+    keys.letters(cx, "one");
+    ed.update_in(cx, |e, window, cx| e.touch_add_block(window, cx));
+    cx.run_until_parked();
+    let delete = ImeOp::DeleteSurrounding {
+        before: 1,
+        after: 0,
+    };
+    // the platform answers this with the key itself
+    assert_eq!(keys.send(cx, delete), ImeOutcome::Backspace);
+    cx.simulate_keystrokes("backspace");
+    assert!(ed.read_with(cx, |e, _| e.slash.is_none()));
+    assert_eq!(body(&ws, cx), ["one"]);
+    keys.letters(cx, "x");
+    assert_eq!(body(&ws, cx), ["onex"]);
+}
+
 /// One word composed letter by letter is one thing to undo, as typed letters are.
 #[gpui::test]
 fn a_composed_word_undoes_in_one_step(cx: &mut TestAppContext) {

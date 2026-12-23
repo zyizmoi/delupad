@@ -234,6 +234,8 @@ rand.workspace = true
 # build (default, beta, release web, Android) enables it; `cargo xtask guard no-mock` proves it.
 delu-ai = { workspace = true, features = ["mock"] }
 proptest.workspace = true
+# Tests only: the reading side of the accessibility tree, as every platform adapter has it.
+accesskit_consumer = "0.39.3"
 
 # editor::text::tests drives the macOS text system directly.
 # A bare repository stands in for the remote in the sync tests.

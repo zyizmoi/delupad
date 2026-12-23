@@ -230,6 +230,8 @@ pub struct Slash {
     /// → on 表格 or 分栏 opened its size picker (the "+" panel shows it on hover; here Enter
     /// inserts the default and → asks for a size).
     pub pick: bool,
+    /// "+" over the title or a code block: the line the choice writes on is not there yet.
+    pub new_line: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -672,6 +674,8 @@ pub struct Editor {
     /// The caret was placed on a wrap boundary from the row above: draw it at
     /// that row's end instead of the next row's start (same text offset).
     pub(super) caret_row_end: Option<(BlockId, usize)>,
+    /// The lines last told to a screen reader (a11y.rs); empty while none is on.
+    pub(super) kept_lines: RefCell<super::a11y::KeptLines>,
     pub slash: Option<Slash>,
     pub menu: Option<Menu>,
     /// The menu as it was while open, so it can be drawn once more for its exit (`render_overlays`).
@@ -1583,6 +1587,7 @@ impl Editor {
             blink_running: false,
             goal_x: None,
             caret_row_end: None,
+            kept_lines: Default::default(),
             slash: None,
             menu: None,
             menu_last: None,
@@ -1856,9 +1861,9 @@ impl Editor {
     pub fn receive_markdown(&mut self, next: &Core, cx: &mut Context<Self>) {
         // Another note: the old note's caret, glide and hint do not carry over.
         self.fx.reset();
-        // With toggles open: the one the reader had open reads as folded in the new file.
-        let old_units = core::units_with_toggles_open(&self.core.doc);
-        let new_units = core::units_with_toggles_open(&next.doc);
+        // With folds open: a toggle the reader had open reads as folded in the new file.
+        let old_units = core::units_with_folds_open(&self.core.doc);
+        let new_units = core::units_with_folds_open(&next.doc);
         let remap = |pos: Pos| {
             if pos.block == TITLE {
                 return pos;
@@ -1901,13 +1906,18 @@ impl Editor {
             Selection::caret(head)
         };
         self.keep_top = self.scroll_top();
-        self.receive_document(next, cx);
+        // The file cannot say which toggles the reader had open: the one the caret is in stays so.
+        let mut next = next.clone();
+        next.sel = self.core.sel;
+        next.open_toggles_at_selection();
+        self.receive_document(&next, cx);
     }
 
     /// Call after every command: emits Changed, keeps menus consistent,
     /// scrolls the caret into view and restarts the caret blink.
     pub fn receive_document(&mut self, core: &Core, cx: &mut Context<Self>) {
         let sel = self.core.sel;
+        let reach = self.core.selection_reach();
         let generation = self.core.generation;
         let old = std::mem::replace(&mut self.core, core.clone());
         // The Enter seam record survives the swap (re-keyed by exact halves
@@ -1920,16 +1930,8 @@ impl Editor {
         self.core.generation = generation.wrapping_add(1);
         self.invalidate_clash_pairs();
         self.core.fix_selection();
-        self.core.open_toggles_at_selection();
-        // A caret kept inside code folded meanwhile would open it again.
-        let at = self.core.sel.head.block;
-        if self
-            .core
-            .block(at)
-            .is_some_and(|b| b.folded && matches!(b.kind, crate::model::BlockKind::Code { .. }))
-        {
-            self.core.select_block(at);
-        }
+        // A fold made in another window, or read from the file, takes the caret out.
+        self.core.leave_folds(&reach);
         self.core.break_coalescing();
         self.marked = None;
         self.menu = None;
@@ -2232,6 +2234,8 @@ impl Editor {
             || sel.head.block != s.block
             || sel.head.offset < s.start
             || sel.head.offset > text.len()
+            // no line yet to type a query on
+            || (s.new_line && sel.head.offset != s.start)
             // a typed "/" or "、", or the "+" key, which types nothing
             || !matches!(text.get(s.trigger..s.start), Some("" | "/" | "、"))
             || text
@@ -2316,8 +2320,40 @@ impl Editor {
             start: h.offset,
             selected: 0,
             pick: false,
+            new_line: false,
         });
         self.slash_scroll.set_offset(Point::default());
+    }
+
+    /// The "+" menu at the caret of the title or a code block, which take none: nothing is added
+    /// until something is chosen or typed ([`Self::make_slash_line`]).
+    pub(super) fn open_slash_for_new_line(&mut self) {
+        let h = self.core.sel.head;
+        self.slash = Some(Slash {
+            block: h.block,
+            trigger: h.offset,
+            start: h.offset,
+            selected: 0,
+            pick: false,
+            new_line: true,
+        });
+        self.slash_scroll.set_offset(Point::default());
+    }
+
+    /// Makes the line an open "+" menu was waiting to write on, and takes the menu to it.
+    fn make_slash_line(&mut self) {
+        let Some(mut slash) = self.slash.take_if(|s| s.new_line) else {
+            return;
+        };
+        if slash.block == TITLE {
+            self.core.open_line_under_title();
+        } else {
+            let line = self.core.insert_paragraph_after(slash.block);
+            self.core.sel = Selection::caret(Pos::new(line, 0));
+        }
+        (slash.block, slash.trigger, slash.start) = (self.core.sel.head.block, 0, 0);
+        slash.new_line = false;
+        self.slash = Some(slash);
     }
 
     /// A keystroke for the open list that holds the keys (the "+" panel, a clash's choices):
@@ -2613,6 +2649,7 @@ impl Editor {
         {
             return;
         }
+        self.make_slash_line();
         if let Some(s) = self.slash.take() {
             let end = self.core.sel.head.offset.max(s.start);
             self.core.sel = Selection {
@@ -2671,7 +2708,9 @@ impl Editor {
             } else {
                 let container = matches!(k, BlockKind::Quote | BlockKind::Callout { .. });
                 let b = if container {
-                    Block::new(k, RichText::default()).with_children(vec![Block::text("")])
+                    Block::new(k, RichText::default())
+                        .with_children(vec![Block::text("")])
+                        .shown_open()
                 } else {
                     Block::new(k, RichText::default())
                 };
@@ -3434,6 +3473,45 @@ impl Editor {
 
     // ---- action handlers
 
+    /// Backspace at a list the Link or "+" key opened, with nothing typed for it: the character
+    /// before the caret is the writer's own, so only the list closes, as Esc does.
+    fn close_untyped_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.untyped_list() {
+            Some(UntypedList::Link) => {
+                self.mention_key(None, false, true, window, cx);
+            }
+            Some(UntypedList::Add) => {
+                self.slash = None;
+                cx.notify();
+            }
+            None => return false,
+        }
+        // Held, the key goes no further into the text.
+        crate::app::press_took(cx, window, crate::app::PressTook::Once);
+        true
+    }
+
+    /// The list the Link or "+" key opened, while nothing is typed for it.
+    fn untyped_list(&self) -> Option<UntypedList> {
+        let at = self.core.sel.head;
+        if !self.core.sel.is_collapsed() || self.core.in_block_mode() {
+            return None;
+        }
+        let here = |block, start| (block, start) == (at.block, at.offset);
+        // A typed "@", "[[" or "/" stands before `start`; a key's list has nothing there.
+        if self
+            .mention
+            .as_ref()
+            .is_some_and(|m| here(m.block, m.start) && (m.label.is_some() || m.trigger == m.start))
+        {
+            return Some(UntypedList::Link);
+        }
+        self.slash
+            .as_ref()
+            .is_some_and(|s| here(s.block, s.start) && s.trigger == s.start)
+            .then_some(UntypedList::Add)
+    }
+
     fn on_backspace(&mut self, _: &k::Backspace, window: &mut Window, cx: &mut Context<Self>) {
         self.pointer_hidden = true;
         if !self.guard(window, cx) {
@@ -3443,6 +3521,9 @@ impl Editor {
         self.marked = None;
         if self.cropping() {
             return self.cancel_crop(cx);
+        }
+        if self.close_untyped_list(window, cx) {
+            return;
         }
         if self.core.cell_sel.is_some() {
             self.core.table_clear_cells();
@@ -3493,6 +3574,9 @@ impl Editor {
         self.marked = None;
         if self.cropping() {
             return self.cancel_crop(cx);
+        }
+        if self.close_untyped_list(window, cx) {
+            return;
         }
         if self.core.in_block_mode() {
             self.core.delete_selected_blocks();
@@ -3557,6 +3641,9 @@ impl Editor {
         self.marked = None;
         if self.cropping() {
             return self.cancel_crop(cx);
+        }
+        if self.close_untyped_list(window, cx) {
+            return;
         }
         if self.core.in_block_mode() {
             self.core.delete_selected_blocks();
@@ -5943,21 +6030,28 @@ impl Editor {
 
     /// Brings block `id` into view, the caret and any selection left where they are.
     pub fn reveal_block(&mut self, id: BlockId, cx: &mut Context<Self>) {
-        self.open_toggles_around(id, cx);
+        self.open_folds_around(id, cx);
         self.reveal = Some((super::render::Reveal::Block(id), 0));
         cx.notify();
     }
 
-    /// Opens the folded toggles block `id` stands in: something pointed at it. The view only.
-    pub(crate) fn open_toggles_around(&mut self, id: BlockId, cx: &mut Context<Self>) {
-        if self.core.open_toggles_around(id) {
+    /// Opens whatever folds block `id` away: a link, a comment or a search result points at it.
+    /// The view only, so it is no edit.
+    pub(crate) fn open_folds_around(&mut self, id: BlockId, cx: &mut Context<Self>) {
+        let (generation, dirty) = (self.core.generation, self.core.dirty);
+        if self.core.is_hidden(id) {
+            self.core.unfold_to(id);
+        }
+        self.core.set_code_folded(id, false);
+        self.core.dirty = dirty;
+        if self.core.generation != generation {
             self.keep_read_only_fold();
             cx.notify();
         }
     }
 
     pub fn scroll_to_block(&mut self, id: BlockId, cx: &mut Context<Self>) {
-        self.open_toggles_around(id, cx);
+        self.open_folds_around(id, cx);
         self.reveal = Some((super::render::Reveal::Block(id), 0));
         if let Some(u) = self.core.units().iter().find(|u| u.id == id) {
             self.fx.arm_jump();
@@ -6199,7 +6293,17 @@ fn without_gone_pictures(blocks: Vec<Block>) -> Vec<Block> {
         .collect()
 }
 
+/// Which list a key opened: Link's, or "+".
+enum UntypedList {
+    Link,
+    Add,
+}
+
 impl EntityInputHandler for Editor {
+    fn backspace_is_a_command(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.untyped_list().is_some()
+    }
+
     /// A paste the platform delivers itself (the web's `paste` event), read as ⌘V reads one.
     /// Shift held with ⌘ or Ctrl is 粘贴为纯文本.
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
@@ -6370,6 +6474,14 @@ impl EntityInputHandler for Editor {
         if self.core.in_block_mode() {
             return;
         }
+        let mut range = range;
+        if !matches!(text, "" | "\n" | "\r" | "\r\n")
+            && self.slash.as_ref().is_some_and(|s| s.new_line)
+        {
+            // What filters the "+" menu is typed on the line it writes on.
+            self.make_slash_line();
+            range = None;
+        }
         // The tail of a press that began in a field over the note (its Return
         // submitted there and brought the keys here), or in the title (its
         // Enter already moved into the body): text still arriving for that
@@ -6397,6 +6509,17 @@ impl EntityInputHandler for Editor {
         if text.is_empty()
             && let Some(t) = self.head_str()
             && self.stale_empty_ime_range(t, range.as_ref())
+        {
+            return;
+        }
+        // A web keyboard's Backspace can be a replace with nothing, ending at the caret.
+        if text.is_empty()
+            && let Some(r) = range.as_ref()
+            && !r.is_empty()
+            && self
+                .head_str()
+                .is_some_and(|t| r.end == to16(t, self.core.sel.head.offset))
+            && self.close_untyped_list(window, cx)
         {
             return;
         }
@@ -6525,6 +6648,10 @@ impl EntityInputHandler for Editor {
             return;
         }
         let mut range = range;
+        if !text.is_empty() && self.slash.as_ref().is_some_and(|s| s.new_line) {
+            self.make_slash_line();
+            range = None;
+        }
         if self.core.text_of(self.core.sel.head.block).is_none()
             || self.core.sel.head.block != self.core.sel.anchor.block
         {

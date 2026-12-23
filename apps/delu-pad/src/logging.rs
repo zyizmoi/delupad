@@ -310,6 +310,8 @@ fn frames() -> String {
 
 /// One line to the log file and stderr.
 pub fn write(line: &str) {
+    #[cfg(test)]
+    crate::leak_check::logged(line);
     eprintln!("{line}");
     let Some(f) = FILE.get() else { return };
     let Ok(mut f) = f.lock() else { return };

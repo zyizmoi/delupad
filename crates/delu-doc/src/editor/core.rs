@@ -432,8 +432,8 @@ pub fn units(doc: &Document) -> Vec<Unit> {
     units_of(doc, false)
 }
 
-/// [`units`] with every toggle open: what Find reads, so folded words are never out of reach.
-pub fn units_with_toggles_open(doc: &Document) -> Vec<Unit> {
+/// [`units`] with every fold open: what Find reads, so folded words are never out of reach.
+pub fn units_with_folds_open(doc: &Document) -> Vec<Unit> {
     units_of(doc, true)
 }
 
@@ -462,10 +462,11 @@ fn units_of(doc: &Document, open: bool) -> Vec<Unit> {
                 });
                 if let BlockKind::Heading { level, .. } = b.kind
                     && b.folded
+                    && !open
                 {
                     hide_below = Some(level);
                 }
-                if !b.folded {
+                if open || !b.folded {
                     walk(&b.children, open, scope, out);
                 }
             } else if b.kind.is_container() {
@@ -502,6 +503,13 @@ fn folded_first_line(b: &Block) -> Option<&Block> {
     b.children
         .first()
         .filter(|_| b.is_toggle() && b.is_folded())
+}
+
+/// Whether the path `p` goes through what the toggle `a`, at `p[..n]`, still shows folded: its
+/// first line.
+fn on_title_line(a: &Block, p: &[Seg], n: usize) -> bool {
+    p[n] == Seg::Child(0)
+        && (n + 1 == p.len() || a.children.first().is_some_and(|f| !f.kind.has_text()))
 }
 
 /// Whether the block at `path` is inside a folded toggle, its first line included.
@@ -963,7 +971,7 @@ struct MoveOp {
 impl Core {
     pub fn new(doc: Document) -> Self {
         let first = units(&doc).get(1).map(|u| u.id).unwrap_or(TITLE);
-        // Not inside a folded code block or toggle: the caret there would open it.
+        // A note does not open with the caret in a folded toggle or code block.
         let hidden = find_path(&doc.blocks, first).is_some_and(|p| {
             in_folded_toggle(&doc.blocks, &p)
                 || block_at(&doc.blocks, &p)
@@ -2234,7 +2242,8 @@ impl Core {
         self.cell_sel = None;
         self.last_edit = None;
         self.dirty = true;
-        self.unhide_selection();
+        // The selection was taken with the folds of its time; folds stay outside the history.
+        self.leave_folds(&[]);
         self.fix_selection();
         self.rearm_clash_tokens();
         true
@@ -2253,6 +2262,7 @@ impl Core {
         self.last_edit = None;
         self.dirty = false;
         self.fix_selection();
+        self.leave_folds(&[]);
         self.rearm_clash_tokens();
         self.break_coalescing();
     }
@@ -2302,35 +2312,14 @@ impl Core {
         self.cell_sel = None;
         self.last_edit = None;
         self.dirty = true;
-        self.unhide_selection();
+        // The selection was taken with the folds of its time; folds stay outside the history.
+        self.leave_folds(&[]);
         self.fix_selection();
         self.rearm_clash_tokens();
         true
     }
 
     /// Clamp the selection to existing blocks / valid char boundaries.
-    /// A selection put back by undo / redo was taken with the folds of its time, but folds stay
-    /// outside the history (`keep_outside_history`): an end a fold now hides goes, as a caret, to
-    /// the end of the shown block just before it (the fold's own block), as `fix_selection_after_fold`
-    /// does. Left alone, `fix_selection` would send it to the page's first block, out of its table.
-    fn unhide_selection(&mut self) {
-        let us = self.units();
-        let shown = |id: BlockId| us.iter().any(|u| u.id == id);
-        let Some(hidden) = [self.sel.head.block, self.sel.anchor.block]
-            .into_iter()
-            .find(|&id| !shown(id) && self.block(id).is_some())
-        else {
-            return;
-        };
-        let order = self.block_order(false);
-        let Some(i) = order.iter().position(|&id| id == hidden) else {
-            return;
-        };
-        if let Some(&to) = order[..i].iter().rev().find(|&&id| shown(id)) {
-            self.sel = Selection::caret(Pos::new(to, self.len_of(to)));
-        }
-    }
-
     pub fn fix_selection(&mut self) {
         let us = self.units();
         let fix = |core: &Core, p: Pos| -> Pos {
@@ -4306,6 +4295,7 @@ impl Core {
             && !self.is_code(id)
             && !self.is_code(next.id)
             && !self.is_in_table(next.id)
+            && !self.holds_out_of_fold(next.id)
     }
 
     /// Join a line of `id` with the next line, dropping the newline and the
@@ -5579,7 +5569,7 @@ impl Core {
     /// Where writing starts under the title: the first block's text, or the text inside it for
     /// a quote or another container. None when the note starts with a picture, a table or a
     /// divider, or has no block at all.
-    fn writing_under_title(&self) -> Option<BlockId> {
+    pub fn writing_under_title(&self) -> Option<BlockId> {
         let first = self.doc.blocks.first()?;
         if !first.kind.has_text() && !first.kind.is_container() {
             return None;
@@ -5609,6 +5599,12 @@ impl Core {
             return;
         }
         self.split_line(false);
+    }
+
+    /// A new empty line under the title, whatever is there already, with the caret on it.
+    pub fn open_line_under_title(&mut self) {
+        self.sel = Selection::caret(Pos::new(TITLE, self.len_of(TITLE)));
+        self.split_line(true);
     }
 
     /// Enter's edit. `opening`: a new line was asked for (Vim's `o`), so the end of the title
@@ -5696,6 +5692,8 @@ impl Core {
             return;
         }
         let empty = block.text.is_empty();
+        // What Enter adds to a folded toggle's title goes around the toggle, never into it.
+        let toggle = self.folded_toggle_titled(p.block);
         // Empty list item / todo: outdent if nested, otherwise turn into text.
         if empty && block.kind.is_list() {
             if self.parent_is_text_block(p.block) {
@@ -5752,12 +5750,19 @@ impl Core {
         if p.offset == 0 && !empty {
             // Caret at start: push an empty block of the same kind above.
             let kind = match &block.kind {
-                BlockKind::Heading { .. } => BlockKind::Text,
+                BlockKind::Heading { .. } => match self.fold_ended_by(p.block) {
+                    // A paragraph above would be in the folded section: a heading ends it.
+                    Some(level) => BlockKind::Heading {
+                        level,
+                        seq_auto: false,
+                    },
+                    None => BlockKind::Text,
+                },
                 _ => new_kind,
             };
             let mut nb = Block::new(kind, RichText::default());
             nb.align = block.align;
-            self.insert_before(p.block, nb);
+            self.insert_before(toggle.unwrap_or(p.block), nb);
             self.sel = Selection::caret(Pos::new(p.block, 0));
             return;
         }
@@ -5785,15 +5790,15 @@ impl Core {
             nb.bg = block.bg.clone();
         }
         let nid = nb.id;
-        let has_kids = !block.children.is_empty() && !block.folded;
+        let has_kids = !block.children.is_empty() && !block.folded && toggle.is_none();
         if has_kids {
             // New item becomes the first child, like an outliner.
             if let Some(v) = self.block_mut(p.block) {
                 v.children.insert(0, nb);
             }
         } else {
-            // A folded heading keeps its section: the new block goes below it.
-            let after = self.fold_end(p.block);
+            // A fold keeps what it hides: the new block goes below all of it.
+            let after = toggle.unwrap_or_else(|| self.fold_end(p.block));
             self.insert_after(after, nb);
         }
         self.sel = Selection::caret(Pos::new(nid, 0));
@@ -5934,6 +5939,26 @@ impl Core {
                 }
                 return;
             }
+        }
+        // A heading that ends a folded section stays: without its `#`s it would be folded in.
+        // The caret goes to the fold's title, and an empty one with nothing under it goes too.
+        if self.fold_ended_by(p.block).is_some() {
+            let us = self.units();
+            let Some(title) = self
+                .unit_index(&us, p.block)
+                .and_then(|i| us.get(i.checked_sub(1)?))
+                .map(|u| u.id)
+            else {
+                return;
+            };
+            if block.text.is_empty() && !self.holds_out_of_fold(p.block) {
+                self.checkpoint(EditKind::Other);
+                self.break_coalescing();
+                self.remove_subtree(p.block);
+                self.normalize();
+            }
+            self.sel = Selection::caret(Pos::new(title, self.len_of(title)));
+            return;
         }
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
@@ -6149,6 +6174,8 @@ impl Core {
         if seam_applied.is_some() {
             self.split_seam = None;
         }
+        // Joined into a fold's title, its children stay in sight, below the fold.
+        let toggle = self.folded_toggle_titled(prev.id);
         let kids = self
             .block_mut(id)
             .map(|b| std::mem::take(&mut b.children))
@@ -6165,9 +6192,12 @@ impl Core {
         }
         pt.append(&text);
         self.remove_subtree(id);
+        let below = toggle.unwrap_or_else(|| self.fold_end(prev.id));
         match self.block_mut(prev.id) {
-            Some(pb) if pb.kind.nests() => pb.children.extend(kids),
-            _ => self.insert_all_after(prev.id, kids),
+            Some(pb) if pb.kind.nests() && !pb.folded && toggle.is_none() => {
+                pb.children.extend(kids)
+            }
+            _ => self.insert_all_after(below, kids),
         }
         self.normalize();
         self.sel = Selection::caret(Pos::new(prev.id, at));
@@ -6289,7 +6319,7 @@ impl Core {
             self.sel = Selection::caret(p);
             return;
         }
-        if self.is_code(next.id) || self.is_code(p.block) {
+        if self.is_code(next.id) || self.is_code(p.block) || self.holds_out_of_fold(next.id) {
             return;
         }
         self.merge_into_previous(next.id);
@@ -6473,9 +6503,10 @@ impl Core {
         };
         let mut b = pb.children.remove(i);
         let following: Vec<Block> = pb.children.drain(i..).collect();
-        // They stay below it: as its children, or after it when it can't hold any (code).
+        // They stay below it: as its children, or after it when it can't hold any (code) or
+        // is folded over its own.
         let id = b.id;
-        if b.kind.nests() {
+        if b.kind.nests() && !b.folded {
             b.children.extend(following);
             self.insert_after(parent_id, b);
         } else {
@@ -6628,7 +6659,9 @@ impl Core {
             let inner: Vec<Block> = list.drain(i..i + g.len()).collect();
             list.insert(
                 i,
-                Block::new(kind.clone(), RichText::default()).with_children(inner),
+                Block::new(kind.clone(), RichText::default())
+                    .with_children(inner)
+                    .shown_open(),
             );
         }
     }
@@ -6776,16 +6809,17 @@ impl Core {
 
     /// `folded` is part of the document (a single transaction).
     pub fn toggle_fold(&mut self, id: BlockId) {
+        let reach = self.selection_reach();
         self.generation += 1;
         self.dirty = true;
         if let Some(b) = self.block_mut(id) {
             b.folded = !b.folded;
         }
-        self.fix_selection_after_fold(id);
+        self.leave_folds(&reach);
     }
 
     /// Folds or opens a code block (saved like any fold, outside the edit
-    /// history). A caret inside the code it hides leaves for the block itself.
+    /// history). A caret inside the code it hides leaves for the line above.
     /// Returns whether anything changed.
     pub fn set_code_folded(&mut self, id: BlockId, folded: bool) -> bool {
         if !self
@@ -6794,58 +6828,48 @@ impl Core {
         {
             return false;
         }
+        let reach = self.selection_reach();
         let Some(b) = self.block_mut(id) else {
             return false;
         };
         b.folded = folded;
         self.generation += 1;
         self.dirty = true;
-        if folded
-            && self.block_sel.is_none()
-            && (self.sel.head.block == id || self.sel.anchor.block == id)
-        {
-            self.select_block(id);
-        }
+        self.leave_folds(&reach);
         true
     }
 
     /// Folds or opens a toggle: the view only, the file keeps its sign. A caret inside what
-    /// folds leaves for the toggle itself. Returns whether `id` is a toggle.
+    /// folds leaves for the toggle's title line. Returns whether `id` is a toggle.
     pub fn toggle_callout(&mut self, id: BlockId) -> bool {
         if !self.block(id).is_some_and(Block::is_toggle) {
             return false;
         }
+        let reach = self.selection_reach();
         let Some(b) = self.block_mut(id) else {
             return false;
         };
         b.folded = !b.folded;
-        if b.is_folded()
-            && let Some(toggle) = self.path(id)
-        {
-            let ends = match self.block_sel {
-                Some(bs) => [bs.anchor, bs.head],
-                None => [self.sel.anchor.block, self.sel.head.block],
-            };
-            let inside = ends.iter().any(|&at| {
-                self.path(at)
-                    .is_some_and(|p| p.len() > toggle.len() && p.starts_with(&toggle))
-            });
-            if inside {
-                self.select_block(id);
-            }
-        }
+        self.leave_folds(&reach);
         true
     }
 
-    /// Opens the folded toggles `id` stands in, its first line included: the caret or a jump
-    /// went in. The view only. Returns whether one opened.
+    /// Opens the folded toggles that hide `id`: the caret or a jump went in. A toggle's title
+    /// line is in sight folded, so it opens nothing. The view only. Returns whether one opened.
     pub fn open_toggles_around(&mut self, id: BlockId) -> bool {
+        self.open_toggles(id, false)
+    }
+
+    /// [`Self::open_toggles_around`]; `under`: a selection goes on past `id`, so it also takes in
+    /// what a toggle titled by it has folded away.
+    fn open_toggles(&mut self, id: BlockId, under: bool) -> bool {
         let Some(p) = self.path(id) else { return false };
         let mut opened = false;
         for n in 1..p.len() {
             if let Some(a) = block_at_mut(&mut self.doc.blocks, &p[..n])
                 && a.is_toggle()
                 && a.is_folded()
+                && (under || !on_title_line(a, &p, n))
             {
                 a.folded = !a.folded;
                 opened = true;
@@ -6874,8 +6898,150 @@ impl Core {
             (Some(a), Some(b)) if a <= b => us[a..=b].iter().map(|u| u.id).collect(),
             _ => vec![self.sel.anchor.block, self.sel.head.block],
         };
-        ids.into_iter()
-            .fold(false, |opened, id| self.open_toggles_around(id) | opened)
+        let last = ids.len() - 1;
+        ids.into_iter().enumerate().fold(false, |opened, (i, id)| {
+            self.open_toggles(id, i < last) | opened
+        })
+    }
+
+    /// The blocks in sight that keep the caret out: the hidden ones and code folded away.
+    fn caret_shown(&self) -> HashSet<BlockId> {
+        let mut shown: HashSet<BlockId> = self.block_order(true).into_iter().collect();
+        shown.retain(|&id| {
+            !self
+                .block(id)
+                .is_some_and(|b| b.folded && matches!(b.kind, BlockKind::Code { .. }))
+        });
+        shown
+    }
+
+    /// What a text selection takes in from its start to its end, in sight now: what
+    /// [`Self::leave_folds`] watches while folds change under it. Empty for a caret, and for a
+    /// block selection, which takes its blocks whole.
+    pub fn selection_reach(&self) -> Vec<BlockId> {
+        let (a, b) = (self.sel.anchor.block, self.sel.head.block);
+        if self.block_sel.is_some() || a == b {
+            return vec![];
+        }
+        let order = self.block_order(false);
+        let at = |id: BlockId| {
+            if id == TITLE {
+                Some(0)
+            } else {
+                order.iter().position(|&x| x == id)
+            }
+        };
+        let (Some(a), Some(b)) = (at(a), at(b)) else {
+            return vec![];
+        };
+        let shown = self.caret_shown();
+        order[a.min(b)..=a.max(b)]
+            .iter()
+            .copied()
+            .filter(|id| shown.contains(id))
+            .collect()
+    }
+
+    /// The caret is never in a hidden block. For after folds changed under the selection (a
+    /// fold here or in another window, undo, another document): an end that is hidden now, or
+    /// any of `reach` ([`Self::selection_reach`], taken before), makes it a caret at the end of
+    /// the line in sight above, which is the fold's title. Returns whether it moved.
+    pub fn leave_folds(&mut self, reach: &[BlockId]) -> bool {
+        let shown = self.caret_shown();
+        let there = |id: BlockId| id != TITLE && self.block(id).is_some();
+        let hidden = |id: BlockId| there(id) && !shown.contains(&id);
+        let extras: Vec<Selection> = self
+            .extras
+            .iter()
+            .filter(|s| !hidden(s.anchor.block) && !hidden(s.head.block))
+            .copied()
+            .collect();
+        let mut lost: Vec<BlockId> = [self.sel.anchor.block, self.sel.head.block]
+            .into_iter()
+            .chain(reach.iter().copied())
+            .filter(|&id| hidden(id))
+            .collect();
+        // A block selection takes a folded code block whole: only an end off the page counts.
+        let mut off_page = vec![];
+        if let Some(bs) = self.block_sel {
+            let page = self.block_order(true);
+            off_page.extend(
+                [bs.anchor, bs.head]
+                    .into_iter()
+                    .filter(|&id| there(id) && !page.contains(&id)),
+            );
+        }
+        if !off_page.is_empty() {
+            self.block_sel = None;
+            lost.extend(off_page);
+        }
+        if lost.is_empty() {
+            self.extras = extras;
+            return false;
+        }
+        let order = self.block_order(false);
+        // The first of them in the note: its title is above everything it hides.
+        let first = order.iter().position(|id| lost.contains(id)).unwrap_or(0);
+        let title = order[..first]
+            .iter()
+            .rev()
+            .copied()
+            .find(|&id| shown.contains(&id) && self.text_of(id).is_some())
+            .unwrap_or(TITLE);
+        self.sel = Selection::caret(Pos::new(title, self.len_of(title)));
+        self.cell_sel = None;
+        self.extras.clear();
+        self.expansions.clear();
+        self.selection_history.clear();
+        self.pending_marks = None;
+        self.break_coalescing();
+        true
+    }
+
+    /// The folded toggle whose title line `id` is.
+    fn folded_toggle_titled(&self, id: BlockId) -> Option<BlockId> {
+        self.parent_of(id)
+            .filter(|t| {
+                t.is_toggle() && t.is_folded() && t.children.first().is_some_and(|f| f.id == id)
+            })
+            .map(|t| t.id)
+    }
+
+    /// For a heading that ends a folded heading's section, the level that ends it: by its own
+    /// `#`s alone is it in sight.
+    fn fold_ended_by(&self, id: BlockId) -> Option<u8> {
+        let p = self.path(id)?;
+        let (list, i) = siblings_at(&self.doc.blocks, &p)?;
+        if !matches!(list[i].kind, BlockKind::Heading { .. }) {
+            return None;
+        }
+        let (mut stop, mut ended) = (u8::MAX, None);
+        for b in list[..i].iter().rev() {
+            if let BlockKind::Heading { level, .. } = b.kind
+                && level < stop
+            {
+                if b.folded {
+                    ended = Some(level);
+                }
+                stop = level;
+            }
+        }
+        ended
+    }
+
+    /// Whether taking the heading `id` away would fold in what follows or hangs under it.
+    fn holds_out_of_fold(&self, id: BlockId) -> bool {
+        let Some(level) = self.fold_ended_by(id) else {
+            return false;
+        };
+        let Some(p) = self.path(id) else { return false };
+        let Some((list, i)) = siblings_at(&self.doc.blocks, &p) else {
+            return false;
+        };
+        !list[i].children.is_empty()
+            || list.get(i + 1).is_some_and(
+                |n| !matches!(n.kind, BlockKind::Heading { level: l, .. } if l <= level),
+            )
     }
 
     /// The last block a folded heading hides (itself when nothing is hidden),
@@ -6974,11 +7140,7 @@ impl Core {
             if n < p.len() {
                 let a = &list[i];
                 if a.is_toggle() {
-                    // a folded toggle still shows its first line
-                    let first_line = p[n] == Seg::Child(0)
-                        && (n + 1 == p.len()
-                            || a.children.first().is_some_and(|f| !f.kind.has_text()));
-                    if a.is_folded() && !first_line {
+                    if a.is_folded() && !on_title_line(a, &p, n) {
                         return true;
                     }
                 } else if a.folded {
@@ -7015,25 +7177,6 @@ impl Core {
             if id != TITLE && self.is_hidden(id) {
                 self.unfold_to(id);
             }
-        }
-    }
-
-    fn fix_selection_after_fold(&mut self, id: BlockId) {
-        let us = self.units();
-        if let Some(bs) = self.block_sel {
-            // A block selection reaching into what just got hidden is dropped.
-            let shown = self.block_order(true);
-            if !shown.contains(&bs.anchor) || !shown.contains(&bs.head) {
-                self.block_sel = None;
-                self.sel = Selection::caret(Pos::new(id, self.len_of(id)));
-            }
-        }
-        if !us.iter().any(|u| u.id == self.sel.head.block)
-            || !us.iter().any(|u| u.id == self.sel.anchor.block)
-        {
-            // The caret got hidden: move it to the end of the folded block.
-            self.sel = Selection::caret(Pos::new(id, self.len_of(id)));
-            self.fix_selection();
         }
     }
 
@@ -9705,6 +9848,28 @@ mod tests {
             .collect()
     }
 
+    /// A toggle just made is open, so Enter after its title goes on inside it; the file's sign
+    /// still says folded.
+    #[test]
+    fn a_new_toggle_is_open_and_takes_the_next_line() {
+        let mut c = doc("<title>T</title><p></p>");
+        let title = c.doc.blocks[0].id;
+        c.sel = Selection::caret(Pos::new(title, 0));
+        let sign = doc(TOGGLE).doc.blocks[1].kind.clone();
+        c.turn_into(&[title], sign.clone());
+        assert_eq!(c.doc.blocks[0].kind, sign);
+        assert!(!c.doc.blocks[0].is_folded());
+        for line in ["Sources", "inside", "", "below"] {
+            c.insert_text(line);
+            if line != "below" {
+                c.enter();
+            }
+        }
+        assert_eq!(texts(&c), ["T", "Sources", "inside", "below"]);
+        assert_eq!(c.doc.blocks.len(), 2);
+        assert_eq!(c.doc.blocks[0].children.len(), 2);
+    }
+
     /// A toggle opens as its sign says and shows one line folded; opening it changes the view
     /// and nothing that is saved.
     #[test]
@@ -9740,7 +9905,7 @@ mod tests {
     }
 
     /// The caret, a selection across it, or a pointer at a folded line opens the toggle; folding
-    /// with the caret inside takes the caret out.
+    /// with the caret inside takes the caret to the title line, which opens nothing.
     #[test]
     fn folded_words_are_never_out_of_reach() {
         let mut c = doc(TOGGLE);
@@ -9749,13 +9914,18 @@ mod tests {
         let hidden = c.doc.blocks[1].children[1].id;
 
         c.sel = Selection::caret(Pos::new(title, 0));
-        assert!(c.open_toggles_at_selection());
-        assert!(!c.is_hidden(hidden));
+        assert!(!c.open_toggles_at_selection(), "the title line is in sight");
+        c.sel = Selection {
+            anchor: Pos::new(above, 0),
+            head: Pos::new(title, 3),
+        };
+        assert!(!c.open_toggles_at_selection(), "a selection ending on it");
         c.sel = Selection::caret(Pos::new(hidden, 2));
+        assert!(c.open_toggles_at_selection());
         c.toggle_callout(toggle);
-        assert_eq!(c.block_sel.map(|b| b.head), Some(toggle));
+        assert_eq!(c.block_sel, None);
+        assert_eq!(c.sel, Selection::caret(Pos::new(title, "Sources".len())));
 
-        c.block_sel = None;
         c.sel = Selection {
             anchor: Pos::new(above, 0),
             head: Pos::new(below, 1),
@@ -9764,11 +9934,217 @@ mod tests {
         assert!(!c.is_hidden(hidden));
 
         c.toggle_callout(toggle);
-        c.block_sel = None;
         c.sel = Selection::caret(Pos::new(above, 0));
         c.unfold_to(hidden);
         assert!(!c.is_hidden(hidden));
         assert!(!c.dirty);
+    }
+
+    /// The block holding `words`.
+    fn saying(c: &Core, words: &str) -> BlockId {
+        c.block_order(false)
+            .into_iter()
+            .find(|&b| c.text_of(b).is_some_and(|t| t.text == words))
+            .unwrap_or_else(|| panic!("no block says {words:?}"))
+    }
+
+    fn folded_lines(c: &Core) -> Vec<String> {
+        c.block_order(false)
+            .into_iter()
+            .filter(|&b| c.is_hidden(b))
+            .filter_map(|b| c.text_of(b).map(|t| t.text.clone()))
+            .collect()
+    }
+
+    /// Whatever folds with the caret or a selection in what it hides, the caret goes to the end
+    /// of the fold's title line, and what is typed next is there.
+    #[test]
+    fn folding_takes_the_caret_to_the_end_of_the_title_line() {
+        for (body, title) in [
+            ("<h1>Head</h1><p>inside</p>", "Head"),
+            ("<ul><li>Item<ul><li>inside</li></ul></li></ul>", "Item"),
+            ("<p>Parent<p>inside</p></p>", "Parent"),
+            (
+                "<checkbox done=\"false\">Task<p>inside</p></checkbox>",
+                "Task",
+            ),
+            (
+                "<callout md-type=\"note+\"><p>Title</p><p>inside</p></callout>",
+                "Title",
+            ),
+        ] {
+            let start = doc(&format!("<title>T</title><p>above</p>{body}"));
+            let [above, head, inside] =
+                ["above", title, "inside"].map(|words| saying(&start, words));
+            let toggle = start.doc.blocks[1].is_toggle();
+            let fold = |c: &mut Core| {
+                if toggle {
+                    c.toggle_callout(start.doc.blocks[1].id);
+                } else {
+                    c.toggle_fold(head);
+                }
+            };
+            let caret = |block, offset| Selection::caret(Pos::new(block, offset));
+            for sel in [
+                caret(inside, 2),
+                Selection {
+                    anchor: Pos::new(above, 1),
+                    head: Pos::new(inside, 2),
+                },
+                Selection {
+                    anchor: Pos::new(inside, 2),
+                    head: Pos::new(head, 0),
+                },
+            ] {
+                let mut c = doc(&format!("<title>T</title><p>above</p>{body}"));
+                c.doc = start.doc.clone();
+                c.sel = sel;
+                c.extras = vec![caret(inside, 1)];
+                fold(&mut c);
+                assert_eq!(c.sel, caret(head, title.len()), "{body} {sel:?}");
+                assert!(c.extras.is_empty(), "{body}: a hidden caret stays");
+                assert_eq!(c.block_sel, None, "{body}");
+                c.insert_text("!");
+                assert_eq!(c.text_of(head).unwrap().text, format!("{title}!"));
+                assert_eq!(c.text_of(inside).unwrap().text, "inside", "{body}");
+                // Opening it again leaves the caret where it is.
+                let at = c.sel;
+                fold(&mut c);
+                assert_eq!(c.sel, at, "{body}");
+            }
+            // A caret outside what folds, the title line included, does not move.
+            for sel in [caret(above, 1), caret(head, 1)] {
+                let mut c = doc("<title>T</title>");
+                c.doc = start.doc.clone();
+                c.sel = sel;
+                fold(&mut c);
+                assert_eq!(c.sel, sel, "{body}");
+            }
+        }
+    }
+
+    /// A selection across a whole fold takes in what it hides, so it goes to the title too.
+    #[test]
+    fn a_selection_over_what_folds_becomes_a_caret_on_the_title() {
+        let mut c = doc("<title>T</title><h1>a</h1><p>inside</p><h1>after</h1>");
+        let [a, after] = ["a", "after"].map(|w| saying(&c, w));
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(after, 2),
+        };
+        c.toggle_fold(a);
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 1)));
+    }
+
+    #[test]
+    fn folding_code_under_the_caret_leaves_for_the_line_above() {
+        let mut c = doc("<title>T</title><p>above</p><pre><code>code</code></pre><p>b</p>");
+        let [above, code] = ["above", "code"].map(|w| saying(&c, w));
+        c.sel = Selection::caret(Pos::new(code, 2));
+        assert!(c.set_code_folded(code, true));
+        assert_eq!(c.sel, Selection::caret(Pos::new(above, 5)));
+        assert_eq!(c.block_sel, None);
+        // A block selection takes the folded block whole, and keeps it.
+        c.select_block(code);
+        assert!(!c.leave_folds(&[]));
+        assert_eq!(c.block_sel.map(|b| b.head), Some(code));
+
+        let mut c = doc("<title>T</title><pre><code>code</code></pre>");
+        let code = saying(&c, "code");
+        c.sel = Selection::caret(Pos::new(code, 2));
+        c.set_code_folded(code, true);
+        assert_eq!(c.sel, Selection::caret(Pos::new(TITLE, 1)));
+    }
+
+    #[test]
+    fn enter_on_a_folded_title_puts_nothing_in_what_it_hides() {
+        let toggle =
+            "<title>T</title><callout md-type=\"note-\"><p>Title</p><p>inside</p></callout>";
+        let item =
+            "<title>T</title><ul><li folded=\"true\">Title<ul><li>inside</li></ul></li></ul>";
+        let head = "<title>T</title><h1 folded=\"true\">Title</h1><p>inside</p>";
+        for body in [toggle, item, head] {
+            for offset in [0, 3, 5] {
+                let mut c = doc(body);
+                let title = saying(&c, "Title");
+                let hidden = folded_lines(&c);
+                assert_eq!(hidden, ["inside"], "{body}");
+                c.sel = Selection::caret(Pos::new(title, offset));
+                c.enter();
+                assert_eq!(folded_lines(&c), hidden, "{body} at {offset}");
+                assert!(!c.is_hidden(c.sel.head.block), "{body} at {offset}");
+                c.insert_text("!");
+                assert_eq!(folded_lines(&c), hidden, "{body} at {offset}");
+                // Backspace over the typed letter and the break gives the title back.
+                c.backspace();
+                if offset == 3 && body != head {
+                    // (a list item loses its mark first, then joins)
+                    while c.sel.head.block != title {
+                        c.backspace();
+                    }
+                    assert_eq!(c.text_of(title).unwrap().text, "Title", "{body}");
+                    assert_eq!(folded_lines(&c), hidden, "{body}");
+                }
+            }
+        }
+    }
+
+    /// Enter above a heading that ends a folded section leaves the new line in sight.
+    #[test]
+    fn enter_above_the_heading_after_a_fold_stays_out_of_it() {
+        let mut c = doc("<title>T</title><h2 folded=\"true\">a</h2><p>inside</p><h2>b</h2>");
+        let b = saying(&c, "b");
+        c.sel = Selection::caret(Pos::new(b, 0));
+        c.enter();
+        assert_eq!(folded_lines(&c), ["inside"]);
+        assert!(matches!(
+            c.doc.blocks[2].kind,
+            BlockKind::Heading { level: 2, .. }
+        ));
+    }
+
+    #[test]
+    fn backspace_after_a_fold_leaves_the_hidden_lines_alone() {
+        // A line after a fold joins its title; its own children stay in sight.
+        for body in [
+            "<callout md-type=\"note-\"><p>Title</p><p>inside</p></callout><p>next<p>child</p></p>",
+            "<p folded=\"true\">Title<p>inside</p></p><p>next<p>child</p></p>",
+        ] {
+            let mut c = doc(&format!("<title>T</title>{body}"));
+            let [title, next] = ["Title", "next"].map(|w| saying(&c, w));
+            c.sel = Selection::caret(Pos::new(next, 0));
+            c.backspace();
+            assert_eq!(c.text_of(title).unwrap().text, "Titlenext", "{body}");
+            assert_eq!(c.sel, Selection::caret(Pos::new(title, 5)), "{body}");
+            assert_eq!(folded_lines(&c), ["inside"], "{body}");
+            assert!(!c.is_hidden(saying(&c, "child")), "{body}");
+        }
+        // A heading that ends a folded section stays a heading: the caret goes to the title.
+        let body =
+            "<title>T</title><h1 folded=\"true\">Title</h1><p>inside</p><h1>next</h1><p>p</p>";
+        let mut c = doc(body);
+        let [title, next] = ["Title", "next"].map(|w| saying(&c, w));
+        let before = xml(&c);
+        c.sel = Selection::caret(Pos::new(next, 0));
+        c.backspace();
+        assert_eq!(c.sel, Selection::caret(Pos::new(title, 5)));
+        assert_eq!(xml(&c), before);
+        // Delete at the end of the title does not pull it in either.
+        c.delete_forward();
+        assert_eq!(xml(&c), before);
+        // An empty one goes, unless what follows it would be folded in.
+        for (after, stays) in [("", false), ("<h1>x</h1>", false), ("<p>x</p>", true)] {
+            let mut c = doc(&format!(
+                "<title>T</title><h1 folded=\"true\">Title</h1><p>inside</p><h1></h1>{after}"
+            ));
+            let title = saying(&c, "Title");
+            let empty = c.doc.blocks[2].id;
+            c.sel = Selection::caret(Pos::new(empty, 0));
+            c.backspace();
+            assert_eq!(c.block(empty).is_some(), stays, "{after}");
+            assert_eq!(c.sel, Selection::caret(Pos::new(title, 5)), "{after}");
+            assert_eq!(folded_lines(&c), ["inside"], "{after}");
+        }
     }
 
     /// A folded toggle is copied and moved with all its words.
@@ -9879,8 +10255,8 @@ mod tests {
         assert!(c.set_code_folded(code, true));
         assert!(!c.set_code_folded(code, true));
         assert_eq!(
-            c.block_sel_ids(),
-            vec![code],
+            c.sel,
+            Selection::caret(Pos::new(id(&c, 1), 1)),
             "the caret leaves the hidden code"
         );
         assert!(
@@ -11684,6 +12060,40 @@ mod tests {
         assert_eq!(c.text_of(b).unwrap().text, "");
         assert!(c.redo());
         assert_eq!(c.text_of(b).unwrap().text, "so --...");
+    }
+
+    #[test]
+    fn typing_in_two_paragraphs_is_two_undo_steps() {
+        let mut c = doc("<title>T</title><p></p><p></p>");
+        let (one, two) = (id(&c, 1), id(&c, 2));
+        let words = |c: &Core| [one, two].map(|b| c.text_of(b).unwrap().text.clone());
+        c.sel = Selection::caret(Pos::new(one, 0));
+        typed(&mut c, "first");
+        c.sel = Selection::caret(Pos::new(two, 0));
+        typed(&mut c, "second");
+        assert!(c.undo());
+        assert_eq!(words(&c), ["first", ""]);
+        assert!(c.undo());
+        assert_eq!(words(&c), ["", ""]);
+    }
+
+    #[test]
+    fn typing_after_a_pause_is_its_own_undo_step() {
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "before");
+        // the writer stops: the last keystroke is as old as the pause that ends a step
+        let last = c.last_edit.as_mut().expect("the last keystroke");
+        last.1 = last
+            .1
+            .checked_sub(Duration::from_millis(700))
+            .expect("a moment before now");
+        typed(&mut c, " after");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "before");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "");
     }
 
     #[test]
