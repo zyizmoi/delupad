@@ -18,7 +18,7 @@ use delu_crypt::{PairContext, VaultId, device_fingerprint};
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, RemovedDevice};
 use gpui::*;
 
-use super::dsync::{DeluFailure, EngineCall, Ports, ServerDevice};
+use super::dsync::{DeluFailure, EngineCall, Ports, Replaced, ServerDevice};
 use super::model::{Item, ItemKind, Status};
 #[cfg(not(target_family = "wasm"))]
 use super::native::{shared_secrets, shared_secrets_if_opened};
@@ -217,11 +217,36 @@ fn git_on_for(p: &prefs::SyncPrefs, root: &std::path::Path) -> bool {
     p.enabled && !p.root.is_empty() && p.root == root.to_string_lossy()
 }
 
+/// What "Start over" found before anything was changed.
+enum StartOver {
+    /// The new synced copy was already made, before a quit: only this device has to use it.
+    Made(VaultId),
+    /// Ready for the new recovery key. `true`: the server has the old copy, not being deleted.
+    Ready(Box<delu_sync::client::PreparedVault>, bool),
+    /// Another device deleted the old copy first.
+    Overtaken,
+}
+
+/// The join sheet's line when another device got there first.
+const OVERTAKEN: &str =
+    "Another device already started over. Add this device to it with a code from that device.";
+
 /// Outcome of turning on while a vault deletion is in grace (H1).
 enum AfterDelete {
     Resumed,
     Fresh,
     Failed(DeluFailure),
+}
+
+/// The way back in for a device whose synced copy went: it joins with a code, like any other.
+fn add_again_button(cx: &mut Context<Workspace>) -> AnyElement {
+    crate::settings::button("delu-add-again", "Add this device again")
+        .debug_name("delu-add-again")
+        .on_click(cx.listener(|w, _, _, cx| {
+            w.dsync_turn_off(cx);
+            w.dsync_join_open(cx);
+        }))
+        .into_any_element()
 }
 
 /// A row saying why syncing stopped, with what to press. A phone puts the
@@ -249,6 +274,10 @@ impl Workspace {
         let root = self.sync_library_root()?;
         let p = prefs::get();
         if !enabled_for_root(&p, &root) || p.delu_paused || self.sync.native.delu_stopped {
+            return None;
+        }
+        // Between the old synced copy and the new one there is nothing to sync with.
+        if !p.delu_starting_over.is_empty() {
             return None;
         }
         if git_on_for(&p, &root) && !p.delu_keep_both {
@@ -495,7 +524,32 @@ impl Workspace {
                 "Not synced yet.".to_owned()
             };
             let busy = self.sync.native.delu_running || self.git_running();
+            // What else there is to press, under Sync now.
+            let extra = match &stop {
+                Some(DeluFailure::UncheckedKey | DeluFailure::UnsignedChange) => Some(
+                    Button::outline("delu-start-over")
+                        .debug_name("delu-start-over")
+                        .sized(ButtonSize::Sm)
+                        .label("Start over\u{2026}")
+                        .disabled(busy || p.delu_paused)
+                        .on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_open(cx)))
+                        .into_any_element(),
+                ),
+                Some(DeluFailure::VaultDeleting) => Some(add_again_button(cx)),
+                _ => None,
+            };
             let row = match &stop {
+                _ if !p.delu_starting_over.is_empty() => {
+                    let finish =
+                        crate::settings::button("delu-start-over-finish", "Finish starting over")
+                            .debug_name("delu-start-over-finish")
+                            .on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_open(cx)));
+                    stop_row(
+                        "Start over did not finish. Your notes are unchanged.".to_owned(),
+                        None,
+                        vec![finish.into_any_element()],
+                    )
+                }
                 Some(DeluFailure::ServerWentBack) => self.dsync_went_back_row(
                     &self.sync.native.delu_returned,
                     busy || p.delu_paused,
@@ -505,35 +559,37 @@ impl Workspace {
                     why @ (DeluFailure::UnknownDevice
                     | DeluFailure::LeftOut
                     | DeluFailure::NewSigner),
-                ) => {
-                    let again = crate::settings::button("delu-add-again", "Add this device again")
-                        .debug_name("delu-add-again")
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.dsync_turn_off(cx);
-                            w.dsync_join_open(cx);
-                        }));
-                    stop_row(why.sentence(&host), None, vec![again.into_any_element()])
-                }
+                ) => stop_row(why.sentence(&host), None, vec![add_again_button(cx)]),
                 _ => super::ui::row_pub(
                     "Sync now",
                     line,
-                    Button::outline("delu-sync-now")
-                        .debug_name("delu-sync-now")
-                        .sized(ButtonSize::Sm)
-                        .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
-                        .disabled(busy || p.delu_paused)
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            // An unchecked key or change stops the rounds
-                            // Delupad starts itself; the person may have seen
-                            // to the server.
-                            if matches!(
-                                w.dsync_stop(),
-                                Some(DeluFailure::UncheckedKey | DeluFailure::UnsignedChange)
-                            ) {
-                                w.sync.native.delu_stopped = false;
-                            }
-                            w.dsync_run(cx);
-                        })),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(px(6.))
+                        .child(
+                            Button::outline("delu-sync-now")
+                                .debug_name("delu-sync-now")
+                                .sized(ButtonSize::Sm)
+                                .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
+                                .disabled(busy || p.delu_paused)
+                                .on_click(cx.listener(|w, _, _, cx| {
+                                    // An unchecked key or change stops the rounds
+                                    // Delupad starts itself; the person may have seen
+                                    // to the server.
+                                    if matches!(
+                                        w.dsync_stop(),
+                                        Some(
+                                            DeluFailure::UncheckedKey | DeluFailure::UnsignedChange
+                                        )
+                                    ) {
+                                        w.sync.native.delu_stopped = false;
+                                    }
+                                    w.dsync_run(cx);
+                                })),
+                        )
+                        .children(extra),
                 ),
             };
             // A removed device's own row, above, is the one the sign goes to.
@@ -705,7 +761,7 @@ impl Workspace {
                 let row = stop_row(
                     DeluFailure::VaultGone.sentence(&host),
                     None,
-                    vec![off.into_any_element()],
+                    vec![add_again_button(cx), off.into_any_element()],
                 );
                 rows.push(self.dsync_stop_anchor(row, cx));
             }
@@ -889,9 +945,14 @@ impl Workspace {
                 let kept = ui.kept_recovery;
                 let busy = ui.busy;
                 let key_text = ui.recovery_text.clone();
+                let replacing = ui.starting_over;
                 Some(DialogSpec {
                     title: "Keep this recovery key".into(),
-                    description: Some(format!("Delu Sync is on for this library on {host}. This key is shown once. Delu does not keep a copy.")),
+                    description: Some(if replacing {
+                        format!("For the new synced copy on {host}. This key is shown once. Delu does not keep a copy. Your old key stops working.")
+                    } else {
+                        format!("Delu Sync is on for this library on {host}. This key is shown once. Delu does not keep a copy.")
+                    }),
                     width: 480.,
                     alert: false,
                     body: vec![
@@ -921,11 +982,16 @@ impl Workspace {
                             })))
                             .child(ink("I kept this recovery key somewhere safe"))
                             .into_any_element(),
+                        if replacing {
+                            dim("Finish deletes the old synced copy and makes the new one.").into_any_element()
+                        } else {
+                            div().into_any_element()
+                        },
                         err_el.unwrap_or_else(|| div().into_any_element()),
                     ],
                     footer: div().flex().items_center().gap(px(8.)).flex_wrap()
-                        .child(Button::ghost("delu-rec-not-now").sized(ButtonSize::Sm).label("Not now").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_recovery_cancel(cx))))
-                        .child(Button::primary("delu-rec-finish").sized(ButtonSize::Sm).label("Finish").disabled(busy || !kept).on_click(cx.listener(|w, _, _, cx| w.dsync_recovery_finish(cx))))
+                        .child(Button::ghost("delu-rec-not-now").debug_name("delu-rec-not-now").sized(ButtonSize::Sm).label("Not now").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_recovery_cancel(cx))))
+                        .child(Button::primary("delu-rec-finish").debug_name("delu-rec-finish").sized(ButtonSize::Sm).label("Finish").disabled(busy || !kept).on_click(cx.listener(|w, _, _, cx| w.dsync_recovery_finish(cx))))
                         .into_any_element(),
                 })
             }
@@ -981,6 +1047,23 @@ impl Workspace {
                                 .disabled(busy || waiting)
                                 .on_click(cx.listener(|w, _, _, cx| w.dsync_remove_confirm(cx))),
                         )
+                        .into_any_element(),
+                })
+            }
+            DeluSheet::StartOver => {
+                let busy = ui.busy;
+                Some(DialogSpec {
+                    title: "Start over on this server?".into(),
+                    description: None,
+                    width: 448.,
+                    alert: true,
+                    body: vec![
+                        ink(format!("This deletes the synced copy on {host} and makes a new one from the notes on this device. Your notes stay on every device. Your other devices must be added again with a code from this one, and you get a new recovery key. Try Sync now first.")).into_any_element(),
+                        err_el.unwrap_or_else(|| div().into_any_element()),
+                    ],
+                    footer: div().flex().items_center().gap(px(8.)).flex_wrap()
+                        .child(Button::ghost("delu-start-over-cancel").sized(ButtonSize::Sm).label("Cancel").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
+                        .child(Button::destructive("delu-start-over-go").debug_name("delu-start-over-go").sized(ButtonSize::Sm).label("Start over").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_check(cx))))
                         .into_any_element(),
                 })
             }
@@ -1766,6 +1849,7 @@ impl Workspace {
         ui.manual_join = None;
         ui.manual_approver = None;
         ui.prepared = None;
+        ui.starting_over = false;
         ui.recovery_text.clear();
         self.sync_poke();
         cx.notify();
@@ -1777,6 +1861,10 @@ impl Workspace {
             return;
         };
         let p = prefs::get();
+        if !p.delu_starting_over.is_empty() && p.delu_root == root.to_string_lossy() {
+            self.dsync_start_over_open(cx);
+            return;
+        }
         if p.delu_deleting
             && !p.delu_vault_id.trim().is_empty()
             && p.delu_root == root.to_string_lossy()
@@ -1936,6 +2024,7 @@ impl Workspace {
             q.delu_deleting = false;
             q.delu_enabled = false;
             q.delu_consent_pending = 0;
+            q.delu_starting_over = String::new();
             q.delu_vault_id = String::new();
             q.delu_root = String::new();
             q.delu_vault_origin = String::new();
@@ -2078,6 +2167,10 @@ impl Workspace {
         if cx.global::<SyncUi>().busy || !cx.global::<SyncUi>().kept_recovery {
             return;
         }
+        if cx.global::<SyncUi>().starting_over {
+            self.dsync_start_over_finish(cx);
+            return;
+        }
         let Some(mut prepared) = cx.global_mut::<SyncUi>().prepared.take() else {
             return;
         };
@@ -2125,22 +2218,7 @@ impl Workspace {
                         ui.recovery_text.clear();
                         ui.kept_recovery = false;
                         ui.sheet = DeluSheet::None;
-                        let root = w.sync_library_root();
-                        let origin = prefs::get().delu_server_origin();
-                        let _ = prefs::update(|q| {
-                            q.delu_enabled = true;
-                            q.delu_stop = None;
-                            if let Some(r) = &root {
-                                q.delu_root = r.to_string_lossy().into_owned();
-                            }
-                            q.delu_vault_id = vault_id.to_string();
-                            q.delu_vault_origin = origin;
-                        });
-                        w.sync.native.delu_failed = None;
-                        w.sync.native.delu_stopped = false;
-                        w.sync.native.delu_failures = 0;
-                        w.dsync_refresh_devices(cx);
-                        w.dsync_run(cx);
+                        w.dsync_bind_new(vault_id, cx);
                     }
                     Err((e, prepared)) => {
                         let f = super::dsync::failure_of_client(&e, false);
@@ -2157,26 +2235,7 @@ impl Workspace {
                             ui.sheet = DeluSheet::None;
                             ui.advanced_open = true;
                             ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                            let ports = w.dsync_ports();
-                            let secrets = w.dsync_secrets_arc(cx);
-                            let config = w.dsync_config(None);
-                            cx.spawn(async move |this, cx| {
-                                let _ = off_ui!(cx, async move {
-                                    let mut rng = platform_random();
-                                    if let Ok(mut client) = Client::try_new(
-                                        ports.http.as_ref(),
-                                        secrets.as_ref(),
-                                        &ports.clock,
-                                        config,
-                                        &mut rng,
-                                    ) {
-                                        let _ = client.discard_prepared(vid).await;
-                                    }
-                                })
-                                .await;
-                                let _ = this.update(cx, |_w, cx| cx.notify());
-                            })
-                            .detach();
+                            w.dsync_discard_prepared(vid, cx);
                         } else {
                             ui.prepared = Some(prepared);
                             ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
@@ -2191,11 +2250,26 @@ impl Workspace {
     }
 
     fn dsync_recovery_cancel(&mut self, cx: &mut Context<Self>) {
+        // A Finish on its way runs to its end: it says how it went.
+        if cx.global::<SyncUi>().busy {
+            return;
+        }
         let Some(prepared) = cx.global_mut::<SyncUi>().prepared.take() else {
             self.dsync_close_sheet(cx);
             return;
         };
-        let vault_id = prepared.session.vault_id;
+        self.dsync_discard_prepared(prepared.session.vault_id, cx);
+        let ui = cx.global_mut::<SyncUi>();
+        ui.recovery_text.clear();
+        ui.kept_recovery = false;
+        ui.starting_over = false;
+        ui.delu_error = None;
+        ui.sheet = DeluSheet::None;
+        cx.notify();
+    }
+
+    /// Forgets a vault that was prepared and not made.
+    fn dsync_discard_prepared(&mut self, vault_id: VaultId, cx: &mut Context<Self>) {
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
@@ -2213,13 +2287,283 @@ impl Workspace {
                 }
             })
             .await;
-            let _ = this.update(cx, |_w, cx| {
+            let _ = this.update(cx, |_w, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// Uses a synced copy this device has just made.
+    fn dsync_bind_new(&mut self, vault_id: VaultId, cx: &mut Context<Self>) {
+        let root = self.sync_library_root();
+        let origin = prefs::get().delu_server_origin();
+        let _ = prefs::update(|q| {
+            q.delu_enabled = true;
+            q.delu_stop = None;
+            q.delu_starting_over.clear();
+            if let Some(r) = &root {
+                q.delu_root = r.to_string_lossy().into_owned();
+            }
+            q.delu_vault_id = vault_id.to_string();
+            q.delu_vault_origin = origin;
+        });
+        self.sync.native.delu_failed = None;
+        self.sync.native.delu_stopped = false;
+        self.sync.native.delu_failures = 0;
+        cx.global_mut::<SyncUi>().devices.clear();
+        self.dsync_refresh_devices(cx);
+        self.dsync_run(cx);
+    }
+
+    // -- start over -------------------------------------------------------------
+
+    /// Says what "Start over" deletes and keeps. Nothing happens yet.
+    pub(crate) fn dsync_start_over_open(&mut self, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<SyncUi>();
+        ui.sheet = DeluSheet::StartOver;
+        ui.delu_error = None;
+        cx.notify();
+    }
+
+    /// The sheet's "Start over": checks with the server that there is an old copy this device
+    /// may replace, then shows the new recovery key. Nothing is deleted here.
+    fn dsync_start_over_check(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<SyncUi>().busy {
+            return;
+        }
+        let p = prefs::get();
+        let Ok(old_id) = p.delu_vault_id.parse::<VaultId>() else {
+            return;
+        };
+        // An earlier try that did not finish.
+        let began = p.delu_starting_over.parse::<VaultId>().ok();
+        let ui = cx.global_mut::<SyncUi>();
+        ui.busy = true;
+        ui.delu_error = None;
+        let stamp = ui.poll_gen;
+        let stale = ui.prepared.take().map(|p| p.session.vault_id);
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let config = self.dsync_config(None);
+        cx.spawn(async move |this, cx| {
+            let found =
+                off_ui!(cx, async move {
+                    let mut rng = platform_random();
+                    let mut client = Client::try_new(
+                        ports.http.as_ref(),
+                        secrets.as_ref(),
+                        &ports.clock,
+                        config.clone(),
+                        &mut rng,
+                    )?;
+                    if let Some(new) = began
+                        && client.load_session(new).await?.is_some()
+                    {
+                        return Ok(StartOver::Made(new));
+                    }
+                    let old = client
+                        .load_session(old_id)
+                        .await?
+                        .ok_or(DeluFailure::DamagedState)?;
+                    let intact =
+                        match super::dsync::list_devices(&ports, &old.identity, &config, old_id)
+                            .await
+                        {
+                            Ok(_) => true,
+                            Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone)
+                                if began.is_some() =>
+                            {
+                                false
+                            }
+                            Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone) => {
+                                return Ok(StartOver::Overtaken);
+                            }
+                            Err(why) => return Err(why),
+                        };
+                    for unused in stale.into_iter().chain(began) {
+                        let _ = client.discard_prepared(unused).await;
+                    }
+                    let prepared = client.prepare_vault().await?;
+                    Ok::<_, DeluFailure>(StartOver::Ready(Box::new(prepared), intact))
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| {
                 let ui = cx.global_mut::<SyncUi>();
-                ui.recovery_text.clear();
-                ui.kept_recovery = false;
-                ui.sheet = DeluSheet::None;
+                ui.busy = false;
+                // The sheet was closed while the server was asked.
+                if ui.poll_gen != stamp {
+                    if let Ok(StartOver::Ready(prepared, _)) = found {
+                        w.dsync_discard_prepared(prepared.session.vault_id, cx);
+                    }
+                    return;
+                }
+                match found {
+                    Ok(StartOver::Made(new)) => {
+                        ui.sheet = DeluSheet::None;
+                        w.dsync_bind_new(new, cx);
+                        Self::dsync_forget_state(old_id, cx);
+                    }
+                    Ok(StartOver::Ready(prepared, intact)) => {
+                        // Nothing of an earlier try is left to carry on from.
+                        if intact {
+                            let _ = prefs::update(|q| q.delu_starting_over.clear());
+                        }
+                        ui.recovery_text = prepared.recovery_key.to_string();
+                        ui.kept_recovery = false;
+                        ui.prepared = Some(*prepared);
+                        ui.starting_over = true;
+                        ui.sheet = DeluSheet::Recovery;
+                    }
+                    Ok(StartOver::Overtaken) => w.dsync_leave_for_join(cx),
+                    Err(why) => {
+                        ui.delu_error = Some(why.sentence(&prefs::get().delu_host()));
+                    }
+                }
                 cx.notify();
             });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// "Finish" on the key ceremony of "Start over": the old synced copy goes and the new one
+    /// is made. What to carry on from is saved before anything is sent.
+    fn dsync_start_over_finish(&mut self, cx: &mut Context<Self>) {
+        let p = prefs::get();
+        let Ok(old_id) = p.delu_vault_id.parse::<VaultId>() else {
+            return;
+        };
+        let Some(mut prepared) = cx.global_mut::<SyncUi>().prepared.take() else {
+            return;
+        };
+        let new_id = prepared.session.vault_id;
+        let asked_before = !p.delu_starting_over.is_empty();
+        if prefs::update(|q| q.delu_starting_over = new_id.to_string()).is_err() {
+            let _ = prefs::update(|q| q.delu_starting_over = p.delu_starting_over);
+            let ui = cx.global_mut::<SyncUi>();
+            ui.prepared = Some(prepared);
+            ui.delu_error = Some(
+                "Could not save on this device, so nothing was changed. Try again.".to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        let ui = cx.global_mut::<SyncUi>();
+        ui.busy = true;
+        ui.delu_error = None;
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let config = self.dsync_config(None);
+        cx.spawn(async move |this, cx| {
+            let (replaced, prepared) = off_ui!(cx, async move {
+                let config = ClientConfig {
+                    creation_secret: super::dsync::creation_secret_for(
+                        secrets.as_ref(),
+                        &config.server_origin,
+                    )
+                    .await,
+                    ..config
+                };
+                let mut rng = platform_random();
+                let replaced = match Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config.clone(),
+                    &mut rng,
+                ) {
+                    Ok(mut client) => match client.load_session(old_id).await {
+                        Ok(Some(old)) => {
+                            super::dsync::replace_synced_copy(
+                                &ports,
+                                &mut client,
+                                &config,
+                                &old.identity,
+                                old_id,
+                                &mut prepared,
+                                asked_before,
+                            )
+                            .await
+                        }
+                        _ => Replaced::Failed {
+                            why: DeluFailure::DamagedState,
+                            old_deleting: asked_before,
+                        },
+                    },
+                    Err(e) => Replaced::Failed {
+                        why: super::dsync::failure_of_client(&e, false),
+                        old_deleting: asked_before,
+                    },
+                };
+                (replaced, prepared)
+            })
+            .await;
+            let _ = this.update(cx, |w, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.busy = false;
+                match replaced {
+                    Replaced::Done => {
+                        ui.recovery_text.clear();
+                        ui.kept_recovery = false;
+                        ui.starting_over = false;
+                        ui.sheet = DeluSheet::None;
+                        w.dsync_bind_new(new_id, cx);
+                        Self::dsync_forget_state(old_id, cx);
+                    }
+                    Replaced::Overtaken => {
+                        w.dsync_discard_prepared(new_id, cx);
+                        w.dsync_leave_for_join(cx);
+                    }
+                    Replaced::Failed { why, old_deleting } => {
+                        if !old_deleting {
+                            let _ = prefs::update(|q| q.delu_starting_over.clear());
+                        }
+                        let host = prefs::get().delu_host();
+                        if why == DeluFailure::Gated {
+                            ui.recovery_text.clear();
+                            ui.kept_recovery = false;
+                            ui.starting_over = false;
+                            ui.sheet = DeluSheet::None;
+                            ui.advanced_open = true;
+                            let kept = if old_deleting {
+                                ""
+                            } else {
+                                " The synced copy is as it was."
+                            };
+                            ui.delu_error = Some(format!(
+                                "{host} asks for a creation secret. Add it under Advanced, then start over again.{kept}"
+                            ));
+                            w.dsync_discard_prepared(new_id, cx);
+                        } else {
+                            // Finish tries again with the same key.
+                            ui.prepared = Some(prepared);
+                            ui.delu_error = Some(why.sentence(&host));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Another device already replaced the synced copy: this one joins it by code.
+    fn dsync_leave_for_join(&mut self, cx: &mut Context<Self>) {
+        let _ = prefs::update(|q| q.delu_starting_over.clear());
+        self.dsync_turn_off(cx);
+        self.dsync_join_open(cx);
+        cx.global_mut::<SyncUi>().delu_error = Some(OVERTAKEN.to_owned());
+    }
+
+    /// Drops the engine state of a synced copy that is no more. Never the notes.
+    fn dsync_forget_state(vault_id: VaultId, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let store = super::dsync::platform_state_store();
+            let _ = off_ui!(cx, async move {
+                super::dsync::clear_vault_state(&store, vault_id).await
+            })
+            .await;
+            let _ = this.update(cx, |_w, cx| cx.notify());
         })
         .detach();
     }
@@ -2614,15 +2958,7 @@ impl Workspace {
                     let gone_id = prefs::get().delu_vault_id.parse::<VaultId>().ok();
                     let _ = prefs::update(super::dsync::clear_dead_vault_binding);
                     if let Some(vault_id) = gone_id {
-                        cx.spawn(async move |this, cx| {
-                            let store = super::dsync::platform_state_store();
-                            let _ = off_ui!(cx, async move {
-                                super::dsync::clear_vault_state(&store, vault_id).await
-                            })
-                            .await;
-                            let _ = this.update(cx, |_w, cx| cx.notify());
-                        })
-                        .detach();
+                        Self::dsync_forget_state(vault_id, cx);
                     }
                 }
                 match &e {
@@ -3382,6 +3718,7 @@ impl Workspace {
                                 q.delu_vault_origin = origin;
                                 q.delu_enabled = false;
                                 q.delu_consent_pending = 1;
+                                q.delu_starting_over.clear();
                             });
                             w.dsync_ask_first_sync(1, cx);
                         });
@@ -3484,6 +3821,7 @@ impl Workspace {
                         q.delu_vault_origin = origin;
                         q.delu_enabled = false;
                         q.delu_consent_pending = 2;
+                        q.delu_starting_over.clear();
                     });
                     w.dsync_ask_first_sync(2, cx);
                 }
@@ -3690,6 +4028,7 @@ impl Workspace {
                         q.delu_enabled = false;
                         q.delu_deleting = true;
                         q.delu_stop = None;
+                        q.delu_starting_over.clear();
                     });
                     cx.notify();
                 }
