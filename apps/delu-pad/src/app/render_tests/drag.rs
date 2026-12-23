@@ -2341,8 +2341,7 @@ fn text_drag_release_over_the_gap_drops(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert!(!text_drag_active(&ws, cx), "the release dropped the run");
-    let moved = body_text(&ws, cx, block);
-    assert_ne!(moved, "one two three four five", "the run moved: {moved:?}");
+    assert_eq!(body_text(&ws, cx, block), "one four two three five");
 }
 
 #[gpui::test]
@@ -2366,9 +2365,9 @@ fn text_drag_lost_button_on_move_drops(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(target, None, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert!(!text_drag_active(&ws, cx), "a buttonless move drops");
-    assert_ne!(
+    assert_eq!(
         body_text(&ws, cx, block),
-        "one two three four five",
+        "one four two three five",
         "the missed release still dropped at the last target"
     );
 }
@@ -2395,9 +2394,9 @@ fn text_drag_second_press_drops_a_stuck_run(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert!(!text_drag_active(&ws, cx), "the second press ends the drag");
-    assert_ne!(
+    assert_eq!(
         body_text(&ws, cx, block),
-        "one two three four five",
+        "one four two three five",
         "the stuck run dropped at its last target"
     );
 }

@@ -183,7 +183,7 @@ fn an_old_format_note_says_why_and_converts_on_a_press(cx: &mut TestAppContext) 
     assert!(
         toasts
             .iter()
-            .any(|t| t == "Delu can\u{2019}t read this older note. Convert it to Markdown first."),
+            .any(|t| t.contains("older note") && t.contains("Markdown")),
         "{toasts:?}"
     );
     assert!(

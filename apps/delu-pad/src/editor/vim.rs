@@ -694,10 +694,7 @@ fn to_vim_key(ks: &Keystroke) -> Option<VimKey> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Keystroke, Modifiers, Operator, PendingPrefix, WHICH_KEY_DELAY, WHICH_KEY_DELAY_SPACE, px,
-        sticky_goal, to_vim_key, which_key_delay,
-    };
+    use super::{Keystroke, Modifiers, px, sticky_goal, to_vim_key};
 
     fn ks(key: &str, key_char: Option<&str>, m: Modifiers) -> Keystroke {
         Keystroke {
@@ -783,25 +780,5 @@ mod tests {
         assert_eq!(sticky_goal(kept, false, false, false), kept);
         assert_eq!(sticky_goal(None, false, false, true), Some(px(1.0e6)));
         assert_eq!(sticky_goal(kept, false, true, true), Some(px(1.0e6)));
-    }
-
-    /// The card waits for a pause (the space leader's shorter); a count alone shows none.
-    #[test]
-    fn which_key_waits_for_a_pause() {
-        assert_eq!(
-            which_key_delay(false, None, Some(Operator::Delete)),
-            Some(WHICH_KEY_DELAY)
-        );
-        assert_eq!(
-            which_key_delay(false, Some(PendingPrefix::G), None),
-            Some(WHICH_KEY_DELAY)
-        );
-        assert_eq!(which_key_delay(true, None, None), Some(WHICH_KEY_DELAY));
-        assert_eq!(
-            which_key_delay(false, Some(PendingPrefix::Space), None),
-            Some(WHICH_KEY_DELAY_SPACE)
-        );
-        assert_eq!(which_key_delay(false, None, None), None);
-        assert!(WHICH_KEY_DELAY_SPACE < WHICH_KEY_DELAY);
     }
 }

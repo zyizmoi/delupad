@@ -3471,26 +3471,27 @@ mod tests {
     use super::html_to_blocks;
 
     #[test]
-    fn divider_as_before() {
-        // The rule `divider` had when it built a string per line.
-        let old = |line: &str| {
-            let t: String = line.trim().chars().filter(|c| *c != ' ').collect();
-            matches!(t.as_str(), "---" | "***" | "___")
-                || (t.len() > 3 && t.len() < 6 && t.chars().all(|c| c == '-'))
-        };
+    fn a_line_of_rule_characters_is_a_divider() {
         for line in [
-            "---", "***", "___", "----", "-----", "------", "- - -", " * * * ", "__", "--", "-",
-            "", "  ", "****", "____", "-*-", "--- x", "—", "-\t--", "\t---\t", "- -- --", "──",
-            "***_", "_ _ _ _",
+            "---", "***", "___", "----", "-----", "- - -", " * * * ", "\t---\t", "- -- --",
         ] {
-            assert_eq!(super::divider(line), old(line), "{line:?}");
+            assert!(super::divider(line), "{line:?}");
         }
-        assert!(
-            crate::emoji::is_emoji("💡")
-                && !crate::emoji::is_emoji("x")
-                && !crate::emoji::is_emoji("")
-        );
+        for line in [
+            "------", "****", "____", "_ _ _ _", "__", "--", "-", "", "  ", "-*-", "***_", "--- x",
+            "-\t--", "—", "──",
+        ] {
+            assert!(!super::divider(line), "{line:?}");
+        }
     }
+
+    #[test]
+    fn only_an_emoji_is_an_emoji() {
+        assert!(crate::emoji::is_emoji("💡"));
+        assert!(!crate::emoji::is_emoji("x"));
+        assert!(!crate::emoji::is_emoji(""));
+    }
+
     use crate::docxml;
     use crate::model::{Document, RichText};
 

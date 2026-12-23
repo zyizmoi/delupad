@@ -608,10 +608,16 @@ fn deleting_a_copy_of_a_linked_note_keeps_its_link(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_note_without_a_link_is_deleted_without_asking(cx: &mut TestAppContext) {
     let (rig, cx) = rig(cx, &[("Parking", NOTE), ("Newsletter", "Other words.\n")]);
-    rig.make(cx);
+    let url = rig.make(cx);
     let id = rig.id_of(cx, "Newsletter.md");
     rig.ws.update(cx, |w, cx| w.ask_delete(&id, cx));
     assert!(rig.ws.read_with(cx, |w, _| w.confirm.is_none()));
+    wait(cx, 3);
+    assert!(!rig.file("Newsletter.md").exists(), "the note is gone");
+    assert!(
+        shows(&url, "parking quota"),
+        "the other note keeps its link"
+    );
 }
 
 #[gpui::test]

@@ -11,10 +11,13 @@ use std::path::{Path, PathBuf};
 /// The application data folder's name.
 pub const DIR_NAME: &str = "delu-pad";
 
-/// The folder the platform keeps per-user application data in.
-#[cfg(not(any(test, feature = "test-state-root")))]
-fn base() -> PathBuf {
-    dirs::data_local_dir().unwrap_or_else(vfs::temp_dir)
+/// Where a build people run keeps its data: [`DIR_NAME`] under the folder the platform keeps
+/// per-user application data in.
+#[cfg(any(test, not(feature = "test-state-root")))]
+fn real_data_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(vfs::temp_dir)
+        .join(DIR_NAME)
 }
 
 /// Test-only roots. Enabled by Delupad's bin tests as a dev-dependency feature: nothing an app
@@ -97,7 +100,7 @@ pub fn data_dir() -> PathBuf {
         root
     }
     #[cfg(not(any(test, feature = "test-state-root")))]
-    DIR.get_or_init(|| base().join(DIR_NAME)).clone()
+    DIR.get_or_init(real_data_dir).clone()
 }
 
 /// The folder for caches this computer keeps (the parsed-note list, models, and so on).
@@ -138,11 +141,22 @@ pub fn macos_container_data_dir(home: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    /// Tests use a folder of their own, so the rule a real build follows is held here: any other
+    /// answer would leave behind what people already have. Only the path is worked out.
     #[test]
-    fn the_data_folder_is_named_for_the_app() {
-        // Tests have a data folder of their own, so the name itself is held: another one would
-        // leave behind what people already have.
-        assert_eq!(super::DIR_NAME, "delu-pad");
+    fn the_real_data_folder_is_the_platforms_own_delu_pad() {
+        let var = |name| std::env::var_os(name).map(std::path::PathBuf::from);
+        let home = || var("HOME").expect("a home folder");
+        let platform = if cfg!(target_os = "macos") {
+            home().join("Library/Application Support")
+        } else if cfg!(windows) {
+            var("LOCALAPPDATA").expect("the local data folder")
+        } else {
+            var("XDG_DATA_HOME")
+                .filter(|dir| dir.is_absolute())
+                .unwrap_or_else(|| home().join(".local/share"))
+        };
+        assert_eq!(super::real_data_dir(), platform.join("delu-pad"));
     }
 
     #[test]

@@ -456,14 +456,10 @@ fn nothing_is_drawn_at_rest(cx: &mut TestAppContext) {
     set_test_level(None);
 }
 
-/// A warm scrub frame (table cached) stays inside the debug-build bound. Both
-/// clocks, per `FrameClocks`: the CPU median is the frame's honest cost (the
-/// wall median read 54 ms in the loaded 349 s gate run for a frame that costs a
-/// few ms uncontended, because the scheduler kept this thread off a core), and
-/// the wall minimum catches a frame that blocks instead of working. The spec's
-/// 6 ms native budget is the release figure, guarded on Android and web.
+/// A warm scrub frame only moves the blend: the tables and the older side's shaped lines are
+/// built once for the pair of versions, never again per frame.
 #[gpui::test]
-fn frame_cost_of_a_scrub(cx: &mut TestAppContext) {
+fn a_warm_scrub_frame_rebuilds_nothing(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
     let para = |tag: &str, extra: &str| -> String {
         format!(
@@ -490,30 +486,35 @@ fn frame_cost_of_a_scrub(cx: &mut TestAppContext) {
         ws.update(cx, |w, cx| w.scrub_to(0.25, window, cx));
     });
     draw(cx, &ws, (1280., 800.));
-    let mut cpu_times: Vec<std::time::Duration> = Vec::new();
-    let mut wall_times: Vec<std::time::Duration> = Vec::new();
+    let ed = ws.read_with(cx, |w, _| w.editor.clone()).expect("editor");
+    let tables = |cx: &mut gpui::VisualTestContext| {
+        ed.read_with(cx, |e, _| {
+            e.cache
+                .borrow()
+                .iter()
+                .filter_map(|(id, l)| Some((*id, l.morph.clone()?)))
+                .collect::<std::collections::HashMap<_, _>>()
+        })
+    };
+    let warm = tables(cx);
+    assert!(warm.len() >= 3, "changed paragraphs blend: {}", warm.len());
     for step in 0..20 {
         let pos = 0.2 + (step as f32) * 0.004;
-        let clocks = super::FrameClocks::start();
         cx.update(|window, cx| {
             ws.update(cx, |w, cx| w.scrub_to(pos, window, cx));
         });
         super::plain_frame(cx);
-        let (cpu, wall) = clocks.elapsed();
-        cpu_times.push(cpu);
-        wall_times.push(wall);
+        let now = tables(cx);
+        assert_eq!(now.len(), warm.len(), "step {step}");
+        for (id, table) in &now {
+            assert!(
+                warm.get(id)
+                    .is_some_and(|first| std::rc::Rc::ptr_eq(first, table)),
+                "step {step}: block {id:?} was built again"
+            );
+        }
     }
     set_test_level(None);
-    cpu_times.sort();
-    let median = cpu_times[cpu_times.len() / 2];
-    let p95 = cpu_times[(cpu_times.len() as f32 * 0.95) as usize];
-    let wall_min = wall_times.iter().min().copied().expect("frames were timed");
-    let budget = std::time::Duration::from_millis(32);
-    assert!(
-        median < budget && wall_min < budget,
-        "a warm scrub frame stays cheap (cpu median {median:?}, cpu p95 {p95:?}, \
-         wall min {wall_min:?}, budget {budget:?}): cpu {cpu_times:?}, wall {wall_times:?}"
-    );
 }
 
 /// The id of the first block of `kind_text` holding `needle` (a table cell
@@ -715,19 +716,28 @@ fn a_code_block_crossfades(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.scrub_to(0.25, window, cx));
     });
+    gpui::start_glyph_probe();
     draw(cx, &ws, (1280., 800.));
+    let probe = gpui::take_glyph_probe();
     let ed = ws.read_with(cx, |w, _| w.editor.clone()).expect("editor");
-    let how = ed.read_with(cx, |e, _| {
-        let bid = block_with(e, "beta").expect("the code block");
-        e.cache
-            .borrow()
-            .get(&bid)
-            .and_then(|l| l.morph.as_ref().map(|m| m.block.how))
-    });
-    assert_eq!(
-        how,
-        Some(crate::editor::version_morph::How::Crossfade),
-        "a code block crossfades whole"
+    let bid = ed
+        .read_with(cx, |e, _| block_with(e, "beta"))
+        .expect("the code block");
+    // The first code line is "let alpha" under "let beta": both letters at byte 4 are drawn,
+    // one over the other.
+    let code: Vec<_> = probe.iter().filter(|g| g.0 == bid.0).collect();
+    let top = code
+        .iter()
+        .map(|g| g.5.y)
+        .fold(gpui::px(f32::MAX), |a, b| a.min(b));
+    let fifth: Vec<_> = code
+        .iter()
+        .filter(|g| g.4 == 4 && g.5.y == top)
+        .map(|g| g.2)
+        .collect();
+    assert!(
+        fifth.iter().any(|glyph| Some(glyph) != fifth.first()),
+        "the older and the newer code are both drawn mid-blend: {fifth:?}"
     );
     set_test_level(None);
 }

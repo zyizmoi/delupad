@@ -236,7 +236,6 @@ mod tests {
             ("delu_graph/ui/canvas.rs", "times a real frame"),
             ("delu_graph/ui/card_spike.rs", "bench"),
             ("delu_graph/ui/perf_tests.rs", "benches"),
-            ("delu_graph/ui/scene.rs", "benches in tests"),
             (
                 "delu_reader/chatgpt.rs",
                 "a sign-in's token expiry and a lock wait are real",

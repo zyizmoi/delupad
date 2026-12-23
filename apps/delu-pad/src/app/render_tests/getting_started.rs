@@ -3622,14 +3622,23 @@ fn save_a_server_with_no_model(ws: &Entity<Workspace>, cx: &mut VisualTestContex
 }
 
 /// The launch request for such a server comes before any Settings page has been opened: it
-/// used to bring the app down there (its answer had nowhere to go).
+/// used to bring the app down there (its answer had nowhere to go). The server is asked, and
+/// the model it offers is the one in use.
 #[gpui::test]
 fn a_saved_server_with_no_model_is_asked_before_settings_was_ever_opened(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1280., 800.));
+    // No Settings state exists to carry a fake, so it stands in for the transport itself.
+    let fake = FakeLocal::new(true, false, 0);
+    crate::delu_egress::set_default_local_http_for_test(Some(std::sync::Arc::new(fake.clone())));
     save_a_server_with_no_model(&ws, cx);
     ws.update(cx, |w, cx| w.reader_evaluate(cx));
     cx.run_until_parked();
+    assert_eq!(fake.hits(), 1, "the saved server was asked");
+    ws.update(cx, |w, cx| w.reader_sync_client(cx));
+    let model = ws.read_with(cx, |w, _| w.reader.choice.as_ref().map(|c| c.model.clone()));
+    assert_eq!(model.as_deref(), Some("fake-model-0:latest"));
+    crate::delu_egress::set_default_local_http_for_test(None);
 }
 
 /// A saved server with no model picked is asked for its list once a launch: not again by

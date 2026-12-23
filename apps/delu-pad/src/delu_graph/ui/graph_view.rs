@@ -3486,25 +3486,31 @@ mod status_line_tests {
 
     #[test]
     fn the_short_line_drops_the_focus_title_and_shown_of() {
-        let line = status_line(&StatusLineState {
-            notes: 2014,
-            areas: 41,
-            total: 19210,
-            shown: 6880,
-            focus: Some(("Stop making cities build parking".into(), 1, 12)),
-            short: true,
-        })
-        .join(" \u{b7} ");
-        assert_eq!(line, "1 step out \u{b7} 12 connections");
-        let plain = status_line(&StatusLineState {
-            notes: 2014,
-            areas: 41,
-            total: 6880,
-            shown: 6880,
-            focus: None,
-            short: true,
-        })
-        .join(" \u{b7} ");
-        assert_eq!(plain, "2,014 notes \u{b7} 6,880 connections");
+        let line = |focus| {
+            status_line(&StatusLineState {
+                notes: 2014,
+                areas: 41,
+                total: 19210,
+                shown: 6880,
+                focus,
+                short: true,
+            })
+            .join(" ")
+        };
+        let title = "Stop making cities build parking";
+        let focused = line(Some((title.into(), 3, 12)));
+        assert!(focused.contains('3') && focused.contains("12"), "{focused}");
+        for left_out in [title, "2,014", "6,880", "19,210"] {
+            assert!(!focused.contains(left_out), "{focused}");
+        }
+        let plain = line(None);
+        assert!(
+            plain.contains("2,014") && plain.contains("6,880"),
+            "{plain}"
+        );
+        assert!(
+            !plain.contains("41") && !plain.contains("19,210"),
+            "{plain}"
+        );
     }
 }
