@@ -1,7 +1,7 @@
 //! 查找和替换 (⌘F / ⌘⇧H): the floating box at the top right of the page,
 //! match search over every visible text line and the replace commands.
 
-use super::core::{Core, EditKind, Pos, Selection, TITLE, units_with_toggles_open};
+use super::core::{Core, EditKind, Pos, Selection, TITLE, units_with_folds_open};
 use super::view::Editor;
 use crate::design::{Button, ButtonSize, ButtonVariant, Field, FieldSize, Popover};
 use crate::editor_ui::{TipExt, TipSide};
@@ -43,7 +43,7 @@ pub use delu_doc::find::{MAX_HITS, compile, expand_all, find_in, find_re, replac
 /// The first hit of `q` below the title, on a line the page shows: where a
 /// 搜索 result found in the body opens (#64).
 pub fn first_body_hit(core: &Core, q: &str) -> Option<(BlockId, Range<usize>)> {
-    units_with_toggles_open(&core.doc)
+    units_with_folds_open(&core.doc)
         .iter()
         .filter(|u| u.text && u.id != TITLE)
         .find_map(|u| {
@@ -96,7 +96,7 @@ impl Editor {
         let field = self.find_field.clone();
         window.focus(&field.focus_handle(cx), cx);
         field.update(cx, |f, cx| f.select_all_text(cx));
-        self.scroll_to_current(window);
+        self.scroll_to_current(window, cx);
         cx.notify();
     }
 
@@ -104,6 +104,8 @@ impl Editor {
         let Some(f) = self.find.take() else { return };
         // Leave the current hit selected.
         if let Some((id, r)) = f.current.and_then(|i| f.matches.get(i).cloned()) {
+            // (folded again while the bar was open: it opens, the caret goes in)
+            self.open_folds_around(id, cx);
             self.select_hit(id, &r);
         }
         window.focus(&self.focus, cx);
@@ -122,7 +124,7 @@ impl Editor {
         let Some((id, r)) = first_body_hit(&self.core, q) else {
             return false;
         };
-        self.core.open_toggles_around(id);
+        self.open_folds_around(id, cx);
         self.select_hit(id, &r);
         self.restore_top = None;
         self.reveal = Some((super::render::Reveal::Find(Pos::new(id, r.start)), 0));
@@ -180,8 +182,8 @@ impl Editor {
     pub fn refresh_find(&mut self, from_caret: bool, cx: &App) {
         let Some(old) = self.find.take() else { return };
         let q = self.find_field.read(cx).text.clone();
-        // Folded toggles are read too: going to a hit opens its toggle.
-        let units = units_with_toggles_open(&self.core.doc);
+        // Folded words are read too: going to a hit opens its fold.
+        let units = units_with_folds_open(&self.core.doc);
         let re = if old.regex { compile(&q) } else { Ok(None) };
         let invalid = re.is_err();
         let re = re.ok().flatten();
@@ -255,12 +257,12 @@ impl Editor {
             Some(i) => (i + n - 1) % n,
             None => 0,
         });
-        self.scroll_to_current(window);
+        self.scroll_to_current(window, cx);
         cx.notify();
     }
 
     /// Bring the current hit into view (centered when it was off screen).
-    fn scroll_to_current(&mut self, window: &mut Window) {
+    fn scroll_to_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((id, r)) = self
             .find
             .as_ref()
@@ -268,9 +270,7 @@ impl Editor {
         else {
             return;
         };
-        if self.core.open_toggles_around(id) {
-            self.keep_read_only_fold();
-        }
+        self.open_folds_around(id, cx);
         self.reveal = Some((super::render::Reveal::Find(Pos::new(id, r.start)), 0));
         window.refresh();
     }
@@ -309,7 +309,7 @@ impl Editor {
         p.find_regex = f.regex;
         let _ = crate::settings::save(&p);
         self.refresh_find(true, cx);
-        self.scroll_to_current(window);
+        self.scroll_to_current(window, cx);
         let field = self.find_field.clone();
         window.focus(&field.focus_handle(cx), cx);
         cx.notify();
@@ -322,7 +322,7 @@ impl Editor {
             cx.emit(super::view::EditorEvent::Changed);
         }
         self.refresh_find(false, cx);
-        self.scroll_to_current(window);
+        self.scroll_to_current(window, cx);
         cx.notify();
     }
 
@@ -343,7 +343,7 @@ impl Editor {
             None
         };
         let mut out = vec![];
-        for u in units_with_toggles_open(&self.core.doc)
+        for u in units_with_folds_open(&self.core.doc)
             .iter()
             .filter(|u| u.text)
         {
@@ -440,7 +440,7 @@ impl Editor {
         match ev {
             E::Changed => {
                 self.refresh_find(true, cx);
-                self.scroll_to_current(window);
+                self.scroll_to_current(window, cx);
                 cx.notify();
             }
             // next and previous match: held, they go on
@@ -794,15 +794,16 @@ mod tests {
     }
 
     #[test]
-    fn body_hit_skips_the_title_and_folded_lines() {
+    fn body_hit_skips_the_title_and_reads_inside_folds() {
         let doc = crate::docxml::parse("<title>Apple notes</title>\n<h2 folded=\"true\">Fold</h2>\n<p>hidden APPLE</p>\n<h2>Open</h2>\n<p>a <b>red</b> Apple, an apple</p>\n").unwrap();
         let core = crate::editor::core::Core::new(doc);
-        let (id, r) = first_body_hit(&core, "apple").unwrap();
-        assert_eq!(&core.text_of(id).unwrap().text[r], "Apple");
+        let (id, r) = first_body_hit(&core, "red apple").unwrap();
+        assert_eq!(&core.text_of(id).unwrap().text[r], "red Apple");
         assert_eq!(core.text_of(id).unwrap().text, "a red Apple, an apple");
-        // Only the title or a folded section holds it: no body hit.
+        // Only the title holds it: no body hit. A folded section is read, to open on the hit.
         assert!(first_body_hit(&core, "notes").is_none());
-        assert!(first_body_hit(&core, "hidden").is_none());
+        let (id, _) = first_body_hit(&core, "hidden").unwrap();
+        assert!(core.is_hidden(id));
         assert!(first_body_hit(&core, "").is_none());
     }
 }

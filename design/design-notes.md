@@ -281,7 +281,7 @@ Every gesture has a visible control that does the same thing. Edge swipes are no
 | Drag with a stylus | Text | Highlight directly, no selection step |
 | System back | Anywhere | Same as Esc: close the top layer, then go back to the library |
 
-A toggle is a callout whose arrow stands where the `!` sits; folded, it shows its first line. The file's sign sets how the note opens (`[!note]-` folded, `[!note]+` open), and a tap on the arrow changes only the view. Find, a link or comment that points inside, and the caret moving in all open it.
+A toggle is a callout whose arrow stands where the `!` sits; folded, it shows its first line. The file's sign sets how the note opens (`[!note]-` folded, `[!note]+` open), and a tap on the arrow changes only the view. Find and a link or comment that points inside open it. The caret rests and types on the first line, arrow keys pass over the rest, and folding with the caret inside takes it to the end of that line. Folded headings and list items follow the same rule.
 
 The two swipes from the first design stay. They work on the phone sheet, the in-flow card and the margin card alike. The card follows the finger (translate only), a flat label shows behind it ("Fair point" on the left, "Dismiss" on the right), and it commits past 96 px or 35 % of the card width, whichever is smaller; short of that it returns. After a right swipe the next open note opens, so a run of notes can be cleared with one thumb; a left swipe does what the Dismiss button does, its "Dismissed · Undo" line staying where the card was. A swipe that starts in the system's back-gesture strip at a screen edge is left to the system. Swiping sideways no longer moves between notes: that job belongs to the glyph tabs.
 
