@@ -5399,15 +5399,18 @@ impl Store {
 
     /// A title change renames the file (and keeps the links to it); outside
     /// the library a Markdown file is renamed beside itself, kept as it is
-    /// when the name is taken. `renamed`: the title was just changed (not a
-    /// save of the same title), so a name numbered because it was taken
-    /// drops its number once the name is free again (#358).
+    /// when the name is taken. An empty title renames nothing. `renamed`: the
+    /// title was just changed (not a save of the same title), so a name numbered
+    /// because it was taken drops its number once the name is free again (#358).
+    ///
+    /// The editor calls this once, when the person is done with the title, never
+    /// while they type it ([`Self::save_editor_titled`]).
     fn follow_title(&mut self, id: &str, title: &str, renamed: bool) -> Result<()> {
         let Some(m) = self.index.get(id) else {
             return Ok(());
         };
         // An attachment's name is what its page's card points at: a new title changes only its words.
-        if m.attachment() {
+        if m.attachment() || title.trim().is_empty() {
             return Ok(());
         }
         if let Some(old) = m.path.clone().map(PathBuf::from) {
@@ -7001,6 +7004,113 @@ impl Store {
         r.map(|m| (m, due))
     }
 
+    /// The editor's save: `was` is the title the note had when the person started on it, `typing`
+    /// whether they are still in the title (CONSTITUTION Article 7).
+    ///
+    /// A file is renamed once, when they are done with the title: never while `typing`, never for an
+    /// empty title, and never for a title they did not change, so a rename made outside the app
+    /// stands. True when the rename is owed to [`Self::follow_name`]. A file's name is where its
+    /// title is kept, so until the rename the typed letters are kept beside the library
+    /// ([`Self::title_draft`]).
+    pub fn save_editor_titled(
+        &mut self,
+        id: &str,
+        doc: &Document,
+        was: &str,
+        typing: bool,
+    ) -> Result<(Meta, bool)> {
+        let typed = doc.title.text.trim();
+        let changed = !typed.is_empty() && typed != was.trim();
+        // A title that is nowhere but in the file's name; any other is written in the file.
+        let by_name =
+            !self.flat && (self.named_by_file(id) || self.index.get(id).is_some_and(Meta::local));
+        if changed && !typing {
+            // Before the write: the app may be ended between it and the rename.
+            if by_name {
+                self.keep_title_draft(id, typed);
+            }
+            let (meta, name_due) = self.save_editor_naming_later(id, doc)?;
+            if !name_due {
+                self.drop_title_draft(id);
+            }
+            return Ok((meta, name_due));
+        }
+        if by_name && changed {
+            self.keep_title_draft(id, typed);
+        } else {
+            self.drop_title_draft(id);
+        }
+        // Saved under the title the file has, so nothing moves and no front matter is written.
+        if by_name && !typed.is_empty() && typed != self.markdown_title(id) {
+            let mut kept = doc.clone();
+            kept.title = crate::model::RichText::plain(
+                self.file_title(id)
+                    .unwrap_or_else(|_| self.markdown_title(id)),
+            );
+            return Ok((self.save_editor_naming_later(id, &kept)?.0, false));
+        }
+        Ok((self.save_editor_naming_later(id, doc)?.0, false))
+    }
+
+    /// The title `id`'s file has now: for Markdown its name, or the whole title in its front matter
+    /// when the name cannot say it.
+    pub fn file_title(&self, id: &str) -> Result<String> {
+        if !self.is_markdown(id) {
+            return Ok(self.load(id)?.title.text.trim().to_string());
+        }
+        let text = self.read_doc_text(id)?;
+        let layout = delu_md::locate(&text);
+        Ok(crate::markdown::full_title(
+            crate::markdown::front_matter_without_bom(&layout),
+            &self.markdown_title(id),
+        ))
+    }
+
+    /// The letters of a title the file is not named after yet: left by a save made while it was
+    /// being typed, for an app ended before the rename.
+    pub fn title_draft(&self, id: &str) -> Option<String> {
+        crate::vfs::read_to_string(self.title_draft_file(id)?)
+            .ok()
+            .filter(|t| !t.trim().is_empty())
+    }
+
+    /// This computer's alone, like `files.json`: one small file per note.
+    fn title_draft_file(&self, id: &str) -> Option<PathBuf> {
+        (!self.flat && safe_entry_id(id)).then(|| {
+            self.internal()
+                .join("local")
+                .join(&self.me.id)
+                .join("titles")
+                .join(id)
+        })
+    }
+
+    fn keep_title_draft(&mut self, id: &str, title: &str) {
+        // A library whose folder is gone is never made anew by this.
+        let Some(file) = self
+            .title_draft_file(id)
+            .filter(|_| self.top_dir.fs_is_dir())
+        else {
+            return;
+        };
+        let written = file
+            .parent()
+            .map_or(Ok(()), crate::vfs::create_dir_all)
+            .map_err(anyhow::Error::from)
+            .and_then(|()| write_atomic(&file, title.as_bytes()));
+        if let Err(e) = written {
+            self.warnings
+                .push(format!("Could not keep the title being typed: {e}"));
+        }
+    }
+
+    fn drop_title_draft(&self, id: &str) {
+        if let Some(file) = self.title_draft_file(id) {
+            // Nearly always there is none.
+            let _ = crate::vfs::remove_file(file);
+        }
+    }
+
     /// What `save_editor_naming_later` left: `id`'s file (under a 正文, its
     /// folder) takes the name of its title, links following. A document's
     /// title is read from its file, so a save since is never undone; `title`
@@ -7020,7 +7130,12 @@ impl Store {
         if title.is_empty() {
             return Ok(());
         }
-        self.follow_title(id, &title, true)
+        self.follow_title(id, &title, true)?;
+        // Followed: unless more has been typed since, nothing is left to keep.
+        if self.title_draft(id).is_some_and(|d| d.trim() == title) {
+            self.drop_title_draft(id);
+        }
+        Ok(())
     }
 
     /// Whether `follow_title` would move something in the library for this
@@ -7030,7 +7145,7 @@ impl Store {
         let Some(m) = self
             .index
             .get(id)
-            .filter(|m| m.path.is_none() && !self.flat)
+            .filter(|m| m.path.is_none() && !self.flat && !title.trim().is_empty())
         else {
             return false;
         };
@@ -9101,6 +9216,16 @@ impl Store {
         if let Some(note) = self.note_of(id) {
             return self.rename(&note, title);
         }
+        // An empty title renames nothing: the file and the folder keep their names.
+        if title.trim().is_empty() {
+            return self
+                .index
+                .get(id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Note not found"));
+        }
+        // A name chosen here replaces one half-typed in the editor.
+        self.drop_title_draft(id);
         let _lock = self.begin_write()?;
         let before = self.file_state(id);
         // A Markdown page keeps the whole title in its front matter when its file name cannot hold
@@ -17329,6 +17454,208 @@ mod tests {
                 Some("../命令%20集/甲%20乙.xml".to_string())
             ]
         );
+    }
+
+    /// A Markdown file made by another program, listed: its id.
+    fn md_file(s: &mut Store, name: &str, text: &str) -> String {
+        crate::vfs::write(s.abs(name), text).unwrap();
+        s.list();
+        s.ids_at(name).pop().unwrap()
+    }
+
+    /// One editor save with `title` in the title field; a rename it owes is followed, as the app does.
+    fn save_title(s: &mut Store, id: &str, d: &mut Document, was: &str, title: &str, typing: bool) {
+        d.title = crate::model::RichText::plain(title);
+        let (_, due) = s.save_editor_titled(id, d, was, typing).unwrap();
+        assert!(!(due && typing), "a title being typed moves nothing");
+        if due {
+            s.follow_name(id, title).unwrap();
+        }
+    }
+
+    fn name_of(s: &Store, id: &str) -> String {
+        let p = s.file_path(id).unwrap();
+        assert!(p.fs_is_file(), "{}", p.display());
+        p.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    /// CONSTITUTION Article 7: typing a title and taking it out again leaves the file's name.
+    #[test]
+    fn a_title_being_typed_renames_nothing_and_is_kept() {
+        let lib = Lib::new("title-typed");
+        let mut s = lib.open();
+        let a = md_file(&mut s, "One two three.md", "Body.\n");
+        let mut d = s.load_for_edit(&a, false).unwrap();
+        let was = d.title.text.clone();
+        for typed in ["T", "Trash", "Tras", "T"] {
+            save_title(&mut s, &a, &mut d, &was, typed, true);
+            assert_eq!(name_of(&s, &a), "One two three.md");
+            assert_eq!(s.title_draft(&a).as_deref(), Some(typed));
+        }
+        // An app ended here still has the letters.
+        assert_eq!(lib.open().title_draft(&a).as_deref(), Some("T"));
+        for typing in [true, false] {
+            save_title(&mut s, &a, &mut d, &was, "", typing);
+            assert_eq!(name_of(&s, &a), "One two three.md");
+            assert_eq!(s.title_draft(&a), None);
+        }
+        let text = crate::vfs::read_to_string(s.file_path(&a).unwrap()).unwrap();
+        assert_eq!(text, "Body.\n", "no front matter is left behind");
+    }
+
+    /// The case found on a phone: a note with no title of its own, a word typed into the empty
+    /// title and taken out again.
+    #[test]
+    fn a_note_with_no_title_typed_in_and_emptied_keeps_its_name() {
+        let lib = Lib::new("title-none");
+        let mut s = lib.open();
+        let a = md_file(&mut s, "Untitled.md", "One two three\n");
+        let mut d = s.load_for_edit(&a, false).unwrap();
+        assert_eq!(d.title.text, "");
+        for typed in ["T", "Trash", "Tr", "T", ""] {
+            save_title(&mut s, &a, &mut d, "", typed, true);
+            assert_eq!(name_of(&s, &a), "Untitled.md");
+        }
+        save_title(&mut s, &a, &mut d, "", "", false);
+        assert_eq!(name_of(&s, &a), "Untitled.md");
+        let text = crate::vfs::read_to_string(s.file_path(&a).unwrap()).unwrap();
+        assert_eq!(text, "One two three\n");
+    }
+
+    /// The person done with the title: one rename, the links with it, nothing more on later saves.
+    #[test]
+    fn a_finished_title_renames_once_and_links_follow() {
+        let lib = Lib::new("title-done");
+        let mut s = lib.open();
+        let a = md_file(&mut s, "Plan.md", "Body.\n");
+        let b = md_file(&mut s, "Home.md", "See [[Plan]].\n");
+        let mut d = s.load_for_edit(&a, false).unwrap();
+        for typed in ["R", "Rep"] {
+            save_title(&mut s, &a, &mut d, "Plan", typed, true);
+        }
+        let home = |s: &Store| crate::vfs::read_to_string(s.file_path(&b).unwrap()).unwrap();
+        assert_eq!(home(&s), "See [[Plan]].\n");
+        save_title(&mut s, &a, &mut d, "Plan", "Report", false);
+        assert_eq!(name_of(&s, &a), "Report.md");
+        assert_eq!(home(&s), "See [[Report]].\n");
+        assert!(!s.abs("Plan.md").fs_exists() && !s.abs("R.md").fs_exists());
+        assert_eq!(s.title_draft(&a), None);
+        save_title(&mut s, &a, &mut d, "Report", "Report", false);
+        assert_eq!(name_of(&s, &a), "Report.md");
+    }
+
+    /// A rename made outside the app stands, unless the person changed the title: then their one
+    /// rename goes from the new name.
+    #[test]
+    fn a_rename_made_outside_is_not_undone_by_a_save() {
+        let lib = Lib::new("title-outside");
+        let mut s = lib.open();
+        let a = md_file(&mut s, "Plan.md", "Body.\n");
+        let mut d = s.load_for_edit(&a, false).unwrap();
+        crate::vfs::rename(s.abs("Plan.md"), s.abs("Moved.md")).unwrap();
+        s.list();
+        d.blocks[0].text = crate::model::RichText::plain("Body, more.");
+        for typing in [true, false] {
+            save_title(&mut s, &a, &mut d, "Plan", "Plan", typing);
+            assert_eq!(name_of(&s, &a), "Moved.md");
+            assert!(!s.abs("Plan.md").fs_exists());
+        }
+        assert_eq!(s.file_title(&a).unwrap(), "Moved");
+        save_title(&mut s, &a, &mut d, "Plan", "Mine", true);
+        assert_eq!(name_of(&s, &a), "Moved.md");
+        save_title(&mut s, &a, &mut d, "Plan", "Mine", false);
+        assert_eq!(name_of(&s, &a), "Mine.md");
+        assert!(!s.abs("Moved.md").fs_exists());
+    }
+
+    /// Two notes with one title: the second is numbered, and keeps that name when saved later, also
+    /// once the plain name is free.
+    #[test]
+    fn a_taken_name_is_numbered_once() {
+        let lib = Lib::new("title-taken");
+        let mut s = lib.open();
+        let a = md_file(&mut s, "Plan.md", "First.\n");
+        let b = md_file(&mut s, "Draft.md", "Second.\n");
+        let mut d = s.load_for_edit(&b, false).unwrap();
+        save_title(&mut s, &b, &mut d, "Draft", "Plan", false);
+        assert_eq!(name_of(&s, &b), "Plan (2).md");
+        assert_eq!(name_of(&s, &a), "Plan.md");
+        crate::vfs::remove_file(s.abs("Plan.md")).unwrap();
+        s.list();
+        d.blocks[0].text = crate::model::RichText::plain("Second, more.");
+        save_title(&mut s, &b, &mut d, "Plan", "Plan", false);
+        assert_eq!(name_of(&s, &b), "Plan (2).md");
+    }
+
+    /// Characters a file system refuses, spaces and emoji.
+    #[test]
+    fn a_title_a_file_name_cannot_say_keeps_its_letters() {
+        let lib = Lib::new("title-chars");
+        let mut s = lib.open();
+        let a = md_file(&mut s, "Cars.md", "Body.\n");
+        let mut d = s.load_for_edit(&a, false).unwrap();
+        for typing in [true, false] {
+            save_title(&mut s, &a, &mut d, "Cars", "   ", typing);
+            assert_eq!(name_of(&s, &a), "Cars.md");
+        }
+        save_title(&mut s, &a, &mut d, "Cars", "Why? a/b: c", true);
+        let text = |s: &Store| crate::vfs::read_to_string(s.file_path(&a).unwrap()).unwrap();
+        assert_eq!(
+            (name_of(&s, &a).as_str(), text(&s).as_str()),
+            ("Cars.md", "Body.\n")
+        );
+        save_title(&mut s, &a, &mut d, "Cars", "Why? a/b: c", false);
+        assert_eq!(name_of(&s, &a), "Why？ a／b： c.md");
+        assert_eq!(s.load(&a).unwrap().title.text, "Why? a/b: c");
+        let named = text(&s);
+        save_title(&mut s, &a, &mut d, "Why? a/b: c", "Why? a/b: c", false);
+        assert_eq!(
+            (name_of(&s, &a).as_str(), text(&s)),
+            ("Why？ a／b： c.md", named)
+        );
+        save_title(&mut s, &a, &mut d, "Why? a/b: c", "🎉", false);
+        assert_eq!(name_of(&s, &a), "🎉.md");
+        assert_eq!(s.load(&a).unwrap().title.text, "🎉");
+    }
+
+    /// A new note is not named after what is written in it.
+    #[test]
+    fn a_new_notes_first_words_do_not_name_it() {
+        let lib = Lib::new("title-first-words");
+        let mut s = lib.open();
+        let a = s.create_markdown_in(&doc(""), "", None).unwrap();
+        let mut d = s.load_for_edit(&a, false).unwrap();
+        d.blocks = doc_with("", "First words of the note").blocks;
+        save_title(&mut s, &a, &mut d, "", "", false);
+        assert_eq!(name_of(&s, &a), "Untitled.md");
+        assert_eq!(s.load(&a).unwrap().title.text, "");
+    }
+
+    /// An empty name renames no note and no folder.
+    #[test]
+    fn an_empty_name_renames_nothing() {
+        let lib = Lib::new("title-empty-rename");
+        let mut s = lib.open();
+        let f = s.create_folder("Essays", None).unwrap();
+        let a = s.create_markdown_in(&doc("Parking"), "", Some(&f)).unwrap();
+        let x = s.create_from(&doc("甲")).unwrap();
+        for empty in ["", "   "] {
+            s.rename(&f, empty).unwrap();
+            s.rename(&a, empty).unwrap();
+            s.rename(&x, empty).unwrap();
+        }
+        assert!(s.abs("Essays/Parking.md").fs_is_file() && !s.abs("Untitled").fs_exists());
+        assert_eq!(name_of(&s, &x), "甲.xml");
+        assert_eq!(s.load(&x).unwrap().title.text, "甲");
+        // A DocxXML page keeps its title in the file: emptied there, its name stays.
+        let mut d = s.load_for_edit(&x, false).unwrap();
+        save_title(&mut s, &x, &mut d, "甲", "", false);
+        assert_eq!(name_of(&s, &x), "甲.xml");
+        save_title(&mut s, &x, &mut d, "甲", "乙丙", true);
+        assert_eq!(name_of(&s, &x), "甲.xml");
+        assert_eq!(s.load(&x).unwrap().title.text, "乙丙");
+        save_title(&mut s, &x, &mut d, "甲", "乙丙", false);
+        assert_eq!(name_of(&s, &x), "乙丙.xml");
     }
 
     /// 重命名 made off the window's thread (`src/tree_writes.rs`): a writer renames the folder

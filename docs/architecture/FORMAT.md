@@ -32,6 +32,8 @@ Older builds refuse a library whose `format.json` is newer than they know (`form
 
 ### Titles and file names
 
+A title typed in the editor renames its file once, when the person is done with it, and an empty one renames nothing (ARCHITECTURE.md, When a title renames its file).
+
 A file name is a shortened, cleaned form of the title (at most 120 bytes, `:` and `/` swapped, spaces folded), so it cannot always hold the whole title. Delupad never edits or removes front matter it did not write. A Markdown page whose title its name cannot say whole keeps the title in front matter: `title:` when the key is absent or Delupad's own, otherwise `delu-title:` beside the author's key, and only while it is needed. `delu_md::frontmatter_end` is the one parser that finds the front matter block.
 
 ### What a folder shows
