@@ -2,10 +2,11 @@
 //! here and never in the held picture, so a place answers to the pointer alone, however
 //! it got there: the picture moving rows about changes nothing that is read.
 //!
-//! A run over several paragraphs goes between paragraphs, at the boundary nearest to where
+//! A run over several paragraphs goes between blocks, at the boundary nearest to where
 //! its top would be: the pointer, less how far down the run it was picked up. ProseMirror's
-//! `dropPoint` puts a dragged block at a block boundary in the same way. A run inside one
-//! paragraph goes in at the word edge nearest the pointer.
+//! `dropPoint` puts a dragged block at a block boundary in the same way. It has a place
+//! anywhere in the page: over a table or a picture, at that block's nearer edge. A run inside
+//! one paragraph goes in at the word edge nearest the pointer.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -378,11 +379,8 @@ impl Closed {
             (l, l.position_for(held.start.offset + next).y)
         });
         if held.over_paragraphs() {
-            let order = units(&note.core);
-            let whole = order
-                .iter()
-                .skip_while(|id| **id != start)
-                .find_map(|id| Some(self.rows.get(id)?.area.top()));
+            // As painted at the press: a run at the note's end has no row after it to go by.
+            let whole = note.block_bounds.borrow().get(&start).map(|b| b.top());
             self.head = first_line
                 .filter(|_| held.start.offset > 0)
                 .map(|(l, _)| (start, l.line_height));
@@ -421,7 +419,7 @@ impl Closed {
         left.is_some_and(|left| p.x < left) || first.is_some_and(|top| p.y < top)
     }
 
-    /// The pointer is on a table or a code block: nothing goes there.
+    /// The pointer is on a table or a code block: words of a paragraph don't go there.
     fn on_other(&self, note: &Editor, p: Point<Pixels>) -> bool {
         self.rows
             .iter()
@@ -443,23 +441,34 @@ impl Closed {
     }
 
     fn takes_words(note: &Editor, id: BlockId) -> bool {
-        note.core.text_of(id).is_some() && !note.core.is_code(id)
+        note.core.takes_words(id)
     }
 
-    /// Where a run over several paragraphs goes: the start or the end of a paragraph.
+    /// The place before or after the row `id`: the start or end of a paragraph, or an
+    /// edge of a block that takes no words.
+    fn edge_of(note: &Editor, id: BlockId, after: bool) -> Pos {
+        let end = if Self::takes_words(note, id) {
+            note.core.len_of(id)
+        } else {
+            1
+        };
+        Pos::new(id, if after { end } else { 0 })
+    }
+
+    /// Where a run over several paragraphs goes: between two rows, over any block. `None`
+    /// only for a pointer outside the page, left of the text or above the note.
     pub(super) fn between(&self, note: &Editor, at: Point<Pixels>) -> Option<Pos> {
         let p = self.pointer(at);
-        if self.off_text(note, p) || self.on_other(note, p) {
+        if !note.page.viewport_bounds().contains(&at) && self.off_text(note, p) {
             return None;
         }
         let rows: Vec<(BlockId, &Row)> = units(&note.core)
             .into_iter()
             .filter_map(|id| Some((id, self.rows.get(&id)?)))
             .collect();
-        let end_of = |id: BlockId| Pos::new(id, note.core.len_of(id));
         let &(last, last_row) = rows.last()?;
         if p.y > last_row.area.bottom() {
-            return Self::takes_words(note, last).then(|| end_of(last));
+            return Some(Self::edge_of(note, last, true));
         }
         let aim = p.y - self.grab;
         // Where the run is now: before the first row that follows it in the note. A run that
@@ -481,19 +490,20 @@ impl Closed {
             }
         };
         // Every boundary: above each row, and under the last one.
-        let above = rows.iter().enumerate().filter_map(|(i, &(id, row))| {
-            let pos = if Self::takes_words(note, id) {
-                Pos::new(id, 0)
-            } else {
-                let (prev, _) = *rows.get(i.checked_sub(1)?)?;
-                Self::takes_words(note, prev).then(|| end_of(prev))?
-            };
-            Some((pos, row, stands(id, row.area.top())))
+        let above = rows.iter().map(|&(id, row)| {
+            (
+                Self::edge_of(note, id, false),
+                row,
+                stands(id, row.area.top()),
+            )
         });
-        let under =
-            Self::takes_words(note, last).then(|| (end_of(last), last_row, last_row.area.bottom()));
+        let under = (
+            Self::edge_of(note, last, true),
+            last_row,
+            last_row.area.bottom(),
+        );
         above
-            .chain(under)
+            .chain([under])
             .min_by(|a, b| {
                 let near = |c: &(Pos, &Row, Pixels)| (Self::beside(c.1, p.x), (c.2 - aim).abs());
                 near(a).partial_cmp(&near(b)).unwrap_or(Ordering::Equal)

@@ -70,9 +70,10 @@ pub(super) fn units_painted(
         cuts.push(r.start);
         cuts.push(r.end);
     }
-    for r in layout.rows.iter() {
-        cuts.push(r.range.start);
-        cuts.push(r.range.end);
+    // Every row, not only the built ones: the units must not change as the page scrolls.
+    for r in (0..layout.total_rows).filter_map(|ri| layout.row_range(ri)) {
+        cuts.push(r.start);
+        cuts.push(r.end);
     }
     cuts.sort_unstable();
     cuts.dedup();
@@ -82,17 +83,7 @@ pub(super) fn units_painted(
         .map(|w| {
             let range = w[0]..w[1];
             let advance = start_x(range.end) - start_x(range.start);
-            let row = layout
-                .rows
-                .iter()
-                .position(|r| range.start >= r.range.start && range.start < r.range.end)
-                .unwrap_or(0);
-            let at = layout
-                .rects_for(range.clone())
-                .first()
-                .map_or(Point::default(), |r| {
-                    r.origin - layout.bounds.origin - point(px(0.), layout.rows[row].base_dy)
-                });
+            let (row, at) = layout.place_of(range.clone());
             Unit {
                 range,
                 width: advance,
