@@ -284,6 +284,8 @@ The two swipes from the first design stay. They work on the phone sheet, the in-
 
 Block drag: the block lifts under the finger with the one popover shadow, the source dims to 32 %, and an ink line with a ring shows the landing place. Moving more than 32 px right of the line's start nests under the block above, and the label says so. Near the top or bottom 64 px the list scrolls in steps. Dropping shows "Moved · Undo". The toolbar arrows and Alt+Up, Alt+Down do the same without dragging.
 
+Text drag (pointer and touch): the held words are shown where letting go leaves them, and the place is read in the note without them, so the same pointer gives the same place however it got there. Words from one paragraph go in at the word edge nearest the pointer. A run over several paragraphs goes **between** paragraphs (in a list, between items), at the boundary nearest to where its top would be (the pointer, less how far down the run it was picked up), and never inside one, not even between two wrapped lines, so no paragraph is cut in two. Below the last line is after the last paragraph; over the title, left of the text, or on a table or code block there is no place. A pointer back at the press puts everything back.
+
 Pinch is used in two places only: the Graph canvas and the local graph (§12.6). It is not used on text (text size is a setting), in lists or anywhere else. Also not used: shake, multi-finger shortcuts, pull to refresh, pull to search.
 
 ### 11.7 Selecting, highlighting and writing a margin note by touch

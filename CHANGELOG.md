@@ -44,6 +44,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   in the builds given out). One could drop out of it. Removing another device then meant
   removing that one too, and if the one that dropped out did the removing, syncing could
   stop for good on a third device.
+- **Dragged paragraphs stay under the pointer.** Several paragraphs now go between
+  paragraphs, never inside one, so none is cut in two, and the same pointer place gives
+  the same result however you got there. To split a paragraph, press Return.
+- **A table's header stays put without a gap under it** while the note scrolls, and its
+  first column has as much room for words as the others.
 - **On a phone, a tap brings the keyboard back.** After Back had hidden it, a tap on the
   blank page under the text did nothing, and neither did a tap on a diagram. Both bring it
   back now. A tap that opens a comment, or a note from reading mode, no longer brings the

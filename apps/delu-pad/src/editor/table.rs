@@ -734,17 +734,7 @@ impl Element for Sticky {
                         point(g.right(), top + bounds.size.height),
                     ),
                 );
-                mask = Some(Bounds::from_corners(
-                    point(
-                        g.left() - px(16.),
-                        (top - px(STICKY_TOP + 0.5)).max(bounds.top() - px(10.5)),
-                    ),
-                    // down past the header's own bottom edge, one text line more (UI audit
-                    // F12): the band the stuck header owns is page colour first, so no data
-                    // row shows through the gaps between header cells, straddles the
-                    // header's border, or emerges half-cut against it
-                    point(g.right(), top + bounds.size.height + px(20.)),
-                ));
+                mask = Some(stuck_band(g, bounds, top));
             }
         }
         window.with_element_offset(point(px(0.), self.st.dy.get()), |window| {
@@ -768,6 +758,19 @@ impl Element for Sticky {
         }
         self.child.paint(window, cx);
     }
+}
+
+/// What a pinned header paints page colour over: from above it down to its own bottom edge,
+/// so no row shows between its cells and the rows below run right up to it. `grid` is the
+/// whole table, `lead` the first header cell where it was laid out, `top` where it is pinned.
+fn stuck_band(grid: Bounds<Pixels>, lead: Bounds<Pixels>, top: Pixels) -> Bounds<Pixels> {
+    Bounds::from_corners(
+        point(
+            grid.left() - px(16.),
+            (top - px(STICKY_TOP + 0.5)).max(lead.top() - px(10.5)),
+        ),
+        point(grid.right(), top + lead.size.height),
+    )
 }
 
 impl R<'_> {
@@ -902,7 +905,12 @@ impl R<'_> {
                 .pt(px(if crate::settings::feishu() { 8. } else { 9. }))
                 .pb(px(9.))
                 .when(r == 0, |d| d.border_t_1())
-                .when(c == 0, |d| d.border_l_1())
+                // The left border is the first column's alone: taken out of its padding, so its
+                // words have the same room as every other column's.
+                .when(c == 0, |d| {
+                    d.border_l_1()
+                        .pl(px(if crate::settings::feishu() { 7. } else { 9. }))
+                })
                 .border_r_1()
                 .border_b_1()
                 .border_color(Theme::table_line())
@@ -1358,4 +1366,19 @@ impl R<'_> {
 /// rather than wrapping past i16 for a huge pasted table (A03-16).
 fn grid_line(i: usize) -> i16 {
     i16::try_from(i.saturating_add(2)).unwrap_or(i16::MAX)
+}
+
+#[cfg(test)]
+mod stuck_tests {
+    use super::stuck_band;
+    use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn a_pinned_header_covers_no_row_below_it() {
+        let grid = Bounds::new(point(px(100.), px(-300.)), size(px(600.), px(900.)));
+        let lead = Bounds::new(point(px(112.), px(-300.)), size(px(80.), px(40.)));
+        let band = stuck_band(grid, lead, px(26.));
+        assert_eq!(band.bottom(), px(26.) + lead.size.height);
+        assert!(band.top() <= px(0.), "rows above it are covered: {band:?}");
+    }
 }

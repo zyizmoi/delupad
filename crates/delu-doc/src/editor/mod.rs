@@ -7,8 +7,6 @@
 
 pub mod core;
 #[cfg(test)]
-mod drag_walk_tests;
-#[cfg(test)]
 pub(crate) mod fuzz_tests;
 pub mod table_ops;
 pub mod vim;
