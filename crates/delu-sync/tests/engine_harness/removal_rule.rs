@@ -65,6 +65,8 @@ struct Reached {
     restores: usize,
     /// Stored files whose content the server lost.
     lost: usize,
+    /// Runs whose end was checked for no second copy and nothing back.
+    exact: usize,
 }
 
 #[allow(
@@ -103,6 +105,9 @@ struct Case {
     /// Whether the server loses stored files. The named scenes leave this out
     /// too.
     loses: bool,
+    /// Whether the server shows devices copies of itself that removed devices
+    /// wrote on.
+    misleads: bool,
     /// The words and paths of content the server lost.
     lost_words: BTreeSet<String>,
     lost_paths: BTreeSet<String>,
@@ -112,6 +117,22 @@ struct Case {
     /// Words that left every note that way, each with a device whose version
     /// history still has it.
     in_history: BTreeSet<(usize, String)>,
+    /// Devices that removed one.
+    removers: BTreeSet<usize>,
+    /// Whether the run still has to end with no second copy and nothing an
+    /// honest device took out back. Four things end that:
+    /// - a device was misled (by a removed device's copy of the server, a
+    ///   restored one, or a summary claiming a change it does not hold): it
+    ///   keeps what it cannot tell apart;
+    /// - a remover was later removed: what it made is then not taken on its
+    ///   word;
+    /// - a stored file was lost: deletions of it wait and a text can be kept
+    ///   twice (§7.2 "What cannot be read");
+    /// - a device was told something came back: the new history had not seen
+    ///   its copy, so it keeps both and says so.
+    exact: bool,
+    /// Devices that said something came back.
+    said: BTreeSet<usize>,
     /// The server as it was before the last removal, while every device that
     /// stays is one it knows.
     before_removal: Option<(usize, MemoryStore)>,
@@ -204,10 +225,14 @@ impl Case {
             cuts_words: true,
             lies: true,
             loses: true,
+            misleads: true,
             lost_words: BTreeSet::new(),
             lost_paths: BTreeSet::new(),
             sly: false,
             in_history: BTreeSet::new(),
+            removers: BTreeSet::new(),
+            exact: true,
+            said: BTreeSet::new(),
             before_removal: None,
             restored_at: usize::MAX,
             let_in: None,
@@ -270,10 +295,19 @@ impl Case {
     fn round(&mut self, d: usize, reached: &mut Reached) -> bool {
         let before = self.files(d);
         let stored = self.stored(d);
-        let mut result = self.w.round(d);
+        let mut said = false;
+        let mut once = |w: &mut World| {
+            w.with(d, |e| futures::executor::block_on(e.sync_round()))
+                .map(|report| said |= report.came_back)
+        };
+        let mut result = once(&mut self.w);
         if matches!(result, Err(EngineError::Rollback)) {
             reached.merges += 1;
-            result = self.w.merge(d).and_then(|()| self.w.round(d));
+            result = self.w.merge(d).and_then(|()| once(&mut self.w));
+        }
+        if said {
+            self.said.insert(d);
+            self.exact = false;
         }
         self.log.push(format!(
             "round {d}: {}",
@@ -365,6 +399,7 @@ impl Case {
         self.log
             .push(format!("the server loses {path} as {d} has it"));
         reached.lost += 1;
+        self.exact = false;
     }
 
     /// `d` is gone for good: what it alone held of content the server lost is
@@ -579,6 +614,8 @@ impl Case {
             return;
         }
         reached.removals += 1;
+        self.exact &= !self.removers.contains(&gone);
+        self.removers.insert(by);
         for d in self.here() {
             let identity = self.w.session(d).identity.fingerprint();
             if !self.w.enrolled(identity) {
@@ -694,6 +731,7 @@ impl Case {
                 self.log
                     .push(format!("{gone} names {word} of {t} and holds none"));
                 reached.named_only += 1;
+                self.exact = false;
             }
             1 => {
                 if !self
@@ -749,6 +787,7 @@ impl Case {
             return;
         };
         reached.restores += 1;
+        self.exact = false;
         // What a device on a copy already lost to the removed one is not
         // owed: with the removal undone, nothing puts it back.
         self.owe_what_is_held();
@@ -894,6 +933,7 @@ impl Case {
             return;
         }
         self.took(d);
+        self.exact = false;
         // What the removed device had deleted before its removal leaves a
         // device that only now takes it, from a server that shows it: not owed
         // where that was the last to hold it (§7.2 "Limits" 1 and 2).
@@ -1102,7 +1142,12 @@ impl Case {
             }
             9..=11 => self.removal(reached),
             12 => self.add_again(reached),
-            13..=17 => self.mislead(reached),
+            13..=17 if self.misleads => self.mislead(reached),
+            13..=17 => {
+                let d = self.some_here();
+                let which = self.pick(4);
+                self.honest_act(d, which, reached);
+            }
             18 => {
                 let d = self.some_here();
                 let fingerprint = self.w.fingerprint(d);
@@ -1239,9 +1284,33 @@ impl Case {
         if all.contains(CLASH) {
             reached.clashes += 1;
         }
+        if self.exact {
+            self.check_exact(&first);
+        }
     }
 
-    fn run(mut self, steps: usize, reached: &mut Reached) -> BTreeSet<(usize, String)> {
+    /// With nobody shown anything false there is no second copy, and what an
+    /// honest device took out stays out.
+    fn check_exact(&self, files: &BTreeMap<String, String>) {
+        if let Some(path) = files.keys().find(|path| path.contains(" (conflict ")) {
+            self.fail(&format!("a second copy: {path}: {files:#?}"));
+        }
+        if let Some(path) = self.deleted.iter().find(|path| files.contains_key(*path)) {
+            self.fail(&format!("{path} was deleted and is back: {files:#?}"));
+        }
+        let list = files.get("list.md").cloned().unwrap_or_default();
+        // A clash keeps both sides, so what one of them cut shows in the other.
+        if !list.contains(CLASH)
+            && let Some(i) = self
+                .cut
+                .iter()
+                .find(|i| list.contains(&format!("item{i}x")))
+        {
+            self.fail(&format!("item {i} was cut and is back: {list:?}"));
+        }
+    }
+
+    fn run(&mut self, steps: usize, reached: &mut Reached) {
         for _ in 0..steps {
             self.step(reached);
         }
@@ -1250,6 +1319,7 @@ impl Case {
             self.words.extend(unsent);
         }
         self.check(reached);
+        reached.exact += usize::from(self.exact);
         // A device that joins now reads it all, in any order.
         let by = self.some_here();
         let new = self.w.add(by);
@@ -1261,7 +1331,6 @@ impl Case {
         let server = self.w.h.server.lock().unwrap();
         let (rows, _) = server.store.changes(&self.w.vault_id, 0, 100_000);
         reached.summaries += rows.iter().filter(|row| row.kind == 3).count();
-        std::mem::take(&mut self.in_history)
     }
 }
 
@@ -1276,11 +1345,18 @@ impl Drop for Named {
     }
 }
 
+/// The seeds a random test runs.
+fn seeds() -> (u64, u64) {
+    let read = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
+    (
+        read("RULE_FIRST").unwrap_or(0),
+        read("RULE_CASES").unwrap_or(24),
+    )
+}
+
 #[test]
 fn a_removal_loses_no_line_however_it_is_shown() {
-    let read = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
-    let first = read("RULE_FIRST").unwrap_or(0);
-    let cases = read("RULE_CASES").unwrap_or(24);
+    let (first, cases) = seeds();
     let mut reached = Reached::default();
     for seed in first..first + cases {
         let _named = Named(seed);
@@ -1303,7 +1379,31 @@ fn a_removal_loses_no_line_however_it_is_shown() {
                 && reached.never_sent > 0
                 && reached.restores > 0
                 && reached.merges > 0
-                && reached.lost > 0,
+                && reached.lost > 0
+                && reached.exact > 0,
+            "{reached:?}"
+        );
+    }
+}
+
+/// The same steps with an honest server and no lying device, so that most runs
+/// end where there may be no second copy and nothing back.
+#[test]
+fn an_honest_server_brings_nothing_back() {
+    let (first, cases) = seeds();
+    let mut reached = Reached::default();
+    for seed in first..first + cases {
+        let _named = Named(seed);
+        let mut case = Case::new(seed);
+        case.lies = false;
+        case.loses = false;
+        case.misleads = false;
+        case.run(22, &mut reached);
+    }
+    println!("{cases} honest cases: {reached:?}");
+    if cases >= 24 {
+        assert!(
+            reached.exact * 2 > usize::try_from(cases).unwrap_or(0),
             "{reached:?}"
         );
     }
@@ -1332,10 +1432,26 @@ fn a_summary_over_a_lost_file_takes_nothing_from_its_holder() {
 fn a_member_that_leaves_a_name_out_deletes_and_history_keeps_the_text() {
     let mut case = Case::new(125);
     case.sly = true;
-    let in_history = case.run(22, &mut Reached::default());
+    case.run(22, &mut Reached::default());
+    let in_history = &case.in_history;
     assert!(
         in_history.contains(&(0, "w1q".into())),
         "device 0 held w1q: {in_history:?}"
+    );
+}
+
+/// A device added and later removed had written a summary, which is not taken
+/// on its word: a device that had not read since keeps the note another moved,
+/// and says that it came back (§7.2 "Changes from before").
+#[test]
+fn a_note_moved_under_a_removed_devices_summary_comes_back_and_is_said() {
+    let mut case = Case::new(112);
+    case.run(22, &mut Reached::default());
+    assert!(case.said.contains(&0), "device 0 said so: {:?}", case.said);
+    let files = case.files(0);
+    assert!(
+        files.contains_key("keep0.md") && files.contains_key("honest-keep0.md"),
+        "moved and back: {files:?}"
     );
 }
 
