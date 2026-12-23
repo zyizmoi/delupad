@@ -154,7 +154,8 @@ impl EventGenerator {
         }
     }
 
-    pub(crate) fn into_result(self) -> QueuedEvents {
+    pub(crate) fn into_result(mut self) -> QueuedEvents {
+        announcements_last(&mut self.events);
         QueuedEvents::new(self.context, self.events)
     }
 
@@ -222,6 +223,13 @@ impl EventGenerator {
             self.enqueue_selected_rows_change_if_needed_parent(node);
         }
     }
+}
+
+// delu: an announcement is raised after the other events of the same update. Added nodes are
+// handled before changed ones, so a new live region was announced before "the cursor moved",
+// and VoiceOver's reading of the new place talked over it. The order among each stays.
+fn announcements_last(events: &mut [QueuedEvent]) {
+    events.sort_by_key(|event| matches!(event, QueuedEvent::Announcement { .. }));
 }
 
 impl TreeChangeHandler for EventGenerator {
@@ -331,5 +339,35 @@ impl TreeChangeHandler for EventGenerator {
             self.enqueue_selected_rows_change_if_needed(node);
         }
         self.events.push(QueuedEvent::NodeDestroyed(node.id()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use accesskit::{Node, NodeId, TreeId, TreeInfo, TreeUpdate};
+
+    // delu
+    #[test]
+    fn announcements_are_raised_last() {
+        let tree = accesskit_consumer::Tree::new(
+            TreeUpdate {
+                nodes: vec![(NodeId(0), Node::new(Role::Window))],
+                tree: Some(TreeInfo::new(NodeId(0))),
+                tree_id: TreeId::ROOT,
+                focus: NodeId(0),
+            },
+            false,
+        );
+        let root = tree.state().root_id();
+        let mut events = vec![
+            QueuedEvent::live_region_announcement("checkbox".into(), Live::Polite),
+            focus_event(root),
+            QueuedEvent::NodeDestroyed(root),
+        ];
+        announcements_last(&mut events);
+        assert!(matches!(events[0], QueuedEvent::Generic { .. }));
+        assert!(matches!(events[1], QueuedEvent::NodeDestroyed(_)));
+        assert!(matches!(events[2], QueuedEvent::Announcement { .. }));
     }
 }

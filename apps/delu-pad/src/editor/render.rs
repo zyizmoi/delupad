@@ -4153,6 +4153,11 @@ impl Editor {
         // the list (and clipped by it) after its items.
         let hint = self.typography_hint_el(window);
         let caret_glide = self.caret_glide_el();
+        // What a screen reader is told of the block the cursor is in.
+        let place_line = window
+            .is_a11y_active()
+            .then(|| self.place_line(window))
+            .flatten();
         let root = div()
             .key_context(if read_only {
                 "EditorRO"
@@ -4233,6 +4238,7 @@ impl Editor {
                             .is_a11y_active()
                             .then(|| super::a11y::NoteTree::new(cx.entity(), self.read_only)),
                     )
+                    .children(place_line)
                     .children(caret_glide)
                     .children(hint),
             )
@@ -4284,6 +4290,7 @@ impl Render for Editor {
         let t0 = web_time::Instant::now();
         if !window.is_a11y_active() {
             self.kept_lines.take();
+            self.told_place = Default::default();
         }
         // This render's blocks refill the blink sink as they paint; a cached
         // replay (a blink frame) keeps last frame's rects, which still stand.
