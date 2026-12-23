@@ -4205,10 +4205,6 @@ impl Editor {
             .child(
                 div()
                     .id("editor-page")
-                    // The page as a screen reader can press it; what it reads is the note tree
-                    // below (a11y.rs).
-                    .role(Role::Group)
-                    .aria_label("Note")
                     .size_full()
                     // The note's own labels (list numbers, captions) keep the
                     // platform face; the menus over it follow 界面字体.
@@ -4231,7 +4227,7 @@ impl Editor {
                     .children(
                         window
                             .is_a11y_active()
-                            .then(|| super::a11y::NoteTree::new(cx.entity())),
+                            .then(|| super::a11y::NoteTree::new(cx.entity(), self.read_only)),
                     )
                     .children(caret_glide)
                     .children(hint),
@@ -4282,6 +4278,9 @@ fn code_rows(cache: &HashMap<BlockId, super::text::TextLayout>) -> HashMap<Block
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t0 = web_time::Instant::now();
+        if !window.is_a11y_active() {
+            self.kept_lines.take();
+        }
         // This render's blocks refill the blink sink as they paint; a cached
         // replay (a blink frame) keeps last frame's rects, which still stand.
         {

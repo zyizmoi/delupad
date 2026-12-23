@@ -1312,6 +1312,12 @@ impl Workspace {
             .text_color(c(Token::Ink))
             .font_weight(FontWeight(600.))
             .cursor_pointer()
+            // its keys are told beside the name, as a menu row's are
+            .aria_label(crate::settings::tr("新建笔记", "New note"))
+            .when(crate::shortcuts::show_hints(), |d| {
+                let keys = crate::shortcuts::hint("workspace::NewDoc", "⌘N");
+                d.aria_description(keys).aria_keyshortcuts(keys)
+            })
             .child(div().children(crate::shortcuts::show_hints().then(|| {
                 crate::design::badge::key_hint_style(div())
                     .flex_none()
@@ -1487,6 +1493,11 @@ impl Workspace {
             .cursor_text()
             .text_size(px(UI))
             .text_color(ink3)
+            .aria_label("Search or do anything\u{2026}")
+            .when(crate::shortcuts::show_hints(), |d| {
+                let keys = crate::shortcuts::keys("\u{2318}K").to_string();
+                d.aria_description(keys.clone()).aria_keyshortcuts(keys)
+            })
             .child(glyph("dl-search", ink3))
             // the words give way, never the key hint: "Ctrl+K" is wider than "⌘K"
             .child(
@@ -1585,6 +1596,11 @@ impl Workspace {
                 cx,
             )
             .debug_selector(|| "dl-graph-row".into())
+            .aria_label("Graph")
+            .when(crate::shortcuts::show_hints(), |d| {
+                let keys = crate::shortcuts::hint("workspace::ShowGraph", "\u{21e7}\u{2318}G");
+                d.aria_description(keys).aria_keyshortcuts(keys)
+            })
             .child(div().children(crate::shortcuts::show_hints().then(|| {
                 crate::design::badge::key_hint_style(div())
                     .flex_none()
