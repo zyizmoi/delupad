@@ -3,9 +3,9 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    QA71_TALENT, block_with_text, body_text, caret_point, draw, note_place, open_library,
-    open_with_note, open_with_text, painted_frame_until, quotes_of, select_across, select_text,
-    select_words, shape_of, text_blocks,
+    QA71_TALENT, block_with_text, body_text, caret_point, draw, note_place, open_files,
+    open_library, open_with_note, open_with_text, painted_frame_until, phone_touch, quotes_of,
+    select_across, select_text, select_words, shape_of, text_blocks,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
@@ -111,21 +111,6 @@ fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
         assert!(e.mention.is_none(), "Esc closed the picker");
         let t = e.core.text_of(e.core.units()[1].id).expect("text");
         assert!(t.text.ends_with("[[Park"), "{}", t.text);
-    });
-
-    // The phone toolbar's `[[` key opens the same picker.
-    cx.update(|window, cx| {
-        let ed = ed.clone();
-        ed.update(cx, |e, cx| e.touch_insert("[[", window, cx));
-    });
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert!(
-            e.mention
-                .as_ref()
-                .is_some_and(|m| m.kind == MentionKind::Wiki),
-            "the touch key opens the picker"
-        );
     });
 }
 
@@ -1078,8 +1063,9 @@ fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut Te
     motion::set_test_level(None);
 }
 
-/// The phone toolbar's "+" opens the block menu wherever the caret is, and never takes a word
-/// with it: the word still being composed is kept, also in the title, and so is a selection.
+/// The phone toolbar's "+" opens the block menu wherever the caret is, types nothing, and never
+/// takes a word with it: the word still being composed is kept, also in the title, and so is a
+/// selection.
 #[gpui::test]
 fn the_toolbar_plus_opens_the_menu_and_keeps_every_word(cx: &mut TestAppContext) {
     use delu_doc::editor::core::{Pos, Selection, TITLE};
@@ -1129,9 +1115,9 @@ fn the_toolbar_plus_opens_the_menu_and_keeps_every_word(cx: &mut TestAppContext)
                 .text
                 .clone();
             let want = if title {
-                ("Parkingwalking", "/still")
+                ("Parkingwalking", "still")
             } else {
-                ("Parking", "still walking/")
+                ("Parking", "still walking")
             };
             assert_eq!((head.as_str(), body.as_str()), want, "{case}");
             assert!(e.slash.is_some(), "{case}: the menu is open");
@@ -1388,4 +1374,215 @@ fn a_plain_platform_paste_stays_plain(cx: &mut TestAppContext) {
             .any(|(_, text)| text == "The area is $x^2$ here."),
         "{blocks:?}"
     );
+}
+
+/// Where a tap lands outside the open list: the title, above the text.
+fn tap_the_title(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let at = caret_point(ws, cx, delu_doc::editor::core::TITLE, 0);
+    let at = point(at.x + px(4.), at.y + px(4.));
+    phone_touch(cx, 7, gpui::TouchPhase::Started, at);
+    phone_touch(cx, 7, gpui::TouchPhase::Ended, at);
+    draw(cx, ws, (390., 844.));
+}
+
+/// The caret at `offset` of `block`, the keys in the note.
+fn caret_in(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    offset: usize,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, offset));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, ws, (390., 844.));
+}
+
+/// The open list: the link picker or the "+" menu.
+fn a_list_is_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (bool, bool) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        (e.mention.is_some(), e.slash.is_some())
+    })
+}
+
+/// The keyboard bar's Link and "+" keys, as the bar runs them.
+fn bar_key(ws: &Entity<Workspace>, cx: &mut VisualTestContext, key: &str) {
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| match key {
+            "Link" => e.open_note_link(window, cx),
+            _ => e.touch_add_block(window, cx),
+        });
+    });
+    draw(cx, ws, (390., 844.));
+}
+
+fn phone_note(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Alpha".to_owned(), "# Alpha\n\nhello\n".to_owned()),
+            ("Ideas".to_owned(), "# Ideas\n\nwords\n".to_owned()),
+        ],
+    );
+    ws.update_in(cx, |w, window, cx| {
+        let alpha = w.entries.iter().find(|e| e.meta.rel == "Alpha.md");
+        let id = alpha.expect("the note is listed").id.clone();
+        w.open(&id, window, cx);
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    (ws, cx)
+}
+
+/// Link and "+" open their lists without typing "@" or "/": closed without a choice, by a tap
+/// outside, Esc or the hide key, the note is as it was and they left no undo step.
+#[gpui::test]
+fn the_bar_buttons_type_nothing_of_their_own(cx: &mut TestAppContext) {
+    crate::delu_mobile::set_keyboard(300.);
+    let (ws, cx) = phone_note(cx);
+    let body = block_with_text(&ws, cx, "hello");
+    let was = note_markdown_of(&ws, cx);
+    for key in ["Link", "+"] {
+        for how in ["tap outside", "Esc", "hide key"] {
+            caret_in(&ws, cx, body, "hello".len());
+            bar_key(&ws, cx, key);
+            let open = (key == "Link", key == "+");
+            assert_eq!(a_list_is_open(&ws, cx), open, "{key}: its list is open");
+            assert_eq!(body_text(&ws, cx, body), "hello", "{key} typed nothing");
+            match how {
+                "tap outside" => tap_the_title(&ws, cx),
+                "Esc" => cx.simulate_keystrokes("escape"),
+                _ => {
+                    let at = cx.debug_bounds("tb-hide").expect("Hide keyboard").center();
+                    phone_touch(cx, 8, gpui::TouchPhase::Started, at);
+                    phone_touch(cx, 8, gpui::TouchPhase::Ended, at);
+                }
+            }
+            draw(cx, &ws, (390., 844.));
+            if key == "Link" || how != "hide key" {
+                assert_eq!(a_list_is_open(&ws, cx), (false, false), "{key}, {how}");
+            }
+            assert_eq!(body_text(&ws, cx, body), "hello", "{key}, {how}");
+        }
+    }
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, body), "hello", "nothing to undo");
+    assert_eq!(note_markdown_of(&ws, cx), was);
+    crate::delu_mobile::set_keyboard(0.);
+}
+
+/// Android's Back leaves the note with the picker open: the note's file is as it was.
+#[gpui::test]
+fn back_from_the_link_picker_leaves_the_file_alone(cx: &mut TestAppContext) {
+    let (ws, cx) = phone_note(cx);
+    let body = block_with_text(&ws, cx, "hello");
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    let was = note_markdown_of(&ws, cx);
+    caret_in(&ws, cx, body, "hello".len());
+    bar_key(&ws, cx, "Link");
+    ws.update_in(cx, |w, window, cx| w.android_back(window, cx));
+    cx.run_until_parked();
+    crate::clock::advance(std::time::Duration::from_secs(5));
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(a_list_is_open(&ws, cx), (false, false));
+    assert_eq!(note_markdown_of(&ws, cx), was);
+}
+
+/// What the person typed stays when the list is closed, an "@" of their own included; a pick
+/// takes what was typed to find the note.
+#[gpui::test]
+fn what_was_typed_stays_and_a_pick_takes_the_search(cx: &mut TestAppContext) {
+    let (ws, cx) = phone_note(cx);
+    let body = block_with_text(&ws, cx, "hello");
+    let link = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            e.core
+                .text_of(body)
+                .and_then(|t| t.runs.iter().find_map(|r| r.marks.link.clone()))
+        })
+    };
+
+    // their own "@"
+    caret_in(&ws, cx, body, "hello".len());
+    cx.simulate_input(" @Id");
+    assert_eq!(a_list_is_open(&ws, cx), (true, false));
+    tap_the_title(&ws, cx);
+    assert_eq!(a_list_is_open(&ws, cx), (false, false));
+    assert_eq!(body_text(&ws, cx, body), "hello @Id");
+
+    // typed after the button
+    caret_in(&ws, cx, body, "hello @Id".len());
+    bar_key(&ws, cx, "Link");
+    cx.simulate_input(" Ide");
+    tap_the_title(&ws, cx);
+    assert_eq!(body_text(&ws, cx, body), "hello @Id Ide");
+
+    // a pick replaces what was typed to find it
+    caret_in(&ws, cx, body, "hello @Id Ide".len());
+    cx.simulate_input(" ");
+    bar_key(&ws, cx, "Link");
+    cx.simulate_input("Ide");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(body_text(&ws, cx, body), "hello @Id Ide Ideas");
+    assert_eq!(link(&ws, cx).as_deref(), Some("delu-wiki:Ideas"));
+}
+
+/// "Link to a note" over chosen words, then a search typed: the pick links the words and the
+/// search is not left behind them.
+#[gpui::test]
+fn a_search_typed_over_chosen_words_goes_with_the_pick(cx: &mut TestAppContext) {
+    let (ws, cx) = phone_note(cx);
+    let body = block_with_text(&ws, cx, "hello");
+    caret_in(&ws, cx, body, 0);
+    select_text(&ws, cx, body, 0, "hello".len());
+    bar_key(&ws, cx, "Link");
+    cx.simulate_input("Ide");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(body_text(&ws, cx, body), "hello");
+}
+
+/// The "+" menu filters by what is typed after it, and a choice takes that away.
+#[gpui::test]
+fn a_block_chosen_after_the_plus_key_leaves_no_search(cx: &mut TestAppContext) {
+    use delu_doc::model::BlockKind;
+    let (ws, cx) = phone_note(cx);
+    let body = block_with_text(&ws, cx, "hello");
+    caret_in(&ws, cx, body, "hello".len());
+    bar_key(&ws, cx, "+");
+    cx.simulate_input("to-do");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(a_list_is_open(&ws, cx), (false, false));
+    assert_eq!(body_text(&ws, cx, body), "hello");
+    let todo = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let id = e.core.sel.head.block;
+        matches!(e.core.kind_of(id), Some(BlockKind::Todo { .. }))
+    });
+    assert!(todo, "the caret is in the new to-do");
+}
+
+fn note_markdown_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("a note is open");
+        let text = w.store.with(Some(&id), |s| Ok(s.markdown_text(&id)));
+        text.ok().flatten().expect("a Markdown note")
+    })
 }

@@ -60,7 +60,7 @@ cargo xtask test-affected                            # only what your change can
 GitHub runs `.github/workflows/ci.yml` on every pull request. `just check` runs the same list on your machine (it needs `cargo-nextest` and `cargo-deny`; the app's tests are the separate command above):
 
 - `cargo xtask fmt --check` (use `cargo xtask fmt`, not `cargo fmt --all`, which breaks in nested worktrees)
-- `cargo xtask guard <name>` for each repo guard: brand, network, no-keychain-dev, no-hotpatch, no-perf-hud, no-mock, no-test-flush, no-updater, no-voice, no-trial-ledger, patches, secrets, version, size, temp-dirs, screenshots, english, no-nucleo (and `build-paths <files>`, which the packaging scripts run on finished packages)
+- `cargo xtask guard <name>` for each repo guard: brand, changes, network, no-keychain-dev, no-hotpatch, no-perf-hud, no-mock, no-test-flush, no-updater, no-voice, no-trial-ledger, patches, secrets, version, size, temp-dirs, screenshots, english, no-nucleo (and `build-paths <files>`, which the packaging scripts run on finished packages)
 - `cargo xtask links`, `cargo xtask vendor check`, `cargo deny check bans licenses sources`
 - `cargo clippy --workspace --exclude delu-pad --all-targets -- -D warnings`, and the same for `-p delu-pad`
 - `cargo xtask core-wasm build` and `cargo xtask core-wasm clippy` (the core crates for wasm32)
@@ -73,7 +73,7 @@ GitHub runs `.github/workflows/ci.yml` on every pull request. `just check` runs 
 
 - Keep a pull request focused, and say what changed and why. Run the checks that cover your change before you open it.
 - Pull requests are squashed, so the **pull request title** is the commit message on `main`: a [Conventional Commit](https://www.conventionalcommits.org/) (`type(scope): summary`; types `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `chore`; the scope is usually the crate, as in `feat(delu-md): parse wikilinks`). Commits inside a branch can be loose.
-- A commit with a user-visible effect can end with a `Release-Note:` footer ([docs/releases/README.md](docs/releases/README.md)).
+- A change that a person with the last release would notice adds a small file, `changes/<branch>.md`, in the same commit: its category and a sentence or two ([changes/README.md](changes/README.md)). Do not edit CHANGELOG.md; its sections are written from those files at a release.
 - A user-facing feature isn't done until each platform has it or has an issue filed for it (BRIEF §8).
 - Never commit credentials, API keys, `.env` files or private keys. No API keys in code, tests, fixtures or environment variables: BYOK keys live in the OS keychain at runtime.
 
