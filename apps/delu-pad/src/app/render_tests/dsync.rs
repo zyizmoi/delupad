@@ -1462,12 +1462,9 @@ mod restored_server {
             )
             .expect("seal");
             let kind = delu_crypt::parse_header(&junk).expect("header").kind_byte;
-            app.http
-                .server
-                .lock()
-                .unwrap()
-                .store
-                .put_blob(&session.vault_id, id, junk, kind);
+            let mut server = app.http.server.lock().unwrap();
+            server.store.put_blob(&session.vault_id, id, junk, kind);
+            server.store.commit_blob(&session.vault_id, &id);
         }
 
         /// A device that junk on the server has stopped for good.
