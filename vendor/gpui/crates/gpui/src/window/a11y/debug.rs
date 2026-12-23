@@ -68,6 +68,11 @@ pub(crate) struct A11yDebug {
 }
 
 impl A11yDebug {
+    /// delu: a11y-menu-names — the last tree sent.
+    pub(crate) fn last(&self) -> Option<&TreeUpdate> {
+        self.last_tree_update.as_ref()
+    }
+
     /// delu: a11y-names — the last tree sent, for tests.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn last_update(&self) -> Option<TreeUpdate> {

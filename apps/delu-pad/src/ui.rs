@@ -1165,7 +1165,7 @@ impl Element for UiText {
         window: &mut Window,
         _: &mut App,
     ) -> UiTextPaint {
-        window.a11y_text(&self.text);
+        window.a11y_text(&self.text, bounds);
         let Some(full) = layout.full.borrow().clone() else {
             return UiTextPaint {
                 line: None,

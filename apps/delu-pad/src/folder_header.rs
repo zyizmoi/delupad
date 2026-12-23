@@ -5,7 +5,7 @@
 use super::{PageSort, SortDir};
 use crate::app::Workspace;
 use crate::design::{Align, Button, ButtonSize, MenuItem, MenuLabel, MenuSeparator, Popover, hang};
-use crate::settings::tr;
+use crate::settings::{display_title, tr};
 use crate::theme::Theme;
 use crate::ui::{TipExt, TitleBarExt};
 use gpui::{prelude::FluentBuilder, *};
@@ -126,6 +126,13 @@ impl Workspace {
                 cx,
             ));
         let icon_btn = crate::ui::header_icon;
+        // what "…" and "+" are said to act on
+        let folder_name = self
+            .entries
+            .iter()
+            .find(|e| e.id == folder)
+            .map(|e| display_title(&e.title))
+            .unwrap_or_else(|| tr("文件夹", "Folder").to_string());
         // Menu state at render: a popover's outside press clears it on mouse-down, before a click would fire.
         let view_open = self.folder_page.view_menu;
         // The palette's header entry exists only when the sidebar is not beside the page: beside it, the sidebar field is the one labelled
@@ -198,6 +205,7 @@ impl Workspace {
                     .is_some_and(|m| m.from.as_deref() == Some(TB_MORE)),
             );
             icon_btn("tb-more", "ellipsis")
+                .aria_label(format!("More for {folder_name}"))
                 .relative()
                 .has_popup()
                 .selected(open)
@@ -235,6 +243,7 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|m| m.2 == "create-folder");
             icon_btn("folder-new", "plus")
+                .aria_label(format!("New in {folder_name}"))
                 .relative()
                 .has_popup()
                 .selected(open)

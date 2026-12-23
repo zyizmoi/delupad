@@ -115,6 +115,8 @@ pub(crate) type Painted = Rc<RefCell<HashMap<String, Vec<Bounds<Pixels>>>>>;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EditorMargin {
     pub(crate) by_block: HashMap<u64, Vec<Mark>>,
+    /// What a screen reader calls each mark, before its words: "Fallacy, appeal to motive".
+    pub(crate) told: HashMap<String, String>,
     /// The annotation highlighted (hovered or selected).
     pub(crate) active: Option<String>,
     pub(crate) painted: Painted,

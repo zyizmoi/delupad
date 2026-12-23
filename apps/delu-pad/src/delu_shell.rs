@@ -746,7 +746,7 @@ impl Workspace {
         let ringed = (key == "doc" || key == "refused") && self.tree_lit.as_deref() == Some(id);
         let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
-            .then(|| self.shell_row_buttons(group.clone(), id, key, folder, cx));
+            .then(|| self.shell_row_buttons(group.clone(), id, key, &label, folder, cx));
         // Title travels: this row's label box, recorded at prepaint for the seed.
         let label_box = (!is_refused && !special)
             .then(|| (self.title_labels.clone(), id.to_string(), label.to_string()));
@@ -942,6 +942,7 @@ impl Workspace {
         group: SharedString,
         id: &str,
         key: &str,
+        name: &str,
         folder: bool,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -990,6 +991,7 @@ impl Workspace {
                     .selected(add_open)
                     .icon("plus")
                     .child(record(add_slot.clone(), &self.more_bounds))
+                    .aria_label(format!("New in {name}"))
                     .tip("New", None)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
@@ -1029,6 +1031,7 @@ impl Workspace {
                     .selected(more_open)
                     .icon("ellipsis")
                     .child(record(slot.clone(), &self.more_bounds))
+                    .aria_label(format!("More for {name}"))
                     .tip("More", None)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
@@ -1668,6 +1671,11 @@ impl Workspace {
                                     let fold_id = r.id.clone();
                                     let lead = div()
                                         .id(SharedString::from(format!("fold-{}", r.id)))
+                                        .aria_label(format!(
+                                            "{} {}",
+                                            if r.open { "Fold" } else { "Unfold" },
+                                            r.title
+                                        ))
                                         .when(cfg!(test), |d| {
                                             d.debug_selector(|| "folder-fold".into())
                                         })

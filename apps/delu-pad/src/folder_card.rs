@@ -819,6 +819,7 @@ impl Workspace {
                         .sized(crate::design::ButtonSize::Tool)
                         .rounded_full()
                         .opacity(reveal)
+                        .aria_label(format!("New note in {}", display_title(&e.title)))
                         .tip(crate::settings::tr("新建文档", "New note"), None)
                         .child(
                             crate::design::icon(

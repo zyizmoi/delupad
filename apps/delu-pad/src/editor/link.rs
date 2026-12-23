@@ -955,27 +955,32 @@ impl Editor {
         if let Some(url) = self.link_ui.click.take()
             && self.core.sel.is_collapsed()
         {
-            // `#heading` / `#^id`: a heading or block of this page, reached like the outline does.
-            if let Some(id) = url
-                .strip_prefix("#^")
-                .and_then(|_| crate::markdown::find_md_id(&self.core.doc, &url))
-            {
-                self.go_to_heading(id, cx);
-            } else if url.starts_with('#') {
-                match crate::markdown::find_heading(&self.core.doc, &url) {
-                    Some(id) => self.go_to_heading(id, cx),
-                    None => self.toast(
-                        crate::settings::tr("找不到这个标题", "Heading not found"),
-                        cx,
-                    ),
-                }
-            } else if url.starts_with("delu-wiki:")
-                || crate::paste::relative_link(&url) && !url.starts_with("www.")
-            {
-                cx.emit(super::view::EditorEvent::OpenRelative(url));
-            } else if !open(cx, &normalize(&url)) {
-                self.toast_kind(ToastKind::Info, not_opened(), cx);
+            self.follow_link(url, cx);
+        }
+    }
+
+    /// Goes where `url` leads: a place in this note, another note, or the browser.
+    pub(super) fn follow_link(&mut self, url: String, cx: &mut Context<Self>) {
+        // `#heading` / `#^id`: a heading or block of this page, reached like the outline does.
+        if let Some(id) = url
+            .strip_prefix("#^")
+            .and_then(|_| crate::markdown::find_md_id(&self.core.doc, &url))
+        {
+            self.go_to_heading(id, cx);
+        } else if url.starts_with('#') {
+            match crate::markdown::find_heading(&self.core.doc, &url) {
+                Some(id) => self.go_to_heading(id, cx),
+                None => self.toast(
+                    crate::settings::tr("找不到这个标题", "Heading not found"),
+                    cx,
+                ),
             }
+        } else if url.starts_with("delu-wiki:")
+            || crate::paste::relative_link(&url) && !url.starts_with("www.")
+        {
+            cx.emit(super::view::EditorEvent::OpenRelative(url));
+        } else if !open(cx, &normalize(&url)) {
+            self.toast_kind(ToastKind::Info, not_opened(), cx);
         }
     }
 

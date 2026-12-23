@@ -7758,6 +7758,18 @@ impl Window {
             self.refresh();
         }
 
+        // delu: a11y-menu-names — a menu that opens next is called after what was pressed.
+        if self.a11y.is_active() {
+            match &event {
+                PlatformInput::MouseDown(down) => self.a11y.note_press(down.position),
+                PlatformInput::Touch(touch) if touch.phase == crate::TouchPhase::Started => {
+                    self.a11y.note_press(touch.position)
+                }
+                PlatformInput::KeyDown(_) => self.a11y.note_key(),
+                _ => {}
+            }
+        }
+
         // Handlers may set this to false by calling `stop_propagation`.
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.
@@ -9281,12 +9293,36 @@ impl Window {
         self.a11y.is_active()
     }
 
-    /// delu: a11y-names — text being drawn, for the name of the element it is drawn in. Elements
-    /// that draw their own text call this while prepainting; GPUI's text elements already do.
-    pub fn a11y_text(&mut self, text: &str) {
-        if self.a11y.is_active() {
-            self.a11y.nodes.add_text(text);
+    /// delu: a11y-names — text being drawn in `bounds`, for the name of the element it is drawn
+    /// in. Elements that draw their own text call this while prepainting; GPUI's text elements
+    /// already do.
+    ///
+    /// delu: a11y-plain-text — text that stands in no control gets a node of its own, so that a
+    /// screen reader is told it.
+    pub fn a11y_text(&mut self, text: &str, bounds: Bounds<Pixels>) {
+        if !self.a11y.is_active()
+            || !self.a11y.nodes.add_text(text)
+            // Words that only show under the pointer are not on screen.
+            || self.element_opacity() == 0.
+        {
+            return;
         }
+        let Some(id) = self.a11y.nodes.push_text(&*self.element_id_stack, text) else {
+            return;
+        };
+        let scale = self.scale_factor();
+        let scaled = |v: Pixels| f64::from(v.0 * scale);
+        let rect = accesskit::Rect {
+            x0: scaled(bounds.left()),
+            y0: scaled(bounds.top()),
+            x1: scaled(bounds.right()),
+            y1: scaled(bounds.bottom()),
+        };
+        let on_screen = self.content_mask().bounds.contains(&bounds.center());
+        self.a11y.node_bounds.insert(id, bounds);
+        self.a11y
+            .nodes
+            .place_text(rect, self.next_frame.hitboxes.len(), on_screen);
     }
 
     /// delu: a11y-names — for an element that only draws a switch, a checkbox or a radio: the
@@ -9361,6 +9397,11 @@ impl Window {
 
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+        // delu: a11y-menu-names
+        if request.action == accesskit::Action::Click {
+            self.a11y.note_control(request.target_node);
+        }
+
         // Take listeners out temporarily so the closures can borrow Window
         // mutably, then restore them afterward.
         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {

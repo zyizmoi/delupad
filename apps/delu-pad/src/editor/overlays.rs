@@ -688,6 +688,7 @@ impl Editor {
         let el = div()
             .id(("handle", id.0))
             .debug_selector(|| "block-handle".into())
+            .aria_label(if add { "Add a block" } else { "Block menu" })
             .occlude()
             .flex()
             .items_center()
@@ -730,6 +731,7 @@ impl Editor {
         let plus = (!add).then(|| {
             div()
                 .id(("handle-plus", id.0))
+                .aria_label("Add a block")
                 .absolute()
                 .top_0()
                 .left_0()
@@ -958,6 +960,8 @@ impl Editor {
             };
             let row_el = div()
                 .id(("slash", n))
+                .role(Role::MenuItem)
+                .aria_label(row.label)
                 .flex_none()
                 .h(px(row_h))
                 .px(px(if touch { 10. } else { 8. }))
