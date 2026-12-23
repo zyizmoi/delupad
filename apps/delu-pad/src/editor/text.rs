@@ -572,60 +572,80 @@ impl TextLayout {
     pub fn rects_for(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
         let mut out = vec![];
         for i in self.painted() {
-            let r = &self.rows[i];
-            let ri = self.first_row + i;
-            let a = range.start.max(r.range.start);
-            let b = range.end.min(r.range.end);
-            let last_of_hard = self.row(ri + 1).is_none_or(|n| n.hard != r.hard);
-            // An empty row fully inside the range still shows a sliver.
-            if a > b || (a == b && !(range.start <= r.range.start && range.end > r.range.end)) {
-                continue;
-            }
-            let (start, line) = &self.lines[r.hard];
-            let top = self.bounds.top() + r.y + r.base_dy;
-            let rect = |xa: Pixels, xb: Pixels| {
-                let (xa, xb) = (xa - r.x0 + r.align_dx, xb - r.x0 + r.align_dx);
-                Bounds::from_corners(
-                    point(self.bounds.left() + xa, top),
-                    point(self.bounds.left() + xb, top + self.line_height),
-                )
-            };
-            // Right-to-left text: the range may cover several pieces of the
-            // row, and the line ends on its left.
-            if self.line_rows[r.hard].rtl {
-                let l = &line.unwrapped_layout;
-                let mut parts = bidi::ranges_for(l, &line.text, r.x0..r.x1, a - start..b - start);
-                if parts.is_empty() {
-                    let x = self.x_in_row(r, a);
-                    parts.push((x, x));
-                }
-                if range.end > r.range.end && last_of_hard {
-                    // `parts` is never empty here (filled above); no panic if it were.
-                    if bidi::rtl_line(&line.text) {
-                        if let Some(first) = parts
-                            .iter_mut()
-                            .min_by(|p, q| f32::from(p.0).total_cmp(&f32::from(q.0)))
-                        {
-                            first.0 -= px(5.);
-                        }
-                    } else if let Some(last) = parts
-                        .iter_mut()
-                        .max_by(|p, q| f32::from(p.1).total_cmp(&f32::from(q.1)))
-                    {
-                        last.1 += px(5.);
-                    }
-                }
-                out.extend(parts.into_iter().map(|(xa, xb)| rect(xa, xb)));
-                continue;
-            }
-            let xa = line.unwrapped_layout.x_for_index(a - start);
-            let mut xb = line.unwrapped_layout.x_for_index(b - start);
-            if range.end > r.range.end && last_of_hard {
-                xb += px(5.);
-            }
-            out.push(rect(xa, xb));
+            self.row_rects(self.first_row + i, &self.rows[i], &range, &mut out);
         }
         out
+    }
+
+    /// The global row holding `range`'s start, and where the range starts on it: the x of
+    /// its text and the row's top, from the block's own top-left. Painted or not: a row the
+    /// mask leaves out has its place all the same, so no word moves for being scrolled to.
+    pub(super) fn place_of(&self, range: Range<usize>) -> (usize, Point<Pixels>) {
+        let ri = self.row_for(range.start);
+        let Some(r) = self.row(ri) else {
+            return (0, Point::default());
+        };
+        let mut rects = Vec::new();
+        self.row_rects(ri, &r, &range, &mut rects);
+        let x = rects.first().map_or_else(
+            || self.x_in_row(&r, range.start) - r.x0 + r.align_dx,
+            |b| b.left() - self.bounds.left(),
+        );
+        (ri, point(x, r.y))
+    }
+
+    /// Adds the rectangles of `range` on row `ri` to `out`.
+    fn row_rects(&self, ri: usize, r: &Row, range: &Range<usize>, out: &mut Vec<Bounds<Pixels>>) {
+        let a = range.start.max(r.range.start);
+        let b = range.end.min(r.range.end);
+        let last_of_hard = self.row(ri + 1).is_none_or(|n| n.hard != r.hard);
+        // An empty row fully inside the range still shows a sliver.
+        if a > b || (a == b && !(range.start <= r.range.start && range.end > r.range.end)) {
+            return;
+        }
+        let (start, line) = &self.lines[r.hard];
+        let top = self.bounds.top() + r.y + r.base_dy;
+        let rect = |xa: Pixels, xb: Pixels| {
+            let (xa, xb) = (xa - r.x0 + r.align_dx, xb - r.x0 + r.align_dx);
+            Bounds::from_corners(
+                point(self.bounds.left() + xa, top),
+                point(self.bounds.left() + xb, top + self.line_height),
+            )
+        };
+        // Right-to-left text: the range may cover several pieces of the
+        // row, and the line ends on its left.
+        if self.line_rows[r.hard].rtl {
+            let l = &line.unwrapped_layout;
+            let mut parts = bidi::ranges_for(l, &line.text, r.x0..r.x1, a - start..b - start);
+            if parts.is_empty() {
+                let x = self.x_in_row(r, a);
+                parts.push((x, x));
+            }
+            if range.end > r.range.end && last_of_hard {
+                // `parts` is never empty here (filled above); no panic if it were.
+                if bidi::rtl_line(&line.text) {
+                    if let Some(first) = parts
+                        .iter_mut()
+                        .min_by(|p, q| f32::from(p.0).total_cmp(&f32::from(q.0)))
+                    {
+                        first.0 -= px(5.);
+                    }
+                } else if let Some(last) = parts
+                    .iter_mut()
+                    .max_by(|p, q| f32::from(p.1).total_cmp(&f32::from(q.1)))
+                {
+                    last.1 += px(5.);
+                }
+            }
+            out.extend(parts.into_iter().map(|(xa, xb)| rect(xa, xb)));
+            return;
+        }
+        let xa = line.unwrapped_layout.x_for_index(a - start);
+        let mut xb = line.unwrapped_layout.x_for_index(b - start);
+        if range.end > r.range.end && last_of_hard {
+            xb += px(5.);
+        }
+        out.push(rect(xa, xb));
     }
 }
 

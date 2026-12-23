@@ -4998,16 +4998,23 @@ impl Editor {
             .map(|f| f.carried_bounds)
     }
 
+    /// The held run's copy under the pointer, when one is drawn: the words of one paragraph
+    /// with no place, and a run of paragraphs only outside the page. In the page a run of
+    /// paragraphs is always in its place, its own one included.
+    fn floating_copy<'a>(&self, d: &'a TextDrag) -> Option<&'a CrossDrag> {
+        let c = d.cross.as_ref()?;
+        let placed = c.slot.is_some() && !c.frames.is_empty();
+        let paragraphs = d.source.anchor.block != d.source.head.block;
+        let in_page = paragraphs && self.page.viewport_bounds().contains(&d.at);
+        (!placed && !in_page).then_some(c)
+    }
+
     /// The carried run: body face (or the target block's face when the drop
     /// restyles it), selection fill, no border or shadow. Each word is painted
     /// at the place the drop will give it, translated by pointer minus grab.
     pub(super) fn text_drag_overlay(&self, _window: &Window) -> Option<AnyElement> {
         let d = self.text_drag.as_ref()?;
-        let c = d.cross.as_ref()?;
-        let valid = c.slot.is_some() && !c.frames.is_empty();
-        if valid {
-            return None;
-        }
+        let c = self.floating_copy(d)?;
         let run = floating_copy_size(&c.run_text);
         let o = self.content_origin.get();
         let rect = floating_copy_rect(d.at, d.grab, run, self.page.viewport_bounds());
@@ -5507,10 +5514,7 @@ impl Editor {
     /// The floating copy's painted bounds in window coordinates.
     pub(crate) fn text_drag_floating_bounds_debug(&self) -> Option<Bounds<Pixels>> {
         let d = self.text_drag.as_ref()?;
-        let c = d.cross.as_ref()?;
-        if c.slot.is_some() && !c.frames.is_empty() {
-            return None;
-        }
+        let c = self.floating_copy(d)?;
         let run = floating_copy_size(&c.run_text);
         Some(floating_copy_rect(
             d.at,
