@@ -544,6 +544,7 @@ impl Workspace {
                 .items_center()
                 .gap(px(8.))
                 .rounded(px(crate::design::R))
+                .aria_disabled(!usable)
                 .child(Checkbox::new(on).disabled(!usable))
                 .child(if usable { text(label) } else { muted(label) });
             let row = if usable {
@@ -603,6 +604,11 @@ impl Workspace {
                                         .sized(ButtonSize::Sm)
                                         .label(if open { "Show less" } else { "Show all" })
                                         .debug_name("share-all")
+                                        .aria_label(format!(
+                                            "{} {}",
+                                            if open { "Show less of" } else { "Show all" },
+                                            label.to_lowercase()
+                                        ))
                                         .on_click(cx.listener(move |w, _, _, cx| {
                                             if let Some(panel) = w.share_panel.as_mut() {
                                                 panel.open[at] = !open;
