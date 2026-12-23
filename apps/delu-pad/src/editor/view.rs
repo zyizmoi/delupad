@@ -674,6 +674,8 @@ pub struct Editor {
     /// The caret was placed on a wrap boundary from the row above: draw it at
     /// that row's end instead of the next row's start (same text offset).
     pub(super) caret_row_end: Option<(BlockId, usize)>,
+    /// The lines last told to a screen reader (a11y.rs); empty while none is on.
+    pub(super) kept_lines: RefCell<super::a11y::KeptLines>,
     pub slash: Option<Slash>,
     pub menu: Option<Menu>,
     /// The menu as it was while open, so it can be drawn once more for its exit (`render_overlays`).
@@ -1585,6 +1587,7 @@ impl Editor {
             blink_running: false,
             goal_x: None,
             caret_row_end: None,
+            kept_lines: Default::default(),
             slash: None,
             menu: None,
             menu_last: None,

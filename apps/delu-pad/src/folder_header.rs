@@ -23,9 +23,15 @@ pub(crate) fn palette_trigger(cx: &mut Context<Workspace>, field_w: f32) -> AnyE
     let c = crate::delu_theme::color;
     use crate::delu_theme::Token;
     let chip = !touch || crate::shortcuts::show_hints();
+    let keys = crate::shortcuts::keys("\u{2318}K").to_string();
     let field = div()
         .id("palette-trigger")
         .debug_selector(|| "palette-trigger".into())
+        .aria_label(tr("搜索或做任何事…", "Search or do anything…"))
+        .when(chip, |d| {
+            d.aria_description(keys.clone())
+                .aria_keyshortcuts(keys.clone())
+        })
         .no_drag_on_linux()
         .flex_none()
         .h(px(if touch { 44. } else { 30. }))

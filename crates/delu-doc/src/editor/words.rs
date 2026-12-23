@@ -115,6 +115,19 @@ fn words_in(run: &str) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
+/// Where each word of `s` starts, in order: the places ⌥← goes back through.
+///
+/// ```
+/// use delu_doc::editor::words::starts;
+///
+/// assert_eq!(starts("to be, 我喜欢").collect::<Vec<_>>(), [0, 3, 5, 7, 10]);
+/// ```
+pub fn starts(s: &str) -> impl Iterator<Item = usize> + '_ {
+    runs(s)
+        .filter(|(_, w)| !w.trim().is_empty())
+        .flat_map(|(at, run)| words_in(run).map(move |w| at + w.start))
+}
+
 /// Where ⌥← goes from `offset`: the start of the word before it.
 pub fn prev_word(s: &str, offset: usize) -> usize {
     let Some((at, run)) = runs(s)

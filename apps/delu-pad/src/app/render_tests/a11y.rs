@@ -41,7 +41,18 @@ fn main() {}
 ```
 ";
 
-/// What stands under the note, in reading order: one line a node, indented as it nests.
+/// The note's own node: the edit box, or the document when read-only.
+fn note_node(
+    update: &gpui::accesskit::TreeUpdate,
+) -> Option<&(gpui::accesskit::NodeId, gpui::accesskit::Node)> {
+    update.nodes.iter().find(|(_, node)| {
+        matches!(node.role(), Role::Document | Role::MultilineTextInput)
+            && node.label() == Some("Note")
+    })
+}
+
+/// What stands under the note, in reading order: one line a node, indented as it nests. The
+/// lines of words under each are left out.
 fn note(cx: &mut VisualTestContext) -> Vec<String> {
     let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
     let node = |id| {
@@ -56,6 +67,9 @@ fn note(cx: &mut VisualTestContext) -> Vec<String> {
     ) {
         for &id in parent.children() {
             let child = node(id);
+            if child.role() == Role::TextRun {
+                continue;
+            }
             if child.role() == Role::GenericContainer {
                 walk(child, depth, node, out);
                 continue;
@@ -74,12 +88,8 @@ fn note(cx: &mut VisualTestContext) -> Vec<String> {
             walk(child, depth + 1, node, out);
         }
     }
-    let root = update
-        .nodes
-        .iter()
-        .find(|(_, node)| node.role() == Role::Document);
     let mut out = vec![];
-    if let Some((_, root)) = root {
+    if let Some((_, root)) = note_node(&update) {
         walk(root, 0, &node, &mut out);
     }
     out
@@ -112,7 +122,7 @@ pub(super) fn said(cx: &mut VisualTestContext) -> Vec<Said> {
         .nodes
         .iter()
         .filter(|(_, node)| match node.role() {
-            Role::Window => false,
+            Role::Window | Role::TextRun => false,
             Role::GenericContainer => {
                 node.supports_action(AccessibleAction::Click)
                     && node.children().is_empty()
@@ -166,6 +176,11 @@ fn assert_all_named(tree: &[Said]) {
     assert!(unnamed.is_empty(), "{unnamed:#?}");
 }
 
+/// Whether a reader calls `node` by `name`: a line of words is no node it stops at.
+fn named(node: &gpui::accesskit::Node, name: &str) -> bool {
+    node.role() != Role::TextRun && node.label().or_else(|| node.value()) == Some(name)
+}
+
 /// The screen reader's press on the node named `name`.
 pub(super) fn press(cx: &mut VisualTestContext, name: &str) {
     act(cx, name, AccessibleAction::Click);
@@ -178,7 +193,7 @@ fn act(cx: &mut VisualTestContext, name: &str, action: AccessibleAction) {
         let (id, _) = update
             .nodes
             .iter()
-            .find(|(_, node)| node.label().or_else(|| node.value()) == Some(name))
+            .find(|(_, node)| named(node, name))
             .unwrap_or_else(|| panic!("no node named {name:?}"));
         window.a11y_act_for_test(*id, action, app);
     });
@@ -285,7 +300,8 @@ fn a_note_is_read_block_by_block(cx: &mut TestAppContext) {
             r#"  Label "quoted words""#,
             r#"Group "callout""#,
             r#"  Label "called out""#,
-            r#"Label "fn main() {}" (code, Rust)"#,
+            r#"Label "code, Rust""#,
+            r#"Label "fn main() {}""#,
         ]
     );
     let tree = said(cx);
@@ -293,7 +309,7 @@ fn a_note_is_read_block_by_block(cx: &mut TestAppContext) {
     // the rows draw no button of their own for a number or a box
     assert!(!has(&tree, "1."), "{tree:#?}");
     let page = find(&tree, "Note");
-    assert_eq!(page.role, Role::Group, "not an edit box");
+    assert_eq!(page.role, Role::MultilineTextInput);
 }
 
 #[gpui::test]
@@ -306,14 +322,13 @@ fn a_folded_toggle_reads_its_first_line_and_a_press_opens_it(cx: &mut TestAppCon
     let folded = [
         r#"Heading "Parking" (title)"#,
         r#"Heading "Parking" (heading level 1)"#,
-        r#"Group "toggle, folded""#,
-        r#"  Label "Sources""#,
+        r#"Group "Sources" (toggle, folded)"#,
     ];
     assert_eq!(note(cx), folded);
     // the chevron draws no second button for it
     assert!(!has(&said(cx), "Toggle"));
 
-    press(cx, "toggle, folded");
+    press_the(cx, Role::Group, "Sources");
     draw(cx, &ws, DESK);
     let read = note(cx);
     assert!(
@@ -370,9 +385,7 @@ fn press_the(cx: &mut VisualTestContext, role: Role, name: &str) {
         let (id, _) = update
             .nodes
             .iter()
-            .find(|(_, node)| {
-                node.role() == role && node.label().or_else(|| node.value()) == Some(name)
-            })
+            .find(|(_, node)| node.role() == role && named(node, name))
             .unwrap_or_else(|| panic!("no {role:?} named {name:?}"));
         window.a11y_act_for_test(*id, AccessibleAction::Click, app);
     });
@@ -392,7 +405,7 @@ fn place(cx: &mut VisualTestContext, name: &str) -> gpui::accesskit::Rect {
         let (_, node) = update
             .nodes
             .iter()
-            .find(|(_, node)| node.label().or_else(|| node.value()) == Some(name))
+            .find(|(_, node)| named(node, name))
             .unwrap_or_else(|| panic!("no node named {name:?}"));
         let rect = scrolled.transform_rect_bbox(node.bounds().expect("a node has a place"));
         let scale = f64::from(window.scale_factor());
@@ -655,16 +668,13 @@ fn a_tables_cells_are_called_by_their_columns(cx: &mut TestAppContext) {
         [
             r#"Heading "Parking" (title)"#,
             r#"Heading "Parking" (heading level 1)"#,
-            r#"Table "table, 3 rows, 2 columns""#,
-            r#"  Row """#,
-            r#"    Cell "Item""#,
-            r#"    Cell "Price""#,
-            r#"  Row """#,
-            r#"    Cell "Item: Pen""#,
-            r#"    Cell "Price: 12""#,
-            r#"  Row """#,
-            r#"    Cell "Item: Ink""#,
-            r#"    Cell "Price: empty""#,
+            r#"Group "3 rows, 2 columns" (table)"#,
+            r#"  Cell "Item""#,
+            r#"  Cell "Price""#,
+            r#"  Cell "Item: Pen""#,
+            r#"  Cell "Price: 12""#,
+            r#"  Cell "Item: Ink""#,
+            r#"  Cell "Price: empty""#,
         ]
     );
     press(cx, "Price: 12");
@@ -721,12 +731,11 @@ fn links_formulas_pictures_and_cards_are_read(cx: &mut TestAppContext) {
         [
             r#"Heading "Parking" (title)"#,
             r#"Label "Read the plan first.""#,
-            r#"  Link "the plan""#,
+            r#"Link "the plan""#,
             r#"Label "The area is formula \\pi r^2 today.""#,
-            r#"Label "Open the map""#,
-            r#"  Button "Open the map""#,
-            r#"Image "picture, the old map""#,
-            r#"Image "picture, no description""#,
+            r#"Button "Open the map""#,
+            r#"Image "the old map" (picture)"#,
+            r#"Image "no description" (picture)"#,
             r#"Label "divider""#,
             r#"Label "countdown, 00 d 00 h 00 min 00 s""#,
             r#"Button "notes.zip, File not found" (file)"#,
@@ -760,8 +769,8 @@ fn a_screen_readers_press_does_what_a_click_does(cx: &mut TestAppContext) {
 
     press(cx, "the plan");
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/plan"));
-    // the button says its words twice: its line and itself
-    press_the(cx, Role::Button, "Open the map");
+    // a button that is all of its line is that line
+    press(cx, "Open the map");
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/map"));
 
     press(cx, "divider");
@@ -1055,4 +1064,488 @@ fn a_rows_buttons_and_search_say_what_they_are(cx: &mut TestAppContext) {
     settle(cx, &ws, DESK);
     let tree = said(cx);
     assert!(find(&tree, "Back to note").pressable, "{tree:#?}");
+}
+
+// ---- one text: the caret, the selection, typing ----
+
+/// The note as a platform adapter reads it: its role, its words, the selected ones and how many
+/// UTF-16 units stand before them, which is how macOS counts.
+fn caret(cx: &mut VisualTestContext) -> (Role, String, String, usize) {
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    let tree = accesskit_consumer::Tree::new(update, true);
+    let note = tree.state().focus().expect("something has the keys");
+    let selected = note.text_selection().expect("the note has a caret");
+    (
+        note.role(),
+        note.document_range().text(),
+        selected.text(),
+        selected.start().to_global_utf16_index(),
+    )
+}
+
+/// A reader's selection of characters `from..to` of the line that says `line`.
+fn select(cx: &mut VisualTestContext, line: &str, from: usize, to: usize) {
+    use gpui::accesskit::{ActionData, ActionRequest, TextPosition, TextSelection, TreeId};
+    cx.update(|window, app| {
+        let update = window.a11y_tree_for_test().expect("a tree was sent");
+        let (note, _) = note_node(&update).expect("the note");
+        let (run, _) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::TextRun && node.value() == Some(line))
+            .unwrap_or_else(|| panic!("no line {line:?}"));
+        let at = |character_index| TextPosition {
+            node: *run,
+            character_index,
+        };
+        window.a11y_request_for_test(
+            ActionRequest {
+                action: AccessibleAction::SetTextSelection,
+                target_tree: TreeId::ROOT,
+                target_node: *note,
+                data: Some(ActionData::SetTextSelection(TextSelection {
+                    anchor: at(from),
+                    focus: at(to),
+                })),
+            },
+            app,
+        );
+    });
+    cx.run_until_parked();
+}
+
+/// Two paragraphs, and what stands before the first: the title and the heading say "Parking".
+const TWO: &str = "# Parking\n\nCount the spaces.\n\nThen the cars.\n";
+const BEFORE: &str = "Parking\nParking\n";
+
+#[gpui::test]
+fn the_note_is_one_text_with_the_caret_in_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, TWO);
+    listen(cx, &ws, DESK);
+    press(cx, "Count the spaces.");
+    draw(cx, &ws, DESK);
+    let (role, text, selected, at) = caret(cx);
+    assert_eq!(role, Role::MultilineTextInput);
+    assert_eq!(text, format!("{BEFORE}Count the spaces.\nThen the cars."));
+    assert_eq!((selected.as_str(), at), ("", BEFORE.len()));
+
+    // what is typed is told: the words, the node's own value and where the caret went
+    cx.simulate_input("Do ");
+    draw(cx, &ws, DESK);
+    let (_, text, _, at) = caret(cx);
+    assert!(text.contains("\nDo Count the spaces.\n"), "{text:?}");
+    assert_eq!(at, BEFORE.len() + 3);
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    let (_, note) = note_node(&update).expect("the note");
+    assert_eq!(note.value(), Some(text.as_str()));
+
+    cx.simulate_keystrokes("shift-right shift-right shift-right shift-right shift-right");
+    draw(cx, &ws, DESK);
+    assert_eq!(caret(cx).2, "Count");
+}
+
+#[gpui::test]
+fn each_emoji_accent_and_right_to_left_letter_is_one_step(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection, next_grapheme};
+    const WORDS: &str = "ok 👩‍👩‍👧 e\u{301} שלום 停车";
+    let (ws, cx) = open_with_text(cx, &format!("# Parking\n\n{WORDS}\n"));
+    listen(cx, &ws, DESK);
+    let block = block_with_text(&ws, cx, WORDS);
+    let mut head = 0;
+    let mut steps = 0;
+    while head < WORDS.len() {
+        head = next_grapheme(WORDS, head);
+        steps += 1;
+        ws.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+            ed.update(cx, |e, cx| {
+                e.core.sel = Selection {
+                    anchor: Pos::new(block, 0),
+                    head: Pos::new(block, head),
+                };
+                e.changed(window, cx);
+            });
+        });
+        draw(cx, &ws, DESK);
+        let (_, _, selected, at) = caret(cx);
+        assert_eq!((selected.as_str(), at), (&WORDS[..head], BEFORE.len()));
+    }
+    assert_eq!(steps, 14);
+}
+
+#[gpui::test]
+fn a_readers_selection_is_the_editors(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, TWO);
+    listen(cx, &ws, DESK);
+    let block = block_with_text(&ws, cx, "Count the spaces.");
+    select(cx, "Count the spaces.\n", 6, 9);
+    draw(cx, &ws, DESK);
+    let (anchor, head, words) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let words = e.core.text_of(block).map(|t| t.text.clone());
+        (e.core.sel.anchor, e.core.sel.head, words)
+    });
+    assert_eq!((anchor.block, anchor.offset), (block, 6));
+    assert_eq!((head.block, head.offset), (block, 9));
+    assert_eq!(
+        words.as_deref(),
+        Some("Count the spaces."),
+        "nothing was written"
+    );
+    assert_eq!(caret(cx).2, "the");
+}
+
+#[gpui::test]
+fn a_read_only_note_is_a_document_with_a_caret(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, TWO);
+    listen(cx, &ws, DESK);
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| e.set_read_only(true, cx));
+    });
+    draw(cx, &ws, DESK);
+    select(cx, "Count the spaces.\n", 0, 5);
+    draw(cx, &ws, DESK);
+    let (role, text, selected, _) = caret(cx);
+    assert_eq!((role, selected.as_str()), (Role::Document, "Count"));
+    cx.simulate_input("x");
+    draw(cx, &ws, DESK);
+    assert_eq!(caret(cx).1, text, "nothing is typed into it");
+}
+
+#[gpui::test]
+fn text_being_composed_is_told(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    let (ws, cx) = open_with_text(cx, TWO);
+    listen(cx, &ws, DESK);
+    press(cx, "Then the cars.");
+    draw(cx, &ws, DESK);
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_and_mark_text_in_range(None, "ting che ", None, window, cx);
+        });
+    });
+    draw(cx, &ws, DESK);
+    let (_, text, _, at) = caret(cx);
+    assert!(text.ends_with("\nting che Then the cars."), "{text:?}");
+    assert_eq!(at, BEFORE.len() + "Count the spaces.\nting che ".len());
+}
+
+#[gpui::test]
+fn a_long_paragraph_is_told_in_the_pages_lines(cx: &mut TestAppContext) {
+    let words = format!("{}end", "word ".repeat(150));
+    let (ws, cx) = open_with_text(cx, &format!("# Parking\n\n{words}\n"));
+    listen(cx, &ws, DESK);
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    let lines: Vec<_> = update
+        .nodes
+        .iter()
+        .map(|(_, node)| node)
+        .filter(|node| {
+            node.role() == Role::TextRun && node.value().is_some_and(|v| v.starts_with("word"))
+        })
+        .collect();
+    assert!(lines.len() > 1, "one run a line on the page");
+    let said: String = lines.iter().filter_map(|node| node.value()).collect();
+    assert_eq!(said, words);
+    let mut above = f64::MIN;
+    for line in lines {
+        let characters = line.character_lengths().len();
+        assert_eq!(
+            line.character_positions().map(<[f32]>::len),
+            Some(characters)
+        );
+        assert_eq!(line.character_widths().map(<[f32]>::len), Some(characters));
+        assert!(!line.word_starts().is_empty());
+        let top = line.bounds().expect("a drawn line has a place").y0;
+        assert!(top > above);
+        above = top;
+    }
+}
+
+#[gpui::test]
+fn links_in_a_list_follow_their_items(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\n- [the plan](https://example.com/plan)\n- see [the map](https://example.com/map) first\n",
+    );
+    listen(cx, &ws, DESK);
+    assert_eq!(
+        note(cx)[2..],
+        [
+            r#"Link "the plan" (bullet, 1 of 2, link)"#,
+            r#"ListItem "see the map first" (bullet, 2 of 2)"#,
+            r#"Link "the map""#,
+        ]
+    );
+    press(cx, "the plan");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/plan"));
+}
+
+#[gpui::test]
+fn a_caption_field_is_read_only_while_it_has_the_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\n```rust\nfn main() {}\n```\n");
+    listen(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    assert!(!has(&said(cx), "Enter code block name"), "{:#?}", said(cx));
+}
+
+#[gpui::test]
+fn rows_with_keys_are_called_by_their_words(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    listen(cx, &ws, DESK);
+    let tree = said(cx);
+    for name in ["New note", "Graph", "Search or do anything\u{2026}"] {
+        assert!(find(&tree, name).pressable, "{name}");
+    }
+}
+
+// ---- the kept lines ----
+
+/// The note and every node under it: the rest of the window may still be moving.
+fn note_tree(cx: &mut VisualTestContext) -> Vec<(gpui::accesskit::NodeId, gpui::accesskit::Node)> {
+    let update = sent(cx);
+    let (note, _) = note_node(&update).expect("the note");
+    let mut under = vec![*note];
+    let mut tree = Vec::new();
+    while let Some(id) = under.pop() {
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(other, _)| *other == id)
+            .expect("a child is in the update");
+        under.extend(node.children());
+        tree.push((id, node.clone()));
+    }
+    tree
+}
+
+/// What is told now, and what would be told with every line cut anew: the same.
+fn kept_lines_are_right(cx: &mut VisualTestContext, ws: &Entity<Workspace>, size: (f32, f32)) {
+    draw(cx, ws, size);
+    draw(cx, ws, size);
+    let told = note_tree(cx);
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.forget_lines();
+            cx.notify();
+        });
+    });
+    draw(cx, ws, size);
+    assert_eq!(told, note_tree(cx));
+}
+
+#[gpui::test]
+fn lines_are_cut_once_and_stay_right(cx: &mut TestAppContext) {
+    use crate::editor::a11y::CUT;
+    let long = "word ".repeat(80);
+    let (ws, cx) = open_with_text(
+        cx,
+        &format!("# Parking\n\n{long}\n\nCount the spaces.\n\nThen the cars.\n"),
+    );
+    let kept = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.as_ref().expect("the note is open");
+            ed.read(cx).kept_lines()
+        })
+    };
+    draw(cx, &ws, DESK);
+    assert_eq!(kept(cx), 0, "nothing is kept with no reader");
+    listen(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    let all = kept(cx);
+    let cut = CUT.get();
+    draw(cx, &ws, DESK);
+    assert_eq!(CUT.get(), cut, "a still note is not cut again");
+
+    press(cx, "Count the spaces.");
+    cx.simulate_input("Do ");
+    kept_lines_are_right(cx, &ws, DESK);
+    let cut = CUT.get();
+    cx.simulate_input("x");
+    draw(cx, &ws, DESK);
+    assert_eq!(CUT.get(), cut + 1, "only the block typed in");
+
+    // a narrower window, then bigger text: each wraps the long paragraph anew
+    let cut = CUT.get();
+    draw(cx, &ws, PHONE);
+    draw(cx, &ws, PHONE);
+    assert!(CUT.get() > cut, "narrower");
+    kept_lines_are_right(cx, &ws, PHONE);
+    kept_lines_are_right(cx, &ws, DESK);
+    let cut = CUT.get();
+    cx.dispatch_action(crate::zoom::ZoomInText);
+    draw(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    assert!(CUT.get() > cut, "bigger text");
+    kept_lines_are_right(cx, &ws, DESK);
+
+    // the last paragraph goes, and its lines with it
+    press(cx, "Then the cars.");
+    cx.simulate_keystrokes("cmd-shift-right backspace backspace");
+    kept_lines_are_right(cx, &ws, DESK);
+    assert_eq!(kept(cx), all - 1);
+}
+
+/// An adapter's side of an update, for the cost of applying one.
+struct Unheard;
+
+impl accesskit_consumer::TreeChangeHandler for Unheard {
+    fn node_added(&mut self, _: &accesskit_consumer::NodeRef<'_>) {}
+    fn node_updated(
+        &mut self,
+        _: &accesskit_consumer::NodeRef<'_>,
+        _: &accesskit_consumer::NodeRef<'_>,
+    ) {
+    }
+    fn focus_moved(
+        &mut self,
+        _: Option<&accesskit_consumer::NodeRef<'_>>,
+        _: Option<&accesskit_consumer::NodeRef<'_>>,
+    ) {
+    }
+    fn node_removed(&mut self, _: &accesskit_consumer::NodeRef<'_>) {}
+}
+
+/// This process's resident memory, in KiB, as `ps` has it.
+fn resident() -> u64 {
+    let pid = std::process::id().to_string();
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .expect("a number")
+}
+
+/// The best of 31 runs of `timed`, each after `before`: what it costs when nothing else on the
+/// machine is in the way.
+fn best<S>(mut before: impl FnMut() -> S, mut timed: impl FnMut(S)) -> std::time::Duration {
+    (0..31)
+        .map(|_| {
+            let state = before();
+            let from = std::time::Instant::now();
+            timed(state);
+            from.elapsed()
+        })
+        .min()
+        .expect("31 runs")
+}
+
+/// One whole frame of the window.
+fn frame(cx: &mut VisualTestContext) {
+    cx.update(|window, app| {
+        window.refresh();
+        window.draw(app).clear(app);
+    });
+}
+
+fn sent(cx: &mut VisualTestContext) -> gpui::accesskit::TreeUpdate {
+    cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"))
+}
+
+/// What an adapter does with the update that follows `before`.
+fn apply(
+    before: &gpui::accesskit::TreeUpdate,
+    after: &gpui::accesskit::TreeUpdate,
+) -> std::time::Duration {
+    best(
+        || {
+            (
+                accesskit_consumer::Tree::new(before.clone(), true),
+                after.clone(),
+            )
+        },
+        |(mut tree, after)| tree.update_and_process_changes(after, &mut Unheard),
+    )
+}
+
+/// What a reader costs on a note of `blocks` paragraphs: a frame with none and with one, what an
+/// adapter then does with the first tree, after a typed letter and after a caret move, and the
+/// memory.
+fn what_a_reader_costs(cx: &mut TestAppContext, blocks: usize) {
+    let paragraphs: String = (0..blocks)
+        .map(|i| format!("Paragraph {i} says a little about the parking spaces.\n\n"))
+        .collect();
+    let (ws, cx) = open_with_text(cx, &format!("# Parking\n\n{paragraphs}"));
+    draw(cx, &ws, DESK);
+    let block = block_with_text(
+        &ws,
+        cx,
+        "Paragraph 2 says a little about the parking spaces.",
+    );
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        ed.update(cx, |e, cx| {
+            use delu_doc::editor::core::{Pos, Selection};
+            e.core.sel = Selection::caret(Pos::new(block, 0));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, DESK);
+    let still = |cx: &mut VisualTestContext| best(|| (), |()| frame(cx));
+    let off = still(cx);
+    let without = resident();
+
+    cx.update(|window, _| window.activate_a11y_for_test());
+    let from = std::time::Instant::now();
+    frame(cx);
+    let first = from.elapsed();
+    draw(cx, &ws, DESK);
+    let on = still(cx);
+    let start = sent(cx);
+    // a test build keeps a copy of each update it sends, which no other build does
+    let copy = best(|| (), |()| drop(start.clone()));
+    let tree = accesskit_consumer::Tree::new(start.clone(), true);
+    let with = resident();
+    drop(tree);
+    let build_first = best(
+        || start.clone(),
+        |update| drop(accesskit_consumer::Tree::new(update, true)),
+    );
+
+    cx.simulate_input("a");
+    draw(cx, &ws, DESK);
+    let typed = sent(cx);
+    cx.simulate_keystrokes("right");
+    draw(cx, &ws, DESK);
+    let moved = sent(cx);
+    let text_bytes = |update: &gpui::accesskit::TreeUpdate| {
+        let values = update.nodes.iter().filter_map(|(_, n)| n.value());
+        values.map(str::len).sum::<usize>()
+    };
+    println!(
+        "{blocks} blocks, {} nodes, {} bytes of words\n  \
+         a frame: {off:?} with no reader, {on:?} with one; the first with one {first:?}\n  \
+         an adapter: the first tree {build_first:?}, after a typed letter {:?}, after a caret \
+         move {:?}\n  resident memory with the tree sent and an adapter's copy: +{} KiB\n  \
+         of each frame with a reader, the test build's own copy of the update: {copy:?}",
+        start.nodes.len(),
+        text_bytes(&start),
+        apply(&start, &typed),
+        apply(&typed, &moved),
+        with.saturating_sub(without),
+    );
+}
+
+/// Run on request, alone and optimised as a release is:
+/// `cargo test -p delu-pad --config profile.test.opt-level=3
+/// --config profile.test.package.delu-pad.opt-level=3 what_a_reader_costs -- --ignored
+/// --nocapture --test-threads=1`.
+#[gpui::test]
+#[ignore = "a measurement: run it alone, on request"]
+fn what_a_reader_costs_on_a_hundred_blocks(cx: &mut TestAppContext) {
+    what_a_reader_costs(cx, 100);
+}
+
+#[gpui::test]
+#[ignore = "a measurement: run it alone, on request"]
+fn what_a_reader_costs_on_three_thousand_blocks(cx: &mut TestAppContext) {
+    what_a_reader_costs(cx, 3000);
 }
