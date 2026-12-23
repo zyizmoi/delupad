@@ -4303,3 +4303,26 @@ impl gpui::Render for TensionFilterProbe {
         })
     }
 }
+
+#[gpui::test]
+fn a_narrow_diagram_block_keeps_its_toolbar_inside(cx: &mut TestAppContext) {
+    let note = "# N\n\n```mermaid\ngraph TD\n  A-->B\n```\n";
+    let (ws, cx) = open_files(cx, &[("diagram".into(), note.into())]);
+    draw(cx, &ws, (390., 844.));
+    let diagram = cx.debug_bounds("code-diagram").expect("the diagram");
+    for button in ["code-lang", "code-wrap", "code-view", "code-copy"] {
+        let bounds = cx.debug_bounds(button).expect(button);
+        assert!(
+            bounds.right() <= diagram.right(),
+            "{button} ends at {:?}, the block at {:?}",
+            bounds.right(),
+            diagram.right()
+        );
+    }
+    let narrow = cx.debug_bounds("code-wrap").expect("wrap").size.width;
+    assert!(narrow <= px(30.), "the icon alone, not {narrow:?}");
+
+    draw(cx, &ws, (1280., 844.));
+    let wide = cx.debug_bounds("code-wrap").expect("wrap").size.width;
+    assert!(wide > px(60.), "a wide block shows the word, not {wide:?}");
+}

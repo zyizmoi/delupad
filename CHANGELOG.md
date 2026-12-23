@@ -31,6 +31,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **On a phone, the app fits the screen again after you turn it.** Leaving Delupad in
+  landscape and coming back upright drew it in the top half of the screen, over black.
+- **On a phone, a tap right after a flick counts.** At the top or end of a page, a tap a
+  second or two after a flick did nothing. Flicks on Android now travel and stop like those
+  in the system's own apps.
+- On a touch screen, a tap that stops a moving page no longer also presses what is under it.
+- **A diagram block fits on a phone.** Its toolbar ran off the right edge. On a narrow
+  block, Wrap lines and Show or Hide diagram are now icons.
 - **On a phone, a tap brings the keyboard back.** After Back had hidden it, a tap on the
   blank page under the text did nothing, and neither did a tap on a diagram. Both bring it
   back now. A tap that opens a comment, or a note from reading mode, no longer brings the
