@@ -1880,10 +1880,20 @@ fn an_outside_file_is_shown_where_it_is(cx: &mut TestAppContext) {
         local
     });
     cx.update(|window, app| ws.update(app, |w, cx| w.open(&local, window, cx)));
+    cx.update(|window, _| window.activate_a11y_for_test());
     draw(cx, &ws, (1352., 800.));
-    ws.read_with(cx, |w, _| {
+    draw(cx, &ws, (1352., 800.));
+    let shown = ws.read_with(cx, |w, _| {
         let file = w.store.file_path(&local).expect("the file");
         assert_eq!(w.status_path(), crate::ui::tilde(&file));
         assert_eq!(w.crumb_folder(), ("Elsewhere".to_string(), None));
+        w.status_path()
     });
+    let tree = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, node)| node.value() == Some(shown.as_str())),
+        "a screen reader reads the status bar's path"
+    );
 }

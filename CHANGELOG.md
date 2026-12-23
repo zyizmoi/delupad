@@ -53,7 +53,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   way used to show as two paragraphs with the marks in sight. The file keeps them until you
   edit that heading.
 - **A Markdown file opened from outside your library says where it is.** The bottom bar showed
-  your library's folder, and the bar at the top the library's name.
+  your library's folder, and the bar at the top the library's name. A screen reader reads the
+  bottom bar's path too.
 - **No stray line down a narrow window.** Where the sidebar does not sit beside the note,
   pointing at its old edge drew a line there, and dragging it changed the sidebar's width.
 - **A choice in Connections is saved while the list is still filling.** Passages near the

@@ -9,7 +9,7 @@ Short tests that drive Delupad on macOS from outside, with Appium and its [Mac2 
 | `resize` | narrow, back, full screen, back | `narrow narrow-layout wide full windowed untouched` |
 | `drag` | holds a word and drags it | `word-found moved` |
 | `firstrun` | the introduction on an empty library, then no introduction the second time | `intro saved quit once` |
-| `disk` | opens a Markdown file from the File menu, adds a sentence: every other byte stays | `opened bytes quit bytes-after-quit` |
+| `disk` | opens a Markdown file from the File menu, checks that the bottom bar names its folder, adds a sentence: every other byte stays | `opened place bytes quit bytes-after-quit` |
 | `outside` | another program changes the open note, once while it is still and once while you type | `typed shown seen mid-typing merged merged-stays` |
 | `clipboard` | Edit › Copy and Paste through the Mac's pasteboard | `typed copied pasted` |
 | `trash` | deletes a note from its menu and restores it from Trash | `typed deleted restored` |
