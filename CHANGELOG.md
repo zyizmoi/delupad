@@ -40,6 +40,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **A fading scrollbar no longer redraws the window many times over.** Each moving thumb
+  asked for a new redraw at every paint; it now waits for one, which saves processor time
+  and power while you scroll.
+
 - **A half-typed title no longer renames the file.** The file is renamed once, when you are done
   with the title: press Enter, tap the text, open another note or leave the app. An empty title
   leaves the name as it was, and so does an empty name typed in the sidebar.
