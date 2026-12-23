@@ -526,6 +526,30 @@ fn what_an_honest_device_cut_stays_cut_when_the_news_comes_late() {
     }
 }
 
+/// Reading the history again after a removal fetches what was trimmed, each
+/// change once and kept, so a long one gets further every try. Reading the
+/// feed from its start would end at the server's limit on feed reads, every
+/// time, for a long enough history.
+#[test]
+fn history_read_again_after_a_removal_gets_further_each_time() {
+    let mut w = World::new(3);
+    for n in 0..130 {
+        w.write(2, "long.md", &format!("edit {n}\n"));
+        w.round(2).expect("sends");
+    }
+    assert!(w.stored_manifests(2) < 100, "trimmed");
+    w.remove(0, 1).expect("removed");
+    let started = w.h.feeds_from_start();
+    w.h.server.lock().unwrap().config.limits.get_blob_per_min = 10;
+    let mut tries = 0;
+    while let Err(error) = w.round(2) {
+        tries += 1;
+        assert!(tries < 30, "never read: {error:?}");
+    }
+    assert!(tries > 0, "the limit was not met");
+    assert_eq!(w.h.feeds_from_start(), started, "the feed was read again");
+}
+
 /// What a removed device and the server write under its old key after the
 /// removal, for the server to pass on.
 fn late_from(w: &mut World, fork: &MemoryStore, device: usize) -> Rows {

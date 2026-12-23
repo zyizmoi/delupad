@@ -1787,6 +1787,57 @@ fn keep_as_own(
 }
 
 impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
+    /// Fetches what was trimmed from `graph`: every change it builds on and
+    /// lacks. By id, not from the feed: each one is kept as it arrives, so a
+    /// long history gets further every try when the server limits reads.
+    async fn fetch_trimmed(
+        &mut self,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+    ) -> Result<(), EngineError> {
+        let mut wanted: Vec<String> = graph
+            .values()
+            .flat_map(|node| node.parents.iter().cloned())
+            .collect();
+        while let Some(id) = wanted.pop() {
+            if graph.contains_key(&id) {
+                continue;
+            }
+            let Ok(blob_id) = id.parse::<BlobId>() else {
+                continue;
+            };
+            let sealed = match self.ensure_sealed(blob_id).await {
+                Ok(sealed) => sealed,
+                // The server no longer holds it: nothing to judge.
+                Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => continue,
+                Err(error) => return Err(error),
+            };
+            let kind_byte = if matches!(parse_header(&sealed), Ok(h) if h.kind_byte == 3) {
+                3
+            } else {
+                2
+            };
+            let node = match self
+                .decode_manifest_refetch(blob_id, kind_byte, &sealed)
+                .await
+            {
+                Ok(node) => node,
+                // From a newer version: it says nothing here.
+                Err(
+                    EngineError::Manifest(ManifestError::UnknownVersion(_))
+                    | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_)),
+                ) => continue,
+                Err(error) => return Err(error),
+            };
+            wanted.extend(node.parents.iter().cloned());
+            graph.insert(id.clone(), node);
+            if !state.manifest_ids.contains(&id) {
+                state.manifest_ids.push(id);
+            }
+        }
+        self.judge_graph(graph).await
+    }
+
     /// A merge base for a disputed note: the lines its two versions share.
     /// Merged against it, what the refused change added is kept, what it cut
     /// comes back, and what was cut by a change that counts stays cut; with no
@@ -3540,30 +3591,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let cursor0 = state.cursor.clone();
         // Read again: a resend above may have moved it.
         let seen = self.load_seen().await?;
-        let mut pulled = self
-            .pull_feed(
-                &mut state,
-                &cursor0,
-                journal.sealed_manifest.as_deref(),
-                seen.as_ref(),
-            )
-            .await?;
-        // A removal news to this device: what it trimmed away may hold changes
-        // that no longer count, under a summary that must then not count either
-        // (§7.2). Read the whole history again, once.
-        let removals: BTreeSet<[u8; 16]> = self.session.trust.removals.keys().copied().collect();
-        if cursor0 != "0" && !removals.is_subset(&state.judged) {
-            let new_rows = pulled.new_rows;
-            pulled = self
-                .pull_feed(
-                    &mut state,
-                    "0",
-                    journal.sealed_manifest.as_deref(),
-                    seen.as_ref(),
-                )
-                .await?;
-            pulled.new_rows = new_rows;
-        }
         let Pulled {
             mut graph,
             cursor: mut last_good_cursor,
@@ -3571,8 +3598,22 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             new_rows,
             sealed_acked,
             last,
-        } = pulled;
+        } = self
+            .pull_feed(
+                &mut state,
+                &cursor0,
+                journal.sealed_manifest.as_deref(),
+                seen.as_ref(),
+            )
+            .await?;
         self.raise_seen(last).await?;
+        // A removal news to this device: what it trimmed away may hold changes
+        // that no longer count, under a summary that must then not count either
+        // (§7.2). Judge the history whole, once.
+        let removals: BTreeSet<[u8; 16]> = self.session.trust.removals.keys().copied().collect();
+        if !removals.is_subset(&state.judged) {
+            self.fetch_trimmed(&mut state, &mut graph).await?;
+        }
         report.pulled = new_rows;
         report.stopped_unknown_version = stopped;
         // FI4 lost-ack: the feed carried our sealed manifest, so its PUT

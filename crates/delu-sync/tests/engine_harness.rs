@@ -53,6 +53,8 @@ struct FakeServer {
     full: Arc<AtomicBool>,
     /// Every request that reached the server.
     requests: usize,
+    /// How often the change feed was asked for from its start.
+    feeds_from_start: usize,
     /// Manifest PUTs are answered with this status and code instead.
     refuse_manifests: Option<(u16, &'static str)>,
     /// Removals (`POST /epochs`) fail while set.
@@ -210,10 +212,14 @@ impl HttpClient for FakeHttp {
                 now,
                 rng,
                 requests,
+                feeds_from_start,
                 refuse_manifests,
                 ..
             } = &mut *guard;
             *requests += 1;
+            if path.contains("/changes?since=0&") {
+                *feeds_from_start += 1;
+            }
             let now = *now.lock().unwrap();
             let refusal = refuse_manifests.filter(|_| {
                 method == "PUT"
@@ -319,6 +325,7 @@ impl Harness {
             fail_manifest_put: Arc::new(AtomicBool::new(false)),
             full: Arc::new(AtomicBool::new(false)),
             requests: 0,
+            feeds_from_start: 0,
             refuse_manifests: None,
             refuse_removals: false,
             shown_records: None,
@@ -400,6 +407,10 @@ impl Harness {
 
     fn requests(&self) -> usize {
         self.server.lock().unwrap().requests
+    }
+
+    fn feeds_from_start(&self) -> usize {
+        self.server.lock().unwrap().feeds_from_start
     }
 
     /// Moves the clock on, so a long run of rounds stays under the
