@@ -2973,10 +2973,6 @@ impl Workspace {
         // As tall as its button and a margin, and taller where the words wrap: never cut.
         let mut strip = div()
             .debug_selector(|| "gx-notice".into())
-            .absolute()
-            .left_0()
-            .right_0()
-            .top_0()
             .min_h(px(super::page::notice_h(touch)))
             .py(px(if touch { 6. } else { 3. }))
             .flex()
@@ -3051,11 +3047,6 @@ impl Workspace {
         if self.gx.onboarding_dismissed || crate::settings::prefs().graph.onboarded || notes < 12 {
             return None;
         }
-        let top = if self.gx_notice_shows() {
-            super::page::notice_h(self.gx_touch()) + 16.
-        } else {
-            16.
-        };
         // a library with no areas gets the wording about loose notes; one with areas, the one about areas (never both)
         let loose = self
             .gx
@@ -3088,10 +3079,10 @@ impl Workspace {
         let to_loose = loose.is_some();
         Some(
             div()
-                .absolute()
-                .left(px(20.))
-                .top(px(top))
-                .w(px(320.))
+                // 320 wide, and 20 short of each edge on a phone narrower than that
+                .mx(px(20.))
+                .mt(px(16.))
+                .max_w(px(320.))
                 .debug_selector(|| "gx-onboarding".into())
                 .p(px(16.))
                 .rounded(px(10.))

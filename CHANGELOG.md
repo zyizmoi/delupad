@@ -32,7 +32,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   button's colours stand four to a row.
 - **Large text fits.** With the system's text size turned up, bars and menus now measure
   their words at the size they are drawn, so titles stay whole and what does not fit moves
-  into a menu. On a narrow phone the Graph's table heads and empty line are no longer cut.
+  into a menu. On a narrow phone the Graph's table heads and empty line are no longer cut, and
+  its welcome card stands under the banner, not over it.
 - **Narrow phones fit better.** The "+" and grip beside a line stay on the screen, as one
   button under a finger; the emoji picker and the selection bar stay above the keyboard and
   inside the screen.

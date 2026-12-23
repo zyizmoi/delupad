@@ -276,8 +276,18 @@ fn overlay_build(
     // so lies over the others.
     div()
         .size_full()
-        .children(w.gx_notice(cx))
-        .children(w.gx_onboarding(notes, cx))
+        // the welcome card stands under the strip, however many lines the strip's words take
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_0()
+                .flex()
+                .flex_col()
+                .children(w.gx_notice(cx))
+                .children(w.gx_onboarding(notes, cx)),
+        )
         .children(w.gx_overlays(&scene, cx))
         .children(w.gx_peek(&scene, window, cx))
         .relative()
