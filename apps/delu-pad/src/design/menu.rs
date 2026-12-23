@@ -1555,8 +1555,8 @@ impl MenuItem {
         self.description = Some(s.into());
         self
     }
-    /// A key hint at the end (`DropdownMenuShortcut`). A touch screen draws none, keyboard or
-    /// not: callers need not ask.
+    /// A key hint at the end (`DropdownMenuShortcut`), drawn only where there are keys to press
+    /// (`shortcuts::show_hints`): callers need not ask.
     pub fn shortcut(mut self, s: impl Into<SharedString>) -> Self {
         self.shortcut = Some(s.into());
         self
@@ -1671,11 +1671,11 @@ impl RenderOnce for MenuItem {
             color::accent()
         };
         let two_lines = self.description.is_some() || self.wrap;
-        // key hints are for a keyboard's screen: none on touch, in any menu
+        // none on a touch screen until a hardware keyboard has been used
         let shortcut = self
             .shortcut
             .clone()
-            .filter(|_| !crate::delu_mobile::touch_targets());
+            .filter(|_| crate::shortcuts::show_hints());
         let end = self.trailing.clone().or(shortcut);
         let MenuItem {
             base,
