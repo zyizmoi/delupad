@@ -1572,12 +1572,18 @@ impl Workspace {
                 })
             }) as std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>
         };
+        let make_hide = |t: Entity<Workspace>| {
+            move |window: &mut Window, cx: &mut App| {
+                t.update(cx, |w, cx| w.dismiss_soft_keyboard(window, cx))
+            }
+        };
         // on a dialog the prefix chips sit under the input; on the phone they stay over
         // the keyboard (below)
         let inline_chips = (!pm.compact()).then(|| {
             chips_bar(
                 make_press(cx.entity()),
                 make_link_press(cx.entity()),
+                make_hide(cx.entity()),
                 false,
                 false,
             )
@@ -1630,6 +1636,7 @@ impl Workspace {
                 .child(chips_bar(
                     make_press(cx.entity()),
                     make_link_press(cx.entity()),
+                    make_hide(cx.entity()),
                     true,
                     vw < 385.,
                 ))
@@ -2044,6 +2051,7 @@ fn chips_bar_h() -> f32 {
 fn chips_bar(
     press: impl Fn(&'static str, &mut Window, &mut App) + 'static,
     link_press: std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>,
+    hide: impl Fn(&mut Window, &mut App) + 'static,
     compact: bool,
     narrow: bool,
 ) -> Stateful<Div> {
@@ -2151,6 +2159,13 @@ fn chips_bar(
         )
         .child(
             div()
+                .id("chip-hide")
+                .debug_selector(|| "chip-hide".into())
+                // the dialog's bar has no keyboard under it: there the glyph only draws
+                .when(compact, |d| {
+                    d.aria_label("Hide keyboard")
+                        .on_click(move |_, window, cx| hide(window, cx))
+                })
                 .flex_none()
                 .h_full()
                 .w(px(if compact { 44. } else { 48. }))

@@ -218,7 +218,13 @@ fn an_open_menu_is_all_there_is_to_reach(cx: &mut TestAppContext) {
     let tree = said(cx);
     assert_all_named(&tree);
     assert!(!reads_the_note(&tree), "{tree:#?}");
-    assert!(!has(&tree, "More"), "{tree:#?}");
+    // the button that opened the menu is out of reach (the menu has its name)
+    assert!(
+        !tree
+            .iter()
+            .any(|node| node.name == "More" && node.role == Role::Button),
+        "{tree:#?}"
+    );
     // the key hint is not spelled out as part of the name
     assert_eq!(find(&tree, "Find and replace").role, Role::MenuItem);
     // a row with a tooltip is still called by its own words
@@ -897,4 +903,154 @@ fn an_open_menu_is_a_menu_and_a_dialog_has_its_name(cx: &mut TestAppContext) {
             .any(|node| node.role == Role::Dialog && node.name == "Note"),
         "{tree:#?}"
     );
+}
+
+/// The node of `role` named `name`, as the tree has it.
+fn node_named(cx: &mut VisualTestContext, role: Role, name: &str) -> Option<gpui::accesskit::Node> {
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    let mut nodes = update.nodes.into_iter().map(|(_, node)| node);
+    nodes.find(|node| node.role() == role && node.label() == Some(name))
+}
+
+/// Frames enough for a menu to open and take what it covers out of reach.
+fn settle(cx: &mut VisualTestContext, ws: &Entity<Workspace>, size: (f32, f32)) {
+    for _ in 0..3 {
+        draw(cx, ws, size);
+    }
+}
+
+#[gpui::test]
+fn a_menu_is_called_by_what_opened_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    listen(cx, &ws, PHONE);
+    press(cx, "More");
+    settle(cx, &ws, PHONE);
+    assert!(
+        node_named(cx, Role::Menu, "More").is_some(),
+        "{:#?}",
+        said(cx)
+    );
+    let view = node_named(cx, Role::MenuItem, "View").expect("the submenu's row");
+    assert_eq!(view.role_description(), Some("submenu"));
+    // the keys are told beside the name
+    let row = node_named(cx, Role::MenuItem, "Find and replace").expect("a row with keys");
+    assert!(row.description().is_some(), "{row:?}");
+    press(cx, "View");
+    settle(cx, &ws, PHONE);
+    assert!(
+        node_named(cx, Role::Menu, "View").is_some(),
+        "a submenu is called after its row: {:#?}",
+        said(cx)
+    );
+}
+
+#[gpui::test]
+fn a_menu_opened_by_the_pointer_has_the_buttons_name(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    listen(cx, &ws, DESK);
+    let more = node_named(cx, Role::Button, "More").expect("the header's button");
+    let bounds = more.bounds().expect("a node has a place");
+    let scale = cx.update(|window, _| f64::from(window.scale_factor()));
+    let centre = point(
+        px(((bounds.x0 + bounds.x1) / 2. / scale) as f32),
+        px(((bounds.y0 + bounds.y1) / 2. / scale) as f32),
+    );
+    cx.simulate_click(centre, gpui::Modifiers::none());
+    settle(cx, &ws, DESK);
+    assert!(
+        node_named(cx, Role::Menu, "More").is_some(),
+        "{:#?}",
+        said(cx)
+    );
+}
+
+#[gpui::test]
+fn the_keyboard_bars_keys_and_the_add_menus_rows_are_named(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    draw(cx, &ws, PHONE);
+    let (block, _) = text_block(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            use delu_doc::editor::core::{Pos, Selection};
+            e.core.sel = Selection::caret(Pos::new(block, 0));
+            e.changed(window, cx);
+        });
+    });
+    listen(cx, &ws, PHONE);
+    let bar = said(cx);
+    press_the(cx, Role::Button, "Add a block");
+    settle(cx, &ws, PHONE);
+    let menu = said(cx);
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    assert_all_named(&bar);
+    for key in [
+        "Add a block",
+        "To-do",
+        "Outdent",
+        "Indent",
+        "Check me",
+        "Hide keyboard",
+    ] {
+        assert!(find(&bar, key).pressable, "{key}");
+    }
+    assert!(
+        menu.iter()
+            .any(|node| node.role == Role::MenuItem && node.name == "To-do"),
+        "{menu:#?}"
+    );
+    assert!(
+        menu.iter()
+            .any(|node| node.role == Role::Dialog && node.name == "Add a block"),
+        "{menu:#?}"
+    );
+}
+
+#[gpui::test]
+fn searchs_hide_key_is_named_and_takes_the_keyboard_down(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, PHONE);
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    listen(cx, &ws, PHONE);
+    let before = ws.read_with(cx, |w, _| w.mobile.keyboard_hides);
+    // the note's own bar lies under search, so its key of that name is no button now
+    press_the(cx, Role::Button, "Hide keyboard");
+    let after = ws.read_with(cx, |w, _| w.mobile.keyboard_hides);
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    assert_eq!(after, before + 1);
+}
+
+#[gpui::test]
+fn a_rows_buttons_and_search_say_what_they_are(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    listen(cx, &ws, DESK);
+    let tree = said(cx);
+    assert!(find(&tree, "More for Parking").pressable, "{tree:#?}");
+    assert!(!has(&tree, "New"), "{tree:#?}");
+
+    listen(cx, &ws, PHONE);
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    settle(cx, &ws, PHONE);
+    let tree = said(cx);
+    assert!(find(&tree, "Search or do anything").pressable);
+
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = false;
+        w.open_settings(Page::Reader, cx);
+        cx.notify();
+    });
+    settle(cx, &ws, DESK);
+    let tree = said(cx);
+    assert!(find(&tree, "Back to note").pressable, "{tree:#?}");
 }

@@ -18,6 +18,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   buttons after their paragraph, and plain text in Settings, dialogs and side panels is read too.
   VoiceOver and TalkBack can jump from heading to heading. An open menu is read as a menu, and
   dialogs by their names.
+- **Every control says its name.** A screen reader now hears the keys of the phone's keyboard
+  bar, the rows of the + menu and the search boxes. A menu is called after the button that opened
+  it, a submenu row says it opens a submenu, a menu row's shortcut is told, and **More** and
+  **New** beside a note or folder say which one.
 - **Delu Sync has a way out when it stops for good** (sync is still off in the builds
   given out). Where the server holds a change or key that none of your devices made,
   **Start over…** beside Sync now makes a new synced copy from this device's notes.
@@ -48,6 +52,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- The "/" menu stays open when a phone keyboard rewrites the word you typed in it (a capital,
+  a correction), so Return takes the first row instead of leaving "/Todo" in the note.
+- The hide-keyboard key in search on a phone works; it did nothing.
 - **Nothing runs off the screen in a few more places.** The dialog that removes Delupad's
   data, the publish password's Save, find and replace on a phone, long folder paths and the
   sample question in Getting started, and stacked choices in Settings on a tablet at large

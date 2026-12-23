@@ -121,6 +121,27 @@ pub(crate) fn top_for(visible_bottom: f32) -> f32 {
     visible_bottom - HEIGHT
 }
 
+/// What a screen reader calls a key: most draw only a picture.
+fn name_of(k: ToolKey) -> &'static str {
+    match k {
+        ToolKey::AddBlock => "Add a block",
+        ToolKey::TurnInto => "Turn into",
+        ToolKey::Bold => "Bold",
+        ToolKey::Italic => "Italic",
+        ToolKey::WikiLink => "Link to a note",
+        ToolKey::Todo => "To-do",
+        ToolKey::Unnest => "Outdent",
+        ToolKey::Nest => "Indent",
+        ToolKey::MoveUp => "Move up",
+        ToolKey::MoveDown => "Move down",
+        ToolKey::Undo => "Undo",
+        ToolKey::Redo => "Redo",
+        ToolKey::CheckMe => "Check me",
+        ToolKey::Done => "Done",
+        ToolKey::HideKeyboard => "Hide keyboard",
+    }
+}
+
 /// A key's icon asset, when it has one (the others draw letters).
 fn icon_of(k: ToolKey) -> Option<&'static str> {
     Some(match k {
@@ -151,6 +172,7 @@ fn key_button(
     let press = press.clone();
     let mut b = div()
         .id(("tb", k as usize))
+        .aria_label(name_of(k))
         .flex_none()
         .w(px(44.))
         .h(px(HEIGHT))
@@ -302,6 +324,7 @@ pub(crate) fn toolbar(
             let record = check.paint.clone();
             div()
                 .id("tb-check")
+                .aria_label(name_of(ToolKey::CheckMe))
                 .debug_selector(|| "tb-check".into())
                 .relative()
                 .flex_none()
@@ -328,6 +351,7 @@ pub(crate) fn toolbar(
             let p = press.clone();
             div()
                 .id("tb-check")
+                .aria_label(name_of(ToolKey::CheckMe))
                 .debug_selector(|| "tb-check".into())
                 .flex_none()
                 .h(px(36.))

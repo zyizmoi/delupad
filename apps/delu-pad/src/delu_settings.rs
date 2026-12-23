@@ -5247,7 +5247,7 @@ impl Workspace {
             // at a large system text size the label would push the page's name off the bar: the
             // chevron stands alone (its tip and aria label still say where it goes)
             .when(crate::themes::system_text_scale() < 1.5, |d| {
-                d.child(
+                d.aria_label("Back to note").child(
                     div()
                         .whitespace_nowrap()
                         .text_size(px(if t { 15. } else { 13. }))

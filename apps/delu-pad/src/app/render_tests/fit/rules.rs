@@ -1,8 +1,9 @@
 //! What a drawn frame must not do, read from GPUI's paint records (vendor patch 0196): no pixels
-//! and no stored numbers, so a new screen is held to the same rules the day it is added.
+//! and no stored numbers, so a new screen is held to the same rules the day it is added. The
+//! screen reader's tree of the same frame says whether each control has a name.
 
 use super::known::{MAY_END_SHORT, SCROLLS, SMALLER, TALL_LINES};
-use gpui::{Bounds, PaintRecord, Painted, Pixels};
+use gpui::{AccessibleAction, Bounds, PaintRecord, Painted, Pixels, Role, Window};
 
 /// The least hit area of a control under a finger, on each side (Apple's 44 pt). The design asks
 /// for 48 (design-notes 11.5) and allows 44 for some marks, so 44 is what nothing may go under.
@@ -49,10 +50,47 @@ impl Rect {
             && o.right <= self.right + 1.
             && o.bottom <= self.bottom + 1.
     }
+    /// Whether the two are one place, give or take a pixel.
+    fn is(self, o: Rect) -> bool {
+        self.holds(o) && o.holds(self)
+    }
     fn holds_centre_of(self, o: Rect) -> bool {
         let (x, y) = ((o.left + o.right) / 2., (o.top + o.bottom) / 2.);
         x >= self.left && x <= self.right && y >= self.top && y <= self.bottom
     }
+}
+
+/// One node of the screen reader's tree, in window points.
+pub(super) struct Told {
+    rect: Rect,
+    named: bool,
+    pressable: bool,
+}
+
+/// The nodes of the last frame's tree (`Window::activate_a11y_for_test`, then draw).
+pub(super) fn told(window: &Window) -> Vec<Told> {
+    let scale = f64::from(window.scale_factor());
+    let update = window.a11y_tree_for_test().expect("a tree was sent");
+    update
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() != Role::Window)
+        .filter_map(|(_, node)| {
+            let at = node.bounds()?;
+            let words = node.label().or_else(|| node.value()).unwrap_or_default();
+            let point = |v: f64| (v / scale) as f32;
+            Some(Told {
+                rect: Rect {
+                    left: point(at.x0),
+                    top: point(at.y0),
+                    right: point(at.x1),
+                    bottom: point(at.y1),
+                },
+                named: !words.trim().is_empty(),
+                pressable: node.supports_action(AccessibleAction::Click),
+            })
+        })
+        .collect()
 }
 
 /// The window a frame was drawn in, and what the scene knows about it.
@@ -67,6 +105,8 @@ pub(super) struct Frame<'a> {
     /// Words that mark text as the writer's own, which may be shortened or broken: the app's
     /// own words may not.
     pub theirs: &'a [&'a str],
+    /// The frame's screen reader tree.
+    pub told: &'a [Told],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,6 +118,7 @@ pub(super) enum Rule {
     Overlap,
     SmallTarget,
     UnderKeyboard,
+    NoName,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,6 +307,12 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
                 }
             }
             Painted::Control { hit } => {
+                if !frame.told.iter().any(|t| t.named && t.rect.is(bounds)) {
+                    fault(
+                        Rule::NoName,
+                        "a screen reader is told no name for it".into(),
+                    );
+                }
                 let hit = Rect::of(*hit);
                 let (width, height) = SMALLER
                     .iter()
@@ -292,6 +339,21 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
                 }
             }
             Painted::Cover => {}
+        }
+    }
+
+    // What a press answers on the mouse going down is in no paint record: the tree has it.
+    for node in frame.told.iter().filter(|t| t.pressable && !t.named) {
+        let painted = drawn.iter().any(|(_, rec)| {
+            matches!(rec.what, Painted::Control { .. }) && node.rect.is(Rect::of(rec.bounds))
+        });
+        // a scrim is the window's size
+        if !painted && !node.rect.meet(window).empty() && !node.rect.holds(window) {
+            faults.push(Fault {
+                rule: Rule::NoName,
+                control: format!("the node at {:.0},{:.0}", node.rect.left, node.rect.top),
+                what: "a screen reader is told no name for it".into(),
+            });
         }
     }
 

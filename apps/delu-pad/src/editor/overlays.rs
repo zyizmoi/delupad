@@ -958,6 +958,8 @@ impl Editor {
             };
             let row_el = div()
                 .id(("slash", n))
+                .role(Role::MenuItem)
+                .aria_label(row.label)
                 .flex_none()
                 .h(px(row_h))
                 .px(px(if touch { 10. } else { 8. }))

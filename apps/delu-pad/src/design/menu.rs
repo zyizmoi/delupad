@@ -1694,6 +1694,8 @@ impl RenderOnce for MenuItem {
             .shortcut
             .clone()
             .filter(|_| crate::shortcuts::show_hints());
+        // a screen reader is told the keys beside the name, not as part of it
+        let keys = shortcut.clone();
         let end = self.trailing.clone().or(shortcut);
         let MenuItem {
             base,
@@ -1723,7 +1725,12 @@ impl RenderOnce for MenuItem {
                     Role::MenuItem
                 })
                 .when_some(checked, |d, on| d.aria_toggled(on.into()))
-                .when(submenu, |d| d.aria_expanded(open))
+                .when(submenu, |d| {
+                    d.aria_expanded(open).aria_role_description("submenu")
+                })
+                .when_some(keys, |d, keys| {
+                    d.aria_description(keys.clone()).aria_keyshortcuts(keys)
+                })
                 .aria_disabled(off)
                 // the row is called by its own words: not by a tooltip's sentence, and not by a
                 // key hint, which would be spelled out
