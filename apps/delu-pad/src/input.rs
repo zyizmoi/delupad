@@ -1482,6 +1482,7 @@ mod undo_tests {
     /// saves the key hears it, whatever the field held.
     #[gpui::test]
     fn the_platforms_paste_reaches_the_key_hook(cx: &mut gpui::TestAppContext) {
+        let _leaks = crate::leak_check::watch(&["sk-pasted-1"]);
         let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
         let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
         let seen = got.clone();

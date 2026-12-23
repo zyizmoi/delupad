@@ -586,6 +586,7 @@ fn a_settings_switch_is_called_by_its_row(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_typed_key_is_not_in_the_tree(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-0000000000009876"]);
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| {
         w.open_settings(Page::Reader, cx);
@@ -609,6 +610,7 @@ fn a_typed_key_is_not_in_the_tree(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_saved_key_says_what_the_screen_shows(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["AIzaSyHIDDENHIDDENHIDDEN4321"]);
     use crate::delu_settings::{Provider, save_test_key};
     const KEY: &str = "AIzaSyHIDDENHIDDENHIDDEN4321";
     let (ws, cx) = open_with_note(cx);

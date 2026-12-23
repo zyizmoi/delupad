@@ -202,6 +202,7 @@ fn fog_settles_by_level() {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn flow_makes_no_ai_call(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -667,6 +668,7 @@ fn reopen_preselects_current_prefs_and_keeps_seen(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn consent_hides_the_flow_and_it_resumes_on_the_same_screen(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
@@ -2399,6 +2401,7 @@ fn ai_step_paste_openai_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestCon
 /// zero reader calls and zero consent prompts; Start writing then finishes.
 #[gpui::test]
 fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-sample-0000000001"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
@@ -2566,6 +2569,7 @@ fn ai_step_rows_follow_platform(cx: &mut TestAppContext) {
 /// as it does anywhere, and nothing is sent while held.
 #[gpui::test]
 fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-sample-0000000001"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     open_flow(&ws, cx, 5);
@@ -2868,6 +2872,7 @@ fn graph_hand_link_picks_by_keyboard(cx: &mut TestAppContext) {
 /// the sample and the connected line, and no connect rows at all.
 #[gpui::test]
 fn meet_del_connected_shows_line_without_rows(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-sample-0000000001"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     open_flow(&ws, cx, 5);
@@ -2894,6 +2899,7 @@ fn meet_del_connected_shows_line_without_rows(cx: &mut TestAppContext) {
 /// never puts any of them in use.
 #[gpui::test]
 fn meet_del_looking_at_every_row_never_switches(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-unchecked-0000", "sk-refused-0000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
@@ -2963,6 +2969,7 @@ fn meet_del_looking_at_every_row_never_switches(cx: &mut TestAppContext) {
 /// through.
 #[gpui::test]
 fn unsaved_typed_key_blocks_start_writing(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-typed-1"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     open_flow(&ws, cx, 5);
@@ -3009,6 +3016,7 @@ fn unsaved_typed_key_blocks_start_writing(cx: &mut TestAppContext) {
 /// ×, Esc and the scrim still close directly.
 #[gpui::test]
 fn skip_on_the_last_screen_keeps_a_typed_unsaved_key(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-typed-key-1111"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| {
@@ -3044,6 +3052,7 @@ fn skip_on_the_last_screen_keeps_a_typed_unsaved_key(cx: &mut TestAppContext) {
 /// The sheet names the provider whose key was just saved, not the one in use.
 #[gpui::test]
 fn the_consent_sheet_names_the_provider_whose_key_was_saved(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-added-0000000000", "sk-in-use-0000000000"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
@@ -3101,6 +3110,7 @@ fn assert_typed_key_discarded(cx: &mut VisualTestContext) {
 /// discards the typed text (the field's Cancel never sees the key).
 #[gpui::test]
 fn typed_key_discarded_on_escape(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-typed-key-1111"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     typed_unsaved_key(&ws, cx);
@@ -3119,6 +3129,7 @@ fn typed_key_discarded_on_escape(cx: &mut TestAppContext) {
 /// M1: the close affordance discards a typed, unsaved key the same way.
 #[gpui::test]
 fn typed_key_discarded_on_close(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-typed-key-1111"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     typed_unsaved_key(&ws, cx);
@@ -3136,6 +3147,7 @@ fn typed_key_discarded_on_close(cx: &mut TestAppContext) {
 /// M1: system Back discards a typed, unsaved key without writing seen.
 #[gpui::test]
 fn typed_key_discarded_on_system_back(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-typed-key-1111"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     typed_unsaved_key(&ws, cx);
@@ -3154,6 +3166,7 @@ fn typed_key_discarded_on_system_back(cx: &mut TestAppContext) {
 /// does); the field is empty behind the hint face afterwards.
 #[gpui::test]
 fn typed_key_discarded_when_paste_saves(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-clipboard-key-2222", "sk-typed-key-1111"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     typed_unsaved_key(&ws, cx);
@@ -3184,6 +3197,7 @@ fn typed_key_discarded_when_paste_saves(cx: &mut TestAppContext) {
 /// so it can never save under the other provider.
 #[gpui::test]
 fn typed_key_discarded_on_row_switch(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-typed-key-1111"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     typed_unsaved_key(&ws, cx);
@@ -3291,6 +3305,7 @@ fn graph_sentence_wraps_and_footer_stays_one_row_at_320(cx: &mut TestAppContext)
 /// Meet Delu key field all leave the open note byte-identical.
 #[gpui::test]
 fn flow_keys_never_change_the_note_behind(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-typed-key-1111"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let before = note_title_and_body(&ws, cx);
@@ -4687,6 +4702,7 @@ fn step5_local_found_with_model_becomes_active(cx: &mut TestAppContext) {
 /// server is found does not switch away from it; its Use button does.
 #[gpui::test]
 fn settings_local_found_while_anthropic_in_use_keeps_anthropic(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-in-use"]);
     use crate::delu_settings::{LocalProbe, Provider};
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
@@ -4726,6 +4742,7 @@ fn settings_local_found_while_anthropic_in_use_keeps_anthropic(cx: &mut TestAppC
 /// only, and becomes active because nothing connected was in use.
 #[gpui::test]
 fn step5_typed_key_saves_under_openai_and_activates(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-tour-typed-3333"]);
     use crate::delu_settings::Provider;
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
@@ -4832,6 +4849,7 @@ fn step5_local_found_never_replaces_saved_model(cx: &mut TestAppContext) {
 /// in use.
 #[gpui::test]
 fn chatgpt_free_field_typing_saves_under_openai_only(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-free-typed-4444", "sk-test-000000000000"]);
     use crate::delu_settings::Provider;
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
@@ -4949,6 +4967,7 @@ fn chatgpt_free_field_typing_saves_under_openai_only(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn start_tour_and_settings_read_no_key_and_a_request_reads_it_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::{Provider, ReaderUi, key_hint_for, shown_key_text};
     use std::sync::atomic::Ordering;
 
@@ -5068,6 +5087,7 @@ fn start_tour_and_settings_read_no_key_and_a_request_reads_it_once(cx: &mut Test
 /// answer: a second key asks nothing, and the first Check me does not ask again.
 #[gpui::test]
 fn a_key_added_in_the_flow_asks_consent_once_and_agreeing_spares_check_me(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-second-0000000000", "sk-sample-0000000001"]);
     use crate::delu_settings::Provider;
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
@@ -5151,6 +5171,7 @@ fn a_key_added_in_the_flow_asks_consent_once_and_agreeing_spares_check_me(cx: &m
 fn a_read_due_when_consent_is_agreed_in_the_flow_waits_for_the_flow_to_close(
     cx: &mut TestAppContext,
 ) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use super::{open_with_text, select_words};
     const TEXT: &str = "# Parking\n\n\
 Cities keep copying the same parking quota from each other and nobody checks the numbers, so \
@@ -5221,6 +5242,7 @@ and that is the point of a typical note.\n";
 /// anywhere, and a later key does not bring the sheet back on its own.
 #[gpui::test]
 fn closing_the_flows_consent_sheet_turns_nothing_on(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-second-0000000000", "sk-sample-0000000001"]);
     use crate::delu_settings::Provider;
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
@@ -5263,6 +5285,7 @@ fn closing_the_flows_consent_sheet_turns_nothing_on(cx: &mut TestAppContext) {
 /// Go: Subq Savant 1.4 Free). Leaving by Skip or Start writing writes no pick.
 #[gpui::test]
 fn meet_delu_picker_starts_on_the_default_and_skip_writes_no_pick(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["oc_sk_00000000000000000001"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     go_picker_run(cx, "gs-skip");
     crate::design::motion::set_test_level(None);
@@ -5273,6 +5296,7 @@ fn meet_delu_picker_starts_on_the_default_and_skip_writes_no_pick(cx: &mut TestA
 fn meet_delu_picker_starts_on_the_default_and_start_writing_writes_no_pick(
     cx: &mut TestAppContext,
 ) {
+    let _leaks = crate::leak_check::watch(&["oc_sk_00000000000000000001"]);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     go_picker_run(cx, "gs-next");
     crate::design::motion::set_test_level(None);
@@ -5359,6 +5383,7 @@ fn go_picker_run(cx: &mut TestAppContext, leave: &'static str) {
 /// typing and picked.
 #[gpui::test]
 fn the_flows_model_menu_keeps_every_row_reachable_in_a_short_window(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["oc_sk_00000000000000000001"]);
     use crate::delu_settings::Provider;
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
@@ -5518,6 +5543,7 @@ fn settings_gs_open_in_a_library_with_only_folders_opens_the_tour(cx: &mut TestA
 #[gpui::test]
 #[cfg(not(target_family = "wasm"))]
 fn the_connect_screen_says_a_key_is_kept_until_quit_only_when_true(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-made-up-0002"]);
     use crate::delu_settings::{OpenFailure, Secrets};
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
@@ -5608,6 +5634,7 @@ fn the_first_screen_close_button_is_clear_of_the_screen_and_closes(cx: &mut Test
 /// Tab from an open provider card goes on into its key field, not past it to Skip.
 #[gpui::test]
 fn tab_from_an_open_provider_card_reaches_its_key_field(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-tabbed"]);
     const AT: (f32, f32) = (1440., 1400.);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);

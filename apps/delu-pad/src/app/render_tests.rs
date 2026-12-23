@@ -8,6 +8,8 @@
 
 mod a11y;
 mod ai;
+#[cfg(not(target_family = "wasm"))]
+mod ai_words;
 
 #[cfg(not(target_family = "wasm"))]
 mod build_keychains;
@@ -1597,9 +1599,19 @@ fn consent_pending(
 /// it until the prefs choice actually changes.
 #[cfg(not(target_family = "wasm"))]
 fn mock_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    mock_bridge_with(ws, cx, std::sync::Arc::new(delu_ai::MockLlm::new()));
+}
+
+/// [`mock_bridge`] over a mock with answers of the test's own.
+#[cfg(not(target_family = "wasm"))]
+fn mock_bridge_with(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    mock: std::sync::Arc<delu_ai::MockLlm>,
+) {
     use std::sync::Arc;
 
-    let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = Arc::new(delu_ai::MockLlm::new());
+    let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock;
     let client = crate::delu_egress::Egress::with_fake_llm_http(
         shared,
         delu_ports::ReplayHttp::new(),

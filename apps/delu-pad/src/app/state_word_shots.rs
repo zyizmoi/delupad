@@ -116,6 +116,7 @@ fn set_state(w: &mut Workspace, state: &str, cx: &mut gpui::Context<Workspace>) 
 #[test]
 #[ignore = "a picture tool, not a check: run it with cargo xtask shot state-word"]
 fn state_word_offscreen() {
+    let _leaks = crate::leak_check::watch(&["sk-ant-test-0000"]);
     let Ok(out) = std::env::var("DELU_STATE_SHOTS") else {
         return;
     };

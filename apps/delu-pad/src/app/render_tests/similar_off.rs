@@ -321,6 +321,7 @@ fn combinations() -> Vec<u32> {
 /// what is sent and what the rows say.
 #[gpui::test]
 fn every_combination_shows_sends_and_says_the_same(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
     let wire = Arc::new(Wire::default());
@@ -432,6 +433,7 @@ fn every_combination_shows_sends_and_says_the_same(cx: &mut TestAppContext) {
 /// Taken off the list, the same pair is both.
 #[gpui::test]
 fn a_skipped_folder_is_neither_compared_nor_listed(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     const BUSES: &str = "Night buses stop too early for the people who clean offices.";
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
@@ -473,6 +475,7 @@ fn a_skipped_folder_is_neither_compared_nor_listed(cx: &mut TestAppContext) {
 /// with no call. The same for a find that another device's sync puts in the library's log.
 #[gpui::test]
 fn off_holds_over_a_restart_and_on_brings_the_finds_back(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
     let wire = Arc::new(Wire::default());
@@ -521,6 +524,7 @@ fn off_holds_over_a_restart_and_on_brings_the_finds_back(cx: &mut TestAppContext
 /// read back from the ledger, a failed call too.
 #[gpui::test]
 fn the_hourly_limit_counts_pairs_and_holds_over_a_restart(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     const BUSES: &str = "Night buses stop too early for the people who clean offices.";
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
@@ -628,6 +632,7 @@ fn the_hourly_limit_counts_pairs_and_holds_over_a_restart(cx: &mut TestAppContex
 /// only when I ask sends nothing, and the person's own press sends either way.
 #[gpui::test]
 fn comparing_runs_inside_when(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     use crate::delu_settings::Cadence;
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
@@ -679,6 +684,7 @@ fn comparing_runs_inside_when(cx: &mut TestAppContext) {
 /// leaves, and only today's dollar limit would have held it before.
 #[gpui::test]
 fn stop_ends_a_check_of_the_whole_library(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
     let wire = Arc::new(Wire::default());
@@ -744,6 +750,7 @@ fn stop_ends_a_check_of_the_whole_library(cx: &mut TestAppContext) {
 /// is dropped: the row, both single switches, or the folder added to the left-out list.
 #[gpui::test]
 fn a_check_on_its_way_stops_or_is_dropped(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
     let wire = Arc::new(Wire::default());
@@ -814,6 +821,7 @@ fn a_check_on_its_way_stops_or_is_dropped(cx: &mut TestAppContext) {
 /// are on, with no note edited and no library check: by the row, and by both single switches.
 #[gpui::test]
 fn waiting_comparisons_survive_off_and_on(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
     let wire = Arc::new(Wire::default());
@@ -857,6 +865,7 @@ fn waiting_comparisons_survive_off_and_on(cx: &mut TestAppContext) {
 /// and gets them back when it is taken off the list.
 #[gpui::test]
 fn a_left_out_folder_leaves_at_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
     let wire = Arc::new(Wire::default());
@@ -897,6 +906,7 @@ fn a_left_out_folder_leaves_at_once(cx: &mut TestAppContext) {
 /// ends, and only a new press starts one.
 #[gpui::test]
 fn a_held_check_of_the_library_ends_when_the_model_changes(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
     let wire = Arc::new(Wire::default());
@@ -981,6 +991,7 @@ fn a_held_check_of_the_library_ends_when_the_model_changes(cx: &mut TestAppConte
 /// With nothing to compare there is nothing to press.
 #[gpui::test]
 fn check_the_whole_library_is_off_beside_nothing_to_compare(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let _device = Device::new(true, true, true);
     let _model = Model::hand_in();
     let wire = Arc::new(Wire::default());

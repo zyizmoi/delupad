@@ -20,6 +20,12 @@ use delu_native::{AI_KEYS_LEGACY_SERVICE, AI_KEYS_SERVICE};
 
 #[gpui::test]
 fn an_update_over_each_build_reads_no_key_until_a_request(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[
+        "fake-fixture-example-access",
+        "sk-ant-fake-fixture-example-0000",
+        "sk-fake-fixture-example-0000",
+        "sk-fake-fixture-left-behind-by-beta-2-0000",
+    ]);
     for build in &BUILDS {
         let kc = Keychain::of(build);
         let on_disk = build.preferences;
@@ -316,6 +322,12 @@ fn start_over_and_check_me(
 /// a press; the press shows Turn on Delu (nothing was ever consented to), never the set-up line.
 #[gpui::test]
 fn an_update_over_a_key_saved_and_never_used_puts_it_in_use(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[
+        "fake-fixture-example-access",
+        "sk-ant-fake-fixture-example-0000",
+        "sk-fake-fixture-example-0000",
+        "sk-fake-fixture-left-behind-by-beta-2-0000",
+    ]);
     start_over_and_check_me(cx, &KEY_NEVER_USED, Some(Provider::OpenAi), false);
 }
 
@@ -324,6 +336,12 @@ fn an_update_over_a_key_saved_and_never_used_puts_it_in_use(cx: &mut TestAppCont
 /// its key (beta 1) has none in use, since only a read could say.
 #[gpui::test]
 fn every_builds_update_has_its_provider_in_use_and_check_me_works(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[
+        "fake-fixture-example-access",
+        "sk-ant-fake-fixture-example-0000",
+        "sk-fake-fixture-example-0000",
+        "sk-fake-fixture-left-behind-by-beta-2-0000",
+    ]);
     for build in &BUILDS {
         let hinted = build.name != "beta-1";
         let record: serde_json::Value =

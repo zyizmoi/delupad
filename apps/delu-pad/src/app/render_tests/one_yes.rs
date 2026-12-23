@@ -98,6 +98,7 @@ fn click(cx: &mut VisualTestContext, ws: &Entity<Workspace>, id: &'static str) {
 /// The permission goes with the key in use, not with any key.
 #[gpui::test]
 fn removing_another_providers_key_keeps_the_permission(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["o-test-1", "sk-test-000000000000"]);
     let _device = Device::new(true, true, true);
     let (ws, cx) = open_with_note(cx);
     with_key(cx, &ws);
@@ -124,6 +125,7 @@ fn removing_another_providers_key_keeps_the_permission(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn the_sheet_names_the_download_and_only_the_yes_starts_it(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let _device = Device::new(true, false, false);
     // Read what the yes saves, not the device's stand-in answer.
     crate::delu_sync::prefs::set_started_for_test(None);
@@ -173,6 +175,7 @@ fn the_sheet_names_the_download_and_only_the_yes_starts_it(cx: &mut TestAppConte
 
 #[gpui::test]
 fn files_already_here_are_not_named_or_fetched(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let _device = Device::new(true, false, true);
     let (ws, cx) = open_with_note(cx);
     with_key(cx, &ws);
@@ -184,6 +187,7 @@ fn files_already_here_are_not_named_or_fetched(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn mobile_data_waits_for_wifi_and_download_now_does_not(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let _device = Device::new(true, false, false);
     let (ws, cx) = open_with_note(cx);
     link::set_for_test(Link::Metered);
@@ -205,6 +209,7 @@ fn mobile_data_waits_for_wifi_and_download_now_does_not(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn a_connection_that_comes_back_starts_the_download(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let _device = Device::new(true, false, false);
     let (ws, cx) = open_with_note(cx);
     link::set_for_test(Link::Offline);
@@ -224,6 +229,7 @@ fn a_connection_that_comes_back_starts_the_download(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_download_that_broke_off_goes_on_by_itself(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let _device = Device::new(true, false, false);
     let (ws, cx) = open_with_note(cx);
     with_key(cx, &ws);
@@ -244,6 +250,7 @@ fn a_download_that_broke_off_goes_on_by_itself(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn switching_the_row_off_stops_the_download(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let _device = Device::new(true, false, false);
     let (ws, cx) = open_with_note(cx);
     with_key(cx, &ws);
@@ -270,6 +277,7 @@ fn switching_the_row_off_stops_the_download(cx: &mut TestAppContext) {
 /// second yes; with similar notes off the sheet names no download and nothing is fetched.
 #[gpui::test]
 fn off_stays_off(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000", "sk-test-111111111111"]);
     let _device = Device::new(true, false, false);
     let (ws, cx) = open_with_note(cx);
     with_key(cx, &ws);
@@ -320,6 +328,7 @@ fn off_stays_off(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn not_now_keeps_the_switches_off_and_a_switch_asks_again(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     // The files are here, so the agree row has similar notes to work with.
     let _device = Device::new(true, true, true);
     let (ws, cx) = open_with_note(cx);
@@ -361,6 +370,7 @@ fn not_now_keeps_the_switches_off_and_a_switch_asks_again(cx: &mut TestAppContex
 /// A Return pressed where the key was typed must never be the yes.
 #[gpui::test]
 fn return_alone_cannot_say_yes(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let _device = Device::new(true, false, false);
     let (ws, cx) = open_with_note(cx);
     with_key(cx, &ws);
@@ -458,6 +468,7 @@ fn typed_in_journal(cx: &mut TestAppContext, skipped: bool) -> usize {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_skipped_folder_is_read_only_by_hand(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     assert_eq!(typed_in_journal(cx, true), 0);
 }
 
@@ -465,23 +476,27 @@ fn a_skipped_folder_is_read_only_by_hand(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn the_same_note_is_read_when_nothing_is_skipped(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     assert_eq!(typed_in_journal(cx, false), 1);
 }
 
 /// Said once, to someone who already uses Delu and has notes in a skipped folder.
 #[gpui::test]
 fn the_skip_is_told_once_and_kept(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     the_skip_is_told(cx, true);
 }
 
 #[gpui::test]
 fn let_delu_read_takes_the_folder_off_the_list(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     the_skip_is_told(cx, false);
 }
 
 /// At 390 the line and both buttons stay on screen, the buttons big enough to tap.
 #[gpui::test]
 fn the_skip_line_fits_a_phone(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let note = |name: &str| (name.to_owned(), NOTE.to_owned());
     let (ws, cx) = open_files(cx, &[note("Parking"), note("Journal/Day")]);
     open_note(cx, &ws, "Parking");

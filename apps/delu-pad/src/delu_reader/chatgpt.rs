@@ -795,7 +795,7 @@ mod tests {
                                 .to_owned();
                             let id_token = id_token_for(&nonce, &client, subject, email);
                             let json = format!(
-                                r#"{{"access_token":"{}","refresh_token":"r-1","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct","id_token":"{id_token}"}}"#,
+                                r#"{{"access_token":"{}","refresh_token":"made-up-sign-in-refresh","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct","id_token":"{id_token}"}}"#,
                                 jwt(email)
                             );
                             format!(
@@ -881,6 +881,7 @@ mod tests {
 
     #[test]
     fn signing_in_stores_the_tokens_and_shows_the_account() {
+        let _leaks = crate::leak_check::watch(&["made-up-sign-in-refresh"]);
         let fake = Fake::start("ada@example.test", 200);
         let store = MemorySecretStore::new();
         assert_eq!(account(&store), None);
@@ -901,6 +902,7 @@ mod tests {
 
     #[test]
     fn signing_out_forgets_the_tokens_and_revokes_the_session() {
+        let _leaks = crate::leak_check::watch(&["made-up-sign-in-refresh"]);
         let fake = Fake::start("ada@example.test", 200);
         let store = MemorySecretStore::new();
         run(&fake, &store).unwrap();
@@ -965,6 +967,7 @@ mod tests {
 
     #[test]
     fn revocation_retries_a_flaky_discovery_fetch() {
+        let _leaks = crate::leak_check::watch(&["old-access"]);
         let (origin, discovery_hits, revoke_hits, server) = discovery_flake_server(2);
         let store = MemorySecretStore::new();
         super::super::bridge::drive(
@@ -984,6 +987,7 @@ mod tests {
 
     #[test]
     fn revocation_unconfirmed_when_discovery_never_answers() {
+        let _leaks = crate::leak_check::watch(&["old-access"]);
         let (origin, discovery_hits, revoke_hits, server) = discovery_flake_server(usize::MAX);
         let store = MemorySecretStore::new();
         super::super::bridge::drive(
@@ -1003,6 +1007,7 @@ mod tests {
 
     #[test]
     fn a_returning_sign_in_with_another_identity_replaces_nothing() {
+        let _leaks = crate::leak_check::watch(&["old-refresh"]);
         let fake = Fake::start_with("ada@example.test", "user-99", 200);
         let store = MemorySecretStore::new();
         // The saved account is user-42; the fake hands back user-99's ID token.
@@ -1144,6 +1149,7 @@ mod tests {
 
     #[test]
     fn a_sign_in_over_legacy_tokens_without_a_subject_replaces_them() {
+        let _leaks = crate::leak_check::watch(&["made-up-sign-in-refresh", "old-access"]);
         let fake = Fake::start_with("ada@example.test", "user-42", 200);
         let store = MemorySecretStore::new();
         // Saved before identity validation: there is no validated subject to match
@@ -1303,6 +1309,7 @@ mod tests {
 
     #[test]
     fn a_fresh_token_is_used_as_it_is() {
+        let _leaks = crate::leak_check::watch(&["fresh-access"]);
         let store = MemorySecretStore::new();
         let t = tokens("fresh-access", 3600, now_unix());
         super::super::bridge::drive(store.set(TOKENS_KEY, t.to_secret_json()));
@@ -1312,6 +1319,8 @@ mod tests {
 
     #[test]
     fn an_expired_token_is_refreshed_and_the_rotated_set_is_stored() {
+        let _leaks =
+            crate::leak_check::watch(&["new-access", "new-refresh", "old-access", "old-refresh"]);
         let store = MemorySecretStore::new();
         super::super::bridge::drive(
             store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
@@ -1336,6 +1345,7 @@ mod tests {
     /// rotated set the first saved instead of spending the old refresh token again.
     #[test]
     fn two_bearers_on_one_store_refresh_once() {
+        let _leaks = crate::leak_check::watch(&["new-access", "old-access"]);
         let store = MemorySecretStore::new();
         super::super::bridge::drive(
             store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
@@ -1396,6 +1406,7 @@ mod tests {
 
     #[test]
     fn an_unusable_refresh_token_is_cleared() {
+        let _leaks = crate::leak_check::watch(&["old-access"]);
         let store = MemorySecretStore::new();
         super::super::bridge::drive(
             store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
@@ -1410,6 +1421,7 @@ mod tests {
 
     #[test]
     fn a_refresh_from_another_identity_is_refused_and_kept_out() {
+        let _leaks = crate::leak_check::watch(&["old-access", "old-refresh"]);
         let store = MemorySecretStore::new();
         let mut saved = tokens("old-access", 10, 0);
         saved.set_identity("user-42", Some("ada@example.test".into()));
@@ -1430,6 +1442,7 @@ mod tests {
 
     #[test]
     fn the_file_lock_holds_a_refresh_until_the_other_process_is_done() {
+        let _leaks = crate::leak_check::watch(&["new-access", "old-access"]);
         let store = MemorySecretStore::new();
         super::super::bridge::drive(
             store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
@@ -1461,6 +1474,7 @@ mod tests {
 
     #[test]
     fn legacy_tokens_without_a_subject_are_not_usable_and_need_signing_in_again() {
+        let _leaks = crate::leak_check::watch(&["fresh-access"]);
         let store = MemorySecretStore::new();
         super::super::bridge::drive(store.set(
             TOKENS_KEY,
@@ -1495,6 +1509,7 @@ mod tests {
 
     #[test]
     fn a_held_refresh_lock_times_out_plainly_and_keeps_the_tokens() {
+        let _leaks = crate::leak_check::watch(&["old-access"]);
         let store = MemorySecretStore::new();
         super::super::bridge::drive(
             store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
@@ -1572,6 +1587,7 @@ mod tests {
     /// out, with nothing in use, and Settings offers Sign in.
     #[test]
     fn a_refresh_that_clears_the_tokens_clears_the_record() {
+        let _leaks = crate::leak_check::watch(&["old-access"]);
         let (secrets, _store) = secrets_holding(&tokens("old-access", 10, 0));
         let mut reader = crate::delu_settings::ReaderPrefs::default();
         reader.pick_provider(crate::delu_settings::Provider::ChatGpt);
@@ -1604,6 +1620,7 @@ mod tests {
     /// the account unusable.
     #[test]
     fn a_denied_prompt_on_the_tokens_is_unreachable_not_auth() {
+        let _leaks = crate::leak_check::watch(&["fresh-access"]);
         let flaky = Arc::new(crate::key_state::test_support::Flaky::default());
         super::super::bridge::drive(flaky.set(
             TOKENS_KEY,
@@ -1630,6 +1647,7 @@ mod tests {
     /// state. The AI is never silently off.
     #[test]
     fn the_first_request_discovers_a_beta_2_sign_in_or_its_absence() {
+        let _leaks = crate::leak_check::watch(&["fresh-access"]);
         use crate::delu_settings::{Provider, ReaderPrefs};
         let beta_2_file = || {
             let mut reader = ReaderPrefs::default();

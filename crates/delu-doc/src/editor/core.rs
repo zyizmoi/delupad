@@ -12063,6 +12063,40 @@ mod tests {
     }
 
     #[test]
+    fn typing_in_two_paragraphs_is_two_undo_steps() {
+        let mut c = doc("<title>T</title><p></p><p></p>");
+        let (one, two) = (id(&c, 1), id(&c, 2));
+        let words = |c: &Core| [one, two].map(|b| c.text_of(b).unwrap().text.clone());
+        c.sel = Selection::caret(Pos::new(one, 0));
+        typed(&mut c, "first");
+        c.sel = Selection::caret(Pos::new(two, 0));
+        typed(&mut c, "second");
+        assert!(c.undo());
+        assert_eq!(words(&c), ["first", ""]);
+        assert!(c.undo());
+        assert_eq!(words(&c), ["", ""]);
+    }
+
+    #[test]
+    fn typing_after_a_pause_is_its_own_undo_step() {
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "before");
+        // the writer stops: the last keystroke is as old as the pause that ends a step
+        let last = c.last_edit.as_mut().expect("the last keystroke");
+        last.1 = last
+            .1
+            .checked_sub(Duration::from_millis(700))
+            .expect("a moment before now");
+        typed(&mut c, " after");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "before");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "");
+    }
+
+    #[test]
     fn markdown_block_triggers() {
         let cases = [
             ("- ", "<ul>\n  <li></li>\n</ul>"),
