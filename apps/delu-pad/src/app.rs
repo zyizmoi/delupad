@@ -1492,6 +1492,16 @@ pub struct Workspace {
     /// Held back by a failed save: runs after 重试 succeeds or 放弃修改.
     pub(crate) after_save: Option<AfterSave>,
     pub(crate) editor_sub: Option<Subscription>,
+    /// The title of the open note as the person found it, which its file is named from. A title typed
+    /// past it renames nothing until they are done with it (`title_rename.rs`).
+    pub(crate) title_was: String,
+    /// The open note's editor has the keys and the caret is in its title.
+    pub(crate) title_typing: bool,
+    /// The open editor's caret and focus moves, for `title_typing`.
+    pub(crate) title_subs: Vec<Subscription>,
+    /// A note a delete is about to show: it opens without the caret, so no key reaches a note the
+    /// person did not choose.
+    open_unfocused: Option<String>,
     /// Delu (src/delu_reader/).
     pub(crate) reader: crate::delu_reader::DeluReader,
     /// The idea graph of the open library (delu_graph/).
@@ -1953,6 +1963,7 @@ impl Workspace {
                     this.library_task = None;
                     this.library_wake = None;
                 }
+                this.finish_title(cx);
                 // A rename or move still on its way is made before the app goes.
                 if !this.store.file_task_busy() {
                     this.settle_tree_writes(cx);
@@ -1968,6 +1979,10 @@ impl Workspace {
                     && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc)
                 {
                     crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
+                }
+                // The rename the last save asked for.
+                if !this.store.file_task_busy() {
+                    this.settle_tree_writes(cx);
                 }
                 // What was written last stays a version, as when the page is left (#488).
                 if !this.unsaved
@@ -2192,6 +2207,10 @@ impl Workspace {
             autosave: None,
             after_save: None,
             editor_sub: None,
+            title_was: String::new(),
+            title_typing: false,
+            title_subs: Vec::new(),
+            open_unfocused: None,
             reader: crate::delu_reader::DeluReader::new(cx),
             graph: cx.new(|_| crate::delu_graph::GraphModel::new()),
             gx: Default::default(),
@@ -2789,6 +2808,7 @@ impl Workspace {
                 }
                 w.entries.set(entries);
                 w.sort();
+                w.take_outside_title(cx);
                 w.refresh_refusals(cx);
                 w.share_listed(cx);
                 cx.notify();
@@ -3089,6 +3109,9 @@ impl Workspace {
         // 阅读位置: remember where the document being left was, before the
         // editor is swapped out.
         self.remember_scroll(cx);
+        if self.current.as_deref() != Some(id) && self.finish_title(cx) {
+            self.autosave(cx);
+        }
         // A folder with a 正文 opens as that document (#357).
         if let Some(note) = self
             .entries
@@ -3184,7 +3207,7 @@ impl Workspace {
             Some(r) => r.and_then(|read| self.store.finish_markdown_load(id, read, shared)),
             None => self.store.load_for_edit(id, shared),
         };
-        let doc = match loaded {
+        let mut doc = match loaded {
             Ok(d) => d,
             Err(e) => {
                 if e.downcast_ref::<delu_doc::not_utf8::NotUtf8>().is_some() {
@@ -3206,6 +3229,18 @@ impl Workspace {
                 return false;
             }
         };
+        // What the file is named from, as another window showing the note has it. Letters typed past
+        // it before the app was ended come back into the title.
+        let title_was = Self::other_workspaces(cx)
+            .iter()
+            .find_map(|w| {
+                let w = w.read(cx);
+                (w.current.as_deref() == Some(id)).then(|| w.title_was.clone())
+            })
+            .unwrap_or_else(|| doc.title.text.clone());
+        if let Ok(Some(typed)) = self.store.with(Some(id), |s| Ok(s.title_draft(id))) {
+            doc.title = crate::model::RichText::plain(typed);
+        }
         // The row's own state (width, Markdown, dates, pin, reading) reaches the editor in
         // `bind_open_note`, once the note is the open one.
         let editor =
@@ -3390,12 +3425,15 @@ impl Workspace {
         // is Android IME input only: desktop, web and a hardware keyboard keep the
         // launch focus, and a warm resume never reopens the note, so the focus it left
         // (keyboard up or down) is exactly the focus it finds.
-        if Self::open_focuses_editor(
-            launch_restore,
-            self.search_open,
-            cfg!(target_os = "android"),
-            cfg!(target_os = "ios"),
-        ) {
+        let unfocused = self.open_unfocused.take().is_some_and(|n| n == id);
+        if !unfocused
+            && Self::open_focuses_editor(
+                launch_restore,
+                self.search_open,
+                cfg!(target_os = "android"),
+                cfg!(target_os = "ios"),
+            )
+        {
             let f = editor.read(cx).focus.clone();
             window.focus(&f, cx);
         }
@@ -3409,6 +3447,8 @@ impl Workspace {
             self.forget_loaded(previous, cx);
         }
         self.drop_restore_undo(cx);
+        self.title_was = title_was;
+        self.watch_title(&editor, window, cx);
         self.editor = Some(editor);
         // Another note starts its panel at the top (review Low): the previous
         // note's panel scroll and preview do not carry over. Back/Forward apply
@@ -3661,6 +3701,10 @@ impl Workspace {
         if self.store.file_task_busy() || self.file_history.busy {
             return;
         }
+        // A title half typed renames its file first: the delete then finds it where it is.
+        if self.finish_title(cx) {
+            self.flush(cx);
+        }
         let later = ids.to_vec();
         if self.after_tree_writes(move |w, window, cx| w.delete_docs(&later, window, cx)) {
             return;
@@ -3864,6 +3908,17 @@ impl Workspace {
                     let view = w.view;
                     match neighbour_after_delete(&w.entries, was_at) {
                         Some(next) => {
+                            // Shown, never typed in: a tap or a click gives it the caret.
+                            w.open_unfocused = Some(
+                                w.entries
+                                    .iter()
+                                    .find(|e| e.id == next)
+                                    .and_then(|e| e.note.clone())
+                                    .unwrap_or_else(|| next.clone()),
+                            );
+                            if !keys {
+                                window.focus(&w.focus, cx);
+                            }
                             w.open_beside(&next, keys, window, cx);
                             // Only a document keeps the view: a folder page opened by
                             // `open_beside` would be left blank under the doc view.
@@ -4044,6 +4099,9 @@ impl Workspace {
             if self.view == View::Doc {
                 self.remember_scroll(cx);
             }
+            if self.finish_title(cx) {
+                self.autosave(cx);
+            }
             self.gx.note_connections = false;
             self.outline_sheet = false;
             self.doc_sheet = None;
@@ -4198,6 +4256,8 @@ impl Workspace {
             .iter()
             .find(|e| e.id == r.id)
             .map(|e| e.title.trim().to_string());
+        // An empty name renames nothing: the row keeps the one it had.
+        let commit = commit && !title.is_empty();
         if let Some(key) = crate::shared_store::top_of_row(&r.id) {
             if commit && old.is_some_and(|o| o != title) {
                 self.rename_folder_top(key, &title, window, cx);
@@ -4329,6 +4389,7 @@ impl Workspace {
         }
         let core = editor.read(cx).core.clone();
         let twins = self.store.twin_ids(&id);
+        let (title_was, title_typing) = (self.title_was.clone(), self.title_typing);
         for peer in peers {
             peer.update(cx, |e, cx| e.receive_document(&core, cx));
         }
@@ -4356,6 +4417,9 @@ impl Workspace {
                 {
                     ws.unsaved = true;
                     ws.edits += 1;
+                    // A sibling's save waits for the title too.
+                    ws.title_was = title_was.clone();
+                    ws.title_typing = title_typing;
                 }
                 cx.notify();
             });
@@ -4657,8 +4721,15 @@ impl Workspace {
         let install = |w: &mut Self, cx: &mut Context<Self>| {
             if let Some(p) = &mut w.preview {
                 p.core = core.clone();
-            } else if let Some(ed) = &w.editor {
+            } else if let Some(ed) = w.editor.clone() {
+                // A title typed and not yet the file's name stays in the title.
+                let typed =
+                    Some(ed.read(cx).core.doc.title.text.clone()).filter(|t| *t != w.title_was);
                 ed.update(cx, |e, cx| e.receive_markdown(&core, cx));
+                w.title_was = core.doc.title.text.clone();
+                if let Some(typed) = typed {
+                    ed.update(cx, |e, cx| e.set_title(&typed, cx));
+                }
             }
             // Its file is text again: the refusal's read-only goes (§4.4).
             w.forget_refused(id);
@@ -4838,8 +4909,14 @@ impl Workspace {
         let Some(ed) = self.editor.clone() else {
             return false;
         };
-        let doc = ed.read(cx).core.doc.clone();
+        let mut doc = ed.read(cx).core.doc.clone();
         let got = self.store.with(Some(id), |s| {
+            // A title half typed is no part of the text being merged: `adopt_external` keeps it.
+            if s.is_markdown(id)
+                && let Ok(title) = s.file_title(id)
+            {
+                doc.title = crate::model::RichText::plain(title);
+            }
             Ok((
                 s.is_markdown(id),
                 s.baseline_text(id),
@@ -4955,6 +5032,8 @@ impl Workspace {
         // Also on the busy branch below: a reply's draft needs no library lock.
         self.reader_keep_drafts(cx);
         if cx.try_global::<DataRemoved>().is_none() {
+            // In the background the app may be ended without a word: a title being typed is done.
+            self.finish_title(cx);
             if !self.store.file_task_busy() && !self.tree_writes_pending() {
                 self.flush(cx);
             } else if self.unsaved {
@@ -5119,11 +5198,15 @@ impl Workspace {
             delu_doc::markdown::wiki_links(doc),
         );
         let landed_edits = self.edits;
+        let (was, typing) = (self.title_was.clone(), self.title_typing);
         match self
             .store
-            .with(Some(&id), |s| s.save_editor_naming_later(&id, doc))
+            .with(Some(&id), |s| s.save_editor_titled(&id, doc, &was, typing))
         {
             Ok((meta, name_due)) => {
+                if !typing {
+                    self.title_saved(&id, &parts.0);
+                }
                 self.saved_ok(id.clone(), Some(ed), meta, name_due, parts, true, cx);
                 self.discard_pause_copies(&id, landed_edits);
             }
@@ -5225,6 +5308,8 @@ impl Workspace {
             );
             return false;
         }
+        // What replaces the note leaves it: its title is done.
+        self.finish_title(cx);
         if self.flush(cx) {
             return true;
         }
@@ -5291,8 +5376,14 @@ impl Workspace {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
-        // Closing and quitting are leaving: the comment's field goes too.
-        if self.flush(cx) && self.reader_submit_editing(cx) {
+        // Closing and quitting are leaving: the comment's field goes too, and the title is done.
+        self.finish_title(cx);
+        let saved = self.flush(cx);
+        // The rename that save asked for is made before the window goes.
+        if saved && !self.store.file_task_busy() {
+            self.settle_tree_writes(cx);
+        }
+        if saved && self.reader_submit_editing(cx) {
             self.reader_end_undos(cx);
             self.close_agreed_at = Some(self.edits);
             return true;

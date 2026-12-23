@@ -210,6 +210,7 @@ mod sidebar_model;
 mod startup;
 mod theme;
 mod themes;
+mod title_rename;
 mod transfer;
 mod trash;
 mod tree;

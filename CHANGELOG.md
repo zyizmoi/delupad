@@ -40,6 +40,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **A half-typed title no longer renames the file.** The file is renamed once, when you are done
+  with the title: press Enter, tap the text, open another note or leave the app. An empty title
+  leaves the name as it was, and so does an empty name typed in the sidebar.
+- **Deleting a note shows the next one without the cursor in it**, so the next key you press
+  cannot change a note you did not choose.
+- **A note renamed outside Delupad while it is open keeps its new name.**
 - **On a phone, the app fits the screen again after you turn it.** Leaving Delupad in
   landscape and coming back upright drew it in the top half of the screen, over black.
 - **On a phone, a tap right after a flick counts.** At the top or end of a page, a tap a
