@@ -133,7 +133,7 @@ impl World {
         self.files(device).contains_key(path)
     }
 
-    fn report(&mut self, device: usize) -> RoundReport {
+    pub(super) fn report(&mut self, device: usize) -> RoundReport {
         self.with(device, |e| futures::executor::block_on(e.sync_round()))
             .expect("a round")
     }

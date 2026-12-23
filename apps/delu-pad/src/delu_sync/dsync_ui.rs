@@ -19,7 +19,7 @@ use delu_sync::client::{Client, ClientConfig, DeviceIdentity, RemovedDevice};
 use gpui::*;
 
 use super::dsync::{DeluFailure, EngineCall, Ports, Replaced, ServerDevice};
-use super::model::{Item, ItemKind, Status};
+use super::model::{CardLine, Item, ItemKind, Status};
 #[cfg(not(target_family = "wasm"))]
 use super::native::{shared_secrets, shared_secrets_if_opened};
 use super::prefs;
@@ -264,13 +264,13 @@ fn stop_row(title: String, desc: Option<SharedString>, buttons: Vec<AnyElement>)
     }
 }
 
-/// The line saying notes may have come back, with the × that puts it away for
-/// good (DESIGN.md §7, Banners: said once, dismissible).
-fn came_back_row(cx: &mut Context<Workspace>) -> AnyElement {
+/// The card's line about the last round that had something to say, with the ×
+/// that puts it away (DESIGN.md §7, Banners: said once, dismissible).
+fn card_line_row(line: &CardLine, cx: &mut Context<Workspace>) -> AnyElement {
     let phone = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
     let hide = div()
-        .id("delu-came-back-hide")
-        .debug_selector(|| "delu-came-back-hide".into())
+        .id("delu-line-hide")
+        .debug_selector(|| "delu-line-hide".into())
         .role(Role::Button)
         .aria_label("Hide this line")
         .flex_none()
@@ -283,11 +283,11 @@ fn came_back_row(cx: &mut Context<Workspace>) -> AnyElement {
         .text_color(delu::color(Token::Ink3))
         .child("\u{d7}")
         .on_click(cx.listener(|_, _, _, cx| {
-            let _ = prefs::update(|p| p.delu_came_back = false);
+            let _ = prefs::update(|p| p.delu_line = None);
             cx.refresh_windows();
         }));
     crate::settings::row_named(
-        super::model::CAME_BACK,
+        line.sentence(),
         None,
         crate::design::focus::focusable(hide, 6.),
         "sync-row-title",
@@ -442,7 +442,11 @@ impl Workspace {
         let root = self.sync_library_root();
         let on_here = root.as_deref().is_some_and(|r| enabled_for_root(&p, r));
         let host = p.delu_host();
-        let came_back = (on_here && p.delu_came_back).then(|| came_back_row(cx));
+        let said = p
+            .delu_line
+            .as_ref()
+            .filter(|_| on_here)
+            .map(|line| card_line_row(line, cx));
         let ui = cx.global::<SyncUi>();
         let (sheet, advanced_open, editing_secret) =
             (ui.sheet, ui.advanced_open, ui.editing_secret);
@@ -482,7 +486,7 @@ impl Workspace {
             crate::settings::switch("delu-sync-enabled", on_here)
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_toggle(cx))),
         ));
-        rows.extend(came_back);
+        rows.extend(said);
         if ui.sheet == DeluSheet::None
             && let Some(err) = &ui.delu_error
         {
@@ -559,7 +563,11 @@ impl Workspace {
             let busy = self.sync.native.delu_running || self.git_running();
             // What else there is to press, under Sync now.
             let extra = match &stop {
-                Some(DeluFailure::UncheckedKey | DeluFailure::UnsignedChange) => Some(
+                Some(
+                    DeluFailure::UncheckedKey
+                    | DeluFailure::UnsignedChange
+                    | DeluFailure::RootRefused,
+                ) => Some(
                     Button::outline("delu-start-over")
                         .debug_name("delu-start-over")
                         .sized(ButtonSize::Sm)
@@ -614,7 +622,9 @@ impl Workspace {
                                     if matches!(
                                         w.dsync_stop(),
                                         Some(
-                                            DeluFailure::UncheckedKey | DeluFailure::UnsignedChange
+                                            DeluFailure::UncheckedKey
+                                                | DeluFailure::UnsignedChange
+                                                | DeluFailure::RootRefused
                                         )
                                     ) {
                                         w.sync.native.delu_stopped = false;
@@ -1862,7 +1872,7 @@ impl Workspace {
         let _ = prefs::update(|p| {
             p.delu_enabled = false;
             p.delu_stop = None;
-            p.delu_came_back = false;
+            p.delu_line = None;
         });
         self.sync.native.delu_failed = None;
         self.sync.native.delu_stopped = false;
@@ -2845,8 +2855,14 @@ impl Workspace {
         }
         match result {
             Ok(report) => {
-                if report.came_back {
-                    let _ = prefs::update(|q| q.delu_came_back = true);
+                if !report.missing.is_empty() {
+                    crate::logging::write(&format!(
+                        "Delu Sync, missing on the server: {}",
+                        report.missing.join(", ")
+                    ));
+                }
+                if let Some(line) = CardLine::of(&report) {
+                    let _ = prefs::update(|q| q.delu_line = Some(line));
                     cx.refresh_windows();
                 }
                 let unknown = report.stopped_unknown_version;
@@ -2981,6 +2997,7 @@ impl Workspace {
                         | DeluFailure::UnknownDevice
                         | DeluFailure::UncheckedKey
                         | DeluFailure::UnsignedChange
+                        | DeluFailure::RootRefused
                         | DeluFailure::LeftOut
                         | DeluFailure::NewSigner
                 ) {

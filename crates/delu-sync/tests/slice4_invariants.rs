@@ -2921,6 +2921,7 @@ fn n9_fold_memory_budget_at_reference_size() {
         parent_hashes: BTreeMap::new(),
         files,
         roster: vec![],
+        kept_earlier: Vec::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(format!("{:026}", 0), GraphManifest::from_snapshot(snap));
@@ -4663,6 +4664,7 @@ fn rm8_merge_parents_taken_in_id_order() {
         parent_hashes: BTreeMap::new(),
         files: f,
         roster: vec![],
+        kept_earlier: Vec::new(),
         extra: serde_json::Map::new(),
     };
     let mut graph: BTreeMap<String, GraphManifest> = BTreeMap::new();

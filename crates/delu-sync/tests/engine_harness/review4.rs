@@ -12,6 +12,17 @@ impl World {
     /// Seals `plaintext` with `by`'s key, signs it and sends it, as a changed
     /// client of that device can.
     fn send_by_hand(&mut self, by: usize, blob: BlobId, kind: Kind, plaintext: &[u8]) {
+        assert!(self.try_send_by_hand(by, blob, kind, plaintext), "refused");
+    }
+
+    /// [`Self::send_by_hand`], saying whether the server took it.
+    pub(super) fn try_send_by_hand(
+        &mut self,
+        by: usize,
+        blob: BlobId,
+        kind: Kind,
+        plaintext: &[u8],
+    ) -> bool {
         let session = self.session(by);
         let mut rng = self.rng();
         let sealed = seal(
@@ -27,7 +38,7 @@ impl World {
         let (sealed, _) =
             sign_change(&session.identity.signing, self.vault_id, blob, sealed).expect("signed");
         let now = *self.h.clock.now.lock().unwrap();
-        raw_put(
+        let status = raw_put_status(
             &self.h,
             &session.identity,
             self.vault_id,
@@ -35,9 +46,10 @@ impl World {
             &sealed,
             now,
         );
+        (200..300).contains(&status)
     }
 
-    fn hash_hex(&self, blob: BlobId) -> String {
+    pub(super) fn hash_hex(&self, blob: BlobId) -> String {
         let bytes = self.h.stored_blob(&self.vault_id, &blob);
         let signed = verify_change(&bytes, self.vault_id, blob).expect("signed");
         delu_crypt::sha256_hex(signed.envelope)
@@ -89,6 +101,7 @@ fn a_summary_that_only_names_a_change_does_not_count_as_having_seen_it() {
         ]),
         files,
         roster,
+        kept_earlier: Vec::new(),
         extra: serde_json::Map::new(),
     };
     w.send_by_hand(
@@ -161,10 +174,10 @@ fn a_round_cut_off_does_not_leave_a_base_the_new_history_never_saw() {
     let second_file = new[1];
     let change = *new.last().expect("a manifest");
 
-    w.h.server.lock().unwrap().served.push((second_file, None));
+    w.h.server.lock().unwrap().broken.push(second_file);
     assert!(w.round(2).is_err(), "the second file does not arrive");
     assert!(w.read(2, "a.md").contains("from the desk"));
-    w.h.server.lock().unwrap().served.clear();
+    w.h.server.lock().unwrap().broken.clear();
 
     w.h.server.lock().unwrap().hidden_rows.push(change);
     w.write(0, "other.md", "other\n");
@@ -229,28 +242,30 @@ fn merge_and_sync_leaves_an_offline_device_the_line_a_removed_device_cut() {
     );
 }
 
-/// Limit 7 goes further than it says: what a removed device writes on a
-/// restored server is carried into the new history by Merge and sync.
+/// What a removed device writes on a restored server is carried into the new
+/// history by Merge and sync (limit 7): the server cannot show which side of
+/// the removal it wrote it on. Nothing of ours is replaced, and it is said.
 #[test]
-fn merge_and_sync_carries_nothing_a_removed_device_wrote_after_its_removal() {
+fn merge_and_sync_keeps_what_a_removed_device_wrote_and_says_so() {
     let mut w = World::new(2);
     w.write(0, "top.md", "start\n");
     w.round(0).expect("sends");
     w.round(1).expect("reads");
     let backup = w.h.backup();
     w.remove(0, 1).expect("removed");
+    w.write(0, "top.md", "start\nmine, after the removal\n");
     w.round(0).expect("on the new history");
     w.h.restore(&backup);
     w.write(1, "after.md", "written after the removal\n");
+    w.write(1, "top.md", "start\ntheirs\n");
     w.round(1).expect("the restored server lets it write");
     assert!(matches!(w.round(0), Err(EngineError::Rollback)));
     w.merge(0).expect("merge");
+    assert!(w.report(0).came_back, "not said");
     w.settle(&[0]).expect("settles");
-    assert!(
-        !w.all_text(0).contains("written after the removal"),
-        "the removed device's words arrived: {:?}",
-        w.all_text(0)
-    );
+    let all = w.all_text(0);
+    assert!(all.contains("written after the removal"), "{all:?}");
+    assert!(all.contains("mine, after the removal"), "{all:?}");
 }
 
 /// One manifest nobody can read, sent by the device before it is removed,
@@ -264,7 +279,8 @@ fn a_device_cannot_make_itself_impossible_to_remove() {
         Kind::Manifest,
         b"not a manifest",
     );
-    assert!(w.round(0).is_err());
+    assert!(w.report(0).unread, "left out, and said");
+    assert!(!w.report(0).unread, "said once");
     let gone = w.removed(1);
     let result = w.with(0, |e| {
         futures::executor::block_on(e.remove_devices(&[gone]))
@@ -345,4 +361,166 @@ fn a_device_shown_a_removal_by_the_removed_one_can_get_back() {
     assert!(matches!(w.round(2), Err(EngineError::Rollback)));
     let merged = w.merge(2);
     assert!(merged.is_ok(), "the tablet is stuck: {merged:?}");
+}
+
+/// The same with a device list: one that is no envelope at all, and one that
+/// does not open. Neither stops the removal or the devices that follow it.
+#[test]
+fn a_device_list_nobody_can_read_stops_neither_the_removal_nor_the_others() {
+    let mut w = World::new(3);
+    w.write(0, "top.md", "start\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    w.inject(&vec![(
+        BlobId::from_bytes([79; 16]),
+        Kind::SnapshotManifest.byte(),
+        b"not an envelope".to_vec(),
+    )]);
+    // One properly signed and sealed, holding no list, from the device itself.
+    w.send_by_hand(
+        1,
+        BlobId::from_bytes([80; 16]),
+        Kind::SnapshotManifest,
+        b"not a manifest",
+    );
+    w.remove(0, 1).expect("removed");
+    w.write(0, "top.md", "start\nafter\n");
+    w.round(0).expect("sends");
+    w.round(2).expect("follows");
+    assert!(w.read(2, "top.md").contains("after"));
+}
+
+/// A change that could not be read is left out, not given up on: it is read
+/// again when the list of devices changes, with no new change needed. What was
+/// written here in the meantime is kept beside it, not over it.
+#[test]
+fn a_change_left_out_is_read_again_when_the_devices_change() {
+    let mut w = World::new(2);
+    w.write(0, "top.md", "start\n");
+    w.round(0).expect("sends");
+    w.round(1).expect("reads");
+    w.write(0, "top.md", "start\nfrom the laptop\n");
+    w.round(0).expect("sends");
+    let change = w.rows_after(0).last().expect("a row").1;
+    {
+        let mut server = w.h.server.lock().unwrap();
+        server.served.push((change, Some(b"spoiled".to_vec())));
+        server.bend = Some(Bend::Spoil);
+    }
+    w.write(1, "top.md", "start\nfrom the phone\n");
+    assert!(w.report(1).unread, "not said");
+    // Its own change comes back in the feed, which is something new.
+    w.round(1).expect("still spoiled");
+    {
+        let mut server = w.h.server.lock().unwrap();
+        server.served.clear();
+        server.bend = None;
+    }
+    w.round(1).expect("nothing new");
+    assert!(!w.read(1, "top.md").contains("from the laptop"));
+    w.add(0);
+    w.round(0).expect("lists the new device");
+    w.round(1).expect("reads it now");
+    let all = w.all_text(1);
+    assert!(all.contains("from the laptop"), "{all:?}");
+    assert!(all.contains("from the phone"), "{all:?}");
+    w.settle(&[0, 1]).expect("settles");
+    let all = w.all_text(0);
+    assert!(all.contains("from the laptop"), "{all:?}");
+    assert!(all.contains("from the phone"), "{all:?}");
+}
+
+/// The third device writes a line a second time, and the removed device cuts
+/// one of the two. Each line is in the note that is left, but not as often.
+#[test]
+fn a_line_written_twice_and_cut_once_is_put_back() {
+    let mut w = World::new(3);
+    w.write(0, "top.md", "- milk\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(2, "top.md", "- milk\n- milk\n");
+        w.round(2).expect("sends");
+        w.round(1).expect("reads");
+        w.write(1, "top.md", "- milk\n");
+        w.round(1).expect("cuts");
+        w.round(2).expect("takes the cut");
+    });
+    w.inject_before_removal(&fork, &rows);
+    assert!(w.report(2).came_back);
+    assert!(
+        w.all_text(2).contains("- milk\n- milk\n"),
+        "{:?}",
+        w.all_text(2)
+    );
+}
+
+/// The one time both texts show though nobody did wrong: a removed device's
+/// summary that a device has not seen, over a file that changed since. It
+/// happens once. A restart (every round here starts from what was stored), and a
+/// second removal heard with the first or after it, add no further copy.
+#[test]
+fn both_texts_are_kept_once_however_often_it_is_looked_at_again() {
+    for two_at_once in [false, true] {
+        let mut w = World::new(3);
+        w.write(0, "top.md", "before\n");
+        for device in [0, 1, 2] {
+            w.round(device).expect("shared");
+        }
+        w.write(0, "top.md", "after\n");
+        w.round(0).expect("sends");
+        w.round(1).expect("reads");
+        let phone = w.saved_state(1);
+        let head = phone["head"].as_str().expect("a head").to_owned();
+        let summary = SnapshotManifest {
+            v: delu_sync::manifest::MANIFEST_VERSION,
+            key_epoch: 1,
+            at: NOW,
+            device: w.fingerprint(1),
+            device_name: "Phone".into(),
+            parent_hashes: BTreeMap::from([(
+                head.clone(),
+                w.hash_hex(head.parse().expect("an id")),
+            )]),
+            parents: vec![head],
+            files: serde_json::from_value(phone["snapshot"].clone()).expect("files"),
+            roster: serde_json::from_value(phone["roster"].clone()).expect("roster"),
+            kept_earlier: Vec::new(),
+            extra: serde_json::Map::new(),
+        };
+        w.send_by_hand(
+            1,
+            BlobId::from_bytes([77; 16]),
+            Kind::SnapshotManifest,
+            &summary.encode(),
+        );
+        let third = w.add(0);
+        w.remove(0, 1).expect("removed");
+        if two_at_once {
+            w.remove(0, third).expect("removed");
+        }
+
+        assert!(w.report(2).came_back);
+        let once = |w: &World| {
+            let all = w.all_text(2);
+            (all.matches("before").count(), all.matches("after").count())
+        };
+        assert_eq!(once(&w), (1, 1), "{:?}", w.all_text(2));
+        let kept = w.all_text(2);
+        for device in [2, 0, 2, 0] {
+            w.round(device).expect("rounds");
+        }
+        if !two_at_once {
+            w.remove(0, third).expect("removed");
+        }
+        for device in [2, 2, 0] {
+            w.round(device).expect("rounds");
+        }
+        assert_eq!(w.all_text(2), kept, "{two_at_once}");
+        assert_eq!(w.all_text(0), kept, "{two_at_once}");
+    }
 }

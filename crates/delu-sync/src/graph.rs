@@ -148,11 +148,25 @@ pub(crate) struct SeenWalk {
     asked: BTreeSet<(String, [u8; 32])>,
     /// Nothing was synced, so there is nothing to have seen.
     nothing: bool,
+    /// Devices since removed.
+    removed: BTreeSet<[u8; 16]>,
+    /// Each file this device last synced, by hash.
+    held: BTreeMap<String, String>,
+    /// Summaries that were not followed.
+    refused: BTreeSet<String>,
 }
 
 impl SeenWalk {
-    pub(crate) fn new(root: &GraphManifest, synced: &[(String, [u8; 32])]) -> Self {
+    pub(crate) fn new(
+        root: &GraphManifest,
+        synced: &[(String, [u8; 32])],
+        removed: &BTreeSet<[u8; 16]>,
+        held: BTreeMap<String, String>,
+    ) -> Self {
         let mut walk = Self {
+            removed: removed.clone(),
+            held,
+            refused: BTreeSet::new(),
             wanted: synced.iter().cloned().collect(),
             queue: VecDeque::new(),
             asked: BTreeSet::new(),
@@ -185,9 +199,23 @@ impl SeenWalk {
     }
 
     /// Takes the manifest asked for. One that is not what it was named as
-    /// leads nowhere.
-    pub(crate) fn read(&mut self, named: [u8; 32], node: &GraphManifest) {
-        if node.hash == named {
+    /// leads nowhere. Neither does a summary signed by a device since removed
+    /// that lacks a file as this device last synced it: its files need not come
+    /// from the changes it names, so naming them proves nothing. A change on
+    /// top of others has to be folded on them, and is followed.
+    pub(crate) fn read(&mut self, id: &str, named: [u8; 32], node: &GraphManifest) {
+        let claimed = node.snapshot.as_ref().is_some_and(|snapshot| {
+            self.removed.contains(&node.signer)
+                && !self.held.iter().all(|(path, hash)| {
+                    snapshot
+                        .files
+                        .get(path)
+                        .is_some_and(|entry| entry.h == *hash)
+                })
+        });
+        if claimed {
+            self.refused.insert(id.to_owned());
+        } else if node.hash == named {
             self.follow(node);
         }
     }
@@ -198,9 +226,16 @@ impl SeenWalk {
     }
 
     /// Every manifest the walk was led to: once it has run out without
-    /// reaching every head, all the new history was made from.
+    /// reaching every head, all the new history was made from. A summary not
+    /// followed is left out, so that what it names is still looked at for this
+    /// device's own words.
     pub(crate) fn reached(&self) -> BTreeSet<String> {
-        self.asked.iter().map(|(id, _)| id.clone()).collect()
+        self.asked
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|id| !self.refused.contains(*id))
+            .cloned()
+            .collect()
     }
 }
 
@@ -248,6 +283,70 @@ fn entry_map_eq(a: &BTreeMap<String, ManifestEntry>, b: &BTreeMap<String, Manife
     a.len() == b.len()
         && a.iter()
             .all(|(path, entry)| b.get(path).is_some_and(|other| entry_eq(entry, other)))
+}
+
+/// Takes out of `graph` every change that cannot be folded: one naming a change
+/// in `gone`, one in a cycle or built on one, and, once the whole feed has been
+/// read (`whole`), a change on top of one that is not there. Each id taken out
+/// joins `gone`, so what is built on it goes too.
+pub(crate) fn drop_unfoldable(
+    graph: &mut BTreeMap<String, GraphManifest>,
+    gone: &mut BTreeSet<String>,
+    whole: bool,
+) {
+    loop {
+        let mut bad: Vec<String> = graph
+            .iter()
+            .filter(|(_, node)| {
+                node.parents.iter().any(|parent| {
+                    gone.contains(parent)
+                        || (whole && node.snapshot.is_none() && !graph.contains_key(parent))
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if bad.is_empty() {
+            bad = in_cycles(graph);
+        }
+        if bad.is_empty() {
+            return;
+        }
+        for id in bad {
+            graph.remove(&id);
+            gone.insert(id);
+        }
+    }
+}
+
+/// The ids no parent-before-child order can reach: a cycle and all on it.
+fn in_cycles(graph: &BTreeMap<String, GraphManifest>) -> Vec<String> {
+    let mut waiting: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (id, node) in graph {
+        let mut count = 0;
+        for parent in node.parents.iter().filter(|p| graph.contains_key(*p)) {
+            children.entry(parent).or_default().push(id);
+            count += 1;
+        }
+        waiting.insert(id, count);
+    }
+    let mut ready: Vec<&str> = waiting
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(id, _)| *id)
+        .collect();
+    while let Some(id) = ready.pop() {
+        waiting.remove(id);
+        for child in children.get(id).into_iter().flatten() {
+            if let Some(count) = waiting.get_mut(child) {
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(child);
+                }
+            }
+        }
+    }
+    waiting.into_keys().map(str::to_string).collect()
 }
 
 /// Manifest ids in parent-before-child order (deterministic: by `at`, then id).
@@ -876,6 +975,7 @@ mod tests {
                 .map(|(p, h)| ((*p).to_string(), entry(h)))
                 .collect(),
             roster: Vec::new(),
+            kept_earlier: Vec::new(),
             extra: serde_json::Map::new(),
         })
     }
@@ -930,13 +1030,73 @@ mod tests {
             .iter()
             .map(|(id, hash)| ((*id).to_string(), [*hash; 32]))
             .collect();
-        let mut walk = SeenWalk::new(root, &synced);
+        let mut walk = SeenWalk::new(root, &synced, &BTreeSet::new(), BTreeMap::new());
         while let Some((id, named)) = walk.ask() {
             if let Some(node) = served.get(id.as_str()) {
-                walk.read(named, node);
+                walk.read(&id, named, node);
             }
         }
         walk.seen()
+    }
+
+    /// A change that is gone takes what is built on it, and so does a cycle.
+    /// A delta on a parent that is not there goes once the whole feed was read;
+    /// a summary stands without its parents.
+    #[test]
+    fn what_cannot_be_folded_is_left_out_with_what_is_built_on_it() {
+        let graph = || {
+            BTreeMap::from([
+                ("root".to_string(), snap(1, &[])),
+                ("on-gone".to_string(), delta(2, &["gone"], &[], &[])),
+                ("on-that".to_string(), delta(3, &["on-gone"], &[], &[])),
+                ("round".to_string(), delta(4, &["about"], &[], &[])),
+                ("about".to_string(), delta(5, &["round"], &[], &[])),
+                ("early".to_string(), delta(6, &["not-read"], &[], &[])),
+                ("good".to_string(), delta(7, &["root"], &[], &[])),
+            ])
+        };
+        for (whole, kept) in [
+            (false, &["early", "good", "root"][..]),
+            (true, &["good", "root"][..]),
+        ] {
+            let mut left = graph();
+            let mut gone = BTreeSet::from(["gone".to_string()]);
+            drop_unfoldable(&mut left, &mut gone, whole);
+            assert_eq!(left.keys().collect::<Vec<_>>(), kept, "{whole}");
+            assert!(gone.contains("on-that") && gone.contains("round"));
+            fold(&left).map(drop).unwrap_or_else(|e| {
+                assert!(!whole, "{e}");
+            });
+        }
+    }
+
+    #[test]
+    fn a_removed_devices_summary_counts_only_when_it_holds_what_was_synced() {
+        // x, then a summary by device 7 naming it, then the root.
+        let summary = |files: &[(&str, &str)]| {
+            let mut node = linked(snap(2, files), 2, &[("x", 1)]);
+            node.signer = [7; 16];
+            node
+        };
+        let root = linked(snap(3, &[]), 3, &[("y", 2)]);
+        let removed = BTreeSet::from([[7; 16]]);
+        let held = BTreeMap::from([("a.md".to_string(), "h1".to_string())]);
+        let walk_over = |node: GraphManifest| {
+            let mut walk = SeenWalk::new(&root, &[("x".into(), [1; 32])], &removed, held.clone());
+            let (id, named) = walk.ask().expect("the summary");
+            walk.read(&id, named, &node);
+            (walk.seen(), walk.reached())
+        };
+        // It holds the file as synced: following it says nothing new.
+        let (seen, _) = walk_over(summary(&[("a.md", "h1")]));
+        assert!(seen);
+        // It lacks it: naming x proves nothing, and what is under it is still
+        // looked at for this device's own words.
+        for files in [&[][..], &[("a.md", "h2")]] {
+            let (seen, reached) = walk_over(summary(files));
+            assert!(!seen);
+            assert!(!reached.contains("y"), "{reached:?}");
+        }
     }
 
     #[test]

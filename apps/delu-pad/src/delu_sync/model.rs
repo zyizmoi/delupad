@@ -157,9 +157,58 @@ pub(crate) fn outcome_sentence(
 /// press that carries on from it.
 pub(crate) const MERGE_EXPLAINED: &str = "Nothing gets deleted. Notes changed in two places keep both versions, and deleted notes may come back. If you did not restore the server, check it first.";
 
-/// The sync card's one line after a round that may have brought notes back.
-pub(crate) const CAME_BACK: &str =
-    "Some notes may have come back after a device was removed. Nothing was deleted.";
+/// The sync card's one line about what a round had to say. Saved until the
+/// person closes it; a newer one takes its place.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum CardLine {
+    /// Notes may have come back after a device was removed.
+    CameBack,
+    /// A change could not be read and was left out.
+    Unread,
+    /// The server does not have the content of some files.
+    Missing {
+        /// The name of one of them.
+        name: String,
+        /// How many there are.
+        count: usize,
+    },
+}
+
+impl CardLine {
+    /// The line `report` calls for, if any. A round with more than one thing
+    /// to say shows the one that asks most of the person.
+    pub(crate) fn of(report: &delu_sync::engine::RoundReport) -> Option<Self> {
+        if let Some(first) = report.missing.first() {
+            Some(Self::Missing {
+                name: first.rsplit('/').next().unwrap_or(first).to_owned(),
+                count: report.missing.len(),
+            })
+        } else if report.unread {
+            Some(Self::Unread)
+        } else {
+            report.came_back.then_some(Self::CameBack)
+        }
+    }
+
+    pub(crate) fn sentence(&self) -> String {
+        match self {
+            Self::CameBack => {
+                "Some notes may have come back after a device was removed. Nothing was deleted."
+                    .to_owned()
+            }
+            Self::Unread => {
+                "A change from another device could not be read, so it was left out. Your notes are unchanged."
+                    .to_owned()
+            }
+            Self::Missing { name, count: 1 } => format!(
+                "\u{201c}{name}\u{201d} is missing on your sync server, so your copy was left as it is. To send it again, save it on the device that changed it."
+            ),
+            Self::Missing { count, .. } => format!(
+                "{count} files are missing on your sync server, so your copies were left as they are. To send them again, save them on the devices that changed them."
+            ),
+        }
+    }
+}
 
 /// "A", "A and B", "A, B and C". An unnamed device is "A device".
 fn name_list(names: &[&str]) -> String {

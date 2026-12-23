@@ -1141,6 +1141,9 @@ pub(crate) enum DeluFailure {
     /// The server sent a change that no device signed, or not in these
     /// bytes. Syncing stays stopped until the person has seen to the server.
     UnsignedChange,
+    /// The server's copy to start from after a removal is not one the devices
+    /// made. Syncing stays stopped until the person has seen to the server.
+    RootRefused,
     /// Another device changed the sync key without this one. Only adding
     /// this device again gets it the new key.
     LeftOut,
@@ -1177,6 +1180,7 @@ impl DeluFailure {
             | Self::UpdateNeeded
             | Self::UncheckedKey
             | Self::UnsignedChange
+            | Self::RootRefused
             | Self::LeftOut
             | Self::NewSigner => true,
             Self::Gated
@@ -1253,6 +1257,10 @@ impl DeluFailure {
                 "Syncing stopped: your server sent a change that can't be traced to one of your devices. Your notes are unchanged. Check the server address, or ask whoever runs the server."
                     .to_owned()
             }
+            Self::RootRefused => {
+                "Syncing stopped: your server sent a copy of your library that your devices did not make. Your notes are unchanged. Check the server address, or ask whoever runs the server."
+                    .to_owned()
+            }
             Self::NewSigner => {
                 "Syncing stopped: the sync key was changed by a device this one doesn't know. Your notes are unchanged. If you added a device after restoring the server, use that device to add this one again. If you didn't, don't add it: someone else may be using your server."
                     .to_owned()
@@ -1320,7 +1328,9 @@ pub(crate) fn failure_of_client(
                 retry_after_secs: *retry_after_secs,
             },
             "storage_full" => DeluFailure::Other("Your sync server is full.".into()),
-            _ => DeluFailure::Other(format!("The server refused ({code}).")),
+            _ => DeluFailure::Other(format!(
+                "Your sync server refused the request ({code}). Your notes are unchanged. Try again later, or ask whoever runs the server."
+            )),
         },
         ClientError::Pending => DeluFailure::Expired,
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
@@ -1332,9 +1342,20 @@ pub(crate) fn failure_of_client(
         }
         ClientError::Transport(_) => DeluFailure::Unreachable,
         ClientError::Crypto(_) if recovering => DeluFailure::WrongRecoveryKey,
+        ClientError::Crypto(delu_crypt::Error::UnknownVersion(_))
+        | ClientError::Manifest(delu_sync::manifest::ManifestError::UnknownVersion(_)) => {
+            DeluFailure::UpdateNeeded
+        }
+        ClientError::BadResponse | ClientError::Crypto(_) | ClientError::Manifest(_) => {
+            DeluFailure::Other(UNREADABLE.to_owned())
+        }
         other => DeluFailure::Other(other.to_string()),
     }
 }
+
+/// For what the server sends that cannot be made sense of: the reason is in the
+/// log, not on the screen.
+const UNREADABLE: &str = "Your sync server sent something Delupad could not read. Your notes are unchanged. Try again, or ask whoever runs the server.";
 
 pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluFailure {
     use delu_sync::engine::EngineError;
@@ -1360,6 +1381,17 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
                 .into(),
         ),
         EngineError::MassDeletePaused { deletes, .. } => DeluFailure::MassDeletePaused(*deletes),
+        EngineError::RootRefused => DeluFailure::RootRefused,
+        EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))
+        | EngineError::Manifest(delu_sync::manifest::ManifestError::UnknownVersion(_)) => {
+            DeluFailure::UpdateNeeded
+        }
+        EngineError::Manifest(_)
+        | EngineError::Crypto(_)
+        | EngineError::Graph(_)
+        | EngineError::Planner(_)
+        | EngineError::MissingContent { .. }
+        | EngineError::BlobHashMismatch { .. } => DeluFailure::Other(UNREADABLE.to_owned()),
         other => DeluFailure::Other(other.to_string()),
     }
 }
@@ -1400,6 +1432,7 @@ pub(crate) fn retry_edit_at(
         | DeluFailure::UnknownDevice
         | DeluFailure::UncheckedKey
         | DeluFailure::UnsignedChange
+        | DeluFailure::RootRefused
         | DeluFailure::LeftOut
         | DeluFailure::NewSigner
         | DeluFailure::UpdateNeeded
@@ -1433,7 +1466,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_vault_id = String::new();
     p.delu_root = String::new();
     p.delu_vault_origin = String::new();
-    p.delu_came_back = false;
+    p.delu_line = None;
 }
 
 /// Deletes every sync-state key belonging to `vault_id` (cursor, scan,
@@ -3347,6 +3380,19 @@ mod flow_tests {
             assert_eq!(failure_of_engine(&unsigned), DeluFailure::UnsignedChange);
         }
         assert!(DeluFailure::UnsignedChange.needs_you());
+        // A copy the devices did not make needs the person, and what only the
+        // log can use is not put on the screen.
+        let refused = failure_of_engine(&delu_sync::engine::EngineError::RootRefused);
+        assert_eq!(refused, DeluFailure::RootRefused);
+        assert!(refused.needs_you());
+        assert_eq!(super::retry_edit_at(&refused, 0, now).0, None);
+        let garbled = failure_of_engine(&delu_sync::engine::EngineError::Client(
+            delu_sync::client::ClientError::BadResponse,
+        ));
+        assert_eq!(
+            garbled.sentence("host"),
+            "Your sync server sent something Delupad could not read. Your notes are unchanged. Try again, or ask whoever runs the server."
+        );
         for stop in [
             DeluFailure::UnknownDevice,
             DeluFailure::ServerWentBack,

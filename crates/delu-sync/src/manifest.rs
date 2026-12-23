@@ -129,6 +129,10 @@ pub struct SnapshotManifest {
     pub files: BTreeMap<String, ManifestEntry>,
     /// Full device roster (the list rotation wraps go to, §7.2).
     pub roster: Vec<RosterEntry>,
+    /// Only on the root of a new history: paths whose content the server did
+    /// not have, so `files` holds an earlier version or none (§7.2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_earlier: Vec<String>,
     /// Fields this build does not know, preserved verbatim.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -226,6 +230,7 @@ mod tests {
                 scope: "admin".into(),
                 extra: serde_json::Map::new(),
             }],
+            kept_earlier: Vec::new(),
             extra: serde_json::Map::new(),
         }
     }
@@ -245,6 +250,17 @@ mod tests {
         let decoded = SnapshotManifest::decode(&manifest.encode()).expect("decode");
         assert_eq!(decoded, manifest);
         assert_eq!(decoded.extra["future_field"]["x"], 1);
+    }
+
+    /// The paths a new history kept from earlier are read back, and a summary
+    /// with none is written as it was before there were any.
+    #[test]
+    fn kept_earlier_is_kept_and_left_out_when_empty() {
+        let plain = snapshot();
+        assert!(!String::from_utf8_lossy(&plain.encode()).contains("kept_earlier"));
+        let mut root = snapshot();
+        root.kept_earlier = vec!["gone.md".into()];
+        assert_eq!(SnapshotManifest::decode(&root.encode()), Ok(root));
     }
 
     #[test]

@@ -330,6 +330,7 @@ impl VaultSession {
             trust: std::mem::replace(&mut self.trust, keys.trust.clone()),
             removed: Vec::new(),
             listed: Vec::new(),
+            retracted: Vec::new(),
         }
     }
 
@@ -793,6 +794,86 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         }
     }
 
+    /// The removals this device only read in key records, and never made
+    /// itself (`heard/<vault>`).
+    pub(crate) async fn heard_removals(
+        &self,
+        vault_id: VaultId,
+    ) -> Result<Vec<String>, ClientError> {
+        match self.secrets.get(&secret_key(vault_id, "heard")).await? {
+            Some(value) => {
+                serde_json::from_str(value.expose()).map_err(|_| ClientError::BadResponse)
+            }
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn save_heard(&self, vault_id: VaultId, heard: &[String]) -> Result<(), ClientError> {
+        let text = serde_json::to_string(heard).map_err(|_| ClientError::BadResponse)?;
+        let key = secret_key(vault_id, "heard");
+        Ok(self.secrets.set(&key, SecretValue::new(text)).await?)
+    }
+
+    /// Records removals read in key records. Those not noted yet are marked as
+    /// only heard of.
+    pub(crate) async fn hear_removed(
+        &mut self,
+        session: &mut VaultSession,
+        gone: Vec<RemovedDevice>,
+    ) -> Result<(), ClientError> {
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let noted = self.removed_devices(session.vault_id).await?;
+        let mut heard = self.heard_removals(session.vault_id).await?;
+        let before = heard.len();
+        for device in &gone {
+            if !noted.iter().any(|d| d.fingerprint == device.fingerprint)
+                && !heard.contains(&device.fingerprint)
+            {
+                heard.push(device.fingerprint.clone());
+            }
+        }
+        if heard.len() != before {
+            self.save_heard(session.vault_id, &heard).await?;
+        }
+        self.note_removed(session, gone).await
+    }
+
+    /// Records removals the person made on this device.
+    pub(crate) async fn made_removals(
+        &mut self,
+        session: &mut VaultSession,
+        gone: Vec<RemovedDevice>,
+    ) -> Result<(), ClientError> {
+        let mut heard = self.heard_removals(session.vault_id).await?;
+        let before = heard.len();
+        heard.retain(|fp| !gone.iter().any(|d| d.fingerprint == *fp));
+        if heard.len() != before {
+            self.save_heard(session.vault_id, &heard).await?;
+        }
+        self.note_removed(session, gone).await
+    }
+
+    /// Takes back removals only heard of, in a history the server lost.
+    pub(crate) async fn unhear_removed(
+        &mut self,
+        vault_id: VaultId,
+        back: &[String],
+    ) -> Result<(), ClientError> {
+        if back.is_empty() {
+            return Ok(());
+        }
+        let mut removed = self.removed_devices(vault_id).await?;
+        removed.retain(|device| !back.contains(&device.fingerprint));
+        let text = serde_json::to_string(&removed).map_err(|_| ClientError::BadResponse)?;
+        let key = secret_key(vault_id, "removed");
+        self.secrets.set(&key, SecretValue::new(text)).await?;
+        let mut heard = self.heard_removals(vault_id).await?;
+        heard.retain(|fingerprint| !back.contains(fingerprint));
+        self.save_heard(vault_id, &heard).await
+    }
+
     /// Records removals and drops those devices from the session's list, so
     /// that no later key is wrapped to them. A removed device never comes
     /// back under the same keys: joining again makes new ones.
@@ -1011,6 +1092,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             parent_hashes: BTreeMap::new(),
             files: BTreeMap::new(),
             roster: session.roster.clone(),
+            kept_earlier: Vec::new(),
             extra: serde_json::Map::new(),
         };
         let envelope = delu_crypt::seal(

@@ -369,9 +369,10 @@ fn a_join_the_new_history_never_saw_loses_neither_line() {
     }
 }
 
-/// A manifest with its signature taken off, and one copied under another id.
+/// A manifest with its signature taken off, and one copied under another id:
+/// left out and said once, with nothing of it applied.
 #[test]
-fn a_change_no_signature_holds_for_stops_the_round() {
+fn a_change_no_signature_holds_for_is_left_out() {
     for (length_off, flip) in [
         (delu_crypt::CHANGE_TRAILER_LEN, false),
         (0, false),
@@ -393,15 +394,10 @@ fn a_change_no_signature_holds_for_stops_the_round() {
         w.inject(&vec![(BlobId::from_bytes([201; 16]), kind, bytes)]);
         w.write(1, "mine.md", "kept\n");
         let before = w.changes();
-        let result = w.round(1);
-        assert!(
-            matches!(result, Err(EngineError::UnsignedChange)),
-            "{result:?}"
-        );
-        assert_eq!(w.changes(), before, "nothing was sent");
+        assert!(w.report(1).unread, "not said");
+        assert_ne!(w.changes(), before, "its own note was not sent");
         assert!(!w.has(1, "a.md"), "nothing was applied");
-        // Refused bytes are not kept, so the next round refuses them too.
-        assert!(matches!(w.round(1), Err(EngineError::UnsignedChange)));
+        assert!(!w.report(1).unread, "said twice");
         assert_eq!(w.read(1, "mine.md"), "kept\n");
     }
 }

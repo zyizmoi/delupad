@@ -16,7 +16,7 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   scrolls along as you read. Tables are read cell by cell for now, and marks and comments are
   not read yet.
 - **Delu Sync has a way out when it stops for good** (sync is still off in the builds
-  given out). Where the server holds a change or key that none of your devices made,
+  given out). Where the server holds a key or a copy of your library that none of your devices made,
   **Start over…** beside Sync now makes a new synced copy from this device's notes.
   It says first what is deleted and what stays, deletes nothing until you have kept the
   new recovery key, and the other devices are offered **Add this device again**.
@@ -28,10 +28,15 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   library, and nothing the removed device sends afterwards is taken. What you changed or
   deleted while offline still arrives. Only after a restored or dishonest server can a
   note show both versions, appear twice or come back after you deleted it; nothing is
-  deleted, and the sync card says so once. Removing a device asks you to update Delupad first if another device runs a
-  newer version.
+  deleted, and the sync card says so once. A device that was offline for a long time can
+  keep both versions of a file after a removal too. Removing a device asks you to update
+  Delupad first if another device runs a newer version.
+- **One bad change or file no longer stops Delu Sync** (sync is still off in the builds
+  given out). A change that cannot be read is left out, and a file that is missing on your
+  sync server stays as it is on each device; the sync card says so once. A device that
+  sent such a thing can still be removed, and server errors are told in plain words.
 - **Delu Sync knows which device made each change** (sync is still off in the builds
-  given out), and syncing stops on a change that no device signed. A new device catches
+  given out), and a change that no device signed is not taken. A new device catches
   up on a long history far sooner, also on a slow connection. A library synced by a
   build from source has to be set up again, and the server updated with the app.
 

@@ -36,7 +36,8 @@ use crate::client::{
     own_roster_entry,
 };
 use crate::graph::{
-    FoldedGraph, GraphManifest, fold, merge_head_entries, reachable_from, snapshot_at,
+    FoldedGraph, GraphManifest, drop_unfoldable, fold, merge_head_entries, reachable_from,
+    snapshot_at,
 };
 use crate::manifest::{DeltaManifest, ManifestEntry, ManifestError, RosterEntry, SnapshotManifest};
 use crate::planner::{
@@ -162,6 +163,13 @@ pub enum EngineError {
         "Syncing stopped: your server sent a copy of your library that your devices did not make. Your notes are unchanged. Check the server address, or ask whoever runs the server."
     )]
     RootRefused,
+    /// The server does not hold a file's content, or holds bytes that do not
+    /// open. That path alone is left as it is (§7.2 "What cannot be read").
+    #[error("the content of {path} is missing on the server")]
+    MissingContent {
+        /// The path whose content is missing.
+        path: String,
+    },
     /// Fetched blob bytes do not hash to their manifest entry.
     #[error("blob content hash mismatch for {path}")]
     BlobHashMismatch {
@@ -297,6 +305,20 @@ pub struct SyncState {
     /// yet.
     #[serde(default)]
     pub came_back: bool,
+    /// Changes left out because they cannot be read or folded. Looked at
+    /// again when something new arrives or the devices or keys change.
+    #[serde(default)]
+    pub skipped: BTreeSet<String>,
+    /// The key and devices this one knew when it last looked at `skipped`
+    /// and `missing`.
+    #[serde(default)]
+    pub skipped_at: String,
+    /// One was newly left out, and no round has said so yet.
+    #[serde(default)]
+    pub unread: bool,
+    /// Files whose content the server did not have, each with its hash.
+    #[serde(default)]
+    pub missing: BTreeMap<String, String>,
 }
 
 impl Default for SyncState {
@@ -316,6 +338,10 @@ impl Default for SyncState {
             history: 0,
             synced: Vec::new(),
             came_back: false,
+            skipped: BTreeSet::new(),
+            skipped_at: String::new(),
+            unread: false,
+            missing: BTreeMap::new(),
         }
     }
 }
@@ -331,6 +357,8 @@ struct LastSeen {
 
 /// What one read of the change feed found.
 struct Pulled {
+    /// Something new arrived, or the devices or keys changed.
+    again: bool,
     graph: BTreeMap<String, GraphManifest>,
     /// Cursor to save.
     cursor: String,
@@ -391,6 +419,9 @@ pub struct UploadJournal {
     /// journal compacts after a state save that includes them).
     #[serde(skip)]
     pub committed_bases: Vec<(String, Option<ManifestEntry>)>,
+    /// The heads the last recorded round folded (mirror only, as above).
+    #[serde(skip)]
+    pub(crate) synced: Option<Vec<(String, String)>>,
     /// First live journal sequence (compaction start marker, FM3;
     /// mirror only, never serialized).
     #[serde(skip)]
@@ -419,6 +450,12 @@ enum JournalRecord {
     },
     /// An upload entry (start, or progress after a chunk ack).
     Upload(JournalUpload),
+    /// The heads a round folded, recorded before anything of them reaches the
+    /// base.
+    Synced {
+        /// Each head with the hex hash of its envelope.
+        heads: Vec<(String, String)>,
+    },
     /// A sealed manifest prepared and about to be PUT.
     Sealed {
         /// Its blob id.
@@ -452,6 +489,9 @@ impl UploadJournal {
                     Some(existing) => *existing = upload,
                     None => self.uploads.push(upload),
                 }
+            }
+            JournalRecord::Synced { heads } => {
+                self.synced = Some(heads);
             }
             JournalRecord::Sealed { blob } => {
                 self.sealed_manifest = Some(blob);
@@ -558,6 +598,29 @@ pub struct SkipRecord {
     pub reason: SkipReason,
 }
 
+/// Each of `heads` with the hash of its envelope, as `synced` keeps them.
+fn named_heads(graph: &BTreeMap<String, GraphManifest>, heads: &[String]) -> Vec<(String, String)> {
+    heads
+        .iter()
+        .filter_map(|id| Some((id.clone(), hex_encode(&graph.get(id)?.hash))))
+        .collect()
+}
+
+/// Whether this is one change or blob the server does not have or that cannot
+/// be opened: a problem of that change or file, never of the round. Bytes from
+/// a newer version are not: they say to update.
+fn is_unreadable(error: &EngineError) -> bool {
+    match error {
+        EngineError::Manifest(ManifestError::UnknownVersion(_))
+        | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_)) => false,
+        EngineError::UnsignedChange | EngineError::Manifest(_) | EngineError::Crypto(_) => true,
+        EngineError::Client(ClientError::Rejected { status, code, .. }) => {
+            *status == 404 && code == "not_found"
+        }
+        _ => false,
+    }
+}
+
 /// Records one skipped path in both report lists (FM4).
 fn record_skip(
     skipped_dirty: &mut Vec<String>,
@@ -584,6 +647,10 @@ pub struct Refusal {
 
 /// What one sync round did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each says one thing about the round, and any mix can happen"
+)]
 pub struct RoundReport {
     /// Change-feed rows processed this round.
     pub pulled: usize,
@@ -617,6 +684,11 @@ pub struct RoundReport {
     /// heard of it late. Nothing was deleted. Said once, by the first round
     /// that gets to the end of its work.
     pub came_back: bool,
+    /// A change could not be read and was left out. Said once.
+    pub unread: bool,
+    /// Files whose content the server does not have, not said before. Each was
+    /// left as it is here.
+    pub missing: Vec<String>,
 }
 
 /// The §1 synced set: everything except the never-synced rows. Paths are
@@ -782,12 +854,30 @@ const REFETCH_WALK_CAP: usize = 512;
 pub const STATE_VERSION: u32 = 2;
 
 /// Outcome of a refetch batch (prune design A, P4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum RefetchOutcome {
     /// Number of manifests fetched and stored.
     Fetched(usize),
-    /// The server does not hold a named manifest (404): gap rule.
-    Gap,
+    /// The server cannot give a named manifest, which one unless the walk was
+    /// cut short: gap rule.
+    Gap(Option<String>),
+}
+
+/// What reading one change came to.
+enum Took {
+    /// Read, or left out as unreadable.
+    Done,
+    /// Sealed before the history now read started.
+    Behind,
+    /// From a newer version: nothing is sent.
+    Newer,
+}
+
+/// Leaves out a change the server cannot give, and all that is built on it.
+fn leave_out(id: String, state: &mut SyncState, graph: &mut BTreeMap<String, GraphManifest>) {
+    state.unread |= state.skipped.insert(id);
+    drop_unfoldable(graph, &mut state.skipped, false);
+    state.manifest_ids.retain(|id| !state.skipped.contains(id));
 }
 
 /// The sync engine: one device's round trips against one vault.
@@ -803,6 +893,11 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHoo
     session: VaultSession,
     read_only: bool,
     blob_cache: HashMap<BlobId, Vec<u8>>,
+    /// Content hashes not asked for again this round: the server did not have
+    /// them and nothing has arrived since.
+    known_missing: BTreeSet<String>,
+    /// Paths found without content this round, with their hashes.
+    lost: BTreeMap<String, String>,
     /// Any file was read-for-hash during the latest scan (FM12: the
     /// scan timestamp is persisted only then, so settled idle rounds
     /// write nothing).
@@ -842,6 +937,8 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             session,
             read_only,
             blob_cache: HashMap::new(),
+            known_missing: BTreeSet::new(),
+            lost: BTreeMap::new(),
             scan_rehashed: false,
             allow_mass_delete: false,
         }
@@ -1074,6 +1171,7 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             .await?;
         journal.base = old_end;
         journal.committed_bases.clear();
+        journal.synced = None;
         for seq in old_base..old_end {
             self.state_store
                 .delete(&journal_log_key(self.session.vault_id, seq))
@@ -1256,10 +1354,23 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         if entry.sz > MAX_FILE_BYTES || entry.b.len() > MAX_CHUNKS {
             return Err(EngineError::BadState);
         }
+        let missing = |engine: &mut Self| {
+            engine.lost.insert(path.to_string(), entry.h.clone());
+            EngineError::MissingContent {
+                path: path.to_string(),
+            }
+        };
+        if self.known_missing.contains(&entry.h) {
+            return Err(missing(self));
+        }
         let mut plain = Vec::new();
         for (index, chunk) in entry.b.iter().enumerate() {
             let blob_id: BlobId = chunk.parse().map_err(|_| EngineError::BadState)?;
-            let part = self.fetch_blob_plain(blob_id, Kind::DataBlob).await?;
+            let part = match self.fetch_blob_plain(blob_id, Kind::DataBlob).await {
+                Ok(part) => part,
+                Err(error) if is_unreadable(&error) => return Err(missing(self)),
+                Err(error) => return Err(error),
+            };
             plain.extend_from_slice(&part);
             // Streaming bound (RC7/RM5): stop fetching once the running
             // length reaches `sz` with chunks still listed, or passes
@@ -1430,17 +1541,45 @@ fn apply_resent_delta(
 }
 
 /// FM1: commit records replayed onto the base — a kill inside a 64-commit
-/// batch restores each committed entry before planning.
-fn replay_commits(journal: &UploadJournal, base: &mut BTreeMap<String, ManifestEntry>) {
+/// batch restores each committed entry before planning, with the heads those
+/// entries were folded from.
+fn replay_commits(journal: &UploadJournal, state: &mut SyncState) {
+    if let Some(synced) = &journal.synced {
+        state.synced.clone_from(synced);
+    }
     for (path, entry) in &journal.committed_bases {
         match entry {
             Some(entry) => {
-                base.insert(path.clone(), entry.clone());
+                state.snapshot.insert(path.clone(), entry.clone());
             }
             None => {
-                base.remove(path);
+                state.snapshot.remove(path);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The heads a round folded come back with the journal, ahead of the state
+    /// that is saved at its end.
+    #[test]
+    fn the_journal_gives_back_what_was_folded_before_the_files_it_applied() {
+        let mut state = SyncState::default();
+        let synced = vec![("head".to_string(), "00".to_string())];
+        let journal = UploadJournal {
+            synced: Some(synced.clone()),
+            ..UploadJournal::default()
+        };
+        replay_commits(&journal, &mut state);
+        assert_eq!(state.synced, synced);
+        replay_commits(&UploadJournal::default(), &mut state);
+        assert_eq!(
+            state.synced, synced,
+            "a journal without one changes nothing"
+        );
     }
 }
 
@@ -1681,9 +1820,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let blob_id: BlobId = id.parse().map_err(|_| EngineError::BadState)?;
             let bytes = match self.ensure_sealed(blob_id).await {
                 Ok(bytes) => bytes,
-                Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
-                    return Ok(None);
-                }
+                Err(e) if is_unreadable(&e) => return Ok(None),
                 Err(e) => return Err(e),
             };
             match self.decode_manifest_refetch(blob_id, &bytes).await {
@@ -1699,9 +1836,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     // only if it is also ahead in the feed; locally it is
                     // simply not folded).
                 }
-                Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
-                    // Refetch found no copy: a gap the caller refills
-                    // from `since=0`.
+                Err(e) if is_unreadable(&e) => {
+                    // No copy that reads: a gap the caller refills from
+                    // `since=0`.
                     return Ok(None);
                 }
                 Err(e) => return Err(e),
@@ -1725,55 +1862,122 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             if graph.contains_key(id) {
                 continue;
             }
+            let gap = || Ok(RefetchOutcome::Gap(Some(id.clone())));
             let Ok(blob_id) = id.parse::<BlobId>() else {
-                return Ok(RefetchOutcome::Gap);
+                return gap();
             };
-            let key = sealed_key(self.session.vault_id, id);
             // No state saves here (I3): callers persist once per round
             // (or per batch at loop exit), never per fetched manifest.
-            let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
-            let (bytes, was_stored) = match self.state_store.get(&key).await? {
-                Some(bytes) => (bytes, true),
-                None => match self.signed_get(&path).await {
-                    Ok(bytes) => (bytes, false),
-                    Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
-                        return Ok(RefetchOutcome::Gap);
-                    }
-                    Err(error) => return Err(error),
-                },
+            let sealed = match self.ensure_sealed(blob_id).await {
+                Ok(bytes) => bytes,
+                Err(error) if is_unreadable(&error) => return gap(),
+                Err(error) => return Err(error),
             };
-            // Decode before storing (m1): undecodable bytes (stored or
-            // freshly fetched) are dropped and refetched once, never
-            // left in the sealed store to fail every later round.
-            if !was_stored {
-                self.check_arrived(blob_id, &bytes)?;
-            }
-            let node = if let Ok(node) = self.decode_manifest(blob_id, &bytes) {
-                if !was_stored {
-                    self.state_store.put(&key, &bytes).await?;
+            // Undecodable bytes (kept or just fetched) are fetched once more
+            // and never left in the store to fail every later round (m1).
+            match self.decode_manifest_refetch(blob_id, &sealed).await {
+                Ok(node) => graph.insert(id.clone(), node),
+                Err(error) if is_unreadable(&error) => {
+                    self.forget_copies(std::slice::from_ref(id)).await?;
+                    return gap();
                 }
-                node
-            } else {
-                self.state_store.delete(&key).await?;
-                let fresh = match self.signed_get(&path).await {
-                    Ok(bytes) => bytes,
-                    Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
-                        return Ok(RefetchOutcome::Gap);
-                    }
-                    Err(error) => return Err(error),
-                };
-                self.check_arrived(blob_id, &fresh)?;
-                let node = self.decode_manifest(blob_id, &fresh)?;
-                self.state_store.put(&key, &fresh).await?;
-                node
+                Err(error) => return Err(error),
             };
-            graph.insert(id.clone(), node);
             if !state.manifest_ids.contains(id) {
                 state.manifest_ids.push(id.clone());
             }
             fetched += 1;
         }
         Ok(RefetchOutcome::Fetched(fetched))
+    }
+
+    /// Reads one change from the feed into `graph`. One that cannot be read is
+    /// left out and noted in `state.skipped`.
+    async fn take_change(
+        &mut self,
+        id: &str,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+        passed_over: &BTreeSet<[u8; 16]>,
+    ) -> Result<Took, EngineError> {
+        let blob_id: BlobId = id.parse().map_err(|_| EngineError::BadState)?;
+        let sealed = match self.ensure_sealed(blob_id).await {
+            Ok(sealed) => sealed,
+            Err(error) if is_unreadable(&error) => {
+                state.skipped.insert(id.to_string());
+                return Ok(Took::Done);
+            }
+            Err(error) => return Err(error),
+        };
+        // Sealed with a key from before the last removal: no device applies
+        // it, whoever sends it and whenever.
+        if self.is_behind(&sealed) {
+            return Ok(Took::Behind);
+        }
+        match self.decode_manifest_refetch(blob_id, &sealed).await {
+            Ok(node) => {
+                graph.insert(id.to_string(), node);
+                if !state.manifest_ids.iter().any(|kept| kept == id) {
+                    state.manifest_ids.push(id.to_string());
+                }
+            }
+            Err(
+                EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))
+                | EngineError::Manifest(ManifestError::UnknownVersion(_)),
+            ) => {
+                if !self.signed_by_one_of(blob_id, &sealed, passed_over) {
+                    return Ok(Took::Newer);
+                }
+            }
+            Err(error) if is_unreadable(&error) => {
+                self.forget_copies(&[id.to_string()]).await?;
+                state.skipped.insert(id.to_string());
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(Took::Done)
+    }
+
+    /// What this device knows about who may have written what: a change left
+    /// out is looked at again when this differs.
+    fn known_now(&self, state: &SyncState) -> String {
+        let devices: BTreeSet<&str> = state
+            .roster
+            .iter()
+            .chain(&self.session.roster)
+            .map(|entry| entry.fingerprint.as_str())
+            .collect();
+        format!(
+            "{} {} {}",
+            self.session.epoch,
+            self.session.record.as_deref().unwrap_or_default(),
+            devices.into_iter().collect::<Vec<_>>().join(",")
+        )
+    }
+
+    /// Folds `graph`, fetching what it lacks. A change the server cannot give
+    /// is left out with all that is built on it.
+    async fn fold_settled(
+        &mut self,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+    ) -> Result<FoldedGraph, EngineError> {
+        loop {
+            match fold(graph) {
+                Ok(folded) => return Ok(folded),
+                Err(
+                    error @ (crate::graph::GraphError::MissingParent(_)
+                    | crate::graph::GraphError::NeedsRefetch(_)),
+                ) => match self.refetch_for_error("fold", state, graph, error).await? {
+                    RefetchOutcome::Gap(Some(id)) => leave_out(id, state, graph),
+                    RefetchOutcome::Gap(None) | RefetchOutcome::Fetched(0) => {
+                        return Err(EngineError::BadState);
+                    }
+                    RefetchOutcome::Fetched(_) => {}
+                },
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     /// Routes a fold-computation error to its refetch (design A, P4).
@@ -1822,6 +2026,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         } else {
             cursor.to_string()
         };
+        let left_before = state.skipped.clone();
+        // The whole feed is read: what is not in it, or on the server by id,
+        // is not there.
+        let whole = start_cursor == "0";
+        // Left out before this read.
+        let earlier: Vec<String> = state.skipped.iter().cloned().collect();
         let mut good_cursor = start_cursor.clone();
         let mut stopped = false;
         let mut sealed_acked = false;
@@ -1914,34 +2124,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     sealed_acked = true;
                 }
                 if is_manifest_row(kind_byte) {
-                    let blob_id: BlobId = blob_text.parse().map_err(|_| EngineError::BadState)?;
                     if !graph.contains_key(&blob_text) {
-                        let sealed = self.ensure_sealed(blob_id).await?;
-                        // Sealed with a key from before the last removal: no
-                        // device applies it, whoever sends it and whenever.
-                        if self.is_behind(&sealed) {
-                            behind.push(blob_text.clone());
-                            good_cursor = seq.to_string();
-                            continue;
-                        }
-                        match self.decode_manifest_refetch(blob_id, &sealed).await {
-                            Ok(node) => {
-                                graph.insert(blob_text.clone(), node);
-                                if !state.manifest_ids.contains(&blob_text) {
-                                    state.manifest_ids.push(blob_text.clone());
-                                }
-                            }
-                            Err(
-                                EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))
-                                | EngineError::Manifest(ManifestError::UnknownVersion(_)),
-                            ) => {
-                                if !self.signed_by_one_of(blob_id, &sealed, passed_over) {
-                                    stopped = true;
-                                    break 'pages;
-                                }
-                            }
-                            Err(e) => {
-                                return Err(e);
+                        match self
+                            .take_change(&blob_text, state, &mut graph, passed_over)
+                            .await?
+                        {
+                            Took::Done => {}
+                            Took::Behind => behind.push(blob_text.clone()),
+                            Took::Newer => {
+                                stopped = true;
+                                break 'pages;
                             }
                         }
                     }
@@ -1965,8 +2157,53 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         if !stopped && unverified.is_some() {
             return Err(EngineError::Rollback);
         }
+        // What was left out is looked at again when something new arrived, or
+        // the devices or keys changed. An idle round asks for nothing.
+        let now = self.known_now(state);
+        let again = pulled > 0 || now != state.skipped_at;
+        state.skipped_at = now;
+        if again {
+            for id in earlier {
+                state.skipped.remove(&id);
+                if graph.contains_key(&id) {
+                    continue;
+                }
+                match self
+                    .take_change(&id, state, &mut graph, passed_over)
+                    .await?
+                {
+                    Took::Done => {}
+                    Took::Behind => behind.push(id),
+                    Took::Newer => {
+                        state.skipped.insert(id);
+                    }
+                }
+            }
+        }
         let new_history = self.start_history(state, &mut graph, &mut behind).await?;
+        // After the whole feed, a change on top of one that is nowhere cannot
+        // be folded. Before that, the fold asks for it.
+        if whole {
+            loop {
+                let absent = graph
+                    .values()
+                    .filter(|node| node.snapshot.is_none())
+                    .flat_map(|node| &node.parents)
+                    .find(|parent| !graph.contains_key(*parent) && !state.skipped.contains(*parent))
+                    .cloned();
+                let Some(id) = absent else { break };
+                if let RefetchOutcome::Gap(Some(id)) =
+                    self.refetch_manifests(state, &mut graph, &[id]).await?
+                {
+                    state.skipped.insert(id);
+                }
+            }
+        }
+        drop_unfoldable(&mut graph, &mut state.skipped, whole);
+        state.manifest_ids.retain(|id| !state.skipped.contains(id));
+        state.unread |= state.skipped.iter().any(|id| !left_before.contains(id));
         Ok(Pulled {
+            again,
             graph,
             cursor: good_cursor,
             stopped,
@@ -2088,7 +2325,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let Some(start) = self.session.trust.history else {
             return Ok(());
         };
-        if let Some(reached) = self.unseen_by(root, &state.synced, graph).await? {
+        if let Some(reached) = self
+            .unseen_by(root, &state.synced, &state.snapshot, graph)
+            .await?
+        {
             let unseen = self.held_unseen(&state.synced, &reached).await?;
             state.came_back |= self.put_back_own_words(root, &unseen).await?;
             let files = root.snapshot.as_ref().map(|snapshot| &snapshot.files);
@@ -2100,6 +2340,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     .await?;
             }
         }
+        // A file the root holds at an earlier version, or not at all, as its
+        // content was missing: a newer copy here is not replaced by that, and
+        // is treated as when joining.
+        if let Some(snapshot) = &root.snapshot {
+            for path in &snapshot.kept_earlier {
+                let there = snapshot.files.get(path).map(|entry| &entry.h);
+                if state.snapshot.get(path).map(|entry| &entry.h) != there
+                    && let Some(old) = state.snapshot.remove(path)
+                {
+                    self.delete_base_text_unref(&old.h, &state.snapshot, None)
+                        .await?;
+                }
+            }
+        }
+        state.missing.clear();
         state.manifest_ids.retain(|id| graph.contains_key(id));
         state.history = start.epoch;
         state.head = Some(start.root.blob_id.to_string());
@@ -2139,7 +2394,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     // head ancestry this round, so a Gap here should be
                     // unreachable; BadState surfaces it (progress saved)
                     // instead of the fold site's cursor reset.
-                    RefetchOutcome::Fetched(0) | RefetchOutcome::Gap => {
+                    RefetchOutcome::Fetched(0) | RefetchOutcome::Gap(_) => {
                         if fetched_total > 0 {
                             self.save_state(state).await?;
                         }
@@ -2272,7 +2527,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                             loader.insert(side, path, text);
                         }
                     }
-                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
+                    Err(
+                        EngineError::BadState
+                        | EngineError::BlobHashMismatch { .. }
+                        | EngineError::MissingContent { .. },
+                    ) => {}
                     Err(error) => return Err(error),
                 }
             }
@@ -2521,7 +2780,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         if let Some(entry) = remote.files.get(path) {
             let bytes = match self.remote_bytes(path, entry, remote).await {
                 Ok(bytes) => bytes,
-                Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                Err(
+                    EngineError::BadState
+                    | EngineError::BlobHashMismatch { .. }
+                    | EngineError::MissingContent { .. },
+                ) => {
                     record_skip(skipped_dirty, skip_reasons, path, SkipReason::BadEntry);
                     return Ok(());
                 }
@@ -2647,7 +2910,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 if !skip_copy_write && let Some(entry) = remote.files.get(path) {
                     let copy_bytes = match self.remote_bytes(path, entry, remote).await {
                         Ok(bytes) => bytes,
-                        Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                        Err(
+                            EngineError::BadState
+                            | EngineError::BlobHashMismatch { .. }
+                            | EngineError::MissingContent { .. },
+                        ) => {
                             record_skip(skipped_dirty, skip_reasons, path, SkipReason::BadEntry);
                             record_skip(
                                 skipped_dirty,
@@ -2824,7 +3091,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Some(bytes) => bytes,
                 None => match self.fetch_entry_text(path, entry).await {
                     Ok(bytes) => bytes,
-                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => continue,
+                    Err(
+                        EngineError::BadState
+                        | EngineError::BlobHashMismatch { .. }
+                        | EngineError::MissingContent { .. },
+                    ) => continue,
                     Err(error) => return Err(error),
                 },
             };
@@ -2887,11 +3158,18 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .await
             .map_err(keys_error)?;
         let held = self.session.swap_keys(&keys);
+        let mut back_again = false;
+        // Before a returned device is removed again: these are not returned.
+        let vault_id = self.session.vault_id;
+        self.client()?
+            .unhear_removed(vault_id, &keys.retracted)
+            .await?;
         if remove_again {
             match self.remove_returned(&listed, &keys).await {
                 Ok(Some(mut new)) => {
                     new.removed.append(&mut keys.removed);
                     new.listed = std::mem::take(&mut keys.listed);
+                    back_again = true;
                     self.session.swap_keys(&new);
                     keys = new;
                 }
@@ -2913,19 +3191,26 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         self.blob_cache.clear();
         let mut state = self.load_state().await?;
         let journal = self.load_journal().await?;
-        replay_commits(&journal, &mut state.snapshot);
+        replay_commits(&journal, &mut state);
         // The server read from the start, with none of the manifests this
         // device remembers: some of those are not on it any more.
+        let mut scratch = SyncState::default();
         let Pulled {
-            graph,
+            mut graph,
             last,
             new_history,
             behind,
             ..
         } = self
-            .pull_feed(&mut SyncState::default(), "0", None, None, &BTreeSet::new())
+            .pull_feed(&mut scratch, "0", None, None, &BTreeSet::new())
             .await?;
-        let heads = fold(&graph)?.heads;
+        let heads = self.fold_settled(&mut scratch, &mut graph).await?.heads;
+        state.unread |= scratch.skipped.difference(&state.skipped).next().is_some();
+        state.skipped = scratch.skipped;
+        state.missing.clear();
+        // What a returned device wrote while it was let back in stays: a server
+        // that went back cannot tell it from what was written before.
+        state.came_back |= back_again;
         let theirs = crate::graph::entry_merge_snapshot(&graph, &heads)?;
         // News of a removal can come this way, late: by a server that went
         // back.
@@ -2934,7 +3219,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             new_history.filter(|_| start.is_some_and(|start| state.history < start.epoch));
         let reached = match &new_history {
             Some(root) => self
-                .unseen_by(root, &state.synced, &graph)
+                .unseen_by(root, &state.synced, &state.snapshot, &graph)
                 .await?
                 .map(|reached| (root, reached)),
             None => None,
@@ -2982,10 +3267,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         state.head = heads.first().cloned();
         state.since_snapshot = 0;
         state.history = self.session.trust.history.map_or(0, |start| start.epoch);
-        state.synced = heads
-            .iter()
-            .filter_map(|id| Some((id.clone(), hex_encode(&graph.get(id)?.hash))))
-            .collect();
+        state.synced = named_heads(&graph, &heads);
         self.save_state(&state).await?;
         // Moving the start past every record empties the journal in one
         // write: its uploads and sealed manifest belong to the lost history.
@@ -3237,9 +3519,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(error) if is_moved(&error) && tries < 3 => {
                     // Nobody reads this round's report: what it would say
                     // is kept for the next one.
-                    if self.sync_round().await.is_ok_and(|r| r.came_back) {
+                    if let Ok(report) = self.sync_round().await
+                        && (report.came_back || report.unread || !report.missing.is_empty())
+                    {
                         let mut state = self.load_state().await?;
-                        state.came_back = true;
+                        state.came_back |= report.came_back;
+                        state.unread |= report.unread;
+                        for path in &report.missing {
+                            state.missing.remove(path);
+                        }
                         self.save_state(&state).await?;
                     }
                 }
@@ -3252,10 +3540,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         self.config.clone(),
                         self.rng,
                     )?;
+                    // Noted as the person's own before the record naming
+                    // them is taken as heard.
+                    client.made_removals(&mut self.session, gone).await?;
                     if let Some(keys) = keys {
                         client.adopt_keys(&mut self.session, keys).await?;
                     }
-                    client.note_removed(&mut self.session, gone).await?;
                     return Ok(());
                 }
             }
@@ -3360,7 +3650,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         if stopped {
             return Err(EngineError::UpdateNeeded);
         }
-        let (folded, files, parents) = loop {
+        let (folded, mut files, parents) = loop {
             let merged = fold(&graph).and_then(|folded| {
                 let (files, whole) = crate::graph::join_heads(&graph, &folded.heads)?;
                 let heads: Vec<_> = folded
@@ -3391,17 +3681,60 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     error @ (crate::graph::GraphError::MissingParent(_)
                     | crate::graph::GraphError::NeedsRefetch(_)),
                 ) => {
-                    if matches!(
-                        self.refetch_for_error("root", &mut from, &mut graph, error)
-                            .await?,
-                        RefetchOutcome::Fetched(0) | RefetchOutcome::Gap
-                    ) {
-                        return Err(EngineError::BadState);
+                    match self
+                        .refetch_for_error("root", &mut from, &mut graph, error)
+                        .await?
+                    {
+                        RefetchOutcome::Gap(Some(id)) => leave_out(id, &mut from, &mut graph),
+                        RefetchOutcome::Gap(None) | RefetchOutcome::Fetched(0) => {
+                            return Err(EngineError::BadState);
+                        }
+                        RefetchOutcome::Fetched(_) => {}
                     }
                 }
                 Err(error) => return Err(error.into()),
             }
         };
+        // A file whose content the server does not have keeps the version this
+        // device last had of it. Only a removal the person asked for reads what
+        // it has not applied; Merge and sync goes by what was found missing.
+        let found = self.load_state().await?.missing;
+        let mut kept_earlier = Vec::new();
+        let mut unsure = Vec::new();
+        for (path, entry) in &files {
+            let applied = from
+                .snapshot
+                .get(path)
+                .is_some_and(|base| base.h == entry.h);
+            if found.get(path) == Some(&entry.h) || (can_wait && !applied) {
+                unsure.push((path.clone(), entry.clone()));
+            }
+        }
+        for (path, entry) in unsure {
+            let held = self.fetch_entry_text(&path, &entry).await;
+            self.blob_cache.clear();
+            match held {
+                Ok(_) => {}
+                Err(
+                    EngineError::BadState
+                    | EngineError::BlobHashMismatch { .. }
+                    | EngineError::MissingContent { .. },
+                ) => {
+                    match from.snapshot.get(&path) {
+                        Some(earlier) => files.insert(path.clone(), earlier.clone()),
+                        None => files.remove(&path),
+                    };
+                    kept_earlier.push(path);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        // What this read left out is said by the next round.
+        if from.unread {
+            let mut state = self.load_state().await?;
+            state.unread = true;
+            self.save_state(&state).await?;
+        }
         let epoch = self
             .session
             .epoch
@@ -3425,6 +3758,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())
                 .collect(),
             roster,
+            kept_earlier,
             extra: folded.extra,
         }
         .encode();
@@ -3521,7 +3855,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .pull_feed(&mut scratch, "0", None, seen.as_ref(), &BTreeSet::new())
             .await?;
         self.forget_copies(&behind).await?;
-        let remote = fold(&graph)?.files;
+        let mut graph = graph;
+        let remote = self.fold_settled(&mut scratch, &mut graph).await?.files;
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
@@ -3544,6 +3879,28 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         Ok(preview)
+    }
+
+    /// Moves what is said once from `state` into `report`, and keeps what the
+    /// server did not have. Says whether `state` changed.
+    fn take_notes(&mut self, state: &mut SyncState, report: &mut RoundReport, again: bool) -> bool {
+        let lost = std::mem::take(&mut self.lost);
+        report.missing = lost
+            .iter()
+            .filter(|(path, hash)| state.missing.get(*path) != Some(*hash))
+            .map(|(path, _)| path.clone())
+            .collect();
+        report.came_back = std::mem::take(&mut state.came_back);
+        report.unread = std::mem::take(&mut state.unread);
+        let mut kept = if again {
+            BTreeMap::new()
+        } else {
+            state.missing.clone()
+        };
+        kept.extend(lost);
+        let changed = report.came_back || report.unread || kept != state.missing;
+        state.missing = kept;
+        changed
     }
 
     /// Ends a round whose key was replaced under it: what was pulled is
@@ -3569,7 +3926,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         self.blob_cache.clear();
         let mut state = self.load_state().await?;
         let mut journal = self.load_journal().await?;
-        replay_commits(&journal, &mut state.snapshot);
+        replay_commits(&journal, &mut state);
         let mut old_snapshot = state.snapshot.clone();
         let seen = self.load_seen().await?;
         // A state saved before the last row was kept has no row to check:
@@ -3638,7 +3995,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                                             return Err(EngineError::BadState);
                                         }
                                         RefetchOutcome::Fetched(n) => fetched_total += n,
-                                        RefetchOutcome::Gap => break None,
+                                        RefetchOutcome::Gap(_) => break None,
                                     }
                                 }
                             },
@@ -3659,7 +4016,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                                         return Err(EngineError::BadState);
                                     }
                                     RefetchOutcome::Fetched(n) => fetched_total += n,
-                                    RefetchOutcome::Gap => break None,
+                                    RefetchOutcome::Gap(_) => break None,
                                 }
                             }
                             Err(error) => return Err(error),
@@ -3755,6 +4112,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // Read again: a resend above may have moved it.
         let seen = self.load_seen().await?;
         let Pulled {
+            again,
             mut graph,
             cursor: mut last_good_cursor,
             mut stopped,
@@ -3773,6 +4131,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             )
             .await?;
         self.raise_seen(last).await?;
+        // Content the server did not have is not asked for again until
+        // something new arrives.
+        self.lost.clear();
+        self.known_missing = if again {
+            BTreeSet::new()
+        } else {
+            state.missing.values().cloned().collect()
+        };
         // A removal started a new history: what was taken from the old one
         // stays in the notes, and is this device's to merge or send.
         if let Some(root) = &new_history {
@@ -3818,7 +4184,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     | crate::graph::GraphError::NeedsRefetch(_)),
                 ) => {
                     let outcome = if fetched_total > REFETCH_WALK_CAP {
-                        RefetchOutcome::Gap
+                        RefetchOutcome::Gap(None)
                     } else {
                         self.refetch_for_error("fold", &mut state, &mut graph, error)
                             .await?
@@ -3831,8 +4197,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                             return Err(EngineError::BadState);
                         }
                         RefetchOutcome::Fetched(n) => fetched_total += n,
-                        RefetchOutcome::Gap => {
+                        RefetchOutcome::Gap(id) => {
                             if gap_reset_done {
+                                // Still not there after the whole feed: that
+                                // change and what is built on it are left out.
+                                if let Some(id) = id {
+                                    leave_out(id, &mut state, &mut graph);
+                                    continue;
+                                }
                                 if fetched_total > 0 {
                                     self.save_state(&state).await?;
                                 }
@@ -3894,6 +4266,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         if let Some(pin) = &state.head
             && !reachable_from(&graph, &folded.heads).contains(pin)
+        {
+            return Err(EngineError::Rollback);
+        }
+        // A change this device's notes are built on is never left out: a server
+        // that no longer gives it has gone back on what it showed.
+        if state
+            .synced
+            .iter()
+            .any(|(id, _)| state.skipped.contains(id))
         {
             return Err(EngineError::Rollback);
         }
@@ -3994,7 +4375,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                                 have_base = true;
                             }
                         }
-                        Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
+                        Err(
+                            EngineError::BadState
+                            | EngineError::BlobHashMismatch { .. }
+                            | EngineError::MissingContent { .. },
+                        ) => {}
                         Err(e) => return Err(e),
                     }
                 }
@@ -4023,6 +4408,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     Err(
                         EngineError::BadState
                         | EngineError::BlobHashMismatch { .. }
+                        | EngineError::MissingContent { .. }
                         | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_)),
                     ) => {}
                     Err(error) => return Err(error),
@@ -4067,6 +4453,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // No header precheck (RC7): an unknown data version is met when
         // the path is fetched at apply time — the path is skipped whole
         // (previous base kept), the push stops, the rest commits.
+        // The heads folded are recorded before anything of them reaches the
+        // base, so a round cut short leaves no base that a new history is
+        // taken to have seen.
+        let synced = named_heads(&graph, &folded.heads);
+        if state.synced != synced {
+            state.synced.clone_from(&synced);
+            self.append_journal(&mut journal, JournalRecord::Synced { heads: synced })
+                .await?;
+        }
         let mut working = old_snapshot.clone();
         for path in old_snapshot.keys() {
             if !remote.files.contains_key(path) && !local.contains_key(path) {
@@ -4137,7 +4532,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         .await?;
                         resolved_any = true;
                     }
-                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
+                    Err(
+                        EngineError::BadState
+                        | EngineError::BlobHashMismatch { .. }
+                        | EngineError::MissingContent { .. },
+                    ) => {}
                     Err(error) => return Err(error),
                 }
             }
@@ -4605,11 +5004,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         state.snapshot = pull_snapshot.clone();
-        state.synced = folded
-            .heads
-            .iter()
-            .filter_map(|id| Some((id.clone(), hex_encode(&graph.get(id)?.hash))))
-            .collect();
         state.roster = remote.roster.clone();
         state.epoch = state.epoch.max(folded.epoch);
         state.since_snapshot = folded.since_snapshot;
@@ -4620,8 +5014,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // again, from here.
         self.forget_copies(&behind).await?;
         if stopped || report.stopped_unknown_version || report.pending_push || self.read_only {
-            report.came_back = std::mem::take(&mut state.came_back);
-            if report.came_back {
+            if self.take_notes(&mut state, &mut report, again) {
                 self.save_state(&state).await?;
             }
             report.head = state.head.as_ref().and_then(|h| h.parse().ok());
@@ -4649,7 +5042,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         // m3/m4: Fetched(0) is no progress (BadState, not
                         // a spin); a Gap here is unreachable in practice
                         // because the fold site settled this ancestry.
-                        RefetchOutcome::Fetched(0) | RefetchOutcome::Gap => {
+                        RefetchOutcome::Fetched(0) | RefetchOutcome::Gap(_) => {
                             return Err(EngineError::BadState);
                         }
                         RefetchOutcome::Fetched(_) => {}
@@ -4837,7 +5230,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             state.since_snapshot = folded.since_snapshot;
         }
         state.local_index = post_index;
-        report.came_back = std::mem::take(&mut state.came_back);
+        self.take_notes(&mut state, &mut report, again);
         self.save_state_and_compact(&state, &mut journal).await?;
         report.head = state.head.as_ref().and_then(|h| h.parse().ok());
         self.blob_cache.clear();
@@ -4916,6 +5309,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 parent_hashes,
                 files: new_snapshot.clone(),
                 roster: listed.clone(),
+                kept_earlier: Vec::new(),
                 extra: folded.extra.clone(),
             };
             let encoded = snapshot.encode();

@@ -2,7 +2,10 @@
 //! devices, one or two of them removed and one added again, deletions, cuts,
 //! moves and clashes, histories summarised and trimmed, and a server with its
 //! own feed for every device, which withholds, reorders, repeats, and shows
-//! devices that have not heard what a removed one did afterwards.
+//! devices that have not heard what a removed one did afterwards. A device
+//! about to be removed also lies: a summary naming a change it does not hold,
+//! a change nobody can read, or a file it never sends. And the server is
+//! restored to before a removal, which takes Merge and sync.
 //!
 //! What has to hold, however it goes:
 //!
@@ -15,11 +18,15 @@
 //!   took it before it heard.
 //! - I4: the devices that stay end with the same files.
 //!
+//! A restored server lets the removed device in again, and what it writes there
+//! is carried over (limit 7), so I3 does not hold for that.
+//!
 //! What was deleted or cut may come back: a device whose copy the new history
 //! had not seen keeps both. `RULE_FIRST` and `RULE_CASES` run other seeds.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use delu_sync::manifest::{DeltaManifest, ManifestEntry, SnapshotManifest};
 use delu_sync_server::Store;
 
 use super::super::removal_views::Views;
@@ -47,6 +54,11 @@ struct Reached {
     clashes: usize,
     merges: usize,
     replays: usize,
+    /// Lies of a device about to be removed, by kind.
+    named_only: usize,
+    unreadable: usize,
+    never_sent: usize,
+    restores: usize,
 }
 
 struct Case {
@@ -75,7 +87,24 @@ struct Case {
     /// Whether a removed device also cuts words honest devices wrote. The
     /// named scenes leave it out, to run as they were found.
     cuts_words: bool,
+    /// Whether a device about to be removed lies, and the server is restored.
+    /// The named scenes leave this out too.
+    lies: bool,
+    /// The server as it was before the last removal, while every device that
+    /// stays is one it knows.
+    before_removal: Option<(usize, MemoryStore)>,
+    /// The first device added after the server was last restored: one added
+    /// by a device that had not merged yet is left out by those that do.
+    restored_at: usize,
+    /// The removed device a restored server let in again.
+    let_in: Option<String>,
     log: Vec<String>,
+}
+
+/// Whether the note at `path` is there, or was put back beside where it was.
+fn kept(files: &BTreeMap<String, String>, path: &str) -> bool {
+    let copy = format!("{} (conflict ", path.trim_end_matches(".md"));
+    files.keys().any(|p| p == path || p.starts_with(&copy))
 }
 
 fn keep(n: usize) -> String {
@@ -133,6 +162,10 @@ impl Case {
             late: BTreeMap::new(),
             tokens: 0,
             cuts_words: true,
+            lies: true,
+            before_removal: None,
+            restored_at: usize::MAX,
+            let_in: None,
             log: vec![format!("seed {seed}: {count} devices")],
         }
     }
@@ -201,6 +234,23 @@ impl Case {
                 .as_ref()
                 .map_or_else(|e| format!("{e:?}"), |()| "ok".into())
         ));
+        // After a restore, a device added since may be left out by those that
+        // had not merged, and one that never saw it may meet a key it signed.
+        // Both are told to be added again.
+        let add_again = match &result {
+            Err(EngineError::Client(ClientError::Crypto(delu_crypt::Error::NotWrapped))) => {
+                d >= self.restored_at
+            }
+            Err(EngineError::Client(ClientError::UnfamiliarSigner)) => {
+                self.restored_at != usize::MAX
+            }
+            _ => false,
+        };
+        if add_again {
+            self.out[d] = true;
+            self.unsent.remove(&d);
+            self.log.push(format!("{d} has to be added again"));
+        }
         if self.stored(d) < stored {
             reached.trims += 1;
         }
@@ -221,8 +271,44 @@ impl Case {
             .unwrap_or(0)
     }
 
-    fn nothing_left(&self, d: usize, before: &BTreeMap<String, String>) {
+    /// Takes what left a device off what is owed.
+    fn concede(&mut self, before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) {
+        let all: String = after.values().cloned().collect();
+        for (path, text) in before {
+            if !after.contains_key(path) {
+                self.deleted.insert(path.clone());
+                self.moved.remove(path);
+            }
+            for word in text.split_whitespace().filter(|w| w.ends_with('q')) {
+                if !all.contains(word) {
+                    self.words.remove(word);
+                    for unsent in self.unsent.values_mut() {
+                        unsent.remove(word);
+                    }
+                }
+            }
+            for i in 0..ITEMS {
+                let item = format!("item{i}x");
+                if text.contains(&item) && !all.contains(&item) {
+                    self.cut.insert(i);
+                }
+            }
+        }
+    }
+
+    fn nothing_left(&mut self, d: usize, before: &BTreeMap<String, String>) {
         let after = self.files(d);
+        // On a restored server, a device that has not heard takes what the
+        // removed one did, before its removal or after (I2): what leaves it
+        // there is not owed.
+        let unheard = self
+            .let_in
+            .clone()
+            .is_some_and(|gone| !self.w.noted_removed(d).contains(&gone));
+        if unheard {
+            self.concede(before, &after);
+            return;
+        }
         for path in before.keys() {
             if !after.contains_key(path) && !self.deleted.contains(path) {
                 self.fail(&format!("{path} left device {d}"));
@@ -338,6 +424,7 @@ impl Case {
             return;
         }
         let new = self.w.add(by);
+        self.before_removal = None;
         self.out.push(false);
         self.ghost.push(false);
         self.log.push(format!("{by} adds {new}"));
@@ -367,6 +454,9 @@ impl Case {
             return;
         }
         self.unsent.remove(&gone);
+        if self.lies {
+            self.lie(gone, by, reached);
+        }
         let fork = self.w.h.backup();
         let epoch = self.w.server_epoch();
         let result = self.w.try_remove(by, gone);
@@ -382,7 +472,174 @@ impl Case {
                 self.unsent.remove(&d);
             }
         }
+        // After a restore the removed device may be the only one with what it
+        // sent to the server as it was: the remover never saw it.
+        if self.let_in.is_some() {
+            self.owe_what_is_held();
+        }
+        self.before_removal = Some((gone, fork.clone()));
         self.forks.push((gone, fork));
+    }
+
+    /// Takes off what is owed any word no device that stays holds.
+    fn owe_what_is_held(&mut self) {
+        let held: String = self
+            .here()
+            .into_iter()
+            .flat_map(|d| self.files(d).into_values())
+            .collect();
+        self.words.retain(|word| held.contains(word.as_str()));
+    }
+
+    /// What a device about to be removed sends to get in the way.
+    fn lie(&mut self, gone: usize, by: usize, reached: &mut Reached) {
+        let which = self.pick(4);
+        // The other's round may have merged with a restored server, which
+        // changes the key.
+        if which == 3 || !self.round(gone, reached) {
+            return;
+        }
+        let saved = self.w.saved_state(gone);
+        let Some(head) = saved["head"].as_str().map(str::to_owned) else {
+            return;
+        };
+        // A restored server may no longer hold it.
+        let held_head = head.parse().is_ok_and(|blob: BlobId| {
+            let server = self.w.h.server.lock().unwrap();
+            server.store.get_blob(&self.w.vault_id, &blob).is_some()
+        });
+        if !held_head {
+            return;
+        }
+        self.tokens += 1;
+        let mut id = [0xee; 16];
+        id[..8].copy_from_slice(&(self.tokens as u64).to_le_bytes());
+        let blob = BlobId::from_bytes(id);
+        let session = self.w.session(gone);
+        let device = self.w.fingerprint(gone);
+        let parent =
+            BTreeMap::from([(head.clone(), self.w.hash_hex(head.parse().expect("an id")))]);
+        match which {
+            // A summary naming another device's newest change, holding none
+            // of it; the server keeps that change from the remover.
+            0 => {
+                let others: Vec<usize> = self
+                    .here()
+                    .into_iter()
+                    .filter(|d| *d != gone && *d != by)
+                    .collect();
+                if others.is_empty() {
+                    return;
+                }
+                let t = others[self.pick(others.len())];
+                let word = self.token('w');
+                self.add_word(t, &format!("own{t}.md"), &word);
+                self.unsent.entry(t).or_default().insert(word.clone());
+                let since = self.w.last_seq();
+                if !self.round(t, reached) {
+                    return;
+                }
+                let Some((_, newest)) = self.w.rows_after(since).last().copied() else {
+                    return;
+                };
+                let mut parent_hashes = parent;
+                parent_hashes.insert(newest.to_string(), self.w.hash_hex(newest));
+                let summary = SnapshotManifest {
+                    v: delu_sync::manifest::MANIFEST_VERSION,
+                    key_epoch: session.epoch,
+                    at: NOW,
+                    device,
+                    device_name: "Phone".into(),
+                    parents: vec![head, newest.to_string()],
+                    parent_hashes,
+                    files: serde_json::from_value(saved["snapshot"].clone()).expect("files"),
+                    roster: serde_json::from_value(saved["roster"].clone()).expect("roster"),
+                    kept_earlier: Vec::new(),
+                    extra: serde_json::Map::new(),
+                };
+                // Refused after a removal that did not go through.
+                if !self
+                    .w
+                    .try_send_by_hand(gone, blob, Kind::SnapshotManifest, &summary.encode())
+                {
+                    return;
+                }
+                let fingerprint = self.w.fingerprint(by);
+                self.views(|v| v.hold(&fingerprint, [newest]));
+                self.log
+                    .push(format!("{gone} names {word} of {t} and holds none"));
+                reached.named_only += 1;
+            }
+            1 => {
+                if !self
+                    .w
+                    .try_send_by_hand(gone, blob, Kind::Manifest, b"not a manifest")
+                {
+                    return;
+                }
+                self.log
+                    .push(format!("{gone} sends a change nobody can read"));
+                reached.unreadable += 1;
+            }
+            _ => {
+                let mut content = [0xed; 16];
+                content[..8].copy_from_slice(&id[..8]);
+                let change = DeltaManifest {
+                    v: delu_sync::manifest::MANIFEST_VERSION,
+                    parents: vec![head],
+                    parent_hashes: parent,
+                    key_epoch: session.epoch,
+                    at: NOW,
+                    device,
+                    device_name: "Phone".into(),
+                    upserts: BTreeMap::from([(
+                        format!("never{}.md", self.tokens),
+                        ManifestEntry {
+                            b: vec![BlobId::from_bytes(content).to_string()],
+                            sz: 4,
+                            h: delu_crypt::content_hash(b"gone").to_string(),
+                            extra: serde_json::Map::new(),
+                        },
+                    )]),
+                    deletes: Vec::new(),
+                    extra: serde_json::Map::new(),
+                };
+                if !self
+                    .w
+                    .try_send_by_hand(gone, blob, Kind::Manifest, &change.encode())
+                {
+                    return;
+                }
+                self.log.push(format!("{gone} names a file it never sends"));
+                reached.never_sent += 1;
+            }
+        }
+    }
+
+    /// The server goes back to before the last removal and lets the removed
+    /// device in again; the others merge with it.
+    fn restore(&mut self, reached: &mut Reached) {
+        let Some((gone, backup)) = self.before_removal.take() else {
+            return;
+        };
+        reached.restores += 1;
+        // What a device on a copy already lost to the removed one is not
+        // owed: with the removal undone, nothing puts it back.
+        self.owe_what_is_held();
+        self.let_in = Some(self.w.fingerprint(gone));
+        self.log
+            .push(format!("the server is restored; {gone} is in again"));
+        self.w.h.restore(&backup);
+        self.restored_at = self.restored_at.min(self.out.len());
+        // The copies the server showed were of the server as it is no more.
+        self.forks.clear();
+        self.shown.clear();
+        for _ in 0..self.pick(3) {
+            self.late_act(gone, reached);
+        }
+        let _ = self.w.round(gone);
+        // All it holds may be carried over now.
+        self.took(gone);
     }
 
     fn add_again(&mut self, reached: &mut Reached) {
@@ -401,6 +658,7 @@ impl Case {
         let new = self.w.add(by);
         self.out.push(false);
         self.ghost.push(false);
+        self.before_removal = None;
         self.log.push(format!("{by} adds {slot} again as {new}"));
         reached.added_again += 1;
         self.round(new, reached);
@@ -500,10 +758,28 @@ impl Case {
     /// A device that has not heard takes what the server shows it, and goes
     /// on.
     fn dark_device(&mut self, d: usize, reached: &mut Reached) {
+        let before = self.files(d);
         if self.w.round(d).is_err() {
             return;
         }
         self.took(d);
+        // What the removed device had deleted before its removal leaves a
+        // device that only now takes it, from a server that shows it: not owed
+        // where that was the last to hold it (§7.2 "Limits" 1 and 2).
+        let after: String = self.files(d).into_values().collect();
+        let held: String = self
+            .here()
+            .into_iter()
+            .flat_map(|i| self.files(i).into_values())
+            .collect();
+        for word in before.values().flat_map(|text| text.split_whitespace()) {
+            if !after.contains(word) && !held.contains(word) {
+                self.words.remove(word);
+                for unsent in self.unsent.values_mut() {
+                    unsent.remove(word);
+                }
+            }
+        }
         reached.met_late += 1;
         self.log.push(format!("  dark {d} takes"));
         for _ in 0..self.pick(3) {
@@ -633,6 +909,10 @@ impl Case {
     }
 
     fn step(&mut self, reached: &mut Reached) {
+        if self.lies && self.pick(12) == 0 {
+            self.restore(reached);
+            return;
+        }
         match self.pick(20) {
             0 => {
                 let d = self.some_here();
@@ -696,7 +976,8 @@ impl Case {
             let sent = self.w.changes();
             let mut all = true;
             for d in self.here() {
-                all &= self.round(d, reached);
+                // One left out by a merge is no longer among them.
+                all &= self.round(d, reached) || self.out[d];
             }
             let after: Vec<_> = self.here().iter().map(|d| self.files(*d)).collect();
             still = if all && before == after && sent == self.w.changes() {
@@ -711,11 +992,35 @@ impl Case {
         self.fail("never settled");
     }
 
+    /// The files a device was told the server does not hold: after a restore
+    /// that left the feeds as they were, a device may name content that is gone.
+    /// Each keeps what it has of such a file (§7.2 "What cannot be read").
+    fn missing(&self) -> BTreeSet<String> {
+        if self.let_in.is_none() {
+            return BTreeSet::new();
+        }
+        self.here()
+            .into_iter()
+            .filter_map(|d| {
+                self.w.saved_state(d)["missing"]
+                    .as_object()
+                    .map(|missing| missing.keys().cloned().collect::<Vec<_>>())
+            })
+            .flatten()
+            .collect()
+    }
+
     fn check(&mut self, reached: &mut Reached) {
         let here = self.here();
-        let first = self.files(here[0]);
+        let missing = self.missing();
+        let held = |d: usize| -> BTreeMap<String, String> {
+            let mut files = self.files(d);
+            files.retain(|path, _| !missing.contains(path));
+            files
+        };
+        let first = held(here[0]);
         for &d in &here {
-            let files = self.files(d);
+            let files = held(d);
             if files != first {
                 self.fail(&format!(
                     "devices {d} and {} differ:\n{files:#?}\n{first:#?}",
@@ -723,17 +1028,26 @@ impl Case {
                 ));
             }
         }
+        // With content missing, what one device holds counts as kept.
+        let mut first = first;
+        for &d in &here {
+            let mut files = self.files(d);
+            files.retain(|path, _| missing.contains(path));
+            for (path, text) in files {
+                first.entry(path).or_default().push_str(&text);
+            }
+        }
         let all: String = first.values().cloned().collect();
         for n in 0..KEEP {
             let path = keep(n);
             // One deleted may come back, from a device whose copy the new
             // history had not seen. One nobody deleted may not go.
-            if !first.contains_key(&path) && !self.deleted.contains(&path) {
+            if !kept(&first, &path) && !self.deleted.contains(&path) {
                 self.fail(&format!("{path} is gone and no honest device deleted it"));
             }
         }
         for path in &self.moved {
-            if !first.contains_key(path) {
+            if !kept(&first, path) {
                 self.fail(&format!("{path} is gone"));
             }
         }
@@ -786,6 +1100,17 @@ impl Case {
     }
 }
 
+/// Says which run a panic was in.
+struct Named(u64);
+
+impl Drop for Named {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            println!("failing seed {}", self.0);
+        }
+    }
+}
+
 #[test]
 fn a_removal_loses_no_line_however_it_is_shown() {
     let read = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
@@ -793,6 +1118,7 @@ fn a_removal_loses_no_line_however_it_is_shown() {
     let cases = read("RULE_CASES").unwrap_or(24);
     let mut reached = Reached::default();
     for seed in first..first + cases {
+        let _named = Named(seed);
         Case::new(seed).run(22, &mut reached);
     }
     println!("{cases} cases: {reached:?}");
@@ -806,7 +1132,12 @@ fn a_removal_loses_no_line_however_it_is_shown() {
                 && reached.words_cut > 0
                 && reached.summaries > 0
                 && reached.trims > 0
-                && reached.clashes > 0,
+                && reached.clashes > 0
+                && reached.named_only > 0
+                && reached.unreadable > 0
+                && reached.never_sent > 0
+                && reached.restores > 0
+                && reached.merges > 0,
             "{reached:?}"
         );
     }
@@ -816,6 +1147,7 @@ fn a_removal_loses_no_line_however_it_is_shown() {
 fn scene(seed: u64) {
     let mut case = Case::new(seed);
     case.cuts_words = false;
+    case.lies = false;
     case.run(22, &mut Reached::default());
 }
 

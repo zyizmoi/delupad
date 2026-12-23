@@ -821,7 +821,7 @@ mod restored_server {
         app.bind(session.vault_id);
         let drawn = |app: &mut App<'_>| {
             draw(app.cx, &app.ws, (1100., 820.));
-            app.cx.debug_bounds("delu-came-back-hide").is_some()
+            app.cx.debug_bounds("delu-line-hide").is_some()
         };
         app.sync();
         assert!(!drawn(&mut app));
@@ -836,9 +836,41 @@ mod restored_server {
         app.sync();
         crate::delu_sync::prefs::forget_for_test();
         assert!(drawn(&mut app));
-        app.press("delu-came-back-hide");
+        app.press("delu-line-hide");
         app.sync();
         assert!(!drawn(&mut app));
+    }
+
+    #[gpui::test]
+    fn a_newer_line_takes_the_place_of_the_one_on_the_card(cx: &mut TestAppContext) {
+        use crate::delu_sync::model::CardLine;
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        let mut done = |report: delu_sync::engine::RoundReport| {
+            let at = crate::time::now_ms() / 1000;
+            app.ws
+                .update(app.cx, |w, cx| w.dsync_round_done(Ok(report), at, cx));
+            app.cx.run_until_parked();
+            crate::delu_sync::prefs::get().delu_line
+        };
+        let report = |unread, missing: &[&str]| delu_sync::engine::RoundReport {
+            unread,
+            missing: missing.iter().map(|path| (*path).to_owned()).collect(),
+            ..Default::default()
+        };
+        assert_eq!(done(report(true, &[])), Some(CardLine::Unread));
+        // A round with nothing to say leaves it there.
+        assert_eq!(done(report(false, &[])), Some(CardLine::Unread));
+        let one = done(report(false, &["work/Plan.md"])).expect("a line");
+        assert_eq!(
+            one.sentence(),
+            "\u{201c}Plan.md\u{201d} is missing on your sync server, so your copy was left as it is. To send it again, save it on the device that changed it."
+        );
+        let three = done(report(true, &["a.md", "b.md", "c.md"])).expect("a line");
+        assert!(three.sentence().starts_with("3 files are missing"));
     }
 
     #[gpui::test]

@@ -59,6 +59,10 @@ struct FakeServer {
     full: Arc<AtomicBool>,
     /// Every request that reached the server.
     requests: usize,
+    /// Files the server fails on, as one that is unwell does.
+    broken: Vec<BlobId>,
+    /// Summary manifests sent to the server.
+    summaries: usize,
     /// How often the change feed was asked for from its start.
     feeds_from_start: usize,
     /// Reads of one blob by id, and reads of several in one reply.
@@ -308,6 +312,18 @@ impl HttpClient for FakeHttp {
                 hook(&mut guard.store);
             }
             if method == "GET"
+                && guard
+                    .broken
+                    .iter()
+                    .any(|blob| path.ends_with(&format!("/blobs/{blob}")))
+            {
+                return Ok(HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
+                });
+            }
+            if method == "GET"
                 && let Some((_, bytes)) = guard
                     .served
                     .iter()
@@ -340,6 +356,7 @@ impl HttpClient for FakeHttp {
                 now,
                 rng,
                 requests,
+                summaries,
                 feeds_from_start,
                 single_reads,
                 batch_reads,
@@ -370,6 +387,11 @@ impl HttpClient for FakeHttp {
             }
             let is_manifest_put = method == "PUT"
                 && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3);
+            if method == "PUT"
+                && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 3 || h.kind_byte == 5)
+            {
+                *summaries += 1;
+            }
             let response = handle(
                 store,
                 config,
@@ -488,6 +510,8 @@ impl Harness {
             refuse_manifests: None,
             refuse_removals: false,
             shown_records: None,
+            summaries: 0,
+            broken: Vec::new(),
             hidden_rows: Vec::new(),
             served: Vec::new(),
             shown_recovery: None,
@@ -1606,6 +1630,19 @@ fn raw_put(
     sealed: &[u8],
     now: i64,
 ) {
+    let status = raw_put_status(h, identity, vault_id, blob, sealed, now);
+    assert!((200..300).contains(&status), "raw put status {status}");
+}
+
+/// [`raw_put`] for one the server may refuse: the status it answers.
+fn raw_put_status(
+    h: &Harness,
+    identity: &DeviceIdentity,
+    vault_id: VaultId,
+    blob: BlobId,
+    sealed: &[u8],
+    now: i64,
+) -> u16 {
     let path = format!("/v1/vaults/{vault_id}/blobs/{blob}");
     let nonce = [5u8; 16];
     let fp = delu_crypt::device_fingerprint_text(&identity.ed_pub());
@@ -1618,7 +1655,7 @@ fn raw_put(
         .header("X-Delu-Signature", b64(&signature))
         .body(sealed.to_vec());
     let resp = futures::executor::block_on(h.http.send(request)).expect("send");
-    assert!(resp.is_success(), "raw put status {}", resp.status);
+    resp.status
 }
 
 #[test]

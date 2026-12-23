@@ -4580,6 +4580,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         parent_hashes: BTreeMap::new(),
         files: base.clone(),
         roster: vec![],
+        kept_earlier: Vec::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(gid(0), GraphManifest::from_snapshot(snap0));
@@ -4609,6 +4610,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         parent_hashes: BTreeMap::new(),
         files: s1_files,
         roster: vec![],
+        kept_earlier: Vec::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(gid(1001), GraphManifest::from_snapshot(s1));
@@ -4625,6 +4627,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         parent_hashes: BTreeMap::new(),
         files: s2_files,
         roster: vec![],
+        kept_earlier: Vec::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(gid(1002), GraphManifest::from_snapshot(s2));
