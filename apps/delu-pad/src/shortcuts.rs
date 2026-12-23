@@ -1620,8 +1620,6 @@ impl Workspace {
                     .gap(px(2.))
                     .child(key_line(
                         title,
-                        // the longest word of a command's name, at the system's text size
-                        60. * crate::themes::system_text_scale(),
                         div()
                             .when(is_custom && !recording, |d| {
                                 d.child(
@@ -1715,8 +1713,6 @@ impl Workspace {
                 .gap(px(2.))
                 .child(key_line(
                     title,
-                    // room for a global shortcut's whole name
-                    112.,
                     div()
                         .when(key != default && !recording, |d| {
                             d.child(
@@ -1824,9 +1820,9 @@ impl Workspace {
     }
 }
 
-/// A shortcut's name and its buttons: on one line where the name has `room`, else the buttons
-/// drop to a line of their own, so the name keeps its words whole.
-fn key_line(name: impl IntoElement, room: f32, buttons: Div) -> Div {
+/// A shortcut's name and its buttons: on one line where the name has room for its longest word
+/// at the system's text size, else the buttons drop to a line of their own.
+fn key_line(name: impl IntoElement, buttons: Div) -> Div {
     div()
         .w_full()
         .min_h(px(28.))
@@ -1838,7 +1834,7 @@ fn key_line(name: impl IntoElement, room: f32, buttons: Div) -> Div {
             div()
                 .when(cfg!(test), |d| d.debug_selector(|| "shortcut-name".into()))
                 .flex_1()
-                .min_w(px(room))
+                .min_w(px(60. * crate::themes::system_text_scale()))
                 .text_size(px(13.))
                 .line_height(px(20.))
                 .child(name),
