@@ -21,6 +21,10 @@ impl Workspace {
 
     pub(crate) fn share_flush(&mut self, _: &mut Context<Self>) {}
 
+    pub(crate) fn share_commented(&mut self, _: &str, _: &mut Context<Self>) {}
+
+    pub(crate) fn share_skipped_changed(&mut self, _: &mut Context<Self>) {}
+
     pub(crate) fn share_retry(&mut self, _: &mut Context<Self>) {}
 
     pub(crate) fn share_listed(&mut self, _: &mut Context<Self>) {}

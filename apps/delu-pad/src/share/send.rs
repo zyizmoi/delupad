@@ -10,12 +10,13 @@ use std::time::Duration;
 use delu_native::OsRandomSource;
 use delu_ports::IdGen as _;
 use delu_share::{
-    Client, Draft, Fingerprint, Kept, Refusal, Sent, ServerAddress, Shared, SharingKey, Wait,
-    holds_back, send_at,
+    Client, Draft, Extras, Fingerprint, Kept, Refusal, Sent, ServerAddress, Shared, SharingKey,
+    Wait, holds_back, send_at,
 };
 use gpui::{AppContext as _, Context, Task};
 
-use super::{AppClock, Http, Sharing, Stamp, now_ms, sharing, words};
+use super::beside::{Beside, Stamp, stamp};
+use super::{AppClock, Http, Sharing, now_ms, sharing, words};
 use crate::app::Workspace;
 use crate::model::{Block, BlockKind, Document};
 use crate::store::Entry;
@@ -29,28 +30,52 @@ enum Found {
     Gone,
 }
 
-/// A note as it was just read from disk.
-struct Read {
+/// A note as it was just read from disk, with what its ticks cover.
+pub(super) struct Read {
     title: String,
     text: String,
-    doc: Document,
+    pub(super) doc: Document,
     root: PathBuf,
     stamp: Stamp,
+    /// The ticks it is made into a page for.
+    pub(super) extras: Extras,
+    pub(super) beside: Beside,
 }
 
 /// What a read note turns into.
-struct Built {
-    draft: Draft,
-    unread: Vec<String>,
+pub(super) struct Built {
+    pub(super) draft: Draft,
+    pub(super) unread: Vec<String>,
+    /// Pictures on the web that show a placeholder.
+    pub(super) web: usize,
+    /// The ticks it was made for.
+    asked: Extras,
+    /// What the page holds besides the note.
+    holds: Extras,
+    /// The linked notes agreed to that still are.
+    agreed: Option<Vec<String>>,
 }
 
 /// Makes the page. Pictures are read and cleaned here, off the UI thread.
-fn build(read: Read) -> Result<Built, Wait> {
-    let out = crate::html::share_page(&read.doc, &read.root).map_err(|_| Wait::Clash)?;
-    if is_empty(&read.doc) {
+pub(super) fn build(mut read: Read) -> Result<Built, Wait> {
+    let extras = read.extras;
+    let included = extras.linked.as_ref().map(|_| {
+        let notes = read.beside.included(&extras);
+        notes.iter().map(|n| n.id.clone()).collect()
+    });
+    let agreed = read.beside.still_agreed(&extras);
+    let empty = is_empty(&read.doc);
+    let beside = read.beside.compose(&mut read.doc, &extras);
+    let out = crate::html::share_page(&read.doc, &read.root, &beside).map_err(|_| Wait::Clash)?;
+    if empty {
         return Err(Wait::Empty);
     }
-    let files: Vec<&[u8]> = out.files.iter().map(Vec::as_slice).collect();
+    let mut files: Vec<&[u8]> = out.files.iter().map(Vec::as_slice).collect();
+    // Comments, properties and linked notes are not in the note's file: the page itself says
+    // whether they changed.
+    if !beside.is_empty() {
+        files.push(out.page.html.as_bytes());
+    }
     let built = Fingerprint::of(&read.title, read.text.as_bytes(), &files);
     Ok(Built {
         draft: Draft {
@@ -59,6 +84,14 @@ fn build(read: Read) -> Result<Built, Wait> {
             page: out.page,
         },
         unread: out.unread,
+        web: out.web,
+        holds: Extras {
+            comments: !beside.comments.is_empty(),
+            properties: !beside.properties.is_empty(),
+            linked: included,
+        },
+        asked: extras,
+        agreed,
     })
 }
 
@@ -85,6 +118,23 @@ fn no_words(blocks: &[Block]) -> bool {
     })
 }
 
+/// The files a page was made from, as they were: the note's own first.
+fn seen(read: &Read) -> Vec<Stamp> {
+    std::iter::once(read.stamp.clone())
+        .chain(read.beside.watched.iter().cloned())
+        .collect()
+}
+
+/// What Make link was pressed with.
+struct First {
+    entry: String,
+    days: Option<u32>,
+    extras: Extras,
+    server: ServerAddress,
+    key: SharingKey,
+    stops: u64,
+}
+
 /// One send, ready to go off the UI thread.
 struct Job {
     server: ServerAddress,
@@ -92,10 +142,16 @@ struct Job {
     key: SharingKey,
     shared: Shared,
     draft: Draft,
+    /// What readers could see besides the note before this send, and what it puts there.
+    had: Extras,
+    holds: Extras,
 }
 
+/// How a [`Job`] ended.
+type Done = (Shared, Result<Sent, Refusal>, Extras, Extras);
+
 impl Job {
-    async fn run(mut self) -> (Shared, Result<Sent, Refusal>) {
+    async fn run(mut self) -> Done {
         let client = Client {
             server: &self.server,
             http: &*self.http,
@@ -109,7 +165,7 @@ impl Job {
             &self.draft,
         )
         .await;
-        (self.shared, sent)
+        (self.shared, sent, self.had, self.holds)
     }
 }
 
@@ -125,12 +181,13 @@ impl Sharing {
     }
 
     /// What readers see is what the note holds.
-    fn up_to_date(&mut self, link: &str, cx: &mut Context<Self>) {
+    fn up_to_date(&mut self, link: &str, holds: Extras, cx: &mut Context<Self>) {
         if let Some(kept) = self.book.get_mut(link)
-            && (kept.pending || kept.wait.is_some())
+            && (kept.pending || kept.wait.is_some() || kept.readers != holds)
         {
             kept.pending = false;
             kept.wait = None;
+            kept.readers = holds;
             self.changed(cx);
         }
     }
@@ -153,7 +210,6 @@ impl Sharing {
         cx: &mut Context<Self>,
     ) -> Option<Job> {
         let server = self.server()?;
-        let kept = self.book.live().find(|k| k.shared.link == link)?;
         let built = match built {
             Ok(built) => built,
             Err(wait) => {
@@ -161,15 +217,23 @@ impl Sharing {
                 return None;
             }
         };
+        let kept = self.book.get_mut(link).filter(|k| !k.stopping)?;
+        // A tick changed while this was read: the send that follows carries it.
+        if kept.extras != built.asked {
+            return None;
+        }
+        kept.extras.linked = built.agreed;
+        let kept = self.book.live().find(|k| k.shared.link == link)?;
         if let Some(name) = holds_back(&built.unread, &kept.agreed_unread) {
             self.wait(link, Wait::Picture(name.clone()), cx);
             return None;
         }
         if kept.shared.shows(&built.draft.built) {
-            self.up_to_date(link, cx);
+            self.up_to_date(link, built.holds, cx);
             return None;
         }
         let shared = kept.shared.clone();
+        let had = kept.readers.clone();
         // Uploading it again could only be refused again.
         let refused = self
             .refused
@@ -191,6 +255,9 @@ impl Sharing {
         };
         if let Some(kept) = self.book.get_mut(link) {
             kept.tried_at = Some(now_ms());
+            // Said before it leaves: it may arrive though no answer does.
+            kept.readers = had.with(&built.holds);
+            self.changed(cx);
         }
         Some(Job {
             http: self.http(&server),
@@ -198,15 +265,12 @@ impl Sharing {
             key,
             shared,
             draft: built.draft,
+            had,
+            holds: built.holds,
         })
     }
 
-    fn sent(
-        &mut self,
-        link: &str,
-        (shared, result): (Shared, Result<Sent, Refusal>),
-        cx: &mut Context<Self>,
-    ) {
+    fn sent(&mut self, link: &str, (shared, result, had, holds): Done, cx: &mut Context<Self>) {
         // A save that landed while this send was on its way still waits for its own.
         let more = self.timers.contains_key(link);
         let Some(kept) = self.book.get_mut(link).filter(|k| !k.stopping) else {
@@ -217,6 +281,13 @@ impl Sharing {
             self.book.forget(link);
         } else {
             kept.shared = shared;
+            match &result {
+                Ok(Sent::Behind) => kept.readers = had,
+                Ok(_) => kept.readers = holds,
+                // No answer does not say it did not arrive.
+                Err(Refusal::Offline) => {}
+                Err(_) => kept.readers = had,
+            }
             (kept.wait, kept.pending) = match result {
                 Ok(Sent::Behind) => (Some(Wait::Behind), false),
                 Ok(_) => (None, more),
@@ -284,13 +355,17 @@ impl Workspace {
     }
 
     fn share_stamp(&self, entry: &str) -> Option<Stamp> {
-        let path = self.store.file_path(entry)?;
-        let meta = delu_doc::vfs::metadata(&path).ok()?;
-        Some((path, meta.modified().ok(), meta.len()))
+        Some(stamp(self.store.file_path(entry)?)).filter(|(_, seen)| seen.is_some())
     }
 
-    /// The note `note`, whole, from `entry`'s file, or why it cannot be read now.
-    fn share_read(&self, entry: &str, note: &str) -> Result<Read, Wait> {
+    /// The note `note`, whole, from `entry`'s file, with what `extras` covers beside it, or why
+    /// it cannot be read now.
+    pub(super) fn share_read(
+        &self,
+        entry: &str,
+        note: Option<&str>,
+        extras: &Extras,
+    ) -> Result<Read, Wait> {
         let root = self
             .store
             .top_of(entry)
@@ -306,15 +381,19 @@ impl Workspace {
             .load_with_text(entry)
             .map_err(|_| Wait::Unreadable)?;
         // What was read says which note it is: the list's word for it goes by time and size.
-        if delu_md::identity_note_id(&text).as_deref() != Some(note) {
+        if note.is_some_and(|note| delu_md::identity_note_id(&text).as_deref() != Some(note)) {
             return Err(Wait::NotFound);
         }
+        let note = note.unwrap_or_default();
+        let beside = self.share_beside(entry, note, &text, &doc, extras)?;
         Ok(Read {
             title: crate::settings::display_title(&doc.title.text),
             text,
             doc,
             root,
             stamp,
+            extras: extras.clone(),
+            beside,
         })
     }
 
@@ -325,12 +404,12 @@ impl Workspace {
             return;
         }
         let sharing = sharing(cx);
-        let Some((note, file)) = sharing
+        let Some((note, file, extras)) = sharing
             .read(cx)
             .book
             .live()
             .find(|k| k.shared.link == link)
-            .map(|k| (k.shared.note.clone(), k.file.clone()))
+            .map(|k| (k.shared.note.clone(), k.file.clone(), k.extras.clone()))
         else {
             return;
         };
@@ -354,7 +433,7 @@ impl Workspace {
                         kept.file.clone_from(&entry);
                     }
                 });
-                self.share_read(&entry, &note)
+                self.share_read(&entry, Some(&note), &extras)
             }
         };
         let read = match read {
@@ -363,7 +442,7 @@ impl Workspace {
         };
         sharing.update(cx, |s, _| {
             s.busy.insert(link.clone());
-            s.seen.insert(link.clone(), read.stamp.clone());
+            s.seen.insert(link.clone(), seen(&read));
         });
         let built = cx.background_spawn(async move { build(read) });
         cx.spawn(async move |this, cx| {
@@ -453,29 +532,73 @@ impl Workspace {
         })
     }
 
+    /// The links whose page holds `entry`: its own, and those it goes with as a linked note.
+    fn share_holding(&self, entry: &str, cx: &mut Context<Self>) -> Vec<Kept> {
+        let own = self.share_link_of(entry, cx);
+        let sharing = sharing(cx);
+        let carried = sharing
+            .read(cx)
+            .book
+            .live()
+            .filter(|k| k.extras.linked.iter().flatten().any(|id| id == entry))
+            .filter(|k| {
+                own.as_ref()
+                    .is_none_or(|own| own.shared.link != k.shared.link)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        own.into_iter().chain(carried).collect()
+    }
+
+    /// `link` has a change to send, after the pause.
+    fn share_due(&mut self, link: String, cx: &mut Context<Self>) {
+        sharing(cx).update(cx, |s, cx| s.pending(&link, cx));
+        self.share_schedule(link, cx);
+    }
+
     /// A save landed.
     pub(crate) fn share_saved(&mut self, entry: &str, cx: &mut Context<Self>) {
-        let Some(kept) = self.share_link_of(entry, cx) else {
+        for kept in self.share_holding(entry, cx) {
+            self.share_due(kept.shared.link, cx);
+        }
+    }
+
+    /// The comments of `entry` may have changed.
+    pub(crate) fn share_commented(&mut self, entry: &str, cx: &mut Context<Self>) {
+        let Some(kept) = self.share_shown(entry, cx).filter(|k| k.extras.comments) else {
             return;
         };
         let link = kept.shared.link;
-        sharing(cx).update(cx, |s, cx| {
-            if let Some(kept) = s.book.get_mut(&link)
-                && !kept.pending
-            {
-                kept.pending = true;
-                s.changed(cx);
-            }
-        });
-        self.share_schedule(link, cx);
+        if sharing(cx)
+            .read(cx)
+            .seen
+            .get(&link)
+            .is_some_and(|seen| seen.iter().any(|s| stamp(s.0.clone()) != *s))
+        {
+            self.share_due(link, cx);
+        }
+    }
+
+    /// Which folders Delu skips changed: a linked note may have to leave a page.
+    pub(crate) fn share_skipped_changed(&mut self, cx: &mut Context<Self>) {
+        let links: Vec<String> = sharing(cx)
+            .read(cx)
+            .book
+            .live()
+            .filter(|k| k.extras.linked.is_some())
+            .map(|k| k.shared.link.clone())
+            .collect();
+        for link in links {
+            self.share_send(link, cx);
+        }
     }
 
     /// The note was left: a change that waits for its pause goes now.
     pub(crate) fn share_left(&mut self, entry: &str, cx: &mut Context<Self>) {
-        if let Some(kept) = self.share_link_of(entry, cx)
-            && kept.pending
-        {
-            self.share_send(kept.shared.link, cx);
+        for kept in self.share_holding(entry, cx) {
+            if kept.pending {
+                self.share_send(kept.shared.link, cx);
+            }
         }
     }
 
@@ -493,7 +616,7 @@ impl Workspace {
         }
     }
 
-    /// The links whose note's file is not as it was last read.
+    /// The links whose files are not as they were last read.
     fn share_changed(&mut self, cx: &mut Context<Self>) -> Vec<String> {
         let sharing = sharing(cx);
         let sharing = sharing.read(cx);
@@ -501,8 +624,15 @@ impl Workspace {
             .book
             .live()
             .filter(|k| {
-                let stamp = self.share_stamp(&k.file);
-                stamp.is_none() || sharing.seen.get(&k.shared.link) != stamp.as_ref()
+                let now = self.share_stamp(&k.file);
+                let Some((note, beside)) = sharing
+                    .seen
+                    .get(&k.shared.link)
+                    .and_then(|seen| seen.split_first())
+                else {
+                    return true;
+                };
+                now.as_ref() != Some(note) || beside.iter().any(|s| stamp(s.0.clone()) != *s)
             })
             .map(|k| k.shared.link.clone())
             .collect()
@@ -586,7 +716,7 @@ impl Workspace {
             .collect()
     }
 
-    /// Stops the links of the notes that did go.
+    /// Stops the links of the notes that did go, and sends again those that carried one.
     pub(crate) fn share_deleted(
         &mut self,
         linked: &[(String, String)],
@@ -600,6 +730,19 @@ impl Workspace {
             .collect();
         if !links.is_empty() {
             sharing(cx).update(cx, |s, cx| s.stop(&links, cx));
+        }
+        let carried: HashSet<String> = sharing(cx)
+            .read(cx)
+            .book
+            .live()
+            .filter(|k| {
+                let linked = k.extras.linked.iter().flatten();
+                linked.into_iter().any(|id| deleted.contains(id))
+            })
+            .map(|k| k.shared.link.clone())
+            .collect();
+        for link in carried {
+            self.share_send(link, cx);
         }
     }
 
@@ -644,7 +787,10 @@ impl Workspace {
     /// Make link: the server takes this device's key, the note gets its id, and the first
     /// version goes up.
     pub(crate) fn share_make(&mut self, cx: &mut Context<Self>) {
-        let Some((entry, days)) = self.share_panel.as_ref().map(|p| (p.entry.clone(), p.days))
+        let Some((entry, days, extras)) = self
+            .share_panel
+            .as_ref()
+            .map(|p| (p.entry.clone(), p.days, p.ticks.clone()))
         else {
             return;
         };
@@ -682,7 +828,17 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let let_in = let_in.await;
             let _ = this.update(cx, |w, cx| match let_in {
-                Ok(()) => w.share_first_send(entry, days, server, key, stops, cx),
+                Ok(()) => {
+                    let first = First {
+                        entry,
+                        days,
+                        extras,
+                        server,
+                        key,
+                        stops,
+                    };
+                    w.share_first_send(first, cx)
+                }
                 Err(refusal) => w.share_make_failed(&entry, words::refused(&refusal), cx),
             });
         })
@@ -710,15 +866,15 @@ impl Workspace {
             .then_some(id)
     }
 
-    fn share_first_send(
-        &mut self,
-        entry: String,
-        days: Option<u32>,
-        server: ServerAddress,
-        key: SharingKey,
-        stops: u64,
-        cx: &mut Context<Self>,
-    ) {
+    fn share_first_send(&mut self, first: First, cx: &mut Context<Self>) {
+        let First {
+            entry,
+            days,
+            extras,
+            server,
+            key,
+            stops,
+        } = first;
         let sharing = sharing(cx);
         // Stop all, Reset or Remove server was pressed meanwhile.
         if sharing.read(cx).stops != stops {
@@ -742,13 +898,13 @@ impl Workspace {
         };
         let read = match self.share_find(&note) {
             Found::Two(a, b) => Err(Wait::TwoFiles(a, b)),
-            _ => self.share_read(&entry, &note),
+            _ => self.share_read(&entry, Some(&note), &extras),
         };
         let read = match read {
             Ok(read) => read,
             Err(wait) => return self.share_make_failed(&entry, &words::waiting(&wait), cx),
         };
-        let stamp = read.stamp.clone();
+        let watched = seen(&read);
         let http = sharing.read(cx).http(&server);
         let built = cx.background_spawn(async move { build(read) });
         cx.spawn(async move |this, cx| {
@@ -783,14 +939,21 @@ impl Workspace {
                 key,
                 shared,
                 draft: built.draft,
+                had: Extras::default(),
+                holds: built.holds,
             };
-            let (shared, result) = cx.background_spawn(job.run()).await;
+            let (shared, result, _, holds) = cx.background_spawn(job.run()).await;
             let link = shared.link.clone();
             let mut kept = Kept {
                 server: server.as_str().to_owned(),
                 shared,
                 file: entry.clone(),
                 agreed_unread: built.unread,
+                extras: Extras {
+                    linked: built.agreed,
+                    ..built.asked
+                },
+                readers: holds,
                 pending: false,
                 stopping: false,
                 wait: None,
@@ -806,7 +969,7 @@ impl Workspace {
                 kept.stopping = result.is_err() || s.stops != stops;
                 let stopping = kept.stopping;
                 if !stopping {
-                    s.seen.insert(link.clone(), stamp);
+                    s.seen.insert(link.clone(), watched);
                 }
                 s.book.links.push(kept);
                 s.changed(cx);

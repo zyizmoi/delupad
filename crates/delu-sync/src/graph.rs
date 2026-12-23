@@ -146,7 +146,8 @@ pub struct CountRule<'a> {
     pub trust: &'a KeyTrust,
 }
 
-/// Marks which manifests count.
+/// Marks which manifests count. The one place that decides it (§7.2 "What a
+/// removal takes back").
 ///
 /// A device the newest record handed its key to is taken at its word. A removed
 /// device's manifest counts only if it was there at the removal: one of its own

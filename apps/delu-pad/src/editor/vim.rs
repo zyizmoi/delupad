@@ -80,6 +80,11 @@ impl Editor {
         !self.vim_enabled() || (self.vim.mode == VimMode::Insert && !self.vim.flash.active)
     }
 
+    /// Typing goes into the page: not in reading mode, and under Vim only while inserting.
+    pub(super) fn takes_text(&self) -> bool {
+        !self.read_only && self.vim_accepts_text()
+    }
+
     /// 自动切换输入法: outside Insert the system input method steps aside.
     pub(super) fn vim_wants_ime_off(&self) -> bool {
         self.vim_enabled()

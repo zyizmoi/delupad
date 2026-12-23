@@ -2401,6 +2401,7 @@ impl R<'_> {
         Some((
             div()
                 .id(("code-diagram", id.0))
+                .debug_selector(|| "code-diagram".into())
                 .when(below, |d| {
                     d.mt(px(-4.))
                         .pt(px(12.))
@@ -2433,6 +2434,9 @@ impl R<'_> {
                             e.menu = None;
                             e.core.caret_to_end_of(id);
                             window.focus(&e.focus, cx);
+                            if e.takes_text() {
+                                super::view::ask_for_keyboard(window);
+                            }
                             cx.notify();
                         }),
                     )
@@ -3583,7 +3587,7 @@ impl Editor {
         let file_line = self.file_drop_line();
         let pointer_hidden = self.pointer_hidden;
         let read_only = self.read_only;
-        let takes_text = !read_only && self.vim_accepts_text();
+        let takes_text = self.takes_text();
         let ime_off = focused && self.vim_wants_ime_off();
         let vim_keys = !read_only && !takes_text;
         // 代码编辑器快捷键: the standard keys keep
