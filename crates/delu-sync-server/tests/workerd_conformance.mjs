@@ -503,6 +503,37 @@ const device2 = new Client();
   }
 }
 
+// A batched read: the object authorises and counts it, the Worker builds the
+// reply from R2.
+{
+  const { vault2, creator2 } = rateCtx;
+  const blobId = encode128(randomBytes(16));
+  const absent = encode128(randomBytes(16));
+  const sealed = envelope("batched");
+  const at = `/v1/vaults/${vault2}/blobs/${blobId}`;
+  await new Promise((r) => setTimeout(r, (61 - new Date().getSeconds()) * 1000));
+  const put = await call("PUT", at, { headers: creator2.signed("PUT", at, sealed), body: sealed });
+  const path = `/v1/vaults/${vault2}/blobs:get`;
+  const body = Buffer.from(JSON.stringify({ ids: [blobId, absent] }));
+  const resp = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: creator2.signed("POST", path, body),
+    body,
+  });
+  const reply = Buffer.from(await resp.arrayBuffer());
+  const length = reply.length >= 20 ? reply.readUInt32LE(16) : 0;
+  check(
+    "batched read holds the stored blob and marks the absent one",
+    put.status === 201 &&
+      resp.status === 200 &&
+      length === sealed.length &&
+      reply.subarray(20, 20 + length).equals(sealed) &&
+      reply.length === 40 + length &&
+      reply.readUInt32LE(36 + length) === 0xffffffff,
+    `status=${resp.status} bytes=${reply.length}`,
+  );
+}
+
 // Vault delete grace: DELETE -> slot 410 -> cancel -> slot 200.
 {
   const headers = creator.signed("DELETE", vpath(""), Buffer.alloc(0));

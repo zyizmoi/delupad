@@ -3652,6 +3652,10 @@ impl Editor {
                 for h in &link_hitboxes {
                     window.set_cursor_style(CursorStyle::PointingHand, h);
                 }
+                // What a text drag reads the pointer in: the rows just painted.
+                if text_dragging {
+                    entity.update(cx, |ed, _| ed.record_drag_rows(window));
+                }
                 {
                     let ed = entity.read(cx);
                     let stale = ed.content_origin.get() != origin0

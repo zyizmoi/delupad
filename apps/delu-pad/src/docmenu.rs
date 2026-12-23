@@ -688,7 +688,6 @@ impl Workspace {
         &self,
         cx: &mut Context<Self>,
         drill: bool,
-        hints: bool,
         preset: ViewPreset,
         on_top: bool,
         sub: Option<DocSub>,
@@ -771,9 +770,7 @@ impl Workspace {
                 preset == ViewPreset::Write,
                 ViewPreset::Write,
             )
-            .when(hints, |d| {
-                d.shortcut(crate::shortcuts::hint("workspace::EditMode", "⌃ + ⌥ + E"))
-            })
+            .shortcut(crate::shortcuts::hint("workspace::EditMode", "⌃ + ⌥ + E"))
             .into_any_element(),
             preset_row(
                 "dm-view-read",
@@ -782,9 +779,7 @@ impl Workspace {
                 preset == ViewPreset::Read,
                 ViewPreset::Read,
             )
-            .when(hints, |d| {
-                d.shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
-            })
+            .shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
             .into_any_element(),
             preset_row(
                 "dm-view-focus",
@@ -793,7 +788,7 @@ impl Workspace {
                 preset == ViewPreset::Focus,
                 ViewPreset::Focus,
             )
-            .when(hints, |d| d.shortcut(crate::focus::hint()))
+            .shortcut(crate::focus::hint())
             .tip_right(
                 crate::settings::tr(
                     "只留正文，鼠标移到顶部可退出",
@@ -908,13 +903,6 @@ impl Workspace {
         // `beside` has no room at 390px and snapped the panel over the parent menu.
         let compact = crate::delu_mobile::metrics::current().phone();
         let drilled = compact && sub.is_some();
-        // Key hints follow the platform (B3), the palette's rule: none on a touch-only
-        // phone (or a phone-sized window driven by a pointer); a hardware keyboard
-        // seen in touch mode brings them back.
-        let env = crate::delu_mobile::env(cx);
-        let phone_keys = env.input.mode() == crate::delu_mobile::InputMode::Touch
-            && env.input.hardware_keyboard();
-        let hints = crate::shortcuts::show_hints() && !(compact && !phone_keys);
         let mut menu = Popover::new("doc-menu")
             .leaving(pres.leaving())
             .menu()
@@ -987,9 +975,7 @@ impl Workspace {
                         false,
                     )
                     .debug_selector(|| "dm-find".into())
-                    .when(hints, |d| {
-                        d.shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
-                    })
+                    .shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
                     .on_hover(hover_sub(None))
                     .on_click(cx.listener(|w, _, window, cx| w.find_in_doc(false, window, cx)))
                     .into_any_element(),
@@ -1094,7 +1080,7 @@ impl Workspace {
                     .children(self.download_rows(cx, &id)),
                 _ => menu
                     .child(back_row(crate::settings::tr("返回", "Back"), None))
-                    .children(self.view_rows(cx, true, hints, preset, on_top, sub)),
+                    .children(self.view_rows(cx, true, preset, on_top, sub)),
             };
         }
         // hung from the measured button; not yet measured: not drawn yet
@@ -1155,7 +1141,7 @@ impl Workspace {
                 .w(px(crate::design::menu_w::scaled(MENU_W)))
                 .child(recorder())
                 .child(record_panel("dm-view-panel"))
-                .children(self.view_rows(cx, false, hints, preset, on_top, sub))
+                .children(self.view_rows(cx, false, preset, on_top, sub))
                 .into_any_element()
         };
         let mut subs: Vec<(Bounds<Pixels>, AnyElement)> = vec![];

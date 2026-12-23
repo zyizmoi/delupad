@@ -31,8 +31,8 @@ use delu_ports::{
 use serde::{Deserialize, Serialize};
 
 use crate::client::{
-    Client, ClientConfig, ClientError, RemovedDevice, VaultSession, b64_decode, decode_array,
-    own_roster_entry,
+    Client, ClientConfig, ClientError, RemovedDevice, VaultSession, b64_decode, blobs_reply,
+    decode_array, own_roster_entry,
 };
 use crate::graph::{
     CountRule, FoldedGraph, GraphManifest, fold, judge, merge_head_entries, reachable_from,
@@ -1076,6 +1076,53 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         Ok(response.body)
     }
 
+    /// Keeps the manifests among `ids` that are not kept yet, read several to
+    /// a reply (§7.5 "Batched reads"). Only what passes the signature check is
+    /// kept. Anything else (not there, from a newer version, not signed) is
+    /// left to the read of it alone, which says what that means where it is
+    /// needed.
+    async fn fetch_manifests(&mut self, ids: &[BlobId]) -> Result<(), EngineError> {
+        let vault_id = self.session.vault_id;
+        let mut wanted = Vec::new();
+        for id in ids {
+            let key = sealed_key(vault_id, &id.to_string());
+            if self.state_store.get(&key).await?.is_none() {
+                wanted.push(*id);
+            }
+        }
+        let path = format!("/v1/vaults/{vault_id}/blobs:get");
+        let mut left = wanted.as_slice();
+        while !left.is_empty() {
+            let asked = left.get(..BLOBS_PER_READ).unwrap_or(left);
+            let ids: Vec<String> = asked.iter().map(ToString::to_string).collect();
+            let body = serde_json::json!({ "ids": ids }).to_string();
+            let identity = self.session.identity.cloned();
+            let reply = self
+                .client()?
+                .call_for_engine(
+                    HttpMethod::Post,
+                    &path,
+                    body.as_bytes(),
+                    Some(&identity),
+                    false,
+                )
+                .await?
+                .body;
+            let entries =
+                blobs_reply(&reply, asked).ok_or(EngineError::Client(ClientError::BadResponse))?;
+            for (blob_id, bytes) in asked.iter().zip(&entries) {
+                if let Some(bytes) = bytes
+                    && matches!(self.check_arrived(*blob_id, bytes), Ok(true))
+                {
+                    let key = sealed_key(vault_id, &blob_id.to_string());
+                    self.state_store.put(&key, bytes).await?;
+                }
+            }
+            left = left.get(entries.len()..).unwrap_or_default();
+        }
+        Ok(())
+    }
+
     /// One signed PUT of envelope bytes; the reply's feed number becomes
     /// the last one seen.
     async fn signed_put(&mut self, blob_id: BlobId, body: &[u8]) -> Result<(), EngineError> {
@@ -1576,6 +1623,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let page: serde_json::Value =
                 serde_json::from_slice(&body).map_err(|_| EngineError::BadState)?;
             let changes = page["changes"].as_array().ok_or(EngineError::BadState)?;
+            let named: Vec<BlobId> = changes.iter().filter_map(manifest_id).collect();
+            self.fetch_manifests(&named).await?;
             for change in changes {
                 let kind_byte = change["kind"].as_u64().unwrap_or(0);
                 if kind_byte != 2 && kind_byte != 3 {
@@ -1710,6 +1759,18 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
     }
+}
+
+/// Ids one batched read asks for. The server takes 256, but a reply is held
+/// whole: 64 manifests leave a first sync's peak memory where it was, 128
+/// add over a MiB to it.
+const BLOBS_PER_READ: usize = 64;
+
+/// The blob a feed row names, if it is a delta or a snapshot.
+fn manifest_id(row: &serde_json::Value) -> Option<BlobId> {
+    matches!(row["kind"].as_u64(), Some(2 | 3))
+        .then(|| row["blob_id"].as_str()?.parse().ok())
+        .flatten()
 }
 
 /// A note this device holds with a refused change in it: the version it holds
@@ -2162,6 +2223,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 self.catch_up(&folded_through.to_string(), &state.roster)
                     .await?;
             }
+            let lacking: Vec<BlobId> = changes
+                .iter()
+                .filter(|change| change["seq"].as_u64().is_some_and(|s| s > folded_through))
+                .filter_map(manifest_id)
+                .filter(|id| !graph.contains_key(&id.to_string()))
+                .collect();
+            self.fetch_manifests(&lacking).await?;
             for change in changes {
                 let seq = change["seq"].as_u64().ok_or(EngineError::BadState)?;
                 let kind_byte = change["kind"].as_u64().unwrap_or(0);
