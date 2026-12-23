@@ -18,7 +18,7 @@ use delu_ports::{HttpMethod, RandomSource};
 use x25519_dalek::StaticSecret;
 
 use crate::client::{Client, ClientError, RemovedDevice, VaultSession, b64_decode};
-use crate::graph::KeyTrust;
+use crate::graph::{KeyTrust, add_listed};
 use crate::manifest::{RosterEntry, SnapshotManifest};
 
 /// What to follow from.
@@ -590,21 +590,6 @@ impl<R: RandomSource + Send> Client<'_, R> {
 fn signer_of(entry: &RosterEntry) -> Option<(String, [u8; 32])> {
     let ed = <[u8; 32]>::try_from(b64_decode(&entry.ed_pub).ok()?.as_slice()).ok()?;
     Some((device_fingerprint_text(&ed), ed))
-}
-
-/// Adds what a list names to the devices named so far.
-fn add_listed(listed: &mut Vec<RosterEntry>, roster: Vec<RosterEntry>) {
-    for entry in roster {
-        match listed
-            .iter_mut()
-            .find(|r| r.ed_pub == entry.ed_pub && r.x25519_pub == entry.x25519_pub)
-        {
-            // A copy without the device's signature does not take its place.
-            Some(held) if signed_its_wrap_key(held) && !signed_its_wrap_key(&entry) => {}
-            Some(held) => *held = entry,
-            None => listed.push(entry),
-        }
-    }
 }
 
 /// Whether the device named by `entry` signed for the wrap key it names.

@@ -8,14 +8,23 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Added
+
+- **Delu Sync has a way out when it stops for good** (sync is still off in the builds
+  given out). Where the server holds a change or key that none of your devices made,
+  **Start over…** beside Sync now makes a new synced copy from this device's notes.
+  It says first what is deleted and what stays, deletes nothing until you have kept the
+  new recovery key, and the other devices are offered **Add this device again**.
+
 ### Changed
 
 - **Delu Sync knows which device made each change** (sync is still off in the builds
   given out). A device that knows of a removal takes nothing the removed device signs
   afterwards, even with the server's help, a removed device's deletions do not spread
-  to your notes, and syncing stops on a change that no device signed. A new device
-  catches up on a long history in minutes. A library synced by a build from source
-  has to be set up again, and the server updated with the app.
+  to your notes while what you deleted stays deleted, and syncing stops on a change
+  that no device signed. A new device catches up on a long history far sooner, also on
+  a slow connection. A library synced by a build from source has to be set up again,
+  and the server updated with the app.
 
 - **Copy as Markdown gives the title and the text.** The title is a heading at the top, and
   the note's properties are left behind. A copied selection is still only the selection.
@@ -39,6 +48,15 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - On a touch screen, a tap that stops a moving page no longer also presses what is under it.
 - **A diagram block fits on a phone.** Its toolbar ran off the right edge. On a narrow
   block, Wrap lines and Show or Hide diagram are now icons.
+- **Devices added at about the same time all stay in the list** (Delu Sync is still off
+  in the builds given out). One could drop out of it. Removing another device then meant
+  removing that one too, and if the one that dropped out did the removing, syncing could
+  stop for good on a third device.
+- **Dragged paragraphs stay under the pointer.** Several paragraphs now go between
+  paragraphs, never inside one, so none is cut in two, and the same pointer place gives
+  the same result however you got there. To split a paragraph, press Return.
+- **A table's header stays put without a gap under it** while the note scrolls, and its
+  first column has as much room for words as the others.
 - **On a phone, a tap brings the keyboard back.** After Back had hidden it, a tap on the
   blank page under the text did nothing, and neither did a tap on a diagram. Both bring it
   back now. A tap that opens a comment, or a note from reading mode, no longer brings the
@@ -103,8 +121,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   menu makes a link anyone can read. The link shows your later edits and lasts
   until you stop it, or for 1, 7 or 30 days. Settings › Sharing keeps the server
   and lists your links. A link that could not be stopped yet says so, and what
-  to do. Comments, properties and linked notes are not sent. Not in the web app
-  yet.
+  to do. Not in the web app yet.
+- **Choose what goes with a shared note.** The Share link panel has three boxes,
+  **Comments**, **Properties** and **Linked notes**, each off until you tick it,
+  with what it covers listed under it. A note you link later is not sent until
+  you say so, and unticking a box takes it back from readers.
 
 - **Whole words in Chinese and Japanese.** A double-click or a long press takes the
   whole word instead of one character, and dragging on takes whole words. Option or

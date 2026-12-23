@@ -98,6 +98,7 @@ impl Iterator for PaintedLines<'_> {
     }
 }
 
+#[derive(Clone)]
 pub struct TextLayout {
     pub bounds: Bounds<Pixels>,
     pub lines: Rc<Vec<(usize, WrappedLine)>>,

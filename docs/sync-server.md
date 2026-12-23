@@ -91,7 +91,7 @@ If your recovery key is saved on the device you remove, removing is not enough: 
 These all need your server to be dishonest, or to have gone back to a backup. A server you run yourself and trust does none of the first three.
 
 - **Keep the news from a device.** A device that has not yet heard of the removal still saves with the old key, which the removed device has. A dishonest server can keep it that way, showing one device something different from another. Once a device has heard, it never goes back to the old key without you pressing **Merge and sync**.
-- **Pass on the removed device's changes, to a device that has not heard.** Every change is signed by the device that made it, so a device that has heard of the removal takes nothing the removed device wrote afterwards. A dishonest server working with that device can still hand such notes to a device that has not heard yet. That device keeps them once it hears, and sends what was added on as its own: Delupad never takes text back out of your notes by itself. A note the removed device deleted comes back, and text it took out of a note returns, unless you have since edited that note on a device that had not heard.
+- **Pass on the removed device's changes, to a device that has not heard.** Every change is signed by the device that made it, so a device that has heard of the removal takes nothing the removed device wrote afterwards. A dishonest server working with that device can still hand such notes to a device that has not heard yet. That device keeps them once it hears, and sends what was added on as its own: Delupad never takes text back out of your notes by itself. A note the removed device deleted comes back, and so does text it took out of a note. What your own devices deleted stays deleted.
 - **Fool a recovery.** If you have lost every device and come back with only your recovery key, the same pair can show you your library as it was before the removal, followed by changes that device made. The recovery key alone cannot tell the difference.
 - **Undo the removal by going back.** A server restored from a backup made before the removal lets the removed device in again, and devices that never heard of the removal go on using the old key. On a device that did hear of it, press **Merge and sync**: it removes the device again. So sync that device soon after a restore. If no device you still have heard of the removal, remove it again yourself.
 
@@ -128,6 +128,14 @@ crates/delu-sync-server/scripts/build.sh
 Start it as above. It prints where the **publish password** is (`delu-sync-data/shares/publish-password`). Whoever has it can add a sharing key, list the links and stop any of them, but cannot read or change one: only the sharing key that made a link can update it. To change it, delete the file and start the server again.
 
 A link is `https://your-server/s/<id>#<key>`. The part after `#` opens the note. Browsers do not send it to the server, so the server keeps only locked bytes. Anyone with the whole link can read the note, and the link stays in a reader's browser history and in whatever carried it.
+
+By default a link holds the note's title, text and pictures. In the Share link panel three boxes add to that. Each is off on every new link, what it covers is listed under it before you tick it, and unticking takes it back (the panel says so while your server cannot be reached). A link this device can no longer change, because its key is gone or the server refuses the device, shows no boxes, only what readers already see.
+
+- **Comments**: your own comments with their replies, and the Delu comments you kept or answered, in a list under the note. Never a highlight, a dismissed comment, one whose words are gone from the note, or one that quotes or links another note.
+- **Properties**: your own, in a small table under the title. Never a `delu-` key, nor a value that links a note the page does not hold or names a file.
+- **Linked notes**: the notes this one links to, one step only, below it on the same page: title, text and pictures, live like the note. Never a note in a folder Delu skips, in the Trash, outside the library or with two clashing versions. A note linked later is not sent until you press **Share it**.
+
+Attached files are never sent. The server learns nothing new from any of this: only how big the locked page is.
 
 The server can still see roughly how big a note and its pictures are, when they change, and when and from where they are read. It also sends the page that opens them: a server changed on purpose could send one that keeps the key, show an older version, or go on serving a link you stopped.
 
@@ -217,7 +225,20 @@ The server does not start if the folder cannot be written, another server is usi
 
 If the disk fills up, the server refuses new changes and keeps nothing half written. The app says "Your sync server is full. Your changes are saved on this device and will sync when there is room." Free some space. The app tries again on its own, or press **Sync now**.
 
-If a device says syncing stopped because the server sent a change that can't be traced to one of your devices, and **Sync now** does not clear it, the copy on the server holds something none of your devices made. Ask whoever runs the server to restore it from a backup. If that is you and there is no good backup, press **Delete vault on server…**, turn Delu Sync on again and add your other devices. Your notes stay on each device. Removing a device still works while syncing is stopped, but does not clear the stop.
+If a device says syncing stopped because the server sent a change that can't be traced to one of your devices, or a key that Delupad could not check, and **Sync now** does not clear it, the copy on the server holds something none of your devices made. Removing a device still works while syncing is stopped, but does not clear the stop. You can restore the server from a backup, or press **Start over…** beside **Sync now**.
+
+## Start over
+
+**Start over…** deletes the synced copy on the server and makes a new one from the notes on the device you press it on. It does not need the server's owner, unless the server asks for a creation secret to make the new copy and this device has none saved: add it under **Advanced**.
+
+- Nothing is deleted until you have kept the new recovery key and pressed **Finish**. The old recovery key stops working.
+- Your notes stay on every device. Read-only share links are kept apart and go on working.
+- On each other device, press **Add this device again** and type a code from the first one. No device comes back by itself, so one you do not trust stays out.
+- What a device had not yet synced is merged in when it joins: a note that differs keeps both versions inside it, and comments from both are kept. A note deleted on one device may come back.
+- If the server or the app stops half way, press **Finish starting over**. It carries on from where it got to.
+- Press it on one device only. A second one is told that another already started over, and is asked for a code.
+
+A note that only one device had ever sent, from a device you no longer have, is only in the synced copy if no other device received it. Restore a backup if you need it.
 
 A device you add reads every change there is, at most 6,000 a minute, so a long history takes a few minutes and the app says it is waiting.
 

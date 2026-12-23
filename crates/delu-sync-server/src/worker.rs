@@ -882,25 +882,11 @@ impl VaultObject {
             ));
         };
         self.note_bad_sig_and_persist(&store, &source, &response);
-        // Blob GET, authorised by phase one above (every refusal —
-        // bad signature, rate limit, unknown blob — already answered
-        // with its own code): only now touch R2, and stream it (I3).
-        if is_blob_get
-            && response.status == 404
-            && is_error_code(&response.body, "not_found")
-            && let Some(blob_id) = blob_id_from_path(&path)
-            && matches!(
-                store.borrow().blob_state(&vault_id, &blob_id),
-                Some(BlobState::Stored { .. })
-            )
+        if let Some(read) = self
+            .read_from_r2(&store, &vault_id, is_blob_get, &path, &response)
+            .await
         {
-            let streamed = self
-                .stream_blob(&vault_id, &blob_id)
-                .await
-                .unwrap_or_else(|_| {
-                    json_response(503, "internal_error", "Blob store unavailable.")
-                });
-            return Ok(streamed);
+            return Ok(read);
         }
         match self
             .finish_after_handle(&store, &vault_id, &mut response)
@@ -999,6 +985,82 @@ impl VaultObject {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// The answer to a read that phase one authorised and counted (every
+    /// refusal is already answered, with its own code) but cannot serve: the
+    /// bytes are in R2. `None` for any other request.
+    async fn read_from_r2(
+        &self,
+        store: &SharedStore,
+        vault_id: &VaultId,
+        is_blob_get: bool,
+        path: &str,
+        response: &crate::Response,
+    ) -> Option<Response> {
+        let read = if response
+            .headers
+            .iter()
+            .any(|(name, _)| name == crate::BLOBS_ELSEWHERE)
+        {
+            self.batch_blobs(vault_id, &response.body).await
+        } else if is_blob_get
+            && response.status == 404
+            && is_error_code(&response.body, "not_found")
+            && let Some(blob_id) = blob_id_from_path(path)
+            && matches!(
+                store.borrow().blob_state(vault_id, &blob_id),
+                Some(BlobState::Stored { .. })
+            )
+        {
+            // Only now touch R2, and stream it (I3).
+            self.stream_blob(vault_id, &blob_id).await
+        } else {
+            return None;
+        };
+        Some(
+            read.unwrap_or_else(|_| {
+                json_response(503, "internal_error", "Blob store unavailable.")
+            }),
+        )
+    }
+
+    /// Builds the reply to an authorised batched read from R2, six at a time
+    /// (the Workers limit on open connections). One object missing there is
+    /// answered as not there, and the read of it alone says what is wrong.
+    async fn batch_blobs(&self, vault_id: &VaultId, plan: &[u8]) -> Result<Response> {
+        let plan: Vec<(String, bool)> = serde_json::from_slice(plan)?;
+        let bucket = self.env.bucket(BLOBS_BUCKET)?;
+        let reads = plan.into_iter().map(|(id, stored)| {
+            let bucket = &bucket;
+            async move {
+                let blob_id: BlobId = id
+                    .parse()
+                    .map_err(|_| worker::Error::RustError("bad blob id".into()))?;
+                let object = if stored {
+                    bucket
+                        .get(Self::blob_key(vault_id, &blob_id))
+                        .execute()
+                        .await?
+                } else {
+                    None
+                };
+                let bytes = match object.as_ref().and_then(worker::Object::body) {
+                    Some(body) => Some(body.bytes().await?),
+                    None => None,
+                };
+                Ok::<_, worker::Error>((blob_id, bytes))
+            }
+        });
+        let mut reply = Vec::new();
+        let mut reads = futures::stream::iter(reads).buffered(6);
+        while let Some(read) = reads.next().await {
+            let (blob_id, bytes) = read?;
+            crate::push_blob(&mut reply, blob_id, bytes.as_deref());
+        }
+        let headers = Headers::new();
+        headers.set("Content-Type", "application/octet-stream")?;
+        Ok(Response::from_bytes(reply)?.with_headers(headers))
     }
 
     /// Streams one authorised blob from R2 (row already proven stored).

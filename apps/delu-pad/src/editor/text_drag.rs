@@ -15,6 +15,7 @@
 )]
 
 use super::core::{Core, MoveFrame, Pos, Selection, TITLE, drop_points, word_at};
+use super::drag_rows::{Closed, Held as Run};
 use super::reflow_anim;
 use super::render::Item;
 use super::text::{ReflowPaint, TextLayout, UnitShift};
@@ -1428,6 +1429,8 @@ pub(super) struct TextDrag {
     size_refresh_pending: bool,
     /// The cross-paragraph held frames and their floating copy.
     pub(super) cross: Option<CrossDrag>,
+    /// The note without the run, as laid out: what the pointer is read in.
+    rows: Closed,
     /// The soft keyboard was dismissed for this drag (once, past the home slop). Outside
     /// every glide/paint table: a per-block reset must never re-arm or lose it.
     kbd_hidden: bool,
@@ -1480,6 +1483,7 @@ impl TextDrag {
             kbd_hidden: false,
             doc_generation: 0,
             cross: None,
+            rows: Closed::default(),
             points: RefCell::default(),
         }
     }
@@ -3060,6 +3064,14 @@ impl Editor {
         drag.window_size = window.bounds().size;
         drag.doc_generation = self.core.generation;
         self.text_drag = Some(drag);
+        self.record_drag_rows(window);
+        let held = self.drag_run(sel);
+        if let Some(mut rows) = self.text_drag.as_mut().map(|d| std::mem::take(&mut d.rows)) {
+            rows.set_grab(self, held, at);
+            if let Some(d) = self.text_drag.as_mut() {
+                d.rows = rows;
+            }
+        }
         self.restart_blink(window, cx);
     }
 
@@ -3969,59 +3981,54 @@ impl Editor {
         out
     }
 
-    /// The place in the note under the pointer. Over a held picture the rows are
-    /// read as drawn and the place is taken back to the note; a pointer on the
-    /// carried words keeps the slot they are in. A pointer back at its press is
-    /// home, whatever the held picture has drawn there since.
-    fn cross_slot_at(&mut self, at: Point<Pixels>) -> Option<Pos> {
-        let scrolled = self.page.scroll_top_px();
-        if self.text_drag.as_ref().is_some_and(|d| {
-            let back = at - d.press + point(px(0.), scrolled - d.press_scroll);
-            back.magnitude() <= home_slop()
-        }) {
-            return None;
-        }
-        if self.held_generation() == 0 {
-            return self.cross_hit(at);
-        }
-        let hit = self.with_held(|e| e.cross_hit(at))?;
-        let c = self.text_drag.as_ref()?.cross.as_ref()?;
-        match c.plan.as_ref()?.place_before(&self.core, hit) {
-            Some(place) => Some(place),
-            None => c.slot,
+    /// The run `source` covers, start first.
+    fn drag_run(&self, source: Selection) -> Run {
+        let (start, end) = self.core.order(source.anchor, source.head);
+        Run { start, end }
+    }
+
+    /// Takes in the rows the page has just painted, for [`Self::cross_slot_at`].
+    pub(super) fn record_drag_rows(&mut self, window: &Window) {
+        let generation = self.core.generation;
+        let Some((source, mut rows)) = self
+            .text_drag
+            .as_mut()
+            .filter(|d| d.doc_generation == generation)
+            .map(|d| (d.source, std::mem::take(&mut d.rows)))
+        else {
+            return;
+        };
+        let held = self.drag_run(source);
+        let painted = self.held_generation() != 0;
+        let cross = self.text_drag.as_ref().and_then(|d| d.cross.as_ref());
+        let (shown, carried) = match cross.and_then(|c| Some((c.view.as_ref()?, c.plan.as_ref()?)))
+        {
+            Some((view, plan)) if painted => (
+                &*view.0,
+                plan.carried.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            ),
+            _ => (&self.core, Vec::new()),
+        };
+        rows.record(self, shown, &carried, held, window);
+        if let Some(d) = self.text_drag.as_mut() {
+            d.rows = rows;
         }
     }
 
-    /// The place under the pointer in the rows as they are drawn.
-    fn cross_hit(&self, at: Point<Pixels>) -> Option<Pos> {
-        // Outside the text column there is no slot: the release cancels.
-        let column_left = self.block_bounds.borrow().values().map(|b| b.left()).min();
-        if column_left.is_some_and(|left| at.x < left) {
+    /// The place in the note under the pointer, read in the note without the run: between
+    /// paragraphs for a run over several, else the word edge nearest the pointer on its line.
+    /// A pointer back at its press is home.
+    fn cross_slot_at(&self, at: Point<Pixels>) -> Option<Pos> {
+        let d = self.text_drag.as_ref()?;
+        let back = at - d.press + point(px(0.), self.page.scroll_top_px() - d.press_scroll);
+        if back.magnitude() <= home_slop() {
             return None;
         }
-        let mut id = self.pos_at_drag(at).map(|(p, _)| p.block);
-        if id.is_none() {
-            let bb = self.block_bounds.borrow();
-            id = bb
-                .iter()
-                .filter(|(b, bounds)| {
-                    **b != TITLE
-                        && bounds.top() <= at.y
-                        && at.y <= bounds.bottom()
-                        && self.core.text_of(**b).is_some()
-                        && !self.core.is_code(**b)
-                        && !self.core.is_in_table(**b)
-                })
-                .min_by_key(|(_, b)| f32::from(at.y - b.center().y).abs() as i32)
-                .map(|(b, _)| *b);
+        if d.source.anchor.block != d.source.head.block {
+            return d.rows.between(self, at);
         }
-        let id = id?;
-        if id == TITLE || self.core.is_code(id) || self.core.is_in_table(id) {
-            return None;
-        }
-        let cache = self.cache.borrow();
-        let l = cache.get(&id)?;
-        let offset = self.edge_near(l, self.core.text_of(id)?, at - l.bounds.origin, None)?;
+        let (id, layout, within) = d.rows.line(self, at)?;
+        let offset = self.edge_near(&layout, self.core.text_of(id)?, within, None)?;
         Some(Pos::new(id, offset))
     }
 
@@ -4179,20 +4186,12 @@ impl Editor {
         !frames.is_empty()
     }
 
-    /// The block's painted bounds contain `at` (the preview element's real
-    /// height, not the stable layout's).
-    fn pointer_in_block(&self, id: BlockId, at: Point<Pixels>) -> bool {
-        // The row decides, not the column: a pointer in the margin beside the
-        // paragraph is still on that row, and the slot clamps to the row's end
-        // (F8). Below the last row the stable layout's last row answers.
-        let within = |b: Bounds<Pixels>| at.y >= b.top() && at.y <= b.bottom();
-        if let Some(b) = self.block_bounds.borrow().get(&id) {
-            return within(*b);
-        }
-        self.cache
-            .borrow()
-            .get(&id)
-            .is_some_and(|l| within(l.bounds))
+    /// Whether a run from one paragraph is still over it: that keeps the preview inside it.
+    fn pointer_on_source(&self, at: Point<Pixels>) -> bool {
+        self.text_drag.as_ref().is_some_and(|d| {
+            d.source.anchor.block == d.source.head.block
+                && d.rows.over_paragraph(d.source.anchor.block, at)
+        })
     }
 
     /// The nearest word edge to `at` on the pointer's row of `l`, in the
@@ -4259,6 +4258,7 @@ impl Editor {
         if (pp - d.press_para).magnitude() <= home_slop() {
             return Some(Slot::Home);
         }
+        let pp = point(pp.x, pp.y - d.rows.grab());
         let old = keep_old.then(|| p.real_to_stable(p.slot.offset));
         let stable = self.edge_near(l, &p.stable, pp, old)?;
         let real = p.stable_to_real(stable);
@@ -4292,6 +4292,7 @@ impl Editor {
         if (pp - d.press_para).magnitude() <= home_slop() {
             return Some(Slot::Home);
         }
+        let pp = point(pp.x, pp.y - d.rows.grab());
         let rich = self.core.text_of(block)?;
         let text = rich.text.as_str();
         let len = text.len();
@@ -4577,7 +4578,7 @@ impl Editor {
         else {
             return;
         };
-        if !self.pointer_in_block(source.anchor.block, at) {
+        if !self.pointer_on_source(at) {
             return;
         }
         let Some(slot) = self.preview_slot_at(at, false) else {
@@ -4664,19 +4665,12 @@ impl Editor {
             return false;
         };
         let cross_active = self.text_drag.as_ref().is_some_and(|d| d.cross.is_some());
-        let on_source = |e: &mut Self| {
-            // A held picture can draw the source paragraph elsewhere, or another
-            // one where it was: its row and the place read in it must agree.
-            e.pointer_in_block(source.anchor.block, at)
-                && (e.held_generation() == 0
-                    || e.cross_slot_at(at)
-                        .is_none_or(|p| p.block == source.anchor.block))
-        };
-        if source.anchor.block != source.head.block || cross_active || !on_source(self) {
-            if source.anchor.block != source.head.block || !on_source(self) {
-                self.start_cross_preview(at, window, cx);
-            } else {
+        let on_source = self.pointer_on_source(at);
+        if source.anchor.block != source.head.block || cross_active || !on_source {
+            if on_source {
                 self.start_preview(at, window, cx);
+            } else {
+                self.start_cross_preview(at, window, cx);
             }
             return true;
         }
@@ -5161,7 +5155,7 @@ impl Editor {
                 // otherwise keep the shown frame and its stored drop: a look
                 // change must never hand the run to the cross-block carry.
                 if source.anchor.block == source.head.block
-                    && self.pointer_in_block(source.anchor.block, at)
+                    && self.pointer_on_source(at)
                     && let Some(slot) = self.preview_slot_at(at, true)
                 {
                     let changed = self.text_drag.as_ref().and_then(|d| {

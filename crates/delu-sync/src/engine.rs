@@ -31,8 +31,8 @@ use delu_ports::{
 use serde::{Deserialize, Serialize};
 
 use crate::client::{
-    Client, ClientConfig, ClientError, RemovedDevice, VaultSession, b64_decode, decode_array,
-    own_roster_entry,
+    Client, ClientConfig, ClientError, RemovedDevice, VaultSession, b64_decode, blobs_reply,
+    decode_array, own_roster_entry,
 };
 use crate::graph::{
     CountRule, FoldedGraph, GraphManifest, fold, judge, merge_head_entries, reachable_from,
@@ -291,6 +291,9 @@ pub struct SyncState {
     /// took.
     #[serde(default)]
     pub refused: BTreeSet<String>,
+    /// Removed devices this device has read the whole history against.
+    #[serde(default)]
+    pub judged: BTreeSet<[u8; 16]>,
 }
 
 impl Default for SyncState {
@@ -308,6 +311,7 @@ impl Default for SyncState {
             local_index: BTreeMap::new(),
             last_scan_ms: 0,
             refused: BTreeSet::new(),
+            judged: BTreeSet::new(),
         }
     }
 }
@@ -1072,6 +1076,53 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         Ok(response.body)
     }
 
+    /// Keeps the manifests among `ids` that are not kept yet, read several to
+    /// a reply (§7.5 "Batched reads"). Only what passes the signature check is
+    /// kept. Anything else (not there, from a newer version, not signed) is
+    /// left to the read of it alone, which says what that means where it is
+    /// needed.
+    async fn fetch_manifests(&mut self, ids: &[BlobId]) -> Result<(), EngineError> {
+        let vault_id = self.session.vault_id;
+        let mut wanted = Vec::new();
+        for id in ids {
+            let key = sealed_key(vault_id, &id.to_string());
+            if self.state_store.get(&key).await?.is_none() {
+                wanted.push(*id);
+            }
+        }
+        let path = format!("/v1/vaults/{vault_id}/blobs:get");
+        let mut left = wanted.as_slice();
+        while !left.is_empty() {
+            let asked = left.get(..BLOBS_PER_READ).unwrap_or(left);
+            let ids: Vec<String> = asked.iter().map(ToString::to_string).collect();
+            let body = serde_json::json!({ "ids": ids }).to_string();
+            let identity = self.session.identity.cloned();
+            let reply = self
+                .client()?
+                .call_for_engine(
+                    HttpMethod::Post,
+                    &path,
+                    body.as_bytes(),
+                    Some(&identity),
+                    false,
+                )
+                .await?
+                .body;
+            let entries =
+                blobs_reply(&reply, asked).ok_or(EngineError::Client(ClientError::BadResponse))?;
+            for (blob_id, bytes) in asked.iter().zip(&entries) {
+                if let Some(bytes) = bytes
+                    && matches!(self.check_arrived(*blob_id, bytes), Ok(true))
+                {
+                    let key = sealed_key(vault_id, &blob_id.to_string());
+                    self.state_store.put(&key, bytes).await?;
+                }
+            }
+            left = left.get(entries.len()..).unwrap_or_default();
+        }
+        Ok(())
+    }
+
     /// One signed PUT of envelope bytes; the reply's feed number becomes
     /// the last one seen.
     async fn signed_put(&mut self, blob_id: BlobId, body: &[u8]) -> Result<(), EngineError> {
@@ -1572,6 +1623,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let page: serde_json::Value =
                 serde_json::from_slice(&body).map_err(|_| EngineError::BadState)?;
             let changes = page["changes"].as_array().ok_or(EngineError::BadState)?;
+            let named: Vec<BlobId> = changes.iter().filter_map(manifest_id).collect();
+            self.fetch_manifests(&named).await?;
             for change in changes {
                 let kind_byte = change["kind"].as_u64().unwrap_or(0);
                 if kind_byte != 2 && kind_byte != 3 {
@@ -1708,17 +1761,47 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 }
 
-/// A change this device took before it learned that it does not count stays in
-/// its notes: the paths it touched lose their merge base, so the device sends
-/// what it holds as its own change and every other merges it (§7.2 "Who a
-/// change counts from"). With no base, nothing a counted change holds is
-/// deleted or replaced by it: a note it deleted comes back, and text it took
-/// out is merged back in. `held` are the manifests it had taken.
+/// Ids one batched read asks for. The server takes 256, but a reply is held
+/// whole: 64 manifests leave a first sync's peak memory where it was, 128
+/// add over a MiB to it.
+const BLOBS_PER_READ: usize = 64;
+
+/// The blob a feed row names, if it is a delta or a snapshot.
+fn manifest_id(row: &serde_json::Value) -> Option<BlobId> {
+    matches!(row["kind"].as_u64(), Some(2 | 3))
+        .then(|| row["blob_id"].as_str()?.parse().ok())
+        .flatten()
+}
+
+/// A note this device holds with a refused change in it: the version it holds
+/// and the one that counts.
+struct Disputed {
+    path: String,
+    held: ManifestEntry,
+    counted: ManifestEntry,
+}
+
+/// The lines `a` and `b` share, in order.
+fn common_lines(a: &str, b: &str) -> String {
+    let a: Vec<&str> = a.split_inclusive('\n').collect();
+    let b: Vec<&str> = b.split_inclusive('\n').collect();
+    similar::capture_diff_slices(similar::Algorithm::Myers, &a, &b)
+        .iter()
+        .filter(|op| op.tag() == similar::DiffTag::Equal)
+        .flat_map(|op| a.get(op.old_range()).unwrap_or_default())
+        .copied()
+        .collect()
+}
+
+/// Takes the merge base from every path a refused change touched in what this
+/// device holds, and returns those with a version on both sides. Only
+/// [`SyncEngine::keep_what_was_taken`] calls it.
 fn keep_as_own(
     state: &mut SyncState,
     held: &[String],
     graph: &BTreeMap<String, GraphManifest>,
-) -> Result<(), EngineError> {
+) -> Result<Vec<Disputed>, EngineError> {
+    let mut disputed = Vec::new();
     let refused: BTreeSet<String> = graph
         .iter()
         .filter(|(_, node)| !node.counted)
@@ -1732,6 +1815,13 @@ fn keep_as_own(
             .into_iter()
             .filter_map(|id| graph.get(&id).map(|node| (id, node.clone())))
             .collect();
+        // A refused change can lack a parent: its signer named one no server
+        // has, or the server no longer has one this device trimmed. Cut that
+        // link alone. It may not stop the round, or unsay what was taken.
+        let known: BTreeSet<String> = taken.keys().cloned().collect();
+        for node in taken.values_mut().filter(|node| !node.counted) {
+            node.parents.retain(|parent| known.contains(parent));
+        }
         let now = fold(&taken)?.files;
         for (id, node) in &mut taken {
             node.counted = !state.refused.contains(id);
@@ -1743,16 +1833,135 @@ fn keep_as_own(
             // Only where this device holds what was taken.
             if was != now.get(path).map(|entry| &entry.h)
                 && state.snapshot.get(path).map(|entry| &entry.h) == was
+                && let Some(held) = state.snapshot.remove(path)
+                && let Some(counted) = now.get(path)
             {
-                state.snapshot.remove(path);
+                disputed.push(Disputed {
+                    path: path.clone(),
+                    held,
+                    counted: counted.clone(),
+                });
             }
         }
     }
     state.refused = refused;
-    Ok(())
+    Ok(disputed)
 }
 
 impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
+    /// Fetches what was trimmed from `graph`: every change it builds on and
+    /// lacks. By id, not from the feed: each one is kept as it arrives, so a
+    /// long history gets further every try when the server limits reads.
+    async fn fetch_trimmed(
+        &mut self,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+    ) -> Result<(), EngineError> {
+        let mut wanted: Vec<String> = graph
+            .values()
+            .flat_map(|node| node.parents.iter().cloned())
+            .collect();
+        while let Some(id) = wanted.pop() {
+            if graph.contains_key(&id) {
+                continue;
+            }
+            let Ok(blob_id) = id.parse::<BlobId>() else {
+                continue;
+            };
+            let sealed = match self.ensure_sealed(blob_id).await {
+                Ok(sealed) => sealed,
+                // The server no longer holds it: nothing to judge.
+                Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => continue,
+                Err(error) => return Err(error),
+            };
+            let kind_byte = if matches!(parse_header(&sealed), Ok(h) if h.kind_byte == 3) {
+                3
+            } else {
+                2
+            };
+            let node = match self
+                .decode_manifest_refetch(blob_id, kind_byte, &sealed)
+                .await
+            {
+                Ok(node) => node,
+                // From a newer version: it says nothing here.
+                Err(
+                    EngineError::Manifest(ManifestError::UnknownVersion(_))
+                    | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_)),
+                ) => continue,
+                Err(error) => return Err(error),
+            };
+            wanted.extend(node.parents.iter().cloned());
+            graph.insert(id.clone(), node);
+            if !state.manifest_ids.contains(&id) {
+                state.manifest_ids.push(id);
+            }
+        }
+        self.judge_graph(graph).await
+    }
+
+    /// The one place that acts on a change this device took before it heard
+    /// that it does not count (§7.2 "What a removal takes back"); what counts
+    /// is [`crate::graph::judge`]'s alone to say. A round and Merge and sync
+    /// both come here.
+    ///
+    /// The change stays in the notes, and the device sends what it holds as
+    /// its own: the paths it touched lose their merge base, so nothing a
+    /// counted change holds is deleted by it, and a note it deleted comes
+    /// back. A note with a version on both sides gets the lines they share as
+    /// its base. `held` are the manifests this device had taken. Returns the
+    /// paths with a version on both sides.
+    async fn keep_what_was_taken(
+        &mut self,
+        state: &mut SyncState,
+        held: &[String],
+        graph: &BTreeMap<String, GraphManifest>,
+    ) -> Result<BTreeSet<String>, EngineError> {
+        let mut disputed = BTreeSet::new();
+        for note in keep_as_own(state, held, graph)? {
+            if let Some(base) = self.common_base(&note).await? {
+                state.snapshot.insert(note.path.clone(), base);
+            }
+            disputed.insert(note.path);
+        }
+        Ok(disputed)
+    }
+
+    /// A merge base for a disputed note: the lines its two versions share.
+    /// Merged against it, what the refused change added is kept, what it cut
+    /// comes back, and what was cut by a change that counts stays cut; with no
+    /// base at all, that last one would come back too. `None` for a file that
+    /// is not merged by lines, or whose text cannot be read.
+    async fn common_base(&mut self, note: &Disputed) -> Result<Option<ManifestEntry>, EngineError> {
+        if crate::strategy::classify(&note.path) != crate::strategy::MergeStrategy::Markdown3Way {
+            return Ok(None);
+        }
+        let mut texts = Vec::new();
+        for entry in [&note.held, &note.counted] {
+            let bytes = match self.base_text(&entry.h).await? {
+                Some(bytes) => bytes,
+                None => match self.fetch_entry_text(&note.path, entry).await {
+                    Ok(bytes) => bytes,
+                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(error),
+                },
+            };
+            let Ok(text) = String::from_utf8(bytes) else {
+                return Ok(None);
+            };
+            texts.push(text);
+        }
+        let [held, counted] = texts.as_slice() else {
+            return Ok(None);
+        };
+        let text = common_lines(held, counted);
+        let entry = placeholder_entry(&text);
+        self.store_base_text(&entry.h, text.as_bytes()).await?;
+        Ok(Some(entry))
+    }
+
     /// Loads known manifests from the sealed store, refetching any whose
     /// sealed bytes went missing by id. Returns false when a gap cannot be
     /// refilled (caller resets the cursor and refolds from the feed).
@@ -1987,6 +2196,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 self.catch_up(&folded_through.to_string(), &state.roster)
                     .await?;
             }
+            let lacking: Vec<BlobId> = changes
+                .iter()
+                .filter(|change| change["seq"].as_u64().is_some_and(|s| s > folded_through))
+                .filter_map(manifest_id)
+                .filter(|id| !graph.contains_key(&id.to_string()))
+                .collect();
+            self.fetch_manifests(&lacking).await?;
             for change in changes {
                 let seq = change["seq"].as_u64().ok_or(EngineError::BadState)?;
                 let kind_byte = change["kind"].as_u64().unwrap_or(0);
@@ -2832,13 +3048,18 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
+        // News that came late, by way of a server that went back.
+        let taken = state.manifest_ids.clone();
+        let disputed = self.keep_what_was_taken(&mut state, &taken, &graph).await?;
         let mut base = BTreeMap::new();
         for path in local.keys() {
             let Some(their) = theirs.get(path) else {
                 continue;
             };
             let synced = state.snapshot.get(path).is_some_and(|e| e.h == their.h);
-            if let Some(entry) = if synced {
+            if let Some(entry) = if disputed.contains(path) {
+                state.snapshot.get(path)
+            } else if synced {
                 Some(their)
             } else {
                 shared.get(path)
@@ -3487,6 +3708,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             )
             .await?;
         self.raise_seen(last).await?;
+        // A removal news to this device: what it trimmed away may hold changes
+        // that no longer count, under a summary that must then not count either
+        // (§7.2). Judge the history whole, once.
+        let removals: BTreeSet<[u8; 16]> = self.session.trust.removals.keys().copied().collect();
+        if !removals.is_subset(&state.judged) {
+            self.fetch_trimmed(&mut state, &mut graph).await?;
+        }
         report.pulled = new_rows;
         report.stopped_unknown_version = stopped;
         // FI4 lost-ack: the feed carried our sealed manifest, so its PUT
@@ -3615,7 +3843,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         {
             return Err(EngineError::Rollback);
         }
-        keep_as_own(&mut state, &held_ids, &graph)?;
+        self.keep_what_was_taken(&mut state, &held_ids, &graph)
+            .await?;
+        // Cut short, not all of the history was read.
+        if !stopped {
+            state.judged = removals;
+        }
         old_snapshot.clone_from(&state.snapshot);
         let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
         report.conflicts.extend(remote.conflicts.iter().cloned());
@@ -4571,72 +4804,88 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         deleted: &[String],
         force_snapshot: bool,
     ) -> Result<(BlobId, Vec<RosterEntry>, usize), EngineError> {
-        let blob_id = BlobId::generate(self.rng)?;
-        let fingerprint = device_fingerprint_text(&self.session.identity.ed_pub());
         // Stall mitigation (design A): a merged fork whose prune
         // stalled publishes its merge as a snapshot, which dominates
         // every stored node and lets the next prune resume.
         let snapshot_needed = folded.since_snapshot >= SNAPSHOT_AFTER_DELTAS || force_snapshot;
-        let parent_hashes: BTreeMap<String, String> = folded
+        let fingerprint = device_fingerprint_text(&self.session.identity.ed_pub());
+        let mut parents = folded.heads.clone();
+        let mut parent_hashes: BTreeMap<String, String> = folded
             .heads
             .iter()
             .filter_map(|id| Some((id.clone(), hex_encode(&graph.get(id)?.hash))))
             .collect();
-        let (sealed, roster, since) = if snapshot_needed {
+        // What this round says goes out as a delta, always: a summary only
+        // restates its parent. One written before its device heard of a
+        // removal is not taken (§7.2), and nothing is lost or undone with it.
+        let says_something = !changed.is_empty() || !deleted.is_empty() || parents.len() > 1;
+        let mut published = None;
+        if says_something || !snapshot_needed {
+            let delta = DeltaManifest {
+                v: crate::manifest::MANIFEST_VERSION,
+                parents: parents.clone(),
+                parent_hashes: parent_hashes.clone(),
+                key_epoch: self.session.epoch,
+                at: self.clock.now_ms(),
+                device: fingerprint.clone(),
+                device_name: self.config.device_name.clone(),
+                upserts: changed.clone(),
+                deletes: deleted.to_vec(),
+                extra: folded.extra.clone(),
+            };
+            let (blob_id, hash) = self
+                .put_manifest(journal, Kind::Manifest, &delta.encode())
+                .await?;
+            parent_hashes = BTreeMap::from([(blob_id.to_string(), hex_encode(&hash))]);
+            parents = vec![blob_id.to_string()];
+            published = Some((blob_id, remote_roster.to_vec(), folded.since_snapshot + 1));
+        }
+        if snapshot_needed {
             // Roster changes ride engine snapshots (RC8). Only the engine
             // writes snapshots after creation.
-            let roster = listed;
             let snapshot = SnapshotManifest {
                 v: crate::manifest::MANIFEST_VERSION,
                 key_epoch: self.session.epoch,
                 at: self.clock.now_ms(),
                 device: fingerprint,
                 device_name: self.config.device_name.clone(),
-                parents: folded.heads.clone(),
+                parents,
                 parent_hashes,
                 files: new_snapshot.clone(),
-                roster: roster.clone(),
+                roster: listed.clone(),
                 extra: folded.extra.clone(),
             };
             let encoded = snapshot.encode();
             if encoded.len() > 16 * 1024 * 1024 {
                 return Err(EngineError::BadState);
             }
-            let sealed = delu_crypt::seal(
-                self.rng,
-                self.session.vault_key.as_bytes(),
-                Kind::SnapshotManifest,
-                self.session.epoch,
-                self.session.vault_id,
-                blob_id,
-                &encoded,
-            )?;
-            (sealed, roster, 0)
-        } else {
-            let delta = DeltaManifest {
-                v: crate::manifest::MANIFEST_VERSION,
-                parents: folded.heads.clone(),
-                parent_hashes,
-                key_epoch: self.session.epoch,
-                at: self.clock.now_ms(),
-                device: fingerprint,
-                device_name: self.config.device_name.clone(),
-                upserts: changed.clone(),
-                deletes: deleted.to_vec(),
-                extra: folded.extra.clone(),
-            };
-            let sealed = delu_crypt::seal(
-                self.rng,
-                self.session.vault_key.as_bytes(),
-                Kind::Manifest,
-                self.session.epoch,
-                self.session.vault_id,
-                blob_id,
-                &delta.encode(),
-            )?;
-            (sealed, remote_roster.to_vec(), folded.since_snapshot + 1)
-        };
-        let (sealed, _) = sign_change(
+            let (blob_id, _) = self
+                .put_manifest(journal, Kind::SnapshotManifest, &encoded)
+                .await?;
+            published = Some((blob_id, listed, 0));
+        }
+        published.ok_or(EngineError::BadState)
+    }
+
+    /// Seals, signs and sends one manifest. Returns its id and the hash a
+    /// later one names it by.
+    async fn put_manifest(
+        &mut self,
+        journal: &mut UploadJournal,
+        kind: Kind,
+        encoded: &[u8],
+    ) -> Result<(BlobId, [u8; 32]), EngineError> {
+        let blob_id = BlobId::generate(self.rng)?;
+        let sealed = delu_crypt::seal(
+            self.rng,
+            self.session.vault_key.as_bytes(),
+            kind,
+            self.session.epoch,
+            self.session.vault_id,
+            blob_id,
+            encoded,
+        )?;
+        let (sealed, hash) = sign_change(
             &self.session.identity.signing,
             self.session.vault_id,
             blob_id,
@@ -4657,6 +4906,72 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // the sealed bytes (ExistsSame) and replays the uploads.
         journal.sealed_manifest = None;
         journal.uploads.clear();
-        Ok((blob_id, roster, since))
+        Ok((blob_id, hash))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn delta(parents: &[&str], text: &str, counted: bool) -> GraphManifest {
+        let mut node = GraphManifest::from_delta(DeltaManifest {
+            v: crate::manifest::MANIFEST_VERSION,
+            parents: parents.iter().map(ToString::to_string).collect(),
+            parent_hashes: BTreeMap::new(),
+            key_epoch: 1,
+            at: 0,
+            device: String::new(),
+            device_name: String::new(),
+            upserts: BTreeMap::from([("a.md".into(), placeholder_entry(text))]),
+            deletes: Vec::new(),
+            extra: serde_json::Map::new(),
+        });
+        node.counted = counted;
+        node
+    }
+
+    /// A change this device did take stays taken when the server no longer
+    /// has one of its parents: what it added must not be left to be replaced.
+    #[test]
+    fn a_taken_change_with_a_parent_gone_is_still_disputed() {
+        let graph = BTreeMap::from([
+            ("base".to_string(), delta(&[], "one\n", true)),
+            (
+                "refused".to_string(),
+                delta(&["base", "gone"], "one\ntwo\n", false),
+            ),
+        ]);
+        let mut state = SyncState {
+            snapshot: BTreeMap::from([("a.md".into(), placeholder_entry("one\ntwo\n"))]),
+            ..SyncState::default()
+        };
+        let disputed = keep_as_own(&mut state, &["refused".to_string()], &graph).expect("no error");
+        assert_eq!(disputed.len(), 1);
+        assert!(!state.snapshot.contains_key("a.md"));
+    }
+
+    /// A removed device can sign a change that names a parent no server has.
+    /// A device that keeps its id must not be stopped by it for good.
+    #[test]
+    fn a_refused_change_with_a_gap_under_it_stops_nothing() {
+        let mut node = GraphManifest::from_delta(DeltaManifest {
+            v: crate::manifest::MANIFEST_VERSION,
+            parents: vec!["gone".into()],
+            parent_hashes: BTreeMap::new(),
+            key_epoch: 1,
+            at: 0,
+            device: String::new(),
+            device_name: String::new(),
+            upserts: BTreeMap::new(),
+            deletes: vec!["a.md".into()],
+            extra: serde_json::Map::new(),
+        });
+        node.counted = false;
+        let graph = BTreeMap::from([("junk".to_string(), node)]);
+        let mut state = SyncState::default();
+        let disputed = keep_as_own(&mut state, &["junk".to_string()], &graph).expect("no error");
+        assert!(disputed.is_empty());
+        assert!(state.refused.contains("junk"));
     }
 }

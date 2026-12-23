@@ -76,6 +76,13 @@ impl World {
             .any(|p| p == path)
     }
 
+    /// Changes a device has folded since the last summary.
+    fn since_snapshot(&self, device: usize) -> u64 {
+        self.saved_state(device)["since_snapshot"]
+            .as_u64()
+            .expect("a count")
+    }
+
     /// How many manifests a device has a copy of.
     fn stored_copies(&self, device: usize) -> usize {
         let state = &self.devices[device].state;
@@ -407,6 +414,199 @@ fn what_a_removed_device_sent_survives_trimmed_history() {
     for device in [added, recovered, 2] {
         w.round(device).expect("reads");
         assert_eq!(w.read(device, "long.md"), "edit 109\n", "{device}");
+    }
+}
+
+/// The device in the dark writes a summary on top of the removed device's
+/// deletion and trims the history under it, the deletion included. It then
+/// hears before anyone else has written, so nothing it pulls leads it back
+/// there.
+#[test]
+fn a_summary_trimmed_away_before_the_news_deletes_nothing() {
+    let mut w = World::new(4);
+    w.write(0, "gone.md", "to be deleted\n");
+    w.write(0, "stays.md", "stays\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        remove(&w.devices[1].vault, "gone.md");
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+        for n in 0..230 {
+            w.write(2, "long.md", &format!("edit {n}\n"));
+            w.round(2).expect("sends");
+        }
+    });
+    w.inject(&rows);
+    assert!(w.stored_manifests(2) < 100, "trimmed");
+    for device in [2, 0, 3] {
+        w.round(device).expect("hears");
+    }
+    let added = w.add(0);
+    w.settle(&[2, 0, 3, added]).expect("settles");
+    for device in [0, 2, 3, added] {
+        assert!(w.has(device, "gone.md"), "device {device}");
+        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
+        assert_eq!(w.read(device, "long.md"), "edit 229\n", "{device}");
+    }
+}
+
+/// An honest device that has not heard deletes a note and takes a line out in
+/// the very round that writes its summary. The summary is not taken, what the
+/// device did in that round still is.
+#[test]
+fn what_is_taken_out_in_the_round_of_a_summary_stays_out() {
+    let mut w = World::new(4);
+    w.write(0, "gone.md", "to be deleted\n");
+    w.write(0, "cut.md", "# Plan\n\nfirst part\n\nsecond part\n");
+    w.write(0, "theirs.md", "start\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(1, "theirs.md", "start\nfrom the removed one\n");
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+        for n in 0..120 {
+            if w.since_snapshot(2) >= 100 {
+                break;
+            }
+            w.write(2, "long.md", &format!("edit {n}\n"));
+            w.round(2).expect("sends");
+        }
+        remove(&w.devices[2].vault, "gone.md");
+        w.write(2, "cut.md", "# Plan\n\nfirst part\n");
+        w.round(2).expect("sends with a summary");
+        assert_eq!(w.since_snapshot(2), 0, "no summary");
+    });
+    w.inject(&rows);
+    w.settle(&[0, 2, 3]).expect("settles");
+    for device in [0, 2, 3] {
+        assert!(!w.has(device, "gone.md"), "device {device}");
+        assert_eq!(
+            w.read(device, "cut.md"),
+            "# Plan\n\nfirst part\n",
+            "{device}"
+        );
+    }
+}
+
+/// A device that took what the removed one cut hears after an honest device
+/// has cut something else: the first cut is undone, the second stands.
+#[test]
+fn what_an_honest_device_cut_stays_cut_when_the_news_comes_late() {
+    let mut w = World::new(4);
+    let shared = "# Plan\n\nfirst part\n\nsecond part\n\nthird part\n\nfourth part\n";
+    w.write(0, "plan.md", shared);
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(1, "plan.md", &shared.replace("second part\n\n", ""));
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+    });
+    w.inject(&rows);
+    w.write(3, "plan.md", &shared.replace("third part\n\n", ""));
+    w.round(3).expect("cuts");
+    w.settle(&[2, 0, 3]).expect("settles");
+    for device in [0, 2, 3] {
+        assert_eq!(
+            w.read(device, "plan.md"),
+            "# Plan\n\nfirst part\n\nsecond part\n\nfourth part\n",
+            "{device}"
+        );
+    }
+}
+
+/// Reading the history again after a removal fetches what was trimmed, each
+/// change once and kept, so a long one gets further every try. Reading the
+/// feed from its start would end at the server's limit on feed reads, every
+/// time, for a long enough history.
+#[test]
+fn history_read_again_after_a_removal_gets_further_each_time() {
+    let mut w = World::new(3);
+    for n in 0..130 {
+        w.write(2, "long.md", &format!("edit {n}\n"));
+        w.round(2).expect("sends");
+    }
+    assert!(w.stored_manifests(2) < 100, "trimmed");
+    w.remove(0, 1).expect("removed");
+    let started = w.h.feeds_from_start();
+    w.h.server.lock().unwrap().config.limits.get_blob_per_min = 10;
+    let mut tries = 0;
+    while let Err(error) = w.round(2) {
+        tries += 1;
+        assert!(tries < 30, "never read: {error:?}");
+    }
+    assert!(tries > 0, "the limit was not met");
+    assert_eq!(w.h.feeds_from_start(), started, "the feed was read again");
+}
+
+/// The server showed the device in the dark a history of its own, so that the
+/// news reaches it as a server that went back: the person presses Merge and
+/// sync. The removed device's cut is not sent on as this device's own.
+#[test]
+fn merge_and_sync_does_not_send_on_a_removed_devices_cut() {
+    let mut w = World::new(4);
+    let shared = "# Plan\n\nfirst part\n\nsecond part\n\nthird part\n\nfourth part\n";
+    w.write(0, "plan.md", shared);
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(1, "plan.md", &shared.replace("second part\n\n", ""));
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+    });
+    // An honest device writes first, so the numbers no longer match.
+    w.write(3, "plan.md", &shared.replace("third part\n\n", ""));
+    w.round(3).expect("cuts");
+    w.inject(&rows);
+    assert!(matches!(w.round(2), Err(EngineError::Rollback)));
+    w.settle(&[2, 0, 3]).expect("settles");
+    for device in [0, 2, 3] {
+        assert_eq!(
+            w.read(device, "plan.md"),
+            "# Plan\n\nfirst part\n\nsecond part\n\nfourth part\n",
+            "{device}"
+        );
+    }
+}
+
+/// The tries are each a fresh engine over what was stored, as after a restart,
+/// and another device removes someone between two of them.
+#[test]
+fn a_removal_cut_off_by_the_read_limit_finishes_after_another_one() {
+    let mut w = World::new(4);
+    for n in 0..130 {
+        w.write(1, "long.md", &format!("edit {n}\n"));
+        w.round(1).expect("sends");
+    }
+    for device in [0, 2, 3, 0] {
+        w.round(device).expect("reads");
+    }
+    let limit = w.h.server.lock().unwrap().config.limits.get_blob_per_min;
+    w.h.server.lock().unwrap().config.limits.get_blob_per_min = 10;
+    assert!(w.remove(0, 1).is_err(), "the limit was not met");
+    w.h.server.lock().unwrap().config.limits.get_blob_per_min = limit;
+    w.remove(2, 3).expect("the other removal");
+    w.remove(0, 1).expect("removed");
+    let gone = w.fingerprint(1);
+    assert!(w.noted_removed(2).contains(&gone) || w.round(2).is_ok());
+    w.settle(&[0, 2]).expect("settles");
+    for device in [0, 2] {
+        assert_eq!(w.read(device, "long.md"), "edit 129\n", "{device}");
+        assert!(w.noted_removed(device).contains(&gone), "{device}");
     }
 }
 

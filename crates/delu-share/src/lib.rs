@@ -41,7 +41,7 @@ mod send;
 mod wire;
 
 pub use address::{BadAddress, ServerAddress};
-pub use book::{Book, GAP_MS, Kept, PAUSE_MS, Wait, holds_back, send_at};
+pub use book::{Book, Extras, GAP_MS, Kept, PAUSE_MS, Wait, holds_back, send_at};
 pub use client::{Auth, Client, Listed, Refusal};
 pub use error::Error;
 pub use link::{LinkId, ReadingKey, link_url};

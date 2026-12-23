@@ -53,6 +53,15 @@ struct FakeServer {
     full: Arc<AtomicBool>,
     /// Every request that reached the server.
     requests: usize,
+    /// How often the change feed was asked for from its start.
+    feeds_from_start: usize,
+    /// Reads of one blob by id, and reads of several in one reply.
+    single_reads: usize,
+    batch_reads: usize,
+    /// A dishonest server: what it does to the reply to a batched read.
+    bend: Option<Bend>,
+    /// How long each request takes to arrive, for a measurement.
+    delay: Option<std::time::Duration>,
     /// Manifest PUTs are answered with this status and code instead.
     refuse_manifests: Option<(u16, &'static str)>,
     /// Removals (`POST /epochs`) fail while set.
@@ -80,6 +89,85 @@ struct FakeServer {
     /// When set, requests go there over loopback instead: a real server
     /// over its data folder.
     real: Option<std::net::SocketAddr>,
+}
+
+/// What a dishonest server does to the reply to a batched read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bend {
+    /// The second entry is not there.
+    LeaveOut,
+    /// The first entry comes twice.
+    Repeat,
+    /// The first two entries change places.
+    SwapEntries,
+    /// The first two ids keep their places and get each other's bytes.
+    SwapBytes,
+    /// One more entry, for a blob that was not asked for.
+    Add,
+    /// An empty reply.
+    Nothing,
+    /// The last entry stops before its end.
+    CutShort,
+    /// One byte of every blob is not what was stored.
+    Spoil,
+    /// Every blob is said to be missing.
+    AllAbsent,
+    /// Honest, but never more than one entry: the client asks again each time.
+    OneByOne,
+}
+
+impl Bend {
+    fn apply(self, reply: &[u8]) -> Vec<u8> {
+        let mut entries: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+        let mut left = reply;
+        while !left.is_empty() {
+            let (id, after) = left.split_at(16);
+            let (length, after) = after.split_at(4);
+            let length = u32::from_le_bytes(length.try_into().unwrap());
+            let (bytes, after) = match length {
+                u32::MAX => (None, after),
+                n => {
+                    let (bytes, after) = after.split_at(n as usize);
+                    (Some(bytes.to_vec()), after)
+                }
+            };
+            entries.push((id.to_vec(), bytes));
+            left = after;
+        }
+        let two = entries.len() > 1;
+        match self {
+            Self::LeaveOut if two => drop(entries.remove(1)),
+            Self::Repeat => entries.insert(0, entries[0].clone()),
+            Self::SwapEntries if two => entries.swap(0, 1),
+            Self::SwapBytes if two => {
+                let (first, others) = entries.split_at_mut(1);
+                std::mem::swap(&mut first[0].1, &mut others[0].1);
+            }
+            Self::Add => entries.push((vec![0xEE; 16], Some(b"extra".to_vec()))),
+            Self::Nothing => entries.clear(),
+            Self::Spoil => {
+                for bytes in entries.iter_mut().filter_map(|e| e.1.as_mut()) {
+                    *bytes.last_mut().unwrap() ^= 1;
+                }
+            }
+            Self::AllAbsent => entries.iter_mut().for_each(|e| e.1 = None),
+            Self::OneByOne => entries.truncate(1),
+            _ => {}
+        }
+        let mut out = Vec::new();
+        for (id, bytes) in entries {
+            out.extend(id);
+            let length = bytes
+                .as_ref()
+                .map_or(u32::MAX, |b| u32::try_from(b.len()).unwrap());
+            out.extend(length.to_le_bytes());
+            out.extend(bytes.unwrap_or_default());
+        }
+        if self == Self::CutShort {
+            out.pop();
+        }
+        out
+    }
 }
 
 /// Deterministic xorshift RNG for tests (a cycling byte sequence repeats
@@ -160,7 +248,12 @@ impl HttpClient for FakeHttp {
                 _ => "PATCH",
             }
             .to_string();
+            let delay = server.lock().unwrap().delay;
+            if let Some(delay) = delay {
+                std::thread::sleep(delay);
+            }
             let mut guard = server.lock().unwrap();
+            let bend = guard.bend;
             let shown = guard.shown_records.clone();
             let old_server = guard.old_server;
             let shown_recovery = guard.shown_recovery;
@@ -210,10 +303,22 @@ impl HttpClient for FakeHttp {
                 now,
                 rng,
                 requests,
+                feeds_from_start,
+                single_reads,
+                batch_reads,
                 refuse_manifests,
                 ..
             } = &mut *guard;
             *requests += 1;
+            if method == "GET" && path.contains("/blobs/") {
+                *single_reads += 1;
+            }
+            if path.ends_with("/blobs:get") {
+                *batch_reads += 1;
+            }
+            if path.contains("/changes?since=0&") {
+                *feeds_from_start += 1;
+            }
             let now = *now.lock().unwrap();
             let refusal = refuse_manifests.filter(|_| {
                 method == "PUT"
@@ -245,6 +350,12 @@ impl HttpClient for FakeHttp {
                 return Err(PortError::Io("the reply was lost".into()));
             }
             let mut body = response.body;
+            if let Some(bend) = bend
+                && path.ends_with("/blobs:get")
+                && response.status == 200
+            {
+                body = bend.apply(&body);
+            }
             if path.ends_with("/slot")
                 && let Some(lie) = shown_recovery
                 && let Ok(mut reply) = serde_json::from_slice::<serde_json::Value>(&body)
@@ -319,6 +430,11 @@ impl Harness {
             fail_manifest_put: Arc::new(AtomicBool::new(false)),
             full: Arc::new(AtomicBool::new(false)),
             requests: 0,
+            feeds_from_start: 0,
+            single_reads: 0,
+            batch_reads: 0,
+            bend: None,
+            delay: None,
             refuse_manifests: None,
             refuse_removals: false,
             shown_records: None,
@@ -400,6 +516,10 @@ impl Harness {
 
     fn requests(&self) -> usize {
         self.server.lock().unwrap().requests
+    }
+
+    fn feeds_from_start(&self) -> usize {
+        self.server.lock().unwrap().feeds_from_start
     }
 
     /// Moves the clock on, so a long run of rounds stays under the

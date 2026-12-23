@@ -35,6 +35,7 @@ pub mod palette;
 pub mod paste;
 pub mod paths;
 pub mod pins;
+pub mod share_extras;
 pub mod shown;
 pub mod spacing;
 pub mod store;

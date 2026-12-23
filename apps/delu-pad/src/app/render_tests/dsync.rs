@@ -12,7 +12,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 /// async-read prefs) must not run concurrently with each other.
 static PREFS_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn serial_guard() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn serial_guard() -> std::sync::MutexGuard<'static, ()> {
     PREFS_SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -54,7 +54,7 @@ fn close(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn delu_prefs(on: bool, root: &std::path::Path) {
+pub(super) fn delu_prefs(on: bool, root: &std::path::Path) {
     let _ = crate::delu_sync::prefs::update(|p| {
         p.delu_enabled = on;
         p.delu_root = root.to_string_lossy().into_owned();
@@ -63,6 +63,7 @@ fn delu_prefs(on: bool, root: &std::path::Path) {
         p.delu_paused = false;
         p.delu_keep_both = false;
         p.delu_deleting = false;
+        p.delu_starting_over = String::new();
         p.delu_server_own = String::new();
         // The restored-server tests point the app at their server.
         p.delu_vault_origin = String::new();
@@ -71,7 +72,7 @@ fn delu_prefs(on: bool, root: &std::path::Path) {
 }
 
 /// Saves what waits for the person, as a round would.
-fn set_stop(why: Option<crate::delu_sync::dsync::DeluFailure>, root: &std::path::Path) {
+pub(super) fn set_stop(why: Option<crate::delu_sync::dsync::DeluFailure>, root: &std::path::Path) {
     let _ = crate::delu_sync::prefs::update(|p| {
         p.delu_stop = why.map(|why| crate::delu_sync::dsync::DeluStop {
             why,
@@ -594,6 +595,27 @@ fn epoch_raise_prompt_stays_down_while_sync_is_gated(cx: &mut TestAppContext) {
     crate::buildinfo::set_channel_for_test(None);
 }
 
+/// Clicks a button of the Settings page or of a sheet over it, scrolling the page to it first.
+pub(super) fn press(cx: &mut VisualTestContext, ws: &Entity<Workspace>, name: &'static str) {
+    draw(cx, ws, (1100., 820.));
+    let top = cx
+        .debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} is drawn"))
+        .top();
+    if top > gpui::px(700.) {
+        ws.update(cx, |w, cx| {
+            let offset = w.settings_scroll.offset();
+            w.settings_scroll
+                .set_offset(gpui::point(offset.x, offset.y - (top - gpui::px(500.))));
+            cx.notify();
+        });
+        draw(cx, ws, (1100., 820.));
+    }
+    let button = cx.debug_bounds(name).expect("still drawn");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
 /// The three presses of a restored server, each one clicked in the Settings
 /// page against the sync server in memory.
 mod restored_server {
@@ -607,7 +629,7 @@ mod restored_server {
     use futures::executor::block_on;
     use gpui::{TestAppContext, VisualTestContext, px};
 
-    use super::{delu_prefs, serial_guard, set_stop};
+    use super::{delu_prefs, press, serial_guard, set_stop};
     use crate::app::View;
     use crate::app::Workspace;
     use crate::app::render_tests::{draw, open_files, open_page};
@@ -633,6 +655,7 @@ mod restored_server {
                 now: Arc::new(Mutex::new(now)),
                 rng: SequenceRandomSource::new((0u8..=255).cycle().take(65536).collect()),
                 refuse_manifests: None,
+                net: Default::default(),
             })),
         }
     }
@@ -784,25 +807,7 @@ mod restored_server {
 
         /// Clicks a button, scrolling the page to it first.
         fn press(&mut self, name: &'static str) {
-            draw(self.cx, &self.ws, (1100., 820.));
-            let top = self
-                .cx
-                .debug_bounds(name)
-                .unwrap_or_else(|| panic!("{name} is drawn"))
-                .top();
-            if top > px(700.) {
-                self.ws.update(self.cx, |w, cx| {
-                    let offset = w.settings_scroll.offset();
-                    w.settings_scroll
-                        .set_offset(gpui::point(offset.x, offset.y - (top - px(500.))));
-                    cx.notify();
-                });
-                draw(self.cx, &self.ws, (1100., 820.));
-            }
-            let button = self.cx.debug_bounds(name).expect("still drawn");
-            self.cx
-                .simulate_click(button.center(), gpui::Modifiers::none());
-            self.cx.run_until_parked();
+            press(self.cx, &self.ws, name);
         }
     }
 
@@ -1414,5 +1419,565 @@ mod restored_server {
         assert_eq!(out_of_reach(&mut app, 6, 1), None);
         assert_eq!(out_of_reach(&mut app, 8, 9), None, "nothing new to send");
         assert_eq!(out_of_reach(&mut app, 8, 1), Some(DeluFailure::Unreachable));
+    }
+
+    /// "Start over": the way out when a change nobody signed stays on the server.
+    mod start_over {
+        use delu_crypt::{BlobId, Kind, VaultId};
+        use delu_ports::{MemorySecretStore, MemorySyncStateStore, MemoryVault};
+        use delu_sync::client::VaultSession;
+        use delu_sync::engine::{NoopHistory, SyncEngine};
+        use delu_sync_server::{CreationGate, Store as _, VaultState};
+        use futures::executor::block_on;
+        use gpui::TestAppContext;
+
+        use super::{App, config, create, pair, serial_guard, with_client};
+        use crate::delu_sync::dsync::{
+            DeluFailure, PlatformClock, Ports, delete_vault, platform_random,
+        };
+        use crate::delu_sync::prefs;
+        use crate::delu_sync::ui::{DeluSheet, SyncUi};
+
+        const OVERTAKEN: &str = "Another device already started over. Add this device to it with a code from that device.";
+
+        /// A device whose library has synced once.
+        fn synced(app: &mut App<'_>) -> VaultSession {
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            session
+        }
+
+        /// Leaves a change no device signed on the server.
+        fn plant_junk(app: &App<'_>, session: &VaultSession) {
+            let id = BlobId::from_bytes([201; 16]);
+            let junk = delu_crypt::seal(
+                &mut platform_random(),
+                session.vault_key.as_bytes(),
+                Kind::SnapshotManifest,
+                1,
+                session.vault_id,
+                id,
+                b"junk",
+            )
+            .expect("seal");
+            let kind = delu_crypt::parse_header(&junk).expect("header").kind_byte;
+            let mut server = app.http.server.lock().unwrap();
+            server.store.put_blob(&session.vault_id, id, junk, kind);
+            server.store.commit_blob(&session.vault_id, &id);
+        }
+
+        /// A device that junk on the server has stopped for good.
+        fn stopped(app: &mut App<'_>) -> VaultSession {
+            let session = synced(app);
+            plant_junk(app, &session);
+            app.sync();
+            assert_eq!(why(app), Some(DeluFailure::UnsignedChange));
+            session
+        }
+
+        fn why(app: &App<'_>) -> Option<DeluFailure> {
+            app.ws.read_with(&*app.cx, |w, _| w.dsync_stop())
+        }
+
+        fn bound() -> VaultId {
+            prefs::get().delu_vault_id.parse().expect("bound")
+        }
+
+        fn old_state(app: &App<'_>, id: VaultId) -> Option<VaultState> {
+            let server = app.http.server.lock().unwrap();
+            server.store.vault(&id).map(|record| record.state)
+        }
+
+        fn sheet(app: &mut App<'_>) -> (DeluSheet, Option<String>) {
+            app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                (ui.sheet, ui.delu_error.clone())
+            })
+        }
+
+        /// Presses "Start over" up to the new recovery key.
+        fn begin(app: &mut App<'_>) {
+            app.press("delu-start-over");
+            app.press("delu-start-over-go");
+            assert_eq!(sheet(app).0, DeluSheet::Recovery, "{:?}", sheet(app).1);
+        }
+
+        fn keep_and_finish(app: &mut App<'_>) {
+            app.cx
+                .update(|_, cx| cx.global_mut::<SyncUi>().kept_recovery = true);
+            app.press("delu-rec-finish");
+        }
+
+        fn cut(app: &App<'_>, method: &'static str, ending: &'static str, reaches: bool) {
+            app.http.server.lock().unwrap().net.cut_at = Some((method, ending, reaches));
+        }
+
+        fn online(app: &App<'_>) {
+            app.http.server.lock().unwrap().net.offline = false;
+        }
+
+        /// A quit and a relaunch: only what was saved is left.
+        fn restart(app: &mut App<'_>) {
+            prefs::forget_for_test();
+            app.ws.update(app.cx, |w, cx| {
+                w.sync.native.delu_failed = None;
+                w.sync.native.delu_stopped = false;
+                let ui = cx.global_mut::<SyncUi>();
+                ui.sheet = DeluSheet::None;
+                ui.prepared = None;
+                ui.starting_over = false;
+                ui.busy = false;
+                ui.delu_error = None;
+                ui.recovery_text.clear();
+                cx.notify();
+            });
+        }
+
+        /// One new copy, in use by this device alone, and the old one going.
+        fn assert_started_over(app: &mut App<'_>, old: VaultId) {
+            app.assert_synced();
+            let new = bound();
+            assert_ne!(new, old);
+            assert!(prefs::get().delu_starting_over.is_empty());
+            assert!(matches!(
+                old_state(app, old),
+                Some(VaultState::Deleting { .. }) | None
+            ));
+            let server = app.http.server.lock().unwrap();
+            assert_eq!(server.store.devices(&new).len(), 1, "others join by code");
+        }
+
+        #[gpui::test]
+        fn start_over_gets_a_stopped_device_syncing_again(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let mut session = synced(&mut app);
+            pair(
+                &app.http,
+                &app.secrets,
+                &mut session,
+                &MemorySecretStore::new(),
+                "Phone",
+            );
+            plant_junk(&app, &session);
+            app.sync();
+            app.press("delu-sync-now");
+            assert_eq!(why(&app), Some(DeluFailure::UnsignedChange));
+            let note = std::fs::read_to_string(app.root.join("Plan.md")).expect("note");
+
+            begin(&mut app);
+            assert_eq!(
+                old_state(&app, session.vault_id),
+                Some(VaultState::Active),
+                "nothing is deleted before the key is kept"
+            );
+            keep_and_finish(&mut app);
+            assert_started_over(&mut app, session.vault_id);
+            assert_eq!(why(&app), None);
+            assert_eq!(
+                std::fs::read_to_string(app.root.join("Plan.md")).expect("note"),
+                note
+            );
+        }
+
+        #[gpui::test]
+        fn nothing_is_deleted_before_the_new_key_is_kept(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = stopped(&mut app);
+            begin(&mut app);
+            app.press("delu-rec-not-now");
+            assert_eq!(sheet(&mut app).0, DeluSheet::None);
+            assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
+
+            // A quit with the key on screen.
+            begin(&mut app);
+            restart(&mut app);
+            assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
+            assert!(prefs::get().delu_starting_over.is_empty());
+            begin(&mut app);
+            keep_and_finish(&mut app);
+            assert_started_over(&mut app, session.vault_id);
+        }
+
+        #[gpui::test]
+        fn a_server_out_of_reach_changes_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = stopped(&mut app);
+            cut(&app, "GET", "/devices", true);
+            app.press("delu-start-over");
+            app.press("delu-start-over-go");
+            let (open, error) = sheet(&mut app);
+            assert_eq!(open, DeluSheet::StartOver);
+            assert_eq!(
+                error,
+                Some(DeluFailure::Unreachable.sentence("sync.example.com"))
+            );
+            assert!(prefs::get().delu_starting_over.is_empty());
+            assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
+            online(&app);
+            app.press("delu-start-over-go");
+            keep_and_finish(&mut app);
+            assert_started_over(&mut app, session.vault_id);
+        }
+
+        /// The network goes at one request of Finish. With `quit` the app is closed there.
+        fn lost_at(
+            cx: &mut TestAppContext,
+            method: &'static str,
+            ending: &'static str,
+            reaches: bool,
+            quit: bool,
+        ) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = stopped(&mut app);
+            begin(&mut app);
+            cut(&app, method, ending, reaches);
+            keep_and_finish(&mut app);
+            assert_eq!(sheet(&mut app).0, DeluSheet::Recovery);
+            assert!(sheet(&mut app).1.is_some(), "it says what went wrong");
+            assert_eq!(bound(), session.vault_id);
+            assert!(!prefs::get().delu_starting_over.is_empty());
+            online(&app);
+            if quit {
+                restart(&mut app);
+                app.press("delu-start-over-finish");
+                app.press("delu-start-over-go");
+            }
+            keep_and_finish(&mut app);
+            assert_started_over(&mut app, session.vault_id);
+        }
+
+        #[gpui::test]
+        fn finish_carries_on_after_the_answer_to_the_delete_is_lost(cx: &mut TestAppContext) {
+            lost_at(cx, "DELETE", "", true, false);
+        }
+
+        #[gpui::test]
+        fn a_quit_after_the_delete_can_be_finished(cx: &mut TestAppContext) {
+            lost_at(cx, "DELETE", "", true, true);
+        }
+
+        #[gpui::test]
+        fn a_quit_before_the_delete_arrives_can_be_finished(cx: &mut TestAppContext) {
+            lost_at(cx, "DELETE", "", false, true);
+        }
+
+        #[gpui::test]
+        fn a_delete_that_never_arrived_can_be_left_alone(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = stopped(&mut app);
+            begin(&mut app);
+            cut(&app, "DELETE", "", false);
+            keep_and_finish(&mut app);
+            online(&app);
+            restart(&mut app);
+            app.press("delu-start-over-finish");
+            app.press("delu-start-over-go");
+            app.press("delu-rec-not-now");
+            // The old copy was never touched: back to where it stopped.
+            assert!(prefs::get().delu_starting_over.is_empty());
+            assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
+            app.press("delu-sync-now");
+            assert_eq!(why(&app), Some(DeluFailure::UnsignedChange));
+        }
+
+        #[gpui::test]
+        fn a_quit_before_the_new_copy_is_made_can_be_finished(cx: &mut TestAppContext) {
+            lost_at(cx, "POST", "/v1/vaults", false, true);
+        }
+
+        #[gpui::test]
+        fn a_half_made_new_copy_is_finished_with_the_same_key(cx: &mut TestAppContext) {
+            lost_at(cx, "PUT", "", false, false);
+        }
+
+        #[gpui::test]
+        fn a_quit_with_a_half_made_new_copy_can_be_finished(cx: &mut TestAppContext) {
+            lost_at(cx, "PUT", "", false, true);
+        }
+
+        #[gpui::test]
+        fn a_quit_once_the_new_copy_is_made_only_uses_it(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = stopped(&mut app);
+            // Finish up to the moment before this device saves the new binding.
+            let mut prepared = with_client(&app.http, &app.secrets, "Laptop", |c| {
+                block_on(c.prepare_vault()).expect("prepare")
+            });
+            let new = prepared.session.vault_id;
+            let _ = prefs::update(|p| p.delu_starting_over = new.to_string());
+            let ports = Ports {
+                http: std::sync::Arc::new(app.http.clone()),
+                clock: PlatformClock::default(),
+            };
+            block_on(delete_vault(
+                &ports,
+                &session.identity,
+                &config("Laptop"),
+                session.vault_id,
+            ))
+            .expect("delete");
+            with_client(&app.http, &app.secrets, "Laptop", |c| {
+                block_on(c.commit_create(&mut prepared)).expect("commit")
+            });
+            restart(&mut app);
+
+            app.press("delu-start-over-finish");
+            app.press("delu-start-over-go");
+            assert_eq!(sheet(&mut app).0, DeluSheet::None, "no second key");
+            assert_eq!(bound(), new);
+            assert_started_over(&mut app, session.vault_id);
+        }
+
+        #[gpui::test]
+        fn a_refused_new_copy_puts_the_old_one_back(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = stopped(&mut app);
+            app.http.server.lock().unwrap().config.creation_gate =
+                CreationGate::Secret("not saved here".into());
+            begin(&mut app);
+            keep_and_finish(&mut app);
+            let (open, error) = sheet(&mut app);
+            assert_eq!(open, DeluSheet::None);
+            assert_eq!(
+                error.as_deref(),
+                Some(
+                    "sync.example.com asks for a creation secret. Add it under Advanced, then start over again. The synced copy is as it was."
+                )
+            );
+            assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
+            assert!(prefs::get().delu_starting_over.is_empty());
+            assert_eq!(bound(), session.vault_id);
+        }
+
+        /// Another device of this library, which can delete the synced copy.
+        fn delete_elsewhere(app: &App<'_>, other: &VaultSession) {
+            let ports = Ports {
+                http: std::sync::Arc::new(app.http.clone()),
+                clock: PlatformClock::default(),
+            };
+            block_on(delete_vault(
+                &ports,
+                &other.identity,
+                &config("Phone"),
+                other.vault_id,
+            ))
+            .expect("delete");
+        }
+
+        fn stopped_with_a_phone(app: &mut App<'_>) -> VaultSession {
+            let mut session = synced(app);
+            let phone = pair(
+                &app.http,
+                &app.secrets,
+                &mut session,
+                &MemorySecretStore::new(),
+                "Phone",
+            );
+            plant_junk(app, &session);
+            app.sync();
+            phone
+        }
+
+        /// No second copy: this device is sent to join the first one.
+        fn assert_sent_to_join(app: &mut App<'_>) {
+            assert_eq!(sheet(app), (DeluSheet::Join, Some(OVERTAKEN.to_owned())));
+            let p = prefs::get();
+            assert!(!p.delu_enabled && p.delu_starting_over.is_empty());
+        }
+
+        #[gpui::test]
+        fn a_second_device_makes_no_second_copy(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let phone = stopped_with_a_phone(&mut app);
+            delete_elsewhere(&app, &phone);
+            app.press("delu-start-over");
+            app.press("delu-start-over-go");
+            assert_sent_to_join(&mut app);
+        }
+
+        #[gpui::test]
+        fn a_device_weeks_late_makes_no_second_copy(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let phone = stopped_with_a_phone(&mut app);
+            app.http
+                .server
+                .lock()
+                .unwrap()
+                .store
+                .purge_vault(&phone.vault_id);
+            app.press("delu-start-over");
+            app.press("delu-start-over-go");
+            assert_sent_to_join(&mut app);
+        }
+
+        #[gpui::test]
+        fn a_device_overtaken_while_its_key_shows_joins_instead(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let phone = stopped_with_a_phone(&mut app);
+            begin(&mut app);
+            let unused = app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                ui.prepared.as_ref().map(|p| p.session.vault_id)
+            });
+            delete_elsewhere(&app, &phone);
+            keep_and_finish(&mut app);
+            assert_sent_to_join(&mut app);
+            assert_eq!(old_state(&app, unused.expect("prepared")), None);
+        }
+
+        #[gpui::test]
+        fn the_other_devices_are_offered_the_way_back_in(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let mut session = synced(&mut app);
+            let phone = pair(
+                &app.http,
+                &app.secrets,
+                &mut session,
+                &MemorySecretStore::new(),
+                "Phone",
+            );
+            delete_elsewhere(&app, &phone);
+            app.sync();
+            assert_eq!(why(&app), Some(DeluFailure::VaultDeleting));
+            app.press("delu-add-again");
+            assert_eq!(sheet(&mut app).0, DeluSheet::Join);
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+
+            app.bind(phone.vault_id);
+            app.http
+                .server
+                .lock()
+                .unwrap()
+                .store
+                .purge_vault(&phone.vault_id);
+            app.sync();
+            assert_eq!(why(&app), Some(DeluFailure::VaultGone));
+            app.press("delu-add-again");
+            assert_eq!(sheet(&mut app).0, DeluSheet::Join);
+        }
+
+        /// One sync round of a second device with its files in memory.
+        fn phone_round(
+            app: &App<'_>,
+            secrets: &MemorySecretStore,
+            vault: &MemoryVault,
+            state: &MemorySyncStateStore,
+            vault_id: VaultId,
+        ) {
+            let session = with_client(&app.http, secrets, "Phone", |c| {
+                block_on(c.load_session(vault_id))
+                    .expect("load")
+                    .expect("session")
+            });
+            let clock = PlatformClock::default();
+            let mut rng = platform_random();
+            let mut engine = SyncEngine::new(
+                &app.http,
+                secrets,
+                vault,
+                state,
+                &clock,
+                &mut rng,
+                NoopHistory,
+                config("Phone"),
+                session,
+                false,
+            );
+            block_on(engine.sync_round()).expect("phone round");
+        }
+
+        /// Both devices changed one note and neither had sent it: the words, the marks, the
+        /// comments and the pictures of both are on both after starting over.
+        #[gpui::test]
+        fn start_over_keeps_what_both_devices_wrote(cx: &mut TestAppContext) {
+            const NOTE: &str = "Plan.md";
+            const COMMENTS: &str = ".delu/annotations/plan.jsonl";
+            let comment = |id: &str, at: u8| {
+                format!("{{\"event_id\":\"{id}\",\"at\":{at},\"note\":\"{id}\"}}\n")
+            };
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            std::fs::create_dir_all(app.root.join(".delu/annotations")).expect("folder");
+            std::fs::create_dir_all(app.root.join(".assets")).expect("folder");
+            app.write(COMMENTS, &comment("shared", 1));
+            let mut session = synced(&mut app);
+            let secrets = MemorySecretStore::new();
+            pair(&app.http, &app.secrets, &mut session, &secrets, "Phone");
+            let phone = MemoryVault::new();
+            phone_round(
+                &app,
+                &secrets,
+                &phone,
+                &MemorySyncStateStore::new(),
+                session.vault_id,
+            );
+            assert_eq!(
+                phone.get_string(NOTE).as_deref(),
+                Some("# Plan\n\nWords.\n")
+            );
+            plant_junk(&app, &session);
+
+            app.write(NOTE, "# Plan\n\nWords, ==marked on the laptop==.\n");
+            app.write(COMMENTS, &(comment("shared", 1) + &comment("laptop", 2)));
+            app.write(".assets/laptop.png", "laptop picture");
+            phone
+                .put(NOTE, "# Plan\n\nWords, ==marked on the phone==.\n")
+                .expect("note");
+            phone
+                .put(COMMENTS, &(comment("shared", 1) + &comment("phone", 3)))
+                .expect("comments");
+            phone
+                .put(".assets/phone.png", "phone picture")
+                .expect("picture");
+            app.sync();
+            assert_eq!(why(&app), Some(DeluFailure::UnsignedChange));
+
+            begin(&mut app);
+            keep_and_finish(&mut app);
+            app.assert_synced();
+            // The phone joins the new copy with its files as they are.
+            let mut session = with_client(&app.http, &app.secrets, "Laptop", |c| {
+                block_on(c.load_session(bound()))
+                    .expect("load")
+                    .expect("session")
+            });
+            let secrets = MemorySecretStore::new();
+            pair(&app.http, &app.secrets, &mut session, &secrets, "Phone");
+            let state = MemorySyncStateStore::new();
+            phone_round(&app, &secrets, &phone, &state, session.vault_id);
+            app.sync();
+            app.assert_synced();
+            phone_round(&app, &secrets, &phone, &state, session.vault_id);
+
+            let laptop = |path: &str| std::fs::read_to_string(app.root.join(path)).ok();
+            let phone = |path: &str| phone.get_string(path);
+            for read in [&laptop as &dyn Fn(&str) -> Option<String>, &phone] {
+                let note = read(NOTE).expect("note");
+                assert!(note.contains("==marked on the laptop=="), "{note}");
+                assert!(note.contains("==marked on the phone=="), "{note}");
+                let comments = read(COMMENTS).expect("comments");
+                for id in ["shared", "laptop", "phone"] {
+                    assert!(comments.contains(id), "{comments}");
+                }
+                assert_eq!(
+                    read(".assets/laptop.png").as_deref(),
+                    Some("laptop picture")
+                );
+                assert_eq!(read(".assets/phone.png").as_deref(), Some("phone picture"));
+            }
+        }
     }
 }

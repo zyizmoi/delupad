@@ -39,6 +39,7 @@ stored files after it: a note the flow did not name must be the same bytes, with
 | `highlight` | highlight words and write a note on them; reload |
 | `paste` | a formatted page from the clipboard: list, table, formula |
 | `drag-undo`, `drag-blocks` | a word, a block by its handle, several paragraphs; undo |
+| `drag-paragraphs` | two held paragraphs sit under the pointer and drop between paragraphs |
 | `undo-redo` | back and forth through edits |
 | `comments` | dismiss, undo, pin and accept; reload |
 | `graph` | confirm a link in Connections |

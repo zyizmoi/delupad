@@ -19,6 +19,8 @@ use futures::channel::oneshot;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 
 use super::{open_files, track_test_dir};
+
+mod extras;
 use crate::app::{Confirm, Workspace};
 use crate::share::sharing;
 
@@ -34,6 +36,7 @@ fn exchange(request: &HttpRequest) -> Result<HttpResponse, PortError> {
     let mut stream = TcpStream::connect(at.parse::<SocketAddr>().expect("address")).map_err(io)?;
     let method = match request.method {
         HttpMethod::Get => "GET",
+        HttpMethod::Post => "POST",
         HttpMethod::Delete => "DELETE",
         _ => "PUT",
     };
@@ -186,7 +189,7 @@ fn rig<'a>(cx: &'a mut TestAppContext, files: &[(&str, &str)]) -> (Rig, &'a mut 
     let clock = server_time.clone();
     let state = AxumState::in_memory(ServerConfig {
         origin: origin.clone(),
-        creation_gate: CreationGate::Closed,
+        creation_gate: CreationGate::Open,
         limits: Limits::default(),
         challenge_secret: [1; 32],
     })
@@ -1124,4 +1127,83 @@ fn the_remove_server_buttons_stay_on_the_card(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+/// "Start over" deletes the synced copy and makes a new one. Links are kept apart from it,
+/// on the same server too.
+#[gpui::test]
+fn a_share_link_still_opens_after_start_over(cx: &mut TestAppContext) {
+    use delu_sync::client::{Client, ClientConfig};
+    use futures::executor::block_on;
+
+    use super::dsync::{delu_prefs, press, serial_guard, set_stop};
+    use crate::delu_sync::dsync::{DeluFailure, PlatformClock, Ports, platform_random};
+    use crate::delu_sync::ui::SyncUi;
+
+    let _serial = serial_guard();
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let url = rig.make(cx);
+
+    // The same server keeps this library's synced copy.
+    let secrets = Arc::new(delu_ports::MemorySecretStore::new());
+    let config = ClientConfig {
+        server_origin: rig.origin.clone(),
+        device_name: "Laptop".into(),
+        creation_secret: None,
+    };
+    let old = {
+        let clock = PlatformClock::default();
+        let mut rng = platform_random();
+        let mut client = Client::try_new(
+            rig.wire.as_ref(),
+            secrets.as_ref(),
+            &clock,
+            config,
+            &mut rng,
+        )
+        .expect("client");
+        let mut prepared = block_on(client.prepare_vault()).expect("prepare");
+        block_on(client.commit_create(&mut prepared)).expect("commit");
+        prepared.session.vault_id
+    };
+    let root = rig
+        .ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(true, &root);
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_vault_id = old.to_string();
+        p.delu_vault_origin = rig.origin.clone();
+    });
+    set_stop(Some(DeluFailure::UnsignedChange), &root);
+    rig.ws.update(cx, |w, _| {
+        w.sync.native.delu_ports = Some(Ports {
+            http: rig.wire.clone(),
+            clock: PlatformClock::default(),
+        });
+        w.sync.native.delu_secrets = Some(secrets.clone());
+    });
+    super::open_page(&rig.ws, cx, "settings", false);
+
+    press(cx, &rig.ws, "delu-start-over");
+    press(cx, &rig.ws, "delu-start-over-go");
+    cx.update(|_, cx| cx.global_mut::<SyncUi>().kept_recovery = true);
+    press(cx, &rig.ws, "delu-rec-finish");
+    assert_ne!(
+        crate::delu_sync::prefs::get().delu_vault_id,
+        old.to_string()
+    );
+
+    // Eight days on, the old copy is gone for good.
+    crate::clock::advance(Duration::from_secs(8 * 86_400));
+    let slot = HttpRequest::new(
+        HttpMethod::Get,
+        format!("{}/v1/vaults/{old}/slot", rig.origin),
+    );
+    assert_eq!(
+        block_on(rig.wire.send(slot)).expect("an answer").status,
+        404
+    );
+    assert!(shows(&url, "parking quota"));
+    assert_eq!(rig.server_links(), 1);
 }

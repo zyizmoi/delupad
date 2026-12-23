@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use delu_crypt::{ChangeRef, KeyRecord, hex_decode};
 
 use crate::manifest::{DeltaManifest, ManifestEntry, RosterEntry, SnapshotManifest};
+use crate::rotation::signed_its_wrap_key;
 
 /// One decoded manifest in the graph, keyed by its blob id in maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +147,8 @@ pub struct CountRule<'a> {
     pub trust: &'a KeyTrust,
 }
 
-/// Marks which manifests count.
+/// Marks which manifests count. The one place that decides it (§7.2 "What a
+/// removal takes back").
 ///
 /// A device the newest record handed its key to is taken at its word. A removed
 /// device's manifest counts only if it was there at the removal: one of its own
@@ -321,7 +323,7 @@ pub enum GraphError {
 pub struct FoldedGraph {
     /// Reconstructed file map after applying every manifest in order.
     pub files: BTreeMap<String, ManifestEntry>,
-    /// Roster from the newest snapshot manifest in the graph.
+    /// Every device a head's list names (§7.4 "Device lists across heads").
     pub roster: Vec<RosterEntry>,
     /// Head manifest ids (nobody's parent), sorted.
     pub heads: Vec<String>,
@@ -604,6 +606,23 @@ fn snapshots_for(
         .collect())
 }
 
+/// Adds what a list names to the devices named so far. The one rule for
+/// joining device lists (§7.4 "Device lists across heads"): heads are merged
+/// with it, and so are the lists a key change reads.
+pub(crate) fn add_listed(listed: &mut Vec<RosterEntry>, roster: Vec<RosterEntry>) {
+    for entry in roster {
+        match listed
+            .iter_mut()
+            .find(|r| r.ed_pub == entry.ed_pub && r.x25519_pub == entry.x25519_pub)
+        {
+            // A copy without the device's signature does not take its place.
+            Some(held) if signed_its_wrap_key(held) && !signed_its_wrap_key(&entry) => {}
+            Some(held) => *held = entry,
+            None => listed.push(entry),
+        }
+    }
+}
+
 /// Entry-merge snapshot for a merge node (design A, P2): parents in id
 /// order folded pairwise against their settled common ancestor; an
 /// absent or unsettled ancestor is an error to refetch, never empty.
@@ -631,15 +650,17 @@ fn merge_parent_snap(
         .cloned()
         .ok_or_else(|| GraphError::MissingParent(parents_sorted[0].clone()))?;
     let mut acc = first.files.clone();
+    let mut roster = first.roster.clone();
     for parent in &parents_sorted[1..] {
         let parent_snap = memo
             .get(parent)
             .ok_or_else(|| GraphError::MissingParent(parent.clone()))?;
         acc = merge_head_entries(&base_files, &acc, &parent_snap.files).files;
+        add_listed(&mut roster, parent_snap.roster.clone());
     }
     Ok(NodeSnap {
         files: acc,
-        roster: first.roster.clone(),
+        roster,
         epoch: node
             .parents
             .iter()
@@ -735,6 +756,7 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
     };
     let first = snaps.get(first_head).cloned().unwrap_or_default();
     let mut files = first.files.clone();
+    let mut roster = first.roster;
     if heads.len() > 1 {
         let base_files = anc
             .as_ref()
@@ -743,12 +765,13 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
         for head in &heads[1..] {
             if let Some(head_snap) = snaps.get(head) {
                 files = merge_head_entries(&base_files, &files, &head_snap.files).files;
+                add_listed(&mut roster, head_snap.roster.clone());
             }
         }
     }
     Ok(FoldedGraph {
         files,
-        roster: first.roster,
+        roster,
         heads,
         epoch,
         since_snapshot: first.since_snapshot,
@@ -917,6 +940,8 @@ pub fn entry_merge_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::{DeviceIdentity, own_roster_entry};
+    use x25519_dalek::StaticSecret;
 
     fn entry(hash: &str) -> ManifestEntry {
         ManifestEntry {
@@ -1005,6 +1030,53 @@ mod tests {
             !merged.files.contains_key("b.md"),
             "ours deleted b, theirs unchanged: deletion wins"
         );
+    }
+
+    #[test]
+    fn heads_and_the_merge_of_them_list_every_device_either_names() {
+        let device = |n: u8| {
+            let identity = DeviceIdentity {
+                signing: ed25519_dalek::SigningKey::from_bytes(&[n; 32]),
+                x_secret: StaticSecret::from([n; 32]),
+            };
+            own_roster_entry(&identity, "Device")
+        };
+        let listing = |roster: Vec<RosterEntry>| {
+            let mut node = snap(2, &[]);
+            node.parents = vec!["m1".into()];
+            if let Some(snapshot) = node.snapshot.as_mut() {
+                snapshot.parents = vec!["m1".into()];
+                snapshot.roster = roster;
+            }
+            node
+        };
+        // A copy of the first device's entry without its own signature.
+        let mut unsigned = device(1);
+        unsigned.wrap_sig.clear();
+        let every = BTreeMap::from([1, 2, 3].map(|n| (device(n).fingerprint, device(n))));
+        let named = |graph: &BTreeMap<String, GraphManifest>| {
+            let roster = fold(graph).unwrap().roster;
+            assert_eq!(roster.len(), every.len(), "{roster:?}");
+            let listed: BTreeMap<_, _> = roster
+                .into_iter()
+                .map(|entry| (entry.fingerprint.clone(), entry))
+                .collect();
+            assert_eq!(listed, every);
+        };
+        // Whichever head sorts first.
+        for (one, other) in [("m2", "m3"), ("m3", "m2")] {
+            let mut graph = BTreeMap::from([
+                ("m1".to_string(), snap(1, &[])),
+                (one.to_string(), listing(vec![device(1), device(2)])),
+                (
+                    other.to_string(),
+                    listing(vec![unsigned.clone(), device(3)]),
+                ),
+            ]);
+            named(&graph);
+            graph.insert("m4".into(), delta(3, &["m2", "m3"], &[], &[]));
+            named(&graph);
+        }
     }
 
     #[test]

@@ -642,8 +642,10 @@ fn busy_rate_windows_and_bad_signatures_survive_a_restart() {
         .count();
     assert!(through < 6, "{through} forgeries got through");
     assert_eq!(ask(&mut data, forged(&mut owner), NOW).status, 429);
-    // Another source is not refused for that, but the vault's window holds.
-    let through = (0..60)
+    // Another source is not refused for that, but the vault's window holds,
+    // to within one step of its own limit.
+    let step = Limits::default().changes_per_min / 10;
+    let through = (0..Limits::default().changes_per_min)
         .take_while(|_| {
             let request = changes(&mut owner);
             let source = Some("10.0.0.2");
@@ -652,7 +654,10 @@ fn busy_rate_windows_and_bad_signatures_survive_a_restart() {
                 == 200
         })
         .count();
-    assert!(through < 6, "{through} polls got through");
+    assert!(
+        through < usize::try_from(step).unwrap(),
+        "{through} polls got through"
+    );
 }
 
 #[test]

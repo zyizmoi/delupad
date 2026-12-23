@@ -417,6 +417,17 @@ impl<S: TestServer> Harness<S> {
         self.call(&req)
     }
 
+    fn get_blobs(&mut self, client: &mut Client, ids: &[BlobId]) -> Response {
+        let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+        self.ask_blobs(client, &serde_json::json!({ "ids": ids }).to_string())
+    }
+
+    fn ask_blobs(&mut self, client: &mut Client, body: &str) -> Response {
+        let path = self.vpath("/blobs:get");
+        let req = client.signed_at("POST", &path, body.as_bytes(), self.now_ms);
+        self.call(&req)
+    }
+
     fn changes(&mut self, client: &mut Client, query: &str) -> Response {
         let path = self.vpath(&format!("/changes?{query}"));
         let req = client.signed_at("GET", &path, b"", self.now_ms);
@@ -800,6 +811,11 @@ fn a_removal_made_from_a_stale_view_is_refused_impl<S: TestServer>() {
         h.changes(&mut b, "since=0").status,
         200,
         "it may still read"
+    );
+    assert_eq!(
+        h.get_blobs(&mut b, &[manifest]).status,
+        200,
+        "in batches too"
     );
     // A device that stays is not named: it would be left without the key.
     let unnamed = [own];
@@ -1553,6 +1569,26 @@ fn a_long_history_is_read_at_once_impl<S: TestServer>() {
     );
 }
 
+/// A device reads the feed from its start to join and to remove a device, a
+/// page at a time: 600 pages hold 300,000 rows.
+fn a_long_feed_is_read_at_once_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/changes?since=0&limit=500");
+    for read in 0..600 {
+        let req = a.signed_at("GET", &path, b"", h.now_ms);
+        assert_eq!(h.call(&req).status, 200, "read {read}");
+    }
+    let req = a.signed_at("GET", &path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    assert!(resp.header("Retry-After").is_some());
+}
+
 fn reads_are_limited_by_their_bytes_too_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
@@ -1575,6 +1611,143 @@ fn reads_are_limited_by_their_bytes_too_impl<S: TestServer>() {
     assert_eq!(h.get_blob(&mut a, missing).status, 404);
     h.now_ms += 60_000;
     assert_eq!(h.get_blob(&mut a, blob).status, 200);
+}
+
+/// A batched reply taken apart: each id, with its bytes if the server has it.
+fn blobs_in(resp: &Response) -> Vec<(BlobId, Option<Vec<u8>>)> {
+    assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+    let mut left = resp.body.as_slice();
+    let mut out = Vec::new();
+    while !left.is_empty() {
+        let id = BlobId::from_bytes(left[..16].try_into().unwrap());
+        let len = u32::from_le_bytes(left[16..20].try_into().unwrap());
+        left = &left[20..];
+        if len == u32::MAX {
+            out.push((id, None));
+        } else {
+            out.push((id, Some(left[..len as usize].to_vec())));
+            left = &left[len as usize..];
+        }
+    }
+    out
+}
+
+/// The Worker's object wakes with its rows and no blob bytes, which are in R2:
+/// the handler then answers with what to fetch.
+#[test]
+fn a_store_without_the_bytes_names_what_a_batched_read_needs() {
+    let exec = RusqliteExec::new();
+    let mut h = Harness::<SqlStore<RusqliteExec>>::new(CreationGate::Open);
+    h.server = SqlStore::new(exec.clone());
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let (one, _) = stored(&mut h, &mut a, 105, Kind::DataBlob, 10);
+    let missing = BlobId::from_bytes([106; 16]);
+    h.server = SqlStore::new(exec);
+    let resp = h.get_blobs(&mut a, &[one, missing]);
+    assert_eq!(resp.status, 200);
+    assert!(resp.header(delu_sync_server::BLOBS_ELSEWHERE).is_some());
+    assert_eq!(
+        json(&resp),
+        serde_json::json!([[one.to_string(), true], [missing.to_string(), false]])
+    );
+}
+
+/// Stores one blob of about `len` bytes and gives back its sealed bytes.
+fn stored<S: TestServer>(
+    h: &mut Harness<S>,
+    client: &mut Client,
+    n: u8,
+    kind: Kind,
+    len: usize,
+) -> (BlobId, Vec<u8>) {
+    let blob = BlobId::from_bytes([n; 16]);
+    let sealed = h.seal_blob(blob, kind, &vec![n; len]);
+    assert_eq!(h.put(client, blob, &sealed).status, 201);
+    (blob, sealed)
+}
+
+fn several_blobs_come_in_one_reply_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let first = stored(&mut h, &mut a, 90, Kind::Manifest, 10);
+    let second = stored(&mut h, &mut a, 91, Kind::DataBlob, 100_000);
+    let missing = BlobId::from_bytes([92; 16]);
+    let resp = h.get_blobs(&mut a, &[second.0, missing, first.0, second.0]);
+    assert_eq!(
+        blobs_in(&resp),
+        [
+            (second.0, Some(second.1.clone())),
+            (missing, None),
+            (first.0, Some(first.1)),
+            (second.0, Some(second.1)),
+        ]
+    );
+}
+
+/// A reply stops before 8 MiB, but always holds its first blob: the caller
+/// asks for the rest.
+fn a_batched_reply_is_cut_at_its_cap_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let large = stored(&mut h, &mut a, 93, Kind::Manifest, 9 << 20);
+    let small: Vec<BlobId> = (94..100)
+        .map(|n| stored(&mut h, &mut a, n, Kind::DataBlob, 3 << 19).0)
+        .collect();
+    let mut ids = vec![large.0];
+    ids.extend(&small);
+    let got = blobs_in(&h.get_blobs(&mut a, &ids));
+    assert_eq!(got, [(large.0, Some(large.1))]);
+    let got = blobs_in(&h.get_blobs(&mut a, &small));
+    assert_eq!(got.len(), 5, "five of 1.5 MiB pass under 8 MiB");
+    assert!(got.iter().map(|(id, _)| *id).eq(small[..5].iter().copied()));
+}
+
+fn a_batched_read_counts_each_blob_and_byte_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blobs: Vec<(BlobId, Vec<u8>)> = (100..103)
+        .map(|n| stored(&mut h, &mut a, n, Kind::DataBlob, 1000))
+        .collect();
+    let ids: Vec<BlobId> = blobs.iter().map(|(id, _)| *id).collect();
+
+    h.config.limits.get_blob_per_min = 2;
+    assert_eq!(blobs_in(&h.get_blobs(&mut a, &ids)).len(), 2);
+    let resp = h.get_blobs(&mut a, &ids[2..]);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    assert!(resp.header("Retry-After").is_some());
+
+    h.now_ms += 60_000;
+    h.config.limits.get_blob_per_min = 6_000;
+    h.config.limits.get_blob_bytes_per_min = u32::try_from(blobs[0].1.len()).unwrap();
+    assert_eq!(blobs_in(&h.get_blobs(&mut a, &ids)).len(), 1);
+    assert_eq!(h.get_blob(&mut a, ids[0]).status, 429, "one allowance");
+}
+
+fn a_malformed_batched_read_is_refused_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let one = BlobId::from_bytes([104; 16]);
+    assert_eq!(h.get_blobs(&mut a, &[one; 256]).status, 200);
+    for body in [
+        r#"{"ids":[]}"#.to_owned(),
+        r#"{"ids":["nonsense"]}"#.to_owned(),
+        r#"{"ids":7}"#.to_owned(),
+        "ids".to_owned(),
+        serde_json::json!({ "ids": vec![one.to_string(); 257] }).to_string(),
+    ] {
+        let resp = h.ask_blobs(&mut a, &body);
+        assert_eq!(resp.status, 400, "{body}");
+    }
+    let mut stranger = Client::new(9);
+    assert_eq!(h.get_blobs(&mut stranger, &[one]).status, 401);
 }
 
 fn rate_limit_and_oversize_codes_impl<S: TestServer>() {
@@ -1855,6 +2028,7 @@ fn join_status_poll_budget_is_per_session_impl<S: TestServer>() {
     let mut a = Client::new(1);
     h.create_open(&mut a);
     h.config.limits.changes_per_min = 2;
+    h.config.limits.pairing_polls_per_min = 2;
     for i in 0..10u8 {
         let fake = delu_crypt::PairingId::from_bytes([100 + i; 16]);
         let path = h.vpath(&format!("/pairings/{fake}/join-status"));
@@ -2033,6 +2207,11 @@ conformance! {
     clock_skew_answer_shape_and_order: clock_skew_answer_shape_and_order_impl,
     a_long_history_is_read_at_once: a_long_history_is_read_at_once_impl,
     reads_are_limited_by_their_bytes_too: reads_are_limited_by_their_bytes_too_impl,
+    a_long_feed_is_read_at_once: a_long_feed_is_read_at_once_impl,
+    several_blobs_come_in_one_reply: several_blobs_come_in_one_reply_impl,
+    a_batched_reply_is_cut_at_its_cap: a_batched_reply_is_cut_at_its_cap_impl,
+    a_batched_read_counts_each_blob_and_byte: a_batched_read_counts_each_blob_and_byte_impl,
+    a_malformed_batched_read_is_refused: a_malformed_batched_read_is_refused_impl,
     rate_limit_and_oversize_codes: rate_limit_and_oversize_codes_impl,
     vault_delete_grace_cancel_and_purge: vault_delete_grace_cancel_and_purge_impl,
     unknown_and_later_endpoints_answer_not_found: unknown_and_later_endpoints_answer_not_found_impl,

@@ -222,8 +222,13 @@ pub struct Limits {
     /// Bytes those reads return per vault per minute: what bounds the
     /// traffic. No more than 600 of the largest file blobs.
     pub get_blob_bytes_per_min: u32,
-    /// Changes polls per vault per minute.
+    /// Feed and key record reads per vault per minute. A device reads the
+    /// feed from its start to join and to remove a device, at most 500 rows
+    /// a reply, so a long history has to pass.
     pub changes_per_min: u32,
+    /// Status polls per pairing session per minute. Their callers are not
+    /// signed in.
+    pub pairing_polls_per_min: u32,
     /// Pairing-session creations per vault per minute.
     pub pairings_per_min: u32,
     // Recovery has no core rate limit: unauthenticated callers cannot be
@@ -242,7 +247,8 @@ impl Default for Limits {
             put_per_min: 120,
             get_blob_per_min: 6_000,
             get_blob_bytes_per_min: 1 << 30,
-            changes_per_min: 60,
+            changes_per_min: 600,
+            pairing_polls_per_min: 60,
             pairings_per_min: 10,
             data_envelope_max: 2 * 1024 * 1024,
             manifest_envelope_max: 16 * 1024 * 1024,
@@ -521,7 +527,10 @@ fn authenticate<S: Store>(
     // with a removal made to be refused, would otherwise hold the rest and
     // never be removed itself.
     let removal = req.method == "POST" && req.path.ends_with("/epochs");
-    if req.method != "GET"
+    // A batched read is a POST only to carry its ids.
+    let reads =
+        req.method == "GET" || req.method == "POST" && req.path_only().ends_with("/blobs:get");
+    if !reads
         && !removal
         && store
             .held_until(&vault_id, &fingerprint)
@@ -581,6 +590,132 @@ fn rate_check<S: Store>(
         return None;
     }
     Some(rate_limited(retry_after_secs(now_ms)))
+}
+
+/// Most ids one `POST …/blobs:get` may ask for.
+pub const MAX_BLOBS_PER_READ: usize = 256;
+
+/// A batched reply is cut before it passes this, though never before its
+/// first blob.
+const BLOBS_REPLY_CAP: u64 = 8 << 20;
+
+/// Set on a batched read's answer where the store does not hold blob bytes
+/// itself: the body is then `[[id, stored], …]`, and the adapter reads each
+/// stored one and builds the reply with [`push_blob`].
+pub const BLOBS_ELSEWHERE: &str = "X-Delu-Blobs-Elsewhere";
+
+/// Adds one entry to the reply to a batched read: the 16-byte id, the length
+/// as a little-endian `u32`, then the bytes. `None`, a blob that is not
+/// there, is the length `u32::MAX` and no bytes.
+///
+/// ```
+/// let mut reply = Vec::new();
+/// let id = delu_crypt::BlobId::from_bytes([7; 16]);
+/// delu_sync_server::push_blob(&mut reply, id, Some(b"ab"));
+/// assert_eq!(reply[16..], [2, 0, 0, 0, b'a', b'b']);
+/// ```
+pub fn push_blob(reply: &mut Vec<u8>, blob_id: BlobId, bytes: Option<&[u8]>) {
+    // An envelope is capped far below `u32::MAX`.
+    let len = bytes.map_or(u32::MAX, |b| u32::try_from(b.len()).unwrap_or(u32::MAX));
+    reply.extend_from_slice(&blob_id.as_bytes());
+    reply.extend_from_slice(&len.to_le_bytes());
+    reply.extend_from_slice(bytes.unwrap_or_default());
+}
+
+fn stored_size<S: Store>(store: &S, vault_id: VaultId, blob_id: BlobId) -> Option<u64> {
+    match store.blob_state(&vault_id, &blob_id) {
+        Some(BlobState::Stored { size, .. }) => Some(size),
+        _ => None,
+    }
+}
+
+/// Counts one blob read against the minute's allowance, and what it reads, so
+/// that many small reads are not the same as many large ones. The answer to
+/// give instead, when the allowance is spent.
+fn count_read<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    vault_id: VaultId,
+    size: Option<u64>,
+    now_ms: i64,
+) -> Option<Response> {
+    let limits = &cfg.limits;
+    rate_check(
+        store,
+        vault_id,
+        RateClass::GetBlob,
+        1,
+        limits.get_blob_per_min,
+        now_ms,
+    )
+    .or_else(|| {
+        rate_check(
+            store,
+            vault_id,
+            RateClass::GetBytes,
+            u32::try_from(size?).unwrap_or(u32::MAX),
+            limits.get_blob_bytes_per_min,
+            now_ms,
+        )
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct ReadBlobsBody {
+    ids: Vec<String>,
+}
+
+/// Several blobs in one reply, in the order asked. It stops early at the
+/// reply cap or the end of the allowance, and the caller asks for the rest.
+fn read_blobs<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    vault_id: VaultId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+    let body: ReadBlobsBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    if body.ids.is_empty() || body.ids.len() > MAX_BLOBS_PER_READ {
+        return Err(bad_request());
+    }
+    let ids: Vec<BlobId> = body
+        .ids
+        .iter()
+        .map(|id| id.parse().map_err(|_| bad_request()))
+        .collect::<ApiResult<_>>()?;
+    let mut taken: Vec<(BlobId, bool)> = Vec::new();
+    let mut total = 0;
+    for blob_id in ids {
+        let size = stored_size(store, vault_id, blob_id);
+        total += size.unwrap_or(0);
+        if !taken.is_empty() && total > BLOBS_REPLY_CAP {
+            break;
+        }
+        if let Some(limited) = count_read(store, cfg, vault_id, size, now_ms) {
+            if taken.is_empty() {
+                return Ok(limited);
+            }
+            break;
+        }
+        taken.push((blob_id, size.is_some()));
+    }
+    let mut reply = Vec::new();
+    for &(blob_id, stored) in &taken {
+        let bytes = stored
+            .then(|| store.get_blob(&vault_id, &blob_id))
+            .flatten();
+        if stored && bytes.is_none() {
+            let plan: Vec<(String, bool)> = taken
+                .iter()
+                .map(|(id, stored)| (id.to_string(), *stored))
+                .collect();
+            return Ok(Response::json(200, serde_json::json!(plan))
+                .with_header(BLOBS_ELSEWHERE, "1".into()));
+        }
+        push_blob(&mut reply, blob_id, bytes.as_deref());
+    }
+    Ok(Response::bytes(200, reply))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1045,33 +1180,14 @@ fn handle_inner<S: Store, R: RandomSource>(
         ["blobs", blob_text] if req.method == "GET" => {
             let blob_id: BlobId = blob_text.parse().map_err(|_| bad_request())?;
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
-            if let Some(limited) = rate_check(
-                store,
-                vault_id,
-                RateClass::GetBlob,
-                1,
-                cfg.limits.get_blob_per_min,
-                now_ms,
-            ) {
-                return Ok(limited);
-            }
-            // And by what is read, so that many small reads are not the
-            // same as many large ones.
-            if let Some(BlobState::Stored { size, .. }) = store.blob_state(&vault_id, &blob_id)
-                && let Some(limited) = rate_check(
-                    store,
-                    vault_id,
-                    RateClass::GetBytes,
-                    u32::try_from(size).unwrap_or(u32::MAX),
-                    cfg.limits.get_blob_bytes_per_min,
-                    now_ms,
-                )
-            {
+            let size = stored_size(store, vault_id, blob_id);
+            if let Some(limited) = count_read(store, cfg, vault_id, size, now_ms) {
                 return Ok(limited);
             }
             let bytes = store.get_blob(&vault_id, &blob_id).ok_or_else(not_found)?;
             Ok(Response::bytes(200, bytes))
         }
+        ["blobs:get"] if req.method == "POST" => read_blobs(store, cfg, req, vault_id, now_ms),
         ["changes"] if req.method == "GET" => {
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
             if let Some(limited) = rate_check(
@@ -1509,7 +1625,12 @@ fn pairing_join_status<S: Store>(
     // Lookup first (verification N1): only a holder of a live pairing id
     // spends that session's poll budget, never the vault's changes budget.
     let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
-    if !store.pairing_poll_allow(&vault_id, &pairing_id, now_ms, cfg.limits.changes_per_min) {
+    if !store.pairing_poll_allow(
+        &vault_id,
+        &pairing_id,
+        now_ms,
+        cfg.limits.pairing_polls_per_min,
+    ) {
         return Ok(rate_limited(retry_after_secs(now_ms)));
     }
     match record.state {
@@ -1620,7 +1741,12 @@ fn pairing_hello_get<S: Store>(
     // Lookup first, then the session's own poll budget (verification N1,
     // same rule as join-status): never a vault budget, never before lookup.
     let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
-    if !store.pairing_poll_allow(&vault_id, &pairing_id, now_ms, cfg.limits.changes_per_min) {
+    if !store.pairing_poll_allow(
+        &vault_id,
+        &pairing_id,
+        now_ms,
+        cfg.limits.pairing_polls_per_min,
+    ) {
         return Ok(rate_limited(retry_after_secs(now_ms)));
     }
     // Reading does not consume (review M3): the hello stays until a PAKE
