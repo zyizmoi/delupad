@@ -383,8 +383,7 @@ mod tests {
 
     #[test]
     fn the_cache_is_used_while_it_verifies() {
-        let dir = std::env::temp_dir().join(format!("delu-font-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-font-test");
         let (f, path) = (file(), dir.join(file().name));
         std::fs::write(&path, bytes()).unwrap();
         assert_eq!(cached(&f, &path).as_deref(), Some(bytes()));
@@ -393,6 +392,5 @@ mod tests {
         assert!(cached(&f, &path).is_none() && !path.exists());
         std::fs::write(&path, &bytes()[..4]).unwrap();
         assert!(cached(&f, &path).is_none() && !path.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

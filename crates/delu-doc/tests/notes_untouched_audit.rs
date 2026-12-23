@@ -18,13 +18,7 @@ const MARKER: &str = "EDITME paragraph.";
 const TYPED: &str = " EDITED";
 
 fn open(tag: &str, name: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "fdl-audit-{tag}-{}-{}",
-        std::process::id(),
-        name.replace(['/', ' '], "_")
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir");
+    let dir = delu_doc::test_dir::test_dir(&format!("fdl-audit-{tag}"));
     std::fs::write(dir.join(name), bytes).expect("write sample");
     let mut s = Store::open_at(dir.clone()).expect("open");
     let id = s
@@ -328,9 +322,7 @@ fn outside_change_is_never_overwritten_by_an_editor_save() {
 /// leaves the original byte-identical, mtime included.
 #[test]
 fn failed_atomic_write_leaves_original_intact() {
-    let dir = std::env::temp_dir().join(format!("fdl-audit-atomic-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir");
+    let dir = delu_doc::test_dir::test_dir("fdl-audit-atomic");
     let file = dir.join("note.md");
     std::fs::write(&file, b"original\n").expect("write");
     let was = mtime(&file);
@@ -356,9 +348,7 @@ fn failed_atomic_write_leaves_original_intact() {
 /// bytes (deterministic serializer) — mtime is asserted separately below.
 #[test]
 fn xml_note_unedited_save_keeps_bytes() {
-    let dir = std::env::temp_dir().join(format!("fdl-audit-xml-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir");
+    let dir = delu_doc::test_dir::test_dir("fdl-audit-xml");
     let mut s = Store::open_at(dir.clone()).expect("open");
     let (id, _doc) = s.create().expect("create");
     let file = s.file_path(&id).expect("path");
@@ -375,9 +365,7 @@ fn xml_note_unedited_save_keeps_bytes() {
 /// time stay (the `same` skip in `write_doc_against` covers DocxXML too).
 #[test]
 fn xml_note_unedited_save_keeps_mtime() {
-    let dir = std::env::temp_dir().join(format!("fdl-audit-xmlmtime-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir");
+    let dir = delu_doc::test_dir::test_dir("fdl-audit-xmlmtime");
     let mut s = Store::open_at(dir.clone()).expect("open");
     let (id, _doc) = s.create().expect("create");
     let file = s.file_path(&id).expect("path");
@@ -397,9 +385,7 @@ fn xml_note_unedited_save_keeps_mtime() {
 /// what was saved must read back equal — same title, same blocks.
 #[test]
 fn xml_edit_reads_back_equal() {
-    let dir = std::env::temp_dir().join(format!("fdl-audit-xmledit-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir");
+    let dir = delu_doc::test_dir::test_dir("fdl-audit-xmledit");
     let mut s = Store::open_at(dir.clone()).expect("open");
     let (id, mut doc) = s.create().expect("create");
     doc.title = RichText::plain("My Xml Note");

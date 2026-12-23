@@ -7,14 +7,18 @@ const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 async function call(method, path, body, ms = 180000) {
+  // A hung call must name itself: the abort alone does not say which one it was.
+  const what = method + ' ' + path + (body?.script ? ' ' + body.script + ' ' + JSON.stringify(body.args).slice(0, 80) : '');
   const res = await fetch(SERVER + path, {
     method,
     headers: { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(ms),
+  }).catch((e) => {
+    throw new Error(what + ': ' + e.message);
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(method + ' ' + path + ': ' + String(json.value?.message ?? res.status).slice(0, 300));
+  if (!res.ok) throw new Error(what + ': ' + String(json.value?.message ?? res.status).slice(0, 300));
   return json.value;
 }
 

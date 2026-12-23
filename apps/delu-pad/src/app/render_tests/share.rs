@@ -18,7 +18,7 @@ use delu_sync_server::{CreationGate, Limits, ServerConfig};
 use futures::channel::oneshot;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 
-use super::{open_files, track_test_dir};
+use super::open_files;
 
 mod extras;
 use crate::app::{Confirm, Workspace};
@@ -173,9 +173,7 @@ fn rig<'a>(cx: &'a mut TestAppContext, files: &[(&str, &str)]) -> (Rig, &'a mut 
         .collect();
     let names_first = files[0].0.clone();
     let (ws, cx) = open_files(cx, &files);
-    let data = std::env::temp_dir().join(format!("delu-share-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&data).expect("server folder");
-    track_test_dir(&data);
+    let data = delu_doc::test_dir::test_dir("delu-share");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()

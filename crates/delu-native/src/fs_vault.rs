@@ -331,13 +331,9 @@ impl Vault for FsVault {
 mod tests {
     use super::*;
 
-    fn vault() -> (std::path::PathBuf, FsVault) {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("delu-fsvault-test-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let vault = FsVault::open(&dir).expect("vault");
+    fn vault() -> (tempfile::TempDir, FsVault) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let vault = FsVault::open(dir.path()).expect("vault");
         (dir, vault)
     }
 
@@ -345,7 +341,7 @@ mod tests {
     fn a_folder_that_is_gone_is_an_error_not_an_empty_vault() {
         use futures::executor::block_on;
         let (dir, vault) = vault();
-        std::fs::remove_dir_all(&dir).expect("remove");
+        std::fs::remove_dir_all(dir.path()).expect("remove");
         assert!(block_on(vault.list("")).is_err());
     }
 

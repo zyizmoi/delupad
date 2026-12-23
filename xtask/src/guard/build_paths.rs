@@ -762,10 +762,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("xtask-bp-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+        delu_doc::test_dir::test_dir(&format!("xtask-bp-{name}"))
     }
 
     fn failures(paths: &[PathBuf]) -> usize {
@@ -824,7 +821,6 @@ mod tests {
         assert_eq!(failures(std::slice::from_ref(&dir)), 1, "nothing to scan");
         fs::write(dir.join("usr/app"), b"clean").unwrap();
         assert_eq!(failures(std::slice::from_ref(&dir)), 0);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -835,7 +831,6 @@ mod tests {
         fs::write(here.join("app"), b"clean").unwrap();
         assert_eq!(failures(&[here.join("app")]), 0);
         assert_eq!(failures(std::slice::from_ref(&dir)), 0);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -932,7 +927,6 @@ mod tests {
         assert_eq!(failures(std::slice::from_ref(&dir)), 0);
         fs::write(dir.join("b.bin"), b"\0/Users/someone/x\0").unwrap();
         assert_eq!(failures(std::slice::from_ref(&dir)), 1);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -940,7 +934,6 @@ mod tests {
         let dir = scratch("zero");
         fs::write(dir.join("empty"), b"").unwrap();
         assert_eq!(failures(&[dir.join("empty")]), 0);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -952,7 +945,6 @@ mod tests {
             std::os::unix::fs::symlink("/Users/someone/elsewhere", dir.join("link")).unwrap();
             assert_eq!(failures(std::slice::from_ref(&dir)), 1);
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn zip_of(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
@@ -1020,7 +1012,6 @@ mod tests {
             1,
             "a cut zip is a failure"
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn tar_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1067,7 +1058,6 @@ mod tests {
         )
         .unwrap();
         assert!(failures(&[dir.join("nest.tar.gz")]) >= 1);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1079,7 +1069,6 @@ mod tests {
         }
         fs::write(dir.join("by-magic"), [0x28, 0xB5, 0x2F, 0xFD, 1, 2, 3]).unwrap();
         assert_eq!(failures(&[dir.join("by-magic")]), 1);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1139,7 +1128,6 @@ mod tests {
             fs::write(&image, elf).unwrap();
             assert_eq!(failures(&[image]), usize::from(bad), "{name}");
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1149,7 +1137,6 @@ mod tests {
         assert_eq!(failures(&[dir.join("x.AppImage")]), 1);
         fs::write(dir.join("x.delta"), b"clean looking bytes").unwrap();
         assert_eq!(failures(&[dir.join("x.delta")]), 1);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(target_os = "macos")]
@@ -1179,6 +1166,5 @@ mod tests {
             );
             assert_eq!(failures(&[image]), usize::from(bad), "{name}");
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

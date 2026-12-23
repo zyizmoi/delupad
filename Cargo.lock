@@ -49,8 +49,6 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.27.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b39619ee890fc2143aea1eb3463c27a7bbf345c8d26d3e95ccb7493f1fa70e8"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -1620,6 +1618,7 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "sha2 0.10.9",
+ "tempfile",
  "unicode-normalization",
  "unicode-segmentation",
  "unicode-width",
@@ -9774,6 +9773,7 @@ name = "xtask"
 version = "0.2.0-beta.4"
 dependencies = [
  "anyhow",
+ "delu-doc",
  "flate2",
  "regex",
  "serde_json",

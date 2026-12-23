@@ -14,9 +14,7 @@ const WORDS: &str =
 /// A window over a temporary library with one note, Parking, open.
 fn open_parking(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     crate::test_state::fresh(cx);
-    let dir =
-        std::env::temp_dir().join(format!("delu-voice-flow-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).expect("temp library");
+    let dir = delu_doc::test_dir::test_dir("delu-voice-flow");
     std::fs::write(
         dir.join("Parking.md"),
         "# Parking\n\nCities copy the same parking quota.\n",

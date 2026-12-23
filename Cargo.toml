@@ -8,7 +8,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask", "vendor/xim-ctext"]
-exclude = ["vendor/gpui", "vendor/pele-rs", "vendor/notify", "vendor/accesskit_android"]
+exclude = ["vendor/gpui", "vendor/pele-rs", "vendor/notify", "vendor/accesskit_android", "vendor/accesskit_macos"]
 # GPUI is not built by a bare cargo build, test or clippy. Name the app with -p delu-pad (CI does).
 default-members = ["crates/*", "apps/delu-cli", "xtask"]
 
@@ -123,6 +123,8 @@ zed-xim-ctext = { path = "vendor/xim-ctext" }
 notify = { path = "vendor/notify" }
 # TalkBack needs role descriptions and scroll into view; see vendor/accesskit_android/PATCHES.md.
 accesskit_android = { path = "vendor/accesskit_android" }
+# VoiceOver jumps between headings by a role upstream does not send; see vendor/accesskit_macos/PATCHES.md.
+accesskit_macos = { path = "vendor/accesskit_macos" }
 
 # Dev profile, after Zed's Cargo.toml (zed-industries/zed, [profile.dev] and [profile.dev.package]): Zed keeps
 # incremental builds, 16 codegen units and limited debuginfo, and compiles the hot dependencies (taffy, resvg,

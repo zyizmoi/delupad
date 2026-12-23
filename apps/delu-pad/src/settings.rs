@@ -2181,6 +2181,12 @@ fn font_row(
     let label: SharedString = e
         .map_or_else(|| family.to_string(), |e| e.name().to_string())
         .into();
+    let delete_name = format!("Delete {label}");
+    let star_name = if fav {
+        format!("Remove {label} from favorites")
+    } else {
+        format!("Add {label} to favorites")
+    };
     let sample = if drawable {
         div()
             .font_family(SharedString::from(family.to_string()))
@@ -2250,6 +2256,7 @@ fn font_row(
                                     )))
                                     .sized(ButtonSize::Xs)
                                     .icon("bin")
+                                    .aria_label(delete_name)
                                     .on_click(cx.listener(move |w, _, _, cx| {
                                         cx.stop_propagation();
                                         if let Some(id) = &del {
@@ -2263,6 +2270,7 @@ fn font_row(
                 .child(
                     Button::ghost(SharedString::from(format!("{g}-star")))
                         .sized(ButtonSize::Xs)
+                        .aria_label(star_name)
                         .child(crate::design::icon(
                             "star",
                             14.,
@@ -7305,8 +7313,7 @@ mod set_aside_tests {
     /// A06-02: a file that does not parse is kept as `.bad`, not left to be overwritten.
     #[test]
     fn a_file_that_does_not_parse_is_set_aside() {
-        let dir = std::env::temp_dir().join(format!("delu-set-aside-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-set-aside");
         let p = dir.join("shortcuts.json");
         let bad = dir.join("shortcuts.json.bad");
         let _ = std::fs::remove_file(&bad);
@@ -7319,7 +7326,6 @@ mod set_aside_tests {
         assert_eq!(read_json_or_set_aside::<BTreeMap<String, String>>(&p), None);
         assert!(!p.exists(), "the broken file moved");
         assert_eq!(std::fs::read(&bad).unwrap(), br#"{"a":"cmd-k""#);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A06-02: a provider this build does not know (a newer build's) keeps the rest of the file.

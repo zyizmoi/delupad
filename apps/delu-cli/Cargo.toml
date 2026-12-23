@@ -30,7 +30,7 @@ rquickjs = "0.14"
 # Tests only: the library's drive flush is counted, not sent (delu-doc's `test-no-flush`; `cargo xtask guard
 # no-test-flush` proves no app build carries it).
 [dev-dependencies]
-delu-doc = { workspace = true, features = ["test-no-flush"] }
+delu-doc = { workspace = true, features = ["test-dir", "test-no-flush"] }
 
 # The document engine: no unsafe at all. Style lints are relaxed as in the app tier (see the
 # workspace lint note in the root Cargo.toml).

@@ -268,15 +268,9 @@ struct Lib {
     store: Store,
 }
 
-/// The tests of one binary run in parallel, and the wall clock's tick is coarser than a test's
-/// start: a time-stamped name can be the same for two, which then share one library directory.
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 impl Lib {
     fn new(files: &[(String, String)]) -> Self {
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("delu-bom-matrix-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = delu_doc::test_dir::test_dir("delu-bom-matrix");
         for (rel, text) in files {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().expect("parent")).expect("folder");
@@ -285,12 +279,6 @@ impl Lib {
         let mut store = Store::open_at(dir.clone()).expect("open");
         store.list();
         Self { dir, store }
-    }
-}
-
-impl Drop for Lib {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

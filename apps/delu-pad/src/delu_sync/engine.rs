@@ -121,9 +121,7 @@ mod tests {
     }
 
     fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("delu-sync-{name}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        delu_doc::test_dir::test_dir(&format!("delu-sync-{name}"))
     }
 
     #[test]
@@ -139,7 +137,6 @@ mod tests {
             matches!(&err, Error::BadRemote(m) if m.contains("loopback only")),
             "{err:?}"
         );
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -217,9 +214,6 @@ mod tests {
         // of refusing (surfaced in the log).
         sync_once(&ta, &none, now + 4).unwrap();
         assert_eq!(std::fs::read_to_string(a.join("Plan.md")).unwrap(), text);
-        for d in [remote, a, b] {
-            let _ = std::fs::remove_dir_all(d);
-        }
     }
 
     #[test]
@@ -286,9 +280,6 @@ mod tests {
             let internal = b.join(delu_doc::store::INTERNAL);
             assert!(delu_doc::versions::list(&internal, &plan_id, true).is_empty());
         }
-        for d in [remote, a, b] {
-            let _ = std::fs::remove_dir_all(d);
-        }
     }
 
     /// B1 end to end: a pull that overwrites the on-device text on a
@@ -339,9 +330,6 @@ mod tests {
             b"# Plan\n\nOne.\n".to_vec(),
             "the snapshot holds the on-device text the pull overwrote"
         );
-        for d in [remote, a, b] {
-            let _ = std::fs::remove_dir_all(d);
-        }
     }
 
     /// H1 end to end: a pull that deletes a note leaves it in the
@@ -379,9 +367,6 @@ mod tests {
             "# Plan\n\nOne.\n",
             "restoring from the Trash brings the note back byte-exact"
         );
-        for d in [remote, a, b] {
-            let _ = std::fs::remove_dir_all(d);
-        }
     }
 
     /// R2-B1 end to end: a rename, then a move, on the other device
@@ -462,9 +447,6 @@ mod tests {
             !delu_doc::versions::list(&internal, &live_id, false).is_empty(),
             "History followed the move (id {live_id})"
         );
-        for d in [remote, a, b] {
-            let _ = std::fs::remove_dir_all(d);
-        }
     }
 
     /// Spec §4 #2, fast-forward path: B has not touched anything since
@@ -514,9 +496,6 @@ mod tests {
             !delu_doc::versions::list(&internal, &live_id, false).is_empty(),
             "History followed the fast-forward rename (id {live_id})"
         );
-        for d in [remote, a, b] {
-            let _ = std::fs::remove_dir_all(d);
-        }
     }
 
     #[test]
@@ -541,6 +520,5 @@ mod tests {
         };
         let e = sync_once(&t, &Credentials::none(), 1).unwrap_err();
         assert_eq!(e.user_message(), "Sync is not set up yet.");
-        let _ = std::fs::remove_dir_all(a);
     }
 }

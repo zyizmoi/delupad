@@ -746,7 +746,7 @@ impl Workspace {
         let ringed = (key == "doc" || key == "refused") && self.tree_lit.as_deref() == Some(id);
         let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
-            .then(|| self.shell_row_buttons(group.clone(), id, key, folder, cx));
+            .then(|| self.shell_row_buttons(group.clone(), id, key, &label, folder, cx));
         // Title travels: this row's label box, recorded at prepaint for the seed.
         let label_box = (!is_refused && !special)
             .then(|| (self.title_labels.clone(), id.to_string(), label.to_string()));
@@ -942,6 +942,7 @@ impl Workspace {
         group: SharedString,
         id: &str,
         key: &str,
+        name: &str,
         folder: bool,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -990,6 +991,7 @@ impl Workspace {
                     .selected(add_open)
                     .icon("plus")
                     .child(record(add_slot.clone(), &self.more_bounds))
+                    .aria_label(format!("New in {name}"))
                     .tip("New", None)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
@@ -1029,6 +1031,7 @@ impl Workspace {
                     .selected(more_open)
                     .icon("ellipsis")
                     .child(record(slot.clone(), &self.more_bounds))
+                    .aria_label(format!("More for {name}"))
                     .tip("More", None)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
@@ -1668,6 +1671,11 @@ impl Workspace {
                                     let fold_id = r.id.clone();
                                     let lead = div()
                                         .id(SharedString::from(format!("fold-{}", r.id)))
+                                        .aria_label(format!(
+                                            "{} {}",
+                                            if r.open { "Fold" } else { "Unfold" },
+                                            r.title
+                                        ))
                                         .when(cfg!(test), |d| {
                                             d.debug_selector(|| "folder-fold".into())
                                         })
@@ -3628,8 +3636,7 @@ mod tests {
     #[test]
     fn a_renamed_note_stays_in_the_sidebar_after_a_reload() {
         use delu_doc::store::Store;
-        let dir = std::env::temp_dir().join(format!("delu-shell-order-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = delu_doc::test_dir::test_dir("delu-shell-order");
         for (rel, text) in [
             ("Essays/Alpha.md", "alpha\n"),
             ("Essays/Beta.md", "beta\n"),
@@ -3670,7 +3677,6 @@ mod tests {
         let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
         assert!(shown.iter().any(|r| r.0.id == id), "{names:?}");
         assert_eq!(names, ["Essays/Alpha.md", "Essays/Gamma.md"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// QA 39: a subfolder made under a folder whose `Folder/*` line lists only some notes stays
@@ -3679,8 +3685,7 @@ mod tests {
     #[test]
     fn a_new_subfolder_stays_in_the_sidebar_under_a_folder_line() {
         use delu_doc::store::Store;
-        let dir = std::env::temp_dir().join(format!("delu-shell-subfolder-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = delu_doc::test_dir::test_dir("delu-shell-subfolder");
         for (rel, text) in [
             ("Essays/Alpha.md", "alpha\n"),
             ("Essays/Beta.md", "beta\n"),
@@ -3718,7 +3723,6 @@ mod tests {
         assert!(names.contains(&"Essays/Sub"), "{names:?}");
         assert!(names.contains(&"Essays/Alpha.md"), "{names:?}");
         assert!(!names.contains(&"Essays/Beta.md"), "{names:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A note saved since the library's last listing keeps its `[[…]]` links for "Linked here",

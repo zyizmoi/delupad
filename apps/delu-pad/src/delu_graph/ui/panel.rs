@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, mono, num, sample};
 use super::compass;
-use super::note_cards::{Group, in_filter, shows};
+use super::note_cards::{DrawnList, Group, in_filter, shows};
 use super::scene::{ALL_ON, Filter, hidden_words, line_shown, rank};
 use super::{ExpandedRow, PanelCounts, PanelFilter, PanelPreview, UndoToast, day_month};
 use crate::app::Workspace;
@@ -372,7 +372,7 @@ struct PreviewData {
     needle: String,
     edge: Option<delu_graph::EdgeId>,
     similar: bool,
-    live: Option<usize>,
+    live: Option<super::LiveHit>,
     tension: bool,
     meta: String,
 }
@@ -663,12 +663,11 @@ impl Workspace {
                 })
             }
             ExpandedRow::Live { note, block, basis } => {
-                let idx = self.gx.live_hits.iter().position(|h| {
+                let hit = self.gx_near_hits(&me, cx).into_iter().find(|h| {
                     h.key.as_str() == note
                         && h.block == *block
                         && delu_graph::content_hash(&h.hit_text) == *basis
                 })?;
-                let hit = &self.gx.live_hits[idx];
                 Some(PreviewData {
                     rel: note.clone(),
                     title: title_for(&self.entries, note),
@@ -677,9 +676,9 @@ impl Workspace {
                     block: Some(*block as usize),
                     edge: None,
                     similar: false,
-                    live: Some(idx),
                     tension: false,
                     meta: meta_for(Some(*block as usize), note, None),
+                    live: Some(hit),
                 })
             }
         }
@@ -804,8 +803,7 @@ impl Workspace {
                                 })),
                         ))
                     })
-                    .when(d.live.is_some(), |x| {
-                        let idx = d.live.expect("live preview has its hit");
+                    .when_some(d.live, |x, hit| {
                         x.child(keyed(
                             btn("gx-preview-no", "Not related")
                                 .h(px(28.))
@@ -813,7 +811,7 @@ impl Workspace {
                                 .text_size(px(12.5))
                                 .on_click(cx.listener(move |w, _, window, cx| {
                                     w.gx.expanded = None;
-                                    w.gx_live_dismiss(idx, window, cx);
+                                    w.gx_live_dismiss(&hit, window, cx);
                                 })),
                         ))
                     })
@@ -1090,8 +1088,7 @@ impl Workspace {
             let _ = this.update(cx, |w, cx| {
                 w.gx.toast = None;
                 w.gx.toast_task = None;
-                // a picked card moves to its group now that its message is gone
-                w.gx.kept = None;
+                // a picked card moves to its group now that its message is gone (`gx_kept`)
                 cx.notify();
             });
         }));
@@ -1489,10 +1486,16 @@ impl Workspace {
         let mask = self.gx.mask;
         // shared sources and tags are Similar items of their kind
         let show = |kind: Filter| line_shown(Filter::Similar.bit() | kind.bit(), mask);
-        if self.gx.kept.as_ref().is_some_and(|k| k.0 != me) {
-            self.gx.kept = None;
-        }
-        let listed = self.gx_listed(me, cx);
+        let listed = Rc::new(self.gx_listed(me, cx));
+        let drawn = DrawnList {
+            note: me.to_owned(),
+            cards: listed.clone(),
+            near: self.gx_near_hits(me, cx),
+            tags: self.gx_shared_tags(me, cx),
+            cites: self.gx_cites(me, cx),
+        };
+        self.gx.kept = self.gx_kept(me).is_some().then(|| drawn.clone());
+        self.gx.drawn = Some(drawn);
         let group = |g: Group| -> Vec<delu_graph::Card> {
             listed
                 .iter()
@@ -1601,6 +1604,28 @@ impl Workspace {
         out
     }
 
+    /// The groups under each other. While a press is down on them they stay as drawn, so the
+    /// press acts on what was under the pointer.
+    pub(crate) fn gx_list_body(&self, groups: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {
+        let release = |w: &mut Self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
+            if std::mem::take(&mut w.gx.list_pressed) {
+                cx.notify();
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .capture_any_mouse_down(cx.listener(|w, ev: &MouseDownEvent, _, _| {
+                if ev.button == MouseButton::Left {
+                    w.gx.list_pressed = true;
+                    w.gx_keep_list();
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(release))
+            .children(groups)
+    }
+
     /// One similar-passage card (gallery `.cd`): the other note's name and its passage
     /// (plain text, three lines at most), nothing else. Its actions — Open, and for a
     /// near-this-paragraph hit Not related — show only on the picked card: picked by a
@@ -1617,7 +1642,7 @@ impl Workspace {
         sel: &str,
         open_sel: &str,
         no_sel: Option<&str>,
-        dismiss_idx: Option<usize>,
+        dismiss: Option<super::LiveHit>,
         title: &str,
         passage: &str,
         row: &ExpandedRow,
@@ -1707,18 +1732,19 @@ impl Workspace {
                         })),
                 )),
             };
-            if let (Some(sel), Some(idx)) = (no_sel, dismiss_idx) {
+            if let (Some(sel), Some(hit)) = (no_sel, dismiss) {
                 let sel = sel.to_owned();
-                actions = actions.child(keyed(
-                    btn(SharedString::from(sel.clone()), "Not related")
-                        .h(px(26.))
-                        .px(px(8.))
-                        .text_size(px(12.))
-                        .debug_selector(move || sel.clone())
-                        .on_click(
-                            cx.listener(move |w, _, window, cx| w.gx_live_dismiss(idx, window, cx)),
-                        ),
-                ));
+                actions =
+                    actions.child(keyed(
+                        btn(SharedString::from(sel.clone()), "Not related")
+                            .h(px(26.))
+                            .px(px(8.))
+                            .text_size(px(12.))
+                            .debug_selector(move || sel.clone())
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_live_dismiss(&hit, window, cx)
+                            })),
+                    ));
             }
             card = card.child(actions);
         }
@@ -1727,7 +1753,7 @@ impl Workspace {
 
     /// The other note's library path for a row, for the Graph branch's selection: an
     /// edge row carries it, a Linked row's is its entry's path.
-    fn gx_row_rel(&self, row: &ExpandedRow) -> Option<String> {
+    pub(crate) fn gx_row_rel(&self, row: &ExpandedRow) -> Option<String> {
         match row {
             ExpandedRow::Edge { other, .. } => (!other.is_empty()).then(|| other.clone()),
             ExpandedRow::Linked { from, .. } => self
@@ -1751,6 +1777,7 @@ impl Workspace {
                 compare: false,
             })
         };
+        self.gx_keep_list();
         cx.notify();
     }
 
@@ -2180,6 +2207,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.gx.note_connections {
+            self.gx.drawn = None;
+            self.gx.kept = None;
             return None;
         }
         let me = self.reader.path.clone()?;
@@ -2247,7 +2276,7 @@ impl Workspace {
                 .child(div().child(line))
                 .into_any_element()
         } else {
-            div().flex().flex_col().children(groups).into_any_element()
+            self.gx_list_body(groups, cx).into_any_element()
         };
         let me_show = me.clone();
         let show_el = if sheet {
@@ -3167,6 +3196,10 @@ impl Workspace {
     /// the user types. A finished paragraph's query stands (that paragraph is done),
     /// and the settle after this edit re-arms the new text.
     pub(crate) fn gx_live_typing_resumed(&mut self) {
+        // A card left open beside the note must not hold the list back from what is written now.
+        if self.gx.toast.is_none() {
+            self.gx.kept = None;
+        }
         if self
             .gx
             .live_for
@@ -3302,6 +3335,7 @@ impl Workspace {
     /// also a silent one.
     pub(crate) fn gx_live_clear(&mut self) {
         self.gx.live_wake = None;
+        self.gx.kept = None;
         self.gx.live_hits.clear();
         self.gx.live_for = None;
         self.gx.live_queried = None;
@@ -3327,14 +3361,11 @@ impl Workspace {
     /// hit. It sticks until a passage changes, which the query-time filter decides.
     pub(crate) fn gx_live_dismiss(
         &mut self,
-        idx: usize,
+        hit: &super::LiveHit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.dismiss_soft_keyboard(window, cx);
-        let Some(hit) = self.gx.live_hits.get(idx).cloned() else {
-            return;
-        };
         // Logged against the note and paragraph that produced the hit, captured
         // with it: `live_for` may since have been re-armed to other text, and
         // dismissing against that would log a pair the user never saw.
@@ -3345,8 +3376,9 @@ impl Workspace {
         );
         match self.graph_dismiss_passage(&a, &hit.key, basis_now, cx) {
             Ok(()) => {
-                if self.gx.live_hits.get(idx).is_some_and(|h| h.key == hit.key) {
-                    self.gx.live_hits.remove(idx);
+                self.gx.live_hits.retain(|h| h.key != hit.key);
+                if let Some(kept) = &mut self.gx.kept {
+                    kept.near.retain(|h| h.key != hit.key);
                 }
             }
             Err(e) => {
@@ -3380,12 +3412,6 @@ impl Workspace {
                 .into_any_element(),
         ];
         for (j, hit) in hits.iter().enumerate() {
-            let orig_idx = self
-                .gx
-                .live_hits
-                .iter()
-                .position(|h| h.key == hit.key)
-                .unwrap_or(0);
             let rel = hit.key.as_str().to_owned();
             let title = entry_by_rel(&self.entries, &rel)
                 .map(|e| e.title.clone())
@@ -3404,7 +3430,7 @@ impl Workspace {
                 &format!("gx-live-hit-{j}"),
                 &format!("gx-live-open-{stable}"),
                 Some(&format!("gx-live-no-{stable}")),
-                Some(orig_idx),
+                Some(hit.clone()),
                 &title,
                 &plain_evidence(&shown_quote(&hit.quote, hit.cut)),
                 &row_ref,

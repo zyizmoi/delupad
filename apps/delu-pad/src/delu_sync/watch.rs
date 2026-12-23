@@ -187,9 +187,7 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("delu-watch-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        delu_doc::test_dir::test_dir("delu-watch")
     }
 
     /// A library watcher fed by hand: no OS stream, no sleep, no deadline.
@@ -255,7 +253,6 @@ mod tests {
         assert_eq!(anns.len(), 1);
         assert_eq!(anns[0].id, id);
         assert_eq!(anns[0].anchor.exact, "raise the price");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -293,7 +290,6 @@ mod tests {
         assert_eq!(w.last_delivery_ms(), 30);
         assert!(!w.poll(40).any);
         assert_eq!(w.last_delivery_ms(), 30, "a calm poll keeps the stamp");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The injected source reports a StreamLost, which must bypass the five-minute focus window
@@ -338,7 +334,6 @@ mod tests {
         // The full read takes the window again.
         focus.begin(t + 4);
         assert_eq!(focus.plan(t + 5), CatchUp::Nothing);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

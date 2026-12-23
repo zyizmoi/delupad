@@ -13,8 +13,15 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **A screen reader reads your notes.** VoiceOver, TalkBack and the others now get the title
   and each paragraph, heading, list item, to-do, quote, callout and code block, in order,
   and can tick a to-do, open or fold a section and put the caret in a block, and the page
-  scrolls along as you read. Tables are read cell by cell for now, and marks and comments are
-  not read yet.
+  scrolls along as you read. Table cells are called by their column, links and buttons can be pressed,
+  and pictures, formulas, files and page lists are read. Highlights, comments and Delu's notes are
+  buttons after their paragraph, and plain text in Settings, dialogs and side panels is read too.
+  VoiceOver and TalkBack can jump from heading to heading. An open menu is read as a menu, and
+  dialogs by their names.
+- **Every control says its name.** A screen reader now hears the keys of the phone's keyboard
+  bar, the rows of the + menu and the search boxes. A menu is called after the button that opened
+  it, a submenu row says it opens a submenu, a menu row's shortcut is told, and **More** and
+  **New** beside a note or folder say which one.
 - **Delu Sync has a way out when it stops for good** (sync is still off in the builds
   given out). Where the server holds a key or a copy of your library that none of your devices made,
   **Start over…** beside Sync now makes a new synced copy from this device's notes.
@@ -54,6 +61,16 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- The "/" menu stays open when a phone keyboard rewrites the word you typed in it (a capital,
+  a correction), so Return takes the first row instead of leaving "/Todo" in the note.
+- The hide-keyboard key in search on a phone works; it did nothing.
+- **A choice in Connections is saved while the list is still filling.** Passages near the
+  paragraph could arrive as you pressed and push the open menu away, so the press opened another
+  note's card and the choice was lost. What you have open now stays open and in place; what
+  arrives is listed when you are done.
+- **A fading scrollbar no longer redraws the window many times over.** Each moving thumb
+  asked for a new redraw at every paint; it now waits for one, which saves processor time
+  and power while you scroll.
 - **Nothing runs off the screen in a few more places.** The dialog that removes Delupad's
   data, the publish password's Save, find and replace on a phone, long folder paths and the
   sample question in Getting started, and stacked choices in Settings on a tablet at large

@@ -563,6 +563,7 @@ impl Workspace {
                     // the relation chips live in a sheet on the phone (spec 6.13)
                     let filters = icon_btn("gx-filters", "dl-filter")
                         .debug_selector(|| "gx-filters".into())
+                        .aria_label("Filters")
                         .size(px(44.))
                         .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
                         .on_click(cx.listener(|w, _, _, cx| {
@@ -576,6 +577,7 @@ impl Workspace {
                     d.when(!searching, |d| {
                         let find = icon_btn("gx-find-btn", "dl-search")
                             .debug_selector(|| "gx-find-btn".into())
+                            .aria_label("Find a note")
                             .flex_none()
                             .size(px(if touch { 44. } else { 28. }))
                             .on_click(cx.listener(|w, _, window, cx| {
@@ -2310,14 +2312,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(compass)
-                .child(
-                    div()
-                        .px(px(16.))
-                        .pr(px(12.))
-                        .flex()
-                        .flex_col()
-                        .children(groups),
-                )
+                .child(self.gx_list_body(groups, cx).px(px(16.)).pr(px(12.)))
                 .into_any_element()
         };
         div()
