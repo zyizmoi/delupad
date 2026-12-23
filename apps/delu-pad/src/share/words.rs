@@ -83,8 +83,8 @@ fn count(n: usize, one: &str) -> String {
     }
 }
 
-/// Who sees what, from the boxes as they are.
-pub(super) fn warning(ticks: &Extras) -> String {
+/// The note and what the boxes add to it.
+fn covered(ticks: &Extras) -> Vec<String> {
     let mut parts = vec!["this note".to_owned()];
     if ticks.comments {
         parts.push("its comments".to_owned());
@@ -96,14 +96,27 @@ pub(super) fn warning(ticks: &Extras) -> String {
     if linked > 0 {
         parts.push(count(linked, "linked note"));
     }
-    let written = match linked {
+    parts
+}
+
+/// What readers have of a link this device cannot change: no word about what comes later.
+pub(super) fn seen(readers: &Extras) -> String {
+    format!(
+        "Anyone with the link sees {}.",
+        list(&covered(readers), "and")
+    )
+}
+
+/// Who sees what, from the boxes as they are.
+pub(super) fn warning(ticks: &Extras) -> String {
+    let written = match ticks.linked.as_ref().map_or(0, Vec::len) {
         0 => "",
         1 => " in it",
         _ => " in them",
     };
     format!(
         "Anyone with the link sees {}, including what you write{written} from now on.",
-        list(&parts, "and")
+        list(&covered(ticks), "and")
     )
 }
 
@@ -284,6 +297,10 @@ mod tests {
              notes, including what you write in them from now on."
         );
         assert_eq!(stays(&all), "Does not send attached files.");
+        assert_eq!(
+            seen(&all),
+            "Anyone with the link sees this note, its comments, its properties and 2 linked notes."
+        );
         let sent = Sent {
             pictures: 1,
             comments: 2,

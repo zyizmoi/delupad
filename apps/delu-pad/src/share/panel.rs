@@ -2,7 +2,7 @@
 
 use delu_doc::share_extras::SharedComment;
 use delu_native::OsRandomSource;
-use delu_share::{Extras, Kept, LinkId, ReadingKey, seal_page};
+use delu_share::{Extras, Kept, LinkId, ReadingKey, Wait, seal_page};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
@@ -263,7 +263,18 @@ impl Workspace {
         let panel = self.share_panel.clone()?;
         let compact = f32::from(crate::window_frame::content(window).size.width)
             < crate::delu_mobile::size_class::PHONE_MAX;
-        let body = self.share_body(&panel, compact, window, cx);
+        let (body, foot) = self.share_body(&panel, compact, window, cx);
+        // Under what scrolls: what is sent and the button that sends it stay in view.
+        let foot = foot.map(|foot| {
+            foot.flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .pt(px(12.))
+                .border_t_1()
+                .border_color(crate::design::color::border())
+                .when(compact, |d| d.px(px(24.)).pb(px(8.)))
+        });
         if compact {
             return Some(bottom_sheet(
                 SheetIds {
@@ -272,7 +283,9 @@ impl Workspace {
                     mask: "share-panel-mask",
                 },
                 "Share link".into(),
-                vec![body],
+                std::iter::once(body)
+                    .chain(foot.map(IntoElement::into_any_element))
+                    .collect(),
                 Workspace::close_share_panel,
                 false,
                 window,
@@ -293,7 +306,8 @@ impl Workspace {
             .w(px(480.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .closable(close)
-            .child(body);
+            .child(body)
+            .when_some(foot, |d, foot| d.footer(foot));
         Some(
             deferred(
                 crate::design::scrim()
@@ -316,7 +330,7 @@ impl Workspace {
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, Option<Div>) {
         let state = sharing(cx);
         let set_up = state.read(cx).server().is_some();
         let kept = self.share_shown(&panel.entry, cx);
@@ -325,6 +339,9 @@ impl Workspace {
             .debug_selector(|| "share-body".into())
             .min_h_0()
             .overflow_y_scroll()
+            // Room for the focus ring of a box or a button, which the scroller would cut.
+            .m(px(-crate::design::focus::RING_REACH))
+            .p(px(crate::design::focus::RING_REACH))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -351,14 +368,16 @@ impl Workspace {
                 .sent_at
                 .map(|at| format!("Readers see the note as of {}.", words::moment(at, now)));
             let waiting = kept.wait.as_ref().map(words::waiting);
-            let still = kept
-                .pending
+            // With its key gone, or refused by the server, the link takes no change from here.
+            let stuck = kept.wait == Some(Wait::NotAllowed)
+                || (url.is_none() && !state.read(cx).keychain_refused());
+            let still = (kept.pending && !stuck)
                 .then(|| words::still_seen(&kept.readers, &kept.extras, kept.wait.as_ref()))
                 .flatten();
             let pressed = panel.pressed.as_ref().unwrap_or(&kept.extras);
             let boxes = self.share_boxes(panel, pressed, Some(&kept), window, cx);
             let what = what_is_sent(panel.found.as_ref(), &kept.extras);
-            return body
+            let body = body
                 .child(match url {
                     Some(url) => link_row(url, compact, cx),
                     None if state.read(cx).keychain_refused() => {
@@ -382,10 +401,14 @@ impl Workspace {
                 })
                 .child(muted(ends))
                 .when(set_up, |d| {
-                    d.child(muted(words::warning(&kept.extras)))
-                        .child(boxes)
-                        .child(what)
-                })
+                    if stuck {
+                        d.child(muted(words::seen(&kept.readers)))
+                    } else {
+                        d.child(muted(words::warning(&kept.extras))).child(boxes)
+                    }
+                });
+            let foot = div()
+                .when(set_up && !stuck, |d| d.child(what))
                 .when_some(panel.error.clone(), |d, why| d.child(error(why)))
                 .child(
                     div().flex().justify_end().child(
@@ -406,11 +429,11 @@ impl Workspace {
                                 w.show_toast("Stopping the link", cx);
                             })),
                     ),
-                )
-                .into_any_element();
+                );
+            return (body.into_any_element(), Some(foot));
         }
         if !set_up {
-            return body
+            let body = body
                 .child(text(
                     "Share this note with a link anyone can open. It needs your own server.",
                 ))
@@ -419,11 +442,11 @@ impl Workspace {
                         .flex()
                         .justify_end()
                         .child(go_to_settings("Set up", cx)),
-                )
-                .into_any_element();
+                );
+            return (body.into_any_element(), None);
         }
         if let Some(why) = panel.why_not {
-            return body.child(text(why)).into_any_element();
+            return (body.child(text(why)).into_any_element(), None);
         }
         let making = state.read(cx).making.contains(&panel.entry);
         let stop_waits = self.share_stop_waits(&panel.entry, cx);
@@ -435,8 +458,8 @@ impl Workspace {
         // Ticked boxes go only once their page is known to fit.
         let waits = ticks.any() && found.is_none_or(|f| f.too_big);
         let too_big = found.is_some_and(|f| f.too_big) && ticks.any();
-        body.child(text(words::warning(ticks)))
-            .child(boxes)
+        let body = body.child(text(words::warning(ticks))).child(boxes);
+        let foot = div()
             .child(what)
             .when(too_big, |d| d.child(error(TOO_BIG.to_owned())))
             .child(muted("How long the link works"))
@@ -483,8 +506,8 @@ impl Workspace {
                             .debug_name("share-make")
                             .on_click(cx.listener(|w, _, _, cx| w.share_make(cx))),
                     ),
-            )
-            .into_any_element()
+            );
+        (body.into_any_element(), Some(foot))
     }
 
     /// The three boxes, each with what it covers under it.
@@ -544,6 +567,8 @@ impl Workspace {
                 .items_center()
                 .gap(px(8.))
                 .rounded(px(crate::design::R))
+                // Said as a box even when greyed and with no press to give it a node.
+                .role(gpui::Role::CheckBox)
                 .aria_disabled(!usable)
                 .child(Checkbox::new(on).disabled(!usable))
                 .child(if usable { text(label) } else { muted(label) });

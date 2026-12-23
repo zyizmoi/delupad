@@ -215,3 +215,37 @@ fn every_new_link_starts_with_no_box_ticked(cx: &mut TestAppContext) {
     let kept = cx.update(|_, cx| sharing(cx).read(cx).book.live().next().cloned());
     assert!(kept.is_some_and(|k| !k.extras.any() && !k.readers.any()));
 }
+
+#[gpui::test]
+fn a_box_with_nothing_to_cover_is_still_named(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", "# Parking\n\nWords.\n")]);
+    cx.update(|window, _| window.activate_a11y_for_test());
+    open_panel(&rig, cx);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let tree = cx
+        .update(|window, _| window.a11y_tree_for_test())
+        .expect("a tree was sent");
+    for name in ["Comments", "Properties", "Linked notes"] {
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == gpui::Role::CheckBox && node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no box named {name:?}"));
+        assert!(node.is_disabled(), "{name}");
+    }
+}
+
+/// A link this device can no longer change takes no tick and promises nothing.
+#[gpui::test]
+fn a_link_that_takes_no_change_offers_no_box(cx: &mut TestAppContext) {
+    let (rig, cx) = beside(cx);
+    rig.make(cx);
+    open_panel(&rig, cx);
+    *rig.wire.refuse.lock().expect("lock") = Some((403, "not_your_link"));
+    press(cx, "share-comments");
+    assert_eq!(link(cx).and_then(|k| k.wait), Some(Wait::NotAllowed));
+    for name in BOXES {
+        assert!(cx.debug_bounds(name).is_none(), "{name}");
+    }
+}

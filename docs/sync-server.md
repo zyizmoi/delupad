@@ -129,7 +129,7 @@ Start it as above. It prints where the **publish password** is (`delu-sync-data/
 
 A link is `https://your-server/s/<id>#<key>`. The part after `#` opens the note. Browsers do not send it to the server, so the server keeps only locked bytes. Anyone with the whole link can read the note, and the link stays in a reader's browser history and in whatever carried it.
 
-By default a link holds the note's title, text and pictures. In the Share link panel three boxes add to that. Each is off on every new link, what it covers is listed under it before you tick it, and unticking takes it back (the panel says so while your server cannot be reached).
+By default a link holds the note's title, text and pictures. In the Share link panel three boxes add to that. Each is off on every new link, what it covers is listed under it before you tick it, and unticking takes it back (the panel says so while your server cannot be reached). A link this device can no longer change, because its key is gone or the server refuses the device, shows no boxes, only what readers already see.
 
 - **Comments**: your own comments with their replies, and the Delu comments you kept or answered, in a list under the note. Never a highlight, a dismissed comment, one whose words are gone from the note, or one that quotes or links another note.
 - **Properties**: your own, in a small table under the title. Never a `delu-` key, nor a value that links a note the page does not hold or names a file.
