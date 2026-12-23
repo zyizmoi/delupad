@@ -2,7 +2,7 @@
 # ~/.cargo, nothing is vendored). `cargo test` stays the gate's runner; this is the second way to run the
 # same tests, with a time per test, a flag on slow ones and a JUnit report.
 #
-#   cargo nextest run -p delu-pad                 the default profile (flags tests over 20 s)
+#   cargo nextest run -p delu-pad                 the default profile (flags tests over 20 s, kills at 10 min)
 #   cargo nextest run -p delu-pad -P ci           the CI profile (also kills a test stuck over 5 min)
 #   cargo xtask test-affected                     only the tests a change can affect (docs/development/testing.md)
 #
@@ -20,8 +20,9 @@
 # (test groups), .../machine-readable/junit/ (JUnit), .../features/retries/ (retries).
 
 [profile.default]
-# A test over 20 s is named while the run goes on and in the summary; nothing is killed.
-slow-timeout = { period = "20s" }
+# A test over 20 s is named while the run goes on and in the summary; one that hangs is killed at
+# 30 x 20 s = 10 min, so it cannot hold the machine for an hour.
+slow-timeout = { period = "20s", terminate-after = 30, grace-period = "10s" }
 # A test that fails fails: no retry hides a flake. If retries are ever turned on, also set
 # flaky-result = "fail" so a flaky pass still fails the run.
 retries = 0
