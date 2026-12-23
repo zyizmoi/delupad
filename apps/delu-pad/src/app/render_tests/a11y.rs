@@ -308,6 +308,7 @@ fn a_note_is_read_block_by_block(cx: &mut TestAppContext) {
     assert_all_named(&tree);
     // the rows draw no button of their own for a number or a box
     assert!(!has(&tree, "1."), "{tree:#?}");
+    // tools/mac-ui/flows.mjs finds the open note by this name and role.
     let page = find(&tree, "Note");
     assert_eq!(page.role, Role::MultilineTextInput);
 }
