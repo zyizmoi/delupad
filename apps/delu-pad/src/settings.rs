@@ -2181,6 +2181,12 @@ fn font_row(
     let label: SharedString = e
         .map_or_else(|| family.to_string(), |e| e.name().to_string())
         .into();
+    let delete_name = format!("Delete {label}");
+    let star_name = if fav {
+        format!("Remove {label} from favorites")
+    } else {
+        format!("Add {label} to favorites")
+    };
     let sample = if drawable {
         div()
             .font_family(SharedString::from(family.to_string()))
@@ -2250,6 +2256,7 @@ fn font_row(
                                     )))
                                     .sized(ButtonSize::Xs)
                                     .icon("bin")
+                                    .aria_label(delete_name)
                                     .on_click(cx.listener(move |w, _, _, cx| {
                                         cx.stop_propagation();
                                         if let Some(id) = &del {
@@ -2263,6 +2270,7 @@ fn font_row(
                 .child(
                     Button::ghost(SharedString::from(format!("{g}-star")))
                         .sized(ButtonSize::Xs)
+                        .aria_label(star_name)
                         .child(crate::design::icon(
                             "star",
                             14.,

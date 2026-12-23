@@ -26,6 +26,9 @@ impl Rect {
             bottom: f32::from(b.bottom()),
         }
     }
+    fn area(self) -> f32 {
+        self.width().max(0.) * self.height().max(0.)
+    }
     fn width(self) -> f32 {
         self.right - self.left
     }
@@ -65,6 +68,24 @@ pub(super) struct Told {
     rect: Rect,
     named: bool,
     pressable: bool,
+}
+
+/// Controls that are meant to have no name, by the element's debug name.
+const UNNAMED: &[&str] = &[
+    // the strip that drags the window, and zooms it on a double press
+    "page-header",
+];
+
+/// Whether a screen reader can press what was painted at `bounds` by a name: a named node at the
+/// same place, a named control inside it (the box round it is a bigger target), or one round it
+/// and little bigger (the control's own touch target). A box the window's size is a scrim.
+fn has_name(told: &[Told], bounds: Rect, window: Rect, path: &[String]) -> bool {
+    bounds.holds(window)
+        || path.last().is_some_and(|at| UNNAMED.contains(&at.as_str()))
+        || told.iter().any(|t| {
+            let its_target = t.rect.holds(bounds) && t.rect.area() <= 1.5 * bounds.area();
+            t.named && (t.rect.is(bounds) || (t.pressable && (bounds.holds(t.rect) || its_target)))
+        })
 }
 
 /// The nodes of the last frame's tree (`Window::activate_a11y_for_test`, then draw).
@@ -307,7 +328,7 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
                 }
             }
             Painted::Control { hit } => {
-                if !frame.told.iter().any(|t| t.named && t.rect.is(bounds)) {
+                if !has_name(frame.told, bounds, window, &rec.path) {
                     fault(
                         Rule::NoName,
                         "a screen reader is told no name for it".into(),
@@ -342,8 +363,16 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
         }
     }
 
-    // What a press answers on the mouse going down is in no paint record: the tree has it.
+    // What a press answers on the mouse going down is in no paint record: the tree has it. A
+    // nameless box round a named control is a bigger target for it, not a control of its own.
     for node in frame.told.iter().filter(|t| t.pressable && !t.named) {
+        if frame
+            .told
+            .iter()
+            .any(|t| t.named && t.pressable && node.rect.holds(t.rect))
+        {
+            continue;
+        }
         let painted = drawn.iter().any(|(_, rec)| {
             matches!(rec.what, Painted::Control { .. }) && node.rect.is(Rect::of(rec.bounds))
         });

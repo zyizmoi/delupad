@@ -1671,6 +1671,11 @@ impl Workspace {
                                     let fold_id = r.id.clone();
                                     let lead = div()
                                         .id(SharedString::from(format!("fold-{}", r.id)))
+                                        .aria_label(format!(
+                                            "{} {}",
+                                            if r.open { "Fold" } else { "Unfold" },
+                                            r.title
+                                        ))
                                         .when(cfg!(test), |d| {
                                             d.debug_selector(|| "folder-fold".into())
                                         })

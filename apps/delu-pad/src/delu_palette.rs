@@ -1393,6 +1393,11 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .aria_label(if id == "pal-back" {
+                    "Back"
+                } else {
+                    "Close search"
+                })
                 .child(crate::design::icon(name, 20., ink(Token::Ink2)))
         };
         let input = if pm.compact() {

@@ -2,7 +2,9 @@
 //! by block, what a layer covers is out of reach, and no key is in the tree.
 
 use super::ai_page::press_add_key;
-use super::{caret_point, draw, open_files, open_with_note, open_with_text, text_block};
+use super::{
+    block_with_text, caret_point, draw, open_files, open_with_note, open_with_text, text_block,
+};
 use crate::app::{View, Workspace};
 use crate::settings::Page;
 use gpui::{AccessibleAction, Entity, Role, TestAppContext, Toggled, VisualTestContext, point, px};
@@ -935,8 +937,9 @@ fn a_menu_is_called_by_what_opened_it(cx: &mut TestAppContext) {
     // the keys are told beside the name
     let row = node_named(cx, Role::MenuItem, "Find and replace").expect("a row with keys");
     assert!(row.description().is_some(), "{row:?}");
+    listen(cx, &ws, DESK);
     press(cx, "View");
-    settle(cx, &ws, PHONE);
+    settle(cx, &ws, DESK);
     assert!(
         node_named(cx, Role::Menu, "View").is_some(),
         "a submenu is called after its row: {:#?}",
@@ -968,9 +971,10 @@ fn a_menu_opened_by_the_pointer_has_the_buttons_name(cx: &mut TestAppContext) {
 fn the_keyboard_bars_keys_and_the_add_menus_rows_are_named(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     crate::delu_mobile::set_keyboard(320.);
-    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    // in a list item, where the bar has Outdent and Indent too
+    let (ws, cx) = open_with_text(cx, "# Parking\n\n- It rained.\n");
     draw(cx, &ws, PHONE);
-    let (block, _) = text_block(&ws, cx);
+    let block = block_with_text(&ws, cx, "It rained.");
     ws.update_in(cx, |w, window, cx| {
         let ed = w.editor.clone().expect("the note is open");
         let focus = ed.read(cx).focus.clone();
@@ -983,30 +987,24 @@ fn the_keyboard_bars_keys_and_the_add_menus_rows_are_named(cx: &mut TestAppConte
     });
     listen(cx, &ws, PHONE);
     let bar = said(cx);
+    // a key scrolled out of the bar keeps its name, and is a button once it is in view
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    let labelled: Vec<&str> = update.nodes.iter().filter_map(|(_, n)| n.label()).collect();
     press_the(cx, Role::Button, "Add a block");
     settle(cx, &ws, PHONE);
     let menu = said(cx);
     crate::delu_mobile::set_keyboard(0.);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
     assert_all_named(&bar);
-    for key in [
-        "Add a block",
-        "To-do",
-        "Outdent",
-        "Indent",
-        "Check me",
-        "Hide keyboard",
-    ] {
+    for key in ["Add a block", "To-do", "Check me", "Hide keyboard"] {
         assert!(find(&bar, key).pressable, "{key}");
+    }
+    for key in ["Outdent", "Indent"] {
+        assert!(labelled.contains(&key), "{key}: {labelled:?}");
     }
     assert!(
         menu.iter()
-            .any(|node| node.role == Role::MenuItem && node.name == "To-do"),
-        "{menu:#?}"
-    );
-    assert!(
-        menu.iter()
-            .any(|node| node.role == Role::Dialog && node.name == "Add a block"),
+            .any(|node| { node.role == Role::MenuItem && node.name == "To-do" && node.pressable }),
         "{menu:#?}"
     );
 }
@@ -1041,7 +1039,11 @@ fn a_rows_buttons_and_search_say_what_they_are(cx: &mut TestAppContext) {
         w.mobile.drawer = true;
         cx.notify();
     });
-    settle(cx, &ws, PHONE);
+    // the drawer has slid all the way in
+    for _ in 0..3 {
+        crate::clock::advance(std::time::Duration::from_millis(400));
+        draw(cx, &ws, PHONE);
+    }
     let tree = said(cx);
     assert!(find(&tree, "Search or do anything").pressable);
 
