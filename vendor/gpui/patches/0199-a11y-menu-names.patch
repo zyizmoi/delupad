@@ -1,6 +1,9 @@
-a11y-menu-names
+Screen readers: a menu is called after what opened it (delu)
 
-TODO: describe what this changes and why.
+An app's menu is a popover: which button opened it is known only to the window, which gets the
+press. So a press (mouse, touch, a key on the focused control, a screen reader's own) notes the
+name of the control it landed on, and a menu or modal with no name takes it when it appears, a
+submenu its row's. Kept while the menu is drawn. Also adds aria_role_description.
 
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
 index 940fd7824a0f0c72cdc9b195d4fc231104c892e0..0149e73d52b67ab320b6d581abeb462a122cdc8a 100644
