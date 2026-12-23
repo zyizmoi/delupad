@@ -1732,13 +1732,9 @@ fn common_lines(a: &str, b: &str) -> String {
         .collect()
 }
 
-/// A change this device took before it learned that it does not count stays in
-/// its notes: the paths it touched lose their merge base, so the device sends
-/// what it holds as its own change and every other merges it (§7.2 "Who a
-/// change counts from"). With no base, nothing a counted change holds is
-/// deleted by it: a note it deleted comes back. `held` are the manifests it
-/// had taken. Returns the paths with a version on both sides, which get a base
-/// again where their text can be merged ([`SyncEngine::common_base`]).
+/// Takes the merge base from every path a refused change touched in what this
+/// device holds, and returns those with a version on both sides. Only
+/// [`SyncEngine::keep_what_was_taken`] calls it.
 fn keep_as_own(
     state: &mut SyncState,
     held: &[String],
@@ -1758,6 +1754,15 @@ fn keep_as_own(
             .into_iter()
             .filter_map(|id| graph.get(&id).map(|node| (id, node.clone())))
             .collect();
+        // A device can only have taken a change it could fold, parents and
+        // all. A removed one can name a parent no server has.
+        while let Some(id) = taken
+            .iter()
+            .find(|(_, node)| !node.counted && node.parents.iter().any(|p| !taken.contains_key(p)))
+            .map(|(id, _)| id.clone())
+        {
+            taken.remove(&id);
+        }
         let now = fold(&taken)?.files;
         for (id, node) in &mut taken {
             node.counted = !state.refused.contains(id);
@@ -1834,6 +1839,33 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         self.judge_graph(graph).await
+    }
+
+    /// The one place that acts on a change this device took before it heard
+    /// that it does not count (§7.2 "What a removal takes back"); what counts
+    /// is [`crate::graph::judge`]'s alone to say. A round and Merge and sync
+    /// both come here.
+    ///
+    /// The change stays in the notes, and the device sends what it holds as
+    /// its own: the paths it touched lose their merge base, so nothing a
+    /// counted change holds is deleted by it, and a note it deleted comes
+    /// back. A note with a version on both sides gets the lines they share as
+    /// its base. `held` are the manifests this device had taken. Returns the
+    /// paths with a version on both sides.
+    async fn keep_what_was_taken(
+        &mut self,
+        state: &mut SyncState,
+        held: &[String],
+        graph: &BTreeMap<String, GraphManifest>,
+    ) -> Result<BTreeSet<String>, EngineError> {
+        let mut disputed = BTreeSet::new();
+        for note in keep_as_own(state, held, graph)? {
+            if let Some(base) = self.common_base(&note).await? {
+                state.snapshot.insert(note.path.clone(), base);
+            }
+            disputed.insert(note.path);
+        }
+        Ok(disputed)
     }
 
     /// A merge base for a disputed note: the lines its two versions share.
@@ -2950,31 +2982,23 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
-        // News that came late, by way of a server that went back: what this
-        // device took and no longer counts is not merged as its own edit. A
-        // history too broken to say what it took merges as it would have.
+        // News that came late, by way of a server that went back.
         let taken = state.manifest_ids.clone();
-        let disputed = keep_as_own(&mut state, &taken, &graph).unwrap_or_default();
+        let disputed = self.keep_what_was_taken(&mut state, &taken, &graph).await?;
         let mut base = BTreeMap::new();
         for path in local.keys() {
             let Some(their) = theirs.get(path) else {
                 continue;
             };
             let synced = state.snapshot.get(path).is_some_and(|e| e.h == their.h);
-            if let Some(entry) = if synced {
+            if let Some(entry) = if disputed.contains(path) {
+                state.snapshot.get(path)
+            } else if synced {
                 Some(their)
             } else {
                 shared.get(path)
             } {
                 base.insert(path.clone(), entry.clone());
-            }
-        }
-        for note in disputed {
-            base.remove(&note.path);
-            if local.contains_key(&note.path)
-                && let Some(entry) = self.common_base(&note).await?
-            {
-                base.insert(note.path, entry);
             }
         }
         let old_snapshot = std::mem::replace(&mut state.snapshot, base);
@@ -3753,11 +3777,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         {
             return Err(EngineError::Rollback);
         }
-        for note in keep_as_own(&mut state, &held_ids, &graph)? {
-            if let Some(base) = self.common_base(&note).await? {
-                state.snapshot.insert(note.path, base);
-            }
-        }
+        self.keep_what_was_taken(&mut state, &held_ids, &graph)
+            .await?;
         // Cut short, not all of the history was read.
         if !stopped {
             state.judged = removals;
@@ -4820,5 +4841,34 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         journal.sealed_manifest = None;
         journal.uploads.clear();
         Ok((blob_id, hash))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A removed device can sign a change that names a parent no server has.
+    /// A device that keeps its id must not be stopped by it for good.
+    #[test]
+    fn a_refused_change_with_a_gap_under_it_stops_nothing() {
+        let mut node = GraphManifest::from_delta(DeltaManifest {
+            v: crate::manifest::MANIFEST_VERSION,
+            parents: vec!["gone".into()],
+            parent_hashes: BTreeMap::new(),
+            key_epoch: 1,
+            at: 0,
+            device: String::new(),
+            device_name: String::new(),
+            upserts: BTreeMap::new(),
+            deletes: vec!["a.md".into()],
+            extra: serde_json::Map::new(),
+        });
+        node.counted = false;
+        let graph = BTreeMap::from([("junk".to_string(), node)]);
+        let mut state = SyncState::default();
+        let disputed = keep_as_own(&mut state, &["junk".to_string()], &graph).expect("no error");
+        assert!(disputed.is_empty());
+        assert!(state.refused.contains("junk"));
     }
 }
