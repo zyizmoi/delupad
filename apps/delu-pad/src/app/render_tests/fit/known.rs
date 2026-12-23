@@ -54,8 +54,6 @@ pub(super) struct Known {
     pub why: &'static str,
 }
 
-const GRAPH: &str =
-    "the Graph's top bar, filters, table and empty line do not fit a narrow window or large text";
 const TRASH_TITLE: &str = "the Trash title gives way to its buttons at large text on 320";
 const GUTTER_PLUS: &str = "the note's gutter + is 21 by 26 and hangs off a phone's left edge";
 const SELECTION_BAR: &str = "the selection bar is wider than a 320 or 360 phone at large text";
@@ -68,34 +66,6 @@ pub(super) const KNOWN: &[Known] = &[
         control: "gs-thumb-obsidian",
         what: "word broken",
         why: "a theme's name has no room under its picture at large text on 320",
-    },
-    Known {
-        test: "fit_screens",
-        scene: "graph",
-        control: "(page)",
-        what: "cut off",
-        why: GRAPH,
-    },
-    Known {
-        test: "fit_screens",
-        scene: "graph",
-        control: "gx-chip-only",
-        what: "cut off",
-        why: GRAPH,
-    },
-    Known {
-        test: "fit_screens",
-        scene: "graph",
-        control: "th-2",
-        what: "cut off",
-        why: GRAPH,
-    },
-    Known {
-        test: "fit_screens",
-        scene: "graph",
-        control: "gx-",
-        what: "label cut",
-        why: GRAPH,
     },
     Known {
         test: "fit_screens",

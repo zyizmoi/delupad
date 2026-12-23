@@ -396,7 +396,8 @@ impl Workspace {
         // Part widths, from the parts above: the switch tampers with none of them.
         let num_w = |s: &str| {
             // `num` draws mono 11.5 (advance 0.6em); the max keeps the sum honest.
-            text_w(s, 11.5, FontWeight::MEDIUM).max(s.chars().count() as f32 * 6.9)
+            text_w(s, 11.5, FontWeight::MEDIUM)
+                .max(s.chars().count() as f32 * 6.9 * crate::themes::system_text_scale())
         };
         let tchip_w = |label: &str, count: &str| {
             2. + 6. + 10. + 20. + 6. + text_w(label, 12.5, FontWeight(600.)) + 6. + num_w(count)
@@ -559,20 +560,30 @@ impl Workspace {
                     // is in its filter sheet (design/mockup-ideas.html, frame phone-graph-filters)
                     .when(!phone, |d| d.child(make_scope(cx)))
                 })
-                .when(phone, |d| {
-                    // the relation chips live in a sheet on the phone (spec 6.13)
-                    let filters = icon_btn("gx-filters", "dl-filter")
-                        .debug_selector(|| "gx-filters".into())
-                        .size(px(44.))
-                        .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.gx.filters = !w.gx.filters;
-                            cx.notify();
-                        }));
-                    d.child(focusable(filters, 6.))
-                })
-                // both halves of the switch, so the bar says which view is on
-                .when(!phone, |d| {
+                // a phone's three buttons stand together, as the design's two do, so the view's
+                // name keeps the gaps between them
+                .map(|d| {
+                    if phone {
+                        // the relation chips live in a sheet on the phone (spec 6.13)
+                        let filters = icon_btn("gx-filters", "dl-filter")
+                            .debug_selector(|| "gx-filters".into())
+                            .size(px(44.))
+                            .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.gx.filters = !w.gx.filters;
+                                cx.notify();
+                            }));
+                        return d.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .child(focusable(filters, 6.))
+                                .child(self.gx_more_button(44., cx))
+                                .child(crate::shell::chrome::close(self, "graph-close", cx)),
+                        );
+                    }
+                    // both halves of the switch, so the bar says which view is on
                     d.when(!searching, |d| {
                         let find = icon_btn("gx-find-btn", "dl-search")
                             .debug_selector(|| "gx-find-btn".into())
@@ -586,12 +597,16 @@ impl Workspace {
                         d.child(focusable(find, 6.))
                     })
                     .child(make_layout(tight, cx))
-                })
-                // an empty box would still take a gap
-                .when(!tight, |d| d.child(tabs))
-                .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
-                .child(self.gx_more_button(if phone { 44. } else { 28. }, cx))
-                .child(crate::shell::chrome::close(self, "graph-close", cx));
+                    // an empty box would still take a gap
+                    .when(!tight, |d| d.child(tabs))
+                    .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
+                    .child(self.gx_more_button(28., cx))
+                    .child(crate::shell::chrome::close(
+                        self,
+                        "graph-close",
+                        cx,
+                    ))
+                });
         }
         if was_in_menu && self.gx.more.open {
             cx.defer_in(window, |_, _, cx| cx.notify());
@@ -3262,7 +3277,10 @@ pub(crate) fn gx_notice_block(
     line: String,
 ) -> Div {
     div()
-        .w(px(360.))
+        // 360 wide, and never wider than what it stands in (a phone narrower than that)
+        .w_full()
+        .max_w(px(360.))
+        .px(px(16.))
         .flex()
         .flex_col()
         .items_center()

@@ -29,6 +29,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **Small buttons are easier to hit on a touch screen.** A folder's arrow and a note's "…"
   in the sidebar, Getting started's buttons, the search chips, the shortcut keys and the find
   tabs answer a finger 44 px around them; Today, Inbox, Move and export rows are taller.
+- **Large text fits.** With the system's text size turned up, bars and menus now measure
+  their words at the size they are drawn, so titles stay whole and what does not fit moves
+  into a menu. On a narrow phone the Graph's table heads and empty line are no longer cut.
 
 - **Delu Sync knows which device made each change** (sync is still off in the builds
   given out). A device that knows of a removal takes nothing the removed device signs
