@@ -2232,7 +2232,8 @@ impl Editor {
             || sel.head.block != s.block
             || sel.head.offset < s.start
             || sel.head.offset > text.len()
-            || !matches!(text.get(s.trigger..s.start), Some("/") | Some("、"))
+            // a typed "/" or "、", or the "+" key, which types nothing
+            || !matches!(text.get(s.trigger..s.start), Some("" | "/" | "、"))
             || text
                 .get(s.start..sel.head.offset)
                 .is_none_or(|q| q.ends_with("  ") || looks_like_url(q));

@@ -56,6 +56,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Link and + on the phone keyboard type nothing of their own.** They wrote "@" or "/" into
+  your note, which stayed if you closed the list without choosing. Tap outside the link list,
+  press Esc or hide the keyboard and the note is as it was. An "@" or "/" you type yourself stays.
+- **Linking chosen words no longer leaves your search behind.** What you typed to find the
+  note stayed in the text after you picked it.
 - **Headings underlined with `===` or `---` show as headings.** A Markdown title written that
   way used to show as two paragraphs with the marks in sight. The file keeps them until you
   edit that heading.

@@ -629,6 +629,7 @@ impl Editor {
             self.menu = None;
             self.menu_last = None;
             self.slash = None;
+            self.mention = None;
             self.selecting = None;
             self.drop_reminder_panel();
         }
