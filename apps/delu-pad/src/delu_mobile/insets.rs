@@ -87,13 +87,16 @@ pub(crate) fn drag_sides() -> (f32, f32) {
     )
 }
 
-/// The margin an anchored menu keeps from each window edge: `own` or clear of the inset there.
+/// The margin an anchored menu keeps from each window edge: `own` or clear of the inset there,
+/// and at the foot clear of the on-screen keyboard too.
 pub(crate) fn margin(own: f32) -> Edges<Pixels> {
     let s = safe();
+    let keyboard = keyboard();
+    let over_keyboard = if keyboard > 0. { keyboard + own } else { 0. };
     Edges {
         top: px(room(s.top, own)),
         right: px(room(s.right, own)),
-        bottom: px(room(s.bottom, own)),
+        bottom: px(room(s.bottom, own).max(over_keyboard)),
         left: px(room(s.left, own)),
     }
 }
@@ -125,6 +128,15 @@ mod tests {
         assert_eq!(page_foot(8.), 8.);
         assert_eq!(foot(8.), 32.);
         record(Insets::default(), (0., 0.), 0.);
+    }
+
+    #[test]
+    fn a_menu_keeps_clear_of_the_keyboard() {
+        record(Insets::default(), (0., 0.), 300.);
+        assert_eq!(margin(8.).bottom, px(308.));
+        assert_eq!(margin(8.).top, px(8.));
+        record(Insets::default(), (0., 0.), 0.);
+        assert_eq!(margin(8.).bottom, px(8.));
     }
 
     #[test]

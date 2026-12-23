@@ -3357,7 +3357,7 @@ impl Workspace {
                     let g = SharedString::from(format!("font-{}-{i}", target.key()));
                     match &choices[i] {
                         // a virtual list's rows are all one height
-                        Choice::Header(label) => MenuLabel::new(label.clone()).h(px(menu::ROW_H)).into_any_element(),
+                        Choice::Header(label) => MenuLabel::new(label.clone()).h(px(menu::row_h())).into_any_element(),
                         Choice::Others(count, open) => {
                             let open = *open;
                             div().w_full().flex().flex_col().child(MenuItem::new(g.clone()).icon(if open { "chevron-down" } else { "chevron-right" })
@@ -3376,7 +3376,7 @@ impl Workspace {
                 }).collect()
             }))
             .track_scroll(&menu.scroll)
-            .h(px((n as f32 * menu::ROW_H).min(420.))), "font-list", menu::PAD)
+            .h(px((n as f32 * menu::row_h()).min(420.))), "font-list", menu::PAD)
             .into_any_element()
             };
             let bar_handle = menu.scroll.0.borrow().base_handle.clone();

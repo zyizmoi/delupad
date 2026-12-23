@@ -6,7 +6,7 @@ use super::core::{Pos, TITLE};
 use super::menus::{self, SLASH_ITEMS, TURN_ITEMS};
 use super::table::CellSelKind;
 use super::view::{BlockAct, BlockSub, CtxKind, Editor, Mark, Menu};
-use crate::design::menu::{Opened, PAD, ROW_H, SEP_H};
+use crate::design::menu::{Opened, PAD, SEP_H, row_h};
 use crate::design::toolbar::{TOOLBAR_H, TOOLBAR_PAD, toolbar_layout};
 use crate::design::{
     Button, ButtonSize, Field, FieldSize, MenuItem, MenuSeparator, Popover, Textarea, color,
@@ -94,15 +94,6 @@ const CALLOUT_PANEL_W: f32 = 230.;
 
 /// Place `el` at `rel` (content-column coordinates), above everything else.
 pub(super) fn at(rel: Point<Pixels>, corner: Anchor, el: impl IntoElement) -> AnyElement {
-    // The keyboard covers the window's foot. A menu hanging below its point counts it as part of
-    // its own height, so snapping into the window also lifts it clear of the keyboard (GPUI snaps
-    // only what leaves the window).
-    let keyboard = match corner {
-        Anchor::TopLeft | Anchor::TopCenter | Anchor::TopRight => {
-            crate::delu_mobile::insets::keyboard()
-        }
-        _ => 0.,
-    };
     div()
         .absolute()
         .top_0()
@@ -114,7 +105,7 @@ pub(super) fn at(rel: Point<Pixels>, corner: Anchor, el: impl IntoElement) -> An
                     .position(rel)
                     .anchor(corner)
                     .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
-                    .child(div().pb(px(keyboard)).child(el)),
+                    .child(el),
             )
             .with_priority(1),
         )
@@ -1594,7 +1585,7 @@ impl Editor {
             )
             .child(separator_h().on_mouse_move(set_sub(None)))
             .child(add_below_row(adding, cx));
-        let color_y = indent_y + ROW_H;
+        let color_y = indent_y + row_h();
         let sub_el: Option<AnyElement> = match sub {
             Some(BlockSub::Indent) => {
                 // Order: the three alignments, a divider, then indent /
@@ -1716,9 +1707,9 @@ impl Editor {
             return 0.;
         };
         // 剪切 / 复制 / 删除 sit between two separators.
-        let tail = SEP_H + ROW_H * 3. + SEP_H;
+        let tail = SEP_H + row_h() * 3. + SEP_H;
         if matches!(b.kind, BlockKind::Table(_)) {
-            return PAD + ROW_H + tail + ROW_H * 3. + SEP_H;
+            return PAD + row_h() + tail + row_h() * 3. + SEP_H;
         }
         let shape = menus::MenuShape::of(&b.kind);
         let grid = if shape.turn_items().is_empty() {
@@ -1727,11 +1718,11 @@ impl Editor {
             4. + 24. * 2. + 12. + 4. + SEP_H
         };
         let color = if shape == menus::MenuShape::Text {
-            ROW_H
+            row_h()
         } else {
             0.
         };
-        PAD + grid + ROW_H + color + tail
+        PAD + grid + row_h() + color + tail
     }
 
     // ---- color panels
@@ -2204,7 +2195,7 @@ impl Editor {
         if langs.is_empty() {
             list = list.child(
                 div()
-                    .h(px(ROW_H))
+                    .h(px(row_h()))
                     .px(px(PAD + 8.))
                     .flex()
                     .items_center()
@@ -2229,7 +2220,7 @@ impl Editor {
             .child(list.child(crate::design::scroll::bar("lang-list", &lang_scroll, 0.)));
         // Under the language button, which sits ~267px left of the block's right
         // edge; above it when the list wouldn't fit below.
-        let h = px(2. * PAD + 38. + (langs.len().max(1) as f32 * ROW_H).min(288.));
+        let h = px(2. * PAD + 38. + (langs.len().max(1) as f32 * row_h()).min(288.));
         let x = b.right() - px(267.);
         let below = b.top() + px(34.);
         let (pos, corner) = if below + h > crate::window_frame::content(window).bottom() - px(8.)
@@ -2410,7 +2401,7 @@ impl Editor {
         let turn_above = (pos.y - content_top - px(8.)).max(px(0.));
         let turn_up = turn_below < px(338.) && turn_above > turn_below;
         let turn_height = if turn_up { turn_above } else { turn_below }.min(px(338.));
-        let more_height = px(2. * PAD + 2. * ROW_H);
+        let more_height = px(2. * PAD + 2. * row_h());
         let more_above = (pos.y - px(10.)).max(px(0.));
         let more_below = (bottom - pos.y - px(52.)).max(px(0.));
         // Down unless it doesn't fit there, like the other dropdowns.

@@ -50,7 +50,6 @@ const OPTIONS: [u32; 4] = [100, 24, 60, 60];
 const ITEM_RIGHT: [f32; 4] = [204., 136., 68., 0.];
 const SEP_RIGHT: [f32; 3] = [188., 120., 52.];
 /// Dropdown row pitch (menu rows, no gaps) and list height.
-const ITEM_H: f32 = dmenu::ROW_H;
 const LIST_H: f32 = 240.;
 /// Vertical padding of a dropdown list (the menu's, above and below).
 const LIST_PAD: f32 = 2. * dmenu::PAD;
@@ -244,8 +243,8 @@ fn next_change_ms(now_ms: u64, start: u64) -> Option<u64> {
 
 /// Scrolls a dropdown column so value `v` (of `n`) is its first row.
 fn scroll_to(list: &ScrollHandle, v: u32, n: u32) {
-    let max = (n as f32 * ITEM_H + LIST_PAD - LIST_H).max(0.);
-    list.set_offset(point(px(0.), px(-(v as f32 * ITEM_H).min(max))));
+    let max = (n as f32 * dmenu::row_h() + LIST_PAD - LIST_H).max(0.);
+    list.set_offset(point(px(0.), px(-(v as f32 * dmenu::row_h()).min(max))));
 }
 
 /// Records an element's window bounds under `key` (last frame).

@@ -23,6 +23,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Changed
 
+- **Menu rows are taller under a finger.** On phones and tablets every menu's rows are
+  44 px, not 32, and a long menu stops above the on-screen keyboard and scrolls. With a
+  mouse they are as before.
+
 - **Delu Sync knows which device made each change** (sync is still off in the builds
   given out). A device that knows of a removal takes nothing the removed device signs
   afterwards, even with the server's help, a removed device's deletions do not spread

@@ -922,7 +922,7 @@ impl Editor {
                     })),
             );
         }
-        let h = 2. * dmenu::PAD + dmenu::ROW_H * ACTIONS.len() as f32;
+        let h = 2. * dmenu::PAD + dmenu::row_h() * ACTIONS.len() as f32;
         let vh = f32::from(crate::window_frame::content(window).bottom());
         let below = f32::from(a.bottom()) + 4.;
         let y = if below + h > vh - 8. {

@@ -54,7 +54,6 @@ pub(super) struct Known {
     pub why: &'static str,
 }
 
-const MENU_ROWS: &str = "menu rows are 32 high on touch and DESIGN.md says 44: design/menu.rs and every place that works out a menu's height from ROW_H";
 const TREE: &str = "the tree's fold chevron is 18 and its row menu 36 on touch";
 const GETTING_STARTED: &str = "Getting started's buttons and chips are 32 to 36 high on touch";
 const GRAPH: &str =
@@ -69,13 +68,6 @@ const SELECTION_BAR: &str = "the selection bar is wider than a 320 or 360 phone 
 
 /// Faults still in main, each with what it is. A line that no longer matches fails the test.
 pub(super) const KNOWN: &[Known] = &[
-    Known {
-        test: "fit_screens",
-        scene: "menu:",
-        control: "",
-        what: "×32 px",
-        why: MENU_ROWS,
-    },
     Known {
         test: "fit_screens",
         scene: "",
@@ -155,13 +147,6 @@ pub(super) const KNOWN: &[Known] = &[
     },
     Known {
         test: "fit_settings",
-        scene: "menu:",
-        control: "",
-        what: "×32 px",
-        why: MENU_ROWS,
-    },
-    Known {
-        test: "fit_settings",
         scene: "",
         control: "settings-preview-page",
         what: "",
@@ -180,13 +165,6 @@ pub(super) const KNOWN: &[Known] = &[
         control: "settings-group",
         what: "touch target",
         why: SETTINGS_CONTROLS,
-    },
-    Known {
-        test: "fit_menus",
-        scene: "menu:",
-        control: "",
-        what: "×32 px",
-        why: MENU_ROWS,
     },
     Known {
         test: "fit_menus",
@@ -215,13 +193,6 @@ pub(super) const KNOWN: &[Known] = &[
         control: "chip-",
         what: "×36 px",
         why: "the palette's prefix chips are 36 high, so four fit one row",
-    },
-    Known {
-        test: "fit_note_menus",
-        scene: "note menu:",
-        control: "",
-        what: "×32 px",
-        why: MENU_ROWS,
     },
     Known {
         test: "fit_note_menus",
