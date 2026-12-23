@@ -94,6 +94,15 @@ const CALLOUT_PANEL_W: f32 = 230.;
 
 /// Place `el` at `rel` (content-column coordinates), above everything else.
 pub(super) fn at(rel: Point<Pixels>, corner: Anchor, el: impl IntoElement) -> AnyElement {
+    // The keyboard covers the window's foot. A menu hanging below its point counts it as part of
+    // its own height, so snapping into the window also lifts it clear of the keyboard (GPUI snaps
+    // only what leaves the window).
+    let keyboard = match corner {
+        Anchor::TopLeft | Anchor::TopCenter | Anchor::TopRight => {
+            crate::delu_mobile::insets::keyboard()
+        }
+        _ => 0.,
+    };
     div()
         .absolute()
         .top_0()
@@ -105,7 +114,7 @@ pub(super) fn at(rel: Point<Pixels>, corner: Anchor, el: impl IntoElement) -> An
                     .position(rel)
                     .anchor(corner)
                     .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
-                    .child(el),
+                    .child(div().pb(px(keyboard)).child(el)),
             )
             .with_priority(1),
         )

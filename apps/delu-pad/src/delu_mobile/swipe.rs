@@ -13,6 +13,7 @@ use gpui::{
     ScrollDelta, StatefulInteractiveElement, Styled, TouchPhase, Window, div, px,
 };
 
+use crate::delu_mobile::insets;
 use crate::delu_theme::{self as delu, Token};
 
 /// Commit distance cap in px.
@@ -20,6 +21,10 @@ pub(crate) const COMMIT_PX: f32 = 96.;
 /// Commit distance as a fraction of the card width.
 pub(crate) const COMMIT_FRACTION: f32 = 0.35;
 /// How long a dismissal can be taken back.
+#[cfg_attr(
+    any(not(target_family = "wasm"), not(feature = "dev-seed")),
+    expect(dead_code, reason = "the mobile demo page's own Undo strip")
+)]
 pub(crate) const UNDO_SECS: u64 = 8;
 /// A pan counts as sideways when its horizontal part is this much larger than the vertical.
 const SIDEWAYS: f32 = 1.2;
@@ -60,6 +65,12 @@ pub(crate) fn action_for(dx: f32, width: f32) -> Option<SwipeAction> {
     }
 }
 
+/// Whether a pan starting at `x` is outside the system's back-swipe strips at the screen's
+/// edges, `sides` wide (left, right).
+fn clear_of_back(x: f32, width: f32, (left, right): (f32, f32)) -> bool {
+    x >= left && x <= width - right
+}
+
 /// Follows one swipe. Feed it pan deltas; it claims the gesture only when it is mostly sideways,
 /// so a list of cards still scrolls vertically.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -67,6 +78,10 @@ pub(crate) struct SwipeTracker {
     /// The card's horizontal offset.
     pub(crate) dx: f32,
     claimed: bool,
+    /// A touch or trackpad pan is down on the card.
+    touching: bool,
+    /// The last pan was the card's: its coasting is nobody else's to scroll with.
+    flung: bool,
     spent_x: f32,
     spent_y: f32,
     mouse_last: Option<f32>,
@@ -89,6 +104,31 @@ impl SwipeTracker {
         self.released = None;
         self.dx += ddx;
         true
+    }
+
+    /// A touch or trackpad pan began on the card.
+    pub(crate) fn begin(&mut self) {
+        *self = Self {
+            touching: true,
+            ..Self::default()
+        };
+    }
+
+    /// A step of a scroll. Returns true when it is the card's: the caller stops propagation.
+    /// What a fling sends after the finger lifts never moves the card.
+    pub(crate) fn scroll(&mut self, ddx: f32, ddy: f32) -> bool {
+        if self.touching {
+            self.pan(ddx, ddy)
+        } else {
+            self.flung
+        }
+    }
+
+    /// The system took the touch: nothing commits, and the card comes back.
+    pub(crate) fn cancel(&mut self) {
+        let dx = self.dx;
+        *self = Self::default();
+        self.released = (dx != 0.).then(|| (dx, crate::clock::now()));
     }
 
     /// A mouse press at `x`.
@@ -114,8 +154,10 @@ impl SwipeTracker {
         };
         let back =
             (self.claimed && a.is_none() && self.dx != 0.).then(|| (self.dx, crate::clock::now()));
+        let claimed = self.claimed;
         *self = Self::default();
         self.released = back;
+        self.flung = claimed;
         a
     }
 
@@ -138,13 +180,7 @@ impl SwipeTracker {
     }
 
     /// Whether the card has claimed the gesture.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            dead_code,
-            reason = "native-only: the desktop drag card keeps a claim flag"
-        )
-    )]
+    #[cfg(test)]
     pub(crate) fn claimed(&self) -> bool {
         self.claimed
     }
@@ -225,8 +261,21 @@ pub(crate) fn swipe_card(
                 ScrollDelta::Lines(l) => (l.x * 16., l.y * 16.),
             };
             let mut t = o1.borrow_mut();
+            if ev.touch_phase == TouchPhase::Started {
+                let width = f32::from(window.viewport_size().width);
+                if clear_of_back(f32::from(ev.position.x), width, insets::drag_sides()) {
+                    t.begin();
+                } else {
+                    *t = SwipeTracker::default();
+                }
+            }
             if matches!(ev.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                let a = t.end(width);
+                let a = if ev.touch_phase == TouchPhase::Ended {
+                    t.end(width)
+                } else {
+                    t.cancel();
+                    None
+                };
                 let settling = t.settling();
                 drop(t);
                 if let Some(a) = a {
@@ -238,7 +287,7 @@ pub(crate) fn swipe_card(
                 window.refresh();
                 return;
             }
-            if t.pan(d.0, d.1) {
+            if t.scroll(d.0, d.1) {
                 cx.stop_propagation();
                 window.refresh();
             }
@@ -268,6 +317,10 @@ pub(crate) fn swipe_card(
 }
 
 /// The strip a dismissed card turns into for [`UNDO_SECS`] seconds.
+#[cfg_attr(
+    any(not(target_family = "wasm"), not(feature = "dev-seed")),
+    expect(dead_code, reason = "the mobile demo page's own Undo strip")
+)]
 pub(crate) fn undo_strip(on_undo: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     div()
         .id("undo-strip")
@@ -333,7 +386,7 @@ mod tests {
         assert!(t.pan(40., 2.));
         assert!(t.pan(60., 0.));
         assert_eq!(t.end(326.), Some(SwipeAction::FairPoint));
-        assert_eq!(t, SwipeTracker::default());
+        assert_eq!((t.shown_dx(), t.claimed()), (0., false), "reset");
     }
 
     #[test]
@@ -341,6 +394,36 @@ mod tests {
         let mut t = SwipeTracker::default();
         t.pan(-50., 0.);
         assert_eq!(t.end(326.), None);
+    }
+
+    #[test]
+    fn a_fling_after_the_finger_lifts_moves_no_card() {
+        let mut t = SwipeTracker::default();
+        t.begin();
+        assert!(t.scroll(50., 0.));
+        assert_eq!(t.end(326.), None);
+        assert!(
+            t.scroll(200., 0.),
+            "the coasting is still the card's to eat"
+        );
+        assert_eq!(t.end(326.), None, "but it commits nothing");
+    }
+
+    #[test]
+    fn a_cancelled_touch_commits_nothing() {
+        let mut t = SwipeTracker::default();
+        t.begin();
+        t.scroll(200., 0.);
+        t.cancel();
+        assert_eq!(t.end(326.), None);
+    }
+
+    #[test]
+    fn a_swipe_from_the_screen_edge_is_the_systems() {
+        assert!(!clear_of_back(10., 411., (30., 30.)));
+        assert!(!clear_of_back(400., 411., (30., 30.)));
+        assert!(clear_of_back(200., 411., (30., 30.)));
+        assert!(clear_of_back(0., 411., (0., 0.)));
     }
 
     #[test]

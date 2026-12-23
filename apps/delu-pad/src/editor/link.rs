@@ -554,24 +554,29 @@ impl Editor {
                 .sized(FieldSize::Sm)
                 .focused(focused)
                 .w(px(280.))
+                .max_w_full()
                 .child(field.clone())
         };
         let label = |t: &'static str| div().h(px(32.)).mr(px(8.)).flex().items_center().child(t);
         let ok = self.link_input_ok(cx);
         let candidates = self.anchor_candidates(cx);
         let button = Button::primary("link-ok")
+            .debug_name("link-ok")
             .sized(ButtonSize::Sm)
             .label(crate::settings::text("确定"))
-            .ml(px(16.))
+            .ml_auto()
             .min_w(px(72.))
             .disabled(!ok)
             .when(ok, |d| {
                 d.on_click(cx.listener(|e, _, window, cx| e.submit_link(window, cx)))
             });
         let rows = if only_link {
-            div().child(input("link-url-input", &self.link_field))
+            div()
+                .min_w_0()
+                .child(input("link-url-input", &self.link_field))
         } else {
             div()
+                .min_w_0()
                 .flex()
                 .child(
                     div()
@@ -583,6 +588,7 @@ impl Editor {
                 )
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap(px(10.))
@@ -635,9 +641,13 @@ impl Editor {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
+                    .debug_selector(|| "link-panel".into())
                     .p(px(16.))
                     .flex()
+                    .flex_wrap()
                     .items_end()
+                    .gap(px(10.))
+                    .gap_x(px(16.))
                     .child(rows)
                     .child(button),
             )
@@ -873,7 +883,7 @@ impl Editor {
                 div()
                     .w(px(184.))
                     .h(px(24.))
-                    .flex_none()
+                    .min_w_0()
                     .px(px(6.))
                     .flex()
                     .items_center()

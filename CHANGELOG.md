@@ -40,6 +40,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Phone screens.** "Link to a website" fits the screen and stays above the keyboard, the
+  emoji picker fits narrow screens, and the bottom bar's Delu button never cuts a word.
+- **Swiping a comment card works on phones.** Right is Fair point, left is Dismiss.
+- A check that finds nothing no longer pops up "Nothing to add".
+- Android no longer says "Paused on battery" while the phone is charging.
+
 - **On a phone, the app fits the screen again after you turn it.** Leaving Delupad in
   landscape and coming back upright drew it in the top half of the screen, over black.
 - **On a phone, a tap right after a flick counts.** At the top or end of a page, a tap a
