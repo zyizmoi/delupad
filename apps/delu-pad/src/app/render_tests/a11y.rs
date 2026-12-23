@@ -323,6 +323,75 @@ fn a_screen_readers_press_ticks_folds_and_places_the_caret(cx: &mut TestAppConte
     assert_eq!(at.as_deref(), Some("Count the spaces."));
 }
 
+/// Where the node named `name` is in the window.
+fn place(cx: &mut VisualTestContext, name: &str) -> gpui::accesskit::Rect {
+    cx.update(|window, _| {
+        let update = window.a11y_tree_for_test().expect("a tree was sent");
+        // the one node that carries the scroll offset
+        let scrolled = update
+            .nodes
+            .iter()
+            .find_map(|(_, node)| node.transform().copied())
+            .expect("the note's nodes are under a scroll offset");
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label().or_else(|| node.value()) == Some(name))
+            .unwrap_or_else(|| panic!("no node named {name:?}"));
+        let rect = scrolled.transform_rect_bbox(node.bounds().expect("a node has a place"));
+        let scale = f64::from(window.scale_factor());
+        gpui::accesskit::Rect {
+            x0: rect.x0 / scale,
+            y0: rect.y0 / scale,
+            x1: rect.x1 / scale,
+            y1: rect.y1 / scale,
+        }
+    })
+}
+
+#[gpui::test]
+fn a_block_has_its_place_and_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let paragraphs: String = (0..200).map(|i| format!("Paragraph {i}.\n\n")).collect();
+    let (ws, cx) = open_with_text(cx, &format!("# Parking\n\n{paragraphs}"));
+    listen(cx, &ws, DESK);
+    let first = place(cx, "Paragraph 0.");
+    let painted = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let unit = e
+            .core
+            .units()
+            .into_iter()
+            .find(|u| {
+                e.core
+                    .text_of(u.id)
+                    .is_some_and(|t| t.text == "Paragraph 0.")
+            })
+            .expect("the first paragraph");
+        e.block_bounds.borrow()[&unit.id]
+    });
+    assert!(
+        (first.y0 - f64::from(f32::from(painted.top()))).abs() < 1.,
+        "{first:?} {painted:?}"
+    );
+    let second = place(cx, "Paragraph 1.");
+    assert!(second.y0 >= first.y1 - 1., "{first:?} {second:?}");
+    // a paragraph the page has not drawn has a place below the screen
+    let last = place(cx, "Paragraph 199.");
+    assert!(last.y0 > f64::from(DESK.1), "{last:?}");
+
+    // what is on screen already stays where it is
+    act(cx, "Paragraph 0.", AccessibleAction::ScrollIntoView);
+    draw(cx, &ws, DESK);
+    assert_eq!(place(cx, "Paragraph 0."), first);
+
+    act(cx, "Paragraph 199.", AccessibleAction::ScrollIntoView);
+    for _ in 0..4 {
+        draw(cx, &ws, DESK);
+    }
+    let shown = place(cx, "Paragraph 199.");
+    assert!(shown.y0 >= 0. && shown.y1 <= f64::from(DESK.1), "{shown:?}");
+}
+
 #[gpui::test]
 fn no_note_tree_is_built_while_no_screen_reader_is_connected(cx: &mut TestAppContext) {
     crate::editor::a11y::BUILT.set(0);

@@ -200,6 +200,24 @@ impl PageState {
         state.keep = None;
     }
 
+    /// Every row's top from the note's top and its height, a row not measured yet taken at the
+    /// average of those that are.
+    pub fn row_spans(&self) -> Vec<(Pixels, Pixels)> {
+        let state = self.0.borrow();
+        let count = state.heights.len();
+        let (height, known) = state.prefix(count);
+        let average = state.average(height, known as usize);
+        let mut top = px(0.);
+        (0..count)
+            .map(|ix| {
+                let height = state.row_height(ix, average);
+                let span = (top, height);
+                top += height;
+                span
+            })
+            .collect()
+    }
+
     /// The top of row `ix` from the note's top, over the rows measured.
     pub fn row_top(&self, ix: usize) -> Pixels {
         self.0.borrow().prefix(ix).0

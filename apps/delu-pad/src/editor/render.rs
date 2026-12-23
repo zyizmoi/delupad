@@ -73,7 +73,7 @@ pub(super) enum Item {
 }
 
 /// The block id at an `Item::Block` path (child indices from the top level).
-fn block_at_path(doc: &crate::model::Document, path: &[usize]) -> Option<BlockId> {
+pub(super) fn block_at_path(doc: &crate::model::Document, path: &[usize]) -> Option<BlockId> {
     let mut level = &doc.blocks;
     let mut id = None;
     for ix in path {

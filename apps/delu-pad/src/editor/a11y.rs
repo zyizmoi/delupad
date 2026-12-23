@@ -4,13 +4,18 @@
 //! One element, [`NoteTree`], builds the nodes from the document itself, so a block reads the
 //! same whether or not the page has drawn it. It is only part of a frame while a screen reader is
 //! connected, and it keeps nothing between frames.
+//!
+//! Places are in the note's own coordinates, down from its top, under one node that carries the
+//! scroll offset: what the page drew is where it drew it, and the rest is at its row's estimated
+//! place until a reader asks for it to be scrolled into view.
 
 use super::core::{self, Pos, TITLE};
-use super::render::{folded_away, shown_children};
+use super::render::{Item, block_at_path, folded_away, shown_children};
 use super::view::Editor;
 use crate::model::*;
-use gpui::accesskit::{Action, Node, NodeId, Role, Toggled};
+use gpui::accesskit::{Action, Affine, Node, NodeId, Rect, Role, Toggled, Vec2};
 use gpui::*;
+use rustc_hash::FxHashMap;
 use std::hash::{Hash, Hasher};
 
 #[cfg(test)]
@@ -26,11 +31,14 @@ enum Press {
     Caret(BlockId),
     Tick(BlockId),
     Fold(BlockId),
+    /// Scrolls the block into view, the caret left where it is.
+    Show(BlockId),
 }
 
 /// One node and the nodes under it.
 pub(super) struct Spoken {
     id: NodeId,
+    block: BlockId,
     node: Node,
     press: Vec<(Action, Press)>,
     children: Vec<Spoken>,
@@ -46,6 +54,7 @@ impl Spoken {
     fn new(block: BlockId, part: u8, node: Node) -> Self {
         Self {
             id: node_id(block, part),
+            block,
             node,
             press: vec![],
             children: vec![],
@@ -177,19 +186,16 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
     };
     match &b.kind {
         // A plain paragraph with others indented under it is a toggle.
-        BlockKind::Text if has_children => {
+        BlockKind::Text if has_children && folds => {
             let mut node = words_node(text);
             node.set_role_description(if folded {
                 "toggle, folded"
             } else {
                 "toggle, open"
             });
-            let press = if folds {
-                Press::Fold(id)
-            } else {
-                Press::Caret(id)
-            };
-            out.push(foldable(Spoken::new(id, 0, node).on(Action::Click, press)));
+            out.push(foldable(
+                Spoken::new(id, 0, node).on(Action::Click, Press::Fold(id)),
+            ));
         }
         BlockKind::Text => {
             // An empty line has nothing to say.
@@ -322,9 +328,85 @@ pub(super) fn keeps_controls(b: &Block) -> bool {
     }
 }
 
+/// Where the blocks are, to place their nodes by.
+struct Places {
+    /// The window y of the note's top: above the window once it has scrolled.
+    top: Pixels,
+    rows: Vec<(Pixels, Pixels)>,
+    /// The page's row each block of its own row is in.
+    row_of: FxHashMap<BlockId, usize>,
+    /// The text column, for a block the page has not drawn.
+    left: Pixels,
+    width: Pixels,
+    scale: f32,
+}
+
+impl Places {
+    fn rect(&self, left: Pixels, top: Pixels, width: Pixels, height: Pixels) -> Rect {
+        let scaled = |v: Pixels| f64::from(f32::from(v) * self.scale);
+        Rect {
+            x0: scaled(left),
+            y0: scaled(top),
+            x1: scaled(left + width),
+            y1: scaled(top + height),
+        }
+    }
+}
+
 impl Editor {
-    /// The title and the blocks as a screen reader reads them.
-    fn spoken(&self) -> Vec<Spoken> {
+    fn places(&self, scale: f32) -> Places {
+        let view = self.page.viewport_bounds();
+        let rows = self.page.row_spans();
+        let drawn = self.page.drawn_top();
+        let end = rows.last().map_or(px(0.), |&(top, height)| top + height);
+        let above = rows.get(drawn.item_ix).map_or(end, |row| row.0) + drawn.offset_in_item;
+        let mut row_of = FxHashMap::default();
+        row_of.insert(TITLE, 0);
+        for (ix, item) in self.items.iter().enumerate() {
+            if let Item::Block { path, .. } = item
+                && let Some(id) = block_at_path(&self.core.doc, path)
+            {
+                row_of.insert(id, ix);
+            }
+        }
+        Places {
+            top: view.top() - above,
+            rows,
+            row_of,
+            left: view.left() + px(self.layout.ml),
+            width: px(self.layout.content),
+            scale,
+        }
+    }
+
+    /// Where the page drew `block`, in the window.
+    fn drawn_bounds(&self, block: BlockId) -> Option<Bounds<Pixels>> {
+        let drawn = self.block_bounds.borrow().get(&block).copied();
+        drawn.or_else(|| self.cache.borrow().get(&block).map(|layout| layout.bounds))
+    }
+
+    /// Gives every node its place, and lets a reader ask for it to be scrolled into view.
+    /// `around` is the row of the block the nodes stand in.
+    fn place(&self, spoken: &mut [Spoken], places: &Places, around: usize) {
+        for s in spoken {
+            let row = places.row_of.get(&s.block).copied().unwrap_or(around);
+            let rect = match self.drawn_bounds(s.block) {
+                Some(b) => places.rect(b.left(), b.top() - places.top, b.size.width, b.size.height),
+                None => {
+                    let (top, height) = places.rows.get(row).copied().unwrap_or_default();
+                    places.rect(places.left, top, places.width, height)
+                }
+            };
+            s.node.set_bounds(rect);
+            s.node.add_action(Action::ScrollIntoView);
+            s.press.push((Action::ScrollIntoView, Press::Show(s.block)));
+            self.place(&mut s.children, places, row);
+        }
+    }
+
+    /// The title and the blocks as a screen reader reads them, placed, under the node that
+    /// carries the scroll offset.
+    fn spoken(&self, scale: f32) -> Spoken {
         #[cfg(test)]
         BUILT.set(BUILT.get() + 1);
         let title = words(&self.core.doc.title);
@@ -345,7 +427,14 @@ impl Editor {
             orders: &orders,
         };
         walk(&self.core.doc.blocks, at, &mut out);
-        out
+        let places = self.places(scale);
+        self.place(&mut out, &places, 0);
+        let mut scrolled = Node::new(Role::GenericContainer);
+        let down = f64::from(f32::from(places.top) * scale);
+        scrolled.set_transform(Affine::translate(Vec2::new(0., down)));
+        let mut scrolled = Spoken::new(TITLE, 2, scrolled);
+        scrolled.children = out;
+        scrolled
     }
 
     fn spoken_press(&mut self, press: Press, window: &mut Window, cx: &mut Context<Self>) {
@@ -357,6 +446,17 @@ impl Editor {
             }
             Press::Tick(id) => self.press_todo(id, window, cx),
             Press::Fold(id) => self.press_fold(id, window, cx),
+            Press::Show(id) => {
+                let view = self.page.viewport_bounds();
+                // All of it on screen, or so tall that it fills the screen.
+                let shown = self.drawn_bounds(id).is_some_and(|b| {
+                    (b.top() >= view.top() && b.bottom() <= view.bottom())
+                        || (b.top() <= view.top() && b.bottom() >= view.bottom())
+                });
+                if !shown {
+                    self.reveal_block(id, cx);
+                }
+            }
         }
     }
 }
@@ -375,7 +475,7 @@ impl NoteTree {
 
 impl Element for NoteTree {
     type RequestLayoutState = ();
-    type PrepaintState = Vec<Spoken>;
+    type PrepaintState = [Spoken; 1];
 
     fn id(&self) -> Option<ElementId> {
         Some("note-tree".into())
@@ -413,15 +513,15 @@ impl Element for NoteTree {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         _: &mut (),
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
-    ) -> Vec<Spoken> {
-        self.editor.read(cx).spoken()
+    ) -> [Spoken; 1] {
+        [self.editor.read(cx).spoken(window.scale_factor())]
     }
 
     fn a11y_synthetic_children(
         &mut self,
-        spoken: &mut Vec<Spoken>,
+        spoken: &mut [Spoken; 1],
         builder: &mut A11ySubtreeBuilder,
     ) {
         fn push(spoken: &mut [Spoken], builder: &mut A11ySubtreeBuilder) {
@@ -442,7 +542,7 @@ impl Element for NoteTree {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         _: &mut (),
-        spoken: &mut Vec<Spoken>,
+        spoken: &mut [Spoken; 1],
         window: &mut Window,
         _cx: &mut App,
     ) {
