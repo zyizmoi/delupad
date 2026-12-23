@@ -2921,7 +2921,7 @@ fn n9_fold_memory_budget_at_reference_size() {
         parent_hashes: BTreeMap::new(),
         files,
         roster: vec![],
-        kept_earlier: Vec::new(),
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(format!("{:026}", 0), GraphManifest::from_snapshot(snap));
@@ -2938,6 +2938,7 @@ fn n9_fold_memory_budget_at_reference_size() {
             device_name: "Laptop".into(),
             upserts: BTreeMap::from([(format!("Notes/Folder 0/note-{n:04}.md"), entry(5000 + n))]),
             deletes: vec![],
+            left_out: delu_sync::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         };
         graph.insert(format!("{n:026}"), GraphManifest::from_delta(delta));
@@ -4664,7 +4665,7 @@ fn rm8_merge_parents_taken_in_id_order() {
         parent_hashes: BTreeMap::new(),
         files: f,
         roster: vec![],
-        kept_earlier: Vec::new(),
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     let mut graph: BTreeMap<String, GraphManifest> = BTreeMap::new();
@@ -4688,6 +4689,7 @@ fn rm8_merge_parents_taken_in_id_order() {
         device_name: "D".into(),
         upserts: BTreeMap::new(),
         deletes: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(id(3), GraphManifest::from_delta(merge));

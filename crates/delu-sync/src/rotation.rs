@@ -17,7 +17,7 @@ use delu_crypt::{
 use delu_ports::{HttpMethod, RandomSource};
 use x25519_dalek::StaticSecret;
 
-use crate::client::{Client, ClientError, RemovedDevice, VaultSession, b64_decode};
+use crate::client::{Client, ClientError, RemovedDevice, VaultSession, b64_decode, decode_array};
 use crate::graph::{KeyTrust, add_listed};
 use crate::manifest::{RosterEntry, SnapshotManifest};
 
@@ -205,8 +205,16 @@ impl<R: RandomSource + Send> Client<'_, R> {
         // read, in the history that server lost, does not bar the key of a
         // device the server's own records show changing it. One the person
         // made here still does.
-        let heard = if follow.rewind {
-            self.heard_removals(vault_id).await?
+        // Which of them it made itself is read from the records it has taken,
+        // each signed with its own key.
+        let heard: Vec<String> = if follow.rewind {
+            barred
+                .iter()
+                .filter(|fingerprint| {
+                    decode_array::<16>(fingerprint).map_or(true, |fp| !trust.made.contains(&fp))
+                })
+                .cloned()
+                .collect()
         } else {
             Vec::new()
         };
@@ -316,7 +324,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
                     }
                 }
                 removed.extend(record.removed().iter().map(|fp| b64_encode(fp)));
-                trust.take(record);
+                trust.take(record, vault_id, &session.identity.ed_pub());
                 for (_, blob_id) in later.iter().filter(|(at, _)| *at == epoch) {
                     if let Some(list) = self.fetch_list(session, *blob_id).await?
                         && !removed.contains(&list.signer)
@@ -364,7 +372,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
                     .map_or_else(String::new, |r| r.name.clone()),
             })
             .collect();
-        self.hear_removed(session, names).await?;
+        self.note_removed(session, names).await?;
         self.save_keys(
             session.vault_id,
             &session.identity,
@@ -457,7 +465,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
         let mut links = session.links.clone();
         links.push(parsed.link().clone());
         let mut trust = session.trust.clone();
-        trust.take(&parsed);
+        trust.take(&parsed, session.vault_id, &session.identity.ed_pub());
         Ok(Keys {
             epoch,
             key,

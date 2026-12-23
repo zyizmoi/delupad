@@ -585,7 +585,7 @@ impl Case {
                     parent_hashes,
                     files: serde_json::from_value(saved["snapshot"].clone()).expect("files"),
                     roster: serde_json::from_value(saved["roster"].clone()).expect("roster"),
-                    kept_earlier: Vec::new(),
+                    left_out: delu_sync::manifest::LeftOut::new(),
                     extra: serde_json::Map::new(),
                 };
                 // Refused after a removal that did not go through.
@@ -633,6 +633,7 @@ impl Case {
                         },
                     )]),
                     deletes: Vec::new(),
+                    left_out: delu_sync::manifest::LeftOut::new(),
                     extra: serde_json::Map::new(),
                 };
                 if !self

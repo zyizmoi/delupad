@@ -36,10 +36,12 @@ use crate::client::{
     own_roster_entry,
 };
 use crate::graph::{
-    FoldedGraph, GraphManifest, drop_unfoldable, fold, merge_head_entries, reachable_from,
-    snapshot_at,
+    FoldedGraph, GraphManifest, changed_names, drop_unfoldable, fold, merge_head_entries,
+    reachable_from, snapshot_at, versions_since,
 };
-use crate::manifest::{DeltaManifest, ManifestEntry, ManifestError, RosterEntry, SnapshotManifest};
+use crate::manifest::{
+    DeltaManifest, LeftOut, ManifestEntry, ManifestError, RosterEntry, SnapshotManifest,
+};
 use crate::planner::{
     FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, Side,
     TextLoader, plan_paths,
@@ -2365,20 +2367,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     .await?;
             }
         }
-        // A file the root holds at an earlier version, or not at all, as its
-        // content was missing: a newer copy here is not replaced by that, and
-        // is treated as when joining.
-        if let Some(snapshot) = &root.snapshot {
-            for path in &snapshot.kept_earlier {
-                let there = snapshot.files.get(path).map(|entry| &entry.h);
-                if state.snapshot.get(path).map(|entry| &entry.h) != there
-                    && let Some(old) = state.snapshot.remove(path)
-                {
-                    self.delete_base_text_unref(&old.h, &state.snapshot, None)
-                        .await?;
-                }
-            }
-        }
         state.missing.clear();
         // What could not be read of the old history is gone with it.
         state.unread_in_a_row = 0;
@@ -2443,8 +2431,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut conflicts: Vec<ConflictRecord> = Vec::new();
         let mut clashes: Vec<ClashRecord> = Vec::new();
         let mut their_sides: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let mut left_out = folded.left_out.clone();
+        let mut contested = BTreeMap::new();
         if folded.heads.len() <= 1 {
             return Ok(ResolvedRemote {
+                left_out,
+                contested,
                 files: folded.files.clone(),
                 roster: folded.roster.clone(),
                 texts,
@@ -2472,7 +2464,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .filter(|name| !name.is_empty())
             .or_else(|| Some(folded.heads[0].clone()))
             .unwrap_or_default();
-        for head in &folded.heads[1..] {
+        for (before, head) in folded.heads.iter().enumerate().skip(1) {
             let head_files = snapshot_at(graph, head)?;
             let merged = merge_head_entries(&base_files, &acc, &head_files);
             acc = merged.files.clone();
@@ -2489,7 +2481,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .unwrap_or_default();
             let their_date = today_from_ms(graph.get(head).map_or(0, |node| node.at));
             for path in &merged.conflicts {
+                contested.insert(path.clone(), base_files.get(path).map(|e| e.h.clone()));
                 self.resolve_entry_conflict(
+                    graph,
+                    (&folded.heads[..before], head),
+                    &mut left_out,
                     &base_files,
                     &head_files,
                     path,
@@ -2506,6 +2502,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         Ok(ResolvedRemote {
+            left_out,
+            contested,
             files: acc,
             roster: folded.roster.clone(),
             texts,
@@ -2516,10 +2514,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     /// Content-resolves one entry-level head conflict in `acc` via the planner.
+    /// Where both sides have the file and one cannot be read, the other is
+    /// taken as it is and the versions of the unread side are named (§7.2).
     // Reason: one conflict, then what each plan does to the merged entries.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn resolve_entry_conflict(
         &mut self,
+        graph: &BTreeMap<String, GraphManifest>,
+        (our_heads, their_head): (&[String], &String),
+        left_out: &mut LeftOut,
         base_files: &BTreeMap<String, crate::manifest::ManifestEntry>,
         head_files: &BTreeMap<String, crate::manifest::ManifestEntry>,
         path: &str,
@@ -2538,12 +2541,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut loader = MapTextLoader {
             texts: HashMap::new(),
         };
+        let (mut ours_unread, mut theirs_unread) = (false, false);
         for (side, entry) in [
             (Side::Base, &base_entry),
             (Side::Ours, &ours_entry),
             (Side::Theirs, &theirs_entry),
         ] {
-            if let Some(entry) = entry {
+            // What an earlier pair of heads merged to is here, not on the
+            // server.
+            if side == Side::Ours
+                && let Some(text) = texts.get(path)
+            {
+                loader.insert(side, path, text.clone());
+            } else if let Some(entry) = entry {
                 // A failed fetch while resolving heads aborts the round
                 // before any write (RC7/RM9) — never silently degraded
                 // to keep-both. A bad size/hash costs the path later at
@@ -2558,10 +2568,33 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         EngineError::BadState
                         | EngineError::BlobHashMismatch { .. }
                         | EngineError::MissingContent { .. },
-                    ) => {}
+                    ) => {
+                        ours_unread |= side == Side::Ours;
+                        theirs_unread |= side == Side::Theirs;
+                    }
                     Err(error) => return Err(error),
                 }
             }
+        }
+        if ours_entry.is_some() && theirs_entry.is_some() && (ours_unread || theirs_unread) {
+            // One side read is taken as it is; with neither, the first stays.
+            let lost = if theirs_unread {
+                std::slice::from_ref(their_head)
+            } else {
+                if let Some(entry) = theirs_entry {
+                    acc.insert(path.to_string(), entry);
+                }
+                texts.remove(path);
+                our_heads
+            };
+            // The graph is whole down to the common ancestor, so the flag is
+            // not asked.
+            let kept = base_entry.as_ref().map(|e| e.h.as_str());
+            let (names, _) = versions_since(graph, lost, path, kept);
+            if !names.is_empty() {
+                left_out.entry(path.to_string()).or_default().extend(names);
+            }
+            return Ok(());
         }
         let state1 = |entry: &Option<crate::manifest::ManifestEntry>| -> FileStates {
             match entry {
@@ -2649,6 +2682,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
 /// The remote snapshot after head merging.
 struct ResolvedRemote {
     files: BTreeMap<String, crate::manifest::ManifestEntry>,
+    /// The versions the list leaves out, what this merge could not read with
+    /// them (§7.2).
+    left_out: LeftOut,
+    /// Each path the heads changed differently, with its hash at their common
+    /// ancestor.
+    contested: BTreeMap<String, Option<String>>,
     roster: Vec<RosterEntry>,
     texts: BTreeMap<String, String>,
     conflicts: Vec<ConflictRecord>,
@@ -3093,12 +3132,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// H2 restore: writes back every synced copy in the base that is missing
     /// locally (the deletions a paused round refused), discarding those local
     /// deletions. Returns how many files came back. A path that reappeared
-    /// meanwhile is left alone.
+    /// meanwhile is left alone. One whose content the server does not have
+    /// stops being a base, so that its absence is not sent as a deletion.
     ///
     /// # Errors
     /// [`EngineError`] on a port, transport or blob failure.
     pub async fn restore_from_base(&mut self) -> Result<usize, EngineError> {
-        let state = self.load_state().await?;
+        let mut state = self.load_state().await?;
+        let mut journal = self.load_journal().await?;
+        replay_commits(&journal, &mut state);
         if state.snapshot.is_empty() {
             return Ok(0);
         }
@@ -3110,6 +3152,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         let mut restored = 0usize;
+        let mut lost = Vec::new();
         for (path, entry) in &state.snapshot {
             if !is_synced(path) || present.contains(path) {
                 continue;
@@ -3122,7 +3165,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         EngineError::BadState
                         | EngineError::BlobHashMismatch { .. }
                         | EngineError::MissingContent { .. },
-                    ) => continue,
+                    ) => {
+                        lost.push(path.clone());
+                        continue;
+                    }
                     Err(error) => return Err(error),
                 },
             };
@@ -3132,6 +3178,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(PortError::Changed(_)) => {}
                 Err(error) => return Err(error.into()),
             }
+        }
+        if !lost.is_empty() {
+            for path in &lost {
+                state.snapshot.remove(path);
+            }
+            self.save_state_and_compact(&state, &mut journal).await?;
         }
         Ok(restored)
     }
@@ -3569,9 +3621,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         self.config.clone(),
                         self.rng,
                     )?;
-                    // Noted as the person's own before the record naming
-                    // them is taken as heard.
-                    client.made_removals(&mut self.session, gone).await?;
+                    // Under the names the person saw, before the record's
+                    // own are noted.
+                    client.note_removed(&mut self.session, gone).await?;
                     if let Some(keys) = keys {
                         client.adopt_keys(&mut self.session, keys).await?;
                     }
@@ -3728,7 +3780,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // device last had of it. Only a removal the person asked for reads what
         // it has not applied; Merge and sync goes by what was found missing.
         let found = self.load_state().await?.missing;
-        let mut kept_earlier = Vec::new();
+        let mut left_out = folded.left_out;
         let mut unsure = Vec::new();
         for (path, entry) in &files {
             let applied = from
@@ -3749,11 +3801,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     | EngineError::BlobHashMismatch { .. }
                     | EngineError::MissingContent { .. },
                 ) => {
-                    match from.snapshot.get(&path) {
+                    let earlier = from.snapshot.get(&path);
+                    let kept = earlier.map(|e| e.h.as_str());
+                    let (names, whole) = versions_since(&graph, &folded.heads, &path, kept);
+                    // Where what is behind cannot be told, the entry stays:
+                    // who holds it matches it, and the others wait.
+                    if !whole {
+                        continue;
+                    }
+                    match earlier {
                         Some(earlier) => files.insert(path.clone(), earlier.clone()),
                         None => files.remove(&path),
                     };
-                    kept_earlier.push(path);
+                    if !names.is_empty() {
+                        left_out.entry(path).or_default().extend(names);
+                    }
                 }
                 Err(error) => return Err(error),
             }
@@ -3787,7 +3849,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())
                 .collect(),
             roster,
-            kept_earlier,
+            left_out,
             extra: folded.extra,
         }
         .encode();
@@ -4319,6 +4381,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .map(|(p, e)| (p.clone(), e.clone()))
             .collect();
         let remote = ResolvedRemote {
+            left_out: remote.left_out,
+            contested: remote.contested,
             files: remote_files,
             roster: remote.roster.clone(),
             texts: remote.texts.clone(),
@@ -4326,6 +4390,20 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             clashes: Vec::new(),
             their_sides: remote.their_sides.clone(),
         };
+        // §7.2 "What cannot be read": where this device's copy is a version
+        // the list names as left out, it is no base. Both texts are kept and
+        // nothing is deleted. Remembered for what this round sends.
+        let mut dropped: BTreeMap<String, String> = BTreeMap::new();
+        for (path, named) in &remote.left_out {
+            let Some(base) = state.snapshot.get(path) else {
+                continue;
+            };
+            if named.contains(&base.h) && remote.files.get(path).is_none_or(|e| e.h != base.h) {
+                dropped.insert(path.clone(), base.h.clone());
+                state.snapshot.remove(path);
+                old_snapshot.remove(path);
+            }
+        }
         let (local, new_index, scan1_ms) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
@@ -5041,6 +5119,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         state.local_index = post_index.clone();
         state.last_scan_ms = scan2_ms;
         self.save_state_and_compact(&state, &mut journal).await?;
+        // Only now that no saved base names them: a restore before this reads
+        // them.
+        for hash in dropped.values() {
+            self.delete_base_text_unref(hash, &state.snapshot, None)
+                .await?;
+        }
         // The cursor is past them now; a try cut short before this reads them
         // again, from here.
         self.forget_copies(&behind).await?;
@@ -5182,6 +5266,33 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .filter(|p| !reader_intended.contains_key(*p))
             .cloned()
             .collect();
+        // Names (§7.2): a version leaves the list's names once a device
+        // that held it has sent what it merged it into.
+        let mut left_out = remote.left_out.clone();
+        // A file left alone this round reaches readers as the first head has
+        // it, so what the other heads changed is what is left out.
+        for path in skipped
+            .iter()
+            .map(String::as_str)
+            .chain(push_skips.iter().map(String::as_str))
+        {
+            if let Some(kept) = remote.contested.get(path) {
+                let others = folded.heads.get(1..).unwrap_or_default();
+                let (mut had, _) = versions_since(&graph, others, path, kept.as_deref());
+                had.extend(folded.left_out.get(path).into_iter().flatten().cloned());
+                left_out.insert(path.to_string(), had);
+            }
+        }
+        for (path, entry) in &changed {
+            if let Some(named) = left_out.get_mut(path) {
+                named.remove(&entry.h);
+                if let Some(hash) = dropped.get(path) {
+                    named.remove(hash);
+                }
+            }
+        }
+        left_out.retain(|_, named| !named.is_empty());
+        let names = changed_names(&folded.left_out, &left_out);
         // Empty-merge rule (RC5/RM3): an empty merge is published only
         // when the folded heads' snapshots are not all content-equal.
         let heads_snapshots_equal = {
@@ -5201,7 +5312,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // A device joined or was removed: only a snapshot carries the list.
         let roster = self.list_to_publish(&remote.roster).await?;
         let list_differs = !same_devices(&roster, &remote.roster);
-        if !delta_upserts.is_empty() || !delta_deletes.is_empty() || merge_needed || list_differs {
+        if !delta_upserts.is_empty()
+            || !delta_deletes.is_empty()
+            || !names.is_empty()
+            || merge_needed
+            || list_differs
+        {
             let published = self
                 .publish_manifest(
                     &mut journal,
@@ -5211,6 +5327,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     &reader_intended,
                     &delta_upserts,
                     &delta_deletes,
+                    (names, left_out),
                     prune_stalled || list_differs,
                 )
                 .await;
@@ -5284,6 +5401,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         new_snapshot: &BTreeMap<String, ManifestEntry>,
         changed: &BTreeMap<String, ManifestEntry>,
         deleted: &[String],
+        (names, left_out): (LeftOut, LeftOut),
         force_snapshot: bool,
     ) -> Result<(BlobId, [u8; 32], Vec<RosterEntry>, usize), EngineError> {
         // Stall mitigation (design A): a merged fork whose prune
@@ -5300,7 +5418,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // What this round says goes out as a delta, always: a summary only
         // restates its parent, and what a device wrote itself is looked for in
         // its deltas (§7.2 "Your own words").
-        let says_something = !changed.is_empty() || !deleted.is_empty() || parents.len() > 1;
+        let says_something =
+            !changed.is_empty() || !deleted.is_empty() || !names.is_empty() || parents.len() > 1;
         let mut published = None;
         if says_something || !snapshot_needed {
             let delta = DeltaManifest {
@@ -5313,6 +5432,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 device_name: self.config.device_name.clone(),
                 upserts: changed.clone(),
                 deletes: deleted.to_vec(),
+                left_out: names,
                 extra: folded.extra.clone(),
             };
             let (blob_id, hash) = self
@@ -5340,7 +5460,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 parent_hashes,
                 files: new_snapshot.clone(),
                 roster: listed.clone(),
-                kept_earlier: Vec::new(),
+                left_out,
                 extra: folded.extra.clone(),
             };
             let encoded = snapshot.encode();

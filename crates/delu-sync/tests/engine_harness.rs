@@ -1831,6 +1831,7 @@ fn unknown_manifest_field_survives_next_publish() {
         device_name: "Laptop".into(),
         upserts: std::collections::BTreeMap::from([("u.md".to_string(), entry_with_future)]),
         deletes: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     delta
@@ -2101,6 +2102,7 @@ fn bad_sz_skips_one_path_not_the_round() {
         device_name: "Laptop".into(),
         upserts: std::collections::BTreeMap::new(),
         deletes: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     let bad = delta
@@ -2172,6 +2174,8 @@ fn bad_sz_skips_one_path_not_the_round() {
 }
 
 #[test]
+// Reason: one scene, its manifest written out by hand.
+#[allow(clippy::too_many_lines)]
 fn unknown_data_version_skips_path_stops_push() {
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
@@ -2238,6 +2242,7 @@ fn unknown_data_version_skips_path_stops_push() {
         device_name: "Laptop".into(),
         upserts: std::collections::BTreeMap::from([("v.md".to_string(), bad_entry)]),
         deletes: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     let mut seal_rng = LcgRandom::new(6);
@@ -2615,6 +2620,7 @@ fn snapshot_publish_prunes_sealed_ancestors() {
             device_name: "Laptop".into(),
             upserts: std::collections::BTreeMap::new(),
             deletes: vec![],
+            left_out: delu_sync::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         };
         let m_blob = BlobId::from_bytes([60u8.wrapping_add(i); 16]);

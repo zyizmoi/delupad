@@ -7,9 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use delu_crypt::{HistoryRoot, KeyRecord, hex_decode};
+use delu_crypt::{HistoryRoot, KeyRecord, VaultId, hex_decode};
 
-use crate::manifest::{DeltaManifest, ManifestEntry, RosterEntry, SnapshotManifest};
+use crate::manifest::{DeltaManifest, LeftOut, ManifestEntry, RosterEntry, SnapshotManifest};
 use crate::rotation::signed_its_wrap_key;
 
 /// One decoded manifest in the graph, keyed by its blob id in maps.
@@ -112,14 +112,18 @@ impl HistoryStart {
 pub struct KeyTrust {
     /// Every device a record removed.
     pub removed: BTreeSet<[u8; 16]>,
+    /// Those of them a record signed by this device removed: the person's
+    /// own, which a server that went back does not undo.
+    pub made: BTreeSet<[u8; 16]>,
     /// Where the history of the newest record starts; `None` before any
     /// removal.
     pub history: Option<HistoryStart>,
 }
 
 impl KeyTrust {
-    /// Takes what a believed record says.
-    pub fn take(&mut self, record: &KeyRecord) {
+    /// Takes what a believed record says. `own` is this device's public
+    /// signing key: the signer a record names is not proof, its signature is.
+    pub fn take(&mut self, record: &KeyRecord, vault_id: VaultId, own: &[u8; 32]) {
         let epoch = record.epoch();
         if self.history.is_none_or(|start| epoch >= start.epoch) {
             self.history = Some(HistoryStart {
@@ -129,6 +133,9 @@ impl KeyTrust {
             });
         }
         self.removed.extend(record.removed());
+        if record.signed_by(vault_id, &[*own]) {
+            self.made.extend(record.removed());
+        }
     }
 }
 
@@ -269,6 +276,8 @@ pub struct FoldedGraph {
     pub epoch: u16,
     /// Deltas applied since the last snapshot (the §7.4 snapshot trigger).
     pub since_snapshot: usize,
+    /// The versions left out on the way here (§7.2), from every head.
+    pub left_out: LeftOut,
     /// Unknown top-level manifest fields carried forward (§7.4): snapshot
     /// resets them, deltas merge theirs over the carried set. The engine
     /// writes them back on the next manifest it seals.
@@ -421,6 +430,7 @@ struct NodeSnap {
     roster: Vec<RosterEntry>,
     epoch: u16,
     since_snapshot: usize,
+    left_out: LeftOut,
     extra: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -431,9 +441,74 @@ impl NodeSnap {
             roster: Vec::new(),
             epoch: 0,
             since_snapshot: 0,
+            left_out: LeftOut::new(),
             extra: serde_json::Map::new(),
         }
     }
+}
+
+/// Adds the names of `more` to `named`. Lists join by union: a name too many
+/// costs a second copy of a text, one too few loses it.
+fn add_left_out(named: &mut LeftOut, more: &LeftOut) {
+    for (path, hashes) in more {
+        named
+            .entry(path.clone())
+            .or_default()
+            .extend(hashes.iter().cloned());
+    }
+}
+
+/// The paths of `after` whose names differ from `before`'s, as a change
+/// carries them.
+pub(crate) fn changed_names(before: &LeftOut, after: &LeftOut) -> LeftOut {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .map(|path| (path.clone(), after.get(path).cloned().unwrap_or_default()))
+        .collect()
+}
+
+/// Every hash `path` had on the way from `heads` back to `kept`, which is not
+/// among them (§7.2). A branch ends there, at a summary without the path or at
+/// a manifest with no parents. The flag is false where a manifest is not in
+/// `graph` before its branch ended: what is behind it is not known.
+pub(crate) fn versions_since(
+    graph: &BTreeMap<String, GraphManifest>,
+    heads: &[String],
+    path: &str,
+    kept: Option<&str>,
+) -> (BTreeSet<String>, bool) {
+    let mut had = BTreeSet::new();
+    let mut whole = true;
+    let mut read = BTreeSet::new();
+    let mut stack: Vec<&String> = heads.iter().collect();
+    while let Some(id) = stack.pop() {
+        if !read.insert(id) {
+            continue;
+        }
+        let Some(node) = graph.get(id) else {
+            whole = false;
+            continue;
+        };
+        let hash = if let Some(snapshot) = &node.snapshot {
+            let Some(entry) = snapshot.files.get(path) else {
+                continue;
+            };
+            Some(&entry.h)
+        } else {
+            node.delta
+                .as_ref()
+                .and_then(|delta| delta.upserts.get(path))
+                .map(|entry| &entry.h)
+        };
+        if hash.is_some_and(|hash| Some(hash.as_str()) == kept) {
+            continue;
+        }
+        had.extend(hash.cloned());
+        stack.extend(&node.parents);
+    }
+    (had, whole)
 }
 
 /// The structural common ancestor of `heads`: a shared ancestor that is
@@ -547,6 +622,7 @@ fn snapshots_for(
                 roster: snapshot.roster.clone(),
                 epoch: node.epoch,
                 since_snapshot: 0,
+                left_out: snapshot.left_out.clone(),
                 extra: snapshot.extra.clone(),
             }
         } else if node.delta.is_some() {
@@ -571,6 +647,13 @@ fn snapshots_for(
                 }
                 for path in &delta.deletes {
                     base.files.remove(path);
+                }
+                for (path, hashes) in &delta.left_out {
+                    if hashes.is_empty() {
+                        base.left_out.remove(path);
+                    } else {
+                        base.left_out.insert(path.clone(), hashes.clone());
+                    }
                 }
                 for (key, value) in &delta.extra {
                     base.extra.insert(key.clone(), value.clone());
@@ -647,12 +730,14 @@ fn merge_parent_snap(
         .ok_or_else(|| GraphError::MissingParent(parents_sorted[0].clone()))?;
     let mut acc = first.files.clone();
     let mut roster = first.roster.clone();
+    let mut left_out = first.left_out.clone();
     for parent in &parents_sorted[1..] {
         let parent_snap = memo
             .get(parent)
             .ok_or_else(|| GraphError::MissingParent(parent.clone()))?;
         acc = merge_head_entries(&base_files, &acc, &parent_snap.files).files;
         add_listed(&mut roster, parent_snap.roster.clone());
+        add_left_out(&mut left_out, &parent_snap.left_out);
     }
     Ok(NodeSnap {
         files: acc,
@@ -671,6 +756,7 @@ fn merge_parent_snap(
             .map(|s| s.since_snapshot)
             .max()
             .unwrap_or(0),
+        left_out,
         extra: first.extra.clone(),
     })
 }
@@ -745,12 +831,14 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
             heads,
             epoch,
             since_snapshot: 0,
+            left_out: LeftOut::new(),
             extra: serde_json::Map::new(),
         });
     };
     let first = snaps.get(first_head).cloned().unwrap_or_default();
     let mut files = first.files.clone();
     let mut roster = first.roster;
+    let mut left_out = first.left_out;
     if heads.len() > 1 {
         let base_files = anc
             .as_ref()
@@ -760,6 +848,7 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
             if let Some(head_snap) = snaps.get(head) {
                 files = merge_head_entries(&base_files, &files, &head_snap.files).files;
                 add_listed(&mut roster, head_snap.roster.clone());
+                add_left_out(&mut left_out, &head_snap.left_out);
             }
         }
     }
@@ -769,6 +858,7 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
         heads,
         epoch,
         since_snapshot: first.since_snapshot,
+        left_out,
         extra: first.extra,
     })
 }
@@ -975,7 +1065,7 @@ mod tests {
                 .map(|(p, h)| ((*p).to_string(), entry(h)))
                 .collect(),
             roster: Vec::new(),
-            kept_earlier: Vec::new(),
+            left_out: crate::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         })
     }
@@ -999,6 +1089,7 @@ mod tests {
                 .map(|(p, h)| ((*p).to_string(), entry(h)))
                 .collect(),
             deletes: deletes.iter().map(|p| (*p).to_string()).collect(),
+            left_out: crate::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         })
     }

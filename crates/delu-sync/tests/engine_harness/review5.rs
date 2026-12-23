@@ -13,34 +13,6 @@ use delu_sync::manifest::{DeltaManifest, MANIFEST_VERSION};
 
 use super::*;
 
-impl World {
-    /// The server loses the content of the file `device` holds at `path`.
-    fn server_loses(&mut self, device: usize, path: &str) {
-        let blob: BlobId = self.saved_state(device)["snapshot"][path]["b"][0]
-            .as_str()
-            .expect("a chunk")
-            .parse()
-            .expect("an id");
-        let mut server = self.h.server.lock().unwrap();
-        server.bend = Some(Bend::Gone([blob, blob]));
-        server.served.push((blob, None));
-    }
-
-    /// Five files nothing happens to, so that losing one is no mass delete.
-    fn ballast(&mut self) {
-        for n in 0..5 {
-            self.write(0, &format!("still{n}.md"), "still\n");
-        }
-    }
-
-    fn all_of(&self, device: usize) -> String {
-        files_in(&self.devices[device].vault)
-            .iter()
-            .map(|path| self.read(device, path))
-            .collect()
-    }
-}
-
 /// The server lost a file only the phone and the tablet had. The removal keeps
 /// it out of the new history and names it. A second removal builds its history
 /// from the first and names nothing, so a tablet that was away for both takes
@@ -252,6 +224,7 @@ fn a_removed_devices_change_naming_an_unread_one_does_not_count_as_seen() {
         device_name: "Phone".into(),
         upserts: BTreeMap::new(),
         deletes: Vec::new(),
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     let session = w.session(1);

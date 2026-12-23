@@ -101,7 +101,7 @@ fn a_summary_that_only_names_a_change_does_not_count_as_having_seen_it() {
         ]),
         files,
         roster,
-        kept_earlier: Vec::new(),
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     w.send_by_hand(
@@ -319,6 +319,7 @@ fn a_file_the_removed_device_never_sent_does_not_stop_sync_for_good() {
             },
         )]),
         deletes: Vec::new(),
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     w.send_by_hand(
@@ -494,7 +495,7 @@ fn both_texts_are_kept_once_however_often_it_is_looked_at_again() {
             parents: vec![head],
             files: serde_json::from_value(phone["snapshot"].clone()).expect("files"),
             roster: serde_json::from_value(phone["roster"].clone()).expect("roster"),
-            kept_earlier: Vec::new(),
+            left_out: delu_sync::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         };
         w.send_by_hand(
