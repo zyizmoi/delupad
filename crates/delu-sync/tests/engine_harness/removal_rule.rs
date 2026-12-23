@@ -21,6 +21,10 @@
 //! A restored server lets the removed device in again, and what it writes there
 //! is carried over (limit 7), so I3 does not hold for that.
 //!
+//! The server also loses the content of a stored file now and then. No word
+//! leaves a device that holds it for that; a word only a device since gone had,
+//! in content lost, is not owed.
+//!
 //! What was deleted or cut may come back: a device whose copy the new history
 //! had not seen keeps both. `RULE_FIRST` and `RULE_CASES` run other seeds.
 
@@ -59,6 +63,8 @@ struct Reached {
     unreadable: usize,
     never_sent: usize,
     restores: usize,
+    /// Stored files whose content the server lost.
+    lost: usize,
 }
 
 struct Case {
@@ -90,6 +96,12 @@ struct Case {
     /// Whether a device about to be removed lies, and the server is restored.
     /// The named scenes leave this out too.
     lies: bool,
+    /// Whether the server loses stored files. The named scenes leave this out
+    /// too.
+    loses: bool,
+    /// The words and paths of content the server lost.
+    lost_words: BTreeSet<String>,
+    lost_paths: BTreeSet<String>,
     /// The server as it was before the last removal, while every device that
     /// stays is one it knows.
     before_removal: Option<(usize, MemoryStore)>,
@@ -104,6 +116,19 @@ struct Case {
     taken_items: BTreeSet<usize>,
     taken_notes: BTreeSet<String>,
     log: Vec<String>,
+}
+
+/// The versions a saved state says it was told the server does not hold.
+fn could_not_read(saved: &serde_json::Value) -> delu_sync::manifest::LeftOut {
+    saved["missing"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(path, hash)| {
+            let hash = hash.as_str()?.to_owned();
+            Some((path.clone(), BTreeSet::from([hash])))
+        })
+        .collect()
 }
 
 /// Whether the note at `path` is there, or was put back beside where it was.
@@ -168,6 +193,9 @@ impl Case {
             tokens: 0,
             cuts_words: true,
             lies: true,
+            loses: true,
+            lost_words: BTreeSet::new(),
+            lost_paths: BTreeSet::new(),
             before_removal: None,
             restored_at: usize::MAX,
             let_in: None,
@@ -296,6 +324,53 @@ impl Case {
             .and_then(|saved| serde_json::from_slice::<serde_json::Value>(&saved).ok())
             .and_then(|state| state["manifest_ids"].as_array().map(Vec::len))
             .unwrap_or(0)
+    }
+
+    /// The server loses the content of one file a device holds as it was last
+    /// synced.
+    fn lose(&mut self, reached: &mut Reached) {
+        let d = self.some_here();
+        let saved = self.w.saved_state(d);
+        let files = self.files(d);
+        let held: Vec<(&String, BlobId)> = files
+            .iter()
+            .filter_map(|(path, text)| {
+                let entry = &saved["snapshot"][path];
+                let hash = delu_crypt::content_hash(text.as_bytes()).to_string();
+                let blob = entry["b"][0].as_str()?.parse().ok()?;
+                (entry["h"] == hash.as_str()).then_some((path, blob))
+            })
+            .collect();
+        if held.is_empty() {
+            return;
+        }
+        let (path, blob) = held[self.pick(held.len())];
+        self.w.h.server.lock().unwrap().served.push((blob, None));
+        let words = files[path].split_whitespace();
+        self.lost_words
+            .extend(words.filter(|w| w.ends_with('q')).map(str::to_owned));
+        self.lost_paths.insert(path.clone());
+        self.log
+            .push(format!("the server loses {path} as {d} has it"));
+        reached.lost += 1;
+    }
+
+    /// `d` is gone for good: what it alone held of content the server lost is
+    /// with no device that stays.
+    fn stop_owing_what_is_lost_with(&mut self, d: usize) {
+        let its = self.files(d);
+        let theirs: Vec<_> = self.here().into_iter().map(|i| self.files(i)).collect();
+        let holds = |files: &BTreeMap<String, String>, word: &str| {
+            files.values().any(|text| text.contains(word))
+        };
+        self.words.retain(|word| {
+            theirs.iter().any(|files| holds(files, word))
+                || !(self.lost_words.contains(word) && holds(&its, word))
+        });
+        self.moved.retain(|path| {
+            theirs.iter().any(|files| kept(files, path))
+                || !(self.lost_paths.contains(path) && kept(&its, path))
+        });
     }
 
     /// Takes what left a device off what is owed.
@@ -497,6 +572,7 @@ impl Case {
             if !self.w.enrolled(identity) {
                 self.out[d] = true;
                 self.unsent.remove(&d);
+                self.stop_owing_what_is_lost_with(d);
             }
         }
         // After a restore the removed device may be the only one with what it
@@ -585,7 +661,9 @@ impl Case {
                     parent_hashes,
                     files: serde_json::from_value(saved["snapshot"].clone()).expect("files"),
                     roster: serde_json::from_value(saved["roster"].clone()).expect("roster"),
-                    left_out: delu_sync::manifest::LeftOut::new(),
+                    // It lies about holding the newest change only: what it
+                    // could not read it names, as any device does.
+                    left_out: could_not_read(&saved),
                     extra: serde_json::Map::new(),
                 };
                 // Refused after a removal that did not go through.
@@ -983,6 +1061,10 @@ impl Case {
             self.restore(reached);
             return;
         }
+        if self.loses && self.pick(16) == 0 {
+            self.lose(reached);
+            return;
+        }
         match self.pick(20) {
             0 => {
                 let d = self.some_here();
@@ -1062,11 +1144,11 @@ impl Case {
         self.fail("never settled");
     }
 
-    /// The files a device was told the server does not hold: after a restore
-    /// that left the feeds as they were, a device may name content that is gone.
-    /// Each keeps what it has of such a file (§7.2 "What cannot be read").
+    /// The files a device was told the server does not hold: lost, or named by
+    /// a device after a restore that left the feeds as they were. Each keeps
+    /// what it has of such a file (§7.2 "What cannot be read").
     fn missing(&self) -> BTreeSet<String> {
-        if self.let_in.is_none() {
+        if self.let_in.is_none() && self.lost_paths.is_empty() {
             return BTreeSet::new();
         }
         self.here()
@@ -1207,7 +1289,8 @@ fn a_removal_loses_no_line_however_it_is_shown() {
                 && reached.unreadable > 0
                 && reached.never_sent > 0
                 && reached.restores > 0
-                && reached.merges > 0,
+                && reached.merges > 0
+                && reached.lost > 0,
             "{reached:?}"
         );
     }
@@ -1218,7 +1301,16 @@ fn scene(seed: u64) {
     let mut case = Case::new(seed);
     case.cuts_words = false;
     case.lies = false;
+    case.loses = false;
     case.run(22, &mut Reached::default());
+}
+
+/// The server loses a file, and the device about to be removed, which could
+/// not read it, sends a summary claiming more than it holds. It names what it
+/// could not read, so the remover keeps its copy (§7.2 "What cannot be read").
+#[test]
+fn a_summary_over_a_lost_file_takes_nothing_from_its_holder() {
+    Case::new(125).run(22, &mut Reached::default());
 }
 
 #[test]
