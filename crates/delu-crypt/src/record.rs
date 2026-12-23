@@ -3,17 +3,15 @@
 //! Removing a device starts a new key epoch. The removing device makes a new
 //! vault key and one signed record holding it: the old key sealed under the
 //! new one, the new key wrapped to each device that stays and to the recovery
-//! public key, who was removed, the last changes of those removed that were
-//! there at the removal, the root of the history the removal starts, the hash
-//! of the record before, and a confirmation tag that only a holder of the new
+//! public key, who was removed, the root of the history the removal starts,
+//! the hash of the record before, and a confirmation tag that only a holder of the new
 //! key can make. The server stores the record without reading it.
 //! Bytes:
 //!
 //! ```text
 //! version u8(2) | epoch u16 BE | signer_ed(32) | previous(32) | chain_link(75)
-//! | recovery_wrap(203) | root_count u8(0|1) | (blob_id(16) | sha256(32))*
+//! | recovery_wrap(203) | root_blob_id(16) | root_sha256(32)
 //! | removed_count u16 BE | fingerprint(16)*
-//! | tip_count u16 BE | (fingerprint(16) | blob_id(16) | sha256(32))*
 //! | wrap_count u16 BE | (fingerprint(16) | wrap(203))* | confirm(32)
 //! | signature(64)
 //! ```
@@ -38,7 +36,6 @@ use delu_ports::RandomSource;
 use ed25519_dalek::SigningKey;
 use x25519_dalek::StaticSecret;
 
-use crate::change::ChangeRef;
 use crate::error::Error;
 use crate::hash::{ct_eq, hmac32};
 use crate::ids::{BlobId, VaultId};
@@ -70,7 +67,7 @@ pub struct Recipient {
 }
 
 /// The first manifest of the history a removal starts, named by its id and the
-/// hash of its envelope (as [`ChangeRef::hash`] is), so no other bytes can
+/// hash of its envelope, so no other bytes can
 /// stand in for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HistoryRoot {
@@ -128,8 +125,9 @@ pub fn verify_wrap_key(
 /// Seals the record that starts `epoch` with `new_key`, signed by `signer`.
 ///
 /// ```
-/// use delu_crypt::{KeyRecord, Reader, Recipient, VaultId, VaultKey, generate_signing_key,
-///     generate_wrap_secret, seal_key_record, signing_public_bytes, wrap_public_bytes};
+/// use delu_crypt::{BlobId, HistoryRoot, KeyRecord, Reader, Recipient, VaultId, VaultKey,
+///     generate_signing_key, generate_wrap_secret, seal_key_record, signing_public_bytes,
+///     wrap_public_bytes};
 /// use delu_ports::SequenceRandomSource;
 ///
 /// let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(1024).collect());
@@ -138,9 +136,10 @@ pub fn verify_wrap_key(
 /// let recovery = generate_wrap_secret(&mut rng)?;
 /// let vault = VaultId::from_bytes([4; 16]);
 /// let (old, new) = (VaultKey::from_bytes([1; 32]), VaultKey::from_bytes([2; 32]));
+/// let root = HistoryRoot { blob_id: BlobId::from_bytes([5; 16]), hash: [6; 32] };
 /// let recipient = Recipient { fingerprint: [7; 16], x25519_public: wrap_public_bytes(&stays) };
 /// let bytes = seal_key_record(&mut rng, vault, &signer, &old, &new, 2, [0; 32],
-///     &wrap_public_bytes(&recovery), None, &[recipient], &[[8; 16]], &[])?;
+///     &wrap_public_bytes(&recovery), root, &[recipient], &[[8; 16]])?;
 /// let record = KeyRecord::parse(&bytes)?;
 /// let trusted = [signing_public_bytes(&signer)];
 /// let opened = record.open(vault, 2, &trusted, &old, Reader::Device([7; 16]), &stays)?;
@@ -163,10 +162,9 @@ pub fn seal_key_record<R: RandomSource>(
     epoch: u16,
     previous: [u8; 32],
     recovery_public: &[u8; 32],
-    root: Option<HistoryRoot>,
+    root: HistoryRoot,
     recipients: &[Recipient],
     removed: &[[u8; 16]],
-    tips: &[ChangeRef],
 ) -> Result<Vec<u8>, Error> {
     let count = |len: usize| u16::try_from(len).map_err(|_| Error::LengthOutOfRange);
     let link = seal_key_chain_link(rng, new_key, epoch, previous_key, vault_id)?;
@@ -178,20 +176,11 @@ pub fn seal_key_record<R: RandomSource>(
     out.extend_from_slice(&previous);
     out.extend_from_slice(link.as_bytes());
     out.extend_from_slice(&recovery_wrap);
-    out.push(u8::from(root.is_some()));
-    if let Some(root) = root {
-        out.extend_from_slice(&root.blob_id.as_bytes());
-        out.extend_from_slice(&root.hash);
-    }
+    out.extend_from_slice(&root.blob_id.as_bytes());
+    out.extend_from_slice(&root.hash);
     out.extend_from_slice(&count(removed.len())?.to_be_bytes());
     for fingerprint in removed {
         out.extend_from_slice(fingerprint);
-    }
-    out.extend_from_slice(&count(tips.len())?.to_be_bytes());
-    for tip in tips {
-        out.extend_from_slice(&tip.signer);
-        out.extend_from_slice(&tip.blob_id.as_bytes());
-        out.extend_from_slice(&tip.hash);
     }
     out.extend_from_slice(&count(recipients.len())?.to_be_bytes());
     for recipient in recipients {
@@ -234,9 +223,8 @@ pub struct KeyRecord {
     previous: [u8; 32],
     link: KeyChainLink,
     recovery_wrap: Vec<u8>,
-    root: Option<HistoryRoot>,
+    root: HistoryRoot,
     removed: Vec<[u8; 16]>,
-    tips: Vec<ChangeRef>,
     wraps: Vec<([u8; 16], Vec<u8>)>,
     body: Vec<u8>,
     signature: [u8; SIGNATURE_LEN],
@@ -276,25 +264,13 @@ impl KeyRecord {
         let previous = take_array(&mut rest)?;
         let link = KeyChainLink::parse(take(&mut rest, LINK_LEN)?.to_vec())?;
         let recovery_wrap = take(&mut rest, ROTATION_WRAP_LEN)?.to_vec();
-        let root = match take_array(&mut rest)? {
-            [0] => None,
-            [1] => Some(HistoryRoot {
-                blob_id: BlobId::from_bytes(take_array(&mut rest)?),
-                hash: take_array(&mut rest)?,
-            }),
-            _ => return Err(Error::LengthOutOfRange),
+        let root = HistoryRoot {
+            blob_id: BlobId::from_bytes(take_array(&mut rest)?),
+            hash: take_array(&mut rest)?,
         };
         let mut removed = Vec::new();
         for _ in 0..u16::from_be_bytes(take_array(&mut rest)?) {
             removed.push(take_array(&mut rest)?);
-        }
-        let mut tips = Vec::new();
-        for _ in 0..u16::from_be_bytes(take_array(&mut rest)?) {
-            tips.push(ChangeRef {
-                signer: take_array(&mut rest)?,
-                blob_id: BlobId::from_bytes(take_array(&mut rest)?),
-                hash: take_array(&mut rest)?,
-            });
         }
         let mut wraps = Vec::new();
         for _ in 0..u16::from_be_bytes(take_array(&mut rest)?) {
@@ -313,7 +289,6 @@ impl KeyRecord {
             recovery_wrap,
             root,
             removed,
-            tips,
             wraps,
             body: body.to_vec(),
             signature,
@@ -338,25 +313,24 @@ impl KeyRecord {
         &self.link
     }
 
-    /// The root of the history this record starts, if it names one. Believed
-    /// only from a record that [`KeyRecord::open`] or
-    /// [`KeyRecord::confirmed_by`] passed.
+    /// The root of the history this record starts. Believed only from a
+    /// record that [`KeyRecord::open`] or [`KeyRecord::confirmed_by`] passed.
     #[must_use]
-    pub const fn root(&self) -> Option<&HistoryRoot> {
-        self.root.as_ref()
+    pub const fn root(&self) -> &HistoryRoot {
+        &self.root
+    }
+
+    /// The fingerprint of the device that signed the record: the one whose
+    /// signature the root must carry.
+    #[must_use]
+    pub fn signer(&self) -> [u8; 16] {
+        device_fingerprint(&self.signer)
     }
 
     /// The fingerprints of the devices this record removed.
     #[must_use]
     pub fn removed(&self) -> &[[u8; 16]] {
         &self.removed
-    }
-
-    /// The last changes of the removed devices that count: theirs built on
-    /// by these, and these.
-    #[must_use]
-    pub fn tips(&self) -> &[ChangeRef] {
-        &self.tips
     }
 
     /// The fingerprints the new key is wrapped to, and the signer's: the
@@ -465,19 +439,16 @@ mod tests {
             2,
             [0; 32],
             &wrap_public_bytes(&recovery),
-            None,
+            HistoryRoot {
+                blob_id: BlobId::from_bytes([11; 16]),
+                hash: [12; 32],
+            },
             &[recipient],
             &[[8; 16]],
-            &[ChangeRef {
-                signer: [8; 16],
-                blob_id: BlobId::from_bytes([9; 16]),
-                hash: [10; 32],
-            }],
         )
         .expect("record");
         let record = KeyRecord::parse(&bytes).expect("parse");
         assert_eq!((record.epoch(), record.removed()), (2, &[[8u8; 16]][..]));
-        assert_eq!(record.tips()[0].hash, [10; 32]);
         assert!(record.members().any(|member| member == [7; 16]));
         assert!(record.confirmed_by(vault, &new));
         assert!(

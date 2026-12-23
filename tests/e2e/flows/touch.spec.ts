@@ -1,4 +1,4 @@
-import { named, note, ready, spot, state, tap, words } from '../support/app';
+import { named, note, ready, shows, spot, state, tap, typeToggle, words } from '../support/app';
 import { expect, test } from '../support/test';
 
 // The phone layout, by touch (the "touch" project: 390 x 844).
@@ -54,4 +54,35 @@ test('a note made by touch: a word is held and dragged, undone, and Connections 
   await spot(page, 'gx-panel-sheet', { hit: false });
   await tap(page, 'cx-close');
   await page.waitForFunction(() => window.__delu!.bounds('gx-panel-sheet') === '');
+});
+
+test('a Toggle folded by a tap leaves its file and stays folded after a reload', async ({ page, library }) => {
+  await page.goto('/?debug');
+  await ready(page);
+  await library.mark();
+
+  await spot(page, 'lib-search');
+  await tap(page, 'lib-new');
+  await tap(page, 'gs-close-x');
+  await expect.poll(() => note(page)).toEqual({ title: '', blocks: [''] });
+  await page.keyboard.type('Packing\n');
+  const markdown = await typeToggle(page);
+  await expect.poll(async () => (await state(page)).note).toMatch(/Packing\.md$/);
+  const path = (await state(page)).note;
+  library.touched(path);
+  await expect.poll(() => library.file(path)).toBe(markdown);
+  const bytes = (await library.now()).get(path)!;
+  const same = async () => expect((await library.now()).get(path)!.equals(bytes), 'the file is not written').toBe(true);
+  await expect.poll(() => shows(page, 'folded words')).toBe(true);
+
+  await tap(page, 'toggle-chevron');
+  await expect.poll(() => shows(page, 'folded words')).toBe(false);
+  expect(await shows(page, 'Sources')).toBe(true);
+  await same();
+
+  await page.reload();
+  await ready(page);
+  await words(page, 'below');
+  expect(await shows(page, 'folded words')).toBe(false);
+  await same();
 });

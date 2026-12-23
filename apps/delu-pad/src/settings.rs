@@ -2227,6 +2227,7 @@ fn font_row(
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(px(theme::ui_font()))
                         .child(sample),
                 )

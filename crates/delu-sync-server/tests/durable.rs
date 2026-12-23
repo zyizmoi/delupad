@@ -120,12 +120,12 @@ fn blob_bytes(id: u32, len: usize) -> Vec<u8> {
     out
 }
 
-/// The path and bytes of a snapshot manifest sealed for key epoch 2: at
+/// The path and bytes of a root sealed for key epoch 2: at
 /// epoch 1, a root the server holds back.
 fn root_blob(id: u8) -> (String, Vec<u8>) {
     let blob = BlobId::from_bytes([id; 16]);
     let mut rng = SequenceRandomSource::new(vec![id; 24]);
-    let kind = Kind::SnapshotManifest;
+    let kind = Kind::RootManifest;
     let sealed = seal(&mut rng, &[3; 32], kind, 2, vault(), blob, &[id; 100]).unwrap();
     (path(&format!("/blobs/{blob}")), sealed)
 }
@@ -266,12 +266,16 @@ fn everything_is_there_after_a_kill() {
     let bytes = blob_bytes(1, 1 << 20);
     let put = owner.signed("PUT", &blob_path(1), &bytes, wall_clock());
     assert_eq!(server.send(&put).status, 201);
+    let (root, sealed) = root_blob(2);
+    let held = owner.signed("PUT", &root, &sealed, wall_clock());
+    assert_eq!(server.send(&held).status, 201);
     let body = serde_json::json!({
         "epoch": 2,
         "remove": [second.fingerprint()],
         "keep": [owner.fingerprint()],
         "after": u64::MAX,
         "record": b64_encode(&[9; 40]),
+        "root": root.rsplit('/').next(),
     })
     .to_string();
     let revoke = owner.signed("POST", &path("/epochs"), body.as_bytes(), wall_clock());

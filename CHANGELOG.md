@@ -10,6 +10,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **A screen reader reads your notes.** VoiceOver, TalkBack and the others now get the title
+  and each paragraph, heading, list item, to-do, quote, callout and code block, in order,
+  and can tick a to-do, open or fold a section and put the caret in a block, and the page
+  scrolls along as you read. Tables are read cell by cell for now, and marks and comments are
+  not read yet.
 - **Delu Sync has a way out when it stops for good** (sync is still off in the builds
   given out). Where the server holds a change or key that none of your devices made,
   **Start over…** beside Sync now makes a new synced copy from this device's notes.
@@ -18,13 +23,17 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Changed
 
+- **Removing a device from Delu Sync gives the others a fresh start** (sync is still
+  off in the builds given out). The device you remove it from sends one new list of your
+  library, and nothing the removed device sends afterwards is taken. What you changed or
+  deleted while offline still arrives. Only after a restored or dishonest server can a
+  note show both versions, appear twice or come back after you deleted it; nothing is
+  deleted, and the sync card says so once. Removing a device asks you to update Delupad first if another device runs a
+  newer version.
 - **Delu Sync knows which device made each change** (sync is still off in the builds
-  given out). A device that knows of a removal takes nothing the removed device signs
-  afterwards, even with the server's help, a removed device's deletions do not spread
-  to your notes while what you deleted stays deleted, and syncing stops on a change
-  that no device signed. A new device catches up on a long history far sooner, also on
-  a slow connection. A library synced by a build from source has to be set up again,
-  and the server updated with the app.
+  given out), and syncing stops on a change that no device signed. A new device catches
+  up on a long history far sooner, also on a slow connection. A library synced by a
+  build from source has to be set up again, and the server updated with the app.
 
 - **Copy as Markdown gives the title and the text.** The title is a heading at the top, and
   the note's properties are left behind. A copied selection is still only the selection.
@@ -43,6 +52,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **A fading scrollbar no longer redraws the window many times over.** Each moving thumb
   asked for a new redraw at every paint; it now waits for one, which saves processor time
   and power while you scroll.
+- **Nothing runs off the screen in a few more places.** The dialog that removes Delupad's
+  data, the publish password's Save, find and replace on a phone, long folder paths and the
+  sample question in Getting started, and stacked choices in Settings on a tablet at large
+  text. A long title in search, and a font's sample, now end in "…", and "Quick note" no
+  longer breaks inside a word on a narrow phone.
 
 - **A half-typed title no longer renames the file.** The file is renamed once, when you are done
   with the title: press Enter, tap the text, open another note or leave the app. An empty title
