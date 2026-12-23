@@ -3454,8 +3454,7 @@ impl Workspace {
                                     .min_w_0()
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    // A node of its own: a screen reader reads where the note is.
-                                    .child(gpui::text!(path)),
+                                    .child(path),
                             )
                             .when(self.current.is_some(), |d| {
                                 d.child(
