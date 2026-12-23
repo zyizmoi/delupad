@@ -1,6 +1,7 @@
 //! What a drawn frame must not do, read from GPUI's paint records (vendor patch 0196): no pixels
 //! and no stored numbers, so a new screen is held to the same rules the day it is added.
 
+use super::known::{SCROLLS, SMALLER};
 use gpui::{Bounds, PaintRecord, Painted, Pixels};
 
 /// The least hit area of a control under a finger, on each side (Apple's 44 pt). The design asks
@@ -142,20 +143,23 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
         bottom: frame.size.1,
     };
     // What a cover was painted over is not on the screen: a page under a dialog's scrim.
-    let mut on_top: Vec<&PaintRecord> = Vec::new();
-    for rec in records {
+    let mut drawn: Vec<(usize, &PaintRecord)> = Vec::new();
+    let mut covers: Vec<(usize, Rect)> = Vec::new();
+    for (at, rec) in records.iter().enumerate() {
         if matches!(rec.what, Painted::Cover) {
             let cover = visible(rec, window);
             if !cover.empty() {
-                on_top.retain(|under| {
+                drawn.retain(|(_, under)| {
                     let seen = visible(under, window);
                     seen.empty() || !cover.holds_centre_of(seen)
                 });
+                covers.push((at, cover));
             }
         } else {
-            on_top.push(rec);
+            drawn.push((at, rec));
         }
     }
+    let on_top: Vec<&PaintRecord> = drawn.iter().map(|(_, rec)| *rec).collect();
 
     let theirs = |s: &str| frame.theirs.iter().any(|word| s.contains(word));
     let mut faults = Vec::new();
@@ -170,6 +174,10 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
         let bounds = Rect::of(rec.bounds);
         let in_root = frame.root.is_some_and(|r| rec.path.iter().any(|p| p == r));
         let (across, down) = rec.scrolls;
+        let down = down
+            || SCROLLS
+                .iter()
+                .any(|(name, _)| rec.path.iter().any(|p| p == name));
         if visible(rec, window).empty() {
             // Off the window: a fault only for what the scene opened to be seen.
             if in_root && !across && !down && !bounds.empty() {
@@ -251,7 +259,13 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
             }
             Painted::Control { hit } => {
                 let hit = Rect::of(*hit);
-                if frame.touch && (hit.width() < TOUCH || hit.height() < TOUCH) {
+                let (width, height) = SMALLER
+                    .iter()
+                    .find(|(prefix, ..)| rec.path.iter().any(|p| p.starts_with(prefix)))
+                    .map_or((TOUCH, TOUCH), |&(_, width, height, _)| {
+                        (width - 0.5, height - 0.5)
+                    });
+                if frame.touch && (hit.width() < width || hit.height() < height) {
                     fault(
                         Rule::SmallTarget,
                         format!(
@@ -274,8 +288,8 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
     }
 
     // Two things of a kind side by side must not share space; one inside another is its part.
-    for (i, a) in on_top.iter().enumerate() {
-        for b in &on_top[i + 1..] {
+    for (i, &(first, a)) in drawn.iter().enumerate() {
+        for &(second, b) in &drawn[i + 1..] {
             let slack = match (&a.what, &b.what) {
                 (Painted::Text { .. }, Painted::Text { .. }) => 3.,
                 (Painted::Control { .. }, Painted::Control { .. }) => 1.5,
@@ -286,7 +300,12 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
                 continue;
             }
             let shared = seen_a.meet(seen_b);
-            if shared.width() > 1.5
+            // a menu over part of a line hides that part: the two are not side by side
+            let hidden = covers
+                .iter()
+                .any(|&(at, cover)| at > first && at < second && !cover.meet(shared).empty());
+            if !hidden
+                && shared.width() > 1.5
                 && shared.height() > slack
                 && !Rect::of(a.bounds).holds(Rect::of(b.bounds))
                 && !Rect::of(b.bounds).holds(Rect::of(a.bounds))

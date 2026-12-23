@@ -17,7 +17,27 @@ use gpui::{Context, Entity, VisualTestContext, Window, point, px};
 /// The writer's own words in the test library, long ones: a text holding any of these may be
 /// shortened or broken across lines, the app's own words may not. The temporary library's path
 /// is the writer's too.
-pub(super) const THEIRS: &[&str] = &["municipal", "Municipal", "delu-voice-test", "example.org"];
+pub(super) const THEIRS: &[&str] = &[
+    "municipal",
+    "Municipal",
+    "Parking",
+    "Appendix",
+    "delu-voice-test",
+    "example.org",
+];
+
+/// A file that is not UTF-8, by its name.
+pub(super) const REFUSED: &str = "Municipal ledger exported in Latin-1.md";
+
+pub(super) const MENUS_TITLE: &str = "Municipal menus";
+
+/// What the note's menus open on, short enough that a phone shows all of it at once.
+pub(super) const MENUS_NOTE: &str = r#"<title>Municipal menus</title>
+<p>Cities copy the same parking quota.</p>
+<p>A formula <latex>E=mc^2</latex> and <button action="OpenLink" src="https://example.org">Open</button></p>
+<callout emoji="💡" background-color="light-orange" border-color="orange"><p>Check.</p></callout>
+<ol><li>One</li></ol>
+<pre lang="rust"><code>let spaces = 1200;</code></pre>"#;
 
 pub(super) const TITLE: &str =
     "A much longer argument about the municipal parking quota that every city copies";
@@ -175,7 +195,9 @@ pub(super) fn note_menus() -> Vec<Scene> {
     const PARA: &str = "Cities copy";
     const OBJECTS: &str = "A formula";
     let menu = |name: &str, show: fn(&Ws, &mut VisualTestContext)| {
-        Scene::new(format!("note menu: {name}"), move |ws, cx, _| show(ws, cx)).prose()
+        Scene::new(format!("note menu: {name}"), move |ws, cx, _| show(ws, cx))
+            .library(Library::Menus)
+            .prose()
     };
     vec![
         menu("add", |ws, cx| {
@@ -205,25 +227,25 @@ pub(super) fn note_menus() -> Vec<Scene> {
             select_words(ws, cx, "parking quota");
             on_editor(ws, cx, |e, _, _| e.menu = Some(Menu::TurnInto));
         })
-        .on(On::Wide)
+        .on(On::Desktop)
         .covers(&["tb-turn-menu"]),
         menu("align", |ws, cx| {
             select_words(ws, cx, "parking quota");
             on_editor(ws, cx, |e, _, _| e.menu = Some(Menu::Align));
         })
-        .on(On::Wide)
+        .on(On::Desktop)
         .covers(&["tb-align-menu"]),
         menu("colour", |ws, cx| {
             select_words(ws, cx, "parking quota");
             on_editor(ws, cx, |e, _, _| e.menu = Some(Menu::Color));
         })
-        .on(On::Wide)
+        .on(On::Desktop)
         .covers(&["color-panel"]),
         menu("more", |ws, cx| {
             select_words(ws, cx, "parking quota");
             on_editor(ws, cx, |e, _, _| e.menu = Some(Menu::TbMore));
         })
-        .on(On::Wide)
+        .on(On::Desktop)
         .covers(&["tb-more-menu"]),
         menu("list number", |ws, cx| {
             note_menu(ws, cx, "One", |block| Menu::OrderedNumber {
@@ -240,6 +262,7 @@ pub(super) fn note_menus() -> Vec<Scene> {
                 e.open_link_panel(block, 0..0, false, window, cx);
             });
         })
+        .library(Library::Menus)
         .keyboard()
         .covers(&["link-panel"]),
         Scene::new("note menu: link a selection", |ws, cx, _| {
@@ -248,6 +271,7 @@ pub(super) fn note_menus() -> Vec<Scene> {
                 e.open_link_panel(block, 0..6, true, window, cx);
             });
         })
+        .library(Library::Menus)
         .keyboard()
         .covers(&["link-panel"]),
         menu("code language", |ws, cx| {
@@ -503,6 +527,7 @@ pub(super) fn screens() -> Vec<Scene> {
             draw(cx, ws, size);
             on_ws(ws, cx, |w, _, _| w.folder_page.view_menu = true);
         })
+        .on(On::Wide)
         .covers(&["view-menu"]),
         graph("graph", Mode::Graph),
         graph("graph: tensions", Mode::Tensions),
@@ -553,6 +578,7 @@ pub(super) fn menus() -> Vec<Scene> {
             draw(cx, ws, size);
             on_ws(ws, cx, |w, _, _| w.doc_sub = sub);
         })
+        .root("popover:doc-menu")
         .covers(covers)
     };
     // no catch-all: a new submenu does not compile until a line below shows it
@@ -603,9 +629,10 @@ pub(super) fn menus() -> Vec<Scene> {
         })
         .covers(&["batch-menu"]),
         Scene::new("menu: new", |ws, cx, size| {
+            let id = folder(ws, cx);
             draw(cx, ws, size);
             on_ws(ws, cx, |w, _, cx| {
-                w.set_create_menu(Some((None, point(px(40.), px(120.)), "New".into())), cx);
+                w.set_create_menu(Some((Some(id), point(px(40.), px(120.)), "New".into())), cx);
             });
         })
         .covers(&["create-items"]),
@@ -720,11 +747,12 @@ pub(super) fn dialogs() -> Vec<Scene> {
         })
         .on(On::Wide),
         Scene::new("dialog: file not UTF-8", |ws, cx, _| {
-            let path =
-                std::env::temp_dir().join("municipal-ledger-exported-in-latin-1-encoding.md");
-            std::fs::write(&path, b"\xff\xfe not text").expect("the file");
-            on_ws(ws, cx, |w, _, cx| w.open_refused(&path, cx));
+            on_ws(ws, cx, |w, _, cx| {
+                let path = w.refused.first().map(|f| f.path.clone()).expect("listed");
+                w.open_refused(&path, cx);
+            });
         })
+        .library(Library::Refused)
         .root("dialog-card")
         .covers(&["refused-dialog"]),
         Scene::new("palette", |ws, cx, _| {
@@ -833,7 +861,6 @@ pub(super) const NOT_DRAWN: &[(&str, &str)] = &[
     ("btn-action-list", "opens inside the button settings"),
     ("rm-card-box", "opens from hovering a reminder"),
     ("rm-panel", "opens from a click on a reminder"),
-    ("cd-palette", "opens inside the countdown"),
     ("cd-dialog", "opens from the countdown's menu"),
     ("vim-which-key", "Vim keys are a desktop keyboard's"),
     ("ed-list", "a menu's own scrolling list"),

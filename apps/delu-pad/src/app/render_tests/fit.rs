@@ -14,6 +14,7 @@ mod scenes;
 
 use super::{draw, open_files_prepared};
 use crate::app::Workspace;
+use crate::shared_store::SharedStore;
 use gpui::{
     Bounds, DevicePixels, Entity, Font, FontId, FontMetrics, FontRun, GlyphId, LineLayout,
     PaintRecord, Pixels, PlatformTextSystem, RenderGlyphParams, Size, TestAppContext,
@@ -33,6 +34,8 @@ const SIZES: [(f32, f32); 5] = [
     (820., 1100.),
     (1360., 900.),
 ];
+/// How many controls a failing line names.
+const SHOWN: usize = 4;
 /// The large text a phone's owner can ask for.
 const LARGE: f32 = 1.3;
 /// How much of a phone the on-screen keyboard takes.
@@ -44,12 +47,18 @@ pub(super) enum On {
     Phone,
     /// Tablet and desktop: what a phone draws as something else.
     Wide,
+    /// The pointer's own: a touch screen has something else.
+    Desktop,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Library {
     /// The long note, a folder with a long name, and another note.
     Notes,
+    /// A short note with every block a menu opens on, all of it on a phone's first screen.
+    Menus,
+    /// The long note, and a file that is not UTF-8.
+    Refused,
     Empty,
 }
 
@@ -60,7 +69,7 @@ pub(super) struct Scene {
     name: String,
     on: On,
     library: Library,
-    /// The selector of what the scene is about; a popover's is taken from `covers`.
+    /// A selector the surface may be drawn under besides the ids of `covers`.
     root: Option<&'static str>,
     /// The popovers and dialogs it draws, by id.
     covers: &'static [&'static str],
@@ -111,15 +120,17 @@ impl Scene {
         self.keyboard = true;
         self
     }
-    fn roots(&self) -> Vec<String> {
-        match self.root {
-            Some(root) => vec![root.to_owned()],
-            None => self
-                .covers
-                .iter()
-                .map(|id| format!("popover:{id}"))
-                .collect(),
-        }
+    /// For each thing the scene is about, the selectors it may be drawn under: a popover's
+    /// own, a sheet's (its id), or the scene's `root`.
+    fn roots(&self) -> Vec<Vec<String>> {
+        self.covers
+            .iter()
+            .map(|id| {
+                let mut any = vec![format!("popover:{id}"), (*id).to_owned()];
+                any.extend(self.root.map(str::to_owned));
+                any
+            })
+            .collect()
     }
 }
 
@@ -160,6 +171,7 @@ fn variants(scene: &Scene) -> Vec<Variant> {
         match scene.on {
             On::Phone if !phone => continue,
             On::Wide if phone => continue,
+            On::Desktop if size.0 < 1000. => continue,
             _ => {}
         }
         for large in [false, true] {
@@ -276,7 +288,8 @@ fn in_app<R>(
 
 fn library(kind: Library) -> Vec<(String, String)> {
     match kind {
-        Library::Notes => vec![
+        Library::Menus => vec![("menus.xml".into(), scenes::MENUS_NOTE.into())],
+        Library::Notes | Library::Refused => vec![
             ("quota.xml".into(), scenes::NOTE.into()),
             (
                 format!("{}/Appendix", scenes::FOLDER),
@@ -303,19 +316,32 @@ fn painted(
     crate::delu_mobile::set_keyboard(if v.keyboard { KEYBOARD } else { 0. });
     crate::themes::set_system_text_scale(v.scale());
     in_app(test, fonts.clone(), |cx| {
+        let refused = scene.library == Library::Refused;
         let (ws, cx) = open_files_prepared(cx, &library(scene.library), false, |cx| {
             crate::delu_fonts::load(cx);
             crate::delu_mobile::set_touch_for_test(cx, v.touch());
+            if refused {
+                let dir = cx.global::<SharedStore>().top_folders()[0].2.clone();
+                std::fs::write(dir.join(scenes::REFUSED), b"\xff\xfe not text").expect("the file");
+            }
         });
         cx.update(|window, _| window.debug_set_text_scale(v.scale()));
         crate::theme::set_dark(v.dark);
         ws.update_in(cx, |w, window, cx| {
             let look = if v.dark { "dark" } else { "light" };
-            w.set_pref(|p| p.appearance = look.into(), cx);
+            w.set_pref(
+                |p| {
+                    p.appearance = look.into();
+                    // nothing slides or fades: a frame is how it comes to rest, and no
+                    // animation asks the test's still clock for another
+                    p.motion = "off".into();
+                },
+                cx,
+            );
             let long = w
                 .entries
                 .iter()
-                .find(|e| e.title == scenes::TITLE)
+                .find(|e| e.title == scenes::TITLE || e.title == scenes::MENUS_TITLE)
                 .map(|e| e.id.clone());
             if let Some(id) = long {
                 w.open(&id, window, cx);
@@ -336,101 +362,114 @@ fn painted(
     })
 }
 
-/// One line a fault: every width it shows at, in the first scene that has it.
+/// One line a scene and rule: every width it shows at, and the controls, each in the first
+/// scene that has it.
 fn lines(found: Vec<(&str, String, Fault)>) -> Vec<String> {
     struct Seen {
+        scene: String,
+        labels: Vec<String>,
         what: String,
-        /// Each scene with its widths, in the order found.
-        scenes: Vec<(String, Vec<String>)>,
     }
     let mut by_control: BTreeMap<(Rule, String), Seen> = BTreeMap::new();
     for (scene, label, fault) in found {
         let seen = by_control
             .entry((fault.rule, fault.control))
             .or_insert_with(|| Seen {
+                scene: scene.to_owned(),
+                labels: Vec::new(),
                 what: fault.what,
-                scenes: Vec::new(),
             });
-        match seen.scenes.iter_mut().find(|(name, _)| name == scene) {
-            Some((_, labels)) => {
-                if !labels.contains(&label) {
-                    labels.push(label);
-                }
-            }
-            None => seen.scenes.push((scene.to_owned(), vec![label])),
+        if seen.scene == scene && !seen.labels.contains(&label) {
+            seen.labels.push(label);
         }
     }
-    by_control
+    let mut by_scene: BTreeMap<(String, Rule), (BTreeSet<String>, Vec<String>)> = BTreeMap::new();
+    for ((rule, control), seen) in by_control {
+        let (labels, controls) = by_scene.entry((seen.scene, rule)).or_default();
+        labels.extend(seen.labels);
+        controls.push(format!("{control}: {}", seen.what));
+    }
+    by_scene
         .into_iter()
-        .filter_map(|((_, control), seen)| {
-            let (scene, labels) = seen.scenes.first()?;
-            let more = match seen.scenes.len() - 1 {
+        .map(|((scene, _), (labels, controls))| {
+            let labels: Vec<_> = labels.into_iter().collect();
+            let more = match controls.len().saturating_sub(SHOWN) {
                 0 => String::new(),
-                n => format!(" (and in {n} more scenes)"),
+                n => format!("; and {n} more"),
             };
-            Some(format!(
-                "{scene} @ {} px: {control}: {}{more}",
+            let shown: Vec<_> = controls.into_iter().take(SHOWN).collect();
+            format!(
+                "{scene} @ {} px: {}{more}",
                 labels.join(", "),
-                seen.what
-            ))
+                shown.join("; ")
+            )
         })
         .collect()
 }
 
 fn fit(test: &'static str, scenes: Vec<Scene>) {
+    // `FIT_SCENE=dock cargo nextest run -p delu-pad fit_` draws only the scenes so named
+    let only = std::env::var("FIT_SCENE").unwrap_or_default();
     let fonts = Bundled::new();
     let mut found = Vec::new();
     let mut missing = BTreeSet::new();
-    for scene in &scenes {
-        let roots = scene.roots();
+    let known: Vec<_> = known::KNOWN.iter().filter(|k| k.test == test).collect();
+    let mut used = vec![false; known.len()];
+    for scene in scenes.iter().filter(|s| s.name.contains(&only)) {
+        let wanted = scene.roots();
         for v in variants(scene) {
             // said first, so a panic inside says where it was
             eprintln!("fit: {} @ {}", scene.name, v.label());
+            let began = std::time::Instant::now();
             let records = painted(test, scene, v, &fonts);
-            for root in &roots {
-                if !records.iter().any(|r| r.path.contains(root)) {
-                    missing.insert(format!(
-                        "{} @ {} px: did not draw {root}",
-                        scene.name,
-                        v.label()
-                    ));
+            eprintln!("fit: drawn in {} ms", began.elapsed().as_millis());
+            let mut root = None;
+            for any in &wanted {
+                let drawn = any
+                    .iter()
+                    .find(|name| records.iter().any(|r| r.path.contains(name)));
+                match drawn {
+                    Some(name) => root = root.or(Some(name.as_str())),
+                    None => {
+                        missing.insert(format!(
+                            "{} @ {} px: did not draw {}",
+                            scene.name,
+                            v.label(),
+                            any[0]
+                        ));
+                    }
                 }
             }
             let frame = Frame {
                 size: v.size,
                 keyboard: if v.keyboard { KEYBOARD } else { 0. },
                 touch: v.touch(),
-                root: roots.first().map(String::as_str),
+                root,
                 theirs: scenes::THEIRS,
             };
-            found.extend(
-                check(&records, &frame)
-                    .into_iter()
-                    .map(|fault| (scene.name.as_str(), v.label(), fault)),
-            );
+            for fault in check(&records, &frame) {
+                let excused = known.iter().position(|k| {
+                    scene.name.contains(k.scene)
+                        && fault.control.contains(k.control)
+                        && fault.what.contains(k.what)
+                });
+                match excused {
+                    Some(at) => used[at] = true,
+                    None => found.push((scene.name.as_str(), v.label(), fault)),
+                }
+            }
         }
     }
-    let lines = lines(found);
-    let known: Vec<_> = known::KNOWN.iter().filter(|k| k.test == test).collect();
-    let is = |line: &str, k: &known::Known| line.contains(k.control) && line.contains(k.what);
     let mut report: Vec<String> = missing.into_iter().collect();
-    report.extend(
-        lines
-            .iter()
-            .filter(|line| !known.iter().any(|k| is(line, k)))
-            .cloned(),
-    );
-    report.extend(
-        known
-            .iter()
-            .filter(|k| !lines.iter().any(|line| is(line, k)))
-            .map(|k| {
-                format!(
-                    "known.rs: “{}” no longer has “{}” ({}): take the line out",
-                    k.control, k.what, k.why
-                )
-            }),
-    );
+    report.extend(lines(found));
+    if only.is_empty() {
+        report.extend(known.iter().zip(used).filter(|(_, used)| !used).map(|(k, _)| {
+            format!(
+                "known.rs: nothing in “{}” has “{}” with “{}” any more ({}): take the line out",
+                k.scene, k.control, k.what, k.why
+            )
+        }));
+    }
     assert!(report.is_empty(), "\n{}\n", report.join("\n"));
 }
 
