@@ -2380,17 +2380,7 @@ impl Workspace {
     /// Back chevron when history holds a place to step back to (owner, 12 Dec 2026), the
     /// folder title, the stable Links slot, the reader count and More.
     pub(crate) fn phone_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let folder = self
-            .current
-            .as_deref()
-            .and_then(|id| {
-                self.ancestors(id)
-                    .into_iter()
-                    .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
-                    .map(|e| crate::settings::display_title(&e.title))
-            })
-            .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
-            .unwrap_or_default();
+        let folder = self.crumb_folder().0;
         let chip = self.gx_chip(cx);
         let count = self.reader.comment_count();
         // The count is the phone's status: "nothing to add" is a normal result and shows nothing.

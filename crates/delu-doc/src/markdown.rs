@@ -2680,8 +2680,10 @@ fn preserve(
             && p.para
             && pieces[j - 1].para
             && p.sep == "\n\n"
-            // (after a `\` or two spaces, one line break would be a break in the same paragraph)
+            // (after a `\` or two spaces, one line break would be a break in the same paragraph;
+            // `===` or `--` words right under one would make it a heading)
             && !ends_in_break(&out)
+            && p.text.lines().next().and_then(crate::paste::underline).is_none()
             && (at[j].is_some_and(tight_at)
                 || at[j - 1]
                     .is_some_and(|k| tight_at(k + 1) || (k + 1 == old.len() && tight_at(k))))
@@ -2692,6 +2694,14 @@ fn preserve(
         };
         let written_eol = at[j].map_or(last_eol, eol_before);
         let sep_written = sep.replace('\n', written_eol);
+        // Words that would underline the line above them (`===`, `---`) never keep a gap that
+        // made a heading of it.
+        let underlines = p
+            .text
+            .lines()
+            .next()
+            .and_then(crate::paste::underline)
+            .is_some();
         match (j, at[j]) {
             (0, Some(0)) => {
                 for i in 0..old[0].1.0 {
@@ -2721,7 +2731,7 @@ fn preserve(
                     && pieces[j - 1].list
                     && p.para
                     && at[j].is_some_and(|k| old[k].3 != 0);
-                let keep = if loose && edited {
+                let keep = if loose && (edited || underlines) {
                     false
                 } else if strict {
                     !lazy_para
@@ -5776,6 +5786,154 @@ mod tests {
         assert!(out.starts_with("- [ ] todo\n\n~x~ ~~y~~\n\n\n"), "{out}");
     }
 
+    fn kinds(src: &str) -> Vec<(String, String)> {
+        parse_file(src, "t", None)
+            .blocks
+            .iter()
+            .map(|b| {
+                let kind = match &b.kind {
+                    BlockKind::Heading { level, .. } => format!("h{level}"),
+                    BlockKind::Text => "p".into(),
+                    BlockKind::Divider => "hr".into(),
+                    BlockKind::Bullet => "li".into(),
+                    BlockKind::Quote => "quote".into(),
+                    BlockKind::Table(_) => "table".into(),
+                    BlockKind::Code { .. } => "code".into(),
+                    other => format!("{other:?}"),
+                };
+                (kind, b.text.text.clone())
+            })
+            .collect()
+    }
+
+    fn shape(of: &[(String, String)]) -> Vec<(&str, &str)> {
+        of.iter().map(|(k, t)| (k.as_str(), t.as_str())).collect()
+    }
+
+    #[test]
+    fn setext_headings_are_headings() {
+        for (src, want) in [
+            ("Title\n=====\n", vec![("h1", "Title")]),
+            (
+                "Title\n-----\n\nbody\n",
+                vec![("h2", "Title"), ("p", "body")],
+            ),
+            (
+                "Title\r\n===\r\nbody\r\n",
+                vec![("h1", "Title"), ("p", "body")],
+            ),
+            ("  Title  \n  =  \n", vec![("h1", "Title")]),
+            ("Title\n--\n", vec![("h2", "Title")]),
+            ("# A\nTitle\n===\n", vec![("h1", "A"), ("h1", "Title")]),
+            ("---\nk: v\n---\nTitle\n---\n", vec![("h2", "Title")]),
+            ("One\\\ntwo\n===\n", vec![("h1", "One\ntwo")]),
+        ] {
+            assert_eq!(shape(&kinds(src)), want, "{src:?}");
+        }
+        let quoted = parse_file("> Title\n> ===\n", "t", None);
+        assert!(matches!(
+            quoted.blocks[0].children[0].kind,
+            BlockKind::Heading { level: 1, .. }
+        ));
+    }
+
+    /// What only looks like a setext heading stays what it was.
+    #[test]
+    fn near_setext_headings_stay_what_they_were() {
+        for (src, want) in [
+            // After an empty line a line of dashes is a divider.
+            ("para\n\n---\n", vec![("p", "para"), ("hr", "")]),
+            ("***\n\n---\n", vec![("hr", ""), ("hr", "")]),
+            (
+                "[id]: https://x.y\n---\n",
+                vec![("p", "[id]: https://x.y"), ("hr", "")],
+            ),
+            ("Title\n***\n", vec![("p", "Title"), ("hr", "")]),
+            ("Title\n- - -\n", vec![("p", "Title"), ("hr", "")]),
+            // A line of `=` alone is words.
+            ("===\n", vec![("p", "===")]),
+            ("a\n\n===\n", vec![("p", "a"), ("p", "===")]),
+            ("Title\n    ===\n", vec![("p", "Title"), ("p", "    ===")]),
+            ("Title\n=-=\n", vec![("p", "Title"), ("p", "=-=")]),
+            ("Title\n-\n", vec![("p", "Title"), ("p", "-")]),
+            // Under a list, a table or an open paragraph the line is not a title.
+            ("- item\n---\n", vec![("li", "item"), ("hr", "")]),
+            (
+                "- item\nmore\n---\n",
+                vec![("li", "item"), ("p", "more"), ("hr", "")],
+            ),
+            (
+                "| a | b |\n| - | - |\n---\n",
+                vec![("table", ""), ("hr", "")],
+            ),
+            (
+                "one\ntwo\n---\n",
+                vec![("p", "one"), ("p", "two"), ("hr", "")],
+            ),
+        ] {
+            assert_eq!(shape(&kinds(src)), want, "{src:?}");
+        }
+        for src in ["> a\n===\n", "- item\n  more\n  ---\n"] {
+            let doc = parse_file(src, "t", None);
+            assert!(
+                !doc.blocks[0]
+                    .children
+                    .iter()
+                    .any(|c| matches!(c.kind, BlockKind::Heading { .. })),
+                "{src:?}"
+            );
+        }
+        // Pasted words are not a file.
+        let pasted = crate::paste::markdown_to_blocks("Title\n---", Default::default());
+        assert_eq!(pasted[1].kind, BlockKind::Divider);
+    }
+
+    #[test]
+    fn a_setext_heading_is_written_as_it_was_until_it_is_edited() {
+        let src = "Title\n=====\n\nbody\n\nSub\n-----\nmore\n";
+        assert_eq!(preserved(src, |_| {}), src);
+        assert_eq!(
+            preserved(src, |d| d.blocks[1] = Block::text("changed")),
+            "Title\n=====\n\nchanged\n\nSub\n-----\nmore\n"
+        );
+        assert_eq!(
+            preserved(src, |d| d.blocks[0].text = RichText::plain("New")),
+            "# New\n\nbody\n\nSub\n-----\nmore\n"
+        );
+        assert_eq!(
+            preserved(src, |d| d.blocks[2].text = RichText::plain("Under")),
+            "Title\n=====\n\nbody\n\n## Under\nmore\n"
+        );
+    }
+
+    /// A paragraph with a divider under it is written with an empty line between them,
+    /// so it never reads back as a heading.
+    #[test]
+    fn a_divider_is_never_written_right_under_a_paragraph() {
+        let divider = || Block::new(BlockKind::Divider, RichText::default());
+        let doc = Document {
+            blocks: vec![Block::text("words"), divider()],
+            ..Default::default()
+        };
+        assert_eq!(write_file(&doc, "", None), "words\n\n---\n");
+        // In a file whose lines are tight, a line turned into a divider or typed as `=`s.
+        assert_eq!(
+            preserved("a\nb\nc\n", |d| d.blocks[1] = divider()),
+            "a\n\n---\n\nc\n"
+        );
+        for typed in ["===", "---", "--", "-", "="] {
+            let out = preserved("a\nb\n", |d| d.blocks.insert(1, Block::text(typed)));
+            assert_eq!(
+                kinds(&out)
+                    .iter()
+                    .map(|(k, _)| k.as_str())
+                    .collect::<Vec<_>>(),
+                ["p", "p", "p"],
+                "{typed:?}: {out:?}"
+            );
+        }
+    }
+
     /// Random files and random edits: the saved file always reads back as
     /// the edited document (`preserved` checks), and an untouched one is unchanged.
     #[test]
@@ -5790,6 +5948,9 @@ mod tests {
             "- [x] done",
             "# Head",
             "Setext\n===",
+            "Setext two\n---",
+            "===",
+            "--",
             "para <b>html</b>",
             "__under__ bold",
             "> quote\n> more",
