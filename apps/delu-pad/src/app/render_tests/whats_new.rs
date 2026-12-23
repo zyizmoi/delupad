@@ -180,7 +180,12 @@ fn see_all_opens_the_notes_and_ends_the_card(cx: &mut TestAppContext) {
     click(cx, &ws, "whats-new-see-all");
     faded(cx, &ws, DESK);
     assert!(sheet_open(cx, &ws));
-    assert!(cx.debug_bounds("whats-new-text").is_some());
+    let text = cx.debug_bounds("whats-new-text").expect("the text");
+    // a link is as wide as its words and starts where they do
+    if let Some(link) = cx.debug_bounds("whats-new-link") {
+        assert_eq!(link.left(), text.left() + px(24.));
+        assert!(link.size.width > px(60.), "{link:?}");
+    }
     // the build's own notes, newest first, and five at most
     assert!(cx.debug_bounds("whats-new-version-0").is_some());
     assert!(cx.debug_bounds("whats-new-version-5").is_none());
