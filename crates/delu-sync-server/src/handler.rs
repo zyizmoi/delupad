@@ -222,8 +222,13 @@ pub struct Limits {
     /// Bytes those reads return per vault per minute: what bounds the
     /// traffic. No more than 600 of the largest file blobs.
     pub get_blob_bytes_per_min: u32,
-    /// Changes polls per vault per minute.
+    /// Feed and key record reads per vault per minute. A device reads the
+    /// feed from its start to join and to remove a device, at most 500 rows
+    /// a reply, so a long history has to pass.
     pub changes_per_min: u32,
+    /// Status polls per pairing session per minute. Their callers are not
+    /// signed in.
+    pub pairing_polls_per_min: u32,
     /// Pairing-session creations per vault per minute.
     pub pairings_per_min: u32,
     // Recovery has no core rate limit: unauthenticated callers cannot be
@@ -242,7 +247,8 @@ impl Default for Limits {
             put_per_min: 120,
             get_blob_per_min: 6_000,
             get_blob_bytes_per_min: 1 << 30,
-            changes_per_min: 60,
+            changes_per_min: 600,
+            pairing_polls_per_min: 60,
             pairings_per_min: 10,
             data_envelope_max: 2 * 1024 * 1024,
             manifest_envelope_max: 16 * 1024 * 1024,
@@ -1509,7 +1515,12 @@ fn pairing_join_status<S: Store>(
     // Lookup first (verification N1): only a holder of a live pairing id
     // spends that session's poll budget, never the vault's changes budget.
     let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
-    if !store.pairing_poll_allow(&vault_id, &pairing_id, now_ms, cfg.limits.changes_per_min) {
+    if !store.pairing_poll_allow(
+        &vault_id,
+        &pairing_id,
+        now_ms,
+        cfg.limits.pairing_polls_per_min,
+    ) {
         return Ok(rate_limited(retry_after_secs(now_ms)));
     }
     match record.state {
@@ -1620,7 +1631,12 @@ fn pairing_hello_get<S: Store>(
     // Lookup first, then the session's own poll budget (verification N1,
     // same rule as join-status): never a vault budget, never before lookup.
     let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
-    if !store.pairing_poll_allow(&vault_id, &pairing_id, now_ms, cfg.limits.changes_per_min) {
+    if !store.pairing_poll_allow(
+        &vault_id,
+        &pairing_id,
+        now_ms,
+        cfg.limits.pairing_polls_per_min,
+    ) {
         return Ok(rate_limited(retry_after_secs(now_ms)));
     }
     // Reading does not consume (review M3): the hello stays until a PAKE

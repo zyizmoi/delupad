@@ -218,20 +218,30 @@ A reader checks each signature as the bytes arrive, and counts a manifest when:
 2. its signer has been removed, and one of the changes the removing record names is this manifest or builds on it; else
 3. it was never removed, and the manifest is sealed under the newest key, or no record has been read.
 
-A snapshot is judged once more: a device that had not heard of a removal writes it from all it holds, what the removed device did afterwards included, deletions too. So a snapshot sealed before a removal does not count once it builds on a change that removal refuses. The deltas under it still count, and its writer sends its own work again when it hears.
-
 A removed device never had the newest key, so 3 lets nothing of its through, and 1 and 2 let through what an honest device wrote at any time. A manifest that does not count keeps its place in the graph and says nothing. Writer clocks are never read. The last changes named are the removed device's own, not the graph's heads: an honest device that had not heard may have built on something the removed device wrote after the removal, and a head would then vouch for it.
 
 - **A device offline while another was removed** counts from the record's list, so what it had not sent is sealed again under the new key and published, and what it had sent under the old key still counts.
 - **What the removed device had not sent** stays on it, in its own files, and reaches no other device. It is told it was removed and can no longer sync. Nothing it holds is changed or deleted.
 - **What it had sent** before the removal is named by the record, so it stays. The server refuses a removal made without having read the newest of it.
-- **A change taken before the news** (only from a dishonest server) is not taken back out: the app never removes text from a note unasked. The device sends what it holds as its own signed change, without the refused ones as its parents, and merges the paths they touched as if it had no common history there. So nothing a counted change holds is deleted or replaced on the refused one's word: what the removed device added is passed on, a note it deleted comes back, text it took out of a note is merged back in, both sides of a clash are kept and older text is in History.
 - **A device removed and added again** has new keys. What it wrote under the old ones counts as far as the removal named it.
 - **A new or recovering device** learns who counts from the same records.
 - **Trimmed history.** A snapshot is signed by the device that publishes it and its contents are taken on that device's word; it carries none of the signatures of what it replaced. A device only drops manifests behind a snapshot that counts.
 - **Cost.** 96 bytes a change, one signature to write and one check the first time a manifest is read. No extra request and no new secret.
 
 A change with no signature that holds stops the round: nothing is applied or sent.
+
+#### What a removal takes back
+
+Two functions own this and nothing else decides it: `graph::judge` says whether a manifest counts, and `SyncEngine::keep_what_was_taken` acts on a device that had taken one that no longer does. A round and **Merge and sync** both go through them.
+
+1. A deletion or a cut counts exactly when the manifest that holds it counts. One that does not count deletes nothing, cuts nothing and adds nothing.
+2. A manifest counts for a reader by the key records that reader believes (the three cases above). A device that has not heard of a removal still counts the removed device's changes, and what it signs on top of them counts for everyone.
+3. A snapshot sealed before a removal does not count once it builds on a change that removal refuses: its writer may not have heard, and wrote down all it held. A snapshot only restates its parent, since what a round changes always goes out as a delta first, so nothing its writer did is lost with it.
+4. A reader judges its whole history. Learning of a removal, it first fetches every change its history builds on and no longer holds, since it may have trimmed a refused one away from under a snapshot. By id and kept as they arrive, not from the feed, so the server's read limits only slow it.
+5. Words come back only on a device that took a change before it heard (only a dishonest server does that), and only where what it last synced is what that change said. A file the change deleted comes back. A note is merged against the lines its version shares with the counted one: what the change cut comes back, what it added stays and goes out as this device's own, and what a counted change cut stays cut. Both sides of a clash are kept and older text is in History. Any other file it touched has no base.
+6. Nothing leaves a note because a change stopped counting. So a note the removed device moved is back under its old name and still there under the new one.
+
+A device that joins or recovers has taken nothing before it hears, so only the first four apply to it. A change sent again is judged like any other.
 
 ### 7.3 Envelope
 
@@ -267,7 +277,7 @@ Every authenticated call carries `X-Delu-Device` (a fingerprint), `X-Delu-Timest
 | `GET …/changes?since=&limit=` | The sequenced feed, at most 500 rows |
 | `DELETE /v1/vaults/{id}`, `POST …/cancel-delete` | Soft-delete with a 7-day grace, then purge |
 
-**Limits**, per vault and minute: 120 blob PUTs, 6,000 blob GETs returning at most 1 GiB, 60 feed reads; past one, 429 `rate_limited` with `Retry-After`. A new device reads one small blob for every change there is, so reads are bounded by their bytes, with a count high enough that 10,000 changes take about a minute of waiting and not 17. Storage services limit requests and bytes apart in the same way ([Azure Storage targets](https://learn.microsoft.com/en-us/azure/storage/common/scalability-targets-standard-account)). Each read is still one request, one after another; fetching several in a reply would save the round trips and is left as its own step.
+**Limits**, per vault and minute: 120 blob PUTs, 6,000 blob GETs returning at most 1 GiB, 600 feed reads; past one, 429 `rate_limited` with `Retry-After`. A new device reads one small blob for every change there is, so reads are bounded by their bytes, with a count high enough that 10,000 changes take about a minute of waiting and not 17. Storage services limit requests and bytes apart in the same way ([Azure Storage targets](https://learn.microsoft.com/en-us/azure/storage/common/scalability-targets-standard-account)). A feed reply holds at most 500 rows and a device reads the feed from its start to join and to remove a device, so the feed limit has to pass a long history. Each read is still one request, one after another; fetching several in a reply would save the round trips and is left as its own step.
 
 There is no socket, no log pruning and no server read cache in v1. Replay protection beyond the clock window covers enrol, removal, approve and delete.
 
