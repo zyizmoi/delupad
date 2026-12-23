@@ -227,6 +227,28 @@ fn closing_the_window_ends_the_title(cx: &mut TestAppContext) {
     assert_eq!(text(&dir, "Home.md"), "See [[Report]].\n");
 }
 
+/// The app ended mid-title: the file has its old name, and the next open has the letters.
+#[gpui::test]
+fn letters_typed_before_the_app_was_ended_come_back(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = front(cx, &PLAN);
+    select_title(&ws, cx);
+    cx.simulate_input("Report");
+    pause(cx);
+    // Ended without a word: nothing is left or closed.
+    ws.update(cx, |w, _| {
+        w.editor = None;
+        w.editor_sub = None;
+        w.title_subs.clear();
+        w.current = None;
+    });
+    assert_eq!(names(&dir), ["Home.md", "Plan.md"]);
+    open_note(&ws, cx, "Plan.md");
+    assert_eq!(title(&ws, cx), "Report");
+    assert_eq!(names(&dir), ["Home.md", "Plan.md"], "not renamed at launch");
+    open_note(&ws, cx, "Home.md");
+    assert_eq!(names(&dir), ["Home.md", "Report.md"]);
+}
+
 #[gpui::test]
 fn a_rename_made_outside_the_open_note_stands(cx: &mut TestAppContext) {
     let (ws, cx, dir) = front(cx, &[("Plan", "Body.\n")]);
