@@ -241,6 +241,7 @@ impl World {
             epoch,
             before,
             &recovery_public,
+            None,
             &[],
             &[],
             &[],
