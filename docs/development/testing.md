@@ -2,6 +2,16 @@
 
 How the tests run and how to run only the ones a change can affect.
 
+## Where a test goes
+
+Each thing is tested once, in the first of these that can catch it:
+
+1. **GPUI's own tests** (`#[gpui::test]` and plain Rust tests): everything that does not need a browser or a device.
+2. **Playwright** (`tests/e2e`): only what a real browser adds.
+3. **Appium**: only what a real device adds.
+
+**The fit check** (`apps/delu-pad/src/app/render_tests/fit.rs`) is how layout is tested: every screen, sheet, menu, dialog and toast at 320, 360, 390, 820 and 1360 px, in normal and large text, with the bundled fonts, held to rules (nothing cut off, no label or word cut, no overlap, touch targets of 44 px, buttons clear of the keyboard). A new screen or menu gets a scene in `fit/scenes.rs`; a popover or dialog without one fails a test. A fault let pass is listed with its reason in `fit/known.rs`.
+
 ## Run what a change touches
 
 ```sh

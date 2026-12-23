@@ -238,6 +238,10 @@ proptest.workspace = true
 # editor::text::tests drives the macOS text system directly.
 # A bare repository stands in for the remote in the sync tests.
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# A window-less text system that shapes with the fonts it is given: the fit check
+# (src/app/render_tests/fit.rs), and on Linux the emoji font and system font tests
+# (src/editor/emoji.rs, src/theme.rs).
+gpui_renderer_wgpu = { path = "../../vendor/gpui/crates/gpui_renderer_wgpu" }
 git2 = { version = "0.21", default-features = false }
 # Tests only: signs the fake ID tokens the SIWC fake server hands out.
 ring.workspace = true
@@ -256,10 +260,7 @@ gpui_platform_apple = { path = "../../vendor/gpui/crates/gpui_platform_apple", f
 # The Metal headless renderer for the offscreen pixel captures (src/app/offscreen_capture.rs).
 gpui_platform = { path = "../../vendor/gpui/crates/gpui_platform", features = ["test-support"] }
 
-# A window-less text system for the bundled emoji font test (src/editor/emoji.rs)
-# and the system font test (src/theme.rs).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_renderer_wgpu = { path = "../../vendor/gpui/crates/gpui_renderer_wgpu" }
 gpui_platform_linux = { path = "../../vendor/gpui/crates/gpui_platform_linux" }
 
 [target.'cfg(target_os = "windows")'.dependencies]

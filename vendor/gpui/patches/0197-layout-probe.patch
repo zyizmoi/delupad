@@ -1,0 +1,488 @@
+debug-selectors builds can record what a frame painted (text, controls, covers) for a layout check that reads no pixels
+
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index c2aebbd0a0625190beb51e9b161311fbb81c6f13..940fd7824a0f0c72cdc9b195d4fc231104c892e0 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -2808,6 +2808,20 @@ impl Interactivity {
+                     return ((), element_state);
+                 }
+ 
++                // delu: before the listeners are moved out of `self` below.
++                #[cfg(feature = "debug-selectors")]
++                let paint_scope = window.enter_paint_scope(self.debug_selector.as_deref());
++                #[cfg(feature = "debug-selectors")]
++                {
++                    if hitbox.is_some() {
++                        self.record_painted(&style, bounds, window);
++                    }
++                    window.scroll_paint_scope(
++                        style.overflow.x == Overflow::Scroll,
++                        style.overflow.y == Overflow::Scroll,
++                    );
++                }
++
+                 let mut tab_group = None;
+                 if self.tab_group {
+                     tab_group = self.tab_index;
+@@ -2914,12 +2928,40 @@ impl Interactivity {
+                         });
+                     });
+                 });
++                #[cfg(feature = "debug-selectors")]
++                window.leave_paint_scope(paint_scope);
+ 
+                 ((), element_state)
+             },
+         );
+     }
+ 
++    /// delu: what this element is to a layout check: a cover, a control, both or neither.
++    #[cfg(feature = "debug-selectors")]
++    fn record_painted(&self, style: &Style, bounds: Bounds<Pixels>, window: &mut Window) {
++        if style.opacity.is_some_and(|opacity| opacity <= 0.01) {
++            return;
++        }
++        if self.hitbox_behavior != HitboxBehavior::Normal {
++            window.record_painted(crate::Painted::Cover, bounds);
++        }
++        let clicks = !self.click_listeners.is_empty()
++            || !self.aux_click_listeners.is_empty()
++            || (style.mouse_cursor == Some(crate::CursorStyle::PointingHand)
++                && !self.mouse_down_listeners.is_empty());
++        if clicks {
++            let hit = self.min_hit_area.map_or(bounds, |least| {
++                let size = bounds.size.max(&least);
++                let spare = size - bounds.size;
++                Bounds::new(
++                    bounds.origin - point(spare.width / 2., spare.height / 2.),
++                    size,
++                )
++            });
++            window.record_painted(crate::Painted::Control { hit }, bounds);
++        }
++    }
++
+     #[cfg(debug_assertions)]
+     fn paint_debug_info(
+         &self,
+diff --git a/crates/gpui/src/elements/list.rs b/crates/gpui/src/elements/list.rs
+index e8235a7c767e43f9399e0c6245a3156cba1a324d..3e625a7b32260695adf9079225a308dfb0f32030 100644
+--- a/crates/gpui/src/elements/list.rs
++++ b/crates/gpui/src/elements/list.rs
+@@ -1687,11 +1687,18 @@ impl Element for List {
+             }
+         });
+ 
++        // delu: a row cut by the list's edge is a row scrolled partly out of view.
++        #[cfg(feature = "debug-selectors")]
++        let paint_scope = window.enter_paint_scope(None);
++        #[cfg(feature = "debug-selectors")]
++        window.scroll_paint_scope(false, true);
+         window.with_content_mask(Some(ContentMask { bounds }), |window| {
+             for item in &mut prepaint.layout.item_layouts {
+                 item.element.paint(window, cx);
+             }
+         });
++        #[cfg(feature = "debug-selectors")]
++        window.leave_paint_scope(paint_scope);
+     }
+ }
+ 
+diff --git a/crates/gpui/src/elements/text.rs b/crates/gpui/src/elements/text.rs
+index 641588a40cc2a69eb00ca5a4fed7de753cbad148..b63779a536f61cd70a47b739ec6cfee55bf6cf29 100644
+--- a/crates/gpui/src/elements/text.rs
++++ b/crates/gpui/src/elements/text.rs
+@@ -868,9 +868,21 @@ impl TextLayout {
+     }
+ 
+     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
++        // delu: a layout check reads each line with the text and box it came from.
++        #[cfg(feature = "debug-selectors")]
++        {
++            let bounds = self.0.borrow().as_ref().and_then(|state| state.bounds);
++            if let (Some(scope), Some(bounds)) = (window.paint_scope.as_mut(), bounds) {
++                scope.source = Some((SharedString::from(text.to_owned()), bounds));
++            }
++        }
+         self.paint_lines(TextPaintPass::All, window, cx)
+             .with_context(|| format!("failed to paint {text}"))
+             .unwrap();
++        #[cfg(feature = "debug-selectors")]
++        if let Some(scope) = window.paint_scope.as_mut() {
++            scope.source = None;
++        }
+     }
+ 
+     /// Paints the backgrounds of the text runs without the glyphs, so that callers can paint
+diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
+index 5d20d70e084bfb87c4b4b738b21d4a362497daf0..2c894c1566f5b35ca9290d28cca6514b56e7720e 100644
+--- a/crates/gpui/src/text_system/line.rs
++++ b/crates/gpui/src/text_system/line.rs
+@@ -201,6 +201,8 @@ impl ShapedLine {
+             &mut Window,
+         ),
+     ) -> Result<()> {
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout,
+@@ -230,6 +232,8 @@ impl ShapedLine {
+         window: &mut Window,
+         cx: &mut App,
+     ) -> Result<()> {
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout,
+@@ -258,6 +262,8 @@ impl ShapedLine {
+         window: &mut Window,
+         _cx: &mut App,
+     ) -> Result<usize> {
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout,
+@@ -626,6 +632,8 @@ impl WrappedLine {
+             None => self.layout.wrap_width,
+         };
+ 
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout.unwrapped_layout,
+@@ -663,6 +671,8 @@ impl WrappedLine {
+             Some(bounds) => Some(bounds.size.width),
+             None => self.layout.wrap_width,
+         };
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout.unwrapped_layout,
+@@ -729,6 +739,8 @@ impl WrappedLine {
+             Some(bounds) => Some(bounds.size.width),
+             None => self.layout.wrap_width,
+         };
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout.unwrapped_layout,
+@@ -761,6 +773,8 @@ impl WrappedLine {
+         cx: &mut App,
+     ) -> Result<()> {
+         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout.unwrapped_layout,
+@@ -799,6 +813,8 @@ impl WrappedLine {
+             return Ok(());
+         }
+         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout.unwrapped_layout,
+@@ -838,6 +854,8 @@ impl WrappedLine {
+             return Ok(());
+         }
+         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout.unwrapped_layout,
+@@ -903,6 +921,8 @@ impl WrappedLine {
+         cx: &mut App,
+     ) -> Result<()> {
+         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout.unwrapped_layout,
+@@ -936,6 +956,8 @@ impl WrappedLine {
+         _cx: &mut App,
+     ) -> Result<()> {
+         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
++        #[cfg(feature = "debug-selectors")]
++        name_painted_text(window, &self.text);
+         paint_line(
+             origin,
+             &self.layout.unwrapped_layout,
+@@ -997,6 +1019,73 @@ fn row_step(row_tops: &[Pixels], row_ix: usize, line_height: Pixels) -> Pixels {
+     }
+ }
+ 
++/// delu: the text of the line about to be painted, for [`record_painted_line`].
++#[cfg(feature = "debug-selectors")]
++fn name_painted_text(window: &mut Window, text: &SharedString) {
++    if let Some(scope) = window.paint_scope.as_mut() {
++        scope.text = text.clone();
++    }
++}
++
++/// delu: one [`crate::Painted::Text`]: the widest row's width (trailing spaces left out) and
++/// every row's height.
++#[cfg(feature = "debug-selectors")]
++fn record_painted_line(
++    origin: Point<Pixels>,
++    layout: &LineLayout,
++    line_height: Pixels,
++    align: TextAlign,
++    align_width: Option<Pixels>,
++    wrap_boundaries: &[WrapBoundary],
++    window: &mut Window,
++) {
++    let Some(scope) = window.paint_scope.as_mut() else {
++        return;
++    };
++    let text = std::mem::take(&mut scope.text);
++    let source = scope.source.clone();
++    if text.trim().is_empty() {
++        return;
++    }
++    let glyphs: Vec<_> = layout.runs.iter().flat_map(|run| &run.glyphs).collect();
++    let breaks: Vec<usize> = wrap_boundaries
++        .iter()
++        .filter_map(|b| Some(layout.runs.get(b.run_ix)?.glyphs.get(b.glyph_ix)?.index))
++        .collect();
++    let ink = |at: usize| {
++        glyphs.get(at).is_some_and(|glyph| {
++            text.get(glyph.index..)
++                .and_then(|rest| rest.chars().next())
++                .is_some_and(|c| !c.is_whitespace())
++        })
++    };
++    let x = |at: usize| glyphs.get(at).map_or(layout.width, |glyph| glyph.position.x);
++    let mut width = px(0.);
++    let mut first = 0;
++    let ends = breaks
++        .iter()
++        .map(|at| glyphs.partition_point(|glyph| glyph.index < *at))
++        .chain([glyphs.len()]);
++    for end in ends {
++        if let Some(last) = (first..end).rev().find(|&at| ink(at)) {
++            width = width.max(x(last + 1) - x(first));
++        }
++        first = end;
++    }
++    let spare = align_width.unwrap_or(layout.width) - width;
++    let left = origin.x
++        + match align {
++            TextAlign::Left => px(0.),
++            TextAlign::Center => spare / 2.,
++            TextAlign::Right => spare,
++        };
++    let bounds = Bounds::new(
++        point(left, origin.y),
++        size(width, line_height * (breaks.len() + 1) as f32),
++    );
++    window.record_painted(crate::Painted::Text { text, source, breaks }, bounds);
++}
++
+ fn paint_line(
+     origin: Point<Pixels>,
+     layout: &LineLayout,
+@@ -1020,6 +1109,11 @@ fn paint_line(
+         &mut Window,
+     ),
+ ) -> Result<usize> {
++    // delu: whole lines only; a window of a note's rows is its own text, not a label.
++    #[cfg(feature = "debug-selectors")]
++    if rows.is_none() && transform.is_none() {
++        record_painted_line(origin, layout, line_height, align, align_width, wrap_boundaries, window);
++    }
+     let mut skipped_emoji = 0usize;
+     window.paint_layer(|window| {
+         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index b396d0d96e0fc8d95eb4d80ca6b36322ab68826e..ee2313103c95960fd95f5ad77e7fd61d9c8ceaac 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1088,6 +1088,8 @@ pub(crate) struct Frame {
+     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
+     #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
++    #[cfg(feature = "debug-selectors")]
++    paint_records: Vec<PaintRecord>,
+     #[cfg(any(feature = "inspector", debug_assertions))]
+     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
+     #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -1176,6 +1178,8 @@ impl Frame {
+             debug_bounds: FxHashMap::default(),
+             #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+             debug_bounds_records: Vec::new(),
++            #[cfg(feature = "debug-selectors")]
++            paint_records: Vec::new(),
+ 
+             #[cfg(any(feature = "inspector", debug_assertions))]
+             next_inspector_instance_ids: FxHashMap::default(),
+@@ -1207,6 +1211,8 @@ impl Frame {
+             self.debug_bounds.clear();
+             self.debug_bounds_records.clear();
+         }
++        #[cfg(feature = "debug-selectors")]
++        self.paint_records.clear();
+ 
+         #[cfg(any(feature = "inspector", debug_assertions))]
+         {
+@@ -1603,6 +1609,55 @@ impl WindowGlyphCache {
+     }
+ }
+ 
++/// delu: one thing the last frame painted, for a layout check that reads no pixels
++/// ([`Window::debug_paint_records`]; `debug-selectors` builds only).
++#[cfg(feature = "debug-selectors")]
++#[derive(Clone, Debug)]
++pub struct PaintRecord {
++    /// What was painted.
++    pub what: Painted,
++    /// Where, in window coordinates.
++    pub bounds: Bounds<Pixels>,
++    /// The content mask it was painted under.
++    pub clip: Bounds<Pixels>,
++    /// Whether an element around it scrolls across, and down.
++    pub scrolls: (bool, bool),
++    /// The debug selectors of the elements around it and its own, outermost first.
++    pub path: Vec<String>,
++}
++
++/// delu: the kind of a [`PaintRecord`].
++#[cfg(feature = "debug-selectors")]
++#[derive(Clone, Debug)]
++pub enum Painted {
++    /// One line of text, wrapped or not.
++    Text {
++        /// The text as shaped: after any truncation.
++        text: SharedString,
++        /// The text element it is in: its whole text before truncation, and its box.
++        source: Option<(SharedString, Bounds<Pixels>)>,
++        /// The byte offsets the text wraps at.
++        breaks: Vec<usize>,
++    },
++    /// An element that takes clicks, with the area a press reaches it in.
++    Control {
++        /// Its bounds, grown to its least hit area.
++        hit: Bounds<Pixels>,
++    },
++    /// An element that takes the pointer from what was painted under it.
++    Cover,
++}
++
++/// delu: where painting is, while paint records are on.
++#[cfg(feature = "debug-selectors")]
++#[derive(Default)]
++pub(crate) struct PaintScope {
++    path: Vec<String>,
++    pub(crate) scrolls: (bool, bool),
++    pub(crate) text: SharedString,
++    pub(crate) source: Option<(SharedString, Bounds<Pixels>)>,
++}
++
+ /// Holds the state for a specific window.
+ pub struct Window {
+     pub(crate) handle: AnyWindowHandle,
+@@ -1635,6 +1690,9 @@ pub struct Window {
+     pub(crate) rendered_entity_stack: Vec<EntityId>,
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
++    /// delu: `Some` while frames record what they paint.
++    #[cfg(feature = "debug-selectors")]
++    pub(crate) paint_scope: Option<Box<PaintScope>>,
+     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+     /// The [`TextInputConfiguration`] most recently forwarded to the platform
+@@ -2871,6 +2929,8 @@ impl Window {
+             element_offset_stack: Vec::new(),
+             content_mask_stack: Vec::new(),
+             element_opacity: 1.0,
++            #[cfg(feature = "debug-selectors")]
++            paint_scope: None,
+             requested_autoscroll: None,
+             last_text_input_configuration: None,
+             focused_text_input: None,
+@@ -3783,6 +3843,75 @@ impl Window {
+         &self.rendered_frame.debug_bounds_records
+     }
+ 
++    /// delu: has every frame from now on record what it paints (`debug-selectors` builds only).
++    #[cfg(feature = "debug-selectors")]
++    pub fn debug_record_paint(&mut self) {
++        self.paint_scope = Some(Box::default());
++        self.refresh();
++    }
++
++    /// delu: what the last frame painted, in paint order. A view reused from the frame before
++    /// paints nothing, so [`Window::refresh`] before drawing the frame to read.
++    #[cfg(feature = "debug-selectors")]
++    pub fn debug_paint_records(&self) -> &[PaintRecord] {
++        &self.rendered_frame.paint_records
++    }
++
++    /// delu: the system text size (0182) without a platform that has one.
++    #[cfg(feature = "debug-selectors")]
++    pub fn debug_set_text_scale(&mut self, scale: f32) {
++        self.text_scale = scale;
++        self.refresh();
++    }
++
++    /// delu: records one painted thing under the current content mask; nothing at no opacity.
++    #[cfg(feature = "debug-selectors")]
++    pub(crate) fn record_painted(&mut self, what: Painted, bounds: Bounds<Pixels>) {
++        if self.paint_scope.is_none() || self.element_opacity() <= 0.01 {
++            return;
++        }
++        let clip = self.content_mask().bounds;
++        let Some(scope) = self.paint_scope.as_ref() else {
++            return;
++        };
++        let record = PaintRecord {
++            what,
++            bounds,
++            clip,
++            scrolls: scope.scrolls,
++            path: scope.path.clone(),
++        };
++        self.next_frame.paint_records.push(record);
++    }
++
++    /// delu: enters an element's part of the paint; give the result to
++    /// [`Window::leave_paint_scope`].
++    #[cfg(feature = "debug-selectors")]
++    pub(crate) fn enter_paint_scope(&mut self, selector: Option<&str>) -> (usize, (bool, bool)) {
++        let Some(scope) = self.paint_scope.as_mut() else {
++            return Default::default();
++        };
++        let was = (scope.path.len(), scope.scrolls);
++        scope.path.extend(selector.map(str::to_owned));
++        was
++    }
++
++    /// delu: what is painted from here to the matching leave is inside a scroller.
++    #[cfg(feature = "debug-selectors")]
++    pub(crate) fn scroll_paint_scope(&mut self, across: bool, down: bool) {
++        if let Some(scope) = self.paint_scope.as_mut() {
++            scope.scrolls = (scope.scrolls.0 || across, scope.scrolls.1 || down);
++        }
++    }
++
++    #[cfg(feature = "debug-selectors")]
++    pub(crate) fn leave_paint_scope(&mut self, (path, scrolls): (usize, (bool, bool))) {
++        if let Some(scope) = self.paint_scope.as_mut() {
++            scope.path.truncate(path);
++            scope.scrolls = scrolls;
++        }
++    }
++
+     /// delu: the debug selectors under `position` in the last rendered frame's hit test, nearest
+     /// first, so a probe can say what a tap there would reach (`debug-selectors` builds only).
+     #[cfg(feature = "debug-selectors")]

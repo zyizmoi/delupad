@@ -1088,6 +1088,8 @@ pub(crate) struct Frame {
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+    #[cfg(feature = "debug-selectors")]
+    paint_records: Vec<PaintRecord>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1176,6 +1178,8 @@ impl Frame {
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
             debug_bounds_records: Vec::new(),
+            #[cfg(feature = "debug-selectors")]
+            paint_records: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1207,6 +1211,8 @@ impl Frame {
             self.debug_bounds.clear();
             self.debug_bounds_records.clear();
         }
+        #[cfg(feature = "debug-selectors")]
+        self.paint_records.clear();
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         {
@@ -1603,6 +1609,55 @@ impl WindowGlyphCache {
     }
 }
 
+/// delu: one thing the last frame painted, for a layout check that reads no pixels
+/// ([`Window::debug_paint_records`]; `debug-selectors` builds only).
+#[cfg(feature = "debug-selectors")]
+#[derive(Clone, Debug)]
+pub struct PaintRecord {
+    /// What was painted.
+    pub what: Painted,
+    /// Where, in window coordinates.
+    pub bounds: Bounds<Pixels>,
+    /// The content mask it was painted under.
+    pub clip: Bounds<Pixels>,
+    /// Whether an element around it scrolls across, and down.
+    pub scrolls: (bool, bool),
+    /// The debug selectors of the elements around it and its own, outermost first.
+    pub path: Vec<String>,
+}
+
+/// delu: the kind of a [`PaintRecord`].
+#[cfg(feature = "debug-selectors")]
+#[derive(Clone, Debug)]
+pub enum Painted {
+    /// One line of text, wrapped or not.
+    Text {
+        /// The text as shaped: after any truncation.
+        text: SharedString,
+        /// The text element it is in: its whole text before truncation, and its box.
+        source: Option<(SharedString, Bounds<Pixels>)>,
+        /// The byte offsets the text wraps at.
+        breaks: Vec<usize>,
+    },
+    /// An element that takes clicks, with the area a press reaches it in.
+    Control {
+        /// Its bounds, grown to its least hit area.
+        hit: Bounds<Pixels>,
+    },
+    /// An element that takes the pointer from what was painted under it.
+    Cover,
+}
+
+/// delu: where painting is, while paint records are on.
+#[cfg(feature = "debug-selectors")]
+#[derive(Default)]
+pub(crate) struct PaintScope {
+    path: Vec<String>,
+    pub(crate) scrolls: (bool, bool),
+    pub(crate) text: SharedString,
+    pub(crate) source: Option<(SharedString, Bounds<Pixels>)>,
+}
+
 /// Holds the state for a specific window.
 pub struct Window {
     pub(crate) handle: AnyWindowHandle,
@@ -1635,6 +1690,9 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    /// delu: `Some` while frames record what they paint.
+    #[cfg(feature = "debug-selectors")]
+    pub(crate) paint_scope: Option<Box<PaintScope>>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
@@ -2871,6 +2929,8 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            #[cfg(feature = "debug-selectors")]
+            paint_scope: None,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -3781,6 +3841,75 @@ impl Window {
     #[cfg(feature = "debug-selectors")]
     pub fn debug_bounds_all(&self) -> &[(String, Bounds<Pixels>)] {
         &self.rendered_frame.debug_bounds_records
+    }
+
+    /// delu: has every frame from now on record what it paints (`debug-selectors` builds only).
+    #[cfg(feature = "debug-selectors")]
+    pub fn debug_record_paint(&mut self) {
+        self.paint_scope = Some(Box::default());
+        self.refresh();
+    }
+
+    /// delu: what the last frame painted, in paint order. A view reused from the frame before
+    /// paints nothing, so [`Window::refresh`] before drawing the frame to read.
+    #[cfg(feature = "debug-selectors")]
+    pub fn debug_paint_records(&self) -> &[PaintRecord] {
+        &self.rendered_frame.paint_records
+    }
+
+    /// delu: the system text size (0182) without a platform that has one.
+    #[cfg(feature = "debug-selectors")]
+    pub fn debug_set_text_scale(&mut self, scale: f32) {
+        self.text_scale = scale;
+        self.refresh();
+    }
+
+    /// delu: records one painted thing under the current content mask; nothing at no opacity.
+    #[cfg(feature = "debug-selectors")]
+    pub(crate) fn record_painted(&mut self, what: Painted, bounds: Bounds<Pixels>) {
+        if self.paint_scope.is_none() || self.element_opacity() <= 0.01 {
+            return;
+        }
+        let clip = self.content_mask().bounds;
+        let Some(scope) = self.paint_scope.as_ref() else {
+            return;
+        };
+        let record = PaintRecord {
+            what,
+            bounds,
+            clip,
+            scrolls: scope.scrolls,
+            path: scope.path.clone(),
+        };
+        self.next_frame.paint_records.push(record);
+    }
+
+    /// delu: enters an element's part of the paint; give the result to
+    /// [`Window::leave_paint_scope`].
+    #[cfg(feature = "debug-selectors")]
+    pub(crate) fn enter_paint_scope(&mut self, selector: Option<&str>) -> (usize, (bool, bool)) {
+        let Some(scope) = self.paint_scope.as_mut() else {
+            return Default::default();
+        };
+        let was = (scope.path.len(), scope.scrolls);
+        scope.path.extend(selector.map(str::to_owned));
+        was
+    }
+
+    /// delu: what is painted from here to the matching leave is inside a scroller.
+    #[cfg(feature = "debug-selectors")]
+    pub(crate) fn scroll_paint_scope(&mut self, across: bool, down: bool) {
+        if let Some(scope) = self.paint_scope.as_mut() {
+            scope.scrolls = (scope.scrolls.0 || across, scope.scrolls.1 || down);
+        }
+    }
+
+    #[cfg(feature = "debug-selectors")]
+    pub(crate) fn leave_paint_scope(&mut self, (path, scrolls): (usize, (bool, bool))) {
+        if let Some(scope) = self.paint_scope.as_mut() {
+            scope.path.truncate(path);
+            scope.scrolls = scrolls;
+        }
     }
 
     /// delu: the debug selectors under `position` in the last rendered frame's hit test, nearest
@@ -9185,9 +9314,20 @@ impl Window {
     /// delu: a11y-names — for tests: a screen reader's press on a node.
     #[cfg(any(test, feature = "test-support"))]
     pub fn a11y_press_for_test(&mut self, node: accesskit::NodeId, cx: &mut App) {
+        self.a11y_act_for_test(node, accesskit::Action::Click, cx);
+    }
+
+    /// delu: a11y-nested-nodes — for tests: a screen reader's request of a node.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn a11y_act_for_test(
+        &mut self,
+        node: accesskit::NodeId,
+        action: accesskit::Action,
+        cx: &mut App,
+    ) {
         self.handle_a11y_action(
             accesskit::ActionRequest {
-                action: accesskit::Action::Click,
+                action,
                 target_tree: accesskit::TreeId::ROOT,
                 target_node: node,
                 data: None,

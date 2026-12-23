@@ -825,6 +825,14 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// delu: a11y-nested-nodes — no node is made up for this element or a clickable one inside it.
+    /// For content whose words and presses are told to a screen reader some other way; an element
+    /// with a role of its own keeps its node.
+    fn a11y_bare(mut self) -> Self {
+        self.interactivity().aria.bare = true;
+        self
+    }
+
     /// Assign this element to a group of elements that can be styled together
     fn group(mut self, group: impl Into<SharedString>) -> Self {
         self.interactivity().group = Some(group.into());
@@ -2090,6 +2098,8 @@ impl Element for Div {
             Some(accesskit::Role::GenericContainer) => None,
             Some(role) => Some(role),
             None if self.interactivity.aria.modal => Some(accesskit::Role::Dialog),
+            // delu: a11y-nested-nodes — a bare element gets none made up for it either.
+            None if self.interactivity.aria.bare => None,
             // delu: a11y-names — a clickable element with no role gets a node, which becomes a
             // button if it turns out to have a name (its label, its fallback or the text in it).
             None => self
@@ -2308,6 +2318,8 @@ pub(crate) struct AriaProperties {
     pub(crate) disabled: bool,
     pub(crate) live: Option<accesskit::Live>,
     pub(crate) modal: bool,
+    // delu: a11y-nested-nodes
+    pub(crate) bare: bool,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -2632,11 +2644,17 @@ impl Interactivity {
                                 .field
                                 .as_ref()
                                 .map(|name| window.a11y.nodes.set_field(Some(name.clone())));
+                            // delu: a11y-nested-nodes
+                            let bare = self.aria.bare.then(|| window.a11y.nodes.set_bare(true));
                             let result = window.with_element_opacity(style.opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
                             if let Some(outer) = outer {
                                 window.a11y.nodes.set_field(outer);
+                            }
+                            // delu: a11y-nested-nodes
+                            if let Some(bare) = bare {
+                                window.a11y.nodes.set_bare(bare);
                             }
                             (result, element_state)
                         },
@@ -2790,6 +2808,20 @@ impl Interactivity {
                     return ((), element_state);
                 }
 
+                // delu: before the listeners are moved out of `self` below.
+                #[cfg(feature = "debug-selectors")]
+                let paint_scope = window.enter_paint_scope(self.debug_selector.as_deref());
+                #[cfg(feature = "debug-selectors")]
+                {
+                    if hitbox.is_some() {
+                        self.record_painted(&style, bounds, window);
+                    }
+                    window.scroll_paint_scope(
+                        style.overflow.x == Overflow::Scroll,
+                        style.overflow.y == Overflow::Scroll,
+                    );
+                }
+
                 let mut tab_group = None;
                 if self.tab_group {
                     tab_group = self.tab_index;
@@ -2896,10 +2928,38 @@ impl Interactivity {
                         });
                     });
                 });
+                #[cfg(feature = "debug-selectors")]
+                window.leave_paint_scope(paint_scope);
 
                 ((), element_state)
             },
         );
+    }
+
+    /// delu: what this element is to a layout check: a cover, a control, both or neither.
+    #[cfg(feature = "debug-selectors")]
+    fn record_painted(&self, style: &Style, bounds: Bounds<Pixels>, window: &mut Window) {
+        if style.opacity.is_some_and(|opacity| opacity <= 0.01) {
+            return;
+        }
+        if self.hitbox_behavior != HitboxBehavior::Normal {
+            window.record_painted(crate::Painted::Cover, bounds);
+        }
+        let clicks = !self.click_listeners.is_empty()
+            || !self.aux_click_listeners.is_empty()
+            || (style.mouse_cursor == Some(crate::CursorStyle::PointingHand)
+                && !self.mouse_down_listeners.is_empty());
+        if clicks {
+            let hit = self.min_hit_area.map_or(bounds, |least| {
+                let size = bounds.size.max(&least);
+                let spare = size - bounds.size;
+                Bounds::new(
+                    bounds.origin - point(spare.width / 2., spare.height / 2.),
+                    size,
+                )
+            });
+            window.record_painted(crate::Painted::Control { hit }, bounds);
+        }
     }
 
     #[cfg(debug_assertions)]

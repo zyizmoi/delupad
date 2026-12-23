@@ -1724,45 +1724,58 @@ impl Workspace {
                         .w_full()
                         .min_h(px(28.))
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(12.))
                         .child(
                             div()
                                 .flex_1()
-                                .min_w_0()
+                                .min_w(px(112.))
                                 .text_size(px(13.))
                                 .line_height(px(20.))
                                 .child(title),
                         )
-                        .when(key != default && !recording, |d| {
-                            d.child(
-                                crate::settings::link_button(
-                                    SharedString::from(format!("{id}-reset")),
-                                    tr("恢复默认", "Reset"),
-                                )
-                                .on_click(cx.listener(move |w, _, _, cx| w.reset_shortcut(id, cx))),
-                            )
-                        })
-                        .when(!recording && !key.is_empty(), |d| {
-                            d.child(
-                                clear_button(SharedString::from(format!("{id}-clear"))).on_click(
-                                    cx.listener(move |w, _, _, cx| w.clear_shortcut(id, cx)),
-                                ),
-                            )
-                        })
                         .child(
-                            crate::settings::keycap(
-                                SharedString::from(format!("{id}-key")),
-                                &if recording {
-                                    self.shortcut_strokes.join(" ")
-                                } else {
-                                    key
-                                },
-                                recording,
-                            )
-                            .on_click(cx.listener(
-                                move |w, _, window, cx| w.start_recording(id, window, cx),
-                            )),
+                            div()
+                                .ml_auto()
+                                .flex()
+                                .items_center()
+                                .gap(px(12.))
+                                .when(key != default && !recording, |d| {
+                                    d.child(
+                                        crate::settings::link_button(
+                                            SharedString::from(format!("{id}-reset")),
+                                            tr("恢复默认", "Reset"),
+                                        )
+                                        .on_click(
+                                            cx.listener(move |w, _, _, cx| {
+                                                w.reset_shortcut(id, cx)
+                                            }),
+                                        ),
+                                    )
+                                })
+                                .when(!recording && !key.is_empty(), |d| {
+                                    d.child(
+                                        clear_button(SharedString::from(format!("{id}-clear")))
+                                            .on_click(cx.listener(move |w, _, _, cx| {
+                                                w.clear_shortcut(id, cx)
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    crate::settings::keycap(
+                                        SharedString::from(format!("{id}-key")),
+                                        &if recording {
+                                            self.shortcut_strokes.join(" ")
+                                        } else {
+                                            key
+                                        },
+                                        recording,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |w, _, window, cx| w.start_recording(id, window, cx),
+                                    )),
+                                ),
                         ),
                 )
                 .when(recording, |d| d.child(self.shortcut_recorder(cx)))
