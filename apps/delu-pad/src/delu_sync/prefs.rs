@@ -7,6 +7,7 @@ use std::sync::RwLock;
 use serde::{Deserialize, Serialize};
 
 use super::dsync::DeluStop;
+use super::model::CardLine;
 
 static PREFS: RwLock<Option<SyncPrefs>> = RwLock::new(None);
 
@@ -125,9 +126,8 @@ pub(crate) struct SyncPrefs {
     /// Why Delu Sync waits for the person, until a round works again or they
     /// turn it on or off themselves (`None`: it waits for nothing).
     pub(crate) delu_stop: Option<DeluStop>,
-    /// Notes may have come back after a device was removed: the sync card says so until the
-    /// person closes the line.
-    pub(crate) delu_came_back: bool,
+    /// What the sync card says until the person closes the line (`None`: nothing).
+    pub(crate) delu_line: Option<CardLine>,
 }
 
 impl Default for SyncPrefs {
@@ -164,7 +164,7 @@ impl SyncPrefs {
             delu_consent_pending: 0,
             delu_starting_over: String::new(),
             delu_stop: None,
-            delu_came_back: false,
+            delu_line: None,
         }
     }
 }

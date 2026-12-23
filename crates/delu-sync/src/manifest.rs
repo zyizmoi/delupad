@@ -8,7 +8,7 @@
 //! (§7.4 "unknown fields survive"). An unknown `"v"` is refused here; the
 //! caller (slice 4) owns the stop-pushing banner.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use delu_crypt::{BlobId, ContentHash};
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,10 @@ fn check_version(bytes: &[u8]) -> Result<(), ManifestError> {
     }
     Ok(())
 }
+
+/// The versions left out of a shared list (§7.2): path to the content hashes
+/// no device holding one has merged yet.
+pub type LeftOut = BTreeMap<String, BTreeSet<String>>;
 
 /// One file entry: chunk blob ids (Crockford text, in order), total
 /// plaintext size, and the hex SHA-256 of the full plaintext (§7.4).
@@ -129,6 +133,10 @@ pub struct SnapshotManifest {
     pub files: BTreeMap<String, ManifestEntry>,
     /// Full device roster (the list rotation wraps go to, §7.2).
     pub roster: Vec<RosterEntry>,
+    /// Every version left out of `files` (§7.2). Kept beside it, so that
+    /// deleting a file does not delete the name.
+    #[serde(default, skip_serializing_if = "LeftOut::is_empty")]
+    pub left_out: LeftOut,
     /// Fields this build does not know, preserved verbatim.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -177,6 +185,10 @@ pub struct DeltaManifest {
     pub upserts: BTreeMap<String, ManifestEntry>,
     /// Deleted paths.
     pub deletes: Vec<String>,
+    /// The paths whose left-out versions change: each set replaces the
+    /// path's, and an empty one clears it.
+    #[serde(default, skip_serializing_if = "LeftOut::is_empty")]
+    pub left_out: LeftOut,
     /// Fields this build does not know, preserved verbatim.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -226,6 +238,7 @@ mod tests {
                 scope: "admin".into(),
                 extra: serde_json::Map::new(),
             }],
+            left_out: LeftOut::new(),
             extra: serde_json::Map::new(),
         }
     }
@@ -245,6 +258,17 @@ mod tests {
         let decoded = SnapshotManifest::decode(&manifest.encode()).expect("decode");
         assert_eq!(decoded, manifest);
         assert_eq!(decoded.extra["future_field"]["x"], 1);
+    }
+
+    /// The versions a list left out are read back, and one with none is
+    /// written without the field.
+    #[test]
+    fn left_out_versions_are_kept_and_not_written_when_empty() {
+        let plain = snapshot();
+        assert!(!String::from_utf8_lossy(&plain.encode()).contains("left_out"));
+        let mut root = snapshot();
+        root.left_out = LeftOut::from([("gone.md".into(), BTreeSet::from(["a".into()]))]);
+        assert_eq!(SnapshotManifest::decode(&root.encode()), Ok(root));
     }
 
     #[test]
@@ -282,6 +306,7 @@ mod tests {
             device_name: "Phone".into(),
             upserts: BTreeMap::new(),
             deletes: vec!["old.md".into()],
+            left_out: LeftOut::from([("old.md".into(), BTreeSet::new())]),
             extra: serde_json::Map::new(),
         };
         assert_eq!(DeltaManifest::decode(&delta.encode()), Ok(delta));

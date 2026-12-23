@@ -821,7 +821,7 @@ mod restored_server {
         app.bind(session.vault_id);
         let drawn = |app: &mut App<'_>| {
             draw(app.cx, &app.ws, (1100., 820.));
-            app.cx.debug_bounds("delu-came-back-hide").is_some()
+            app.cx.debug_bounds("delu-line-hide").is_some()
         };
         app.sync();
         assert!(!drawn(&mut app));
@@ -836,9 +836,90 @@ mod restored_server {
         app.sync();
         crate::delu_sync::prefs::forget_for_test();
         assert!(drawn(&mut app));
-        app.press("delu-came-back-hide");
+        app.press("delu-line-hide");
         app.sync();
         assert!(!drawn(&mut app));
+    }
+
+    /// Nothing of the other devices arriving is not "Synced": the card says so
+    /// and offers to start over, rounds go on, and it ends when one reads.
+    #[gpui::test]
+    fn unreadable_changes_are_said_until_one_reads(cx: &mut TestAppContext) {
+        use crate::delu_sync::model::CardLine;
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        fn done(app: &mut App<'_>, nothing_read: bool) -> (Option<DeluFailure>, bool, Status) {
+            let report = delu_sync::engine::RoundReport {
+                unread: nothing_read,
+                nothing_read,
+                ..Default::default()
+            };
+            let at = crate::time::now_ms() / 1000;
+            app.ws
+                .update(app.cx, |w, cx| w.dsync_round_done(Ok(report), at, cx));
+            app.cx.run_until_parked();
+            app.ws.read_with(app.cx, |w, _| {
+                (
+                    w.dsync_stop(),
+                    w.sync.native.delu_stopped,
+                    w.sync.status.clone(),
+                )
+            })
+        }
+        let (why, stopped, status) = done(&mut app, true);
+        assert_eq!(why, Some(DeluFailure::NothingReadable));
+        assert!(!stopped, "rounds go on");
+        let sentence = DeluFailure::NothingReadable.sentence("sync.example.com");
+        assert_eq!(status, Status::Failed(sentence));
+        assert_eq!(crate::delu_sync::prefs::get().delu_line, None, "said once");
+        draw(app.cx, &app.ws, (1100., 820.));
+        assert!(app.cx.debug_bounds("delu-sync-now").is_some());
+        assert!(app.cx.debug_bounds("delu-start-over").is_some());
+
+        let (why, _, status) = done(&mut app, false);
+        assert_eq!(why, None);
+        assert!(matches!(status, Status::Synced(_)), "{status:?}");
+        let left_out = delu_sync::engine::RoundReport {
+            unread: true,
+            ..Default::default()
+        };
+        assert_eq!(CardLine::of(&left_out), Some(CardLine::Unread));
+    }
+
+    #[gpui::test]
+    fn a_newer_line_takes_the_place_of_the_one_on_the_card(cx: &mut TestAppContext) {
+        use crate::delu_sync::model::CardLine;
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        let mut done = |report: delu_sync::engine::RoundReport| {
+            let at = crate::time::now_ms() / 1000;
+            app.ws
+                .update(app.cx, |w, cx| w.dsync_round_done(Ok(report), at, cx));
+            app.cx.run_until_parked();
+            crate::delu_sync::prefs::get().delu_line
+        };
+        let report = |unread, missing: &[&str]| delu_sync::engine::RoundReport {
+            unread,
+            missing: missing.iter().map(|path| (*path).to_owned()).collect(),
+            ..Default::default()
+        };
+        assert_eq!(done(report(true, &[])), Some(CardLine::Unread));
+        // A round with nothing to say leaves it there.
+        assert_eq!(done(report(false, &[])), Some(CardLine::Unread));
+        let one = done(report(false, &["work/Plan.md"])).expect("a line");
+        assert_eq!(
+            one.sentence(),
+            "\u{201c}Plan.md\u{201d} is missing on your sync server, so your copy was left as it is. To send it again, save it on the device that changed it."
+        );
+        let three = done(report(true, &["a.md", "b.md", "c.md"])).expect("a line");
+        assert!(three.sentence().starts_with("3 files are missing"));
     }
 
     #[gpui::test]
@@ -931,17 +1012,17 @@ mod restored_server {
     }
 
     /// Once the server is seen to, "Sync now" tries again: the stop after an
-    /// unchecked key does not wait for a restart.
+    /// unchecked key or copy does not wait for a restart.
     #[gpui::test]
-    fn sync_now_tries_again_after_an_unchecked_key_or_change(cx: &mut TestAppContext) {
+    fn sync_now_tries_again_after_an_unchecked_key_or_copy(cx: &mut TestAppContext) {
         let _serial = serial_guard();
         let mut app = App::open(cx);
         let session = create(&app.http, &app.secrets);
         app.bind(session.vault_id);
         app.sync();
         app.assert_synced();
-        for why in [DeluFailure::UncheckedKey, DeluFailure::UnsignedChange] {
-            // As a round leaves it after a key or a change it could not check.
+        for why in [DeluFailure::UncheckedKey, DeluFailure::RootRefused] {
+            // As a round leaves it after a key or a copy it could not check.
             set_stop(Some(why), &app.root);
             app.ws
                 .update(app.cx, |w, _| w.sync.native.delu_stopped = true);
@@ -1054,7 +1135,7 @@ mod restored_server {
             (
                 500,
                 "internal_error",
-                "The server refused (internal_error).",
+                "Your sync server refused the request (internal_error). Your notes are unchanged. Try again later, or ask whoever runs the server.",
             ),
         ] {
             app.write("Other.md", "a note to delete\n");
@@ -1217,7 +1298,7 @@ mod restored_server {
                 DeluFailure::DamagedState,
                 DeluFailure::Unreachable,
                 DeluFailure::UncheckedKey,
-                DeluFailure::UnsignedChange,
+                DeluFailure::NothingReadable,
                 DeluFailure::LeftOut,
                 DeluFailure::NewSigner,
             ] {
@@ -1270,7 +1351,7 @@ mod restored_server {
         for (why, size, sign) in [
             DeluFailure::ServerFull,
             DeluFailure::UncheckedKey,
-            DeluFailure::UnsignedChange,
+            DeluFailure::NothingReadable,
             DeluFailure::LeftOut,
             DeluFailure::NewSigner,
         ]
@@ -1479,9 +1560,15 @@ mod restored_server {
             session
         }
 
-        /// Leaves a change no device signed on the server.
+        /// Leaves two changes no device signed on the server: after good ones,
+        /// a single one is only left out.
         fn plant_junk(app: &App<'_>, session: &VaultSession) {
-            let id = BlobId::from_bytes([201; 16]);
+            for id in [201, 202] {
+                plant(app, session, BlobId::from_bytes([id; 16]));
+            }
+        }
+
+        fn plant(app: &App<'_>, session: &VaultSession, id: BlobId) {
             let junk = delu_crypt::seal(
                 &mut platform_random(),
                 session.vault_key.as_bytes(),
@@ -1498,12 +1585,12 @@ mod restored_server {
             server.store.commit_blob(&session.vault_id, &id);
         }
 
-        /// A device that junk on the server has stopped for good.
+        /// A device to which nothing but junk has come from the server.
         fn stopped(app: &mut App<'_>) -> VaultSession {
             let session = synced(app);
             plant_junk(app, &session);
             app.sync();
-            assert_eq!(why(app), Some(DeluFailure::UnsignedChange));
+            assert_eq!(why(app), Some(DeluFailure::NothingReadable));
             session
         }
 
@@ -1594,7 +1681,7 @@ mod restored_server {
             plant_junk(&app, &session);
             app.sync();
             app.press("delu-sync-now");
-            assert_eq!(why(&app), Some(DeluFailure::UnsignedChange));
+            assert_eq!(why(&app), Some(DeluFailure::NothingReadable));
             let note = std::fs::read_to_string(app.root.join("Plan.md")).expect("note");
 
             begin(&mut app);
@@ -1714,7 +1801,7 @@ mod restored_server {
             assert!(prefs::get().delu_starting_over.is_empty());
             assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
             app.press("delu-sync-now");
-            assert_eq!(why(&app), Some(DeluFailure::UnsignedChange));
+            assert_eq!(why(&app), Some(DeluFailure::NothingReadable));
         }
 
         #[gpui::test]
@@ -1973,7 +2060,7 @@ mod restored_server {
                 .put(".assets/phone.png", "phone picture")
                 .expect("picture");
             app.sync();
-            assert_eq!(why(&app), Some(DeluFailure::UnsignedChange));
+            assert_eq!(why(&app), Some(DeluFailure::NothingReadable));
 
             begin(&mut app);
             keep_and_finish(&mut app);
