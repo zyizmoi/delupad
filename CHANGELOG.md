@@ -49,6 +49,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **A choice in Connections is saved while the list is still filling.** Passages near the
+  paragraph could arrive as you pressed and push the open menu away, so the press opened another
+  note's card and the choice was lost. What you have open now stays open and in place; what
+  arrives is listed when you are done.
 - **A fading scrollbar no longer redraws the window many times over.** Each moving thumb
   asked for a new redraw at every paint; it now waits for one, which saves processor time
   and power while you scroll.

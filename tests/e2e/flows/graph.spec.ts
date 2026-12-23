@@ -8,7 +8,9 @@ test('confirming a link writes it to the frontmatter and changes nothing else', 
   const other = 'Ideas/Cities/Corner shops are infrastructure';
   library.touched(path);
   await click(page, 'tb-conn');
-  // The similar notes are found on this machine, which takes a while the first time.
+  // The similar notes are found on this machine, which takes a while the first time. The passages
+  // near the paragraph come last, above them, and the dot on Connections says they are in.
+  await spot(page, 'tb-conn-live-dot', { hit: false });
   await click(page, `gx-card-line-${other}.md`);
   await click(page, 'gx-pick-0');
   const confirmed = library.was(path)!.replace('\n---\n', `\nsupports:\n  - "[[${other}]]"\n---\n`);
