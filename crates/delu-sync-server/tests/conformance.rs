@@ -409,6 +409,14 @@ impl<S: TestServer> Harness<S> {
         .unwrap()
     }
 
+    /// Sends a root for `epoch` from `client`, for a removal to name.
+    fn hold_root(&mut self, client: &mut Client, id: u8, epoch: u16) -> BlobId {
+        let blob = BlobId::from_bytes([id; 16]);
+        let sealed = self.seal_blob_at(blob, Kind::RootManifest, epoch, &[id; 8]);
+        assert_eq!(self.put(client, blob, &sealed).status, 201);
+        blob
+    }
+
     fn put(&mut self, client: &mut Client, blob: BlobId, bytes: &[u8]) -> Response {
         let path = self.vpath(&format!("/blobs/{blob}"));
         let req = client.signed_at("PUT", &path, bytes, self.now_ms);
@@ -705,8 +713,9 @@ fn revoke_then_reads_and_writes_stop_impl<S: TestServer>() {
     let _ = &c;
 
     // Revoke B; B's reads and writes stop at once with `revoked`.
+    let root = h.hold_root(&mut a, 200, 2);
     let path = h.vpath("/epochs");
-    let body = epoch_body(2, &[&b]);
+    let body = epoch_body(2, &[&b], root);
     let req = a.signed_at("POST", &path, &body, h.now_ms);
     assert_eq!(h.call(&req).status, 201);
     // Replaying the identical revoke request is refused as replay.
@@ -727,9 +736,9 @@ fn revoke_then_reads_and_writes_stop_impl<S: TestServer>() {
     assert_eq!(h.get_blob(&mut a, blob).body, sealed);
 }
 
-/// The body that removes `devices` and starts `epoch`. The server keeps the
-/// record without reading it.
-fn epoch_body(epoch: u16, devices: &[&Client]) -> Vec<u8> {
+/// The body that removes `devices` and starts `epoch` from `root`. The server
+/// keeps the record without reading it.
+fn epoch_body(epoch: u16, devices: &[&Client], root: BlobId) -> Vec<u8> {
     let remove: Vec<String> = devices
         .iter()
         .map(|d| device_fingerprint_text(&d.ed_pub))
@@ -745,7 +754,13 @@ fn epoch_body(epoch: u16, devices: &[&Client]) -> Vec<u8> {
         &keep,
         u64::MAX,
         &[epoch.to_be_bytes()[1]; 40],
+        root,
     )
+}
+
+/// A root nobody sent, for a removal the server refuses before it looks.
+fn no_root() -> BlobId {
+    BlobId::from_bytes([255; 16])
 }
 
 fn epoch_request(
@@ -754,8 +769,10 @@ fn epoch_request(
     keep: &[String],
     after: u64,
     record: &[u8],
+    root: BlobId,
 ) -> Vec<u8> {
     serde_json::json!({
+        "root": root.to_string(),
         "epoch": epoch,
         "remove": remove,
         "keep": keep,
@@ -792,8 +809,9 @@ fn a_removal_made_from_a_stale_view_is_refused_impl<S: TestServer>() {
     let [own, gone, third] = [&a, &b, &c].map(|d| device_fingerprint_text(&d.ed_pub));
     let remove = [gone];
     let everyone_else = [own.clone(), third];
+    let root = h.hold_root(&mut a, 200, 2);
     let mut ask = |h: &mut Harness<S>, keep: &[String], after: u64| {
-        let body = epoch_request(2, &remove, keep, after, &[2; 40]);
+        let body = epoch_request(2, &remove, keep, after, &[2; 40], root);
         let req = a.signed_at("POST", &path, &body, h.now_ms);
         let resp = h.call(&req);
         (resp.status, error_code(&resp))
@@ -837,7 +855,8 @@ fn a_held_device_can_still_remove_a_device_impl<S: TestServer>() {
     let [first, second] = [&a, &b].map(|d| device_fingerprint_text(&d.ed_pub));
     // The second device gets in first with a removal of the first that the
     // server has to refuse, which holds the first.
-    let body = epoch_request(2, std::slice::from_ref(&first), &[], 0, &[2; 40]);
+    let root = h.hold_root(&mut b, 200, 2);
+    let body = epoch_request(2, std::slice::from_ref(&first), &[], 0, &[2; 40], root);
     let req = b.signed_at("POST", &path, &body, h.now_ms);
     let resp = h.call(&req);
     assert_eq!(
@@ -846,7 +865,8 @@ fn a_held_device_can_still_remove_a_device_impl<S: TestServer>() {
     );
     // Held, the first still removes the second: otherwise the second could
     // hold it every ten minutes and never be removed.
-    let body = epoch_request(2, &[second], &[first], 0, &[2; 40]);
+    let root = h.hold_root(&mut a, 201, 2);
+    let body = epoch_request(2, &[second], &[first], 0, &[2; 40], root);
     let req = a.signed_at("POST", &path, &body, h.now_ms);
     assert_eq!(h.call(&req).status, 201);
     // And it writes again at once: what it sends is looked at, and here turned
@@ -863,10 +883,14 @@ fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestSe
     h.create_open(&mut a);
     let path = h.vpath("/epochs");
     let keep = [device_fingerprint_text(&a.ed_pub)];
+    let mut roots = 0;
     let mut post = |h: &mut Harness<S>, epoch: u16, record: &[u8]| {
         // A device the server never heard of: nothing to enrol first.
         let gone = [b64(&[u8::try_from(epoch).unwrap(); 16])];
-        let body = epoch_request(epoch, &gone, &keep, 0, record);
+        // Each try has its own root, and each removal publishes one.
+        roots += 1;
+        let root = h.hold_root(&mut a, roots, epoch);
+        let body = epoch_request(epoch, &gone, &keep, u64::MAX, record, root);
         assert!(body.len() <= delu_sync_server::adapter_support::body_cap_for("POST", &path));
         let req = a.signed_at("POST", &path, &body, h.now_ms);
         h.now_ms += 60_000;
@@ -875,7 +899,7 @@ fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestSe
     // A record for 512 devices kept, as many removed and their last changes,
     // naming a root.
     let largest =
-        1 + 2 + 32 + 32 + 75 + 203 + 49 + 2 + 512 * 16 + 2 + 512 * 80 + 2 + 512 * 219 + 32 + 64;
+        1 + 2 + 32 + 32 + 75 + 203 + 48 + 2 + 512 * 16 + 2 + 512 * 80 + 2 + 512 * 219 + 32 + 64;
     assert_eq!(post(&mut h, 2, &vec![1; largest]), 201);
     assert_eq!(post(&mut h, 3, &vec![1; 160 * 1024 + 1]), 400);
     for epoch in 3..=20 {
@@ -900,14 +924,6 @@ fn vault_of<S: TestServer>(h: &mut Harness<S>, first: &mut Client, others: &[&Cl
     for other in others {
         enrol(h, first, other);
     }
-}
-
-/// [`epoch_body`] naming `root` as the first manifest of the new history.
-fn rooted_body(epoch: u16, devices: &[&Client], root: BlobId) -> Vec<u8> {
-    let mut body: serde_json::Value =
-        serde_json::from_slice(&epoch_body(epoch, devices)).expect("json");
-    body["root"] = root.to_string().into();
-    body.to_string().into_bytes()
 }
 
 /// What `POST …/epochs` answers: the status and the error code.
@@ -952,7 +968,7 @@ fn a_root_is_held_back_until_the_removal_names_it_impl<S: TestServer>() {
     let (old, _, resp) = put_at(&mut h, &mut a, 80, Kind::Manifest, 1);
     assert_eq!(resp.status, 201);
 
-    let (root, sealed, resp) = put_at(&mut h, &mut a, 81, Kind::SnapshotManifest, 2);
+    let (root, sealed, resp) = put_at(&mut h, &mut a, 81, Kind::RootManifest, 2);
     assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (201, Some(0)));
     // Sent again after a lost answer, it is answered the same.
     let again = h.put(&mut a, root, &sealed);
@@ -972,7 +988,7 @@ fn a_root_is_held_back_until_the_removal_names_it_impl<S: TestServer>() {
     delu_sync_server::push_blob(&mut absent, root, None);
     assert_eq!(h.get_blobs(&mut b, &[root]).body, absent);
 
-    assert_eq!(remove(&mut h, &mut a, &rooted_body(2, &[&b], root)).0, 201);
+    assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[&b], root)).0, 201);
     assert_eq!(feed(&mut h, &mut a), [old.to_string(), root.to_string()]);
     assert_eq!(json(&h.changes(&mut a, "since=0"))["epoch"], 2);
     let read = h.get_blob(&mut a, root);
@@ -993,18 +1009,24 @@ fn a_removal_naming_no_held_root_is_refused_impl<S: TestServer>() {
     let missing = (409, "root_missing".to_owned());
     let never_sent = BlobId::from_bytes([90; 16]);
     let (published, _, _) = put_at(&mut h, &mut a, 91, Kind::SnapshotManifest, 1);
-    // Sealed for the key after the next, or not a manifest: neither is a root.
-    let (too_far, _, _) = put_at(&mut h, &mut a, 92, Kind::SnapshotManifest, 3);
+    // Not sealed as a root: these are history, whatever key they name.
+    let (summary, _, _) = put_at(&mut h, &mut a, 92, Kind::SnapshotManifest, 2);
     let (data, _, _) = put_at(&mut h, &mut a, 93, Kind::DataBlob, 2);
-    let (other_devices, _, _) = put_at(&mut h, &mut c, 94, Kind::SnapshotManifest, 2);
-    for root in [never_sent, published, too_far, data, other_devices] {
+    let (other_devices, _, _) = put_at(&mut h, &mut c, 94, Kind::RootManifest, 2);
+    // A root for any key but the next one is not taken at all.
+    for (id, epoch) in [(99, 1), (100, 3)] {
+        let (_, _, resp) = put_at(&mut h, &mut a, id, Kind::RootManifest, epoch);
+        assert_eq!(error_code(&resp), "stale_epoch");
+    }
+    for root in [never_sent, published, summary, data, other_devices] {
         assert_eq!(
-            remove(&mut h, &mut a, &rooted_body(2, &[&b], root)),
+            remove(&mut h, &mut a, &epoch_body(2, &[&b], root)),
             missing,
             "{root}"
         );
     }
-    let mut body: serde_json::Value = serde_json::from_slice(&epoch_body(2, &[&b])).expect("json");
+    let mut body: serde_json::Value =
+        serde_json::from_slice(&epoch_body(2, &[&b], no_root())).expect("json");
     body["root"] = "not an id".into();
     assert_eq!(
         remove(&mut h, &mut a, body.to_string().as_bytes()),
@@ -1014,9 +1036,9 @@ fn a_removal_naming_no_held_root_is_refused_impl<S: TestServer>() {
     assert_eq!(json(&h.changes(&mut a, "since=0"))["epoch"], 1);
 
     // After a removal, only a manifest for the very next key is taken.
-    let (root, _, _) = put_at(&mut h, &mut a, 95, Kind::SnapshotManifest, 2);
-    assert_eq!(remove(&mut h, &mut a, &rooted_body(2, &[&b], root)).0, 201);
-    for (id, kind, epoch) in [(96, Kind::SnapshotManifest, 4), (97, Kind::DataBlob, 3)] {
+    let (root, _, _) = put_at(&mut h, &mut a, 95, Kind::RootManifest, 2);
+    assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[&b], root)).0, 201);
+    for (id, kind, epoch) in [(96, Kind::RootManifest, 4), (97, Kind::DataBlob, 3)] {
         let (_, _, resp) = put_at(&mut h, &mut a, id, kind, epoch);
         assert_eq!(error_code(&resp), "stale_epoch");
     }
@@ -1024,7 +1046,7 @@ fn a_removal_naming_no_held_root_is_refused_impl<S: TestServer>() {
     let (current, _, resp) = put_at(&mut h, &mut a, 98, Kind::SnapshotManifest, 2);
     assert_eq!(resp.status, 201);
     assert_eq!(
-        remove(&mut h, &mut a, &rooted_body(3, &[&c], current)),
+        remove(&mut h, &mut a, &epoch_body(3, &[&c], current)),
         missing
     );
 }
@@ -1035,20 +1057,28 @@ fn of_two_removals_one_lands_and_the_other_root_is_dropped_impl<S: TestServer>()
     let b = Client::new(2);
     let mut c = Client::new(3);
     vault_of(&mut h, &mut a, &[&b, &c]);
-    let (first, _, _) = put_at(&mut h, &mut a, 100, Kind::SnapshotManifest, 2);
-    let (second, _, _) = put_at(&mut h, &mut c, 101, Kind::SnapshotManifest, 2);
-    assert_eq!(remove(&mut h, &mut a, &rooted_body(2, &[&b], first)).0, 201);
+    let (first, _, _) = put_at(&mut h, &mut a, 100, Kind::RootManifest, 2);
+    let (second, sealed, _) = put_at(&mut h, &mut c, 101, Kind::RootManifest, 2);
+    assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[&b], first)).0, 201);
     assert_eq!(
-        remove(&mut h, &mut c, &rooted_body(2, &[&b], second)),
+        remove(&mut h, &mut c, &epoch_body(2, &[&b], second)),
         (409, "stale_epoch".to_owned())
     );
     assert_eq!(feed(&mut h, &mut c), [first.to_string()]);
     assert_eq!(h.get_blob(&mut c, second).status, 404);
     assert!(h.peek(move |store, vault| store.blob_state(&vault, &second).is_none()));
     assert_eq!(
-        remove(&mut h, &mut c, &rooted_body(3, &[&b], second)),
+        remove(&mut h, &mut c, &epoch_body(3, &[&b], second)),
         (409, "root_missing".to_owned())
     );
+    // Sent again after the refusal it is sealed for the key now current, which
+    // is not the one that sealed it: never into the feed.
+    let again = h.put(&mut c, second, &sealed);
+    assert_eq!(
+        (again.status, error_code(&again).as_str()),
+        (409, "stale_epoch")
+    );
+    assert_eq!(feed(&mut h, &mut c), [first.to_string()]);
 }
 
 /// A root that no removal names does not stay: its device's next one takes
@@ -1058,17 +1088,14 @@ fn a_device_holds_one_root_at_a_time_impl<S: TestServer>() {
     let mut a = Client::new(1);
     let b = Client::new(2);
     vault_of(&mut h, &mut a, &[&b]);
-    let (first, _, _) = put_at(&mut h, &mut a, 110, Kind::SnapshotManifest, 2);
-    let (second, _, _) = put_at(&mut h, &mut a, 111, Kind::SnapshotManifest, 2);
+    let (first, _, _) = put_at(&mut h, &mut a, 110, Kind::RootManifest, 2);
+    let (second, _, _) = put_at(&mut h, &mut a, 111, Kind::RootManifest, 2);
     assert!(h.peek(move |store, vault| store.blob_state(&vault, &first).is_none()));
     assert_eq!(
-        remove(&mut h, &mut a, &rooted_body(2, &[&b], first)),
+        remove(&mut h, &mut a, &epoch_body(2, &[&b], first)),
         (409, "root_missing".to_owned())
     );
-    assert_eq!(
-        remove(&mut h, &mut a, &rooted_body(2, &[&b], second)).0,
-        201
-    );
+    assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[&b], second)).0, 201);
     assert_eq!(feed(&mut h, &mut a), [second.to_string()]);
 }
 
@@ -1080,13 +1107,14 @@ fn a_held_device_can_hold_a_root_back_impl<S: TestServer>() {
     let mut b = Client::new(2);
     vault_of(&mut h, &mut a, &[&b]);
     let first = device_fingerprint_text(&a.ed_pub);
-    let body = epoch_request(2, std::slice::from_ref(&first), &[], 0, &[2; 40]);
+    let theirs = h.hold_root(&mut b, 200, 2);
+    let body = epoch_request(2, std::slice::from_ref(&first), &[], 0, &[2; 40], theirs);
     assert_eq!(remove(&mut h, &mut b, &body).1, "devices_changed");
     let (_, _, resp) = put_at(&mut h, &mut a, 120, Kind::SnapshotManifest, 1);
     assert_eq!(error_code(&resp), "removal_pending");
-    let (root, _, resp) = put_at(&mut h, &mut a, 121, Kind::SnapshotManifest, 2);
+    let (root, _, resp) = put_at(&mut h, &mut a, 121, Kind::RootManifest, 2);
     assert_eq!(resp.status, 201);
-    assert_eq!(remove(&mut h, &mut a, &rooted_body(2, &[&b], root)).0, 201);
+    assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[&b], root)).0, 201);
 }
 
 fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
@@ -1119,10 +1147,10 @@ fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
     let path = h.vpath("/epochs");
     let refused: [(Vec<u8>, u16, &str); 3] = [
         // Not the next epoch.
-        (epoch_body(3, &[&b]), 409, "stale_epoch"),
+        (epoch_body(3, &[&b], no_root()), 409, "stale_epoch"),
         // Removing itself, or nobody.
-        (epoch_body(2, &[&a]), 409, "self_remove"),
-        (epoch_body(2, &[]), 400, "bad_request"),
+        (epoch_body(2, &[&a], no_root()), 409, "self_remove"),
+        (epoch_body(2, &[], no_root()), 400, "bad_request"),
     ];
     for (body, status, code) in refused {
         let req = a.signed_at("POST", &path, &body, h.now_ms);
@@ -1137,7 +1165,9 @@ fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
 
     // A device this server never heard of can be removed with the rest: it
     // may hold the key all the same.
-    let req = a.signed_at("POST", &path, &epoch_body(2, &[&b, &absent]), h.now_ms);
+    let root = h.hold_root(&mut a, 200, 2);
+    let body = epoch_body(2, &[&b, &absent], root);
+    let req = a.signed_at("POST", &path, &body, h.now_ms);
     assert_eq!(h.call(&req).status, 201);
     let got = h.get_blob(&mut b, before);
     assert_eq!((got.status, error_code(&got).as_str()), (403, "revoked"));
@@ -1157,7 +1187,7 @@ fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
         );
     }
     // A second removal built on the old epoch is refused.
-    let req = c.signed_at("POST", &path, &epoch_body(2, &[&a]), h.now_ms);
+    let req = c.signed_at("POST", &path, &epoch_body(2, &[&a], no_root()), h.now_ms);
     assert_eq!(error_code(&h.call(&req)), "stale_epoch");
 
     let listing = h.vpath("/epochs?since=1");
@@ -2183,8 +2213,9 @@ fn revoked_cannot_cancel_or_approve_and_wrong_state_approve_impl<S: TestServer>(
         (409, "invalid_state")
     );
     // Revoke B, then B can neither cancel a deletion nor approve a pairing.
+    let root = h.hold_root(&mut a, 200, 2);
     let path = h.vpath("/epochs");
-    let req = a.signed_at("POST", &path, &epoch_body(2, &[&b]), h.now_ms);
+    let req = a.signed_at("POST", &path, &epoch_body(2, &[&b], root), h.now_ms);
     assert_eq!(h.call(&req).status, 201);
     let vault_path = h.vpath("");
     let req = a.signed_at("DELETE", &vault_path, b"", h.now_ms);

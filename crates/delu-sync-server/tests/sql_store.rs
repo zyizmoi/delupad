@@ -499,12 +499,16 @@ fn a_manifest_still_being_stored_when_the_key_changes_never_joins_the_feed() {
     assert!(h.call_no_flush(&put).status < 300);
     // Its bytes are still on the way to the bucket.
     assert_eq!(h.store.take_staged().len(), 1);
+    let root = BlobId::from_bytes([81; 16]);
+    let held = h.put(&mut a, root, &root_envelope(1));
+    assert_eq!(held.status, 201);
     let body = serde_json::json!({
         "epoch": 2,
         "remove": [device_fingerprint_text(&b.ed_pub)],
         "keep": [device_fingerprint_text(&a.ed_pub)],
         "after": 0,
         "record": b64(&[9; 40]),
+        "root": root.to_string(),
     })
     .to_string()
     .into_bytes();
@@ -520,10 +524,10 @@ fn a_manifest_still_being_stored_when_the_key_changes_never_joins_the_feed() {
     );
 }
 
-/// A snapshot manifest's envelope sealed for key epoch 2: at epoch 1, a root
-/// the server holds back.
+/// A root's envelope sealed for key epoch 2: at epoch 1, one the server holds
+/// back.
 fn root_envelope(payload: u8) -> Vec<u8> {
-    let mut bytes = vec![1, 3, 0, 2];
+    let mut bytes = vec![1, 5, 0, 2];
     bytes.resize(64, payload);
     bytes
 }

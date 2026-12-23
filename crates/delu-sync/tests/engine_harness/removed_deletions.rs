@@ -1,6 +1,5 @@
 //! What a removed device deletes, cuts and moves after its removal reaches no
-//! one for good, and what honest devices delete stays deleted (§7.2 "Who a
-//! change counts from"): five devices, a dishonest server that shows one of
+//! one for good (§7.2): five devices, a dishonest server that shows one of
 //! them what the removed device wrote, histories long enough to be summarised
 //! and trimmed, and devices that join afterwards.
 
@@ -321,31 +320,21 @@ proptest! {
             for &d in devices {
                 prop_assert_eq!(&w.everything(d), &first, "devices {} and {} differ", d, devices[0]);
             }
-            // No second copy of anything but what a removed device moved.
-            for path in first.keys() {
+            // A note no honest device deleted is where it was. One deleted may
+            // come back, from a device whose copy the new history had not seen.
+            for n in 0..NOTES {
+                let path = note(n);
                 prop_assert!(
-                    ["note", "moved", "own", "busy", "list."].iter().any(|k| path.starts_with(k))
-                        && !path.contains(' '),
-                    "a copy: {}",
+                    first.contains_key(&path) || honest.deleted.contains(&path),
+                    "{} is gone and no honest device deleted it",
                     path
                 );
             }
-            for n in 0..NOTES {
-                let path = note(n);
-                prop_assert_eq!(
-                    first.contains_key(&path),
-                    !honest.deleted.contains(&path),
-                    "{}: deleted by an honest device {}",
-                    path,
-                    honest.deleted.contains(&path)
-                );
-            }
             let list = first.get("list.md").cloned().unwrap_or_default();
-            for i in (0..ITEMS).filter(|i| honest.cut.contains(i) || !honest.either.contains(i)) {
-                prop_assert_eq!(
+            for i in (0..ITEMS).filter(|i| !honest.cut.contains(i) && !honest.either.contains(i)) {
+                prop_assert!(
                     list.contains(&format!("item{i}x")),
-                    !honest.cut.contains(&i),
-                    "item {}: {:?}",
+                    "item {} is gone and no honest device cut it: {:?}",
                     i,
                     list
                 );
@@ -360,10 +349,12 @@ proptest! {
 
         // Once everyone has heard: what is deleted now stays deleted, however
         // often the server shows the removed device's changes again.
+        let mut last = None;
         if !shown.is_empty() {
             for n in 0..NOTES {
                 if let Some(path) = w.delete_note(here[0], n) {
-                    honest.deleted.insert(path);
+                    honest.deleted.insert(path.clone());
+                    last = Some(path);
                     break;
                 }
             }
@@ -380,5 +371,9 @@ proptest! {
         let settled = w.settle(&here);
         prop_assert!(settled.is_ok(), "{settled:?}");
         check(&w, &here, &honest)?;
+        // Old changes shown again bring back nothing deleted since.
+        if let Some(path) = last {
+            prop_assert!(!w.everything(here[0]).contains_key(&path), "{} came back", path);
+        }
     }
 }

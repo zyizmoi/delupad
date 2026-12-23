@@ -1433,6 +1433,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_vault_id = String::new();
     p.delu_root = String::new();
     p.delu_vault_origin = String::new();
+    p.delu_came_back = false;
 }
 
 /// Deletes every sync-state key belonging to `vault_id` (cursor, scan,
@@ -2669,7 +2670,7 @@ pub(crate) mod test_server {
                 }
                 if let Some((status, code)) = *refuse_manifests
                     && method == "PUT"
-                    && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3)
+                    && matches!(delu_crypt::parse_header(&request.body), Ok(h) if matches!(h.kind_byte, 2 | 3 | 5))
                 {
                     return Ok(HttpResponse {
                         status,
