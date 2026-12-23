@@ -2294,7 +2294,10 @@ mod tests {
         fn no_stylesheet_panics_the_theme_reader(
             pieces in proptest::collection::vec(proptest::sample::select(CSS_PIECES), 0..60),
         ) {
-            let _ = super::parse(&pieces.concat(), &[]);
+            // Only an unknown base is refused; everything else is read, with warnings.
+            if let Err(e) = super::parse(&pieces.concat(), &[]) {
+                proptest::prop_assert!(e.starts_with("--theme-base: "), "{}", e);
+            }
         }
     }
 
