@@ -223,7 +223,8 @@ fn apply_plans(
 ) -> Result<(), Error> {
     for plan in plans {
         let copy_path = match &plan.action {
-            PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
+            PlannedAction::ConflictCopy { copy_path, .. }
+            | PlannedAction::SetAside { copy_path } => Some(copy_path.clone()),
             _ => None,
         };
         if let Some(kind) = plan.conflict {
@@ -270,6 +271,15 @@ fn apply_plans(
                 }
                 if let Some((tid, tmode)) = t.get(&plan.path) {
                     out.edits.push(Edit::Put(copy_path.clone(), *tid, *tmode));
+                }
+            }
+            PlannedAction::SetAside { copy_path } => {
+                if let Some((id, m)) = o.get(&plan.path) {
+                    out.edits.push(Edit::Put(copy_path.clone(), *id, *m));
+                }
+                if let Some((id, m)) = t.get(&plan.path) {
+                    out.edits.push(Edit::Put(plan.path.clone(), *id, *m));
+                    out.merged.push(plan.path.clone());
                 }
             }
             PlannedAction::KeepOurs | _ => {}

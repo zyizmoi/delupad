@@ -119,6 +119,12 @@ function envelope(payload) {
   return Buffer.concat([Buffer.from([0, 1]), Buffer.from(payload)]);
 }
 
+// The root of a new history: an envelope header saying kind 5 and the next
+// key epoch. The server holds it back until a removal names it.
+function rootEnvelope(epoch) {
+  return Buffer.concat([Buffer.from([1, 5, 0, epoch]), randomBytes(60)]);
+}
+
 const createBody = Buffer.from(
   JSON.stringify({
     vault_id: vaultId,
@@ -361,6 +367,11 @@ const device2 = new Client();
   );
 }
 {
+  const rootId = encode128(randomBytes(16));
+  const root = rootEnvelope(2);
+  const rootHeaders = creator.signed("PUT", vpath(`/blobs/${rootId}`), root);
+  const held = await call("PUT", vpath(`/blobs/${rootId}`), { headers: rootHeaders, body: root });
+  check("root is held back 201", held.status === 201 && held.json?.seq === 0, JSON.stringify(held.json));
   const body = Buffer.from(
     JSON.stringify({
       epoch: 2,
@@ -368,6 +379,7 @@ const device2 = new Client();
       keep: [creator.fingerprint],
       after: Number.MAX_SAFE_INTEGER,
       record: b64url(randomBytes(40)),
+      root: rootId,
     }),
   );
   const headers = creator.signed("POST", vpath("/epochs"), body);

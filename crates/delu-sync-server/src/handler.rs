@@ -30,7 +30,7 @@
 //!   endpoints) answer `404 not_found` in v1.
 
 use delu_crypt::{
-    BlobId, PairContext, PairingId, VaultId, b64_decode as crypt_b64_decode, b64_encode,
+    BlobId, Kind, PairContext, PairingId, VaultId, b64_decode as crypt_b64_decode, b64_encode,
     canonical_request, device_fingerprint, device_fingerprint_text, parse_fingerprint_text,
     parse_nonce_text, verify_enrolment, verify_request, verify_wrap_signature,
 };
@@ -563,12 +563,12 @@ fn authenticate<S: Store>(
     Ok(Authed { record })
 }
 
-/// Whether an upload is held back as the root of a new history: a manifest
-/// sealed for the key after the current one, `epoch`'s. Only a removal that
-/// names it lets it into the feed.
+/// Whether an upload is held back as the root of a new history: a root sealed
+/// for the key after the current one, `epoch`'s. Only a removal that names it
+/// lets it into the feed.
 fn is_new_root(body: &[u8], epoch: u16) -> bool {
     delu_crypt::parse_header(body).is_ok_and(|header| {
-        is_manifest_kind(header.kind_byte) && epoch.checked_add(1) == Some(header.epoch)
+        header.kind_byte == Kind::RootManifest.byte() && epoch.checked_add(1) == Some(header.epoch)
     })
 }
 
@@ -1145,13 +1145,19 @@ fn handle_inner<S: Store, R: RandomSource>(
             // before.
             let epoch = store.epoch(&vault_id);
             let root = is_new_root(&req.body, epoch);
+            // A root is only ever one to come. One whose removal another beat
+            // says the epoch that is now current, under a key nobody has: it
+            // must never reach the feed, however it is sent again.
+            let out_of_date = kind_byte == Kind::RootManifest.byte()
+                || epoch > 1
+                    && !delu_crypt::parse_header(&req.body)
+                        .is_ok_and(|header| header.epoch == epoch);
             if !root
-                && epoch > 1
+                && out_of_date
                 && !matches!(
                     store.blob_state(&vault_id, &blob_id),
                     Some(BlobState::Stored { .. })
                 )
-                && !delu_crypt::parse_header(&req.body).is_ok_and(|header| header.epoch == epoch)
             {
                 return Err(stale_epoch());
             }
@@ -1431,9 +1437,8 @@ struct EpochBody {
     /// The newest manifest the caller had read when it made the record.
     after: u64,
     /// The first manifest of the new history, which the caller uploaded and
-    /// the server holds back. Optional until the app publishes one.
-    #[serde(default)]
-    root: Option<String>,
+    /// the server holds back.
+    root: String,
 }
 
 /// The most bytes a key record may take: room for [`MAX_REMOVED_AT_ONCE`]
@@ -1504,15 +1509,13 @@ fn start_epoch<S: Store>(
         remove.push(fingerprint);
     }
     // The caller's own, so that no other device chooses what it starts with.
-    if let Some(text) = &parsed.root {
-        let root: BlobId = text.parse().map_err(|_| bad_request())?;
-        if store.held_root(&vault_id, &auth.record.fingerprint) != Some(root) {
-            return Err(ApiError::new(
-                409,
-                "root_missing",
-                "The new copy of the library is not on the server. Try again.",
-            ));
-        }
+    let root: BlobId = parsed.root.parse().map_err(|_| bad_request())?;
+    if store.held_root(&vault_id, &auth.record.fingerprint) != Some(root) {
+        return Err(ApiError::new(
+            409,
+            "root_missing",
+            "The new copy of the library is not on the server. Try again.",
+        ));
     }
     // The caller's view has to be the server's: every device that stays is one
     // it made a wrap for, and it has read every change the removed ones sent.
@@ -1549,11 +1552,9 @@ fn start_epoch<S: Store>(
             .map_err(|_| internal())?;
     }
     // Before the rest are dropped, so that it is not one of them.
-    if parsed.root.is_some() {
-        store
-            .release_root(&vault_id, &auth.record.fingerprint)
-            .ok_or_else(internal)?;
-    }
+    store
+        .release_root(&vault_id, &auth.record.fingerprint)
+        .ok_or_else(internal)?;
     store
         .drop_unsent_manifests(&vault_id)
         .map_err(|_| internal())?;

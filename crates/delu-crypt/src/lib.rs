@@ -40,8 +40,7 @@ mod signing;
 mod slot;
 
 pub use change::{
-    CHANGE_LABEL, CHANGE_TRAILER_LEN, ChangeRef, SignedChange, sign_change, split_change,
-    verify_change,
+    CHANGE_LABEL, CHANGE_TRAILER_LEN, SignedChange, sign_change, split_change, verify_change,
 };
 pub use envelope::{
     ENVELOPE_VERSION, EnvelopeHeader, HEADER_LEN, Kind, NONCE_LEN, OpenedEnvelope, PAD_BUCKET_LEN,

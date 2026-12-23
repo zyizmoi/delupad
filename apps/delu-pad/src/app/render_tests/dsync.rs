@@ -811,6 +811,36 @@ mod restored_server {
         }
     }
 
+    /// The line about notes that may have come back is put up by the round that
+    /// says so, outlasts later rounds and a restart, and goes for good on its ×.
+    #[gpui::test]
+    fn the_line_about_notes_that_came_back_stays_until_closed(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        let drawn = |app: &mut App<'_>| {
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.cx.debug_bounds("delu-came-back-hide").is_some()
+        };
+        app.sync();
+        assert!(!drawn(&mut app));
+        let report = delu_sync::engine::RoundReport {
+            came_back: true,
+            ..Default::default()
+        };
+        let at = crate::time::now_ms() / 1000;
+        app.ws
+            .update(app.cx, |w, cx| w.dsync_round_done(Ok(report), at, cx));
+        app.cx.run_until_parked();
+        app.sync();
+        crate::delu_sync::prefs::forget_for_test();
+        assert!(drawn(&mut app));
+        app.press("delu-came-back-hide");
+        app.sync();
+        assert!(!drawn(&mut app));
+    }
+
     #[gpui::test]
     fn merge_and_sync_carries_on(cx: &mut TestAppContext) {
         let _serial = serial_guard();

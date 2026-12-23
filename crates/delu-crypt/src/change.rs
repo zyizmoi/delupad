@@ -32,18 +32,6 @@ pub const CHANGE_LABEL: &[u8] = b"delu-sync-change-v1";
 /// Bytes a signed manifest is longer than its envelope.
 pub const CHANGE_TRAILER_LEN: usize = 32 + 64;
 
-/// A change named by who signed it, its id and the hash of its envelope, so
-/// no other bytes can stand in for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ChangeRef {
-    /// The fingerprint of the device that signed it.
-    pub signer: [u8; 16],
-    /// The manifest's blob id.
-    pub blob_id: BlobId,
-    /// SHA-256 of its envelope.
-    pub hash: [u8; 32],
-}
-
 /// A stored manifest taken apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignedChange<'a> {
