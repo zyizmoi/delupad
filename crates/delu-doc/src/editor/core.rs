@@ -710,6 +710,9 @@ fn covers(outer: &[Seg], inner: &[Seg]) -> bool {
     outer.len() <= inner.len() && inner.starts_with(outer)
 }
 
+/// See [`Core::address_of`].
+pub type AddressOf = std::rc::Rc<dyn Fn(&InlineKind) -> Option<String>>;
+
 #[derive(Clone)]
 pub struct Core {
     pub doc: Document,
@@ -763,6 +766,9 @@ pub struct Core {
     /// view draws them. Comments are found in the note's text, which the title is not part of,
     /// so words that carry one do not join it.
     pub anchored: Vec<(BlockId, usize)>,
+    /// The address the note's file writes for a file card or a mention. Set by the view,
+    /// which has the library; without it a file is named by its path as held.
+    pub address_of: Option<AddressOf>,
     /// The note is a Markdown file, which cannot keep heading numbers: a number typed on a
     /// heading stays text.
     pub markdown_file: bool,
@@ -1009,6 +1015,7 @@ impl Core {
             notice: None,
             backspace_to_title: false,
             anchored: Vec::new(),
+            address_of: None,
             markdown_file: false,
             split_seam: None,
             typed_in_equation: None,
@@ -6807,13 +6814,13 @@ impl Core {
                 list.insert(i, wrapper);
             }
             k => {
+                if matches!(k, BlockKind::Code { .. }) {
+                    self.words_only(id);
+                }
                 // Turning a block inside a quote/callout into plain text keeps it there.
                 let Some(b) = self.block_mut(id) else { return };
                 if !b.kind.has_text() {
                     return;
-                }
-                if let BlockKind::Code { .. } = k {
-                    b.text = RichText::plain(b.text.plain_text());
                 }
                 // A folded heading hides its section, a code block its code, any other fold just the
                 // children: drop the fold rather than hide or reveal something else.
@@ -6835,6 +6842,105 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// `t` as a code block holds it: words only, with what each chip and link says written
+    /// out ([`crate::markdown::plain_words`]).
+    fn code_words(&self, t: &RichText) -> String {
+        crate::markdown::plain_words(t, &mut |k| self.address(k))
+    }
+
+    fn address(&self, k: &InlineKind) -> Option<String> {
+        self.address_of
+            .as_ref()
+            .and_then(|f| f(k))
+            .or_else(|| match k {
+                InlineKind::File(f) if !f.src.is_empty() => Some(f.src.replace(' ', "%20")),
+                _ => None,
+            })
+    }
+
+    /// The words of block `id` become those a code block holds, the caret staying by its word.
+    fn words_only(&mut self, id: BlockId) {
+        let Some(t) = self.text_of(id).filter(|_| !self.is_code(id)) else {
+            return;
+        };
+        let words = self.code_words(t);
+        let at = |p: Pos| {
+            if p.block != id {
+                return p;
+            }
+            let head = t.slice(0..t.text.floor_char_boundary(p.offset));
+            let offset = words.floor_char_boundary(self.code_words(&head).len());
+            Pos::new(id, offset)
+        };
+        let sel = Selection {
+            anchor: at(self.sel.anchor),
+            head: at(self.sel.head),
+        };
+        if let Some(b) = self.block_mut(id).filter(|b| b.kind.has_text()) {
+            b.text = RichText::plain(words);
+            self.sel = sel;
+        }
+    }
+
+    /// `blocks` pasted into code: their words as lines, two spaces per nesting level, a
+    /// picture, file or divider as its Markdown line. Also returns the blocks Markdown has no
+    /// line for (a countdown and the like), which stay blocks.
+    pub(crate) fn code_lines_of(&self, blocks: &[Block]) -> (String, Vec<Block>) {
+        fn flat(
+            core: &Core,
+            blocks: &[Block],
+            depth: usize,
+            out: &mut Vec<String>,
+            kept: &mut Vec<Block>,
+        ) {
+            let link = |label: &str, src: &str| {
+                let file = InlineKind::File(crate::model::FileBlock {
+                    src_kind: "path".into(),
+                    src: src.into(),
+                    name: label.into(),
+                    view: crate::model::FileView::Card,
+                });
+                match core.address(&file) {
+                    Some(to) => format!("[{label}]({to})"),
+                    None => label.to_owned(),
+                }
+            };
+            for b in blocks {
+                let words = match &b.kind {
+                    k if k.has_text() => Some(core.code_words(&b.text)),
+                    BlockKind::Image { src, caption, .. } => Some(format!(
+                        "!{}",
+                        link(caption.as_deref().unwrap_or_default(), src)
+                    )),
+                    BlockKind::File(f) => Some(link(&f.name, &f.src)),
+                    BlockKind::Divider => Some("---".into()),
+                    BlockKind::Table(t) => {
+                        for (_, _, c) in t.cells() {
+                            flat(core, &c.blocks, depth, out, kept);
+                        }
+                        None
+                    }
+                    k if k.is_container() => None,
+                    _ => {
+                        kept.push(Block {
+                            children: vec![],
+                            ..b.clone()
+                        });
+                        None
+                    }
+                };
+                for line in words.iter().flat_map(|w| w.split('\n')) {
+                    out.push(format!("{}{line}", "  ".repeat(depth)));
+                }
+                let nested = b.kind.has_text() && !b.kind.is_container();
+                flat(core, &b.children, depth + nested as usize, out, kept);
+            }
+        }
+        let (mut lines, mut kept) = (vec![], vec![]);
+        flat(self, blocks, 0, &mut lines, &mut kept);
+        (lines.join("\n"), kept)
     }
 
     pub fn set_align(&mut self, ids: &[BlockId], align: Align) {
@@ -8488,11 +8594,6 @@ impl Core {
             };
             pb.kind = kind;
         } else {
-            if matches!(kind, BlockKind::Code { .. })
-                && let Some(b) = self.block_mut(p.block)
-            {
-                b.text = RichText::plain(b.text.text.clone());
-            }
             self.turn_one(p.block, kind);
         }
         self.normalize();
@@ -9039,14 +9140,24 @@ impl Core {
         }
         let is_plain = |b: &Block| matches!(b.kind, BlockKind::Text) && b.children.is_empty();
         if p.block == TITLE {
-            // Only the first block's text goes into the title; the rest
-            // starts the body.
-            let first = blocks.remove(0);
-            let text = first.text.plain_text().replace('\n', " ");
-            if let Some(t) = self.text_mut(TITLE) {
-                t.insert_plain(p.offset, &text, Marks::default());
+            // The title takes the first line's words when it can hold them whole, as a delete
+            // does. What it cannot, and every line under or after it, starts the body.
+            let first_id = blocks.first().map(|b| b.id)?;
+            let takes = blocks.first().is_some_and(|b| {
+                b.kind.has_text() && self.joins_whole(TITLE, Pos::new(b.id, 0), &b.text)
+            });
+            let mut start = p;
+            if takes {
+                let mut first = blocks.remove(0);
+                let text = title_text(&first.text).text;
+                if let Some(t) = self.text_mut(TITLE) {
+                    t.insert_plain(p.offset, &text, Marks::default());
+                }
+                self.sel = Selection::caret(Pos::new(TITLE, p.offset + text.len()));
+                blocks.splice(0..0, std::mem::take(&mut first.children));
+            } else {
+                start = Pos::new(first_id, 0);
             }
-            self.sel = Selection::caret(Pos::new(TITLE, p.offset + text.len()));
             let mut prev = TITLE;
             for b in blocks {
                 let id = b.id;
@@ -9057,32 +9168,22 @@ impl Core {
                 self.normalize();
                 self.caret_to_end_of(prev);
             }
-            return Some((p, self.sel.head));
+            return Some(self.inserted_selection(start, self.sel.head));
         }
         if self.is_code(p.block) {
-            // Flattened to plain lines, two spaces per nesting level.
-            fn flat(blocks: &[Block], depth: usize, out: &mut Vec<String>) {
-                for b in blocks {
-                    if b.kind.has_text() {
-                        for line in b.text.plain_text().split('\n') {
-                            out.push(format!("{}{line}", "  ".repeat(depth)));
-                        }
-                    }
-                    if let BlockKind::Table(t) = &b.kind {
-                        for (_, _, c) in t.cells() {
-                            flat(&c.blocks, depth, out);
-                        }
-                    }
-                    let nested = b.kind.has_text() && !b.kind.is_container();
-                    flat(&b.children, depth + nested as usize, out);
-                }
-            }
-            let mut lines = vec![];
-            flat(&blocks, 0, &mut lines);
-            let text = lines.join("\n");
+            let (text, kept) = self.code_lines_of(&blocks);
             let t = self.text_mut(p.block)?;
             t.insert_plain(p.offset, &text, Marks::default());
             self.sel = Selection::caret(Pos::new(p.block, p.offset + text.len()));
+            let mut prev = p.block;
+            for b in kept {
+                let id = b.id;
+                self.insert_after(prev, b);
+                prev = id;
+            }
+            if prev != p.block {
+                self.normalize();
+            }
             return Some((p, self.sel.head));
         }
         if self.is_in_table(p.block) {
@@ -10517,7 +10618,7 @@ mod tests {
         );
         assert!(
             xml(&c).starts_with(
-                "<title>T</title>\n<pre lang=\"plaintext\"><code>e x^2</code></pre>\n<ul>"
+                "<title>T</title>\n<pre lang=\"plaintext\"><code>e $x^2$</code></pre>\n<ul>"
             ),
             "{}",
             xml(&c)
@@ -11910,6 +12011,171 @@ mod tests {
             assert_eq!(c.sel, selection);
             assert!(c.redo());
             assert_eq!(xml(&c), pasted);
+        }
+    }
+
+    /// Each kind a paragraph carries and the words code holds for it.
+    const WRITTEN: [(&str, &str); 10] = [
+        (
+            "<a href=\"https://a.com/x\">link</a>",
+            "[link](https://a.com/x)",
+        ),
+        (
+            "<a href=\"https://a.com\">https://a.com</a>",
+            "https://a.com",
+        ),
+        (
+            "<a href=\"obsidian://open\">there</a>",
+            "[there](obsidian://open)",
+        ),
+        (
+            "<time expire-time=\"1761200000000\">10/23/2026</time>",
+            "10/23/2026",
+        ),
+        (
+            "<source path=\"/a/my c.pdf\" name=\"c.pdf\"/>",
+            "[c.pdf](/a/my%20c.pdf)",
+        ),
+        ("<latex>x^2</latex>", "$x^2$"),
+        (
+            "<cite type=\"doc\" href=\"../Plans/\">Plans</cite>",
+            "[Plans](../Plans/)",
+        ),
+        (
+            "<button action=\"OpenLink\" src=\"https://a.com/go\">Go</button>",
+            "[Go](https://a.com/go)",
+        ),
+        ("<footnote-ref id=\"1\"/>", "[^1]"),
+        ("<b>bold</b>", "bold"),
+    ];
+
+    fn code_kind() -> BlockKind {
+        BlockKind::Code {
+            lang: "plaintext".into(),
+            caption: None,
+            wrap: false,
+            show_code: false,
+        }
+    }
+
+    #[test]
+    fn turning_a_line_into_code_writes_out_its_chips_and_links() {
+        for (rich, words) in WRITTEN {
+            for fence in [false, true] {
+                let lead = if fence { "```" } else { "" };
+                let mut c = doc(&format!("<title>T</title><p>{lead}a {rich} b_*</p>"));
+                let p = id(&c, 1);
+                let before = xml(&c);
+                if fence {
+                    c.sel = Selection::caret(Pos::new(p, 3));
+                    assert!(c.markdown_enter_shortcut(), "{rich}");
+                } else {
+                    c.sel = Selection::caret(Pos::new(p, c.len_of(p)));
+                    c.turn_into(&[p], code_kind());
+                    // The caret stays by its word.
+                    assert_eq!(c.sel.head.offset, c.len_of(p), "{rich}");
+                }
+                let held = RichText::plain(format!("a {words} b_*"));
+                assert_eq!(c.text_of(p), Some(&held), "{rich}");
+                // Back to a paragraph the words stay words.
+                c.turn_into(&[p], BlockKind::Text);
+                assert_eq!(c.text_of(p), Some(&held), "{rich}");
+                assert!(c.undo() && c.undo());
+                assert_eq!(xml(&c), before, "{rich}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_in_code_is_named_as_the_view_says() {
+        let mut c = doc("<title>T</title><p><source path=\"/lib/a/c.pdf\" name=\"c.pdf\"/></p>");
+        c.address_of = Some(std::rc::Rc::new(|_| Some("c.pdf".into())));
+        let p = id(&c, 1);
+        c.turn_into(&[p], code_kind());
+        assert_eq!(c.text_of(p).unwrap().text, "[c.pdf](c.pdf)");
+    }
+
+    #[test]
+    fn pasting_into_code_writes_out_chips_and_links() {
+        for (rich, words) in WRITTEN {
+            let mut c = doc("<title>T</title><pre lang=\"plaintext\"><code>x </code></pre>");
+            let p = id(&c, 1);
+            let before = xml(&c);
+            c.sel = Selection::caret(Pos::new(p, 2));
+            let src = doc(&format!("<title></title><p>{rich}</p>"));
+            c.paste_blocks(src.doc.blocks);
+            assert_eq!(c.text_of(p).unwrap().text, format!("x {words}"));
+            assert!(c.undo());
+            assert_eq!(xml(&c), before, "{rich}");
+        }
+    }
+
+    /// A picture, a file card and a divider are written as lines; a countdown has no words and
+    /// stays a block, after the code.
+    #[test]
+    fn pasting_blocks_without_words_into_code_keeps_them() {
+        let mut c = doc("<title>T</title><pre lang=\"plaintext\"><code></code></pre>");
+        let p = id(&c, 1);
+        let before = xml(&c);
+        c.sel = Selection::caret(Pos::new(p, 0));
+        let src = doc("<title></title><img src=\"a b.png\" caption=\"cat\"/>\
+             <figure view-type=\"Card\"><source path=\"/a/c.zip\" name=\"c.zip\"/></figure>\
+             <hr/><countdown duration=\"60000\" start-time=\"0\" notify=\"false\" color=\"blue\" timing=\"false\"/>\
+             <ul><li>one<ul><li>two</li></ul></li></ul>");
+        c.paste_blocks(src.doc.blocks);
+        assert_eq!(
+            c.text_of(p).unwrap().text,
+            "![cat](a%20b.png)\n[c.zip](/a/c.zip)\n---\none\n  two"
+        );
+        assert!(matches!(c.doc.blocks[1].kind, BlockKind::Countdown(_)));
+        assert!(c.undo());
+        assert_eq!(xml(&c), before);
+    }
+
+    #[test]
+    fn pasting_lines_into_the_title_keeps_the_lines_nested_under_the_first() {
+        let mut c = doc("<title>T</title><p>end</p>");
+        let before = xml(&c);
+        c.sel = Selection::caret(Pos::new(TITLE, 1));
+        let src = doc(
+            "<title></title><ul><li>one<ul><li>under<ul><li>deeper</li></ul></li></ul></li><li>two</li></ul>",
+        );
+        c.paste_blocks(src.doc.blocks);
+        assert_eq!(c.doc.title.text, "Tone");
+        assert_eq!(c.doc.plain_text(), "under\ndeeper\ntwo\nend");
+        assert!(c.undo());
+        assert_eq!(xml(&c), before);
+    }
+
+    /// The title takes a first line only when it can hold it whole, as a delete does.
+    #[test]
+    fn a_pasted_line_the_title_cannot_hold_goes_below_it() {
+        let cannot = CARRIED
+            .iter()
+            .map(|r| format!("<p>{r}<ul><li>under</li></ul></p>"))
+            .chain([
+                "<img src=\"a.png\"/>".into(),
+                "<blockquote><p>said</p></blockquote>".into(),
+                "<table><tr><td><p>cell</p></td></tr></table>".into(),
+            ]);
+        for first in cannot {
+            let mut c = doc("<title>T</title><p>end</p>");
+            let before = xml(&c);
+            c.sel = Selection::caret(Pos::new(TITLE, 1));
+            let src = doc(&format!("<title></title>{first}"));
+            let text = src.doc.plain_text();
+            c.paste_blocks(src.doc.blocks.clone());
+            assert_eq!(c.doc.title.text, "T", "{first}");
+            assert_eq!(c.doc.blocks.len(), 2, "{first}");
+            assert_eq!(
+                std::mem::discriminant(&c.doc.blocks[0].kind),
+                std::mem::discriminant(&src.doc.blocks[0].kind),
+                "{first}"
+            );
+            assert_eq!(c.doc.blocks[0].text, src.doc.blocks[0].text, "{first}");
+            assert_eq!(c.doc.plain_text(), format!("{text}\nend").trim_start());
+            assert!(c.undo());
+            assert_eq!(xml(&c), before, "{first}");
         }
     }
 

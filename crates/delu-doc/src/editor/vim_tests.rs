@@ -1268,3 +1268,13 @@ fn a_click_in_insert_begins_a_new_step() {
     keys(&mut c, &mut v, "j.");
     let _ = &c;
 }
+
+/// A yanked line with chips is written out in code, as a paste writes it there.
+#[test]
+fn a_line_put_into_code_keeps_its_chips_in_words() {
+    let (mut c, mut v) = doc(
+        r#"<p>|see <a href="https://a.com">this</a> <latex>x^2</latex></p><pre lang="text"><code>end</code></pre>"#,
+    );
+    keys(&mut c, &mut v, "yyjp");
+    assert_eq!(texts(&c)[1], "end\nsee [this](https://a.com) $x^2$");
+}

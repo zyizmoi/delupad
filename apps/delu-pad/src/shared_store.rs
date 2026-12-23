@@ -1373,6 +1373,10 @@ impl SharedStore {
     pub fn is_markdown(&self, id: &str) -> bool {
         self.on(id, |s| s.is_markdown(id)).unwrap_or(false)
     }
+    /// [`Store::object_address`], in the library that holds `id`.
+    pub fn object_address(&self, id: &str, object: &delu_doc::model::InlineKind) -> Option<String> {
+        self.on(id, |s| s.object_address(id, object)).flatten()
+    }
     pub fn create_markdown_in(
         &mut self,
         doc: &Document,

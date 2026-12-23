@@ -1659,7 +1659,8 @@ impl VimState {
             } else {
                 DropPlace::Before
             };
-            if !self.register.blocks.is_empty() && !core.is_code(target) {
+            // (from the title they go in before the first block, code or not: nothing joins it)
+            if !self.register.blocks.is_empty() && (h.block == TITLE || !core.is_code(target)) {
                 let mut blocks: Vec<Block> = (0..n)
                     .flat_map(|_| self.register.blocks.iter().map(|b| b.fresh_ids()))
                     .collect();
@@ -1673,12 +1674,17 @@ impl VimState {
                 core.sel = Selection::caret(first_non_blank(core, Pos::new(first_id, 0)));
                 return true;
             }
-            let line = self.register.text.trim_end_matches('\n');
+            let mut line = self.register.text.trim_end_matches('\n').to_owned();
+            let mut kept = vec![];
+            // Into code the lines go as a paste writes them there, chips and links as words.
+            if core.is_code(target) && !self.register.blocks.is_empty() {
+                (line, kept) = core.code_lines_of(&self.register.blocks);
+            }
             let Some(t) = core.text_of(target) else {
                 return false;
             };
             if h.block == TITLE || (!core.is_code(target) && !t.text.contains('\n')) {
-                let blocks: Vec<Block> = (0..n).map(|_| Block::text(line)).collect();
+                let blocks: Vec<Block> = (0..n).map(|_| Block::text(&line)).collect();
                 let id = blocks[0].id;
                 core.insert_blocks_at(blocks, target, place);
                 core.sel = Selection::caret(Pos::new(id, 0));
@@ -1693,6 +1699,9 @@ impl VimState {
                 core.replace_in_block(target, ls..ls, &format!("{line}\n").repeat(n));
                 ls
             };
+            for b in kept.iter().rev() {
+                core.insert_after(target, b.fresh_ids());
+            }
             core.sel = Selection::caret(first_non_blank(core, Pos::new(target, at)));
             return true;
         }

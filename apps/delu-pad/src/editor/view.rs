@@ -1923,6 +1923,7 @@ impl Editor {
         // The Enter seam record survives the swap (re-keyed by exact halves
         // when the incoming document came from a fresh parse).
         self.core.carry_split_seam_from(&old);
+        self.core.address_of.clone_from(&old.address_of);
         self.core.sel = sel;
         self.core.block_sel = None;
         self.core.cell_sel = None;
@@ -4158,7 +4159,8 @@ impl Editor {
                 super::image::localize_pasted_images(&mut b);
                 b
             });
-        if plain {
+        // (into code a copy from here goes the one way: what its chips say is in the blocks)
+        if plain && !(self.core.is_code(head) && internal.is_some()) {
             // ⌘⇧V: 原样粘贴. Markdown markers stay literal here — `# title`
             // pastes as text, not as a heading. Anything that should become
             // structure goes through ⌘V, which is the parsing path.
