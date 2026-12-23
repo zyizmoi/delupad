@@ -812,14 +812,21 @@ fn near_arrive(ws: &Entity<Workspace>, cx: &mut VisualTestContext, notes: &[&str
     draw(cx, ws, DESKTOP);
 }
 
+/// Opens the card's menu and lets it finish opening: where its first choice then stands.
+fn open_menu(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    click(ws, cx, LINE);
+    crate::clock::advance(std::time::Duration::from_secs(1));
+    draw(cx, ws, DESKTOP);
+    cx.debug_bounds("gx-pick-0").expect("the first choice")
+}
+
 /// The passages near the paragraph can arrive while a card's menu is open. The menu stays under
 /// the pointer, so the press writes the choice it was made on; they are listed once its message
 /// is gone.
 #[gpui::test]
 fn a_choice_is_saved_when_near_passages_arrive_under_the_open_menu(cx: &mut TestAppContext) {
     let (ws, cx) = agreeing(cx);
-    click(&ws, cx, LINE);
-    let choice = cx.debug_bounds("gx-pick-0").expect("the first choice");
+    let choice = open_menu(&ws, cx);
     near_arrive(&ws, cx, &["Old tools.md"]);
     assert_eq!(cx.debug_bounds("gx-pick-0"), Some(choice), "it stays put");
     assert!(cx.debug_bounds("gx-group-near").is_none(), "not yet listed");
@@ -870,8 +877,10 @@ fn an_open_passage_stays_when_others_arrive(cx: &mut TestAppContext) {
 
     ws.update_in(cx, |w, window, cx| {
         let ed = w.editor.clone().expect("the open note");
-        ed.update(cx, |e, cx| e.changed(window, cx));
+        let keys = ed.read(cx).focus.clone();
+        window.focus(&keys, cx);
     });
+    cx.simulate_input("x");
     draw(cx, &ws, DESKTOP);
     assert!(
         cx.debug_bounds("gx-live-hit-1").is_some(),
@@ -925,8 +934,7 @@ fn an_open_menu_stays_when_a_card_above_it_goes(cx: &mut TestAppContext) {
             (log, agrees + &disagrees),
         ],
     );
-    click(&ws, cx, LINE);
-    let choice = cx.debug_bounds("gx-pick-0").expect("the first choice");
+    let choice = open_menu(&ws, cx);
     assert!(cx.debug_bounds("gx-group-tensions").is_some(), "above it");
     ws.update_in(cx, |w, window, cx| {
         let me = w.reader.path.clone().expect("the open note");
