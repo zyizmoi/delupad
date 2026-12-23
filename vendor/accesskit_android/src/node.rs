@@ -374,6 +374,23 @@ impl NodeWrapper<'_> {
             )?;
         }
 
+        // delu: TalkBack jumps between headings by this flag, which is Android 9's (API 28);
+        // the app runs from API 26.
+        if self.0.role() == Role::Heading {
+            let version = env.find_class(jni_str!("android/os/Build$VERSION"))?;
+            let sdk = env
+                .get_static_field(&version, jni_str!("SDK_INT"), jni_sig!("I"))?
+                .i()?;
+            if sdk >= 28 {
+                env.call_method(
+                    node_info,
+                    jni_str!("setHeading"),
+                    jni_sig!("(Z)V"),
+                    &[true.into()],
+                )?;
+            }
+        }
+
         if let Some(url) = self.url() {
             let extras = env
                 .call_method(

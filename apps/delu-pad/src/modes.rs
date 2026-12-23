@@ -412,7 +412,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .child(div().flex_1().text_size(px(16.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(crate::design::color::foreground()).child(crate::settings::tr("快捷键", "Keyboard shortcuts")))
-                        .child(crate::design::Button::ghost("shortcuts-close").sized(crate::design::ButtonSize::Sm).icon("x").on_click(cx.listener(|w, _, _, cx| {
+                        .child(crate::design::Button::ghost("shortcuts-close").sized(crate::design::ButtonSize::Sm).icon("x").aria_label("Close").on_click(cx.listener(|w, _, _, cx| {
                             w.shortcuts = false;
                             cx.notify();
                         }))),

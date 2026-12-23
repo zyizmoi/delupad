@@ -1428,7 +1428,12 @@ impl Workspace {
             .child(crate::design::focus::focusable(
                 div()
                     .id("lib-folder")
-                    .aria_label("New folder")
+                    // it opens the folder picker; only the web, which has none, makes a folder
+                    .aria_label(if cfg!(target_family = "wasm") {
+                        "New folder"
+                    } else {
+                        "Add a folder"
+                    })
                     .debug_selector(|| "lib-folder".into())
                     .size(px(48.))
                     .flex_none()
@@ -1557,6 +1562,8 @@ impl Workspace {
             ));
         let search = div()
             .id("lib-search")
+            .role(gpui::Role::Button)
+            .aria_label("Search or do anything")
             .debug_selector(|| "lib-search".into())
             .flex_none()
             .mx(px(14.))
@@ -1736,6 +1743,8 @@ impl Workspace {
             }));
         let search = div()
             .id("sb-search")
+            .role(gpui::Role::Button)
+            .aria_label("Search or do anything")
             .debug_selector(|| "sb-search".into())
             .flex_none()
             .mx(px(12.))

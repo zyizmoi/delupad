@@ -16,6 +16,19 @@ pub struct Palette {
     pub disabled_bg: Hsla,
 }
 
+/// What a screen reader calls one of [`COLORS`]: the file's own words are not all colour names.
+fn color_name(color: &str) -> String {
+    let words = color
+        .replace('-', " ")
+        .replace("wathet", "sky")
+        .replace("carmine", "pink")
+        .replace("neutral", "grey");
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
 /// The color picker's two rows, in order.
 pub const COLORS: [[&str; 8]; 2] = [
     [
@@ -366,9 +379,13 @@ impl Editor {
         let Some(at) = self.btn.press.take() else {
             return;
         };
-        if self.button_under(p) != Some(at) {
-            return;
+        if self.button_under(p) == Some(at) {
+            self.press_inline(at, cx);
         }
+    }
+
+    /// What a click on the object at `at` does.
+    pub(super) fn press_inline(&mut self, at: Pos, cx: &mut Context<Self>) {
         if let Some(f) = self.core.file_at(at) {
             return self.open_file(super::file::local_path(&f).as_deref(), cx);
         }
@@ -749,6 +766,8 @@ impl Editor {
                 r = r.child(crate::design::focus::touch_target_close(
                     div()
                         .id(SharedString::from(format!("btn-color-{name}")))
+                        .aria_label(color_name(name))
+                        .aria_selected(on)
                         .relative()
                         .size(px(23.))
                         .rounded(px(6.))

@@ -21,7 +21,7 @@ use gpui::{
     TestDispatcher, TextRenderingMode, VisualTestContext, px, size,
 };
 use gpui_renderer_wgpu::CosmicTextSystem;
-use rules::{Fault, Frame, Rule, check};
+use rules::{Fault, Frame, Rule, Told, check, told};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -306,13 +306,21 @@ fn library(kind: Library) -> Vec<(String, String)> {
     }
 }
 
-/// Draws a scene one way and hands back what was painted.
+/// One frame: what it painted, and what a screen reader is told of it.
+fn frame_of(window: &mut gpui::Window, cx: &mut gpui::App) -> (Vec<PaintRecord>, Vec<Told>) {
+    window.activate_a11y_for_test();
+    window.debug_record_paint();
+    window.draw(cx).clear(cx);
+    (window.debug_paint_records().to_vec(), told(window))
+}
+
+/// Draws a scene one way and hands back its frame.
 fn painted(
     test: &'static str,
     scene: &Scene,
     v: Variant,
     fonts: &Arc<Bundled>,
-) -> Vec<PaintRecord> {
+) -> (Vec<PaintRecord>, Vec<Told>) {
     crate::delu_mobile::set_keyboard(if v.keyboard { KEYBOARD } else { 0. });
     crate::themes::set_system_text_scale(v.scale());
     // a finger means a phone or a tablet, and neither has a Mac's window buttons
@@ -356,11 +364,7 @@ fn painted(
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         draw(cx, &ws, v.size);
-        cx.update(|window, cx| {
-            window.debug_record_paint();
-            window.draw(cx).clear(cx);
-            window.debug_paint_records().to_vec()
-        })
+        cx.update(frame_of)
     });
     crate::design::chrome::set_handheld_for_test(false);
     records
@@ -424,7 +428,7 @@ fn fit(test: &'static str, scenes: Vec<Scene>) {
         for v in variants(scene) {
             // said first, so a panic inside says where it was
             eprintln!("fit: {} @ {}", scene.name, v.label());
-            let records = painted(test, scene, v, &fonts);
+            let (records, told) = painted(test, scene, v, &fonts);
             let mut root = None;
             for any in &wanted {
                 let drawn = any
@@ -448,6 +452,7 @@ fn fit(test: &'static str, scenes: Vec<Scene>) {
                 touch: v.touch(),
                 root,
                 theirs: scenes::THEIRS,
+                told: &told,
             };
             for fault in check(&records, &frame) {
                 let excused = known.iter().position(|k| {
@@ -615,6 +620,7 @@ impl gpui::Render for Planted {
                     ),
             )
             .child(div().w(px(40.)).child("quotations"))
+            .child(button("nameless", 48., 48.))
             .child(
                 div()
                     .relative()
@@ -627,15 +633,11 @@ impl gpui::Render for Planted {
 #[test]
 fn planted_faults_are_found() {
     let size_of_phone = (320., 693.);
-    let records = in_app("planted_faults_are_found", Bundled::new(), |cx| {
+    let (records, told) = in_app("planted_faults_are_found", Bundled::new(), |cx| {
         cx.update(|cx| crate::delu_fonts::load(cx));
         let (_, cx) = cx.add_window_view(|_, _| Planted);
         cx.simulate_resize(size(px(size_of_phone.0), px(size_of_phone.1)));
-        cx.update(|window, cx| {
-            window.debug_record_paint();
-            window.draw(cx).clear(cx);
-            window.debug_paint_records().to_vec()
-        })
+        cx.update(frame_of)
     });
     let faults = check(
         &records,
@@ -645,6 +647,7 @@ fn planted_faults_are_found() {
             touch: true,
             root: None,
             theirs: &[],
+            told: &told,
         },
     );
     let found = |rule: Rule, control: &str| {
@@ -658,12 +661,19 @@ fn planted_faults_are_found() {
         (Rule::SmallTarget, "too-small"),
         (Rule::Overlap, "under"),
         (Rule::WordBroken, "quotations"),
+        (Rule::NoName, "nameless"),
     ] {
         assert!(
             found(rule, control),
             "no {rule:?} for {control}: {faults:?}"
         );
     }
+    assert!(
+        !faults
+            .iter()
+            .any(|f| f.rule == Rule::NoName && f.control.contains("Under")),
+        "its words name it: {faults:?}"
+    );
     assert!(
         !faults.iter().any(|f| f.control.contains("hidden")),
         "what a cover hides is not on the screen: {faults:?}"

@@ -1477,6 +1477,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// delu: a11y-menu-names — what the element is, told in place of its role's own words:
+    /// "submenu".
+    fn aria_role_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.interactivity().aria.role_description = Some(description.into());
+        self
+    }
+
     /// Set the keyboard shortcut(s) that activate this element, announced by
     /// assistive technology (maps to AccessKit's `keyboard_shortcut`).
     ///
@@ -2320,6 +2327,8 @@ pub(crate) struct AriaProperties {
     pub(crate) modal: bool,
     // delu: a11y-nested-nodes
     pub(crate) bare: bool,
+    // delu: a11y-menu-names
+    pub(crate) role_description: Option<SharedString>,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -3924,6 +3933,10 @@ impl Interactivity {
         }
         if let Some(description) = &self.aria.description {
             node.set_description(description.to_string());
+        }
+        // delu: a11y-menu-names
+        if let Some(description) = &self.aria.role_description {
+            node.set_role_description(description.to_string());
         }
         if let Some(keyshortcuts) = &self.aria.keyshortcuts {
             node.set_keyboard_shortcut(keyshortcuts.to_string());

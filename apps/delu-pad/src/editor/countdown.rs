@@ -38,7 +38,7 @@ fn color_names() -> [&'static str; 7] {
         tr("灰色", "Gray"),
     ]
 }
-fn units() -> [&'static str; 4] {
+pub(super) fn units() -> [&'static str; 4] {
     use crate::settings::tr;
     [tr("天", "d"), tr("时", "h"), tr("分", "min"), tr("秒", "s")]
 }
