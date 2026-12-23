@@ -458,6 +458,8 @@ pub(crate) struct A11yNodeBuilder {
     bare: bool,
     /// delu: a11y-nested-nodes — the synthetic nodes, which go wherever their element goes.
     synthetic: FxHashSet<NodeId>,
+    /// delu: a11y-plain-text — how many texts have been drawn at each place this frame.
+    texts: FxHashMap<u64, u32>,
     /// The node that GPUI considers focused. Note that this may be different to
     /// what is reported to accesskit - see [`Self::active_descendant`]
     focus: Option<NodeId>,
@@ -484,6 +486,7 @@ impl A11yNodeBuilder {
             field: None,
             bare: false,
             synthetic: FxHashSet::default(),
+            texts: FxHashMap::default(),
             focus: None,
             active_descendant: None,
             #[cfg(debug_assertions)]
@@ -543,14 +546,21 @@ impl A11yNodeBuilder {
 
     /// delu: a11y-names — adds drawn text to the name of the nearest node that takes its name from
     /// its content.
-    pub(crate) fn add_text(&mut self, text: &str) {
+    ///
+    /// delu: a11y-plain-text — returns whether the text is no control's and no node's, and is to
+    /// be told on its own ([`Self::push_text`]).
+    #[must_use]
+    pub(crate) fn add_text(&mut self, text: &str) -> bool {
         let text = text.trim();
         if text.is_empty() {
-            return;
+            return false;
         }
+        // A text element's own node, or a label the app made, may say its words already.
+        let mut told = false;
         for (node, content) in self.nodes_stack.iter().zip(&mut self.content).rev() {
             // A text element's own node is no name of its own: its parent's is.
             if node.role() == Role::Label {
+                told |= node.value().is_some() || node.label().is_some();
                 continue;
             }
             if let Some(content) = content {
@@ -558,8 +568,47 @@ impl A11yNodeBuilder {
                     content.push(' ');
                 }
                 content.push_str(text);
+                return false;
             }
-            return;
+            // What draws its own value (a field) or has a name of its own says no more.
+            return !told
+                && !self.bare
+                && matches!(
+                    node.role(),
+                    Role::Window | Role::Group | Role::Dialog | Role::AlertDialog | Role::Menu
+                );
+        }
+        false
+    }
+
+    /// delu: a11y-plain-text — a node for words that are no control's, under the current node.
+    /// `path` says where in the element tree they are drawn, which with their place among the
+    /// texts drawn there is what keeps the node's id from frame to frame.
+    pub(crate) fn push_text(&mut self, path: impl Hash, text: &str) -> Option<NodeId> {
+        let parent = *self.ids_stack.last()?;
+        let mut hasher = std::hash::DefaultHasher::default();
+        ("a11y-text", parent.0).hash(&mut hasher);
+        path.hash(&mut hasher);
+        let at = self.texts.entry(hasher.finish()).or_insert(0);
+        *at += 1;
+        at.hash(&mut hasher);
+        let id = NodeId(hasher.finish());
+        let mut node = accesskit::Node::new(Role::Label);
+        node.set_value(text.trim());
+        if !self.push_leaf(id, node) {
+            return None;
+        }
+        self.synthetic.insert(id);
+        Some(id)
+    }
+
+    /// delu: a11y-plain-text — sets the bounds of the node pushed last, and notes it for
+    /// [`Self::hide_unreachable`] as [`Self::mark_extent`] does for an element's node.
+    pub(crate) fn place_text(&mut self, bounds: accesskit::Rect, hitboxes: usize, on_screen: bool) {
+        if let Some((_, node)) = self.all_nodes.last_mut() {
+            node.set_bounds(bounds);
+            self.extents
+                .push((self.all_nodes.len() - 1, hitboxes, on_screen));
         }
     }
 
@@ -732,6 +781,7 @@ impl A11yNodeBuilder {
         self.field = None;
         self.bare = false;
         self.synthetic.clear();
+        self.texts.clear();
         #[cfg(debug_assertions)]
         self.node_info.clear();
         let mut root_node = accesskit::Node::new(accesskit::Role::Window);

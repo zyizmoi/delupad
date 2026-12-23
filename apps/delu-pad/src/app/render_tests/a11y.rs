@@ -780,3 +780,79 @@ fn a_link_has_the_place_of_its_words(cx: &mut TestAppContext) {
         "{link:?} within {line:?}"
     );
 }
+
+/// A note with a named fallacy, a highlight and a comment on one paragraph.
+fn open_marked(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    const PARAGRAPH: &str = "Cities copy the same quota. Nobody checks the numbers.";
+    let mark = |number: u32, kind: &str, by: &str, quote: &str, more: &str| {
+        let start = PARAGRAPH.find(quote).expect("the quoted words");
+        let end = start + quote.len();
+        format!(
+            r#"{{"type":"created","event_id":"ev{number}","at":1,"annotation":{{"id":"01QA48MARK0000000000000000{number}","note_id":"01QA48SELF","kind":"{kind}","by":"{by}","anchor":{{"exact":"{quote}","prefix":"","suffix":"","start":{start},"end":{end}}},"title":"T","body":"B","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock"{more}}}}}"#
+        )
+    };
+    let marks = [
+        mark(
+            1,
+            "fallacy",
+            "ai",
+            "Nobody checks",
+            r#","fallacy_name":"appeal_to_motive""#,
+        ),
+        mark(2, "highlight", "user", "the same quota", ""),
+        mark(3, "comment", "user", "the numbers", ""),
+    ];
+    open_files(
+        cx,
+        &[
+            (
+                "Parking".to_owned(),
+                format!("---\ndelu-id: 01QA48SELF\n---\n# Parking\n\n{PARAGRAPH}\n"),
+            ),
+            (
+                ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+                marks.join("\n") + "\n",
+            ),
+        ],
+    )
+}
+
+#[gpui::test]
+fn marks_are_buttons_after_their_paragraph(cx: &mut TestAppContext) {
+    let (ws, cx) = open_marked(cx);
+    listen(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    assert_eq!(
+        note(cx),
+        [
+            r#"Heading "Parking" (title)"#,
+            r#"Heading "Parking" (heading level 1)"#,
+            r#"Label "Cities copy the same quota. Nobody checks the numbers.""#,
+            r#"Button "highlighted: the same quota""#,
+            r#"Button "Fallacy, appeal to motive: Nobody checks""#,
+            r#"Button "Your note: the numbers""#,
+        ]
+    );
+    press(cx, "Fallacy, appeal to motive: Nobody checks");
+    let open = ws.read_with(cx, |w, _| w.reader.selected.clone());
+    assert_eq!(open.as_deref(), Some("01QA48MARK00000000000000001"));
+}
+
+#[gpui::test]
+fn words_outside_any_control_are_told(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::General, cx);
+        cx.notify();
+    });
+    let size = (1280., 2400.);
+    draw(cx, &ws, size);
+    listen(cx, &ws, size);
+    let tree = said(cx);
+    let help = find(&tree, "The line you are writing stays centred as you type.");
+    assert_eq!(help.role, Role::Label);
+    assert!(!help.pressable);
+    // a control's own words are not told a second time
+    let named = |name: &str| tree.iter().filter(|node| node.name == name).count();
+    assert_eq!(named("Keep my line in the middle"), 1, "{tree:#?}");
+}

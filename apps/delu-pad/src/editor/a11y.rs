@@ -15,6 +15,7 @@ use super::render::{
     Item, block_at_path, clash_token, folded_away, raw_note, shown_children, shown_in_callout,
 };
 use super::view::{Editor, EditorEvent};
+use crate::delu_reader::marks::Mark;
 use crate::model::*;
 use crate::settings::{display_title, text as said, tr};
 use gpui::accesskit::{Action, Affine, Node, NodeId, Rect, Role, Toggled, Vec2};
@@ -53,6 +54,8 @@ enum Press {
     Mute,
     /// Opens the page listed at this place.
     Page(usize),
+    /// A click on the block's mark at this place among its marks: its card opens.
+    Mark(BlockId, usize),
     /// Scrolls the block into view, the caret left where it is.
     Show(BlockId),
 }
@@ -71,6 +74,7 @@ enum Part {
     Cell(usize, usize),
     Button(usize),
     Page(usize),
+    Mark(usize),
 }
 
 /// Where a node stands in its block, for a finger that explores the screen.
@@ -243,6 +247,34 @@ fn pressable_words(b: &Block, out: &mut Vec<Spoken>) {
     }
 }
 
+/// A block's marks in the order their words stand.
+fn marks_of(editor: &Editor, block: BlockId) -> Vec<Mark> {
+    let mut marks = editor.margin.marks(block.0);
+    marks.sort_by_key(|mark| mark.range.start);
+    marks
+}
+
+/// The reader's underlines and the writer's highlights and comments on a block's words, a
+/// button each after the block: "Fallacy, appeal to motive: the quoted words".
+fn mark_buttons(block: BlockId, text: &RichText, editor: &Editor, out: &mut Vec<Spoken>) {
+    for (at, mark) in marks_of(editor, block).into_iter().enumerate() {
+        // As painted: a mark whose words have changed is not drawn.
+        if text.text.get(mark.range.clone()) != Some(mark.quote.as_str()) {
+            continue;
+        }
+        let quote = words_in(text, mark.range.clone());
+        let Some(told) = editor.margin.told.get(&mark.ann) else {
+            continue;
+        };
+        let node = labelled(Role::Button, format!("{told}: {quote}"));
+        out.push(
+            Spoken::new(block, Part::Mark(at), node)
+                .on(Action::Click, Press::Mark(block, at))
+                .at(Spot::Words(mark.range)),
+        );
+    }
+}
+
 /// The words a table cell holds, its blocks run together.
 fn cell_words(cell: &TableCell) -> String {
     let words: Vec<String> = cell
@@ -305,6 +337,7 @@ fn cell_node(
         spoken = spoken.on(Action::Click, Press::Caret(first));
         for b in &cell.blocks {
             pressable_words(b, &mut spoken.children);
+            mark_buttons(b.id, &b.text, inside.editor, &mut spoken.children);
         }
     } else {
         walk(&cell.blocks, inside, &mut spoken.children);
@@ -625,6 +658,7 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
             out.push(Spoken::new(id, Part::Main, node).on(Action::Click, Press::Caret(id)));
         }
     }
+    mark_buttons(id, &b.text, at.editor, out);
     if has_children {
         let inside = At {
             depth: at.depth + 1,
@@ -762,6 +796,7 @@ impl Editor {
         node.set_role_description("title");
         let title = Spoken::new(TITLE, Part::Main, node).on(Action::Click, Press::Caret(TITLE));
         let mut out = vec![title];
+        mark_buttons(TITLE, &self.core.doc.title, self, &mut out);
         let orders = core::heading_orders(&self.core.doc.blocks);
         let at = At {
             depth: 0,
@@ -823,6 +858,11 @@ impl Editor {
             Press::Page(at) => {
                 if let Some(page) = self.sub_pages.get(at) {
                     cx.emit(EditorEvent::OpenDoc(page.id.clone()));
+                }
+            }
+            Press::Mark(block, at) => {
+                if let Some(mark) = marks_of(self, block).into_iter().nth(at) {
+                    cx.emit(EditorEvent::MarginSelect(Some(mark.ann)));
                 }
             }
             Press::Show(id) => {

@@ -1,0 +1,181 @@
+Screen readers: text that stands in no control is told (delu)
+
+diff --git a/crates/gpui/src/elements/text.rs b/crates/gpui/src/elements/text.rs
+index 641588a40cc2a69eb00ca5a4fed7de753cbad148..e4e8ab4de6ea1a3a1808979784b20c0c43c23694 100644
+--- a/crates/gpui/src/elements/text.rs
++++ b/crates/gpui/src/elements/text.rs
+@@ -276,7 +276,7 @@ impl Element for &'static str {
+         window: &mut Window,
+         _cx: &mut App,
+     ) {
+-        window.a11y_text(self); // delu: a11y-names
++        window.a11y_text(self, bounds); // delu: a11y-names
+         text_layout.prepaint(bounds, self)
+     }
+ 
+@@ -343,7 +343,7 @@ impl Element for SharedString {
+         window: &mut Window,
+         _cx: &mut App,
+     ) {
+-        window.a11y_text(self); // delu: a11y-names
++        window.a11y_text(self, bounds); // delu: a11y-names
+         text_layout.prepaint(bounds, self.as_ref())
+     }
+ 
+@@ -562,7 +562,7 @@ impl Element for StyledText {
+         window: &mut Window,
+         _cx: &mut App,
+     ) {
+-        window.a11y_text(&self.text); // delu: a11y-names
++        window.a11y_text(&self.text, bounds); // delu: a11y-names
+         self.layout.prepaint(bounds, &self.text)
+     }
+ 
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index b396d0d96e0fc8d95eb4d80ca6b36322ab68826e..edb82ad9e64756f47806190c0deaca9a16567357 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -9152,12 +9152,36 @@ impl Window {
+         self.a11y.is_active()
+     }
+ 
+-    /// delu: a11y-names — text being drawn, for the name of the element it is drawn in. Elements
+-    /// that draw their own text call this while prepainting; GPUI's text elements already do.
+-    pub fn a11y_text(&mut self, text: &str) {
+-        if self.a11y.is_active() {
+-            self.a11y.nodes.add_text(text);
++    /// delu: a11y-names — text being drawn in `bounds`, for the name of the element it is drawn
++    /// in. Elements that draw their own text call this while prepainting; GPUI's text elements
++    /// already do.
++    ///
++    /// delu: a11y-plain-text — text that stands in no control gets a node of its own, so that a
++    /// screen reader is told it.
++    pub fn a11y_text(&mut self, text: &str, bounds: Bounds<Pixels>) {
++        if !self.a11y.is_active()
++            || !self.a11y.nodes.add_text(text)
++            // Words that only show under the pointer are not on screen.
++            || self.element_opacity() == 0.
++        {
++            return;
+         }
++        let Some(id) = self.a11y.nodes.push_text(&*self.element_id_stack, text) else {
++            return;
++        };
++        let scale = self.scale_factor();
++        let scaled = |v: Pixels| f64::from(v.0 * scale);
++        let rect = accesskit::Rect {
++            x0: scaled(bounds.left()),
++            y0: scaled(bounds.top()),
++            x1: scaled(bounds.right()),
++            y1: scaled(bounds.bottom()),
++        };
++        let on_screen = self.content_mask().bounds.contains(&bounds.center());
++        self.a11y.node_bounds.insert(id, bounds);
++        self.a11y
++            .nodes
++            .place_text(rect, self.next_frame.hitboxes.len(), on_screen);
+     }
+ 
+     /// delu: a11y-names — for an element that only draws a switch, a checkbox or a radio: the
+diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
+index 04d7a5fe0042257434e32d215269352f8fbefc74..51edecbe5c344b3d1c0b6af8efbd9c2fd0a3160d 100644
+--- a/crates/gpui/src/window/a11y.rs
++++ b/crates/gpui/src/window/a11y.rs
+@@ -458,6 +458,8 @@ pub(crate) struct A11yNodeBuilder {
+     bare: bool,
+     /// delu: a11y-nested-nodes — the synthetic nodes, which go wherever their element goes.
+     synthetic: FxHashSet<NodeId>,
++    /// delu: a11y-plain-text — how many texts have been drawn at each place this frame.
++    texts: FxHashMap<u64, u32>,
+     /// The node that GPUI considers focused. Note that this may be different to
+     /// what is reported to accesskit - see [`Self::active_descendant`]
+     focus: Option<NodeId>,
+@@ -484,6 +486,7 @@ impl A11yNodeBuilder {
+             field: None,
+             bare: false,
+             synthetic: FxHashSet::default(),
++            texts: FxHashMap::default(),
+             focus: None,
+             active_descendant: None,
+             #[cfg(debug_assertions)]
+@@ -543,14 +546,21 @@ impl A11yNodeBuilder {
+ 
+     /// delu: a11y-names — adds drawn text to the name of the nearest node that takes its name from
+     /// its content.
+-    pub(crate) fn add_text(&mut self, text: &str) {
++    ///
++    /// delu: a11y-plain-text — returns whether the text is no control's and no node's, and is to
++    /// be told on its own ([`Self::push_text`]).
++    #[must_use]
++    pub(crate) fn add_text(&mut self, text: &str) -> bool {
+         let text = text.trim();
+         if text.is_empty() {
+-            return;
++            return false;
+         }
++        // A text element's own node, or a label the app made, may say its words already.
++        let mut told = false;
+         for (node, content) in self.nodes_stack.iter().zip(&mut self.content).rev() {
+             // A text element's own node is no name of its own: its parent's is.
+             if node.role() == Role::Label {
++                told |= node.value().is_some() || node.label().is_some();
+                 continue;
+             }
+             if let Some(content) = content {
+@@ -558,8 +568,47 @@ impl A11yNodeBuilder {
+                     content.push(' ');
+                 }
+                 content.push_str(text);
++                return false;
+             }
+-            return;
++            // What draws its own value (a field) or has a name of its own says no more.
++            return !told
++                && !self.bare
++                && matches!(
++                    node.role(),
++                    Role::Window | Role::Group | Role::Dialog | Role::AlertDialog | Role::Menu
++                );
++        }
++        false
++    }
++
++    /// delu: a11y-plain-text — a node for words that are no control's, under the current node.
++    /// `path` says where in the element tree they are drawn, which with their place among the
++    /// texts drawn there is what keeps the node's id from frame to frame.
++    pub(crate) fn push_text(&mut self, path: impl Hash, text: &str) -> Option<NodeId> {
++        let parent = *self.ids_stack.last()?;
++        let mut hasher = std::hash::DefaultHasher::default();
++        ("a11y-text", parent.0).hash(&mut hasher);
++        path.hash(&mut hasher);
++        let at = self.texts.entry(hasher.finish()).or_insert(0);
++        *at += 1;
++        at.hash(&mut hasher);
++        let id = NodeId(hasher.finish());
++        let mut node = accesskit::Node::new(Role::Label);
++        node.set_value(text.trim());
++        if !self.push_leaf(id, node) {
++            return None;
++        }
++        self.synthetic.insert(id);
++        Some(id)
++    }
++
++    /// delu: a11y-plain-text — sets the bounds of the node pushed last, and notes it for
++    /// [`Self::hide_unreachable`] as [`Self::mark_extent`] does for an element's node.
++    pub(crate) fn place_text(&mut self, bounds: accesskit::Rect, hitboxes: usize, on_screen: bool) {
++        if let Some((_, node)) = self.all_nodes.last_mut() {
++            node.set_bounds(bounds);
++            self.extents
++                .push((self.all_nodes.len() - 1, hitboxes, on_screen));
+         }
+     }
+ 
+@@ -732,6 +781,7 @@ impl A11yNodeBuilder {
+         self.field = None;
+         self.bare = false;
+         self.synthetic.clear();
++        self.texts.clear();
+         #[cfg(debug_assertions)]
+         self.node_info.clear();
+         let mut root_node = accesskit::Node::new(accesskit::Role::Window);

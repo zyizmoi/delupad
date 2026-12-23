@@ -9152,12 +9152,36 @@ impl Window {
         self.a11y.is_active()
     }
 
-    /// delu: a11y-names — text being drawn, for the name of the element it is drawn in. Elements
-    /// that draw their own text call this while prepainting; GPUI's text elements already do.
-    pub fn a11y_text(&mut self, text: &str) {
-        if self.a11y.is_active() {
-            self.a11y.nodes.add_text(text);
+    /// delu: a11y-names — text being drawn in `bounds`, for the name of the element it is drawn
+    /// in. Elements that draw their own text call this while prepainting; GPUI's text elements
+    /// already do.
+    ///
+    /// delu: a11y-plain-text — text that stands in no control gets a node of its own, so that a
+    /// screen reader is told it.
+    pub fn a11y_text(&mut self, text: &str, bounds: Bounds<Pixels>) {
+        if !self.a11y.is_active()
+            || !self.a11y.nodes.add_text(text)
+            // Words that only show under the pointer are not on screen.
+            || self.element_opacity() == 0.
+        {
+            return;
         }
+        let Some(id) = self.a11y.nodes.push_text(&*self.element_id_stack, text) else {
+            return;
+        };
+        let scale = self.scale_factor();
+        let scaled = |v: Pixels| f64::from(v.0 * scale);
+        let rect = accesskit::Rect {
+            x0: scaled(bounds.left()),
+            y0: scaled(bounds.top()),
+            x1: scaled(bounds.right()),
+            y1: scaled(bounds.bottom()),
+        };
+        let on_screen = self.content_mask().bounds.contains(&bounds.center());
+        self.a11y.node_bounds.insert(id, bounds);
+        self.a11y
+            .nodes
+            .place_text(rect, self.next_frame.hitboxes.len(), on_screen);
     }
 
     /// delu: a11y-names — for an element that only draws a switch, a checkbox or a radio: the

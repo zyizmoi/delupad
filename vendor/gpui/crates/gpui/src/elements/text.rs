@@ -276,7 +276,7 @@ impl Element for &'static str {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        window.a11y_text(self); // delu: a11y-names
+        window.a11y_text(self, bounds); // delu: a11y-names
         text_layout.prepaint(bounds, self)
     }
 
@@ -343,7 +343,7 @@ impl Element for SharedString {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        window.a11y_text(self); // delu: a11y-names
+        window.a11y_text(self, bounds); // delu: a11y-names
         text_layout.prepaint(bounds, self.as_ref())
     }
 
@@ -562,7 +562,7 @@ impl Element for StyledText {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        window.a11y_text(&self.text); // delu: a11y-names
+        window.a11y_text(&self.text, bounds); // delu: a11y-names
         self.layout.prepaint(bounds, &self.text)
     }
 
