@@ -1842,3 +1842,48 @@ fn the_pinned_page_still_opens_from_the_sidebar(cx: &mut TestAppContext) {
         )
     });
 }
+
+/// The sidebar's width handle belongs to a docked sidebar. In a narrower window there is no
+/// sidebar beside the page, and its edge takes no press and draws no line.
+#[gpui::test]
+fn only_a_docked_sidebar_has_a_width_handle(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (width, docked) in [(1352., true), (984., false), (1352., true)] {
+        draw(cx, &ws, (width, 800.));
+        let edge = ws.update_in(cx, |w, window, _| {
+            assert!(w.sidebar_open, "at {width} the sidebar is set open");
+            w.sidebar_w(window)
+        });
+        let on_edge = point(px(edge + 1.), px(400.));
+        cx.simulate_mouse_down(on_edge, gpui::MouseButton::Left, gpui::Modifiers::none());
+        let dragging = ws.read_with(cx, |w, _| w.sidebar_drag);
+        cx.simulate_mouse_up(on_edge, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(dragging, docked, "a press on the edge at {width}");
+    }
+}
+
+/// A Markdown file opened where it is, outside the library, is shown as being there: the status
+/// bar writes its own path and the top bar names its folder, not the library's.
+#[gpui::test]
+fn an_outside_file_is_shown_where_it_is(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let outside = delu_doc::test_dir::test_dir("delu-outside-place")
+        .join("Elsewhere")
+        .join("outside.md");
+    std::fs::create_dir_all(outside.parent().expect("a folder")).expect("the folder");
+    std::fs::write(&outside, "Words.\n").expect("a file outside");
+    let local = ws.update(cx, |w, _| {
+        let local = w.store.open_local(&outside).expect("opened");
+        let rows = w.store.list();
+        w.entries.set(rows);
+        local
+    });
+    cx.update(|window, app| ws.update(app, |w, cx| w.open(&local, window, cx)));
+    draw(cx, &ws, (1352., 800.));
+    ws.read_with(cx, |w, _| {
+        let file = w.store.file_path(&local).expect("the file");
+        assert_eq!(w.status_path(), crate::ui::tilde(&file));
+        assert_eq!(w.crumb_folder(), ("Elsewhere".to_string(), None));
+    });
+}
