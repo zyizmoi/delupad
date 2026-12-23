@@ -15,6 +15,9 @@
 //!   for an idempotent re-PUT without appending a second change row.
 //! - **The change log is append-only and unpruned in v1** (§7.4): sequence
 //!   numbers start at 1 and never repeat for one vault.
+//! - **A new history's root is held back** (§7.5): its bytes are placed, but
+//!   it has no number and nothing reads it until the removal that names it
+//!   lets it go ([`Store::release_root`]). A device holds one at a time.
 
 use std::collections::{HashMap, HashSet};
 
@@ -299,12 +302,32 @@ pub trait Store {
     ) -> Result<(), StoreError>;
     /// Until when `fingerprint` is held, if it ever was.
     fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64>;
-    /// Forgets manifests staged but not yet committed, so that none sealed
-    /// before a key change joins the feed after it.
+    /// Forgets every manifest not in the feed, uploads under way and roots
+    /// held back, so that none sealed before a key change joins the feed
+    /// after it.
     ///
     /// # Errors
     /// [`StoreError`] on a storage failure.
-    fn drop_pending_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError>;
+    fn drop_unsent_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError>;
+
+    /// Holds the blob just put back as the root of the history a removal by
+    /// `fingerprint` starts: [`Store::commit_blob`] then only notes that its
+    /// bytes are placed. A device has one root at a time, so the one it held
+    /// before is dropped, bytes and all.
+    ///
+    /// # Errors
+    /// [`StoreError`] on a storage failure.
+    fn hold_root(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        blob_id: BlobId,
+    ) -> Result<(), StoreError>;
+    /// The root `fingerprint` holds back, once its bytes are placed.
+    fn held_root(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<BlobId>;
+    /// Lets `fingerprint`'s [`Store::held_root`] into the feed and returns its
+    /// number; `None` when it holds none.
+    fn release_root(&mut self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<u64>;
 
     /// Create-only blob store (§7.5): never overwrites existing bytes.
     fn put_blob(
@@ -322,7 +345,8 @@ pub trait Store {
     fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState>;
     /// Marks a pending blob stored: assigns the next sequence number
     /// (exactly once) and appends its change row. Returns the sequence
-    /// number; re-committing a stored blob returns its existing number.
+    /// number; re-committing a stored blob returns its existing number. A
+    /// root held back ([`Store::hold_root`]) gets no number yet: 0.
     fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64>;
     /// Whether the adapter must place staged bytes outside the handler
     /// (Worker: R2) and call [`Store::commit_blob`] afterwards, instead
@@ -430,6 +454,8 @@ struct BlobRecord {
     /// Assigned at commit; 0 while pending.
     seq: u64,
     stored: bool,
+    /// Committed while held back as a root: the bytes are all there.
+    placed: bool,
     kind: u8,
 }
 type ReplayLog = HashMap<(VaultId, [u8; 16]), Vec<(String, i64)>>;
@@ -451,6 +477,8 @@ pub struct MemoryStore {
     replay: ReplayLog,
     rate: HashMap<(VaultId, RateClass, i64), u32>,
     held: HashMap<(VaultId, [u8; 16]), i64>,
+    /// The root each device holds back.
+    roots: HashMap<(VaultId, [u8; 16]), BlobId>,
     pairing_polls: HashMap<(VaultId, PairingId, i64), u32>,
 }
 
@@ -524,6 +552,7 @@ impl Store for MemoryStore {
         self.replay.retain(|(v, _), _| v != vault_id);
         self.rate.retain(|(v, _, _), _| v != vault_id);
         self.held.retain(|(v, _), _| v != vault_id);
+        self.roots.retain(|(v, _), _| v != vault_id);
         self.pairing_polls.retain(|(v, _, _), _| v != vault_id);
     }
 
@@ -624,11 +653,40 @@ impl Store for MemoryStore {
         self.held.get(&(*vault_id, *fingerprint)).copied()
     }
 
-    fn drop_pending_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
+    fn drop_unsent_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
         self.blobs.retain(|(vault, _), record| {
             vault != vault_id || record.stored || !is_manifest_kind(record.kind)
         });
+        self.roots.retain(|(vault, _), _| vault != vault_id);
         Ok(())
+    }
+
+    fn hold_root(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        blob_id: BlobId,
+    ) -> Result<(), StoreError> {
+        let before = self.roots.insert((*vault_id, *fingerprint), blob_id);
+        if let Some(before) = before.filter(|before| *before != blob_id) {
+            let key = (*vault_id, before);
+            if self.blobs.get(&key).is_some_and(|record| !record.stored) {
+                self.blobs.remove(&key);
+            }
+        }
+        Ok(())
+    }
+
+    fn held_root(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<BlobId> {
+        let blob_id = *self.roots.get(&(*vault_id, *fingerprint))?;
+        let record = self.blobs.get(&(*vault_id, blob_id))?;
+        (record.placed && !record.stored).then_some(blob_id)
+    }
+
+    fn release_root(&mut self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<u64> {
+        let blob_id = self.held_root(vault_id, fingerprint)?;
+        self.roots.remove(&(*vault_id, *fingerprint));
+        self.commit_blob(vault_id, &blob_id)
     }
 
     fn put_blob(
@@ -660,6 +718,7 @@ impl Store for MemoryStore {
                 sha256: hash,
                 seq: 0,
                 stored: false,
+                placed: false,
                 kind: kind_byte,
             },
         );
@@ -687,9 +746,17 @@ impl Store for MemoryStore {
 
     fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64> {
         let key = (*vault_id, *blob_id);
+        let root = self
+            .roots
+            .iter()
+            .any(|((vault, _), root)| vault == vault_id && root == blob_id);
         let record = self.blobs.get_mut(&key)?;
         if record.stored {
             return Some(record.seq);
+        }
+        if root {
+            record.placed = true;
+            return Some(0);
         }
         let seq = self.last_seq.get(vault_id).copied().unwrap_or(0) + 1;
         self.last_seq.insert(*vault_id, seq);

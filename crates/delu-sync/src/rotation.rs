@@ -390,6 +390,8 @@ impl<R: RandomSource + Send> Client<'_, R> {
             epoch,
             previous,
             &session.recovery_public,
+            // Nothing publishes a root yet: the record names none.
+            None,
             recipients,
             remove,
             tips,

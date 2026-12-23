@@ -41,7 +41,7 @@ use sha2::{Digest, Sha256};
 
 use crate::store::{
     BlobState, ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass,
-    Store, StoreError, VaultRecord, VaultState,
+    Store, StoreError, VaultRecord, VaultState, is_manifest_kind,
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -523,18 +523,18 @@ fn authenticate<S: Store>(
     .map_err(|_| bad_signature())?;
     verify_request(&record.ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
     // A device being removed reads on and writes nothing, but for a removal of
-    // its own: any device may remove any other, and one that got in first,
-    // with a removal made to be refused, would otherwise hold the rest and
-    // never be removed itself.
-    let removal = req.method == "POST" && req.path.ends_with("/epochs");
+    // its own, root included: any device may remove any other, and one that
+    // got in first, with a removal made to be refused, would otherwise hold
+    // the rest and never be removed itself.
     // A batched read is a POST only to carry its ids.
     let reads =
         req.method == "GET" || req.method == "POST" && req.path_only().ends_with("/blobs:get");
     if !reads
-        && !removal
         && store
             .held_until(&vault_id, &fingerprint)
             .is_some_and(|until| until > now_ms)
+        && !(req.method == "POST" && req.path.ends_with("/epochs")
+            || req.method == "PUT" && is_new_root(&req.body, store.epoch(&vault_id)))
     {
         return Err(ApiError::new(
             429,
@@ -561,6 +561,15 @@ fn authenticate<S: Store>(
         store.record_replay(&vault_id, &fingerprint, nonce_text, now_ms);
     }
     Ok(Authed { record })
+}
+
+/// Whether an upload is held back as the root of a new history: a manifest
+/// sealed for the key after the current one, `epoch`'s. Only a removal that
+/// names it lets it into the feed.
+fn is_new_root(body: &[u8], epoch: u16) -> bool {
+    delu_crypt::parse_header(body).is_ok_and(|header| {
+        is_manifest_kind(header.kind_byte) && epoch.checked_add(1) == Some(header.epoch)
+    })
 }
 
 fn check_clock_skew(timestamp: i64, now_ms: i64) -> ApiResult<()> {
@@ -1106,7 +1115,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["blobs", blob_text] if req.method == "PUT" => {
             let blob_id: BlobId = blob_text.parse().map_err(|_| bad_request())?;
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
             if let Some(limited) = rate_check(
                 store,
                 vault_id,
@@ -1121,7 +1130,7 @@ fn handle_inner<S: Store, R: RandomSource>(
                 return Err(bad_request());
             }
             let kind_byte = req.body.get(1).copied().unwrap_or(0);
-            let limit = if kind_byte == 2 || kind_byte == 3 {
+            let limit = if is_manifest_kind(kind_byte) {
                 cfg.limits.manifest_envelope_max
             } else {
                 cfg.limits.data_envelope_max
@@ -1131,9 +1140,13 @@ fn handle_inner<S: Store, R: RandomSource>(
             }
             // Once the key has changed, a new object is taken only under the
             // newest one, so no device can go on writing under a key a removed
-            // device holds. Bytes already stored keep answering as before.
+            // device holds. The one thing taken under the key to come is a
+            // root, which is held back. Bytes already stored keep answering as
+            // before.
             let epoch = store.epoch(&vault_id);
-            if epoch > 1
+            let root = is_new_root(&req.body, epoch);
+            if !root
+                && epoch > 1
                 && !matches!(
                     store.blob_state(&vault_id, &blob_id),
                     Some(BlobState::Stored { .. })
@@ -1153,6 +1166,12 @@ fn handle_inner<S: Store, R: RandomSource>(
                 // R2) place the bytes after this call and commit then,
                 // rewriting the placeholder seq (0) in this response.
                 PutOutcome::CreatedPending | PutOutcome::ExistsPending => {
+                    if root {
+                        store
+                            .hold_root(&vault_id, &auth.record.fingerprint, blob_id)
+                            .map_err(|_| internal())?;
+                    }
+                    // A root commits to number 0: it is not in the feed.
                     if store.needs_external_flush() {
                         (201, 0)
                     } else {
@@ -1411,6 +1430,10 @@ struct EpochBody {
     keep: Vec<String>,
     /// The newest manifest the caller had read when it made the record.
     after: u64,
+    /// The first manifest of the new history, which the caller uploaded and
+    /// the server holds back. Optional until the app publishes one.
+    #[serde(default)]
+    root: Option<String>,
 }
 
 /// The most bytes a key record may take: room for [`MAX_REMOVED_AT_ONCE`]
@@ -1443,8 +1466,9 @@ fn stale_epoch() -> ApiError {
 }
 
 /// Removes devices and starts the next key epoch with the record that carries
-/// the new key: one call, so neither happens without the other. Every check
-/// comes before the first write.
+/// the new key, and lets the root of the new history into the feed: one call,
+/// so none happens without the others. Every check comes before the first
+/// write.
 fn start_epoch<S: Store>(
     store: &mut S,
     req: &Request,
@@ -1478,6 +1502,17 @@ fn start_epoch<S: Store>(
             return Err(bad_request());
         }
         remove.push(fingerprint);
+    }
+    // The caller's own, so that no other device chooses what it starts with.
+    if let Some(text) = &parsed.root {
+        let root: BlobId = text.parse().map_err(|_| bad_request())?;
+        if store.held_root(&vault_id, &auth.record.fingerprint) != Some(root) {
+            return Err(ApiError::new(
+                409,
+                "root_missing",
+                "The new copy of the library is not on the server. Try again.",
+            ));
+        }
     }
     // The caller's view has to be the server's: every device that stays is one
     // it made a wrap for, and it has read every change the removed ones sent.
@@ -1513,8 +1548,14 @@ fn start_epoch<S: Store>(
             .remove_device(&vault_id, fingerprint)
             .map_err(|_| internal())?;
     }
+    // Before the rest are dropped, so that it is not one of them.
+    if parsed.root.is_some() {
+        store
+            .release_root(&vault_id, &auth.record.fingerprint)
+            .ok_or_else(internal)?;
+    }
     store
-        .drop_pending_manifests(&vault_id)
+        .drop_unsent_manifests(&vault_id)
         .map_err(|_| internal())?;
     store
         .add_key_record(&vault_id, parsed.epoch, record)

@@ -343,6 +343,15 @@ impl DataDir {
             }
             return Ok(out);
         }
+        // Only now that the rows are gone for good. A file left by a kill
+        // here stays until the vault is deleted.
+        for blob in store.take_dropped() {
+            if let Err(error) = fs::remove_file(dir.join("blobs").join(blob.to_string()))
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                fault.note_io(&error);
+            }
+        }
         if store.purge_requested() {
             // The vault already answers as gone; a failure is retried later.
             if let Err(error) = self.remove_vault(vault) {

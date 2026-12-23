@@ -519,3 +519,59 @@ fn a_manifest_still_being_stored_when_the_key_changes_never_joins_the_feed() {
         (409, "stale_epoch")
     );
 }
+
+/// A snapshot manifest's envelope sealed for key epoch 2: at epoch 1, a root
+/// the server holds back.
+fn root_envelope(payload: u8) -> Vec<u8> {
+    let mut bytes = vec![1, 3, 0, 2];
+    bytes.resize(64, payload);
+    bytes
+}
+
+/// On the Worker a root's bytes reach the bucket after the request that put
+/// it: a removal cannot name it before they are there, a retry writes nothing
+/// over them, and what is dropped is named for the Worker to delete.
+#[test]
+fn a_root_is_held_once_its_bytes_are_placed_and_named_when_dropped() {
+    let mut h = Harness::new();
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    h.create_open(&mut a);
+    let [first, next] = [30, 31].map(|n| BlobId::from_bytes([n; 16]));
+    let [stays, gone] = [&a, &b].map(|d| device_fingerprint_text(&d.ed_pub));
+    let path = h.vpath(&format!("/blobs/{first}"));
+    let put = a.signed_at("PUT", &path, &root_envelope(1), NOW);
+    assert_eq!(h.call_no_flush(&put).status, 201);
+    let body = |root: BlobId| {
+        serde_json::json!({
+            "epoch": 2,
+            "remove": [gone],
+            "keep": [stays],
+            "after": 0,
+            "record": b64(&[9; 40]),
+            "root": root.to_string(),
+        })
+        .to_string()
+        .into_bytes()
+    };
+    let early = a.signed_at("POST", &h.vpath("/epochs"), &body(first), NOW);
+    assert_eq!(error_code(&h.call_no_flush(&early)), "root_missing");
+
+    assert_eq!(h.store.take_staged().len(), 1);
+    assert_eq!(h.store.commit_blob(&h.vault_id, &first), Some(0));
+    assert_eq!(h.store.commit_blob(&h.vault_id, &first), Some(0));
+    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0.len(), 0);
+    // Put again, nothing is staged to be written over the held bytes.
+    let again = a.signed_at("PUT", &path, &root_envelope(1), NOW);
+    assert_eq!(h.call_no_flush(&again).status, 201);
+    assert_eq!(h.store.staged().len(), 0);
+
+    assert_eq!(h.store.take_dropped().len(), 0);
+    let resp = h.put(&mut a, next, &root_envelope(2));
+    assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (201, Some(0)));
+    assert_eq!(h.store.take_dropped(), [first]);
+    let removal = a.signed_at("POST", &h.vpath("/epochs"), &body(next), NOW);
+    assert_eq!(h.call(&removal).status, 201);
+    assert_eq!(h.store.take_dropped().len(), 0, "the named one stays");
+    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0[0].blob_id, next);
+}

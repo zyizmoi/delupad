@@ -725,6 +725,24 @@ impl VaultObject {
         Ok(())
     }
 
+    /// Deletes the R2 objects of rows the committed request dropped. A
+    /// failure leaves them until the vault is deleted.
+    async fn delete_blobs(&self, vault_id: &VaultId, dropped: &[BlobId]) {
+        if dropped.is_empty() {
+            return;
+        }
+        let keys: Vec<String> = dropped
+            .iter()
+            .map(|blob_id| Self::blob_key(vault_id, blob_id))
+            .collect();
+        if let Ok(bucket) = self.env.bucket(BLOBS_BUCKET) {
+            // The most one call takes.
+            for chunk in keys.chunks(1000) {
+                let _ = bucket.delete_multiple(chunk.to_vec()).await;
+            }
+        }
+    }
+
     /// Deletes every R2 object under the vault prefix, in pages,
     /// restarting the listing until a page comes back empty (I1).
     async fn purge_r2_prefix(&self, vault_id: &VaultId) -> std::result::Result<(), ()> {
@@ -882,6 +900,8 @@ impl VaultObject {
             ));
         };
         self.note_bad_sig_and_persist(&store, &source, &response);
+        let dropped = store.borrow_mut().take_dropped();
+        self.delete_blobs(&vault_id, &dropped).await;
         if let Some(read) = self
             .read_from_r2(&store, &vault_id, is_blob_get, &path, &response)
             .await

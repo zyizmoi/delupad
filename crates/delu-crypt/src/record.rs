@@ -4,14 +4,15 @@
 //! vault key and one signed record holding it: the old key sealed under the
 //! new one, the new key wrapped to each device that stays and to the recovery
 //! public key, who was removed, the last changes of those removed that were
-//! there at the removal, the hash of the record before, and a confirmation tag
-//! that only a holder of the new key can make. The server stores the record
-//! without reading it.
+//! there at the removal, the root of the history the removal starts, the hash
+//! of the record before, and a confirmation tag that only a holder of the new
+//! key can make. The server stores the record without reading it.
 //! Bytes:
 //!
 //! ```text
 //! version u8(2) | epoch u16 BE | signer_ed(32) | previous(32) | chain_link(75)
-//! | recovery_wrap(203) | removed_count u16 BE | fingerprint(16)*
+//! | recovery_wrap(203) | root_count u8(0|1) | (blob_id(16) | sha256(32))*
+//! | removed_count u16 BE | fingerprint(16)*
 //! | tip_count u16 BE | (fingerprint(16) | blob_id(16) | sha256(32))*
 //! | wrap_count u16 BE | (fingerprint(16) | wrap(203))* | confirm(32)
 //! | signature(64)
@@ -66,6 +67,17 @@ pub struct Recipient {
     pub fingerprint: [u8; 16],
     /// The device's X25519 public key.
     pub x25519_public: [u8; 32],
+}
+
+/// The first manifest of the history a removal starts, named by its id and the
+/// hash of its envelope (as [`ChangeRef::hash`] is), so no other bytes can
+/// stand in for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HistoryRoot {
+    /// The manifest's blob id.
+    pub blob_id: BlobId,
+    /// SHA-256 of its envelope.
+    pub hash: [u8; 32],
 }
 
 /// Which wrap in a record to open.
@@ -128,7 +140,7 @@ pub fn verify_wrap_key(
 /// let (old, new) = (VaultKey::from_bytes([1; 32]), VaultKey::from_bytes([2; 32]));
 /// let recipient = Recipient { fingerprint: [7; 16], x25519_public: wrap_public_bytes(&stays) };
 /// let bytes = seal_key_record(&mut rng, vault, &signer, &old, &new, 2, [0; 32],
-///     &wrap_public_bytes(&recovery), &[recipient], &[[8; 16]], &[])?;
+///     &wrap_public_bytes(&recovery), None, &[recipient], &[[8; 16]], &[])?;
 /// let record = KeyRecord::parse(&bytes)?;
 /// let trusted = [signing_public_bytes(&signer)];
 /// let opened = record.open(vault, 2, &trusted, &old, Reader::Device([7; 16]), &stays)?;
@@ -151,6 +163,7 @@ pub fn seal_key_record<R: RandomSource>(
     epoch: u16,
     previous: [u8; 32],
     recovery_public: &[u8; 32],
+    root: Option<HistoryRoot>,
     recipients: &[Recipient],
     removed: &[[u8; 16]],
     tips: &[ChangeRef],
@@ -165,6 +178,11 @@ pub fn seal_key_record<R: RandomSource>(
     out.extend_from_slice(&previous);
     out.extend_from_slice(link.as_bytes());
     out.extend_from_slice(&recovery_wrap);
+    out.push(u8::from(root.is_some()));
+    if let Some(root) = root {
+        out.extend_from_slice(&root.blob_id.as_bytes());
+        out.extend_from_slice(&root.hash);
+    }
     out.extend_from_slice(&count(removed.len())?.to_be_bytes());
     for fingerprint in removed {
         out.extend_from_slice(fingerprint);
@@ -216,6 +234,7 @@ pub struct KeyRecord {
     previous: [u8; 32],
     link: KeyChainLink,
     recovery_wrap: Vec<u8>,
+    root: Option<HistoryRoot>,
     removed: Vec<[u8; 16]>,
     tips: Vec<ChangeRef>,
     wraps: Vec<([u8; 16], Vec<u8>)>,
@@ -257,6 +276,14 @@ impl KeyRecord {
         let previous = take_array(&mut rest)?;
         let link = KeyChainLink::parse(take(&mut rest, LINK_LEN)?.to_vec())?;
         let recovery_wrap = take(&mut rest, ROTATION_WRAP_LEN)?.to_vec();
+        let root = match take_array(&mut rest)? {
+            [0] => None,
+            [1] => Some(HistoryRoot {
+                blob_id: BlobId::from_bytes(take_array(&mut rest)?),
+                hash: take_array(&mut rest)?,
+            }),
+            _ => return Err(Error::LengthOutOfRange),
+        };
         let mut removed = Vec::new();
         for _ in 0..u16::from_be_bytes(take_array(&mut rest)?) {
             removed.push(take_array(&mut rest)?);
@@ -284,6 +311,7 @@ impl KeyRecord {
             previous,
             link,
             recovery_wrap,
+            root,
             removed,
             tips,
             wraps,
@@ -308,6 +336,14 @@ impl KeyRecord {
     #[must_use]
     pub const fn link(&self) -> &KeyChainLink {
         &self.link
+    }
+
+    /// The root of the history this record starts, if it names one. Believed
+    /// only from a record that [`KeyRecord::open`] or
+    /// [`KeyRecord::confirmed_by`] passed.
+    #[must_use]
+    pub const fn root(&self) -> Option<&HistoryRoot> {
+        self.root.as_ref()
     }
 
     /// The fingerprints of the devices this record removed.
@@ -429,6 +465,7 @@ mod tests {
             2,
             [0; 32],
             &wrap_public_bytes(&recovery),
+            None,
             &[recipient],
             &[[8; 16]],
             &[ChangeRef {
