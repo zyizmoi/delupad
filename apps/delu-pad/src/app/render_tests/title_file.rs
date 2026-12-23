@@ -196,6 +196,7 @@ fn going_to_the_background_ends_the_title(cx: &mut TestAppContext) {
     select_title(&ws, cx);
     cx.simulate_input("Report");
     pause(cx);
+    assert_eq!(names(&dir), ["Home.md", "Plan.md"]);
     cx.deactivate_window();
     pause(cx);
     assert_eq!(names(&dir), ["Home.md", "Report.md"]);
@@ -219,6 +220,7 @@ fn closing_the_window_ends_the_title(cx: &mut TestAppContext) {
     select_title(&ws, cx);
     cx.simulate_input("Report");
     pause(cx);
+    assert_eq!(names(&dir), ["Home.md", "Plan.md"]);
     ws.update(cx, |w, cx| assert!(w.save_for_close(cx, |_, _, _| {})));
     // With no pause: the window may be gone at once.
     assert_eq!(names(&dir), ["Home.md", "Report.md"]);
@@ -255,9 +257,11 @@ fn delete_plan(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestCo
     (ws, cx, dir)
 }
 
+/// Typing and the arrows, as they come right after. (↩ on a sidebar row opens that note, as a
+/// click does.)
 fn keys(cx: &mut VisualTestContext) {
     cx.simulate_input("x");
-    cx.simulate_keystrokes("backspace down right enter");
+    cx.simulate_keystrokes("backspace down right up left");
     cx.simulate_input("y");
     pause(cx);
 }
