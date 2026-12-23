@@ -25,6 +25,7 @@ struct Words {
     pixels: Regex,
     code: Regex,
     link: Regex,
+    link_last: Regex,
 }
 
 impl Words {
@@ -49,15 +50,13 @@ impl Words {
             pixels: Regex::new(r"(?i)\b\d+(?:\.\d+)?[ -]?(?:px|pixels?)\b")?,
             code: Regex::new(r"\w*::\w*|\w+\(\)|\b[a-z]+_[a-z_]+\b")?,
             link: Regex::new(r"\[([^\]]*)\]\(([^)]*)\)")?,
+            link_last: Regex::new(r"[.!?](?:\*\*)? \[[^\]]*\]\([^)]*\)\.?$")?,
         })
     }
 
-    /// The text a reader sees: no Markdown marks and no link addresses.
+    /// The text a reader sees: no bold marks and no link addresses.
     fn seen(&self, text: &str) -> String {
-        self.link
-            .replace_all(text, "$1")
-            .replace("**", "")
-            .replace('`', "")
+        self.link.replace_all(text, "$1").replace("**", "")
     }
 
     /// The wording and length of one line.
@@ -76,13 +75,24 @@ impl Words {
                 problems.push(format!("{at}: {what}, '{}'", found.as_str()));
             }
         }
+        let mut links = 0;
         for link in self.link.captures_iter(text) {
+            links += 1;
             if !link[2].starts_with("https://") {
                 problems.push(format!(
                     "{at}: a link is a full https address, not '{}'",
                     &link[2]
                 ));
             }
+        }
+        // The app shows the link as a button under the text, and reads no other Markdown.
+        if links > 1 || (links == 1 && !self.link_last.is_match(text)) {
+            problems.push(format!("{at}: one link, last, after a full sentence"));
+        }
+        if text.contains('`') {
+            problems.push(format!(
+                "{at}: the app shows a backtick as it is, so write none"
+            ));
         }
     }
 
@@ -450,14 +460,14 @@ mod tests {
     #[test]
     fn a_length_counts_what_a_reader_sees() {
         // 200 characters with the link's text, its address and the marks left out of the count.
-        let fill = "a".repeat(200 - "A. b".len());
-        let line = format!("- **A.** [b](https://example.com/{fill}){fill}");
+        let fill = "a".repeat(200 - "A. . b".len());
+        let line = |more: &str| format!("- **A.** {more}{fill}. [b](https://example.com/{fill})");
         assert_eq!(
-            with("- **A thing is better.**", &line),
+            with("- **A thing is better.**", &line("")),
             Vec::<String>::new()
         );
         says(
-            &with("- **A thing is better.**", &format!("{line}a")),
+            &with("- **A thing is better.**", &line("a")),
             "201 characters",
         );
         says(&with("One summary.", &"a".repeat(301)), "301 characters");
@@ -519,9 +529,10 @@ mod tests {
         );
         // What a person reads stays: a command, an address, a processor, a price.
         assert_eq!(
-            entry("Run `delu new` on x86_64, [here](https://example.com/a_b) for $5."),
+            entry("Run delu new on x86_64 for $5. [Here](https://example.com/a_b)"),
             Vec::<String>::new()
         );
+        says(&entry("Run `delu new`."), "backtick");
         says(
             &with("One summary.", "A seamless release."),
             "a refused word",
@@ -529,10 +540,21 @@ mod tests {
     }
 
     #[test]
-    fn a_link_is_a_full_address() {
+    fn a_link_is_a_full_address_that_stands_last() {
+        let entry = |text: &str| with("Use it.", text);
+        says(&entry("Use it. [This](docs/a.md)"), "a full https address");
         says(
-            &with("Use it.", "Read [this](docs/a.md)."),
-            "a full https address",
+            &entry("Read [this](https://example.com) first."),
+            "one link, last",
+        );
+        says(&entry("Use [this](https://example.com)"), "one link, last");
+        says(
+            &entry("Use it. [A](https://example.com). [B](https://example.com)"),
+            "one link, last",
+        );
+        assert_eq!(
+            entry("Use it. [This](https://example.com)."),
+            Vec::<String>::new()
         );
     }
 

@@ -27,7 +27,8 @@ The category is one of:
 - A model on your own computer is not mentioned until the maintainer says so.
 - `Technical` is for speed, memory, battery, app size and security.
 - A bold sentence says what changed for you. One or two more say what to do or what happened before.
-- Plain words: no names of functions, no pixel sizes, no selling words. Write links as full `https://` addresses.
+- Plain words: no names of functions, no pixel sizes, no selling words.
+- A link is a full `https://` address and stands last in its entry, as a sentence of its own.
 
 ## A section of CHANGELOG.md
 
@@ -65,8 +66,9 @@ Android is experimental and has no download. One line for people who build it.
 - An entry starts with `- **`. The bold sentence ends with a full stop, a question mark or an exclamation mark. An entry is at most 200 characters. At most 25 entries in a section, and at most 4 under Technical.
 - A line that starts with `![` is a picture, under a `New` entry that is easier to see than to read. At most one in a section. It is for GitHub; the app skips it.
 - The Android line is optional. It is a plain paragraph after the last group, starts with `Android`, and is at most 300 characters.
-- Inside a line, only `**bold**`, `[text](https://address)` and `` `code` `` are Markdown. Every other character is itself.
-- Lengths count what a reader sees: not the `**` and `` ` `` marks, and not the address of a link.
+- Inside a line, only `**bold**` and `[text](https://address)` are Markdown, so write no backticks. Every other character is itself.
+- A line has at most one link, at its end after a full sentence. The app shows it as a button under the text.
+- Lengths count what a reader sees: not the `**` marks, and not the address of a link.
 
 ## At a release
 

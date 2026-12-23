@@ -24,7 +24,7 @@ Importing a note keeps your text as you wrote it, and typing a space no longer c
 
 - **Typing a space no longer closes Delupad.** It happened after a non-breaking or full-width space, which text pasted from web pages often has.
 - **Importing keeps your text as you wrote it.** Bullets, spacing and the properties at the top stay, and a .txt file becomes a Markdown note.
-- **`delu new` makes a Markdown note.** From the command line or a script it used to make an older Delupad page.
+- **The delu new command makes a Markdown note.** From the command line or a script it used to make an older Delupad page.
 
 ### Technical
 
@@ -43,7 +43,7 @@ Delu asks plainer questions, and suggests links between your notes unless you tu
 - **Delu asks plainer questions.** One question on each card, in everyday words. It helps you answer someone who disagrees.
 - **Delu reads short paragraphs too.** It reads each paragraph you finish, however short.
 - **See what Delu is doing.** The top bar shows how many comments a note has, and whether Delu is reading.
-- **Comments stay with a note you rename or move.** For this, Delupad adds one `delu-id` line at the top of a note that has comments.
+- **Comments stay with a note you rename or move.** For this, Delupad adds one delu-id line at the top of a note that has comments.
 - **Saving leaves the rest of your note as it was.** If another app changes a note just as Delupad saves it, that change is kept.
 - **Getting started is shorter.** It is five screens, and only the last one needs an AI service.
 
