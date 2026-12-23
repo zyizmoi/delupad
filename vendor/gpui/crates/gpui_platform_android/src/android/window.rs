@@ -62,6 +62,15 @@ use raw_window_handle::{
 };
 
 use super::AndroidDisplay;
+use crate::window_size::WindowSize;
+
+fn logical_size(size: WindowSize) -> Size<Pixels> {
+    let (width, height) = size.logical();
+    Size {
+        width: px(width),
+        height: px(height),
+    }
+}
 
 #[derive(Default)]
 struct WindowCallbacks {
@@ -97,9 +106,8 @@ struct KeyboardLink {
 }
 
 struct WindowState {
-    bounds: Bounds<Pixels>,
-    physical_size: Size<DevicePixels>,
-    scale_factor: f32,
+    /// delu: written only by [`AndroidWindow::update_size`].
+    size: WindowSize,
     title: String,
     input_handler: Option<PlatformInputHandler>,
     is_active: bool,
@@ -260,19 +268,15 @@ impl AndroidWindow {
         scale_factor: f32,
         gpu_context: GpuContext,
     ) -> Self {
-        let bounds = params.bounds;
-        let physical_size = Size {
-            width: DevicePixels((f32::from(bounds.size.width) * scale_factor) as i32),
-            height: DevicePixels((f32::from(bounds.size.height) * scale_factor) as i32),
-        };
-
         Self {
             handle,
             display,
             state: RefCell::new(WindowState {
-                bounds,
-                physical_size,
-                scale_factor,
+                size: WindowSize::from_logical(
+                    f32::from(params.bounds.size.width),
+                    f32::from(params.bounds.size.height),
+                    scale_factor,
+                ),
                 title: String::new(),
                 input_handler: None,
                 is_active: true,
@@ -373,7 +377,6 @@ impl AndroidWindow {
         };
 
         let mut state = self.state.borrow_mut();
-        state.physical_size = physical_size;
         if let Some(renderer) = state.renderer.as_mut() {
             // Same renderer / device / atlas, fresh surface. Pull the
             // wgpu instance out of the shared `GpuContext`; it's the
@@ -474,28 +477,16 @@ impl AndroidWindow {
     /// Update the window's logical bounds + physical pixel size from a
     /// configuration change (rotation, fold, font-scale).
     pub(crate) fn update_size(&self, new_size: Size<DevicePixels>, scale_factor: f32) {
-        {
-            let state = self.state.borrow();
-            if state.physical_size == new_size && state.scale_factor == scale_factor {
-                return;
-            }
-        }
-        let logical = Size {
-            width: px(new_size.width.0 as f32 / scale_factor),
-            height: px(new_size.height.0 as f32 / scale_factor),
-        };
         let resize_payload = {
             let mut state = self.state.borrow_mut();
-            state.physical_size = new_size;
-            state.scale_factor = scale_factor;
-            state.bounds = Bounds {
-                origin: Point::default(),
-                size: logical,
-            };
+            let (width, height) = (new_size.width.0, new_size.height.0);
+            if !state.size.set(width, height, scale_factor) {
+                return;
+            }
             if let Some(renderer) = state.renderer.as_mut() {
                 renderer.update_drawable_size(new_size);
             }
-            logical
+            logical_size(state.size)
         };
         invoke_callback(self, |callbacks| {
             if let Some(resize) = callbacks.resize.as_mut() {
@@ -561,7 +552,7 @@ impl AndroidWindow {
     /// Translates one Android input event into GPUI input and delivers it.
     /// Returns `false` for an unhandled Back, so the system closes the activity.
     pub(crate) fn handle_android_input(&self, event: &android_activity::input::InputEvent<'_>) -> bool {
-        let scale = self.state.borrow().scale_factor;
+        let scale = self.state.borrow().size.scale_factor();
         let mut state = self.state.borrow_mut();
         // delu: 0106 android-modifiers — the held modifier keys live in the window's state, so
         // `PlatformWindow::modifiers` reports them too; input.rs folds them into each key event.
@@ -1129,7 +1120,10 @@ impl HasDisplayHandle for AndroidWindow {
 
 impl PlatformWindow for AndroidWindow {
     fn bounds(&self) -> Bounds<Pixels> {
-        self.state.borrow().bounds
+        Bounds {
+            origin: Point::default(),
+            size: logical_size(self.state.borrow().size),
+        }
     }
 
     fn is_maximized(&self) -> bool {
@@ -1150,7 +1144,7 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn scale_factor(&self) -> f32 {
-        self.state.borrow().scale_factor
+        self.state.borrow().size.scale_factor()
     }
 
     fn appearance(&self) -> WindowAppearance {
@@ -1294,9 +1288,9 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
-        let size = self.state.borrow().physical_size;
+        let (width, height) = self.state.borrow().size.device();
         if let Some(a11y) = self.a11y.borrow_mut().as_mut() {
-            a11y.update(tree_update, (f64::from(size.width.0), f64::from(size.height.0)));
+            a11y.update(tree_update, (f64::from(width), f64::from(height)));
         }
     }
 

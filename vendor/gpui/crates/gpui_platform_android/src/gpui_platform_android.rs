@@ -88,11 +88,15 @@
 //! [`gpui_linux`]: https://docs.rs/gpui_linux
 //! [`gpui_windows`]: https://docs.rs/gpui_windows
 //! [`gpui_platform::application`]: https://docs.rs/gpui_platform/latest/gpui_platform/fn.application.html
-#![cfg(target_os = "android")]
+// delu: `test` too, so the plain Rust beside `android` is tested on the development machine
+#![cfg(any(target_os = "android", test))]
 #![warn(missing_docs)]
 
+#[cfg(target_os = "android")]
 mod android;
+mod window_size;
 
+#[cfg(target_os = "android")]
 pub use android::{
     AndroidPlatform, android_app, current_platform, ime, keyboard_bottom_inset, pick_directory,
     pick_files, pick_images, request_ime_input_type, set_android_app,
@@ -100,14 +104,17 @@ pub use android::{
 
 /// Run JNI code on the current thread with the activity (the app's own bridges: power state,
 /// the Storage Access Framework tree walker). Not part of Zed's PR; see vendor patch 0061.
+#[cfg(target_os = "android")]
 pub use android::{java_string_to_rust, with_activity};
 
 /// The `jni` crate this backend is built with, so the app's JNI calls use the same types.
+#[cfg(target_os = "android")]
 pub use jni;
 
 /// Re-exported from [`android_activity::input`] so consumers can pass an
 /// `InputType` to [`request_ime_input_type`] without having to add
 /// `android-activity` to their own `Cargo.toml`.
+#[cfg(target_os = "android")]
 pub use android_activity::input::{ImeOptions, InputType, TextInputAction};
 
 /// Re-export of [`android_activity::AndroidApp`] so applications don't have
@@ -119,4 +126,5 @@ pub use android_activity::input::{ImeOptions, InputType, TextInputAction};
 /// (most importantly) the `NativeWindow` to render into. After
 /// [`set_android_app`] has been called, [`android_app`] hands you a clone
 /// from anywhere in the process.
+#[cfg(target_os = "android")]
 pub use android_activity::AndroidApp;

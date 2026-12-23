@@ -1,0 +1,286 @@
+delu: one writer for the Android window's size.
+
+`attach_surface` stored the new surface's size, so the `update_size` that follows it saw no change
+and never told GPUI: a window turned while the app was away kept its old layout over the new
+surface. The size is now a `WindowSize` that only `update_size` sets, and `bounds()` is read from
+it. The crate root builds under `test` on the development machine for that type's tests
+(`cargo test --manifest-path vendor/gpui/crates/gpui_platform_android/Cargo.toml --lib`).
+
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index ef18e501312102fb510f5ae222cc4eaf8f8cbd55..f571d763cdef1929089928a931c0e602a6cf6e50 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -62,6 +62,15 @@ use raw_window_handle::{
+ };
+ 
+ use super::AndroidDisplay;
++use crate::window_size::WindowSize;
++
++fn logical_size(size: WindowSize) -> Size<Pixels> {
++    let (width, height) = size.logical();
++    Size {
++        width: px(width),
++        height: px(height),
++    }
++}
+ 
+ #[derive(Default)]
+ struct WindowCallbacks {
+@@ -97,9 +106,8 @@ struct KeyboardLink {
+ }
+ 
+ struct WindowState {
+-    bounds: Bounds<Pixels>,
+-    physical_size: Size<DevicePixels>,
+-    scale_factor: f32,
++    /// delu: written only by [`AndroidWindow::update_size`].
++    size: WindowSize,
+     title: String,
+     input_handler: Option<PlatformInputHandler>,
+     is_active: bool,
+@@ -260,19 +268,15 @@ impl AndroidWindow {
+         scale_factor: f32,
+         gpu_context: GpuContext,
+     ) -> Self {
+-        let bounds = params.bounds;
+-        let physical_size = Size {
+-            width: DevicePixels((f32::from(bounds.size.width) * scale_factor) as i32),
+-            height: DevicePixels((f32::from(bounds.size.height) * scale_factor) as i32),
+-        };
+-
+         Self {
+             handle,
+             display,
+             state: RefCell::new(WindowState {
+-                bounds,
+-                physical_size,
+-                scale_factor,
++                size: WindowSize::from_logical(
++                    f32::from(params.bounds.size.width),
++                    f32::from(params.bounds.size.height),
++                    scale_factor,
++                ),
+                 title: String::new(),
+                 input_handler: None,
+                 is_active: true,
+@@ -373,7 +377,6 @@ impl AndroidWindow {
+         };
+ 
+         let mut state = self.state.borrow_mut();
+-        state.physical_size = physical_size;
+         if let Some(renderer) = state.renderer.as_mut() {
+             // Same renderer / device / atlas, fresh surface. Pull the
+             // wgpu instance out of the shared `GpuContext`; it's the
+@@ -474,28 +477,16 @@ impl AndroidWindow {
+     /// Update the window's logical bounds + physical pixel size from a
+     /// configuration change (rotation, fold, font-scale).
+     pub(crate) fn update_size(&self, new_size: Size<DevicePixels>, scale_factor: f32) {
+-        {
+-            let state = self.state.borrow();
+-            if state.physical_size == new_size && state.scale_factor == scale_factor {
+-                return;
+-            }
+-        }
+-        let logical = Size {
+-            width: px(new_size.width.0 as f32 / scale_factor),
+-            height: px(new_size.height.0 as f32 / scale_factor),
+-        };
+         let resize_payload = {
+             let mut state = self.state.borrow_mut();
+-            state.physical_size = new_size;
+-            state.scale_factor = scale_factor;
+-            state.bounds = Bounds {
+-                origin: Point::default(),
+-                size: logical,
+-            };
++            let (width, height) = (new_size.width.0, new_size.height.0);
++            if !state.size.set(width, height, scale_factor) {
++                return;
++            }
+             if let Some(renderer) = state.renderer.as_mut() {
+                 renderer.update_drawable_size(new_size);
+             }
+-            logical
++            logical_size(state.size)
+         };
+         invoke_callback(self, |callbacks| {
+             if let Some(resize) = callbacks.resize.as_mut() {
+@@ -561,7 +552,7 @@ impl AndroidWindow {
+     /// Translates one Android input event into GPUI input and delivers it.
+     /// Returns `false` for an unhandled Back, so the system closes the activity.
+     pub(crate) fn handle_android_input(&self, event: &android_activity::input::InputEvent<'_>) -> bool {
+-        let scale = self.state.borrow().scale_factor;
++        let scale = self.state.borrow().size.scale_factor();
+         let mut state = self.state.borrow_mut();
+         // delu: 0106 android-modifiers — the held modifier keys live in the window's state, so
+         // `PlatformWindow::modifiers` reports them too; input.rs folds them into each key event.
+@@ -1129,7 +1120,10 @@ impl HasDisplayHandle for AndroidWindow {
+ 
+ impl PlatformWindow for AndroidWindow {
+     fn bounds(&self) -> Bounds<Pixels> {
+-        self.state.borrow().bounds
++        Bounds {
++            origin: Point::default(),
++            size: logical_size(self.state.borrow().size),
++        }
+     }
+ 
+     fn is_maximized(&self) -> bool {
+@@ -1150,7 +1144,7 @@ impl PlatformWindow for AndroidWindow {
+     }
+ 
+     fn scale_factor(&self) -> f32 {
+-        self.state.borrow().scale_factor
++        self.state.borrow().size.scale_factor()
+     }
+ 
+     fn appearance(&self) -> WindowAppearance {
+@@ -1294,9 +1288,9 @@ impl PlatformWindow for AndroidWindow {
+     }
+ 
+     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+-        let size = self.state.borrow().physical_size;
++        let (width, height) = self.state.borrow().size.device();
+         if let Some(a11y) = self.a11y.borrow_mut().as_mut() {
+-            a11y.update(tree_update, (f64::from(size.width.0), f64::from(size.height.0)));
++            a11y.update(tree_update, (f64::from(width), f64::from(height)));
+         }
+     }
+ 
+diff --git a/crates/gpui_platform_android/src/gpui_platform_android.rs b/crates/gpui_platform_android/src/gpui_platform_android.rs
+index 381c20a84fb7345d43f74f257f7de16acd8ff061..07f1b6bab08690936df29f6eebddff529d881bcd 100644
+--- a/crates/gpui_platform_android/src/gpui_platform_android.rs
++++ b/crates/gpui_platform_android/src/gpui_platform_android.rs
+@@ -88,11 +88,15 @@
+ //! [`gpui_linux`]: https://docs.rs/gpui_linux
+ //! [`gpui_windows`]: https://docs.rs/gpui_windows
+ //! [`gpui_platform::application`]: https://docs.rs/gpui_platform/latest/gpui_platform/fn.application.html
+-#![cfg(target_os = "android")]
++// delu: `test` too, so the plain Rust beside `android` is tested on the development machine
++#![cfg(any(target_os = "android", test))]
+ #![warn(missing_docs)]
+ 
++#[cfg(target_os = "android")]
+ mod android;
++mod window_size;
+ 
++#[cfg(target_os = "android")]
+ pub use android::{
+     AndroidPlatform, android_app, current_platform, ime, keyboard_bottom_inset, pick_directory,
+     pick_files, pick_images, request_ime_input_type, set_android_app,
+@@ -100,14 +104,17 @@ pub use android::{
+ 
+ /// Run JNI code on the current thread with the activity (the app's own bridges: power state,
+ /// the Storage Access Framework tree walker). Not part of Zed's PR; see vendor patch 0061.
++#[cfg(target_os = "android")]
+ pub use android::{java_string_to_rust, with_activity};
+ 
+ /// The `jni` crate this backend is built with, so the app's JNI calls use the same types.
++#[cfg(target_os = "android")]
+ pub use jni;
+ 
+ /// Re-exported from [`android_activity::input`] so consumers can pass an
+ /// `InputType` to [`request_ime_input_type`] without having to add
+ /// `android-activity` to their own `Cargo.toml`.
++#[cfg(target_os = "android")]
+ pub use android_activity::input::{ImeOptions, InputType, TextInputAction};
+ 
+ /// Re-export of [`android_activity::AndroidApp`] so applications don't have
+@@ -119,4 +126,5 @@ pub use android_activity::input::{ImeOptions, InputType, TextInputAction};
+ /// (most importantly) the `NativeWindow` to render into. After
+ /// [`set_android_app`] has been called, [`android_app`] hands you a clone
+ /// from anywhere in the process.
++#[cfg(target_os = "android")]
+ pub use android_activity::AndroidApp;
+diff --git a/crates/gpui_platform_android/src/window_size.rs b/crates/gpui_platform_android/src/window_size.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1bc7f3b65ae70dd8b459f601d20773d53de2d85d
+--- /dev/null
++++ b/crates/gpui_platform_android/src/window_size.rs
+@@ -0,0 +1,86 @@
++//! delu: the window's size in device pixels and its density. Plain Rust with no Android in it,
++//! so its tests run on the development machine.
++
++/// The one holder of the window's size. [`WindowSize::set`] is the only way to change it and says
++/// whether it did: a size cannot be stored without the app being told. Both a new surface and a
++/// resize of the one there is go through it, so a window that turned while the app was away is
++/// laid out at its new size.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct WindowSize {
++    width: i32,
++    height: i32,
++    scale_factor: f32,
++}
++
++impl WindowSize {
++    /// The size of a window asked for in logical pixels, before the system has given a surface.
++    pub(crate) fn from_logical(width: f32, height: f32, scale_factor: f32) -> Self {
++        // Rounded: the logical size of a surface gives back its pixels.
++        Self {
++            width: (width * scale_factor).round() as i32,
++            height: (height * scale_factor).round() as i32,
++            scale_factor,
++        }
++    }
++
++    /// Takes the size the system now reports; `true` when it differs from the one held.
++    #[must_use]
++    pub(crate) fn set(&mut self, width: i32, height: i32, scale_factor: f32) -> bool {
++        let new = Self {
++            width,
++            height,
++            scale_factor,
++        };
++        std::mem::replace(self, new) != new
++    }
++
++    /// Width and height in device pixels.
++    pub(crate) fn device(self) -> (i32, i32) {
++        (self.width, self.height)
++    }
++
++    /// Width and height in logical pixels.
++    pub(crate) fn logical(self) -> (f32, f32) {
++        (
++            self.width as f32 / self.scale_factor,
++            self.height as f32 / self.scale_factor,
++        )
++    }
++
++    pub(crate) fn scale_factor(self) -> f32 {
++        self.scale_factor
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::WindowSize;
++
++    #[test]
++    fn a_turn_is_reported_once() {
++        let mut size = WindowSize::from_logical(914.2857, 411.42856, 2.625);
++        assert_eq!(size.device(), (2400, 1080));
++        assert!(size.set(1080, 2400, 2.625));
++        assert!(!size.set(1080, 2400, 2.625));
++        assert_eq!(size.device(), (1080, 2400));
++    }
++
++    #[test]
++    fn a_density_change_alone_is_reported() {
++        let mut size = WindowSize::from_logical(411.42856, 914.2857, 2.625);
++        assert!(size.set(1080, 2400, 3.0));
++        assert_eq!(size.logical(), (360., 800.));
++        assert_eq!(size.scale_factor(), 3.0);
++    }
++
++    #[test]
++    fn the_logical_size_of_a_surface_gives_back_its_pixels() {
++        for scale in [1.5, 2.0, 2.625, 2.75, 3.0, 3.5] {
++            for pixels in 1..=4096 {
++                let logical = pixels as f32 / scale;
++                let size = WindowSize::from_logical(logical, logical, scale);
++                assert_eq!(size.device(), (pixels, pixels), "at {scale}");
++            }
++        }
++    }
++}
