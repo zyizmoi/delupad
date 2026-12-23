@@ -30,6 +30,25 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Changed
 
+- **Menu rows are taller under a finger.** On phones and tablets every menu's rows are
+  44 px, not 32, and a long menu stops above the on-screen keyboard and scrolls. With a
+  mouse they are as before.
+- **Small buttons are easier to hit on a touch screen.** A folder's arrow and a note's "…"
+  in the sidebar, Getting started's buttons, the search chips, the shortcut keys and the find
+  tabs answer a finger 44 px around them; Today, Inbox, Move and export rows are taller. A
+  button's colours stand four to a row.
+- **Large text fits.** With the system's text size turned up, bars and menus now measure
+  their words at the size they are drawn, so titles stay whole and what does not fit moves
+  into a menu. On a narrow phone the Graph's table heads and empty line are no longer cut, and
+  its welcome card stands under the banner, not over it. Its filters scroll on a small phone,
+  and in Shortcuts command names and the search box keep their words whole; keys and the search
+  box that drop to a line of their own start under the name. The "Warm / Black" choice in
+  Appearance and the selection bar's two link kinds stay on the screen.
+- **Narrow phones fit better.** The "+" and grip beside a line stay on the screen, as one
+  button under a finger; the emoji picker and the selection bar stay above the keyboard and
+  inside the screen. Comment icons no longer sit on the find box, and Today and Inbox lose the
+  stray shadow down their left edge.
+
 - **Removing a device from Delu Sync gives the others a fresh start** (sync is still
   off in the builds given out). The device you remove it from sends one new list of your
   library, and nothing the removed device sends afterwards is taken. What you changed or

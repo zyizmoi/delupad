@@ -2066,7 +2066,7 @@ fn chips_bar(
                 label: &'static str,
                 do_press: std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>| {
         let p = do_press;
-        let mut d = div()
+        let mut d = crate::design::focus::touch_target_close(div())
             .id(id)
             .debug_selector(move || id.to_owned())
             .h(px(36.))

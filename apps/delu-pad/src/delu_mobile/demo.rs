@@ -75,6 +75,7 @@ fn selection_stills() -> AnyElement {
                 bar_items(&slots, noop(), tight),
                 ((w - bw) / 2.).max(8.),
                 8.,
+                w - 16.,
             ),
         )
     };
