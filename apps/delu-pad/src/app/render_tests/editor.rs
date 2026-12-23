@@ -529,11 +529,12 @@ fn a_focus_refresh_reads_the_open_note_only_when_its_stamp_moves(cx: &mut TestAp
     });
 }
 
-/// Backspace at the start of the first paragraph merges it into the title (with that setting
-/// on); Undo brings the text back, and the highlight and the margin note on it with it: the
-/// annotations of a byte-identical text sit where they sat, however the edit got there.
+/// Backspace at the start of a first paragraph with a highlight and comments leaves it out of the
+/// title (with that setting on), where no mark would find its words. Deleting the paragraph and
+/// Undo bring the text back, and its marks with it: the annotations of a byte-identical text sit
+/// where they sat, however the edit got there.
 #[gpui::test]
-fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut TestAppContext) {
+fn undo_after_deleting_a_marked_paragraph_brings_the_marks_back(cx: &mut TestAppContext) {
     use delu_doc::editor::core::{Pos, Selection};
     let (ws, cx) = open_with_text(
         cx,
@@ -580,15 +581,17 @@ fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut 
     let quotes_before = quotes_of(&ws, cx);
 
     // the caret at the start of the first paragraph, and the real Backspace
-    ws.update(cx, |w, cx| {
+    let end = ws.update(cx, |w, cx| {
         let ed = w.editor.clone().expect("editor");
         ed.update(cx, |e, _| {
             let mut first = None;
             e.core.doc.for_each_block(|b| {
-                first = first.or(Some(b.id));
+                first = first.or(Some(Pos::new(b.id, b.text.text.len())));
             });
-            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
-        });
+            let end = first.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(end.block, 0));
+            end
+        })
     });
     cx.update(|window, cx| {
         let f = ws
@@ -603,10 +606,26 @@ fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut 
     });
     cx.dispatch_action(crate::editor::keymap::Backspace);
     cx.run_until_parked();
-    let merged = ws.read_with(cx, note_markdown);
+    assert_eq!(
+        ws.read_with(cx, note_markdown),
+        before,
+        "the marked paragraph stays out of the title"
+    );
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            e.core.sel = Selection {
+                anchor: Pos::new(end.block, 0),
+                head: end,
+            };
+        });
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
     assert_ne!(
-        merged, before,
-        "Backspace merged the paragraph into the title"
+        ws.read_with(cx, note_markdown),
+        before,
+        "the paragraph goes"
     );
 
     for _ in 0..8 {
@@ -616,9 +635,8 @@ fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut 
     }
     assert!(
         ws.read_with(cx, |w, _| shape_of(w).2) >= 3,
-        "the marks on the merged paragraph wait in the detached list"
+        "the marks on the deleted paragraph wait in the detached list"
     );
-    // the save ran between the two edits: the file is named after the title, so it was renamed
     cx.dispatch_action(crate::editor::keymap::Undo);
     for _ in 0..8 {
         cx.executor()
