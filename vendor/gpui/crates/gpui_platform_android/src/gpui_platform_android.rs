@@ -94,6 +94,7 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod touch_clock;
 mod window_size;
 
 #[cfg(target_os = "android")]

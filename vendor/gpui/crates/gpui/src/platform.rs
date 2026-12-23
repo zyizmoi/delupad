@@ -1302,6 +1302,12 @@ pub enum TextInputStateChange {
 #[expect(missing_docs)]
 pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn bounds(&self) -> Bounds<Pixels>;
+    /// delu: when the system saw the input being delivered, where the platform says (Android's
+    /// `MotionEvent`). A finger's speed is read from these times, not from when the app got to
+    /// the events.
+    fn input_time(&self) -> Option<Instant> {
+        None
+    }
     fn is_maximized(&self) -> bool;
     fn window_bounds(&self) -> WindowBounds;
     fn content_size(&self) -> Size<Pixels>;

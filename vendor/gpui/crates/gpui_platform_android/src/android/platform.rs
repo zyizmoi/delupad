@@ -922,6 +922,9 @@ impl PlatformWindow for AndroidWindowHandle {
     fn bounds(&self) -> gpui::Bounds<gpui::Pixels> {
         self.0.bounds()
     }
+    fn input_time(&self) -> Option<Instant> {
+        self.0.input_time()
+    }
     fn is_maximized(&self) -> bool {
         self.0.is_maximized()
     }

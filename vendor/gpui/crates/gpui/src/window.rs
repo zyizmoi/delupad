@@ -7847,7 +7847,9 @@ impl Window {
             self.touch_gestures
                 .set_free_pan(self.touch_pan_is_free(event.position));
         }
-        let recognized_gestures = self.touch_gestures.handle_event(&event);
+        // delu: the platform's time for the touch, where it has one
+        let at = self.platform_window.input_time().unwrap_or_else(Instant::now);
+        let recognized_gestures = self.touch_gestures.handle_event_at(&event, at);
         if event.phase == crate::TouchPhase::Started
             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
         {

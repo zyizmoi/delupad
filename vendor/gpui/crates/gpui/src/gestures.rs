@@ -692,7 +692,8 @@ impl TouchGestureRecognizer {
         self.free_pan = free_pan;
     }
 
-    pub(crate) fn handle_event(
+    #[cfg(test)]
+    fn handle_event(
         &mut self,
         event: &TouchEvent,
     ) -> SmallVec<[RecognizedTouchGesture; 2]> {
@@ -719,7 +720,7 @@ impl TouchGestureRecognizer {
         tap_count
     }
 
-    fn handle_event_at(
+    pub(crate) fn handle_event_at(
         &mut self,
         event: &TouchEvent,
         now: Instant,

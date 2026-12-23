@@ -62,6 +62,7 @@ use raw_window_handle::{
 };
 
 use super::AndroidDisplay;
+use crate::touch_clock::TouchClock;
 use crate::window_size::WindowSize;
 
 fn logical_size(size: WindowSize) -> Size<Pixels> {
@@ -241,6 +242,9 @@ pub(crate) struct AndroidWindow {
     surface: Mutex<Option<WindowSurface>>,
     /// Gives each finger contact a never-reused id (`input::TouchTracker`).
     touches: RefCell<super::input::TouchTracker>,
+    /// delu: see [`TouchClock`]; `input_time` is set only while a motion event is delivered.
+    touch_clock: Cell<TouchClock>,
+    input_time: Cell<Option<Instant>>,
     /// Mirrors whether the surface is currently alive. Read by `draw` to skip
     /// frames that arrive after `surfaceDestroyed`.
     surface_alive: Cell<bool>,
@@ -319,6 +323,8 @@ impl AndroidWindow {
             a11y: RefCell::new(None),
             waker: super::android_app().map(|app| app.create_waker()),
             touches: RefCell::new(super::input::TouchTracker::default()),
+            touch_clock: Cell::new(TouchClock::default()),
+            input_time: Cell::new(None),
         }
     }
 
@@ -561,9 +567,11 @@ impl AndroidWindow {
         drop(state);
         match translated {
             super::input::Translated::Motion(events) => {
+                self.input_time.set(self.motion_time(event));
                 for event in events {
                     self.dispatch_input(event);
                 }
+                self.input_time.set(None);
             }
             super::input::Translated::Key(press, device) => {
                 let typed = super::android_app()
@@ -578,6 +586,18 @@ impl AndroidWindow {
             super::input::Translated::None => {}
         }
         true
+    }
+
+    /// When the system saw `event`, on the app's clock.
+    fn motion_time(&self, event: &android_activity::input::InputEvent<'_>) -> Option<Instant> {
+        let android_activity::input::InputEvent::MotionEvent(motion) = event else {
+            return None;
+        };
+        let starts = motion.action() == android_activity::input::MotionAction::Down;
+        let mut clock = self.touch_clock.get();
+        let time = clock.time(motion.event_time(), starts, Instant::now());
+        self.touch_clock.set(clock);
+        Some(time)
     }
 
     /// Delivers a key, and types what it types when nothing in the app takes it, as GPUI's
@@ -1145,6 +1165,10 @@ impl PlatformWindow for AndroidWindow {
 
     fn scale_factor(&self) -> f32 {
         self.state.borrow().size.scale_factor()
+    }
+
+    fn input_time(&self) -> Option<Instant> {
+        self.input_time.get()
     }
 
     fn appearance(&self) -> WindowAppearance {
