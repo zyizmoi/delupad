@@ -1339,4 +1339,116 @@ mod tests {
         .collect();
         assert_eq!(fold(&cyclic), Err(GraphError::Cycle));
     }
+
+    fn hashes(all: &[&str]) -> BTreeSet<String> {
+        all.iter().map(|h| (*h).to_string()).collect()
+    }
+
+    fn since(
+        graph: &BTreeMap<String, GraphManifest>,
+        head: &str,
+        kept: Option<&str>,
+    ) -> (BTreeSet<String>, bool) {
+        versions_since(graph, &[head.to_string()], "a.md", kept)
+    }
+
+    /// Every version on every branch back to the one kept, which is not among
+    /// them; a deletion does not end a branch.
+    #[test]
+    fn versions_since_collects_back_to_the_kept_one() {
+        let graph = BTreeMap::from([
+            ("r".to_string(), snap(1, &[("a.md", "v1")])),
+            ("b".into(), delta(2, &["r"], &[("a.md", "v2")], &[])),
+            ("c".into(), delta(3, &["b"], &[("a.md", "v3")], &[])),
+            ("d".into(), delta(4, &["b"], &[], &["a.md"])),
+            ("m".into(), delta(5, &["c", "d"], &[], &[])),
+            ("e".into(), delta(6, &["m"], &[("a.md", "v4")], &[])),
+        ]);
+        assert_eq!(
+            since(&graph, "e", Some("v1")),
+            (hashes(&["v2", "v3", "v4"]), true)
+        );
+        assert_eq!(
+            since(&graph, "e", Some("v2")),
+            (hashes(&["v3", "v4"]), true)
+        );
+        assert_eq!(since(&graph, "e", Some("v4")), (hashes(&[]), true));
+        assert_eq!(
+            since(&graph, "e", None),
+            (hashes(&["v1", "v2", "v3", "v4"]), true)
+        );
+    }
+
+    /// A branch ends at a summary without the path, and at a manifest with no
+    /// parents. A parent that is not there leaves what is behind untold.
+    #[test]
+    fn versions_since_says_when_it_cannot_tell() {
+        let mut graph = BTreeMap::from([
+            ("r".to_string(), snap(1, &[])),
+            ("b".into(), delta(2, &["r"], &[("a.md", "v1")], &[])),
+        ]);
+        graph.get_mut("r").unwrap().parents = vec!["gone".into()];
+        assert_eq!(since(&graph, "b", None), (hashes(&["v1"]), true));
+        let mut summary = snap(3, &[("a.md", "v3")]);
+        summary.parents = vec!["gone".into()];
+        graph.insert("s".into(), summary);
+        assert_eq!(since(&graph, "s", Some("v1")), (hashes(&["v3"]), false));
+        assert_eq!(since(&graph, "s", Some("v3")), (hashes(&[]), true));
+    }
+
+    proptest::proptest! {
+        /// The names a list leaves out do not depend on the ids or clocks the
+        /// manifests happen to have, so on no order of delivery.
+        #[test]
+        fn the_fold_names_the_same_versions_whatever_the_order(
+            steps in proptest::collection::vec(
+                (0usize..8, 0usize..8, 0u8..3, proptest::collection::vec((0u8..3, 0u8..4), 0..3)),
+                1..8,
+            ),
+            order in proptest::collection::vec(0u32..1000, 16),
+        ) {
+            let named = |list: &[(u8, u8)]| {
+                let mut out = LeftOut::new();
+                for (path, hash) in list {
+                    let set = out.entry(format!("{path}.md")).or_default();
+                    // Hash 0 stands for a change that clears the path's names.
+                    if *hash > 0 {
+                        set.insert(format!("v{hash}"));
+                    }
+                }
+                out
+            };
+            let build = |id: &dyn Fn(usize) -> String, at: &dyn Fn(usize) -> i64| {
+                let mut graph = BTreeMap::from([(id(0), snap(at(0), &[]))]);
+                for (step, (one, two, kind, list)) in steps.iter().enumerate() {
+                    let n = step + 1;
+                    let mut parents = vec![id(one % n)];
+                    if *kind == 1 && two % n != one % n {
+                        parents.push(id(two % n));
+                    }
+                    let parents: Vec<&str> = parents.iter().map(String::as_str).collect();
+                    let node = if *kind == 2 {
+                        let mut node = snap(at(n), &[]);
+                        node.parents = vec![parents[0].into()];
+                        let mut list = named(list);
+                        list.retain(|_, set| !set.is_empty());
+                        node.snapshot.as_mut().unwrap().left_out = list;
+                        node
+                    } else {
+                        let mut node = delta(at(n), &parents, &[], &[]);
+                        node.delta.as_mut().unwrap().left_out = named(list);
+                        node
+                    };
+                    graph.insert(id(n), node);
+                }
+                fold(&graph).expect("folds").left_out
+            };
+            let plain = build(&|n| format!("{n:02}"), &|n| i64::try_from(n).unwrap());
+            let shuffled = build(
+                &|n| format!("{:03}-{n:02}", order[n]),
+                &|n| i64::from(order[15 - n]),
+            );
+            proptest::prop_assert_eq!(plain, shuffled);
+        }
+    }
 }
