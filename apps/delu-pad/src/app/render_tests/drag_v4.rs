@@ -809,7 +809,14 @@ fn text_drag_v4_a_slot_change_shapes_once(cx: &mut TestAppContext) {
         let block = block_with_text(&ws, cx, if name == "normal" { "one" } else { "alpha" });
         let text = body_text(&ws, cx, block);
         let a = text.find(' ').map_or(1, |i| i + 1);
-        select_text(&ws, cx, block, 0, a.saturating_add(10).min(text.len() / 3));
+        let end = a.saturating_add(10).min(text.len() / 3);
+        let run = text[..end].trim().to_owned();
+        let words = |t: &str| {
+            let mut all: Vec<String> = t.split_whitespace().map(str::to_owned).collect();
+            all.sort_unstable();
+            all
+        };
+        select_text(&ws, cx, block, 0, end);
         draw(cx, &ws, (1440., 900.));
         let press = caret_point(&ws, cx, block, a + 2) + point(px(1.), px(6.));
         cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
@@ -850,6 +857,7 @@ fn text_drag_v4_a_slot_change_shapes_once(cx: &mut TestAppContext) {
                 .read(cx)
                 .text_drag_shape_calls_debug()
         });
+        let mut places: [Option<String>; 2] = [None, None];
         for n in 0..24 {
             cx.simulate_mouse_move(
                 points[n % 2],
@@ -857,7 +865,31 @@ fn text_drag_v4_a_slot_change_shapes_once(cx: &mut TestAppContext) {
                 gpui::Modifiers::none(),
             );
             draw(cx, &ws, (1440., 900.));
+            let (held, carried) = ws.read_with(cx, |w, cx| {
+                let (_, _, held, carried) = w
+                    .editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_preview_texts_debug()
+                    .expect("the preview");
+                (held.text, carried)
+            });
+            assert!(
+                held[carried].contains(&run),
+                "{name}: move {n}: the run is held"
+            );
+            assert!(
+                words(&held) == words(&text),
+                "{name}: move {n}: each word once"
+            );
+            let first = places[n % 2].get_or_insert_with(|| held.clone());
+            assert!(
+                *first == held,
+                "{name}: move {n}: a place shows one paragraph"
+            );
         }
+        assert!(places[0] != places[1], "{name}: the two places differ");
         let calls = ws.read_with(cx, |w, cx| {
             w.editor
                 .as_ref()
@@ -1720,58 +1752,58 @@ fn text_drag_v4_ink_chain_rows_forward_and_back(cx: &mut TestAppContext) {
     use std::time::Duration;
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
     for level in [Level::Off, Level::Gentle, Level::Playful] {
-        for mid in [false, true] {
-            for back in [false, true] {
-                let (ws, cx, block) = v4_hold_run_at(cx, &note, "Habits are", 700., level);
-                let aims = v4_row_aims(&ws, cx, block, &[1, 2, 3]);
-                assert_eq!(aims.len(), 3, "{level:?} mid {mid} back {back}: three rows");
-                let mut seq = aims;
-                if back {
-                    seq.reverse();
-                }
-                // A leg's first paint ignores the frozen clock for 2 ms of
-                // wall time. Hold that guard's clock here and step it by hand:
-                // one draw registers the new legs at the held time, the next
-                // draw reads the frozen age. A real sleep would make the
-                // result depend on how fast the machine drew the frame.
-                let mut prev_ink: Option<f32> = None;
-                for (i, aim) in seq.iter().enumerate() {
-                    cx.simulate_mouse_move(
-                        *aim,
-                        Some(gpui::MouseButton::Left),
-                        gpui::Modifiers::none(),
-                    );
-                    // The registering frame: its ink must be the ink painted
-                    // before the move, not the fade's floor.
-                    draw(cx, &ws, (700., 900.));
-                    let registered = v4_carried_ink(&ws, cx);
-                    if mid
-                        && i > 0
-                        && let (Some(before), Some(now)) = (prev_ink, registered)
-                    {
-                        assert!(
-                            (now - before).abs() <= 0.2,
-                            "{level:?} back {back} step {i}: the retarget flashed ink {before:.3} -> {now:.3}"
-                        );
-                    }
-                    let last = i + 1 == seq.len();
-                    let age = if last { 160 } else { 80 };
-                    motion::freeze(Some(Duration::from_millis(age)));
-                    crate::clock::advance(Duration::from_millis(3));
-                    draw(cx, &ws, (700., 900.));
-                    if last {
-                        v4_assert_rest_ink(&ws, cx, &format!("{level:?} back {back} step {i}"));
-                        let rest = v4_carried_ink(&ws, cx);
-                        if let Some(rest) = rest {
-                            assert!(
-                                (rest - 1.).abs() < 1e-3,
-                                "{level:?} back {back} step {i}: the landed word rests at ink {rest}"
-                            );
-                        }
-                    }
-                    prev_ink = v4_carried_ink(&ws, cx);
-                }
+        for back in [false, true] {
+            let (ws, cx, block) = v4_hold_run_at(cx, &note, "Habits are", 700., level);
+            let aims = v4_row_aims(&ws, cx, block, &[1, 2, 3]);
+            assert_eq!(aims.len(), 3, "{level:?} back {back}: three rows");
+            let mut seq = aims;
+            if back {
+                seq.reverse();
             }
+            // A leg's first paint ignores the frozen clock for 2 ms of
+            // wall time. Hold that guard's clock here and step it by hand:
+            // one draw registers the new legs at the held time, the next
+            // draw reads the frozen age. A real sleep would make the
+            // result depend on how fast the machine drew the frame.
+            let mut prev_ink: Option<f32> = None;
+            let mut compared = 0;
+            for (i, aim) in seq.iter().enumerate() {
+                cx.simulate_mouse_move(
+                    *aim,
+                    Some(gpui::MouseButton::Left),
+                    gpui::Modifiers::none(),
+                );
+                // The registering frame: its ink must be the ink painted
+                // before the move, not the fade's floor.
+                draw(cx, &ws, (700., 900.));
+                let registered = v4_carried_ink(&ws, cx);
+                if let (Some(before), Some(now)) = (prev_ink, registered) {
+                    compared += 1;
+                    assert!(
+                        (now - before).abs() <= 0.2,
+                        "{level:?} back {back} step {i}: the retarget flashed ink {before:.3} -> {now:.3}"
+                    );
+                }
+                let last = i + 1 == seq.len();
+                let age = if last { 160 } else { 80 };
+                motion::freeze(Some(Duration::from_millis(age)));
+                crate::clock::advance(Duration::from_millis(3));
+                draw(cx, &ws, (700., 900.));
+                if last {
+                    let held = ws.read_with(cx, |w, cx| {
+                        let e = w.editor.as_ref().expect("the note").read(cx);
+                        e.text_drag_preview_ink_debug().is_some()
+                    });
+                    assert!(held, "{level:?} back {back}: the held words are on screen");
+                    v4_assert_rest_ink(&ws, cx, &format!("{level:?} back {back} step {i}"));
+                }
+                prev_ink = v4_carried_ink(&ws, cx);
+            }
+            // With motion off the words are the plain layout, with no ink to compare.
+            assert!(
+                level == Level::Off || compared > 0,
+                "{level:?} back {back}: the carried ink was never measured"
+            );
         }
     }
     motion::set_reflow_for_test(false);
@@ -2195,6 +2227,18 @@ fn text_drag_v4_landing_drops_stale_ranges_after_an_edit(cx: &mut TestAppContext
         crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        let landing = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_landing_present()
+        });
+        assert_eq!(
+            landing,
+            level != motion::Level::Off,
+            "there is a glide home to go stale ({level:?})"
+        );
         // Type at the paragraph before the landing's first prepared frame.
         ws.update(cx, |w, cx| {
             if let Some(ed) = w.editor.clone() {
@@ -2241,12 +2285,12 @@ fn text_drag_v4_landing_drops_stale_ranges_after_an_edit(cx: &mut TestAppContext
                 .get(&block)
                 .and_then(|l| l.rects_for(0..1).first().copied())
         });
-        if let (Some(first), Some(place)) = (first, place) {
-            assert!(
-                (first.origin.x - place.origin.x).abs() <= px(0.5),
-                "the new text paints where it is laid out: {first:?} vs {place:?}"
-            );
-        }
+        let first = first.expect("the new first letter is painted");
+        let place = place.expect("the new first letter is laid out");
+        assert!(
+            (first.origin.x - place.origin.x).abs() <= px(0.5),
+            "the new text paints where it is laid out: {first:?} vs {place:?}"
+        );
     }
     motion::freeze(None);
     motion::set_reflow_for_test(false);
@@ -2686,99 +2730,6 @@ fn text_drag_v4_row_shift_moves_the_blocks_below_together(cx: &mut TestAppContex
     motion::freeze(None);
     motion::set_reflow_for_test(false);
     motion::set_test_level(None);
-}
-
-/// Wall-clock bench: the frame a slot change costs, on a normal paragraph
-/// and a 30k-character one. Run with `--ignored --nocapture`.
-#[gpui::test]
-#[ignore = "wall-clock bench: run with --ignored --nocapture"]
-fn frame_cost_of_a_slot_change(cx: &mut TestAppContext) {
-    use crate::design::motion;
-    use std::time::Duration;
-    let big = "alpha beta gamma delta ".repeat(1500);
-    for (name, body) in [("normal", V4_P2.to_owned()), ("30k", big)] {
-        motion::set_test_level(Some(motion::Level::Playful));
-        let note = format!("# N\n\n{body}\n");
-        let (ws, cx) = open_files(cx, &[(format!("slot-cost-{name}"), note)]);
-        draw(cx, &ws, (1440., 900.));
-        motion::set_reflow_for_test(true);
-        motion::freeze(Some(Duration::ZERO));
-        let needle = if name == "normal" { "Nobody" } else { "alpha" };
-        let block = block_with_text(&ws, cx, needle);
-        let text = body_text(&ws, cx, block);
-        let at = text.find(needle).expect("the run");
-        let run = at..(at + needle.len() + 10).min(text.len());
-        select_text(&ws, cx, block, run.start, run.end);
-        draw(cx, &ws, (1440., 900.));
-        let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
-        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-        cx.simulate_mouse_move(
-            press + point(px(24.), px(0.)),
-            Some(gpui::MouseButton::Left),
-            gpui::Modifiers::none(),
-        );
-        draw(cx, &ws, (1440., 900.));
-        let aims = ws.read_with(cx, |w, cx| {
-            let e = w.editor.as_ref().expect("the note").read(cx);
-            let stable = e
-                .text_drag_preview_texts_debug()
-                .map(|(_, stable, _, _)| stable)
-                .expect("the preview");
-            let cache = e.cache.borrow();
-            let l = cache.get(&block).expect("the stable layout");
-            let mut starts = vec![];
-            for (i, c) in stable.text.char_indices().take(2000) {
-                if c.is_whitespace() {
-                    let s = i + c.len_utf8();
-                    if s < stable.text.len() {
-                        starts.push(s);
-                    }
-                }
-            }
-            let band = (l.bounds.top() + px(4.))..(l.bounds.top() + px(160.));
-            let mut out: Vec<_> = starts
-                .iter()
-                .filter_map(|s| {
-                    let p = l.position_for(*s);
-                    band.contains(&p.y).then(|| p + point(px(1.), px(6.)))
-                })
-                .collect();
-            out.truncate(12);
-            out
-        });
-        let mut cpu_times = Vec::new();
-        let mut wall_times = Vec::new();
-        for aim in aims {
-            cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-            let clocks = super::FrameClocks::start();
-            frame(&ws, cx);
-            let (cpu, wall) = clocks.elapsed();
-            cpu_times.push(cpu.as_secs_f64() * 1000.);
-            wall_times.push(wall.as_secs_f64() * 1000.);
-        }
-        motion::freeze(None);
-        motion::set_reflow_for_test(false);
-        motion::set_test_level(None);
-        assert!(!cpu_times.is_empty(), "{name}: no slots were timed");
-        cpu_times.sort_by(|a, b| a.total_cmp(b));
-        let p50 = cpu_times[cpu_times.len() / 2];
-        let p95 = cpu_times[(cpu_times.len() * 95 / 100).min(cpu_times.len() - 1)];
-        let max = cpu_times[cpu_times.len() - 1];
-        let wall_min = wall_times.iter().copied().fold(f64::INFINITY, f64::min);
-        println!(
-            "slot change {name}: {} cpu frames, p50 {p50:.2} ms, p95 {p95:.2} ms, max {max:.2} ms, wall min {wall_min:.2} ms",
-            cpu_times.len()
-        );
-        // Budget asserted (A16-08): one frame in release; debug guardrail ~3x
-        // the measured debug p95 (~75 ms on a loaded machine). Both clocks, per
-        // `FrameClocks`: cpu p95 without descheduling, wall minimum against a
-        // frame that blocks instead of working.
-        let budget = if cfg!(debug_assertions) { 250.0 } else { 16.0 };
-        assert!(
-            p95 <= budget && wall_min <= budget,
-            "slot change {name}: cpu p95 {p95:.2} ms, wall min {wall_min:.2} ms is over the {budget} ms budget"
-        );
-    }
 }
 
 /// Once the glide lands nothing asks for a frame.

@@ -370,7 +370,12 @@ mod tests {
     proptest::proptest! {
         #[test]
         fn properties_never_panic(src in "---\n(\\PC{0,12}(: |\n|  - |\\[|\\]|\"|>)){0,12}\n---\n") {
-            let _ = frontmatter_properties(&src);
+            let found = frontmatter_properties(&src);
+            let mut keys: Vec<&str> = found.iter().map(|(key, _)| key.as_str()).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            proptest::prop_assert_eq!(keys.len(), found.len(), "a key is listed once");
+            proptest::prop_assert!(keys.iter().all(|key| src.contains(key)));
         }
     }
 

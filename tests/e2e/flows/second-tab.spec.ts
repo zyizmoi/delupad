@@ -26,7 +26,12 @@ test.describe(() => {
 
 test('a second tab changes nothing', async ({ page, context }) => {
   await open(page);
+  const device = () => page.evaluate(() => localStorage.getItem('delu.device'));
+  const named = await device();
+  expect(named).toContain('"id"');
   const second = await secondTab(context);
+  // The same browser is the same device: the second tab names no new one.
+  expect(await device()).toBe(named);
   const before = await note(second);
   const kept = await comments(second);
   const unchanged = async (after: string) => expect(await note(second), `after ${after}`).toEqual(before);

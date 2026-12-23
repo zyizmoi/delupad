@@ -81,8 +81,9 @@ pub(crate) fn unpack(bytes: &[u8], mut put: impl FnMut(&str, Vec<u8>)) -> Result
 /// before `now` (Unix ms), so a demo library reads the same however old the bundle is. Text
 /// with no marker comes back as it is.
 pub(crate) fn relative_times(data: Vec<u8>, now: u64) -> Vec<u8> {
-    let Ok(text) = String::from_utf8(data) else {
-        return Vec::new();
+    let text = match String::from_utf8(data) {
+        Ok(text) => text,
+        Err(e) => return e.into_bytes(),
     };
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
@@ -120,6 +121,37 @@ mod tests {
             out.extend(*data);
         }
         out
+    }
+
+    proptest::proptest! {
+        /// Every file comes out as it went in; a cut or junk bundle is an answer, not a panic.
+        #[test]
+        fn any_bundle_unpacks_to_its_files(
+            files in proptest::collection::vec(
+                ("[a-z中]{1,8}\\.md", proptest::collection::vec(proptest::prelude::any::<u8>(), 0..40)),
+                0..5,
+            ),
+            junk in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..40),
+            cut in proptest::prelude::any::<proptest::sample::Index>(),
+        ) {
+            let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, d)| (p.as_str(), d.as_slice())).collect();
+            let mut b = bundle(&refs);
+            let mut got = Vec::new();
+            unpack(&b, |p, d| got.push((p.to_string(), d))).expect("unpacks");
+            proptest::prop_assert_eq!(&got, &files);
+            b.truncate(cut.index(b.len() + 1));
+            b.extend(&junk);
+            let _ = unpack(&b, |_, _| {});
+            let _ = unpack(&[b"QMZ1".as_slice(), &junk].concat(), |_, _| {});
+        }
+
+        #[test]
+        fn bytes_without_a_time_marker_are_kept(
+            data in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..64),
+        ) {
+            proptest::prop_assume!(!data.windows(5).any(|w| w == b"@NOW-"));
+            proptest::prop_assert_eq!(super::relative_times(data.clone(), 1), data);
+        }
     }
 
     #[test]

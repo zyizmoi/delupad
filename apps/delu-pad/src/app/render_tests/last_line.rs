@@ -101,6 +101,17 @@ fn click(cx: &mut VisualTestContext, ws: &Entity<Workspace>, id: &'static str) {
     settle(cx, ws, WIDE);
 }
 
+/// The files are on their way, and the list says so.
+#[track_caller]
+fn assert_fetching(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    let (phase, words) = ws.read_with(cx, |w, _| {
+        let words = w.download_line().map(|(words, _)| words);
+        (w.sync.embed.clone(), words.unwrap_or_default())
+    });
+    assert_eq!(phase, crate::delu_sync::EmbedPhase::Downloading);
+    assert!(words.starts_with("Downloading "), "{words:?}");
+}
+
 fn end_line(cx: &mut VisualTestContext, ws: &Entity<Workspace>) -> Option<EndLine> {
     ws.update(cx, |w, _| w.gx_end_line())
 }
@@ -318,8 +329,8 @@ fn turn_on_with_no_ai_fetches_at_once_and_asks_nothing(cx: &mut TestAppContext) 
     assert!(consent_pending(&ws, cx).is_none(), "no sheet");
     ws.read_with(cx, |w, _| {
         assert_eq!(w.sync.hold, None, "a press never waits for Wi-Fi");
-        assert!(w.sync.embed_armed, "one fetch, at once");
     });
+    assert_fetching(cx, &ws);
     assert!(cx.debug_bounds("consent-title").is_none(), "no sheet");
     assert_eq!(shown(cx), [""; 0], "nothing to press while it comes");
     let p = crate::settings::prefs();
@@ -461,10 +472,8 @@ fn mobile_data_has_a_line_with_download_now(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), ["cx-line-download"]);
     assert!(cx.debug_bounds("cx-line-hide").is_none(), "no ×");
     click(cx, &ws, "cx-line-go");
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.sync.hold, None);
-        assert!(w.sync.embed_armed);
-    });
+    ws.read_with(cx, |w, _| assert_eq!(w.sync.hold, None));
+    assert_fetching(cx, &ws);
     assert_eq!(shown(cx), [""; 0]);
     let (at, last) = focused_card(cx, &ws).expect("a card has the keys");
     assert_eq!(at, last);
@@ -935,11 +944,12 @@ fn a_failed_look_shows_only_at_the_foot(cx: &mut TestAppContext) {
     step(cx, &ws);
     assert!(!answers.calls().is_empty(), "asked");
     assert_eq!(shown(cx), [""; 0], "nothing in the line");
+    // A refused sign-in is mended in Settings, not by asking again.
     assert!(
-        cx.debug_bounds("gx-foot-change-model").is_some()
-            || cx.debug_bounds("gx-foot-retry").is_some(),
-        "the foot has the button"
+        cx.debug_bounds("gx-foot-change-model").is_some(),
+        "the foot offers Change model"
     );
+    assert!(cx.debug_bounds("gx-foot-retry").is_none(), "and only that");
 }
 
 /// After Set up: nothing is sent while still in Settings, and one look at the note on the way

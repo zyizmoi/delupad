@@ -1311,26 +1311,31 @@ impl Document {
 
     /// Plain text of the whole document (for search and snippets).
     pub fn plain_text(&self) -> String {
+        self.text_with(&RichText::plain_text)
+    }
+
+    /// [`Self::plain_text`] with each paragraph written by `words`.
+    pub(crate) fn text_with(&self, words: &dyn Fn(&RichText) -> String) -> String {
         let mut out = String::new();
-        fn walk(blocks: &[Block], out: &mut String) {
+        fn walk(blocks: &[Block], words: &dyn Fn(&RichText) -> String, out: &mut String) {
             for b in blocks {
                 if !b.text.is_empty() {
                     if !out.is_empty() {
                         out.push('\n');
                     }
-                    out.push_str(&b.text.plain_text());
+                    out.push_str(&words(&b.text));
                 }
-                walk(&b.children, out);
+                walk(&b.children, words, out);
                 if let BlockKind::Table(t) = &b.kind {
                     for row in &t.rows {
                         for cell in row {
-                            walk(&cell.blocks, out);
+                            walk(&cell.blocks, words, out);
                         }
                     }
                 }
             }
         }
-        walk(&self.blocks, &mut out);
+        walk(&self.blocks, words, &mut out);
         out
     }
 

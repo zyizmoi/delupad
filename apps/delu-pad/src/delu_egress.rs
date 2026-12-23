@@ -559,6 +559,19 @@ pub(crate) fn models_http() -> HttpArc {
 struct FailingHttp;
 
 #[cfg(test)]
+std::thread_local! {
+    static LOCAL_HTTP_FOR_TEST: std::cell::RefCell<Option<HttpArc>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Stands a fake in for [`local_http`] on this test's thread: for a look made before any
+/// Settings state exists to carry one.
+#[cfg(test)]
+pub(crate) fn set_default_local_http_for_test(http: Option<HttpArc>) {
+    LOCAL_HTTP_FOR_TEST.set(http);
+}
+
+#[cfg(test)]
 impl HttpClient for FailingHttp {
     fn send(&self, _request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(futures::future::ready(Err(PortError::Io(
@@ -582,7 +595,9 @@ impl HttpClient for FailingHttp {
 pub(crate) fn local_http() -> HttpArc {
     #[cfg(test)]
     {
-        Arc::new(FailingHttp)
+        LOCAL_HTTP_FOR_TEST
+            .with_borrow(Clone::clone)
+            .unwrap_or_else(|| Arc::new(FailingHttp))
     }
     #[cfg(all(not(test), not(target_family = "wasm")))]
     {

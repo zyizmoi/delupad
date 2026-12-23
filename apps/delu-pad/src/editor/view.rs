@@ -676,6 +676,8 @@ pub struct Editor {
     pub(super) caret_row_end: Option<(BlockId, usize)>,
     /// The lines last told to a screen reader (a11y.rs); empty while none is on.
     pub(super) kept_lines: RefCell<super::a11y::KeptLines>,
+    /// Where a screen reader was last told the cursor is (a11y/place.rs).
+    pub(super) told_place: super::a11y::ToldPlace,
     pub slash: Option<Slash>,
     pub menu: Option<Menu>,
     /// The menu as it was while open, so it can be drawn once more for its exit (`render_overlays`).
@@ -1527,8 +1529,15 @@ impl Editor {
         subs.extend(btn_subs);
         let (rm, rm_subs) = super::reminder::RmUi::new(window, cx);
         subs.extend(rm_subs);
+        let mut core = Core::new(doc);
+        // A copied mention says the title its chip shows.
+        core.title_of = Some(std::rc::Rc::new(|id| {
+            super::text::DOC_TITLES
+                .with(|t| t.borrow().get(id))
+                .map(|(title, _)| crate::settings::display_title(&title).to_string())
+        }));
         let mut e = Editor {
-            core: Core::new(doc),
+            core,
             focus: cx.focus_handle().tab_stop(true),
             cache: Default::default(),
             block_bounds: Default::default(),
@@ -1588,6 +1597,7 @@ impl Editor {
             goal_x: None,
             caret_row_end: None,
             kept_lines: Default::default(),
+            told_place: Default::default(),
             slash: None,
             menu: None,
             menu_last: None,
@@ -1699,6 +1709,8 @@ impl Editor {
         let focus = e.focus.clone();
         e._subs
             .push(cx.on_focus_in(&focus, window, |e, window, cx| e.restart_blink(window, cx)));
+        e._subs
+            .push(cx.on_blur(&focus, window, |e, _, _| e.told_place.hush()));
         // A drag that is following the pointer must not survive the window
         // losing focus: no mouse-up will arrive after that.
         e._subs
@@ -1923,6 +1935,8 @@ impl Editor {
         // The Enter seam record survives the swap (re-keyed by exact halves
         // when the incoming document came from a fresh parse).
         self.core.carry_split_seam_from(&old);
+        self.core.address_of.clone_from(&old.address_of);
+        self.core.title_of.clone_from(&old.title_of);
         self.core.sel = sel;
         self.core.block_sel = None;
         self.core.cell_sel = None;
@@ -4158,7 +4172,8 @@ impl Editor {
                 super::image::localize_pasted_images(&mut b);
                 b
             });
-        if plain {
+        // (into code a copy from here goes the one way: what its chips say is in the blocks)
+        if plain && !(self.core.is_code(head) && internal.is_some()) {
             // ⌘⇧V: 原样粘贴. Markdown markers stay literal here — `# title`
             // pastes as text, not as a heading. Anything that should become
             // structure goes through ⌘V, which is the parsing path.

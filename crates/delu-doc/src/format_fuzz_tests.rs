@@ -1099,6 +1099,166 @@ fn markdown_file_kept(seed: u64) {
     );
 }
 
+/// Pieces of markup in no order: what a damaged file, or one another app half wrote, may hold.
+fn soup(pieces: &'static [&'static str]) -> impl proptest::strategy::Strategy<Value = String> {
+    use proptest::strategy::Strategy as _;
+    proptest::collection::vec(proptest::sample::select(pieces), 0..40).prop_map(|v| v.concat())
+}
+
+const MARKDOWN_PIECES: &[&str] = &[
+    "a",
+    "word",
+    " ",
+    "  ",
+    "\t",
+    "\n",
+    "\n\n",
+    "\r\n",
+    "\r",
+    "\u{feff}",
+    "é",
+    "中",
+    "🙂",
+    "\u{0}",
+    "#",
+    "# ",
+    "- ",
+    "* ",
+    "+ ",
+    "1. ",
+    "[ ] ",
+    "[x] ",
+    "> ",
+    "[!note]",
+    "`",
+    "```",
+    "~~~",
+    "*",
+    "**",
+    "_",
+    "~~",
+    "==",
+    "^",
+    "^k7f2",
+    "[",
+    "]",
+    "(",
+    ")",
+    "[[",
+    "]]",
+    "![",
+    "|",
+    "---",
+    "===",
+    "<",
+    ">",
+    "/",
+    "<br>",
+    "<div>",
+    "</div>",
+    "<!--",
+    "-->",
+    "\\",
+    "$",
+    "$$",
+    "{",
+    "}",
+    ":",
+    "%%",
+    "&amp;",
+    "http://a.b",
+    "[^1]",
+    "[^1]:",
+    "id: x",
+    "tags: [",
+];
+
+const XML_PIECES: &[&str] = &[
+    "a",
+    " ",
+    "\n",
+    "中",
+    "<",
+    ">",
+    "</",
+    "/>",
+    "=",
+    "\"",
+    "'",
+    "&",
+    ";",
+    "&amp;",
+    "&#x0;",
+    "<!--",
+    "-->",
+    "<![CDATA[",
+    "]]>",
+    "<?",
+    "doc",
+    "title",
+    "p",
+    "b",
+    "a href",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "tr",
+    "td",
+    "colspan",
+    "rowspan",
+    "999999999",
+    "-1",
+    "img",
+    "src",
+    "span",
+    "style",
+    "pre",
+    "code",
+    "callout",
+    "checkbox",
+    "grid",
+    "column",
+    "sheet",
+    "<p>",
+    "</p>",
+    "<table>",
+    "<li>",
+];
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(2000))]
+
+    /// Any text at all is a Markdown file: read and saved untouched, it keeps every byte.
+    #[test]
+    fn any_markdown_file_saves_unchanged(text in soup(MARKDOWN_PIECES)) {
+        // Three things are still written the writer's own way: a file with no words saves
+        // empty, a lone CR saves as LF, and a block id on a line of its own may respace the
+        // quote above it.
+        let words = |c: char| !c.is_whitespace() && c != '>' && c != '\u{feff}';
+        proptest::prop_assume!(text.contains(words));
+        proptest::prop_assume!(!text.replace("\r\n", "").contains('\r'));
+        proptest::prop_assume!(!text.split(['\n', '\r']).any(|l| l.trim_start().starts_with('^')));
+        let doc = parse_file(&text, "t", None);
+        proptest::prop_assert_eq!(save_markdown(&doc, &text), text);
+    }
+
+    /// Damaged DocxXML, and any HTML on the clipboard, is refused or read, never a panic.
+    #[test]
+    fn no_markup_breaks_the_docxml_or_html_readers(text in soup(XML_PIECES)) {
+        let _ = crate::docxml::parse(&text);
+        let _ = crate::docxml::parse(&format!("<doc>{text}</doc>"));
+        let _ = crate::paste::html_to_blocks(&text);
+    }
+}
+
+#[test]
+fn an_unclosed_code_fence_at_the_end_gains_no_line() {
+    for text in ["```\n", "a\n\n```rust\nfn a() {}\n", "~~~\r\nx\r\n"] {
+        assert_eq!(save_markdown(&parse_file(text, "t", None), text), text);
+    }
+}
+
 #[test]
 fn random_markdown_files_save_unchanged() {
     let fails = run_seeds(seeds_from_env(300), markdown_file_kept);

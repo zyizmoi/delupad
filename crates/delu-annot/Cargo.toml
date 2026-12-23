@@ -16,6 +16,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 dhat = { version = "0.3", default-features = false }
+proptest.workspace = true
 
 [lints]
 workspace = true

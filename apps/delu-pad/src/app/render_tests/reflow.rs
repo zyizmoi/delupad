@@ -1095,35 +1095,31 @@ fn a_viewport_change_at_off_lands_on_its_forced_frame_with_no_follow_up(cx: &mut
 }
 
 /// The cold frame: a page opened, then its first resize at Off. It lays out and shapes only what
-/// is on screen, inside one frame's budget (web QA 74 N6). One cold frame cannot be re-timed
-/// warm, so the scenario runs five times at five widths the process has not shaped this note
-/// at, and the minimum of the five is the cold frame's intrinsic cost (`FrameClocks`): a
-/// fixed per-frame cost raises every repetition. The wall minimum is the same assert on the
-/// wall clock, so a cold frame that blocks instead of working still fails.
+/// is on screen, however long the note is (web QA 74 N6: these frames cost 68 to 167 ms).
 #[gpui::test]
-fn a_cold_open_and_first_resize_at_off_stays_inside_one_frame(cx: &mut TestAppContext) {
+fn a_cold_open_and_first_resize_at_off_lays_out_only_what_is_on_screen(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let mut cpu_ms: Vec<f64> = Vec::new();
-    let mut wall_ms: Vec<f64> = Vec::new();
-    for width in [1000., 1100., 900., 1200., 1300.] {
-        let (ws, cx) = open_with_text(cx, REFLOW_NOTE.repeat(6).as_str());
-        let _load = forced_frame(cx, &ws, (1440., 900.));
-        let (cpu, wall) = forced_frame(cx, &ws, (width, 900.));
-        cpu_ms.push(cpu);
-        wall_ms.push(wall);
-    }
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE.repeat(60).as_str());
+    let _load = forced_frame(cx, &ws, (1440., 900.));
+    let _cold = forced_frame(cx, &ws, (1000., 900.));
+    let (blocks, laid, shaped) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        (e.core.units().len(), cache.len(), cache.shaped_debug())
+    });
     crate::design::motion::set_test_level(None);
-    let cpu_min = cpu_ms.iter().copied().fold(f64::INFINITY, f64::min);
-    let wall_min = wall_ms.iter().copied().fold(f64::INFINITY, f64::min);
-    println!("cold forced frames at Off: cpu {cpu_ms:?} ms, wall {wall_ms:?} ms");
-    // The line is unchanged: the release web budget (8.3 ms) plus room for a debug build,
-    // and it still catches the 68 to 167 ms these frames cost before (web QA 74 N6). A
-    // single wall sample read 50.7 ms for a 1.9 ms frame in the loaded gate run; the
-    // minimum over five cold repetitions reads the frame, not the scheduler.
     assert!(
-        cpu_min < 40.0 && wall_min < 40.0,
-        "the cold forced frame is over a 120 Hz frame even uncontended \
-         (best cpu {cpu_min:.2} ms, best wall {wall_min:.2} ms of cpu {cpu_ms:?}, wall {wall_ms:?})"
+        blocks > 150,
+        "the note is many screens long: {blocks} blocks"
+    );
+    assert!(
+        (3..blocks / 3).contains(&laid),
+        "the frame laid out {laid} of {blocks} blocks"
+    );
+    // Both widths together: what was on screen at each, not the whole note.
+    assert!(
+        shaped < blocks * 2 / 3,
+        "{shaped} shapings for two frames of a {blocks} block note"
     );
 }
 

@@ -438,6 +438,14 @@ impl TopFolders {
         if let Some(dir) = path.parent() {
             crate::vfs::create_dir_all(dir)?;
         }
+        // A list that no longer reads is kept beside the new one: it may still name their folders.
+        if crate::vfs::read(&path).is_ok_and(|b| serde_json::from_slice::<FolderList>(&b).is_err())
+        {
+            crate::vfs::rename(
+                &path,
+                path.with_extension(format!("json.corrupt-{}", now())),
+            )?;
+        }
         crate::store::write_atomic(&path, &serde_json::to_vec_pretty(&f)?)?;
         // Older builds look for one library: the first that opens.
         if let Some(r) = self.folders.iter().find(|r| r.store.is_some()) {
@@ -1175,6 +1183,26 @@ mod tests {
         tops.retry(&ka);
         assert!(tops.store(&ka).is_some());
         assert!(tops.list().iter().any(|e| e.id == made && e.top == ka));
+    }
+
+    #[test]
+    fn a_damaged_folder_list_is_set_aside_not_overwritten() {
+        let list = TopFolders::list_file();
+        crate::vfs::create_dir_all(list.parent().unwrap()).unwrap();
+        let torn = br#"{"v":1,"folders":[{"key":"a","path":"/mine"#;
+        crate::vfs::write(&list, torn).unwrap();
+        TopFolders::default().save().unwrap();
+        let aside = crate::vfs::read_dir(list.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .find(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("folders.json.corrupt-")
+            })
+            .expect("the damaged list is kept");
+        assert_eq!(crate::vfs::read(aside.path()).unwrap(), torn);
+        assert!(TopFolders::listed_now().is_some_and(|v| v.is_empty()));
     }
 
     #[test]

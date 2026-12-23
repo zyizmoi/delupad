@@ -1,0 +1,31 @@
+Screen readers: the node with the keys is not dropped for what is painted over its centre (delu)
+
+The open note is one node as big as the page. A bar across the middle of the page (a picture toolbar, the selection bar) made the centre test drop it, and the screen reader went to the window and read the note again from its name. A sheet that is to hide such a node takes the keys; an open modal layer still hides it.
+
+diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
+index fd866b30a911c56544461b328b84af397d103285..af38ee4b291d605030a2e62eed21fb67d3ab9c14 100644
+--- a/crates/gpui/src/window/a11y.rs
++++ b/crates/gpui/src/window/a11y.rs
+@@ -711,6 +711,11 @@ impl A11yNodeBuilder {
+     /// its content mask, or with a blocking layer (a sheet, a drawer, a menu) painted over its
+     /// centre after it. An action is a press at that centre, so it would land on the layer. The
+     /// node's children stay and are judged on their own.
++    ///
++    /// delu: a11y-keys-node — the node that has the keys is not judged by what is painted over its
++    /// centre: a field as big as the page has bars over it while it is typed in, and to drop it
++    /// would send the screen reader to the window. A sheet that is to hide it takes the keys, and
++    /// a modal layer still does.
+     fn hide_unreachable(
+         &mut self,
+         bounds: &FxHashMap<NodeId, Bounds<Pixels>>,
+@@ -724,6 +729,10 @@ impl A11yNodeBuilder {
+             };
+             let under = !on_screen
+                 || bounds.get(id).is_some_and(|bounds| {
++                    // delu: a11y-keys-node
++                    if self.focus == Some(*id) {
++                        return false;
++                    }
+                     let centre = bounds.center();
+                     hitboxes.get(end..).unwrap_or_default().iter().any(|above| {
+                         above.behavior != HitboxBehavior::Normal

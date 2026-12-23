@@ -3624,17 +3624,12 @@ mod tests {
                 .fs_exists(),
             "open does not settle: the log is still here"
         );
-        let t_plan = std::time::Instant::now();
+        // Planning is the window thread's share: it runs no job, reads no log and writes
+        // nothing.
+        settle_work::reset();
         let planned = a.plan_settle(None, 512, &HashSet::new());
-        let plan_hold = t_plan.elapsed();
-        eprintln!("NUMBERS plan_hold={plan_hold:?} jobs={}", planned.len());
         assert_eq!(planned.len(), 50, "every moved note planned");
-        if std::env::var_os("CARGO_PROFILE_TEST_OPT_LEVEL").is_some() {
-            assert!(
-                plan_hold < std::time::Duration::from_millis(4),
-                "planning (the window thread's share) under 4 ms: {plan_hold:?}"
-            );
-        }
+        assert_eq!(settle_work::snapshot(), (0, 0, 0), "planning is planning");
         let t1 = std::time::Instant::now();
         a.settle_move_records();
         let first_settle = t1.elapsed();

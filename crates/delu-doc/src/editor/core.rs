@@ -710,6 +710,12 @@ fn covers(outer: &[Seg], inner: &[Seg]) -> bool {
     outer.len() <= inner.len() && inner.starts_with(outer)
 }
 
+/// See [`Core::address_of`].
+pub type AddressOf = std::rc::Rc<dyn Fn(&InlineKind) -> Option<String>>;
+
+/// See [`Core::title_of`].
+pub type TitleOf = std::rc::Rc<dyn Fn(&str) -> Option<String>>;
+
 #[derive(Clone)]
 pub struct Core {
     pub doc: Document,
@@ -763,6 +769,12 @@ pub struct Core {
     /// view draws them. Comments are found in the note's text, which the title is not part of,
     /// so words that carry one do not join it.
     pub anchored: Vec<(BlockId, usize)>,
+    /// The address the note's file writes for a file card or a mention. Set by the view,
+    /// which has the library; without it a file is named by its path as held.
+    pub address_of: Option<AddressOf>,
+    /// The title a mentioned page has now, by its id, as its chip shows it. Set by the view;
+    /// without it a mention is named by its title as held.
+    pub title_of: Option<TitleOf>,
     /// The note is a Markdown file, which cannot keep heading numbers: a number typed on a
     /// heading stays text.
     pub markdown_file: bool,
@@ -1009,6 +1021,8 @@ impl Core {
             notice: None,
             backspace_to_title: false,
             anchored: Vec::new(),
+            address_of: None,
+            title_of: None,
             markdown_file: false,
             split_seam: None,
             typed_in_equation: None,
@@ -1792,8 +1806,7 @@ impl Core {
             if !out.is_empty() {
                 out.push('\n');
             }
-            // Equations as their LaTeX source (#69): copied text keeps them.
-            out.push_str(&t.slice(a.min(b)..b).plain_text());
+            out.push_str(&self.read_words(&t.slice(a.min(b)..b)));
         }
         if self.clash_maybe.get() {
             strip_clash_tokens(&out)
@@ -1802,11 +1815,21 @@ impl Core {
         }
     }
 
+    /// `t` as the clipboard's plain text holds it: what each chip shows and each link's words
+    /// (a formula as its LaTeX source, #69), with no marks.
+    fn read_words(&self, t: &RichText) -> String {
+        if !t.text.contains('\u{fffc}') {
+            return t.text.clone();
+        }
+        let title = |id: &str| self.title_of.as_ref().and_then(|f| f(id));
+        crate::markdown::plain_words(t, crate::markdown::Spelled::Read(&title))
+    }
+
     /// What ⌘C copies: the text for the clipboard and the blocks (for the
     /// DocxXML and HTML beside it); None with nothing selected. The text is
     /// the user's text as written, no Markdown marks (「复制为 Markdown」 is
     /// its own command): whole blocks and cells as the document's plain text,
-    /// a selection inside the text as it reads.
+    /// a selection inside the text as it reads, chips in words either way.
     /// A caret on a picture or other textless block selects it (`atomic_selected`): ⌘C copies
     /// it and ⌘X removes it.
     pub fn caret_on_atomic(&self) -> bool {
@@ -1849,7 +1872,7 @@ impl Core {
                 blocks: blocks.clone(),
                 ..Default::default()
             }
-            .plain_text()
+            .text_with(&|t| self.read_words(t))
         } else if self.sel.is_collapsed() {
             return None;
         } else {
@@ -1884,10 +1907,10 @@ impl Core {
             ) && b.text.is_empty()
                 && b.children.iter().all(blank)
         }
-        // No clone for the text: `plain_text` walks blocks only (the title is never
+        // No clone for the text: it walks blocks only (the title is never
         // in it), so the document itself reads directly; the one clone returned is
         // the payload's.
-        let text = strip_clash_tokens(&self.doc.plain_text());
+        let text = strip_clash_tokens(&self.doc.text_with(&|t| self.read_words(t)));
         if text.trim().is_empty() && self.doc.blocks.iter().all(blank) {
             return None;
         }
@@ -1901,8 +1924,7 @@ impl Core {
         if s.block == e.block {
             return self
                 .text_of(s.block)
-                .and_then(|t| t.text.get(s.offset..e.offset))
-                .map(str::to_string)
+                .map(|t| self.read_words(&t.slice(s.offset..e.offset)))
                 .unwrap_or_default();
         }
         let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
@@ -1923,11 +1945,7 @@ impl Core {
             if wrote {
                 out.push('\n');
             }
-            out.push_str(
-                t.text
-                    .get(a.min(t.len())..b.min(t.len()))
-                    .unwrap_or_default(),
-            );
+            out.push_str(&self.read_words(&t.slice(a.min(t.len())..b.min(t.len()))));
             wrote = true;
         }
         out
@@ -3983,7 +4001,7 @@ impl Core {
         if self.in_clash_pair_block(target.block) {
             return false;
         }
-        self.move_range((s, e), target).is_some()
+        self.move_range_inline((s, e), target).is_some()
     }
 
     // ---- line commands (the code editor shortcut mode)
@@ -6807,13 +6825,13 @@ impl Core {
                 list.insert(i, wrapper);
             }
             k => {
+                if matches!(k, BlockKind::Code { .. }) {
+                    self.words_only(id);
+                }
                 // Turning a block inside a quote/callout into plain text keeps it there.
                 let Some(b) = self.block_mut(id) else { return };
                 if !b.kind.has_text() {
                     return;
-                }
-                if let BlockKind::Code { .. } = k {
-                    b.text = RichText::plain(b.text.plain_text());
                 }
                 // A folded heading hides its section, a code block its code, any other fold just the
                 // children: drop the fold rather than hide or reveal something else.
@@ -6835,6 +6853,106 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// `t` as a code block holds it: words only, with what each chip and link says written
+    /// out ([`crate::markdown::plain_words`]).
+    fn code_words(&self, t: &RichText) -> String {
+        let mut address = |k: &InlineKind| self.address(k);
+        crate::markdown::plain_words(t, crate::markdown::Spelled::Held(&mut address))
+    }
+
+    fn address(&self, k: &InlineKind) -> Option<String> {
+        self.address_of
+            .as_ref()
+            .and_then(|f| f(k))
+            .or_else(|| match k {
+                InlineKind::File(f) if !f.src.is_empty() => Some(f.src.replace(' ', "%20")),
+                _ => None,
+            })
+    }
+
+    /// The words of block `id` become those a code block holds, the caret staying by its word.
+    fn words_only(&mut self, id: BlockId) {
+        let Some(t) = self.text_of(id).filter(|_| !self.is_code(id)) else {
+            return;
+        };
+        let words = self.code_words(t);
+        let at = |p: Pos| {
+            if p.block != id {
+                return p;
+            }
+            let head = t.slice(0..t.text.floor_char_boundary(p.offset));
+            let offset = words.floor_char_boundary(self.code_words(&head).len());
+            Pos::new(id, offset)
+        };
+        let sel = Selection {
+            anchor: at(self.sel.anchor),
+            head: at(self.sel.head),
+        };
+        if let Some(b) = self.block_mut(id).filter(|b| b.kind.has_text()) {
+            b.text = RichText::plain(words);
+            self.sel = sel;
+        }
+    }
+
+    /// `blocks` pasted into code: their words as lines, two spaces per nesting level, a
+    /// picture, file or divider as its Markdown line. Also returns the blocks Markdown has no
+    /// line for (a countdown and the like), which stay blocks.
+    pub(crate) fn code_lines_of(&self, blocks: &[Block]) -> (String, Vec<Block>) {
+        fn flat(
+            core: &Core,
+            blocks: &[Block],
+            depth: usize,
+            out: &mut Vec<String>,
+            kept: &mut Vec<Block>,
+        ) {
+            let link = |label: &str, src: &str| {
+                let file = InlineKind::File(crate::model::FileBlock {
+                    src_kind: "path".into(),
+                    src: src.into(),
+                    name: label.into(),
+                    view: crate::model::FileView::Card,
+                });
+                match core.address(&file) {
+                    Some(to) => format!("[{label}]({to})"),
+                    None => label.to_owned(),
+                }
+            };
+            for b in blocks {
+                let words = match &b.kind {
+                    k if k.has_text() => Some(core.code_words(&b.text)),
+                    BlockKind::Image { src, caption, .. } => Some(format!(
+                        "!{}",
+                        link(caption.as_deref().unwrap_or_default(), src)
+                    )),
+                    BlockKind::File(f) => Some(link(&f.name, &f.src)),
+                    BlockKind::Divider => Some("---".into()),
+                    BlockKind::Table(t) => {
+                        for (_, _, c) in t.cells() {
+                            flat(core, &c.blocks, depth, out, kept);
+                        }
+                        None
+                    }
+                    k if k.is_container() => None,
+                    _ => {
+                        kept.push(Block {
+                            children: vec![],
+                            ..b.clone()
+                        });
+                        None
+                    }
+                };
+                for line in words.iter().flat_map(|w| w.split('\n')) {
+                    out.push(format!("{}{line}", "  ".repeat(depth)));
+                }
+                let nested = b.kind.has_text() && !b.kind.is_container();
+                flat(core, &b.children, depth + nested as usize, out, kept);
+            }
+        }
+        let (mut lines, mut kept) = (vec![], vec![]);
+        flat(self, blocks, 0, &mut lines, &mut kept);
+        (lines.join("\n"), kept)
     }
 
     pub fn set_align(&mut self, ids: &[BlockId], align: Align) {
@@ -8488,11 +8606,6 @@ impl Core {
             };
             pb.kind = kind;
         } else {
-            if matches!(kind, BlockKind::Code { .. })
-                && let Some(b) = self.block_mut(p.block)
-            {
-                b.text = RichText::plain(b.text.text.clone());
-            }
             self.turn_one(p.block, kind);
         }
         self.normalize();
@@ -9039,14 +9152,25 @@ impl Core {
         }
         let is_plain = |b: &Block| matches!(b.kind, BlockKind::Text) && b.children.is_empty();
         if p.block == TITLE {
-            // Only the first block's text goes into the title; the rest
-            // starts the body.
-            let first = blocks.remove(0);
-            let text = first.text.plain_text().replace('\n', " ");
-            if let Some(t) = self.text_mut(TITLE) {
-                t.insert_plain(p.offset, &text, Marks::default());
+            // The title takes the first line's words. A link among them is let go: a headline
+            // copied from the web is one, and what was copied still has it. A line with a date, a
+            // file or a formula, and every line under or after the first, starts the body.
+            let first_id = blocks.first().map(|b| b.id)?;
+            let takes = blocks.first().is_some_and(|b| {
+                b.kind.has_text() && b.text.runs.iter().all(|r| r.marks.inline.is_none())
+            });
+            let mut start = p;
+            if takes {
+                let mut first = blocks.remove(0);
+                let text = title_text(&first.text).text;
+                if let Some(t) = self.text_mut(TITLE) {
+                    t.insert_plain(p.offset, &text, Marks::default());
+                }
+                self.sel = Selection::caret(Pos::new(TITLE, p.offset + text.len()));
+                blocks.splice(0..0, std::mem::take(&mut first.children));
+            } else {
+                start = Pos::new(first_id, 0);
             }
-            self.sel = Selection::caret(Pos::new(TITLE, p.offset + text.len()));
             let mut prev = TITLE;
             for b in blocks {
                 let id = b.id;
@@ -9057,32 +9181,22 @@ impl Core {
                 self.normalize();
                 self.caret_to_end_of(prev);
             }
-            return Some((p, self.sel.head));
+            return Some(self.inserted_selection(start, self.sel.head));
         }
         if self.is_code(p.block) {
-            // Flattened to plain lines, two spaces per nesting level.
-            fn flat(blocks: &[Block], depth: usize, out: &mut Vec<String>) {
-                for b in blocks {
-                    if b.kind.has_text() {
-                        for line in b.text.plain_text().split('\n') {
-                            out.push(format!("{}{line}", "  ".repeat(depth)));
-                        }
-                    }
-                    if let BlockKind::Table(t) = &b.kind {
-                        for (_, _, c) in t.cells() {
-                            flat(&c.blocks, depth, out);
-                        }
-                    }
-                    let nested = b.kind.has_text() && !b.kind.is_container();
-                    flat(&b.children, depth + nested as usize, out);
-                }
-            }
-            let mut lines = vec![];
-            flat(&blocks, 0, &mut lines);
-            let text = lines.join("\n");
+            let (text, kept) = self.code_lines_of(&blocks);
             let t = self.text_mut(p.block)?;
             t.insert_plain(p.offset, &text, Marks::default());
             self.sel = Selection::caret(Pos::new(p.block, p.offset + text.len()));
+            let mut prev = p.block;
+            for b in kept {
+                let id = b.id;
+                self.insert_after(prev, b);
+                prev = id;
+            }
+            if prev != p.block {
+                self.normalize();
+            }
             return Some((p, self.sel.head));
         }
         if self.is_in_table(p.block) {
@@ -10517,7 +10631,7 @@ mod tests {
         );
         assert!(
             xml(&c).starts_with(
-                "<title>T</title>\n<pre lang=\"plaintext\"><code>e x^2</code></pre>\n<ul>"
+                "<title>T</title>\n<pre lang=\"plaintext\"><code>e $x^2$</code></pre>\n<ul>"
             ),
             "{}",
             xml(&c)
@@ -11910,6 +12024,256 @@ mod tests {
             assert_eq!(c.sel, selection);
             assert!(c.redo());
             assert_eq!(xml(&c), pasted);
+        }
+    }
+
+    /// Each kind a paragraph carries and the words code holds for it.
+    const WRITTEN: [(&str, &str); 10] = [
+        (
+            "<a href=\"https://a.com/x\">link</a>",
+            "[link](https://a.com/x)",
+        ),
+        (
+            "<a href=\"https://a.com\">https://a.com</a>",
+            "https://a.com",
+        ),
+        (
+            "<a href=\"obsidian://open\">there</a>",
+            "[there](obsidian://open)",
+        ),
+        (
+            "<time expire-time=\"1761200000000\">10/23/2026</time>",
+            "10/23/2026",
+        ),
+        (
+            "<source path=\"/a/my c.pdf\" name=\"c.pdf\"/>",
+            "[c.pdf](/a/my%20c.pdf)",
+        ),
+        ("<latex>x^2</latex>", "$x^2$"),
+        (
+            "<cite type=\"doc\" href=\"../Plans/\">Plans</cite>",
+            "[Plans](../Plans/)",
+        ),
+        (
+            "<button action=\"OpenLink\" src=\"https://a.com/go\">Go</button>",
+            "[Go](https://a.com/go)",
+        ),
+        ("<footnote-ref id=\"1\"/>", "[^1]"),
+        ("<b>bold</b>", "bold"),
+    ];
+
+    fn code_kind() -> BlockKind {
+        BlockKind::Code {
+            lang: "plaintext".into(),
+            caption: None,
+            wrap: false,
+            show_code: false,
+        }
+    }
+
+    #[test]
+    fn turning_a_line_into_code_writes_out_its_chips_and_links() {
+        for (rich, words) in WRITTEN {
+            for fence in [false, true] {
+                let lead = if fence { "```" } else { "" };
+                let mut c = doc(&format!("<title>T</title><p>{lead}a {rich} b_*</p>"));
+                let p = id(&c, 1);
+                let before = xml(&c);
+                if fence {
+                    c.sel = Selection::caret(Pos::new(p, 3));
+                    assert!(c.markdown_enter_shortcut(), "{rich}");
+                } else {
+                    c.sel = Selection::caret(Pos::new(p, c.len_of(p)));
+                    c.turn_into(&[p], code_kind());
+                    // The caret stays by its word.
+                    assert_eq!(c.sel.head.offset, c.len_of(p), "{rich}");
+                }
+                let held = RichText::plain(format!("a {words} b_*"));
+                assert_eq!(c.text_of(p), Some(&held), "{rich}");
+                // Back to a paragraph the words stay words.
+                c.turn_into(&[p], BlockKind::Text);
+                assert_eq!(c.text_of(p), Some(&held), "{rich}");
+                assert!(c.undo() && c.undo());
+                assert_eq!(xml(&c), before, "{rich}");
+            }
+        }
+    }
+
+    /// What a copy puts in the plain text, for each chip: what it shows, with no address or
+    /// marks.
+    const SAID: &[(&str, &str)] = &[
+        (
+            "<time expire-time=\"1761200000000\">10/23/2026</time>",
+            "10/23/2026",
+        ),
+        ("<source path=\"/a/my c.pdf\" name=\"c.pdf\"/>", "c.pdf"),
+        ("<latex>x_1</latex>", "x_1"),
+        (
+            "<cite type=\"doc\" doc-id=\"d1\" file-type=\"docx\">Plans_2</cite>",
+            "Plans_2",
+        ),
+        ("<a href=\"https://x.y/\">the *site*</a>", "the *site*"),
+        (
+            "<button action=\"OpenLink\" src=\"https://a.com/go\">Go</button>",
+            "Go",
+        ),
+        ("<footnote-ref id=\"1\"/>", "[^1]"),
+    ];
+
+    #[test]
+    fn a_copy_says_what_each_chip_shows() {
+        for (rich, words) in SAID {
+            let mut c = doc(&format!(
+                "<title>T</title><p>a {rich} b</p><p>c {rich} d</p>"
+            ));
+            let (p, q) = (id(&c, 1), id(&c, 2));
+            let want = format!("a {words} b");
+            // A selection in the words.
+            c.sel = Selection {
+                anchor: Pos::new(p, 0),
+                head: Pos::new(p, c.len_of(p)),
+            };
+            assert_eq!(c.copied().unwrap().0, want, "{rich}");
+            // Across paragraphs, all of it, and whole blocks.
+            let both = format!("{want}\nc {words} d");
+            c.sel.head = Pos::new(q, c.len_of(q));
+            assert_eq!(c.copied().unwrap().0, both, "{rich}");
+            assert_eq!(c.copied_all().unwrap().0, both, "{rich}");
+            c.select_blocks(p, q);
+            assert_eq!(c.copied().unwrap().0, both, "{rich}");
+            // Several selections.
+            c.block_sel = None;
+            c.sel = Selection {
+                anchor: Pos::new(p, 0),
+                head: Pos::new(p, c.len_of(p)),
+            };
+            c.extras = vec![Selection {
+                anchor: Pos::new(q, 0),
+                head: Pos::new(q, c.len_of(q)),
+            }];
+            assert_eq!(c.copied().unwrap().0, both, "{rich}");
+        }
+    }
+
+    #[test]
+    fn a_copied_mention_says_the_title_its_chip_shows() {
+        let mut c = doc(
+            "<title>T</title><p><cite type=\"doc\" doc-id=\"d1\" file-type=\"docx\">Old</cite></p>",
+        );
+        c.title_of = Some(std::rc::Rc::new(|id| (id == "d1").then(|| "New".into())));
+        let p = id(&c, 1);
+        c.sel = Selection {
+            anchor: Pos::new(p, 0),
+            head: Pos::new(p, c.len_of(p)),
+        };
+        assert_eq!(c.copied().unwrap().0, "New");
+    }
+
+    #[test]
+    fn a_file_in_code_is_named_as_the_view_says() {
+        let mut c = doc("<title>T</title><p><source path=\"/lib/a/c.pdf\" name=\"c.pdf\"/></p>");
+        c.address_of = Some(std::rc::Rc::new(|_| Some("c.pdf".into())));
+        let p = id(&c, 1);
+        c.turn_into(&[p], code_kind());
+        assert_eq!(c.text_of(p).unwrap().text, "[c.pdf](c.pdf)");
+    }
+
+    #[test]
+    fn pasting_into_code_writes_out_chips_and_links() {
+        for (rich, words) in WRITTEN {
+            let mut c = doc("<title>T</title><pre lang=\"plaintext\"><code>x </code></pre>");
+            let p = id(&c, 1);
+            let before = xml(&c);
+            c.sel = Selection::caret(Pos::new(p, 2));
+            let src = doc(&format!("<title></title><p>{rich}</p>"));
+            c.paste_blocks(src.doc.blocks);
+            assert_eq!(c.text_of(p).unwrap().text, format!("x {words}"));
+            assert!(c.undo());
+            assert_eq!(xml(&c), before, "{rich}");
+        }
+    }
+
+    /// A picture, a file card and a divider are written as lines; a countdown has no words and
+    /// stays a block, after the code.
+    #[test]
+    fn pasting_blocks_without_words_into_code_keeps_them() {
+        let mut c = doc("<title>T</title><pre lang=\"plaintext\"><code></code></pre>");
+        let p = id(&c, 1);
+        let before = xml(&c);
+        c.sel = Selection::caret(Pos::new(p, 0));
+        let src = doc("<title></title><img src=\"a b.png\" caption=\"cat\"/>\
+             <figure view-type=\"Card\"><source path=\"/a/c.zip\" name=\"c.zip\"/></figure>\
+             <hr/><countdown duration=\"60000\" start-time=\"0\" notify=\"false\" color=\"blue\" timing=\"false\"/>\
+             <ul><li>one<ul><li>two</li></ul></li></ul>");
+        c.paste_blocks(src.doc.blocks);
+        assert_eq!(
+            c.text_of(p).unwrap().text,
+            "![cat](a%20b.png)\n[c.zip](/a/c.zip)\n---\none\n  two"
+        );
+        assert!(matches!(c.doc.blocks[1].kind, BlockKind::Countdown(_)));
+        assert!(c.undo());
+        assert_eq!(xml(&c), before);
+    }
+
+    #[test]
+    fn pasting_lines_into_the_title_keeps_the_lines_nested_under_the_first() {
+        let mut c = doc("<title>T</title><p>end</p>");
+        let before = xml(&c);
+        c.sel = Selection::caret(Pos::new(TITLE, 1));
+        let src = doc(
+            "<title></title><ul><li>one<ul><li>under<ul><li>deeper</li></ul></li></ul></li><li>two</li></ul>",
+        );
+        c.paste_blocks(src.doc.blocks);
+        assert_eq!(c.doc.title.text, "Tone");
+        assert_eq!(c.doc.plain_text(), "under\ndeeper\ntwo\nend");
+        assert!(c.undo());
+        assert_eq!(xml(&c), before);
+    }
+
+    /// A headline copied from the web is a link: its words are the title.
+    #[test]
+    fn a_pasted_headline_with_a_link_is_the_title() {
+        let mut c = doc("<title>old</title><p>end</p>");
+        c.sel = Selection {
+            anchor: Pos::new(TITLE, 0),
+            head: Pos::new(TITLE, 3),
+        };
+        let src = doc("<title></title><h1><a href=\"https://a.com\">The news</a></h1><p>more</p>");
+        c.paste_blocks(src.doc.blocks);
+        assert_eq!(c.doc.title.text, "The news");
+        assert_eq!(c.doc.plain_text(), "more\nend");
+    }
+
+    /// The title takes a first line only when its words are all there is to it.
+    #[test]
+    fn a_pasted_line_the_title_cannot_hold_goes_below_it() {
+        let cannot = CARRIED
+            .iter()
+            .skip(1)
+            .map(|r| format!("<p>{r}<ul><li>under</li></ul></p>"))
+            .chain([
+                "<img src=\"a.png\"/>".into(),
+                "<blockquote><p>said</p></blockquote>".into(),
+                "<table><tr><td><p>cell</p></td></tr></table>".into(),
+            ]);
+        for first in cannot {
+            let mut c = doc("<title>T</title><p>end</p>");
+            let before = xml(&c);
+            c.sel = Selection::caret(Pos::new(TITLE, 1));
+            let src = doc(&format!("<title></title>{first}"));
+            let text = src.doc.plain_text();
+            c.paste_blocks(src.doc.blocks.clone());
+            assert_eq!(c.doc.title.text, "T", "{first}");
+            assert_eq!(c.doc.blocks.len(), 2, "{first}");
+            assert_eq!(
+                std::mem::discriminant(&c.doc.blocks[0].kind),
+                std::mem::discriminant(&src.doc.blocks[0].kind),
+                "{first}"
+            );
+            assert_eq!(c.doc.blocks[0].text, src.doc.blocks[0].text, "{first}");
+            assert_eq!(c.doc.plain_text(), format!("{text}\nend").trim_start());
+            assert!(c.undo());
+            assert_eq!(xml(&c), before, "{first}");
         }
     }
 
@@ -13411,7 +13775,8 @@ mod tests {
         }
     }
 
-    /// The keyboard move of several paragraphs does not stop at an empty line.
+    /// The keyboard move of several paragraphs does not stop at an empty line, and they stay
+    /// paragraphs of their own, as after a drag.
     #[test]
     fn a_selection_over_paragraphs_moves_past_an_empty_line() {
         let mut c = doc("<p>one</p><p></p><p>two</p><p>three</p>");
@@ -13419,13 +13784,18 @@ mod tests {
             anchor: Pos::new(id(&c, 3), 0),
             head: Pos::new(id(&c, 4), 5),
         };
+        let lines = |c: &Core| -> String {
+            c.units()
+                .iter()
+                .filter(|u| u.text && u.id != TITLE)
+                .map(|u| c.text_of(u.id).unwrap().text.as_str())
+                .collect::<Vec<_>>()
+                .join("|")
+        };
         assert!(c.move_selection_paragraph(false));
-        let text = c
-            .units()
-            .iter()
-            .filter_map(|u| c.text_of(u.id))
-            .fold(String::new(), |all, t| all + &t.text + " ");
-        assert!(text.find("two") < text.find("one"), "{text}");
+        assert_eq!(lines(&c), "two|three|one|");
+        assert!(c.move_selection_paragraph(true));
+        assert_eq!(lines(&c), "one|two|three|");
     }
 
     #[test]

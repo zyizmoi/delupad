@@ -579,9 +579,8 @@ mod tests {
             // the 30 MB files are never called a model
             assert!(!words.contains("model"), "{words}");
         }
-        assert_eq!(
-            offer(Offer::SetUp).words(),
-            "Delu can spot where notes agree or disagree. Needs an AI."
-        );
+        // with no AI set up, the line says that one is needed
+        let words = offer(Offer::SetUp).words();
+        assert!(words.contains("an AI"), "{words}");
     }
 }

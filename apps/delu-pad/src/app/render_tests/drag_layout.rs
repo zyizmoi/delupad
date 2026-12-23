@@ -158,6 +158,26 @@ fn text_drag_multi_block_drop_leaves_no_blank_band(cx: &mut TestAppContext) {
         text_blocks(&ws, cx).iter().all(|(_, len)| *len > 0),
         "a move left an empty paragraph behind"
     );
+    // The first frame after the drop, with no other click: every paragraph starts one
+    // paragraph gap under the last row of the one above it.
+    draw(cx, &ws, (1200., 800.));
+    let rows: Vec<_> = text_blocks(&ws, cx)
+        .into_iter()
+        .map(|(id, _)| painted_rows(&ws, cx, id))
+        .collect();
+    let gaps: Vec<f32> = rows
+        .windows(2)
+        .map(|pair| {
+            let above = pair[0].last().expect("the paragraph above is painted");
+            let below = pair[1].first().expect("the paragraph below is painted");
+            f32::from(below.2 - above.2)
+        })
+        .collect();
+    assert!(gaps.len() >= 3, "the page's paragraphs: {rows:?}");
+    assert!(
+        gaps.iter().all(|gap| (gap - gaps[0]).abs() < 1.),
+        "a blank band between paragraphs: {gaps:?}"
+    );
 }
 
 #[gpui::test]
