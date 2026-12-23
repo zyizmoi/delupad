@@ -67,6 +67,10 @@ struct Reached {
     lost: usize,
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each switches one thing a scene leaves out"
+)]
 struct Case {
     w: World,
     state: u64,
@@ -102,6 +106,12 @@ struct Case {
     /// The words and paths of content the server lost.
     lost_words: BTreeSet<String>,
     lost_paths: BTreeSet<String>,
+    /// Whether the lying device leaves unnamed what it could not read, which
+    /// deletes like any edit of its own until it is removed (§7.2 "Limits").
+    sly: bool,
+    /// Words that left every note that way, each with a device whose version
+    /// history still has it.
+    in_history: BTreeSet<(usize, String)>,
     /// The server as it was before the last removal, while every device that
     /// stays is one it knows.
     before_removal: Option<(usize, MemoryStore)>,
@@ -196,6 +206,8 @@ impl Case {
             loses: true,
             lost_words: BTreeSet::new(),
             lost_paths: BTreeSet::new(),
+            sly: false,
+            in_history: BTreeSet::new(),
             before_removal: None,
             restored_at: usize::MAX,
             let_in: None,
@@ -661,9 +673,13 @@ impl Case {
                     parent_hashes,
                     files: serde_json::from_value(saved["snapshot"].clone()).expect("files"),
                     roster: serde_json::from_value(saved["roster"].clone()).expect("roster"),
-                    // It lies about holding the newest change only: what it
-                    // could not read it names, as any device does.
-                    left_out: could_not_read(&saved),
+                    // It lies about holding the newest change. What it could
+                    // not read it names, as any device does, unless sly.
+                    left_out: if self.sly {
+                        delu_sync::manifest::LeftOut::new()
+                    } else {
+                        could_not_read(&saved)
+                    },
                     extra: serde_json::Map::new(),
                 };
                 // Refused after a removal that did not go through.
@@ -1212,11 +1228,22 @@ impl Case {
                 ));
             }
         }
+        let mut in_history = BTreeSet::new();
         for word in &self.words {
             if !all.contains(word.as_str()) {
-                self.fail(&format!("lost {word}: {first:#?}"));
+                let had: Vec<usize> = (0..self.out.len())
+                    .filter(|d| {
+                        let replaced = self.w.devices[*d].history.replaced.lock().unwrap();
+                        replaced.iter().any(|text| text.contains(word.as_str()))
+                    })
+                    .collect();
+                if !self.sly || had.is_empty() {
+                    self.fail(&format!("lost {word}: {first:#?}"));
+                }
+                in_history.extend(had.into_iter().map(|d| (d, word.clone())));
             }
         }
+        self.in_history.extend(in_history);
         for (word, taken) in &self.late {
             if !taken && all.contains(word.as_str()) {
                 self.fail(&format!(
@@ -1229,7 +1256,7 @@ impl Case {
         }
     }
 
-    fn run(mut self, steps: usize, reached: &mut Reached) {
+    fn run(mut self, steps: usize, reached: &mut Reached) -> BTreeSet<(usize, String)> {
         for _ in 0..steps {
             self.step(reached);
         }
@@ -1249,6 +1276,7 @@ impl Case {
         let server = self.w.h.server.lock().unwrap();
         let (rows, _) = server.store.changes(&self.w.vault_id, 0, 100_000);
         reached.summaries += rows.iter().filter(|row| row.kind == 3).count();
+        std::mem::take(&mut self.in_history)
     }
 }
 
@@ -1311,6 +1339,19 @@ fn scene(seed: u64) {
 #[test]
 fn a_summary_over_a_lost_file_takes_nothing_from_its_holder() {
     Case::new(125).run(22, &mut Reached::default());
+}
+
+/// The same run with a device that leaves it unnamed: the remover takes that
+/// as a deletion, as it would any edit, and its version history has the word.
+#[test]
+fn a_member_that_leaves_a_name_out_deletes_and_history_keeps_the_text() {
+    let mut case = Case::new(125);
+    case.sly = true;
+    let in_history = case.run(22, &mut Reached::default());
+    assert!(
+        in_history.contains(&(0, "w1q".into())),
+        "device 0 held w1q: {in_history:?}"
+    );
 }
 
 #[test]

@@ -39,6 +39,7 @@ struct Kept {
     secrets: MemorySecretStore,
     state: MemorySyncStateStore,
     vault: MemoryVault,
+    history: RecordingHistory,
 }
 
 impl Kept {
@@ -47,6 +48,7 @@ impl Kept {
             secrets: MemorySecretStore::new(),
             state: MemorySyncStateStore::new(),
             vault: MemoryVault::new(),
+            history: RecordingHistory::default(),
         }
     }
 }
@@ -132,7 +134,7 @@ impl World {
             &kept.vault,
             &kept.state,
             &mut rng,
-            RecordingHistory::default(),
+            kept.history.clone(),
             "Device",
             session,
         );

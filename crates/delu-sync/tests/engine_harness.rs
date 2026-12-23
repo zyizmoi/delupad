@@ -633,17 +633,23 @@ type ClashCall = (String, Vec<u8>, Vec<u8>, String);
 #[derive(Clone, Default)]
 struct RecordingHistory {
     calls: Arc<Mutex<Vec<String>>>,
+    /// What a note held before each write or removal: its version history.
+    replaced: Arc<Mutex<Vec<String>>>,
     clashes: Arc<Mutex<Vec<ClashCall>>>,
 }
 
 impl HistoryHook for RecordingHistory {
-    fn before_overwrite(&mut self, path: &str, _old_bytes: &[u8]) -> Result<(), String> {
+    fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("overwrite {path}"));
+        let old = String::from_utf8_lossy(old_bytes).into_owned();
+        self.replaced.lock().unwrap().push(old);
         Ok(())
     }
 
-    fn before_remove(&mut self, path: &str, _old_bytes: &[u8]) -> Result<(), String> {
+    fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("remove {path}"));
+        let old = String::from_utf8_lossy(old_bytes).into_owned();
+        self.replaced.lock().unwrap().push(old);
         Ok(())
     }
 
