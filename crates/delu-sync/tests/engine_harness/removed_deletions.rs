@@ -321,6 +321,15 @@ proptest! {
             for &d in devices {
                 prop_assert_eq!(&w.everything(d), &first, "devices {} and {} differ", d, devices[0]);
             }
+            // No second copy of anything but what a removed device moved.
+            for path in first.keys() {
+                prop_assert!(
+                    ["note", "moved", "own", "busy", "list."].iter().any(|k| path.starts_with(k))
+                        && !path.contains(' '),
+                    "a copy: {}",
+                    path
+                );
+            }
             for n in 0..NOTES {
                 let path = note(n);
                 prop_assert_eq!(

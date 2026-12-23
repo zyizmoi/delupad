@@ -583,6 +583,33 @@ fn merge_and_sync_does_not_send_on_a_removed_devices_cut() {
     }
 }
 
+/// The tries are each a fresh engine over what was stored, as after a restart,
+/// and another device removes someone between two of them.
+#[test]
+fn a_removal_cut_off_by_the_read_limit_finishes_after_another_one() {
+    let mut w = World::new(4);
+    for n in 0..130 {
+        w.write(1, "long.md", &format!("edit {n}\n"));
+        w.round(1).expect("sends");
+    }
+    for device in [0, 2, 3, 0] {
+        w.round(device).expect("reads");
+    }
+    let limit = w.h.server.lock().unwrap().config.limits.get_blob_per_min;
+    w.h.server.lock().unwrap().config.limits.get_blob_per_min = 10;
+    assert!(w.remove(0, 1).is_err(), "the limit was not met");
+    w.h.server.lock().unwrap().config.limits.get_blob_per_min = limit;
+    w.remove(2, 3).expect("the other removal");
+    w.remove(0, 1).expect("removed");
+    let gone = w.fingerprint(1);
+    assert!(w.noted_removed(2).contains(&gone) || w.round(2).is_ok());
+    w.settle(&[0, 2]).expect("settles");
+    for device in [0, 2] {
+        assert_eq!(w.read(device, "long.md"), "edit 129\n", "{device}");
+        assert!(w.noted_removed(device).contains(&gone), "{device}");
+    }
+}
+
 /// What a removed device and the server write under its old key after the
 /// removal, for the server to pass on.
 fn late_from(w: &mut World, fork: &MemoryStore, device: usize) -> Rows {
