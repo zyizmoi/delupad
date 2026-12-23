@@ -352,9 +352,13 @@ impl Editor {
         let Some(at) = self.btn.press.take() else {
             return;
         };
-        if self.button_under(p) != Some(at) {
-            return;
+        if self.button_under(p) == Some(at) {
+            self.press_inline(at, cx);
         }
+    }
+
+    /// What a click on the object at `at` does.
+    pub(super) fn press_inline(&mut self, at: Pos, cx: &mut Context<Self>) {
         if let Some(f) = self.core.file_at(at) {
             return self.open_file(super::file::local_path(&f).as_deref(), cx);
         }

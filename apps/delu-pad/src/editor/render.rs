@@ -891,6 +891,15 @@ pub(crate) fn equation_numbers(doc: &crate::model::Document) -> HashMap<BlockId,
     out
 }
 
+/// What stands for an element this version does not read, on the page and to a screen reader.
+pub(super) fn raw_note(tag: &str) -> String {
+    crate::localized_format!(
+        "<{tag}> 本地版暂不支持编辑，已原样保留",
+        "<{tag}> Editing is not supported; original content is preserved"
+    )
+    .to_string()
+}
+
 /// The debug name of a clash token line's raw XML, or `None` for other raw blocks.
 pub(crate) fn clash_token(xml: &str) -> Option<&'static str> {
     match xml.trim() {
@@ -1753,10 +1762,7 @@ impl R<'_> {
                 .text_size(px(13.))
                 .line_height(px(20.))
                 .text_color(Theme::text_caption())
-                .child(crate::localized_format!(
-                    "<{tag}> 本地版暂不支持编辑，已原样保留",
-                    "<{tag}> Editing is not supported; original content is preserved"
-                ))
+                .child(raw_note(tag))
                 .into_any_element(),
         };
         let content = self.whole_scrub_wrap(b, siblings, idx, env, content, cx);
@@ -3263,7 +3269,7 @@ impl Editor {
                 let row = div()
                     .relative()
                     // Its words and presses are the note tree's (a11y.rs).
-                    .when(!super::a11y::keeps_controls(b), |d| d.a11y_bare())
+                    .a11y_bare()
                     .pt(px(gap))
                     .pl(px(25. * depth as f32))
                     .when(dimmed, |d| d.opacity(0.))
@@ -4663,10 +4669,7 @@ impl R<'_> {
                 .text_size(px(14.))
                 .line_height(px(22.))
                 .text_color(Theme::text_caption())
-                .child(crate::localized_format!(
-                    "<{tag}> 本地版暂不支持编辑，已原样保留",
-                    "<{tag}> Editing is not supported; original content is preserved"
-                ))
+                .child(raw_note(tag))
                 .into_any_element(),
         };
         let content = self.whole_scrub_wrap(b, siblings, idx, env, content, cx);

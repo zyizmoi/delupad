@@ -13,8 +13,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **A screen reader reads your notes.** VoiceOver, TalkBack and the others now get the title
   and each paragraph, heading, list item, to-do, quote, callout and code block, in order,
   and can tick a to-do, open or fold a section and put the caret in a block, and the page
-  scrolls along as you read. Tables are read cell by cell for now, and marks and comments are
-  not read yet.
+  scrolls along as you read. Table cells are called by their column, links and buttons can be pressed,
+  and pictures, formulas, files and page lists are read. Marks and comments are not read yet.
 - **Delu Sync has a way out when it stops for good** (sync is still off in the builds
   given out). Where the server holds a change or key that none of your devices made,
   **Start over…** beside Sync now makes a new synced copy from this device's notes.

@@ -2,7 +2,7 @@
 //! by block, what a layer covers is out of reach, and no key is in the tree.
 
 use super::ai_page::press_add_key;
-use super::{caret_point, draw, open_with_note, open_with_text, text_block};
+use super::{caret_point, draw, open_files, open_with_note, open_with_text, text_block};
 use crate::app::{View, Workspace};
 use crate::settings::Page;
 use gpui::{AccessibleAction, Entity, Role, TestAppContext, Toggled, VisualTestContext, point, px};
@@ -355,6 +355,22 @@ fn a_screen_readers_press_ticks_folds_and_places_the_caret(cx: &mut TestAppConte
     assert_eq!(at.as_deref(), Some("Count the spaces."));
 }
 
+/// A press on the node of this role and name, where another node shares the name.
+fn press_the(cx: &mut VisualTestContext, role: Role, name: &str) {
+    cx.update(|window, app| {
+        let update = window.a11y_tree_for_test().expect("a tree was sent");
+        let (id, _) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == role && node.label().or_else(|| node.value()) == Some(name)
+            })
+            .unwrap_or_else(|| panic!("no {role:?} named {name:?}"));
+        window.a11y_act_for_test(*id, AccessibleAction::Click, app);
+    });
+    cx.run_until_parked();
+}
+
 /// Where the node named `name` is in the window.
 fn place(cx: &mut VisualTestContext, name: &str) -> gpui::accesskit::Rect {
     cx.update(|window, _| {
@@ -614,4 +630,153 @@ fn the_undo_message_is_announced(cx: &mut TestAppContext) {
     assert!(message.live);
     assert_eq!(find(&tree, "Undo").role, Role::Button);
     assert_eq!(find(&tree, "Close").role, Role::Button);
+}
+
+#[gpui::test]
+fn a_tables_cells_are_called_by_their_columns(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\n| Item | Price |\n| --- | --- |\n| Pen | 12 |\n| Ink |  |\n",
+    );
+    listen(cx, &ws, DESK);
+    assert_eq!(
+        note(cx),
+        [
+            r#"Heading "Parking" (title)"#,
+            r#"Heading "Parking" (heading level 1)"#,
+            r#"Table "table, 3 rows, 2 columns""#,
+            r#"  Row """#,
+            r#"    Cell "Item""#,
+            r#"    Cell "Price""#,
+            r#"  Row """#,
+            r#"    Cell "Item: Pen""#,
+            r#"    Cell "Price: 12""#,
+            r#"  Row """#,
+            r#"    Cell "Item: Ink""#,
+            r#"    Cell "Price: empty""#,
+        ]
+    );
+    press(cx, "Price: 12");
+    draw(cx, &ws, DESK);
+    let at = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .text_of(e.core.sel.head.block)
+            .map(|text| text.text.clone())
+    });
+    assert_eq!(at.as_deref(), Some("12"));
+}
+
+/// Links, formulas, a picture and the cards, the first note of a folder of two.
+const CARDS: &str = concat!(
+    "<title>Parking</title>\n",
+    "<p>Read <a href=\"https://example.com/plan\">the plan</a> first.</p>\n",
+    "<p>The area is <latex>\\pi r^2</latex> today.</p>\n",
+    "<p><button action=\"OpenLink\" src=\"https://example.com/map\">Open the map</button></p>\n",
+    "<img src=\"map.png\" width=\"40\" caption=\"the old map\"/>\n",
+    "<img src=\"plan.png\" width=\"40\"/>\n",
+    "<hr/>\n",
+    "<countdown duration=\"90\" start-time=\"0\" notify=\"false\" color=\"blue\" timing=\"false\"/>\n",
+    "<figure view-type=\"Card\"><source path=\"/nowhere/notes.zip\" name=\"notes.zip\"/></figure>\n",
+    "<sub-page-list/>\n",
+);
+
+fn open_cards(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_files(
+        cx,
+        &[
+            ("Parking.xml".to_owned(), CARDS.to_owned()),
+            (
+                "Visitors.xml".to_owned(),
+                "<title>Visitors</title>\n<p>x</p>\n".to_owned(),
+            ),
+        ],
+    )
+}
+
+#[gpui::test]
+fn links_formulas_pictures_and_cards_are_read(cx: &mut TestAppContext) {
+    let (ws, cx) = open_cards(cx);
+    listen(cx, &ws, DESK);
+    assert_eq!(
+        note(cx),
+        [
+            r#"Heading "Parking" (title)"#,
+            r#"Label "Read the plan first.""#,
+            r#"  Link "the plan""#,
+            r#"Label "The area is formula \\pi r^2 today.""#,
+            r#"Label "Open the map""#,
+            r#"  Button "Open the map""#,
+            r#"Image "picture, the old map""#,
+            r#"Image "picture, no description""#,
+            r#"Label "divider""#,
+            r#"Label "countdown, 00 d 00 h 00 min 00 s""#,
+            r#"Button "notes.zip, File not found" (file)"#,
+            r#"  Button "Preview""#,
+            r#"Group "Parking" (page list)"#,
+            r#"  Link "Visitors""#,
+        ]
+    );
+    let tree = said(cx);
+    assert_all_named(&tree);
+    // the rows draw no second button for what the tree reads
+    for (role, name) in [(Role::Button, "Preview"), (Role::Link, "Visitors")] {
+        let found = tree
+            .iter()
+            .filter(|node| node.role == role && node.name == name)
+            .count();
+        assert_eq!(found, 1, "{name}: {tree:#?}");
+    }
+}
+
+#[gpui::test]
+fn a_screen_readers_press_does_what_a_click_does(cx: &mut TestAppContext) {
+    let (ws, cx) = open_cards(cx);
+    listen(cx, &ws, DESK);
+    let at = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            e.core.kind_of(e.core.sel.head.block).cloned()
+        })
+    };
+
+    press(cx, "the plan");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/plan"));
+    // the button says its words twice: its line and itself
+    press_the(cx, Role::Button, "Open the map");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/map"));
+
+    press(cx, "divider");
+    draw(cx, &ws, DESK);
+    assert!(matches!(
+        at(&ws, cx),
+        Some(crate::model::BlockKind::Divider)
+    ));
+    press(cx, "notes.zip, File not found");
+    draw(cx, &ws, DESK);
+    assert!(matches!(
+        at(&ws, cx),
+        Some(crate::model::BlockKind::File(_))
+    ));
+
+    // the sidebar names the note too
+    press_the(cx, Role::Link, "Visitors");
+    draw(cx, &ws, DESK);
+    let read = note(cx);
+    assert!(
+        read.contains(&r#"Heading "Visitors" (title)"#.to_owned()),
+        "{read:#?}"
+    );
+}
+
+#[gpui::test]
+fn a_link_has_the_place_of_its_words(cx: &mut TestAppContext) {
+    let (ws, cx) = open_cards(cx);
+    listen(cx, &ws, DESK);
+    let line = place(cx, "Read the plan first.");
+    let link = place(cx, "the plan");
+    assert!(
+        link.x0 > line.x0 && link.x1 < line.x1,
+        "{link:?} within {line:?}"
+    );
 }
