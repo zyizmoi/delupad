@@ -63,7 +63,6 @@ fn is_stale_epoch(error: &EngineError) -> bool {
 fn keys_error(error: ClientError) -> EngineError {
     match error {
         ClientError::Rollback => EngineError::Rollback,
-        ClientError::UnsignedChange => EngineError::UnsignedChange,
         other => other.into(),
     }
 }
@@ -1556,30 +1555,6 @@ fn replay_commits(journal: &UploadJournal, state: &mut SyncState) {
                 state.snapshot.remove(path);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The heads a round folded come back with the journal, ahead of the state
-    /// that is saved at its end.
-    #[test]
-    fn the_journal_gives_back_what_was_folded_before_the_files_it_applied() {
-        let mut state = SyncState::default();
-        let synced = vec![("head".to_string(), "00".to_string())];
-        let journal = UploadJournal {
-            synced: Some(synced.clone()),
-            ..UploadJournal::default()
-        };
-        replay_commits(&journal, &mut state);
-        assert_eq!(state.synced, synced);
-        replay_commits(&UploadJournal::default(), &mut state);
-        assert_eq!(
-            state.synced, synced,
-            "a journal without one changes nothing"
-        );
     }
 }
 
@@ -5364,5 +5339,29 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         journal.sealed_manifest = None;
         journal.uploads.clear();
         Ok((blob_id, hash))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The heads a round folded come back with the journal, ahead of the state
+    /// that is saved at its end.
+    #[test]
+    fn the_journal_gives_back_what_was_folded_before_the_files_it_applied() {
+        let mut state = SyncState::default();
+        let synced = vec![("head".to_string(), "00".to_string())];
+        let journal = UploadJournal {
+            synced: Some(synced.clone()),
+            ..UploadJournal::default()
+        };
+        replay_commits(&journal, &mut state);
+        assert_eq!(state.synced, synced);
+        replay_commits(&UploadJournal::default(), &mut state);
+        assert_eq!(
+            state.synced, synced,
+            "a journal without one changes nothing"
+        );
     }
 }

@@ -1086,7 +1086,7 @@ mod restored_server {
             (
                 500,
                 "internal_error",
-                "The server refused (internal_error).",
+                "Your sync server refused the request (internal_error). Your notes are unchanged. Try again later, or ask whoever runs the server.",
             ),
         ] {
             app.write("Other.md", "a note to delete\n");
@@ -1485,7 +1485,7 @@ mod restored_server {
 
     /// "Start over": the way out when a change nobody signed stays on the server.
     mod start_over {
-        use delu_crypt::{BlobId, Kind, VaultId};
+        use delu_crypt::{BlobId, VaultId};
         use delu_ports::{MemorySecretStore, MemorySyncStateStore, MemoryVault};
         use delu_sync::client::VaultSession;
         use delu_sync::engine::{NoopHistory, SyncEngine};
@@ -1511,23 +1511,35 @@ mod restored_server {
             session
         }
 
-        /// Leaves a change no device signed on the server.
+        /// Leaves on the server a key record that none of the devices made.
         fn plant_junk(app: &App<'_>, session: &VaultSession) {
-            let id = BlobId::from_bytes([201; 16]);
-            let junk = delu_crypt::seal(
-                &mut platform_random(),
-                session.vault_key.as_bytes(),
-                Kind::SnapshotManifest,
-                1,
-                session.vault_id,
-                id,
-                b"junk",
-            )
-            .expect("seal");
-            let kind = delu_crypt::parse_header(&junk).expect("header").kind_byte;
+            let mut rng = platform_random();
+            let signer = delu_crypt::generate_signing_key(&mut rng).expect("signer");
+            let recovery = delu_crypt::generate_wrap_secret(&mut rng).expect("recovery");
+            let key = delu_crypt::VaultKey::generate(&mut rng).expect("key");
             let mut server = app.http.server.lock().unwrap();
-            server.store.put_blob(&session.vault_id, id, junk, kind);
-            server.store.commit_blob(&session.vault_id, &id);
+            let epoch = server.store.epoch(&session.vault_id) + 1;
+            let record = delu_crypt::seal_key_record(
+                &mut rng,
+                session.vault_id,
+                &signer,
+                &session.vault_key,
+                &key,
+                epoch,
+                [0; 32],
+                &delu_crypt::wrap_public_bytes(&recovery),
+                delu_crypt::HistoryRoot {
+                    blob_id: BlobId::from_bytes([201; 16]),
+                    hash: [0; 32],
+                },
+                &[],
+                &[],
+            )
+            .expect("record");
+            server
+                .store
+                .add_key_record(&session.vault_id, epoch, record)
+                .expect("stored");
         }
 
         /// A device that junk on the server has stopped for good.
@@ -1535,7 +1547,7 @@ mod restored_server {
             let session = synced(app);
             plant_junk(app, &session);
             app.sync();
-            assert_eq!(why(app), Some(DeluFailure::UnsignedChange));
+            assert_eq!(why(app), Some(DeluFailure::UncheckedKey));
             session
         }
 
@@ -1626,7 +1638,7 @@ mod restored_server {
             plant_junk(&app, &session);
             app.sync();
             app.press("delu-sync-now");
-            assert_eq!(why(&app), Some(DeluFailure::UnsignedChange));
+            assert_eq!(why(&app), Some(DeluFailure::UncheckedKey));
             let note = std::fs::read_to_string(app.root.join("Plan.md")).expect("note");
 
             begin(&mut app);
@@ -1746,7 +1758,7 @@ mod restored_server {
             assert!(prefs::get().delu_starting_over.is_empty());
             assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
             app.press("delu-sync-now");
-            assert_eq!(why(&app), Some(DeluFailure::UnsignedChange));
+            assert_eq!(why(&app), Some(DeluFailure::UncheckedKey));
         }
 
         #[gpui::test]
@@ -2005,7 +2017,7 @@ mod restored_server {
                 .put(".assets/phone.png", "phone picture")
                 .expect("picture");
             app.sync();
-            assert_eq!(why(&app), Some(DeluFailure::UnsignedChange));
+            assert_eq!(why(&app), Some(DeluFailure::UncheckedKey));
 
             begin(&mut app);
             keep_and_finish(&mut app);

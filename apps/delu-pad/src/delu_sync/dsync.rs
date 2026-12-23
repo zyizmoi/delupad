@@ -1336,7 +1336,6 @@ pub(crate) fn failure_of_client(
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
         ClientError::UnfamiliarSigner => DeluFailure::NewSigner,
-        ClientError::UnsignedChange => DeluFailure::UnsignedChange,
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -3323,7 +3322,9 @@ mod flow_tests {
         assert_eq!(refused(401, "bad_signature"), DeluFailure::UnknownDevice);
         assert_eq!(
             refused(403, "bad_signature"),
-            DeluFailure::Other("The server refused (bad_signature).".into())
+            DeluFailure::Other(
+                "Your sync server refused the request (bad_signature). Your notes are unchanged. Try again later, or ask whoever runs the server.".into()
+            )
         );
         assert_eq!(refused(507, "storage_full"), DeluFailure::ServerFull);
         assert!(
@@ -3354,12 +3355,8 @@ mod flow_tests {
             )),
             DeluFailure::NewSigner
         );
-        for unsigned in [
-            delu_sync::engine::EngineError::UnsignedChange,
-            delu_sync::engine::EngineError::Client(delu_sync::client::ClientError::UnsignedChange),
-        ] {
-            assert_eq!(failure_of_engine(&unsigned), DeluFailure::UnsignedChange);
-        }
+        let unsigned = delu_sync::engine::EngineError::UnsignedChange;
+        assert_eq!(failure_of_engine(&unsigned), DeluFailure::UnsignedChange);
         assert!(DeluFailure::UnsignedChange.needs_you());
         // A copy the devices did not make needs the person, and what only the
         // log can use is not put on the screen.

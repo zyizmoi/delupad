@@ -70,9 +70,6 @@ pub enum ClientError {
     /// A manifest would not decode.
     #[error(transparent)]
     Manifest(#[from] ManifestError),
-    /// A manifest the server sent carries no signature that holds.
-    #[error("the server sent a change that can't be traced to a device")]
-    UnsignedChange,
     /// The server refused the request with a protocol error code.
     #[error("server refused ({code})")]
     Rejected {

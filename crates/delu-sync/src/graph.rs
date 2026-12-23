@@ -1064,9 +1064,9 @@ mod tests {
             drop_unfoldable(&mut left, &mut gone, whole);
             assert_eq!(left.keys().collect::<Vec<_>>(), kept, "{whole}");
             assert!(gone.contains("on-that") && gone.contains("round"));
-            fold(&left).map(drop).unwrap_or_else(|e| {
+            if let Err(e) = fold(&left) {
                 assert!(!whole, "{e}");
-            });
+            }
         }
     }
 

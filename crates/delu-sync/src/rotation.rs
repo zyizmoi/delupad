@@ -87,8 +87,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
     /// [`ClientError::Rollback`] when the server holds an older key than this
     /// device or another record for the same epoch; [`ClientError::Crypto`]
     /// when a record does not open ([`delu_crypt::Error::NotWrapped`] when it
-    /// holds no key for this device); [`ClientError::UnsignedChange`] for a
-    /// device list no signature holds for; transport errors.
+    /// holds no key for this device); transport errors.
     pub(crate) async fn follow_keys(
         &mut self,
         session: &VaultSession,

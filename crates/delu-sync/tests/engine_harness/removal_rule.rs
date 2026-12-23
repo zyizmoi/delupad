@@ -98,6 +98,11 @@ struct Case {
     restored_at: usize,
     /// The removed device a restored server let in again.
     let_in: Option<String>,
+    /// Items and notes a device that had not heard of a removal had taken from
+    /// it by what a dishonest server showed: a later restore and merge sends
+    /// that on as its own (§7.2 "Limits" 7).
+    taken_items: BTreeSet<usize>,
+    taken_notes: BTreeSet<String>,
     log: Vec<String>,
 }
 
@@ -166,6 +171,8 @@ impl Case {
             before_removal: None,
             restored_at: usize::MAX,
             let_in: None,
+            taken_items: BTreeSet::new(),
+            taken_notes: BTreeSet::new(),
             log: vec![format!("seed {seed}: {count} devices")],
         }
     }
@@ -492,6 +499,10 @@ impl Case {
     }
 
     /// What a device about to be removed sends to get in the way.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the three lies are built from the same head and send"
+    )]
     fn lie(&mut self, gone: usize, by: usize, reached: &mut Reached) {
         let which = self.pick(4);
         // The other's round may have merged with a restored server, which
@@ -626,6 +637,11 @@ impl Case {
         // What a device on a copy already lost to the removed one is not
         // owed: with the removal undone, nothing puts it back.
         self.owe_what_is_held();
+        self.cut.extend(&self.taken_items);
+        for path in &self.taken_notes {
+            self.moved.remove(path);
+            self.deleted.insert(path.clone());
+        }
         self.let_in = Some(self.w.fingerprint(gone));
         self.log
             .push(format!("the server is restored; {gone} is in again"));
@@ -780,6 +796,7 @@ impl Case {
                 }
             }
         }
+        self.note_taken(d, &before);
         reached.met_late += 1;
         self.log.push(format!("  dark {d} takes"));
         for _ in 0..self.pick(3) {
@@ -842,6 +859,23 @@ impl Case {
             // A later round of the same visit takes more, say through the
             // summary of the device it added.
             self.took(d);
+        }
+    }
+
+    /// Notes what left `d` since `before`.
+    fn note_taken(&mut self, d: usize, before: &BTreeMap<String, String>) {
+        let after = self.files(d);
+        let all: String = after.values().cloned().collect();
+        for (path, text) in before {
+            if !after.contains_key(path) {
+                self.taken_notes.insert(path.clone());
+            }
+            for i in 0..ITEMS {
+                let item = format!("item{i}x");
+                if text.contains(&item) && !all.contains(&item) {
+                    self.taken_items.insert(i);
+                }
+            }
         }
     }
 
