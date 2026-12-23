@@ -238,10 +238,12 @@ Two functions own this and nothing else decides it: `graph::judge` says whether 
 2. A manifest counts for a reader by the key records that reader believes (the three cases above). A device that has not heard of a removal still counts the removed device's changes, and what it signs on top of them counts for everyone.
 3. A snapshot sealed before a removal does not count once it builds on a change that removal refuses: its writer may not have heard, and wrote down all it held. A snapshot only restates its parent, since what a round changes always goes out as a delta first, so nothing its writer did is lost with it.
 4. A reader judges its whole history. Learning of a removal, it first fetches every change its history builds on and no longer holds, since it may have trimmed a refused one away from under a snapshot. By id and kept as they arrive, not from the feed, so the server's read limits only slow it.
-5. Words come back only on a device that took a change before it heard (only a dishonest server does that), and only where what it last synced is what that change said. A file the change deleted comes back. A note is merged against the lines its version shares with the counted one: what the change cut comes back, what it added stays and goes out as this device's own, and what a counted change cut stays cut. Both sides of a clash are kept and older text is in History. Any other file it touched has no base.
+5. Words come back only on a device that took a change before it heard (only a dishonest server does that), and only on a path that change wrote or deleted where what the device last synced is not what counts. That covers a note it joined from two changes and could not send. A file the change deleted comes back. A note is merged against the lines its version shares with the counted one: what the change cut comes back, what it added stays and goes out as this device's own, and what a counted change cut stays cut. Both sides of a clash are kept and older text is in History. Any other file it touched has no base.
 6. Nothing leaves a note because a change stopped counting. So a note the removed device moved is back under its old name and still there under the new one.
 
 A device that joins or recovers has taken nothing before it hears, so only the first four apply to it. A change sent again is judged like any other.
+
+Statements 1 and 6 are not met today. A refused change that joins two others still joins them while saying nothing, so where they differ one side's version drops out of the note on every device: words can be lost, or a cut undone. It comes back only when a device that took the join syncs after hearing. This needs a new rule before Delu Sync is switched on.
 
 ### 7.3 Envelope
 

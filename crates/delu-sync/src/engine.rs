@@ -1720,6 +1720,38 @@ struct Disputed {
     counted: ManifestEntry,
 }
 
+/// The paths the changes of `taken` that newly do not count had a say in: what
+/// a delta wrote or deleted, and where a summary differs from what counts.
+fn touched(
+    taken: &BTreeMap<String, GraphManifest>,
+    refused_before: &BTreeSet<String>,
+    counted: &BTreeMap<String, ManifestEntry>,
+) -> BTreeSet<String> {
+    let mut paths = BTreeSet::new();
+    let news = taken
+        .iter()
+        .filter(|(id, node)| !node.counted && !refused_before.contains(*id));
+    for (_, node) in news {
+        if let Some(delta) = &node.delta {
+            paths.extend(delta.upserts.keys().chain(&delta.deletes).cloned());
+        }
+        if let Some(snapshot) = &node.snapshot {
+            paths.extend(
+                snapshot
+                    .files
+                    .keys()
+                    .chain(counted.keys())
+                    .filter(|path| {
+                        snapshot.files.get(*path).map(|entry| &entry.h)
+                            != counted.get(*path).map(|entry| &entry.h)
+                    })
+                    .cloned(),
+            );
+        }
+    }
+    paths
+}
+
 /// The lines `a` and `b` share, in order.
 fn common_lines(a: &str, b: &str) -> String {
     let a: Vec<&str> = a.split_inclusive('\n').collect();
@@ -1732,9 +1764,9 @@ fn common_lines(a: &str, b: &str) -> String {
         .collect()
 }
 
-/// Takes the merge base from every path a refused change touched in what this
-/// device holds, and returns those with a version on both sides. Only
-/// [`SyncEngine::keep_what_was_taken`] calls it.
+/// Takes the merge base from every path a refused change wrote or deleted where
+/// this device synced something else than what counts, and returns those with a
+/// version on both sides. Only [`SyncEngine::keep_what_was_taken`] calls it.
 fn keep_as_own(
     state: &mut SyncState,
     held: &[String],
@@ -1762,21 +1794,16 @@ fn keep_as_own(
             node.parents.retain(|parent| known.contains(parent));
         }
         let now = fold(&taken)?.files;
-        for (id, node) in &mut taken {
-            node.counted = !state.refused.contains(id);
-        }
-        let before = fold(&taken)?.files;
-        let paths: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
-        for path in paths {
-            let was = before.get(path).map(|entry| &entry.h);
-            // Only where this device holds what was taken.
-            if was != now.get(path).map(|entry| &entry.h)
-                && state.snapshot.get(path).map(|entry| &entry.h) == was
-                && let Some(held) = state.snapshot.remove(path)
-                && let Some(counted) = now.get(path)
+        // Not only where it synced what one change said: joined from two, what
+        // it holds is in neither, and would read as cut from the other.
+        for path in touched(&taken, &state.refused, &now) {
+            if state.snapshot.get(&path).map(|entry| &entry.h)
+                != now.get(&path).map(|entry| &entry.h)
+                && let Some(held) = state.snapshot.remove(&path)
+                && let Some(counted) = now.get(&path)
             {
                 disputed.push(Disputed {
-                    path: path.clone(),
+                    path,
                     held,
                     counted: counted.clone(),
                 });
