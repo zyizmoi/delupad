@@ -15,6 +15,8 @@ use super::*;
 
 #[path = "rotation_attacks.rs"]
 mod attacks;
+#[path = "removed_deletions.rs"]
+mod deletions;
 #[path = "signed_changes.rs"]
 mod signed;
 
