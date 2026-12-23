@@ -429,12 +429,21 @@ fn with_index(s: Seg, i: usize) -> Seg {
 }
 
 pub fn units(doc: &Document) -> Vec<Unit> {
+    units_of(doc, false)
+}
+
+/// [`units`] with every toggle open: what Find reads, so folded words are never out of reach.
+pub fn units_with_toggles_open(doc: &Document) -> Vec<Unit> {
+    units_of(doc, true)
+}
+
+fn units_of(doc: &Document, open: bool) -> Vec<Unit> {
     let mut out = vec![Unit {
         id: TITLE,
         text: true,
         scope: None,
     }];
-    fn walk(blocks: &[Block], scope: Option<BlockId>, out: &mut Vec<Unit>) {
+    fn walk(blocks: &[Block], open: bool, scope: Option<BlockId>, out: &mut Vec<Unit>) {
         let mut hide_below: Option<u8> = None;
         for b in blocks {
             // Folded headings hide following siblings until a heading of the
@@ -457,14 +466,22 @@ pub fn units(doc: &Document) -> Vec<Unit> {
                     hide_below = Some(level);
                 }
                 if !b.folded {
-                    walk(&b.children, scope, out);
+                    walk(&b.children, open, scope, out);
                 }
             } else if b.kind.is_container() {
-                walk(&b.children, scope, out);
+                match folded_first_line(b).filter(|_| !open) {
+                    Some(first) if first.kind.has_text() => out.push(Unit {
+                        id: first.id,
+                        text: true,
+                        scope,
+                    }),
+                    Some(first) => walk(std::slice::from_ref(first), open, scope, out),
+                    None => walk(&b.children, open, scope, out),
+                }
             } else if let BlockKind::Table(t) = &b.kind {
                 for row in &t.rows {
                     for cell in row {
-                        walk(&cell.blocks, Some(b.id), out);
+                        walk(&cell.blocks, open, Some(b.id), out);
                     }
                 }
             } else {
@@ -476,8 +493,21 @@ pub fn units(doc: &Document) -> Vec<Unit> {
             }
         }
     }
-    walk(&doc.blocks, None, &mut out);
+    walk(&doc.blocks, open, None, &mut out);
     out
+}
+
+/// The one line a folded toggle shows: its first block (the bold title, or the first paragraph).
+fn folded_first_line(b: &Block) -> Option<&Block> {
+    b.children
+        .first()
+        .filter(|_| b.is_toggle() && b.is_folded())
+}
+
+/// Whether the block at `path` is inside a folded toggle, its first line included.
+fn in_folded_toggle(blocks: &[Block], path: &[Seg]) -> bool {
+    (1..path.len())
+        .any(|n| block_at(blocks, &path[..n]).is_some_and(|a| a.is_toggle() && a.is_folded()))
 }
 
 /// The grapheme start before `offset`. An offset past the end or inside a
@@ -749,8 +779,9 @@ impl Clone for EditGroup {
 /// disagree.
 #[derive(Clone, Debug)]
 pub struct MoveFrame {
-    /// All affected blocks after the move, in document order, with their real
-    /// ids, kinds and children. A block the move removes is absent.
+    /// The blocks the move carries or changes, as they are after it, in
+    /// document order, with their real ids, kinds and children. A block the
+    /// move removes is absent, and so is one that only shifts.
     pub blocks: Vec<Block>,
     /// The affected blocks after the deletion only: the hit-test text for each
     /// affected id, never the pre-lift layout.
@@ -932,10 +963,12 @@ struct MoveOp {
 impl Core {
     pub fn new(doc: Document) -> Self {
         let first = units(&doc).get(1).map(|u| u.id).unwrap_or(TITLE);
-        // Not inside a folded code block: the caret there would open it.
-        let hidden = find_path(&doc.blocks, first)
-            .and_then(|p| block_at(&doc.blocks, &p))
-            .is_some_and(|b| b.folded && matches!(b.kind, BlockKind::Code { .. }));
+        // Not inside a folded code block or toggle: the caret there would open it.
+        let hidden = find_path(&doc.blocks, first).is_some_and(|p| {
+            in_folded_toggle(&doc.blocks, &p)
+                || block_at(&doc.blocks, &p)
+                    .is_some_and(|b| b.folded && matches!(b.kind, BlockKind::Code { .. }))
+        });
         let start = if doc.title.is_empty() || hidden {
             TITLE
         } else {
@@ -3378,11 +3411,7 @@ impl Core {
         } else {
             Plan::Blocks(self.plan_inline_move(source, to)?)
         };
-        let affected: HashSet<BlockId> = if one_block {
-            [s.block, to.block].into_iter().collect()
-        } else {
-            self.move_affected_ids(source, to).into_iter().collect()
-        };
+        let affected: HashSet<BlockId> = self.move_affected_ids(source, to).into_iter().collect();
         let top = |id: BlockId| self.path(id)?.first().copied().map(seg_index);
         let ends = [top(s.block)?, top(e.block)?, top(to.block)?];
         let replaced = *ends.iter().min()?..*ends.iter().max()? + 1;
@@ -3481,51 +3510,30 @@ impl Core {
 }
 
 impl Core {
-    /// The affected blocks between the source and the destination, in document
-    /// order, with one entry per id. The plan and the page read the same set.
+    /// The blocks a move carries or changes, in document order: the run's own and the
+    /// destination. The rows between only shift, so a plan has nothing to say about them
+    /// and costs the same however far the run goes.
     fn move_affected_ids(&self, source: (Pos, Pos), to: Pos) -> Vec<BlockId> {
         let us = self.units();
         let (s, e) = self.ordered_points(source.0, source.1, &us);
-        let (Some(si), Some(ei), Some(ti)) = (
-            self.unit_index(&us, s.block),
-            self.unit_index(&us, e.block),
-            self.place_index(&us, to),
-        ) else {
+        let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
+        else {
             return Vec::new();
         };
-        let lo = si.min(ei).min(ti);
-        let hi = si.max(ei).max(ti);
-        let mut ids = Vec::new();
-        for u in &us[lo..=hi] {
-            if !ids.contains(&u.id) {
-                ids.push(u.id);
-            }
-        }
-        ids
+        let run = si.min(ei)..=si.max(ei);
+        us.iter()
+            .enumerate()
+            .filter(|(i, u)| run.contains(i) || u.id == to.block)
+            .map(|(_, u)| u.id)
+            .collect()
     }
 
     /// Plan the post-move document without touching this one. The same
     /// worked-out move is the preview and the drop's edit.
     pub fn plan_move_frame(&self, source: (Pos, Pos), to: Pos) -> Option<MoveFrame> {
         let moved = self.work_out_move(source, to)?;
-        let units = self.units();
-        let (s, e) = self.ordered_points(source.0, source.1, &units);
-        let source_ids: Vec<BlockId> = if let (Some(si), Some(ei)) = (
-            self.unit_index(&units, s.block),
-            self.unit_index(&units, e.block),
-        ) {
-            units[si.min(ei)..=si.max(ei)]
-                .iter()
-                .map(|u| u.id)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let old_ids: Vec<BlockId> = self
-            .move_affected_ids(source, to)
-            .into_iter()
-            .filter(|id| source_ids.contains(id) || *id == to.block)
-            .collect();
+        let (s, e) = self.order(source.0, source.1);
+        let old_ids = self.move_affected_ids(source, to);
         let blocks = moved.blocks;
         fn common_prefix(a: &str, b: &str, limit: usize) -> usize {
             let mut at = 0;
@@ -6691,8 +6699,10 @@ impl Core {
                 }
                 // A folded heading hides its section, a code block its code, any other fold just the
                 // children: drop the fold rather than hide or reveal something else.
-                if matches!(b.kind, BlockKind::Heading { .. })
-                    != matches!(k, BlockKind::Heading { .. })
+                if b.is_toggle()
+                    || matches!(k, BlockKind::Callout { .. })
+                    || matches!(b.kind, BlockKind::Heading { .. })
+                        != matches!(k, BlockKind::Heading { .. })
                     || matches!(b.kind, BlockKind::Code { .. })
                         != matches!(k, BlockKind::Code { .. })
                 {
@@ -6799,6 +6809,75 @@ impl Core {
         true
     }
 
+    /// Folds or opens a toggle: the view only, the file keeps its sign. A caret inside what
+    /// folds leaves for the toggle itself. Returns whether `id` is a toggle.
+    pub fn toggle_callout(&mut self, id: BlockId) -> bool {
+        if !self.block(id).is_some_and(Block::is_toggle) {
+            return false;
+        }
+        let Some(b) = self.block_mut(id) else {
+            return false;
+        };
+        b.folded = !b.folded;
+        if b.is_folded()
+            && let Some(toggle) = self.path(id)
+        {
+            let ends = match self.block_sel {
+                Some(bs) => [bs.anchor, bs.head],
+                None => [self.sel.anchor.block, self.sel.head.block],
+            };
+            let inside = ends.iter().any(|&at| {
+                self.path(at)
+                    .is_some_and(|p| p.len() > toggle.len() && p.starts_with(&toggle))
+            });
+            if inside {
+                self.select_block(id);
+            }
+        }
+        true
+    }
+
+    /// Opens the folded toggles `id` stands in, its first line included: the caret or a jump
+    /// went in. The view only. Returns whether one opened.
+    pub fn open_toggles_around(&mut self, id: BlockId) -> bool {
+        let Some(p) = self.path(id) else { return false };
+        let mut opened = false;
+        for n in 1..p.len() {
+            if let Some(a) = block_at_mut(&mut self.doc.blocks, &p[..n])
+                && a.is_toggle()
+                && a.is_folded()
+            {
+                a.folded = !a.folded;
+                opened = true;
+            }
+        }
+        if opened {
+            self.generation += 1;
+        }
+        opened
+    }
+
+    /// [`Self::open_toggles_around`] for the caret, or for every line a text selection covers,
+    /// so nothing is copied, typed over or cut while folded away. A block selection takes its
+    /// blocks whole and opens nothing.
+    pub fn open_toggles_at_selection(&mut self) -> bool {
+        if self.block_sel.is_some() {
+            return false;
+        }
+        if self.sel.is_collapsed() {
+            return self.open_toggles_around(self.sel.head.block);
+        }
+        let us = self.units();
+        let (s, e) = self.ordered_in(&us);
+        let at = |id| us.iter().position(|u| u.id == id);
+        let ids: Vec<BlockId> = match (at(s.block), at(e.block)) {
+            (Some(a), Some(b)) if a <= b => us[a..=b].iter().map(|u| u.id).collect(),
+            _ => vec![self.sel.anchor.block, self.sel.head.block],
+        };
+        ids.into_iter()
+            .fold(false, |opened, id| self.open_toggles_around(id) | opened)
+    }
+
     /// The last block a folded heading hides (itself when nothing is hidden),
     /// so content added "after" it lands below the folded section.
     pub fn fold_end(&self, id: BlockId) -> BlockId {
@@ -6860,8 +6939,15 @@ impl Core {
             }
             if list[i].id != id {
                 let b = &mut list[i];
-                *changed |= b.folded;
-                b.folded = false;
+                if b.is_toggle() {
+                    // the view only: nothing to save
+                    if b.is_folded() {
+                        b.folded = !b.folded;
+                    }
+                } else {
+                    *changed |= b.folded;
+                    b.folded = false;
+                }
                 go(&mut b.children, id, changed);
                 if let BlockKind::Table(t) = &mut b.kind {
                     t.rows
@@ -6885,8 +6971,19 @@ impl Core {
             let Some((list, i)) = siblings_at(&self.doc.blocks, &p[..n]) else {
                 return false;
             };
-            if n < p.len() && list[i].folded {
-                return true;
+            if n < p.len() {
+                let a = &list[i];
+                if a.is_toggle() {
+                    // a folded toggle still shows its first line
+                    let first_line = p[n] == Seg::Child(0)
+                        && (n + 1 == p.len()
+                            || a.children.first().is_some_and(|f| !f.kind.has_text()));
+                    if a.is_folded() && !first_line {
+                        return true;
+                    }
+                } else if a.folded {
+                    return true;
+                }
             }
             let mut stop = match list[i].kind {
                 BlockKind::Heading { level, .. } => level,
@@ -7452,8 +7549,11 @@ impl Core {
                 {
                     hide_below = Some(level);
                 }
-                if !(visible && b.folded) {
-                    walk(&b.children, visible, out);
+                match folded_first_line(b).filter(|_| visible) {
+                    Some(first) if first.kind.has_text() => out.push(first.id),
+                    Some(first) => walk(std::slice::from_ref(first), visible, out),
+                    None if visible && b.folded && !b.is_toggle() => {}
+                    None => walk(&b.children, visible, out),
                 }
                 if let BlockKind::Table(t) = &b.kind {
                     for row in &t.rows {
@@ -7729,9 +7829,13 @@ impl Core {
         let Some(bs) = self.block_sel else { return };
         let id = bs.head;
         let Some(b) = self.block(id) else { return };
+        if b.is_toggle() && right == b.is_folded() {
+            self.toggle_callout(id);
+            return;
+        }
         let foldable = self.can_fold(id);
         if right {
-            if b.folded {
+            if b.is_folded() {
                 self.toggle_fold(id);
             } else if let Some(c) = b
                 .children
@@ -9360,7 +9464,8 @@ fn drop_empty_columns(cols: &mut Vec<Block>) {
 
 /// Whether `b` is folded over lines of its own.
 fn hides_children(b: &Block) -> bool {
-    b.folded && !b.children.is_empty()
+    // a container's `folded` is a toggle's view state, not lines of the block's own
+    !b.kind.is_container() && b.folded && !b.children.is_empty()
 }
 
 /// Whether `b` or a block in it is folded over lines of its own.
@@ -9587,6 +9692,95 @@ mod tests {
 
     fn id(c: &Core, n: usize) -> BlockId {
         c.units()[n].id
+    }
+
+    const TOGGLE: &str = "<title>T</title><p>above</p><callout md-type=\"note-\">\
+        <p><b>Sources</b></p><p>folded words</p></callout><p>below</p>";
+
+    fn texts(c: &Core) -> Vec<&str> {
+        c.units()
+            .iter()
+            .map(|u| c.text_of(u.id).map_or("", |t| t.text.as_str()))
+            .collect()
+    }
+
+    /// A toggle opens as its sign says and shows one line folded; opening it changes the view
+    /// and nothing that is saved.
+    #[test]
+    fn a_toggle_folds_to_its_first_line_and_the_file_keeps_its_sign() {
+        let mut c = doc(TOGGLE);
+        let before = xml(&c);
+        let toggle = c.doc.blocks[1].id;
+        let hidden = c.doc.blocks[1].children[1].id;
+        assert_eq!(texts(&c), ["T", "above", "Sources", "below"]);
+        assert!(c.is_hidden(hidden));
+        assert!(!c.block_order(true).contains(&hidden));
+        assert!(c.block_order(false).contains(&hidden));
+
+        assert!(c.toggle_callout(toggle));
+        assert_eq!(
+            texts(&c),
+            ["T", "above", "Sources", "folded words", "below"]
+        );
+        assert!(!c.dirty, "a tap writes nothing");
+        assert_eq!(xml(&c), before);
+        assert!(c.toggle_callout(toggle));
+        assert_eq!(texts(&c), ["T", "above", "Sources", "below"]);
+
+        let open = doc(&TOGGLE.replace("note-", "note+"));
+        assert_eq!(
+            texts(&open),
+            ["T", "above", "Sources", "folded words", "below"]
+        );
+        // a callout with no sign is no toggle
+        let plain = doc(&TOGGLE.replace("note-", "note"));
+        assert!(!plain.doc.blocks[1].is_toggle());
+        assert_eq!(texts(&plain).len(), 5);
+    }
+
+    /// The caret, a selection across it, or a pointer at a folded line opens the toggle; folding
+    /// with the caret inside takes the caret out.
+    #[test]
+    fn folded_words_are_never_out_of_reach() {
+        let mut c = doc(TOGGLE);
+        let [above, toggle, below] = [0, 1, 2].map(|i| c.doc.blocks[i].id);
+        let title = c.doc.blocks[1].children[0].id;
+        let hidden = c.doc.blocks[1].children[1].id;
+
+        c.sel = Selection::caret(Pos::new(title, 0));
+        assert!(c.open_toggles_at_selection());
+        assert!(!c.is_hidden(hidden));
+        c.sel = Selection::caret(Pos::new(hidden, 2));
+        c.toggle_callout(toggle);
+        assert_eq!(c.block_sel.map(|b| b.head), Some(toggle));
+
+        c.block_sel = None;
+        c.sel = Selection {
+            anchor: Pos::new(above, 0),
+            head: Pos::new(below, 1),
+        };
+        assert!(c.open_toggles_at_selection());
+        assert!(!c.is_hidden(hidden));
+
+        c.toggle_callout(toggle);
+        c.block_sel = None;
+        c.sel = Selection::caret(Pos::new(above, 0));
+        c.unfold_to(hidden);
+        assert!(!c.is_hidden(hidden));
+        assert!(!c.dirty);
+    }
+
+    /// A folded toggle is copied and moved with all its words.
+    #[test]
+    fn a_folded_toggle_keeps_its_words_when_taken_whole() {
+        let mut c = doc(TOGGLE);
+        let [above, toggle] = [0, 1].map(|i| c.doc.blocks[i].id);
+        c.select_block(toggle);
+        let copied = c.selected_blocks_content();
+        assert_eq!(copied.len(), 1);
+        assert_eq!(copied[0].children.len(), 2);
+        assert!(c.move_blocks(&[toggle], above, DropPlace::Before));
+        assert_eq!(c.doc.blocks[0].children[1].text.text, "folded words");
     }
 
     /// 右键: a click inside the selection keeps it, one outside replaces it.
@@ -14552,6 +14746,28 @@ mod tests {
         assert_eq!(c.commit_move_frame(&frame), None);
         assert_eq!(text(&c, a), "alpha beta gamma");
         assert_eq!(text(&c, b), "one two three!");
+    }
+
+    /// A plan costs the same however far the run goes: it holds the run and the destination,
+    /// never the paragraphs between, which only shift.
+    #[test]
+    fn a_move_plan_holds_the_run_and_the_destination_only() {
+        let body: String = (0..200).map(|i| format!("<p>words {i}</p>")).collect();
+        let base = doc(&format!("<title>t</title>{body}"));
+        let (a, b, far) = (id(&base, 2), id(&base, 3), id(&base, 190));
+        let plan = |from: Pos, to: Pos, at: Pos| {
+            let frame = base
+                .plan_move_frame((from, to), at)
+                .expect("a planned move");
+            let mut committed = base.clone();
+            committed
+                .commit_move_frame(&frame)
+                .expect("the frame commits");
+            assert_eq!(committed.units().len(), base.units().len());
+            frame.blocks.len()
+        };
+        assert_eq!(plan(Pos::new(a, 0), Pos::new(a, 5), Pos::new(far, 0)), 2);
+        assert_eq!(plan(Pos::new(a, 0), Pos::new(b, 7), Pos::new(far, 9)), 3);
     }
 
     /// Slice 4 step 1: a multi-block frame is a list of edits, not a `\n`

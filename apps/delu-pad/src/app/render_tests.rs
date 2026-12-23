@@ -34,6 +34,7 @@ mod drag;
 
 mod drafts;
 
+mod drag_ink;
 mod drag_layout;
 mod drag_place;
 
@@ -119,6 +120,7 @@ mod similar_off;
 mod surfaces;
 
 mod title_bar;
+mod title_file;
 mod title_travel;
 mod window_controls;
 mod window_frame;

@@ -89,6 +89,8 @@ pub(crate) struct MarginView {
     /// The comments line's height as last painted: the cards make room for
     /// it (it stands where the first card would start).
     line_h: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The sideways swipe on the open card (the phone sheet's or the in-flow one).
+    pub(super) swipe: std::rc::Rc<std::cell::RefCell<crate::delu_mobile::swipe::SwipeTracker>>,
 }
 
 /// What the margin places its cards from besides the editor's follow key: the painted top of
@@ -111,6 +113,7 @@ impl MarginView {
             editor,
             last_sheet: std::cell::RefCell::new(None),
             line_h: std::rc::Rc::new(std::cell::Cell::new(0.)),
+            swipe: Default::default(),
         }
     }
 }

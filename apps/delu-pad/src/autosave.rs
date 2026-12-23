@@ -33,6 +33,8 @@ pub(crate) struct SaveJob {
     edits: u64,
     key: String,
     n: u64,
+    /// The person was in the title when the text was taken: the save renamed nothing.
+    typing: bool,
     rx: mpsc::Receiver<Saved>,
     /// Waits for the write and lands it; dropped with the job.
     _waiter: Task<()>,
@@ -90,6 +92,7 @@ impl Workspace {
         };
         let doc = ed.read(cx).core.doc.clone();
         let edits = self.edits;
+        let (was, typing) = (self.title_was.clone(), self.title_typing);
         let (tx, rx) = mpsc::channel();
         let job_id = id.clone();
         let task = cx.background_executor().spawn(async move {
@@ -102,7 +105,7 @@ impl Workspace {
                 doc.doc_links(),
                 delu_doc::markdown::wiki_links(&doc),
             );
-            let result = writer.save_editor_naming_later(&job_id, &doc);
+            let result = writer.save_editor_titled(&job_id, &doc, &was, typing);
             let _ = tx.send(Saved {
                 result,
                 writer,
@@ -119,6 +122,7 @@ impl Workspace {
             edits,
             key,
             n,
+            typing,
             rx,
             _waiter: waiter,
         });
@@ -193,7 +197,14 @@ impl Workspace {
                 let ed = here.then(|| self.editor.clone()).flatten();
                 let landed_id = job.id.clone();
                 let landed_edits = job.edits;
+                if !job.typing {
+                    self.title_saved(&job.id, &parts.0);
+                }
                 self.saved_ok(job.id, ed, meta, name_due, parts, clean, cx);
+                if clean {
+                    // Renamed outside the app while the note was unsaved: its title follows now.
+                    self.take_outside_title(cx);
+                }
                 self.discard_pause_copies(&landed_id, landed_edits);
                 self.dirty_since = (self.unsaved && here).then(crate::clock::now);
                 cx.notify();

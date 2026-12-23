@@ -1172,6 +1172,23 @@ impl Block {
         Block::new(BlockKind::Text, RichText::plain(s))
     }
 
+    /// Whether this is a toggle: a callout whose Markdown marker carries a fold sign
+    /// (`> [!note]-`, `> [!tip]+`).
+    pub fn is_toggle(&self) -> bool {
+        matches!(&self.kind, BlockKind::Callout { md: Some(m), .. } if m.ends_with(['-', '+']))
+    }
+
+    /// Whether the block shows folded. A toggle opens as its sign says (`-` folded), and
+    /// [`Block::folded`] is then the reader's flip of that, which no file keeps.
+    pub fn is_folded(&self) -> bool {
+        match &self.kind {
+            BlockKind::Callout { md: Some(m), .. } if self.is_toggle() => {
+                m.ends_with('-') != self.folded
+            }
+            _ => self.folded,
+        }
+    }
+
     pub fn with_children(mut self, children: Vec<Block>) -> Self {
         self.children = children;
         self
