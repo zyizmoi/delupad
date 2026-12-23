@@ -31,6 +31,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **On a phone, a tap brings the keyboard back.** After Back had hidden it, a tap on the
+  blank page under the text did nothing, and neither did a tap on a diagram. Both bring it
+  back now. A tap that opens a comment, or a note from reading mode, no longer brings the
+  keyboard up over what it opened. Tap commented words once to read the comment and again
+  to write in them.
 - The source builds for Windows again. No Windows version is given out, and this one has not
   been run on Windows.
 - **Restore this version can be undone**, with Undo on its message or with Cmd+Z (Ctrl+Z).
