@@ -393,8 +393,8 @@ fn a_long_menu_stands_on_the_keyboard_and_scrolls(cx: &mut TestAppContext) {
         cx.notify();
     });
     show(cx, &ws, SMALL);
-    let menu = cx.debug_bounds("popover:row-menu").expect("the menu");
-    assert_above_keyboard(cx, SMALL.size.1, 320., &["popover:row-menu"]);
+    let menu = cx.debug_bounds("row-menu").expect("the menu");
+    assert_above_keyboard(cx, SMALL.size.1, 320., &["row-menu"]);
     assert!(f32::from(menu.top()) >= 0., "off the top: {menu:?}");
     assert!(
         f32::from(menu.size.height) < crate::sidebar::row_menu_height(11, 2),

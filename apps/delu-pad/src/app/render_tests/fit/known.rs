@@ -41,6 +41,7 @@ pub(super) const TALL_LINES: &[(&str, &str)] = &[(
     "a cell is 36 and a line at large text is 47",
 )];
 
+#[allow(dead_code, reason = "no fault is known: the next one is named here")]
 pub(super) struct Known {
     /// The test that finds it.
     pub test: &'static str,
@@ -55,10 +56,4 @@ pub(super) struct Known {
 }
 
 /// Faults still in main, each with what it is. A line that no longer matches fails the test.
-pub(super) const KNOWN: &[Known] = &[Known {
-    test: "fit_note_menus",
-    scene: "note menu: button settings",
-    control: "btn-panel",
-    what: "23×23",
-    why: "a small control in the button settings panel",
-}];
+pub(super) const KNOWN: &[Known] = &[];

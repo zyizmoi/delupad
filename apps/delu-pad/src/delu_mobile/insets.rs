@@ -90,13 +90,22 @@ pub(crate) fn drag_sides() -> (f32, f32) {
 /// The margin an anchored menu keeps from each window edge: `own` or clear of the inset there,
 /// and at the foot clear of the on-screen keyboard too.
 pub(crate) fn margin(own: f32) -> Edges<Pixels> {
-    let s = safe();
     let keyboard = keyboard();
-    let over_keyboard = if keyboard > 0. { keyboard + own } else { 0. };
+    let mut edges = margin_under_keyboard(own);
+    if keyboard > 0. {
+        edges.bottom = edges.bottom.max(px(keyboard + own));
+    }
+    edges
+}
+
+/// [`margin`] with no word of the keyboard: for something that counts the keyboard into its own
+/// height (`editor::overlays::at`), which the margin must not count again.
+pub(crate) fn margin_under_keyboard(own: f32) -> Edges<Pixels> {
+    let s = safe();
     Edges {
         top: px(room(s.top, own)),
         right: px(room(s.right, own)),
-        bottom: px(room(s.bottom, own).max(over_keyboard)),
+        bottom: px(room(s.bottom, own)),
         left: px(room(s.left, own)),
     }
 }

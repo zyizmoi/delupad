@@ -96,6 +96,16 @@ const CALLOUT_PANEL_W: f32 = 230.;
 
 /// Place `el` at `rel` (content-column coordinates), above everything else.
 pub(super) fn at(rel: Point<Pixels>, corner: Anchor, el: impl IntoElement) -> AnyElement {
+    // The keyboard covers the window's foot. A menu hanging below its point counts it as part of
+    // its own height, so snapping into the window also lifts it clear of the keyboard (GPUI snaps
+    // only what leaves the window).
+    let (keyboard, margin) = match corner {
+        Anchor::TopLeft | Anchor::TopCenter | Anchor::TopRight => (
+            crate::delu_mobile::insets::keyboard(),
+            crate::delu_mobile::insets::margin_under_keyboard(8.),
+        ),
+        _ => (0., crate::delu_mobile::insets::margin(8.)),
+    };
     div()
         .absolute()
         .top_0()
@@ -106,8 +116,8 @@ pub(super) fn at(rel: Point<Pixels>, corner: Anchor, el: impl IntoElement) -> An
                     .position_mode(AnchoredPositionMode::Local)
                     .position(rel)
                     .anchor(corner)
-                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
-                    .child(el),
+                    .snap_to_window_with_margin(margin)
+                    .child(div().pb(px(keyboard)).child(el)),
             )
             .with_priority(1),
         )
@@ -422,7 +432,6 @@ impl Editor {
         ))
     }
 
-    /// The handle's left edge relative to the block (tables aside).
     /// The handle's left edge from its block's, its width and its height. It never leaves the
     /// column's left margin (a phone's gutter is 32), and under a finger it is one button 44 high
     /// and gutter-wide, up to 44 (design-notes, "Touch targets").
@@ -448,6 +457,7 @@ impl Editor {
         ((aside - w).max(-margin), w, 44.)
     }
 
+    /// The handle's left edge relative to the block (tables aside).
     fn handle_dx(&self, id: BlockId, add: bool) -> f32 {
         let mut dx = if add { -34. } else { -48. };
         // Foldable blocks leave room for the fold arrow between handle and text.
