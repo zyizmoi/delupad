@@ -15,6 +15,8 @@ use super::*;
 
 #[path = "rotation_attacks.rs"]
 mod attacks;
+#[path = "batched_reads.rs"]
+mod batched;
 #[path = "removed_deletions.rs"]
 mod deletions;
 #[path = "signed_changes.rs"]
@@ -549,6 +551,92 @@ fn a_device_no_list_here_names_is_reported_before_a_removal() {
     w.round(2).expect("publishes the list");
     w.round(0).expect("reads the list");
     assert_eq!(ask(&mut w), Vec::<String>::new());
+}
+
+/// The first two devices each add one, and the two device lists are stored side
+/// by side: neither is built on the other. Each new device has synced while
+/// only the list naming it was there. Returns them.
+fn two_lists_side_by_side(w: &mut World) -> [usize; 2] {
+    let first = w.add(0);
+    let second = w.add(1);
+    // The first list is written before the second arrives, and sent after it.
+    w.h.arm_manifest_failure();
+    let _ = w.round(0);
+    let before = w.last_seq();
+    w.round(1).expect("the second list");
+    let sent: Vec<BlobId> = w.rows_after(before).iter().map(|(_, id)| *id).collect();
+    w.round(second).expect("listed");
+    w.h.server.lock().unwrap().hidden_rows = sent;
+    w.round(0).expect("sends the first list");
+    w.round(first).expect("listed");
+    w.h.server.lock().unwrap().hidden_rows.clear();
+    [first, second]
+}
+
+/// Whether the list `device` saved names `other`.
+fn lists(w: &mut World, device: usize, other: usize) -> bool {
+    let fingerprint = w.fingerprint(other);
+    w.saved_state(device)["roster"]
+        .as_array()
+        .expect("list saved")
+        .iter()
+        .any(|entry| entry["fingerprint"] == fingerprint.as_str())
+}
+
+#[test]
+fn a_device_either_of_two_lists_names_keeps_its_place_through_a_removal() {
+    let mut w = World::new(3);
+    let added = two_lists_side_by_side(&mut w);
+    w.round(2).expect("reads both lists");
+    let phone = w.fingerprint(1);
+    let unlisted = w
+        .with(2, |e| {
+            futures::executor::block_on(e.unlisted_devices(std::slice::from_ref(&phone)))
+        })
+        .expect("asked");
+    assert_eq!(
+        unlisted,
+        Vec::<String>::new(),
+        "to be removed and added again"
+    );
+    w.remove(2, 1)
+        .expect("removed, and no other device with it");
+    for device in added {
+        w.round(device).expect("has the new key");
+        assert_eq!(w.session(device).epoch, 2);
+    }
+    // The removed one, which both lists name, leaves the list.
+    w.round(2).expect("publishes the list");
+    assert!(!lists(&mut w, 2, 1), "a removed device is still listed");
+    assert!(added.iter().all(|device| lists(&mut w, 2, *device)));
+}
+
+#[test]
+fn a_removal_made_by_a_device_either_of_two_lists_names_is_followed() {
+    for which in 0..2 {
+        let mut w = World::new(3);
+        let added = two_lists_side_by_side(&mut w);
+        let by = added[which];
+        w.round(2).expect("reads both lists");
+        // No round first, as when one could not finish: what it names is all
+        // there is to go by.
+        let mut gone = vec![w.removed(1)];
+        let ask = vec![gone[0].fingerprint.clone()];
+        let named = w
+            .with(by, |e| {
+                futures::executor::block_on(e.unlisted_devices(&ask))
+            })
+            .expect("asked");
+        gone.extend(named.into_iter().map(|fingerprint| RemovedDevice {
+            fingerprint,
+            name: String::new(),
+        }));
+        w.with(by, |e| futures::executor::block_on(e.remove_devices(&gone)))
+            .expect("removed");
+        let followed = w.round(2);
+        assert!(followed.is_ok(), "by new device {which}: {followed:?}");
+        assert_eq!(w.session(2).epoch, 2);
+    }
 }
 
 #[test]
