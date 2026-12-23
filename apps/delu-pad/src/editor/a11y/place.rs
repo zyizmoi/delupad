@@ -6,8 +6,9 @@
 //! key, click or command announces anything: the line compares where the cursor is in this frame
 //! with where it was last told to be.
 
-use super::super::core::{self, TITLE};
+use super::super::core::{self, Pos, TITLE};
 use super::super::file::{format_size, local_path};
+use super::super::link::link_at;
 use super::super::render::{clash_token, raw_note};
 use super::super::view::Editor;
 use super::{Run, cell_words, column_header, counted};
@@ -183,6 +184,8 @@ pub(super) struct Place {
     within: Vec<(BlockId, Shell)>,
     what: What,
     cell: Option<Cell>,
+    /// Where the link the caret is in starts.
+    link: Option<usize>,
 }
 
 impl Place {
@@ -192,6 +195,7 @@ impl Place {
             within: vec![],
             what,
             cell: None,
+            link: None,
         }
     }
 
@@ -255,8 +259,20 @@ fn run_at(list: &[Block], index: usize) -> Run {
     run
 }
 
-/// Where the block `id` is and what it is, or `None` when the note has no such block.
-fn place_of(editor: &Editor, id: BlockId) -> Option<Place> {
+/// Where the link at `offset` starts: a run of linked words, or a link to a note standing there.
+fn link_start(words: &RichText, offset: usize) -> Option<usize> {
+    if let Some((link, _)) = link_at(words, offset) {
+        return Some(link.start);
+    }
+    words.spans().into_iter().find_map(|(range, marks)| {
+        let note = matches!(marks.inline.as_ref()?.kind, InlineKind::DocLink(_));
+        (note && range.contains(&offset)).then_some(offset)
+    })
+}
+
+/// Where the caret is and what block it is in, or `None` when the note has no such block.
+fn place_of(editor: &Editor, at: Pos) -> Option<Place> {
+    let id = at.block;
     if id == TITLE {
         return Some(Place::new(TITLE, What::Title));
     }
@@ -384,6 +400,7 @@ fn place_of(editor: &Editor, id: BlockId) -> Option<Place> {
         within,
         what,
         cell,
+        link: link_start(&b.text, at.offset),
     })
 }
 
@@ -580,6 +597,10 @@ fn words_between(before: &Place, now: &Place) -> Option<String> {
         if said.is_empty() && now.what == What::Text && left.next().is_some() {
             said.push("text".to_owned());
         }
+        // Only on the way into it from the words around: a line move says the block's kind.
+        if now.link.is_some() && now.link != before.link {
+            said.push("link".to_owned());
+        }
     } else {
         if let Some(cell) = &now.cell {
             on_cell(before.cell.as_ref(), cell, &mut said);
@@ -631,7 +652,7 @@ impl Editor {
         if self.focus.is_focused(window)
             && core.sel.anchor == core.sel.head
             && core.block_sel.is_none()
-            && let Some(now) = place_of(self, core.sel.head.block)
+            && let Some(now) = place_of(self, core.sel.head)
         {
             let words = self
                 .told_place

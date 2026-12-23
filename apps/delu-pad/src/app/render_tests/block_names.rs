@@ -38,6 +38,8 @@ const NOTE: &str = concat!(
     "<img src=\"b.png\"/>\n",
     "<hr/>\n",
     "<p>the end</p>\n",
+    "<p>read <a href=\"https://example.com/rules\">the rules</a> first</p>\n",
+    "<p>see <cite type=\"doc\" href=\"Other.xml\" file-type=\"docx\">Other</cite> too</p>\n",
 );
 
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -66,19 +68,48 @@ fn line(cx: &mut VisualTestContext) -> Option<(NodeId, String)> {
 /// Selects from `anchor` to `head` and gives what is said anew: nothing when the status line
 /// is the node it was.
 fn heard(cx: &mut VisualTestContext, ws: &Entity<Workspace>, anchor: Pos, head: Pos) -> String {
-    let before = line(cx).map(|(id, _)| id);
-    ws.update(cx, |w, cx| {
-        let editor = w.editor.clone().expect("the note is open");
-        editor.update(cx, |e, cx| {
-            e.core.sel = Selection { anchor, head };
-            cx.notify();
+    heard_after(cx, ws, |cx| {
+        ws.update(cx, |w, cx| {
+            let editor = w.editor.clone().expect("the note is open");
+            editor.update(cx, |e, cx| {
+                e.core.sel = Selection { anchor, head };
+                cx.notify();
+            });
         });
-    });
+    })
+}
+
+/// What is said anew once `act` is done.
+fn heard_after(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    act: impl FnOnce(&mut VisualTestContext),
+) -> String {
+    let before = line(cx).map(|(id, _)| id);
+    act(cx);
     draw(cx, ws, DESK);
     match line(cx) {
         Some((id, words)) if Some(id) != before => words,
         _ => String::new(),
     }
+}
+
+/// [`heard_after`] the keys `strokes`.
+fn keys(cx: &mut VisualTestContext, ws: &Entity<Workspace>, strokes: &str) -> String {
+    heard_after(cx, ws, |cx| cx.simulate_keystrokes(strokes))
+}
+
+/// [`heard_after`] the fold of the block `id` is shut or opened.
+fn fold(cx: &mut VisualTestContext, ws: &Entity<Workspace>, id: BlockId) -> String {
+    heard_after(cx, ws, |cx| {
+        cx.update(|window, app| {
+            let editor = ws.read(app).editor.clone().expect("the note is open");
+            editor.update(app, |e, cx| {
+                e.core.toggle_fold(id);
+                e.changed(window, cx);
+            });
+        });
+    })
 }
 
 /// [`heard`] with the caret at `offset` of the block `id`.
@@ -215,4 +246,73 @@ fn nothing_is_worked_out_while_no_screen_reader_is_connected(cx: &mut TestAppCon
     press(cx, "Plain one.");
     draw(cx, &ws, DESK);
     assert!(looked(cx));
+}
+
+#[gpui::test]
+fn what_changes_in_the_block_under_the_cursor_is_said(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    assert_eq!(on(cx, &ws, "count spaces"), "checkbox, unchecked");
+    assert_eq!(keys(cx, &ws, "cmd-shift-enter"), "checked");
+    assert_eq!(keys(cx, &ws, "cmd-shift-enter"), "unchecked");
+    // words typed change no kind
+    assert_eq!(heard_after(cx, &ws, |cx| cx.simulate_input("x")), "");
+
+    on(cx, &ws, "Rules");
+    for (strokes, said) in [
+        ("cmd-alt-3", "heading level 3"),
+        ("cmd-alt-0", "text"),
+        ("cmd-shift-8", "bullet"),
+        ("cmd-alt-t", "checkbox, unchecked"),
+    ] {
+        assert_eq!(keys(cx, &ws, strokes), said, "{strokes}");
+    }
+
+    assert_eq!(on(cx, &ws, "third item"), "bullet, 3 of 3");
+    assert_eq!(keys(cx, &ws, "tab"), "level 2");
+    assert_eq!(keys(cx, &ws, "shift-tab"), "level 1");
+
+    for (words, said) in [
+        ("toggle paragraph", "toggle, open"),
+        ("fn a()", "code, Rust"),
+    ] {
+        assert_eq!(on(cx, &ws, words), said, "{words}");
+        let id = block_with_text(&ws, cx, words);
+        assert_eq!(fold(cx, &ws, id), "folded", "{words}");
+        assert_eq!(fold(cx, &ws, id), "open", "{words}");
+    }
+}
+
+#[gpui::test]
+fn a_new_item_is_named_and_a_typed_list_mark_is_heard(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    let third = block_with_text(&ws, cx, "third item");
+    assert_eq!(at(cx, &ws, third, "third item".len()), "bullet, 3 of 3");
+    assert_eq!(keys(cx, &ws, "enter"), "bullet");
+
+    let plain = block_with_text(&ws, cx, "Plain two.");
+    assert_eq!(at(cx, &ws, plain, 0), "out of list");
+    assert_eq!(heard_after(cx, &ws, |cx| cx.simulate_input("- ")), "bullet");
+}
+
+#[gpui::test]
+fn a_link_is_said_on_the_way_into_it_from_the_words_beside_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    let id = block_with_text(&ws, cx, "read the rules first");
+    let (start, end) = ("read ".len(), "read the rules".len());
+    for (offset, said) in [
+        (0, ""),
+        (start, "link"),
+        (start + 3, ""),
+        (end, ""),
+        (end - 1, "link"),
+    ] {
+        assert_eq!(at(cx, &ws, id, offset), said, "at {offset}");
+    }
+    // a line move that lands in it says nothing of the link
+    on(cx, &ws, "Plain two.");
+    assert_eq!(at(cx, &ws, id, start + 1), "");
+
+    let note = blocks(cx, &ws, |b| b.text.text.starts_with("see "));
+    assert_eq!(at(cx, &ws, note[0], 0), "");
+    assert_eq!(at(cx, &ws, note[0], "see ".len()), "link");
 }
