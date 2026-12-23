@@ -1393,6 +1393,8 @@ pub struct Off {
     pub file: bool,
     /// A Markdown file edited as itself: an image keeps its alt text (as its caption).
     pub alt: bool,
+    /// A file's line with `===` or `---` right under it is words, not a heading.
+    pub setext: bool,
 }
 
 fn indent_of(line: &str) -> usize {
@@ -1507,6 +1509,35 @@ fn divider(line: &str) -> bool {
         n += 1;
     }
     n == 3 || (first == '-' && n > 3)
+}
+
+/// The level a line gives the title right above it: `===` a first heading, `---` a second
+/// (CommonMark's setext underline, up to three spaces in). One departure: a lone `-` stays
+/// words here, as an empty list item being typed under a line looks just like it.
+pub(crate) fn underline(line: &str) -> Option<u8> {
+    let marks = line.trim();
+    let (mark, level, least) = match marks.chars().next()? {
+        '=' => ('=', 1, 1),
+        '-' => ('-', 2, 2),
+        _ => return None,
+    };
+    (indent_of(line) < 4 && marks.len() >= least && marks.chars().all(|c| c == mark))
+        .then_some(level)
+}
+
+/// Whether a paragraph's first line can be a setext heading's words: not indented code, a
+/// table row, a comment, maths, or a `[id]:` definition.
+fn may_title(line: &str) -> bool {
+    let body = line.trim();
+    let definition = body
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .is_some_and(|(_, after)| after.starts_with(':'));
+    !(indent_of(line) >= 4
+        || body.starts_with('|')
+        || body.starts_with("<!--")
+        || body.starts_with("$$")
+        || definition)
 }
 
 fn fence(line: &str) -> Option<(char, usize, &str)> {
@@ -1773,13 +1804,25 @@ fn md_blocks(
             // The item's words go on to the lines set in under it that a hard break carries on.
             let own: Vec<&str> = std::iter::once(text).chain(sub.iter().copied()).collect();
             let (words, taken) = paragraph(&own, off.file);
+            // An underline under a line that runs on from the item's words titles nothing.
+            let run_on = sub.get(taken).and_then(|l| underline(l)).is_some()
+                && sub.get(taken - 1).is_some_and(|l| !l.trim().is_empty());
+            let inside = Off {
+                setext: off.setext || run_on,
+                ..off
+            };
             out.push(
                 // (spaces at its ends are none of it; a break there is)
                 Block::new(
                     kind,
                     md_inline(words.trim_matches(|c: char| c.is_whitespace() && c != '\n')),
                 )
-                .with_children(md_blocks(&sub[taken - 1..], off, None, depth + 1)),
+                .with_children(md_blocks(
+                    &sub[taken - 1..],
+                    inside,
+                    None,
+                    depth + 1,
+                )),
             );
             last_list = true;
             i = j;
@@ -1825,6 +1868,8 @@ fn md_blocks(
         }
         if quote_line(body).is_some() && !off.quote {
             let mut sub = vec![];
+            // A line without `>` can't underline a quote's words (CommonMark).
+            let mut lazy_underline = false;
             while i < lines.len() {
                 let Some(r) = quote_line(lines[i].trim()) else {
                     // In a file, a line going on from a quote's words without `>` is still the quote's (CommonMark's lazy line).
@@ -1840,6 +1885,7 @@ fn md_blocks(
                     if !lazy {
                         break;
                     }
+                    lazy_underline |= underline(l).is_some();
                     sub.push(l.trim());
                     i += 1;
                     continue;
@@ -1847,6 +1893,10 @@ fn md_blocks(
                 sub.push(r);
                 i += 1;
             }
+            let off = Off {
+                setext: off.setext || lazy_underline,
+                ..off
+            };
             // In a Markdown file edited as itself too: the callout keeps its `[!type]` (`md`) to be written back.
             if let Some(b) = md_callout(&sub, off, depth) {
                 out.push(b);
@@ -1899,6 +1949,35 @@ fn md_blocks(
         }
         // Leading spaces stay literal; so do a file's tabs (a paste's runs of them are one space).
         let (words, taken) = paragraph(&lines[i..], off.file);
+        // A file's setext heading, only where its words begin a paragraph: each line here is a
+        // paragraph of its own, so one heading cannot take the lines above with it.
+        let begins = i == 0
+            || lines[i - 1].trim().is_empty()
+            || out.last().is_some_and(|b| {
+                matches!(
+                    b.kind,
+                    BlockKind::Heading { .. }
+                        | BlockKind::Divider
+                        | BlockKind::Code { .. }
+                        | BlockKind::Raw { .. }
+                )
+            });
+        if off.file
+            && !off.setext
+            && begins
+            && may_title(line)
+            && let Some(level) = lines.get(i + taken).and_then(|l| underline(l))
+        {
+            out.push(Block::new(
+                BlockKind::Heading {
+                    level,
+                    seq_auto: false,
+                },
+                md_inline(words.trim()),
+            ));
+            i += taken + 1;
+            continue;
+        }
         out.push(Block::new(
             BlockKind::Text,
             md_inline(&if off.file { words } else { tabs(&words) }),

@@ -250,6 +250,10 @@ const FLOWS = {
     await sleep(1500);
     await s.keys([broken === 'opened' ? 'XCUIKeyboardKeyEscape' : 'XCUIKeyboardKeyReturn']);
     await check('opened', async () => (await s.all('-ios predicate string', titled('Letter'))).length > 0 || 'not open', 15000);
+    // The bottom bar names the folder the file is in, not the library's.
+    const place = (broken === 'place' ? home : dir).split('/').pop() + '/Letter.md';
+    const bar = "elementType == 48 AND value ENDSWITH '" + place + "'";
+    await check('place', async () => (await s.all('-ios predicate string', bar)).length > 0 || 'the bar names another place');
     if (broken === 'bytes') {
       await s.chord('XCUIKeyboardKeyLeftArrow', 'command');
       await s.text('x');

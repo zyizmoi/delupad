@@ -6322,8 +6322,10 @@ impl Workspace {
         // a menu over the drawer is modal (`Popover::dismiss`)
         crate::design::set_modal(self.mobile.drawer);
         let row_menu = self.render_row_menu(window, cx);
-        // the width handle belongs to the sidebar at rest, not to one still arriving
-        let resize = (self.sidebar_open
+        // the width handle belongs to the docked sidebar at rest: not to one still arriving, nor
+        // to the drawer of a narrower window, which leaves no edge to take hold of
+        let resize = (layout.docked()
+            && self.sidebar_open
             && !touch
             && self.view != View::Settings
             && !self.sidebar_progress.moving())
