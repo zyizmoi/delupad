@@ -481,6 +481,28 @@ fn phone_shortcuts_title_stays_on_one_line(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// At a large system text size on a narrow phone, a shortcut's name keeps room for its words
+/// and the search field for its own: each takes a line of its own rather than being cut.
+#[gpui::test]
+fn shortcut_names_and_search_keep_their_words_at_large_text(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    crate::themes::set_system_text_scale(1.3);
+    for width in [320., 360.] {
+        draw(cx, &ws, (width, 844.));
+        ws.update(cx, |w, cx| w.open_settings(Page::Shortcuts, cx));
+        draw(cx, &ws, (width, 844.));
+        draw(cx, &ws, (width, 844.));
+        let name = cx.debug_bounds("shortcut-name").expect("a command's name");
+        // 60 at the text's size: the longest word of a command's name
+        assert!(name.size.width >= px(78.), "{width}: {name:?}");
+        let search = cx.debug_bounds("shortcuts-actions").expect("the search");
+        assert!(search.size.width >= px(170.), "{width}: {search:?}");
+    }
+    crate::themes::set_system_text_scale(1.0);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// PO: the title stands on the same left edge as the rows below it.
 #[gpui::test]
 fn the_page_title_lines_up_with_its_rows(cx: &mut TestAppContext) {

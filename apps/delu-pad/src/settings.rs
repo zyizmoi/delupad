@@ -4352,13 +4352,14 @@ impl Workspace {
                                 .child(
                                     div()
                                         .flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap(px(16.))
                                         .child(
                                             // the title never wraps (QA3: "Shortcuts" broke as
                                             // "Shortcut s" beside its search box at 390): on the
                                             // Shortcuts page it keeps its width and the search
-                                            // field beside it shrinks instead.
+                                            // field beside it shrinks, then takes its own line.
                                             div()
                                                 .debug_selector(|| "settings-title".into())
                                                 .when(page == Page::Shortcuts, |d| d.flex_none())

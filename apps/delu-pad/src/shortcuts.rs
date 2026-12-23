@@ -1532,8 +1532,12 @@ impl Workspace {
             .try_global::<Shortcuts>()
             .is_some_and(|s| s.custom.keys().any(|k| !is_global(k)));
         div()
+            .when(cfg!(test), |d| {
+                d.debug_selector(|| "shortcuts-actions".into())
+            })
             .flex_1()
-            .min_w_0()
+            // wide enough for the search field's own words, or a line of its own
+            .min_w(px(136. * crate::themes::system_text_scale()))
             .flex()
             .items_center()
             .justify_end()
@@ -1614,21 +1618,11 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(
+                    .child(key_line(
+                        title,
+                        // the longest word of a command's name, at the system's text size
+                        60. * crate::themes::system_text_scale(),
                         div()
-                            .w_full()
-                            .min_h(px(28.))
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(13.))
-                                    .line_height(px(20.))
-                                    .child(title),
-                            )
                             .when(is_custom && !recording, |d| {
                                 d.child(
                                     crate::settings::link_button(
@@ -1660,7 +1654,7 @@ impl Workspace {
                                     move |w, _, window, cx| w.start_recording(&rec, window, cx),
                                 )),
                             ),
-                    )
+                    ))
                     .when(recording, |d| d.child(self.shortcut_recorder(cx)))
                     .children(error.map(|e| {
                         div()
@@ -1719,65 +1713,42 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(
+                .child(key_line(
+                    title,
+                    // room for a global shortcut's whole name
+                    112.,
                     div()
-                        .w_full()
-                        .min_h(px(28.))
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(112.))
-                                .text_size(px(13.))
-                                .line_height(px(20.))
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .ml_auto()
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .when(key != default && !recording, |d| {
-                                    d.child(
-                                        crate::settings::link_button(
-                                            SharedString::from(format!("{id}-reset")),
-                                            tr("恢复默认", "Reset"),
-                                        )
-                                        .on_click(
-                                            cx.listener(move |w, _, _, cx| {
-                                                w.reset_shortcut(id, cx)
-                                            }),
-                                        ),
-                                    )
-                                })
-                                .when(!recording && !key.is_empty(), |d| {
-                                    d.child(
-                                        clear_button(SharedString::from(format!("{id}-clear")))
-                                            .on_click(cx.listener(move |w, _, _, cx| {
-                                                w.clear_shortcut(id, cx)
-                                            })),
-                                    )
-                                })
-                                .child(
-                                    crate::settings::keycap(
-                                        SharedString::from(format!("{id}-key")),
-                                        &if recording {
-                                            self.shortcut_strokes.join(" ")
-                                        } else {
-                                            key
-                                        },
-                                        recording,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |w, _, window, cx| w.start_recording(id, window, cx),
-                                    )),
+                        .when(key != default && !recording, |d| {
+                            d.child(
+                                crate::settings::link_button(
+                                    SharedString::from(format!("{id}-reset")),
+                                    tr("恢复默认", "Reset"),
+                                )
+                                .on_click(cx.listener(move |w, _, _, cx| w.reset_shortcut(id, cx))),
+                            )
+                        })
+                        .when(!recording && !key.is_empty(), |d| {
+                            d.child(
+                                clear_button(SharedString::from(format!("{id}-clear"))).on_click(
+                                    cx.listener(move |w, _, _, cx| w.clear_shortcut(id, cx)),
                                 ),
+                            )
+                        })
+                        .child(
+                            crate::settings::keycap(
+                                SharedString::from(format!("{id}-key")),
+                                &if recording {
+                                    self.shortcut_strokes.join(" ")
+                                } else {
+                                    key
+                                },
+                                recording,
+                            )
+                            .on_click(cx.listener(
+                                move |w, _, window, cx| w.start_recording(id, window, cx),
+                            )),
                         ),
-                )
+                ))
                 .when(recording, |d| d.child(self.shortcut_recorder(cx)))
                 .children(error.map(|e| {
                     div()
@@ -1851,6 +1822,28 @@ impl Workspace {
             )
             .into_any_element()
     }
+}
+
+/// A shortcut's name and its buttons: on one line where the name has `room`, else the buttons
+/// drop to a line of their own, so the name keeps its words whole.
+fn key_line(name: impl IntoElement, room: f32, buttons: Div) -> Div {
+    div()
+        .w_full()
+        .min_h(px(28.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            div()
+                .when(cfg!(test), |d| d.debug_selector(|| "shortcut-name".into()))
+                .flex_1()
+                .min_w(px(room))
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .child(name),
+        )
+        .child(buttons.ml_auto().flex().items_center().gap(px(12.)))
 }
 
 #[cfg(test)]
