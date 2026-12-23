@@ -41,7 +41,7 @@ Everything is in the folder you named with `--data`:
 | `challenge-secret` | The server's own key |
 | `format`, `LOCK` | The folder's version, and a mark that a server is using it |
 
-A removal that starts the library's history afresh sends the server one encrypted list of the library's files ahead of time. The server keeps at most one for each device until a removal is made, and deletes those it did not use. The app does not send one yet.
+Removing a device starts the library's history afresh: the app first sends the server one encrypted list of the library's files. The server keeps at most one for each device until a removal is made, and deletes those it did not use.
 
 The server makes the folder private to your user account. Keep it on a local disk, not a network share. One folder serves one server at a time.
 
