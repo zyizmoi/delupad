@@ -127,7 +127,8 @@ pub(crate) struct Alongside {
 }
 
 impl Alongside {
-    /// Whether the page holds the note alone.
+    /// Whether the page holds the note alone. The web app cannot share.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn is_empty(&self) -> bool {
         self.properties.is_empty() && self.comments.is_empty() && self.linked.is_empty()
     }
@@ -150,6 +151,7 @@ pub(crate) struct PageNote {
 
 /// What a link's address is set to when the page holds the note it names: `0` is the shared
 /// note, `1` the first linked one. No address in a note's file holds a control character.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn page_link(note: usize) -> String {
     format!("\u{1}{note}")
 }
