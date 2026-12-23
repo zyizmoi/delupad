@@ -749,8 +749,9 @@ impl Clone for EditGroup {
 /// disagree.
 #[derive(Clone, Debug)]
 pub struct MoveFrame {
-    /// All affected blocks after the move, in document order, with their real
-    /// ids, kinds and children. A block the move removes is absent.
+    /// The blocks the move carries or changes, as they are after it, in
+    /// document order, with their real ids, kinds and children. A block the
+    /// move removes is absent, and so is one that only shifts.
     pub blocks: Vec<Block>,
     /// The affected blocks after the deletion only: the hit-test text for each
     /// affected id, never the pre-lift layout.
@@ -3378,11 +3379,7 @@ impl Core {
         } else {
             Plan::Blocks(self.plan_inline_move(source, to)?)
         };
-        let affected: HashSet<BlockId> = if one_block {
-            [s.block, to.block].into_iter().collect()
-        } else {
-            self.move_affected_ids(source, to).into_iter().collect()
-        };
+        let affected: HashSet<BlockId> = self.move_affected_ids(source, to).into_iter().collect();
         let top = |id: BlockId| self.path(id)?.first().copied().map(seg_index);
         let ends = [top(s.block)?, top(e.block)?, top(to.block)?];
         let replaced = *ends.iter().min()?..*ends.iter().max()? + 1;
@@ -3481,51 +3478,30 @@ impl Core {
 }
 
 impl Core {
-    /// The affected blocks between the source and the destination, in document
-    /// order, with one entry per id. The plan and the page read the same set.
+    /// The blocks a move carries or changes, in document order: the run's own and the
+    /// destination. The rows between only shift, so a plan has nothing to say about them
+    /// and costs the same however far the run goes.
     fn move_affected_ids(&self, source: (Pos, Pos), to: Pos) -> Vec<BlockId> {
         let us = self.units();
         let (s, e) = self.ordered_points(source.0, source.1, &us);
-        let (Some(si), Some(ei), Some(ti)) = (
-            self.unit_index(&us, s.block),
-            self.unit_index(&us, e.block),
-            self.place_index(&us, to),
-        ) else {
+        let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
+        else {
             return Vec::new();
         };
-        let lo = si.min(ei).min(ti);
-        let hi = si.max(ei).max(ti);
-        let mut ids = Vec::new();
-        for u in &us[lo..=hi] {
-            if !ids.contains(&u.id) {
-                ids.push(u.id);
-            }
-        }
-        ids
+        let run = si.min(ei)..=si.max(ei);
+        us.iter()
+            .enumerate()
+            .filter(|(i, u)| run.contains(i) || u.id == to.block)
+            .map(|(_, u)| u.id)
+            .collect()
     }
 
     /// Plan the post-move document without touching this one. The same
     /// worked-out move is the preview and the drop's edit.
     pub fn plan_move_frame(&self, source: (Pos, Pos), to: Pos) -> Option<MoveFrame> {
         let moved = self.work_out_move(source, to)?;
-        let units = self.units();
-        let (s, e) = self.ordered_points(source.0, source.1, &units);
-        let source_ids: Vec<BlockId> = if let (Some(si), Some(ei)) = (
-            self.unit_index(&units, s.block),
-            self.unit_index(&units, e.block),
-        ) {
-            units[si.min(ei)..=si.max(ei)]
-                .iter()
-                .map(|u| u.id)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let old_ids: Vec<BlockId> = self
-            .move_affected_ids(source, to)
-            .into_iter()
-            .filter(|id| source_ids.contains(id) || *id == to.block)
-            .collect();
+        let (s, e) = self.order(source.0, source.1);
+        let old_ids = self.move_affected_ids(source, to);
         let blocks = moved.blocks;
         fn common_prefix(a: &str, b: &str, limit: usize) -> usize {
             let mut at = 0;
@@ -14552,6 +14528,28 @@ mod tests {
         assert_eq!(c.commit_move_frame(&frame), None);
         assert_eq!(text(&c, a), "alpha beta gamma");
         assert_eq!(text(&c, b), "one two three!");
+    }
+
+    /// A plan costs the same however far the run goes: it holds the run and the destination,
+    /// never the paragraphs between, which only shift.
+    #[test]
+    fn a_move_plan_holds_the_run_and_the_destination_only() {
+        let body: String = (0..200).map(|i| format!("<p>words {i}</p>")).collect();
+        let base = doc(&format!("<title>t</title>{body}"));
+        let (a, b, far) = (id(&base, 2), id(&base, 3), id(&base, 190));
+        let plan = |from: Pos, to: Pos, at: Pos| {
+            let frame = base
+                .plan_move_frame((from, to), at)
+                .expect("a planned move");
+            let mut committed = base.clone();
+            committed
+                .commit_move_frame(&frame)
+                .expect("the frame commits");
+            assert_eq!(committed.units().len(), base.units().len());
+            frame.blocks.len()
+        };
+        assert_eq!(plan(Pos::new(a, 0), Pos::new(a, 5), Pos::new(far, 0)), 2);
+        assert_eq!(plan(Pos::new(a, 0), Pos::new(b, 7), Pos::new(far, 9)), 3);
     }
 
     /// Slice 4 step 1: a multi-block frame is a list of edits, not a `\n`

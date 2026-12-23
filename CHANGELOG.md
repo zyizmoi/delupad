@@ -40,6 +40,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Dragging in a long note stays fast, however far you go.** Each step of a held paragraph
+  got slower the further it was from where it started, and a long note could take hundreds
+  of megabytes while you held it.
+- **A paragraph you drag past no longer flashes black.** Only what you hold is in full ink;
+  the rest of the page stays as it was.
 - **On a phone, the app fits the screen again after you turn it.** Leaving Delupad in
   landscape and coming back upright drew it in the top half of the screen, over black.
 - **On a phone, a tap right after a flick counts.** At the top or end of a page, a tap a
