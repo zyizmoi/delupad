@@ -179,8 +179,8 @@ pub(crate) struct Bridge {
     /// Log stems and duplicated ids already planned since this bridge
     /// opened: at most one plan per open for the rest.
     pub(crate) repair_planned: std::collections::HashSet<NoteId>,
-    /// A rename's new home, not yet in the log: typing a title renames
-    /// several times, so the Home event is written only when a sync
+    /// A rename's new home, not yet in the log: a note can be renamed
+    /// several times in a row, so the Home event is written only when a sync
     /// confirms the name final (see `flush_pending_home`).
     pending_home: HashMap<NoteId, String>,
     /// (path, note id) reservations made in memory since the last drain:
@@ -1832,8 +1832,8 @@ impl Bridge {
     }
 
     /// Writes a rename's deferred home when a sync confirms `path` is the
-    /// note's settled name: intermediate title-typing renames supersede
-    /// each other in `pending_home` and never reach the log.
+    /// note's settled name: earlier renames are superseded in
+    /// `pending_home` and never reach the log.
     fn flush_pending_home(&mut self, path: &str) {
         let Ok(vp) = Self::path(path) else { return };
         let Some(id) = self.ws.note(&vp).and_then(|n| n.id.clone()) else {
@@ -1854,7 +1854,7 @@ impl Bridge {
         let (f, t) = (Self::path(from)?, Self::path(to)?);
         drive(self.ws.rename_note(&f, &t)).ok_or(BridgeError::NotReady)??;
         // The file is already saved under the new path (the store moved
-        // it). Typing a title renames several times before the name is
+        // it). Another rename may follow before the name is
         // final, so the new home is only marked here; a sync at this path
         // (`flush_pending_home`) writes it, once, when the name settles.
         if let Some(id) = self.ws.note(&t).and_then(|n| n.id.clone()) {
@@ -3408,11 +3408,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Typing a title renames several times: no Home per rename. The new
+    /// Several renames in a row: no Home per rename. The new
     /// home is recorded when a sync confirms the final name; intermediate
     /// names never reach the log.
     #[test]
-    fn renames_while_typing_a_title_record_one_home_when_settled() {
+    fn renames_in_a_row_record_one_home_when_settled() {
         let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
         let mut b = with_mock(
             Bridge::open(

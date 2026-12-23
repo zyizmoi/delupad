@@ -13,6 +13,7 @@ use super::bridge::Action;
 use super::kinds;
 use super::margin::MarginView;
 use super::state::{Card, CommentsTrouble, UndoList};
+use crate::delu_mobile::swipe::{SwipeAction, swipe_card};
 use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::RING_REACH;
 use crate::design::{Button, icon};
@@ -71,6 +72,34 @@ fn who(text: &str, mono: bool) -> Div {
 }
 
 impl MarginView {
+    /// A comment of Delu's follows a sideways swipe: right is Fair point, left is Dismiss
+    /// (design-notes 11.6). Your own comments, a card being written on, and a card already
+    /// answered stay put.
+    fn swipeable(&self, c: &Card, card: Div, width: f32, writing: bool) -> AnyElement {
+        if c.is_own() || writing || matches!(c.state, State::Dismissed | State::Accepted) {
+            return card.into_any_element();
+        }
+        let (ws, id) = (self.ws.clone(), c.id.clone());
+        swipe_card(
+            "card-swipe",
+            self.swipe.clone(),
+            width,
+            // opaque, so the label behind shows only where the card has left
+            div()
+                .debug_selector(|| "card-swipe".into())
+                .bg(ink(Token::Raised))
+                .child(card),
+            move |swipe, window, cx| {
+                let action = match swipe {
+                    SwipeAction::FairPoint => Action::Accept,
+                    SwipeAction::Dismiss => Action::Dismiss,
+                };
+                let _ = ws.update(cx, |w, cx| w.reader_swiped(&id, action, window, cx));
+            },
+        )
+        .into_any_element()
+    }
+
     /// The thread, reply pill and actions are shared; `pos` is "3 of 4".
     #[allow(clippy::too_many_arguments)]
     pub(super) fn touch_card(
@@ -1443,7 +1472,7 @@ impl MarginView {
                         .p(px(RING_REACH))
                         .flex()
                         .flex_col()
-                        .child(body)
+                        .child(self.swipeable(c, body, vw - 2. * SHEET_PAD, replying || editing))
                         .when(!detached_items.is_empty() && !full, |d| {
                             d.child(div().mt(px(12.)).child(super::margin::detached_group(
                                 detached_items,
@@ -1565,7 +1594,7 @@ impl MarginView {
             .border_1()
             .border_color(ink(Token::Rule2))
             .shadow(crate::design::shadow::note())
-            .child(card)
+            .child(self.swipeable(c, card, width - 30., replying || editing))
             .child(measure);
         let leader = div()
             .absolute()

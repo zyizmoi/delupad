@@ -266,6 +266,7 @@ Every gesture has a visible control that does the same thing. Edge swipes are no
 | Tap | Text | Place the caret, raise the keyboard |
 | Tap | Underline or gutter glyph | Open that note |
 | Tap | To-do box | Toggle |
+| Tap | A toggle's arrow | Fold or open it |
 | Double tap, triple tap | Text | Select the word, the paragraph |
 | Long press (500 ms, 8 px slop) | Text | Select the word, show handles and the selection bar |
 | Long press | Gutter glyph | Menu: Fair point, Dismiss, Argue back, Pin |
@@ -280,7 +281,9 @@ Every gesture has a visible control that does the same thing. Edge swipes are no
 | Drag with a stylus | Text | Highlight directly, no selection step |
 | System back | Anywhere | Same as Esc: close the top layer, then go back to the library |
 
-The two swipes from the first design stay. They work on the phone sheet, the in-flow card and the margin card alike. The card follows the finger (translate only), a flat label shows behind it ("Fair point" on the left, "Dismiss" on the right), and it commits past 96 px or 35 % of the card width, whichever is smaller; short of that it returns. After either, the next note opens, so a run of notes can be cleared with one thumb. Swiping sideways no longer moves between notes: that job belongs to the glyph tabs.
+A toggle is a callout whose arrow stands where the `!` sits; folded, it shows its first line. The file's sign sets how the note opens (`[!note]-` folded, `[!note]+` open), and a tap on the arrow changes only the view. Find, a link or comment that points inside, and the caret moving in all open it.
+
+The two swipes from the first design stay. They work on the phone sheet, the in-flow card and the margin card alike. The card follows the finger (translate only), a flat label shows behind it ("Fair point" on the left, "Dismiss" on the right), and it commits past 96 px or 35 % of the card width, whichever is smaller; short of that it returns. After a right swipe the next open note opens, so a run of notes can be cleared with one thumb; a left swipe does what the Dismiss button does, its "Dismissed · Undo" line staying where the card was. A swipe that starts in the system's back-gesture strip at a screen edge is left to the system. Swiping sideways no longer moves between notes: that job belongs to the glyph tabs.
 
 Block drag: the block lifts under the finger with the one popover shadow, the source dims to 32 %, and an ink line with a ring shows the landing place. Moving more than 32 px right of the line's start nests under the block above, and the label says so. Near the top or bottom 64 px the list scrolls in steps. Dropping shows "Moved · Undo". The toolbar arrows and Alt+Up, Alt+Down do the same without dragging.
 

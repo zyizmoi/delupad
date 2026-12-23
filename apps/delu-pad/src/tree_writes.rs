@@ -336,10 +336,8 @@ impl Workspace {
             was: old.title.trim().to_string(),
             history,
         });
-        if self.current.as_deref() == Some(id)
-            && let Some(ed) = &self.editor
-        {
-            ed.update(cx, |e, cx| e.receive_file_title(title, cx));
+        if self.current.as_deref() == Some(id) {
+            self.take_file_title(title, cx);
         }
         self.queue_tree_write(TreeWrite::Rename(rename), cx);
         self.sort();
@@ -758,6 +756,7 @@ impl Workspace {
                     }
                     (None, Ok(())) => {}
                     (None, Err(e)) => {
+                        self.title_not_followed(&r.id);
                         self.show_toast_kind(ToastKind::Error, &name_not_followed(&e), cx)
                     }
                 }
@@ -781,10 +780,8 @@ impl Workspace {
 
     /// A 重命名 that failed: the open document shows its old title again (the rows are the library's already).
     fn rename_undone(&mut self, r: &PendingRename, g: &RenameGesture, cx: &mut Context<Self>) {
-        if self.current.as_deref() == Some(r.id.as_str())
-            && let Some(ed) = &self.editor
-        {
-            ed.update(cx, |e, cx| e.receive_file_title(&g.was, cx));
+        if self.current.as_deref() == Some(r.id.as_str()) {
+            self.take_file_title(&g.was, cx);
         }
     }
 
@@ -870,8 +867,9 @@ impl Workspace {
                 }
                 (Err(e), TreeWrite::Rename(r)) => {
                     self.forget_file_change(write.history());
-                    if let Some(g) = &r.gesture {
-                        self.rename_undone(r, g, cx);
+                    match &r.gesture {
+                        Some(g) => self.rename_undone(r, g, cx),
+                        None => self.title_not_followed(&r.id),
                     }
                     self.show_toast_kind(
                         ToastKind::Error,

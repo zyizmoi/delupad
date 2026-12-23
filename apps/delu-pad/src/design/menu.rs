@@ -479,6 +479,8 @@ impl RenderOnce for Popover {
                 .text_size(px(g.text))
                 .line_height(px(super::text::SM_LINE))
                 .text_color(color::foreground())
+                // never wider than the window, whatever width its caller asks for
+                .max_w(px(room_w()))
                 .when(menu, |d| d.min_w(px(MIN_W)).py(px(PAD)).flex().flex_col())
                 .when(padded, |d| {
                     d.p(px(g.popover_pad))

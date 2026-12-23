@@ -522,6 +522,10 @@ impl Workspace {
         if self.file_history.busy || self.file_history.requests.is_empty() {
             return;
         }
+        // A title half typed renames its file first: the step must not write the old title over it.
+        if self.finish_title(cx) {
+            self.flush(cx);
+        }
         if self.tree_writes_pending() {
             // Woken by the queue landing instead of a 12 ms timer poll (A07-10):
             // `after_tree_writes` runs this once nothing is pending.
@@ -795,10 +799,10 @@ impl Workspace {
                         }
                         if let Some(id) = w.current.clone() {
                             if let Some(entry) = w.entries.iter().find(|e| e.id == id) {
-                                if let Some(ed) = &w.editor {
+                                if w.editor.is_some() {
                                     let title = entry.title.clone();
                                     let _ = w.store.accept_file_title(&id, &title);
-                                    ed.update(cx, |e, cx| e.receive_file_title(&title, cx));
+                                    w.take_file_title(&title, cx);
                                 }
                             } else {
                                 w.reader_submit_editing(cx);
