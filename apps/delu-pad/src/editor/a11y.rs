@@ -11,6 +11,14 @@
 //! scroll offset: what the page drew is where it drew it, and the rest is at its row's estimated
 //! place until a reader asks for it to be scrolled into view.
 
+mod place;
+
+pub(super) use place::ToldPlace;
+use place::{
+    code_called, countdown_called, file_name, fold_word, heading_called, item_called, item_word,
+    picture_name, table_size, toggle_called,
+};
+
 use super::core::{self, Pos, TITLE};
 use super::link::link_at;
 use super::render::{
@@ -272,6 +280,28 @@ struct Run {
     number: u32,
 }
 
+impl Run {
+    /// Moves on to the block at `i` of `list`; only list items are counted.
+    fn step(&mut self, list: &[Block], i: usize) {
+        let b = &list[i];
+        if !b.kind.is_list() {
+            return;
+        }
+        let kind = std::mem::discriminant(&b.kind);
+        if i >= self.end {
+            self.start = i;
+            self.end = i + list[i..]
+                .iter()
+                .take_while(|s| std::mem::discriminant(&s.kind) == kind)
+                .count();
+            self.number = 0;
+        }
+        if let BlockKind::Ordered { seq } = b.kind {
+            self.number = seq.unwrap_or(self.number.saturating_add(1));
+        }
+    }
+}
+
 /// Where the walk stands.
 #[derive(Clone, Copy)]
 struct At<'a> {
@@ -489,12 +519,7 @@ fn file_card(id: BlockId, file: &FileBlock, editor: &Editor) -> Spoken {
         .flatten()
         .zip(path.as_deref());
     let kind = super::file::kind_of(&file.name);
-    let name = match (&preview, size) {
-        (Some(_), _) => file.name.clone(),
-        (None, Some(size)) => format!("{}, {}", file.name, super::file::format_size(size)),
-        (None, None) => format!("{}, {}", file.name, tr("文件不存在", "File not found")),
-    };
-    let mut node = labelled(Role::Button, name);
+    let mut node = labelled(Role::Button, file_name(file, editor, preview.is_some()));
     node.set_role_description("file");
     let mut card = Spoken::new(id, Part::Main, node).on(Action::Click, Press::File(id));
     let mut button = |at: usize, name: &str, press: Press, spot: Spot| {
@@ -567,20 +592,7 @@ fn walk(list: &[Block], at: At<'_>, out: &mut Vec<Spoken>) {
         if folded_away(&mut hide_below, b) {
             continue;
         }
-        if b.kind.is_list() {
-            let kind = std::mem::discriminant(&b.kind);
-            if i >= run.end {
-                run.start = i;
-                run.end = i + list[i..]
-                    .iter()
-                    .take_while(|s| std::mem::discriminant(&s.kind) == kind)
-                    .count();
-                run.number = 0;
-            }
-            if let BlockKind::Ordered { seq } = b.kind {
-                run.number = seq.unwrap_or(run.number.saturating_add(1));
-            }
-        }
+        run.step(list, i);
         block(b, run, i, at, out);
     }
 }
@@ -599,8 +611,7 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
     } else {
         Press::Caret(id)
     };
-    // What a fold adds to the way a block is called, and to what can be asked of it.
-    let fold_word = if folded { ", folded" } else { "" };
+    // What a fold adds to what can be asked of a block.
     let foldable = |spoken: Spoken| {
         if !folds {
             return spoken;
@@ -638,11 +649,7 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
         // A plain paragraph with others indented under it is a toggle.
         BlockKind::Text if has_children && folds => {
             let mut node = words_node(text);
-            node.set_role_description(if folded {
-                "toggle, folded"
-            } else {
-                "toggle, open"
-            });
+            node.set_role_description(toggle_called(folded));
             let spoken = Spoken::new(id, Part::Main, node)
                 .on(Action::Click, Press::Fold(id))
                 .holding(id);
@@ -668,24 +675,15 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
             };
             let mut node = labelled(Role::Heading, text);
             node.set_level(usize::from((*level).max(1) - 1));
-            node.set_role_description(format!("heading level {level}{fold_word}"));
+            node.set_role_description(heading_called(*level, folded));
             let spoken = Spoken::new(id, Part::Main, node).on(Action::Click, caret);
             out.push(foldable(spoken.holding(id)));
         }
         BlockKind::Bullet | BlockKind::Ordered { .. } => {
             let (place, size) = (index - run.start, run.end - run.start);
-            let marker = match b.kind {
-                BlockKind::Ordered { .. } => {
-                    let marker = core::ordered_marker(run.number, at.depth);
-                    format!("item {}", marker.trim_end_matches('.'))
-                }
-                _ => "bullet".to_owned(),
-            };
-            let mut called = format!("{marker}, {} of {size}", place + 1);
-            if at.depth > 0 {
-                called.push_str(&format!(", level {}", at.depth + 1));
-            }
-            called.push_str(fold_word);
+            let number = matches!(b.kind, BlockKind::Ordered { .. }).then_some(run.number);
+            let word = item_word(number, at.depth);
+            let called = item_called(&word, place, size, at.depth, folded);
             let mut node = labelled(Role::ListItem, text);
             node.set_level(at.depth);
             node.set_position_in_set(place);
@@ -715,7 +713,7 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
             let mut node = labelled(Role::CheckBox, text);
             node.set_toggled(if *done { Toggled::True } else { Toggled::False });
             if folded {
-                node.set_role_description("checkbox, folded");
+                node.set_role_description(format!("checkbox{}", fold_word(true)));
             }
             // The press ticks, as the box does; a folded one is opened by asking to expand it.
             let spoken = Spoken::new(id, Part::Main, node).on(Action::Click, Press::Tick(id));
@@ -723,9 +721,7 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
         }
         BlockKind::Code { lang, caption, .. } => {
             // A line of its own: a reader passes over what a text node is called besides.
-            let lang = if lang.is_empty() { "plain text" } else { lang };
-            let folded = if b.folded { ", folded" } else { "" };
-            let language = words_node(format!("code, {lang}{folded}"));
+            let language = words_node(code_called(lang, b.folded));
             out.push(Spoken::new(id, Part::Language, language));
             let value = if b.folded {
                 "folded code".to_owned()
@@ -748,10 +744,10 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
             out.push(spoken);
         }
         BlockKind::Callout { .. } => {
-            let name = match (b.is_toggle(), b.is_folded()) {
-                (false, _) => "callout",
-                (true, false) => "toggle, open",
-                (true, true) => "toggle, folded",
+            let name = if b.is_toggle() {
+                toggle_called(b.is_folded())
+            } else {
+                "callout"
             };
             // A folded toggle shows its first line alone, and is called by it.
             let shown = shown_in_callout(b);
@@ -790,8 +786,7 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
             out.push(spoken);
         }
         BlockKind::Image { caption, .. } => {
-            let name = caption.as_deref().filter(|c| !c.is_empty());
-            let mut node = labelled(Role::Image, name.unwrap_or("no description"));
+            let mut node = labelled(Role::Image, picture_name(caption.as_deref()));
             node.set_role_description("picture");
             out.push(Spoken::new(id, Part::Main, node).on(Action::Click, Press::Picture(id)));
         }
@@ -805,14 +800,8 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
             if let Some(caption) = table.caption.as_ref().filter(|c| !c.is_empty()) {
                 out.push(Spoken::new(id, Part::Extra, words_node(caption.clone())));
             }
-            let columns = table.rows.first().map_or(0, Vec::len);
-            let name = format!(
-                "{}, {}",
-                counted(table.rows.len(), "row"),
-                counted(columns, "column")
-            );
             // A group of its cells: macOS reads a table with no rows of its own as empty.
-            let mut node = labelled(Role::Group, name);
+            let mut node = labelled(Role::Group, table_size(table));
             node.set_role_description("table");
             let mut spoken = Spoken::new(id, Part::Main, node);
             for (row, cells) in table.rows.iter().enumerate() {
@@ -834,14 +823,7 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
         }
         BlockKind::SubPageList => out.push(page_list(id, at.editor)),
         BlockKind::Countdown(countdown) => {
-            let left = countdown.remaining(crate::time::now_ms());
-            let parts = [left / 86_400, left / 3600 % 24, left / 60 % 60, left % 60];
-            let shown: Vec<String> = parts
-                .iter()
-                .zip(super::countdown::units())
-                .map(|(n, unit)| format!("{n:02} {unit}"))
-                .collect();
-            let node = words_node(format!("countdown, {}", shown.join(" ")));
+            let node = words_node(countdown_called(countdown));
             out.push(Spoken::new(id, Part::Main, node).on(Action::Click, Press::Caret(id)));
         }
         BlockKind::File(file) => out.push(file_card(id, file, at.editor)),

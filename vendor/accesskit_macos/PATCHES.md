@@ -17,6 +17,10 @@ The heading part of [AccessKit PR 830](https://github.com/AccessKit/accesskit/pu
 
 The tables part of that pull request is not taken.
 
+Announcements last, in `src/event.rs`: the events of one update that ask for an announcement (a
+live region's new words) are raised after the rest. Added nodes are handled before changed ones,
+so the announcement went out before "the cursor moved" and VoiceOver could talk over it.
+
 Test: `cargo test -p accesskit_macos --lib`.
 
 ## Re-sync
