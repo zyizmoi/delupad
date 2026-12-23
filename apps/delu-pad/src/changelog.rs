@@ -500,11 +500,12 @@ fn prose(id: SharedString, p: &Prose<'static>, cx: &mut Context<Workspace>) -> D
                 } else {
                     ButtonSize::Xs
                 })
-                .aria_label(link.label)
+                // a label, not a child: a button with neither label nor glyph is drawn as a square
+                .label(link.label)
                 .px(px(0.))
+                .max_w_full()
                 .whitespace_normal()
                 .underline()
-                .child(link.label)
                 .debug_selector(|| "whats-new-link".into())
                 .on_click(cx.listener(move |_, _, _, cx| {
                     crate::editor::link::open(cx, link.url);
@@ -547,6 +548,8 @@ fn version(i: usize, r: &'static Release<'static>, cx: &mut Context<Workspace>) 
             .font_weight(FontWeight::NORMAL)
             .text_size(px(12.))
             .text_color(ink3)
+            // GPUI lays a box on its lower edge, not its text's: up to the version's baseline
+            .mb(px(2.))
             .child(date),
     );
     let summary = r.summary.as_ref().map(|p| {
