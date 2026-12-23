@@ -711,6 +711,11 @@ impl A11yNodeBuilder {
     /// its content mask, or with a blocking layer (a sheet, a drawer, a menu) painted over its
     /// centre after it. An action is a press at that centre, so it would land on the layer. The
     /// node's children stay and are judged on their own.
+    ///
+    /// delu: a11y-keys-node — the node that has the keys is not judged by what is painted over its
+    /// centre: a field as big as the page has bars over it while it is typed in, and to drop it
+    /// would send the screen reader to the window. A sheet that is to hide it takes the keys, and
+    /// a modal layer still does.
     fn hide_unreachable(
         &mut self,
         bounds: &FxHashMap<NodeId, Bounds<Pixels>>,
@@ -724,6 +729,10 @@ impl A11yNodeBuilder {
             };
             let under = !on_screen
                 || bounds.get(id).is_some_and(|bounds| {
+                    // delu: a11y-keys-node
+                    if self.focus == Some(*id) {
+                        return false;
+                    }
                     let centre = bounds.center();
                     hitboxes.get(end..).unwrap_or_default().iter().any(|above| {
                         above.behavior != HitboxBehavior::Normal
