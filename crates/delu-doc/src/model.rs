@@ -1189,6 +1189,13 @@ impl Block {
         }
     }
 
+    /// A new toggle shows open, whatever its sign: the words to fold are not written yet.
+    pub fn shown_open(mut self) -> Self {
+        self.folded = false;
+        self.folded = self.is_toggle() && self.is_folded();
+        self
+    }
+
     pub fn with_children(mut self, children: Vec<Block>) -> Self {
         self.children = children;
         self

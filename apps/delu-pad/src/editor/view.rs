@@ -2708,7 +2708,9 @@ impl Editor {
             } else {
                 let container = matches!(k, BlockKind::Quote | BlockKind::Callout { .. });
                 let b = if container {
-                    Block::new(k, RichText::default()).with_children(vec![Block::text("")])
+                    Block::new(k, RichText::default())
+                        .with_children(vec![Block::text("")])
+                        .shown_open()
                 } else {
                     Block::new(k, RichText::default())
                 };

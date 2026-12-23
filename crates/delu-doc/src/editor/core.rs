@@ -6659,7 +6659,9 @@ impl Core {
             let inner: Vec<Block> = list.drain(i..i + g.len()).collect();
             list.insert(
                 i,
-                Block::new(kind.clone(), RichText::default()).with_children(inner),
+                Block::new(kind.clone(), RichText::default())
+                    .with_children(inner)
+                    .shown_open(),
             );
         }
     }
@@ -9844,6 +9846,28 @@ mod tests {
             .iter()
             .map(|u| c.text_of(u.id).map_or("", |t| t.text.as_str()))
             .collect()
+    }
+
+    /// A toggle just made is open, so Enter after its title goes on inside it; the file's sign
+    /// still says folded.
+    #[test]
+    fn a_new_toggle_is_open_and_takes_the_next_line() {
+        let mut c = doc("<title>T</title><p></p>");
+        let title = c.doc.blocks[0].id;
+        c.sel = Selection::caret(Pos::new(title, 0));
+        let sign = doc(TOGGLE).doc.blocks[1].kind.clone();
+        c.turn_into(&[title], sign.clone());
+        assert_eq!(c.doc.blocks[0].kind, sign);
+        assert!(!c.doc.blocks[0].is_folded());
+        for line in ["Sources", "inside", "", "below"] {
+            c.insert_text(line);
+            if line != "below" {
+                c.enter();
+            }
+        }
+        assert_eq!(texts(&c), ["T", "Sources", "inside", "below"]);
+        assert_eq!(c.doc.blocks.len(), 2);
+        assert_eq!(c.doc.blocks[0].children.len(), 2);
     }
 
     /// A toggle opens as its sign says and shows one line folded; opening it changes the view
