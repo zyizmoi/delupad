@@ -1,10 +1,10 @@
 debug-selectors builds can record what a frame painted (text, controls, covers) for a layout check that reads no pixels
 
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 625a77a00c8ed16334f62e933a89cbab895e348b..28594f7278c93b2900b9d782f60441400446fce6 100644
+index c2aebbd0a0625190beb51e9b161311fbb81c6f13..940fd7824a0f0c72cdc9b195d4fc231104c892e0 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
-@@ -2790,6 +2790,20 @@ impl Interactivity {
+@@ -2808,6 +2808,20 @@ impl Interactivity {
                      return ((), element_state);
                  }
  
@@ -25,7 +25,7 @@ index 625a77a00c8ed16334f62e933a89cbab895e348b..28594f7278c93b2900b9d782f6044140
                  let mut tab_group = None;
                  if self.tab_group {
                      tab_group = self.tab_index;
-@@ -2896,12 +2910,40 @@ impl Interactivity {
+@@ -2914,12 +2928,40 @@ impl Interactivity {
                          });
                      });
                  });
@@ -305,7 +305,7 @@ index 5d20d70e084bfb87c4b4b738b21d4a362497daf0..2c894c1566f5b35ca9290d28cca6514b
      window.paint_layer(|window| {
          let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index b8c2656ecc31414c289b85483b56e23b5911cc48..30d41c42adda0dd2988c6ef025721f4b9953c977 100644
+index b396d0d96e0fc8d95eb4d80ca6b36322ab68826e..ee2313103c95960fd95f5ad77e7fd61d9c8ceaac 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -1088,6 +1088,8 @@ pub(crate) struct Frame {
