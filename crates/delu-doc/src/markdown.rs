@@ -3856,6 +3856,83 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
     out.replace('\n', br)
 }
 
+/// `t` as words with no styles, for where a chip cannot be (a code block): the text as it is,
+/// and each link, formula, date, file, mention and footnote as a Markdown file holds it, so
+/// nothing it says is lost. `files` gives the address of a file card or a mention.
+pub(crate) fn plain_words(
+    t: &RichText,
+    files: &mut impl FnMut(&InlineKind) -> Option<String>,
+) -> String {
+    let mut groups: Vec<(Marks, RichText)> = vec![];
+    for (r, m) in t.spans() {
+        let kept = Marks {
+            link: m.link.clone(),
+            inline: m.inline.clone(),
+            ..Default::default()
+        };
+        match groups.last_mut() {
+            Some((marks, part)) if *marks == kept => part.push(&t.text[r], kept),
+            _ => {
+                let mut part = RichText::default();
+                part.push(&t.text[r], kept.clone());
+                groups.push((kept, part));
+            }
+        }
+    }
+    let mut out = String::new();
+    for (marks, part) in groups {
+        if marks == Marks::default() {
+            out.push_str(&part.text);
+            continue;
+        }
+        // (a mention read from a file that names a page the library does not have)
+        let href = marks
+            .inline
+            .as_ref()
+            .and_then(|i| crate::docxml::doc_link_href(&i.xml));
+        let mut words = inline(&part, "\n", &mut |k| href.clone().or_else(|| files(k)));
+        match marks.inline.as_ref().map(|i| &i.kind) {
+            // Nothing to show, yet something is held.
+            Some(InlineKind::Reminder(r)) if words.is_empty() => words = r.label(" "),
+            Some(InlineKind::Button(b)) if words.is_empty() => words.clone_from(&b.src),
+            // An address a Markdown file leaves out is written all the same.
+            Some(InlineKind::Button(b)) if !b.src.is_empty() && !crate::paste::link_ok(&b.src) => {
+                words = format!("[{words}]({})", b.src);
+            }
+            _ => {}
+        }
+        // (nor does it write one around a formula or a chip with an address of its own)
+        if let Some(url) = marks.link.as_ref().filter(|url| {
+            matches!(
+                marks.inline.as_ref().map(|i| &i.kind),
+                Some(
+                    InlineKind::Equation(_)
+                        | InlineKind::File(_)
+                        | InlineKind::DocLink(_)
+                        | InlineKind::Button(_)
+                )
+            ) || !(crate::paste::link_ok(url)
+                || crate::paste::relative_link(url)
+                || url.starts_with("delu-wiki:"))
+        }) {
+            words = format!("[{words}]({url})");
+        }
+        out.push_str(&words);
+    }
+    out
+}
+
+/// The address a note's file writes for a file card or a picture it holds (`opts` as for
+/// saving it).
+pub(crate) fn file_address(file: &FileBlock, opts: &Options) -> Option<String> {
+    Writer {
+        opts,
+        files: vec![],
+        missing: 0,
+    }
+    .file_link(file)
+}
+
 /// Whether a formula's source has a `$` of its own that would read as its closing one. Not one
 /// wrapped in them (`$x$` typed as the source), which reads as `x` whatever is around it.
 fn dollar_inside(src: &str) -> bool {

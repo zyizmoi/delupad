@@ -1700,3 +1700,44 @@ fn note_markdown_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Strin
         text.ok().flatten().expect("a Markdown note")
     })
 }
+
+/// A copied link and formula stay in words in a code block, pasted and pasted as plain text,
+/// and the editor is told how this note's file names a file or a mention.
+#[gpui::test]
+fn chips_pasted_into_code_stay_in_words(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    use gpui::Focusable as _;
+    let (ws, cx) = open_with_text(cx, "See [this](https://a.com) $x^2$\n\n```\ncode\n```\n");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let (line, code) = ed.read_with(cx, |e, _| {
+        assert!(e.core.address_of.is_some());
+        (e.core.doc.blocks[0].id, e.core.doc.blocks[1].id)
+    });
+    let select = |cx: &mut VisualTestContext, from: Pos, to: Pos| {
+        cx.update(|window, cx| {
+            window.focus(&ed.read(cx).focus_handle(cx), cx);
+            ed.update(cx, |e, cx| {
+                e.core.sel = Selection {
+                    anchor: from,
+                    head: to,
+                };
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, (1440., 900.));
+    };
+    let end = ed.read_with(cx, |e, _| e.core.len_of(line));
+    select(cx, Pos::new(line, 0), Pos::new(line, end));
+    cx.simulate_keystrokes("cmd-c");
+    for paste in ["cmd-v", "cmd-shift-v"] {
+        select(cx, Pos::new(code, 4), Pos::new(code, 4));
+        cx.simulate_keystrokes(paste);
+        cx.run_until_parked();
+        ed.read_with(cx, |e, _| {
+            let text = &e.core.text_of(code).expect("the code block").text;
+            assert_eq!(text, "codeSee [this](https://a.com) $x^2$", "{paste}");
+        });
+        cx.update(|_, cx| ed.update(cx, |e, _| assert!(e.core.undo())));
+    }
+}

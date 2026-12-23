@@ -4405,18 +4405,7 @@ impl Store {
             .filter(|_| base.is_none() && matches!(to, Leaves::Same));
         // Mentions as links relative to the file (a folder's with a closing `/`), as a DocxXML page writes them (#471).
         let from = self.doc_dir(id);
-        let mention = |to: &str| {
-            self.index
-                .get(to)
-                .filter(|m| !m.local() && !m.rel.is_empty())
-                .map(|m| {
-                    format!(
-                        "{}{}",
-                        layout::relative(&from, &m.rel),
-                        if m.folder.is_some() { "/" } else { "" }
-                    )
-                })
-        };
+        let mention = |to: &str| self.mention_address(&from, to);
         let mentions: Option<&dyn Fn(&str) -> Option<String>> =
             (base.is_none() && !self.flat && matches!(to, Leaves::Same)).then_some(&mention);
         // A file in an Obsidian vault (in this library) puts new attachments where the vault does (#513).
@@ -4448,6 +4437,46 @@ impl Store {
             out.files,
             out.refusal,
         )
+    }
+
+    /// The link to mentioned document or folder `to` from the library folder `from`.
+    fn mention_address(&self, from: &str, to: &str) -> Option<String> {
+        self.index
+            .get(to)
+            .filter(|m| !m.local() && !m.rel.is_empty())
+            .map(|m| {
+                format!(
+                    "{}{}",
+                    layout::relative(from, &m.rel),
+                    if m.folder.is_some() { "/" } else { "" }
+                )
+            })
+    }
+
+    /// The address note `id`'s file writes for a file card or a mention it holds (None: it
+    /// writes the words alone). What [`crate::editor::core::Core::address_of`] asks.
+    pub fn object_address(&self, id: &str, object: &crate::model::InlineKind) -> Option<String> {
+        use crate::model::InlineKind;
+        let base = self.base(id);
+        match object {
+            InlineKind::File(f) => {
+                let file = self.path(id);
+                crate::markdown::file_address(
+                    f,
+                    &crate::markdown::Options {
+                        in_place: true,
+                        library_dir: Some(&self.top_dir),
+                        base: base.as_deref(),
+                        dir: file.parent().filter(|_| base.is_none()),
+                        ..Default::default()
+                    },
+                )
+            }
+            InlineKind::DocLink(l) if base.is_none() && !self.flat => {
+                self.mention_address(&self.doc_dir(id), &l.id)
+            }
+            _ => None,
+        }
     }
 
     /// The text of Markdown note `id` as its file holds it; None for a DocxXML page.
@@ -12335,6 +12364,31 @@ mod tests {
                 assert_eq!(srcs[4].parent().unwrap(), real(&v.join("attachments")));
             }
         }
+    }
+
+    /// A file card's address is the one the note's own file writes, from the note's folder.
+    #[test]
+    fn a_files_address_is_written_from_the_notes_folder() {
+        use crate::model::{FileBlock, FileView, InlineDocLink, InlineKind};
+        let lib = Lib::new("object-address");
+        let mut s = lib.open();
+        let (id, _) = s.create().unwrap();
+        let src = lib.0.join(".assets/files/u/my c.pdf");
+        let file = InlineKind::File(FileBlock {
+            src_kind: "path".into(),
+            src: src.to_string_lossy().into_owned(),
+            name: "my c.pdf".into(),
+            view: FileView::Card,
+        });
+        assert_eq!(
+            s.object_address(&id, &file).as_deref(),
+            Some(".assets/files/u/my%20c.pdf")
+        );
+        let gone = InlineKind::DocLink(InlineDocLink {
+            id: "nothing".into(),
+            title: "Gone".into(),
+        });
+        assert_eq!(s.object_address(&id, &gone), None);
     }
 
     #[test]
