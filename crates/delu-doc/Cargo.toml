@@ -59,9 +59,10 @@ uuid = { workspace = true, features = ["js"] }
 js-sys = "0.3"
 
 [dev-dependencies]
-# Its own test builds (unit, integration, bench) skip the drive flush (`test-no-flush` above), and
-# each test has a data folder of its own: none reads or writes the one in the user's home.
-delu-doc = { path = ".", features = ["test-state-root", "test-no-flush"] }
+# Its own test builds (unit, integration, bench) skip the drive flush (`test-no-flush` above). Not
+# `test-state-root`: a workspace test run would give it to the `delu` command too, which must use the
+# folders it is told. The unit tests have it through `cfg(test)`.
+delu-doc = { path = ".", features = ["test-dir", "test-no-flush"] }
 delu-sync = { workspace = true }
 dhat = { version = "0.3", default-features = false }
 proptest.workspace = true

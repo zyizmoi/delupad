@@ -980,12 +980,12 @@ fn parsed_cache_version() -> String {
 
 /// Beside the other things this computer keeps about `root` (named by `key`), in the cache folder.
 fn parsed_cache_path(root: &Path, key: &str) -> PathBuf {
-    #[cfg(feature = "test-state-root")]
+    #[cfg(any(test, feature = "test-state-root"))]
     let base = {
         let _ = root;
         crate::app_dirs::cache_dir()
     };
-    #[cfg(not(feature = "test-state-root"))]
+    #[cfg(not(any(test, feature = "test-state-root")))]
     let base = {
         let tmp = crate::vfs::temp_dir();
         if cfg!(test) || root.starts_with(&tmp) {
@@ -1294,19 +1294,19 @@ struct Location {
 /// The library this run uses once first launch has picked it. Process-wide in the app;
 /// per thread under `test-state-root`, where tests run beside each other and one test's
 /// fresh root must not switch another's library mid-save (as the themes look already is).
-#[cfg(not(feature = "test-state-root"))]
+#[cfg(not(any(test, feature = "test-state-root")))]
 static ROOT: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
-#[cfg(feature = "test-state-root")]
+#[cfg(any(test, feature = "test-state-root"))]
 thread_local! {
     static ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 fn root_get() -> Option<PathBuf> {
-    #[cfg(feature = "test-state-root")]
+    #[cfg(any(test, feature = "test-state-root"))]
     {
         ROOT.with(|r| r.borrow().clone())
     }
-    #[cfg(not(feature = "test-state-root"))]
+    #[cfg(not(any(test, feature = "test-state-root")))]
     {
         ROOT.read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1315,11 +1315,11 @@ fn root_get() -> Option<PathBuf> {
 }
 
 fn root_set(root: PathBuf) {
-    #[cfg(feature = "test-state-root")]
+    #[cfg(any(test, feature = "test-state-root"))]
     {
         ROOT.with(|r| *r.borrow_mut() = Some(root));
     }
-    #[cfg(not(feature = "test-state-root"))]
+    #[cfg(not(any(test, feature = "test-state-root")))]
     {
         *ROOT
             .write()
@@ -1904,12 +1904,12 @@ fn local_file_for(root: &Path, key: &str) -> PathBuf {
 /// The application data folder `local_file_for` uses; `root` empty: this
 /// computer's (a scripted run with `DELU_HOME` gets a temporary one).
 fn local_base(root: &Path) -> PathBuf {
-    #[cfg(feature = "test-state-root")]
+    #[cfg(any(test, feature = "test-state-root"))]
     {
         let _ = root;
         crate::app_dirs::data_dir().join("local")
     }
-    #[cfg(not(feature = "test-state-root"))]
+    #[cfg(not(any(test, feature = "test-state-root")))]
     {
         let tmp = crate::vfs::temp_dir();
         let scripted = root.as_os_str().is_empty() && std::env::var_os("DELU_HOME").is_some();
@@ -2057,7 +2057,7 @@ impl Store {
     /// folder picked at first launch (`library.json`), else a folder of its
     /// own in the user's Documents, where they can see and back it up.
     pub fn legacy_dir() -> PathBuf {
-        #[cfg(feature = "test-state-root")]
+        #[cfg(any(test, feature = "test-state-root"))]
         {
             Self::chosen(
                 crate::vfs::read(Self::location_file())
@@ -2067,7 +2067,7 @@ impl Store {
                 Self::default_dir,
             )
         }
-        #[cfg(not(feature = "test-state-root"))]
+        #[cfg(not(any(test, feature = "test-state-root")))]
         std::env::var_os("DELU_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
@@ -2105,13 +2105,13 @@ impl Store {
 
     /// The user's Documents, where the default library lives.
     fn documents() -> PathBuf {
-        #[cfg(feature = "test-state-root")]
+        #[cfg(any(test, feature = "test-state-root"))]
         {
             let dir = crate::app_dirs::data_dir().join("Documents");
             crate::app_dirs::check(&dir);
             dir
         }
-        #[cfg(not(feature = "test-state-root"))]
+        #[cfg(not(any(test, feature = "test-state-root")))]
         dirs::document_dir()
             .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
             .unwrap_or_else(|| PathBuf::from("."))
@@ -2176,7 +2176,7 @@ impl Store {
                 root.join(INTERNAL)
             }
         };
-        if !cfg!(feature = "test-state-root")
+        if !cfg!(any(test, feature = "test-state-root"))
             && (std::env::var_os("DELU_HOME").is_some() || cfg!(target_family = "wasm"))
         {
             let d = legacy();
