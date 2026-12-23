@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 pub const DIR_NAME: &str = "delu-pad";
 
 /// The folder the platform keeps per-user application data in.
-#[cfg(not(feature = "test-state-root"))]
+#[cfg(not(any(test, feature = "test-state-root")))]
 fn base() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(vfs::temp_dir)
 }
@@ -20,7 +20,7 @@ fn base() -> PathBuf {
 /// Test-only roots. Enabled by Delupad's bin tests as a dev-dependency feature: nothing an app
 /// test resolves about this computer lands in the user's home. Each test asks for a fresh root;
 /// paths are temp-dir paths and a debug assertion names any path that escapes.
-#[cfg(feature = "test-state-root")]
+#[cfg(any(test, feature = "test-state-root"))]
 mod test_state {
     use super::*;
     use crate::vfs::PathExt as _;
@@ -83,32 +83,32 @@ mod test_state {
     }
 }
 
-#[cfg(feature = "test-state-root")]
+#[cfg(any(test, feature = "test-state-root"))]
 pub use test_state::{adopt as adopt_test_root, check, reset as reset_test_root};
 
 static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// The application data folder. Cached once per run in normal builds; each test gets its own temp root.
 pub fn data_dir() -> PathBuf {
-    #[cfg(feature = "test-state-root")]
+    #[cfg(any(test, feature = "test-state-root"))]
     {
         let root = test_state::root();
         test_state::check(&root);
         root
     }
-    #[cfg(not(feature = "test-state-root"))]
+    #[cfg(not(any(test, feature = "test-state-root")))]
     DIR.get_or_init(|| base().join(DIR_NAME)).clone()
 }
 
 /// The folder for caches this computer keeps (the parsed-note list, models, and so on).
 pub fn cache_dir() -> PathBuf {
-    #[cfg(feature = "test-state-root")]
+    #[cfg(any(test, feature = "test-state-root"))]
     {
         let dir = test_state::root().join("cache");
         test_state::check(&dir);
         dir
     }
-    #[cfg(not(feature = "test-state-root"))]
+    #[cfg(not(any(test, feature = "test-state-root")))]
     dirs::cache_dir()
         .unwrap_or_else(vfs::temp_dir)
         .join(DIR_NAME)
