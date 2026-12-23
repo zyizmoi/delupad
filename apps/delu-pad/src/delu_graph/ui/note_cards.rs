@@ -202,6 +202,16 @@ pub(crate) fn card_key(spot: Spot, card: &Card) -> CardKey {
     (spot, card.open().clone(), card.other().clone())
 }
 
+/// The list of one note's connections as it was drawn: what stood in it, and where.
+#[derive(Clone, Debug)]
+pub(crate) struct DrawnList {
+    pub(crate) note: String,
+    pub(crate) cards: Rc<Vec<(Group, Card)>>,
+    pub(crate) near: Vec<super::LiveHit>,
+    pub(crate) tags: Rc<Vec<(String, usize)>>,
+    pub(crate) cites: Rc<Vec<crate::delu_graph::core::SharedCite>>,
+}
+
 /// One line of a menu's foot: words, and the passage they stand on.
 pub(crate) struct FootLine {
     pub(crate) words: String,
@@ -237,32 +247,76 @@ impl Workspace {
         v
     }
 
+    /// Keeps the list as it was last drawn, from a press on it or something opened in it.
+    pub(crate) fn gx_keep_list(&mut self) {
+        if self.gx.kept.is_none() {
+            self.gx.kept = self.gx.drawn.clone();
+        }
+    }
+
+    /// The list of `me` that must stay as it was drawn: a press is down on it, a menu or a card
+    /// is open in it, or the message of a pick is up.
+    pub(crate) fn gx_kept(&self, me: &str) -> Option<&DrawnList> {
+        let kept = self.gx.kept.as_ref().filter(|k| k.note == me)?;
+        let listed = |other: &str| {
+            kept.cards
+                .iter()
+                .any(|(_, card)| card.other().as_str() == other)
+        };
+        let menu = || {
+            self.gx
+                .card_menu
+                .as_ref()
+                .is_some_and(|(spot, open, other)| {
+                    *spot == Spot::List && open.as_str() == me && listed(other.as_str())
+                })
+        };
+        // The Graph's list opens no card in place; one left open beside the note is not in it.
+        let opened = || {
+            self.view != crate::app::View::Graph
+                && self.gx.expanded.as_ref().is_some_and(|p| match &p.row {
+                    ExpandedRow::Live { note, block, basis } => kept.near.iter().any(|h| {
+                        h.key.as_str() == note
+                            && h.block == *block
+                            && delu_graph::content_hash(&h.hit_text) == *basis
+                    }),
+                    row => self.gx_row_rel(row).is_some_and(|rel| listed(&rel)),
+                })
+        };
+        (self.gx.list_pressed || self.gx.toast.is_some() || menu() || opened()).then_some(kept)
+    }
+
     /// The cards the list shows, grouped, in the order it shows them: a similar note that
-    /// stands near the paragraph is there and not twice. A card marked since the list was
-    /// opened keeps the group and place it had.
+    /// stands near the paragraph is there and not twice. While the list is kept
+    /// ([`Self::gx_kept`]) no card joins, leaves or grows. After a pick each keeps its group and
+    /// place, and says what it is now.
     pub(crate) fn gx_listed(&self, me: &str, cx: &gpui::App) -> Vec<(Group, Card)> {
         #[cfg(test)]
         self.gx.listed.set(self.gx.listed.get() + 1);
+        let cards = self.gx_cards(me, cx);
+        if let Some(kept) = self.gx_kept(me) {
+            if self.gx.toast.is_none() {
+                return kept.cards.to_vec();
+            }
+            return kept
+                .cards
+                .iter()
+                .filter_map(|(group, was)| {
+                    let card = cards.iter().find(|card| card.other() == was.other())?;
+                    Some((*group, card.clone()))
+                })
+                .collect();
+        }
         let near: Vec<NoteKey> = self
             .gx_near_hits(me, cx)
             .iter()
             .map(|h| h.key.clone())
             .collect();
-        let kept = self.gx.kept.as_ref().filter(|k| k.0 == me).map(|k| &k.1);
-        let mut out: Vec<(usize, Group, Card)> = self
-            .gx_cards(me, cx)
+        cards
             .iter()
             .filter(|card| !(only_similar(card) && near.contains(card.other())))
-            .enumerate()
-            .map(|(i, card)| {
-                match kept.and_then(|k| k.iter().position(|(o, _)| o == card.other())) {
-                    Some(at) => (at, kept.map_or(Group::of(card), |k| k[at].1), card.clone()),
-                    None => (i, Group::of(card), card.clone()),
-                }
-            })
-            .collect();
-        out.sort_by_key(|(at, _, _)| *at);
-        out.into_iter().map(|(_, g, card)| (g, card)).collect()
+            .map(|card| (Group::of(card), card.clone()))
+            .collect()
     }
 
     /// The note's title: the library's, else its file's name.
@@ -802,6 +856,7 @@ impl Workspace {
     pub(crate) fn gx_toggle_card_menu(&mut self, at: &CardKey, cx: &mut Context<Self>) {
         let open = self.gx.card_menu.as_ref() == Some(at);
         self.gx.card_menu = (!open).then(|| at.clone());
+        self.gx_keep_list();
         cx.notify();
     }
 
@@ -849,17 +904,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let order = self.gx_visible_order(card.open().as_str(), cx);
         self.gx.card_menu = None;
-        let me = card.open().as_str().to_owned();
-        // What is on screen keeps its place until the Undo message goes, so no card moves
-        // from under the pointer.
-        let kept: Vec<(NoteKey, Group)> = self
-            .gx_listed(&me, cx)
-            .into_iter()
-            .map(|(g, card)| (card.other().clone(), g))
-            .collect();
-        let order = self.gx_visible_order(&me, cx);
-        self.gx.kept = Some((me, kept));
         let toast = match self.graph_pick(card, pick, window, cx) {
             Ok(done) => {
                 crate::delu_face::play(crate::delu_face::Moment::Wiggle, cx);
@@ -876,6 +922,8 @@ impl Workspace {
             },
         };
         self.gx.toast = Some(toast);
+        // What is on screen keeps its place until the message goes.
+        self.gx_keep_list();
         self.gx_toast_timer(cx);
         // The keyboard stays on the card's line; after Not related it goes to the next
         // card's, else the one before.

@@ -119,19 +119,16 @@ mod paths {
     mod tests {
         use super::{evals, find_root};
         use std::fs;
-        use std::path::{Path, PathBuf};
+        use std::path::Path;
 
-        fn scratch(name: &str) -> PathBuf {
-            let dir = std::env::temp_dir()
-                .join(format!("delu-evals-paths-{}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            dir
+        fn scratch() -> tempfile::TempDir {
+            tempfile::tempdir().unwrap()
         }
 
         #[test]
         fn a_temp_workspace_is_the_root_not_the_build_tree() {
-            let dir = scratch("workspace");
+            let tmp = scratch();
+            let dir = tmp.path().to_path_buf();
             fs::write(
                 dir.join("Cargo.toml"),
                 "[workspace]\nresolver = \"2\"\nmembers = [\"crates/a\"]\n",
@@ -152,12 +149,12 @@ mod paths {
                 .nth(2)
                 .unwrap();
             assert_ne!(find_root(&nested).as_deref(), Some(built));
-            fs::remove_dir_all(&dir).unwrap();
         }
 
         #[test]
         fn a_package_manifest_alone_is_skipped() {
-            let dir = scratch("package");
+            let tmp = scratch();
+            let dir = tmp.path().to_path_buf();
             fs::write(
                 dir.join("Cargo.toml"),
                 "[package]\nname = \"a\"\nversion = \"0.0.0\"\n",
@@ -166,7 +163,6 @@ mod paths {
             let nested = dir.join("src");
             fs::create_dir_all(&nested).unwrap();
             assert_ne!(find_root(&nested).as_deref(), Some(dir.as_path()));
-            fs::remove_dir_all(&dir).unwrap();
         }
 
         #[test]

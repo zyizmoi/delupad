@@ -1914,7 +1914,8 @@ mod tests {
     struct Lib(PathBuf);
     impl Lib {
         fn new(name: &str) -> Self {
-            Lib(crate::vfs::temp_dir().join(format!("fdl-across-{name}-{}", uuid::Uuid::new_v4())))
+            // one level down: a test may put things beside the library
+            Lib(crate::test_dir::test_dir(&format!("fdl-across-{name}")).join("lib"))
         }
         fn open(&self) -> Store {
             Store::open_at(self.0.clone()).unwrap()

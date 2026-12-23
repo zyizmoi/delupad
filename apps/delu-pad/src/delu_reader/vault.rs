@@ -809,7 +809,7 @@ mod tests {
 
     #[test]
     fn sidecars_persist_and_reload_but_notes_do_not() {
-        let dir = std::env::temp_dir().join(format!("delu-sidecar-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-sidecar");
         let v = SidecarVault::new(Some(dir.clone()));
         let p = VaultPath::new(".delu/annotations/n1.jsonl").unwrap();
         let note = VaultPath::new("a.md").unwrap();
@@ -819,7 +819,6 @@ mod tests {
         assert!(!dir.join("a.md").exists());
         let again = SidecarVault::new(Some(dir.clone()));
         assert_eq!(drive(again.read(&p)).unwrap().unwrap(), b"{}\n");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A torn piece (a failed append's partial line, no line break) is
@@ -882,11 +881,10 @@ mod tests {
             vec!["EVA", "EVB", "EVA2"],
             "the retry is readable: {text}"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn temp() -> PathBuf {
-        std::env::temp_dir().join(format!("delu-sidecar-{}", uuid::Uuid::new_v4()))
+        delu_doc::test_dir::test_dir("delu-sidecar")
     }
 
     fn event_line(ev: &str) -> String {
@@ -948,7 +946,6 @@ mod tests {
             text.as_bytes(),
             "memory and disk agree"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A failed whole-text write restores the prior text in memory: the
@@ -986,7 +983,6 @@ mod tests {
             event_line("EV2"),
             "the retry replaced the file once"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1001,7 +997,6 @@ mod tests {
             std::fs::read_to_string(dir.join(FORMAT_PATH)).unwrap(),
             "{\"epoch\":1}\n"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1052,7 +1047,6 @@ mod tests {
             "{\"epoch\": 2}"
         );
         assert!(!dir.join(".delu/annotations/n2.jsonl").exists());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A09-02: two windows on one library each hold a vault over the same sidecars. Each one's
@@ -1074,7 +1068,6 @@ mod tests {
             disk.as_bytes(),
             "the vault sees the other window's event after its own append"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// C08-04: a format file that exists but cannot be read is not "missing": the vault opens read
@@ -1087,7 +1080,6 @@ mod tests {
         std::fs::create_dir_all(dir.join(FORMAT_PATH)).unwrap();
         let v = SidecarVault::new(Some(dir.clone()));
         assert!(v.access().is_read_only());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1096,7 +1088,6 @@ mod tests {
         std::fs::create_dir_all(dir.join(".delu")).unwrap();
         std::fs::write(dir.join(FORMAT_PATH), "{ half").unwrap();
         assert!(SidecarVault::new(Some(dir.clone())).access().is_read_only());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn support2() -> Support {
@@ -1143,14 +1134,13 @@ mod tests {
             raise_epoch(&dir, &backups, support2(), Channel::Stable, now + 1).unwrap(),
             None
         );
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&backups);
     }
 
     #[test]
     fn a_prerelease_never_raises_and_a_failed_backup_blocks_the_raise() {
         let dir = temp();
-        let backups = temp();
+        // nothing there yet: below, a file takes its place
+        let backups = temp().join("backups");
         std::fs::create_dir_all(dir.join(".delu")).unwrap();
         std::fs::write(dir.join(FORMAT_PATH), "{\"epoch\":1}\n").unwrap();
         assert_eq!(
@@ -1186,6 +1176,5 @@ mod tests {
         prune_epoch_backups(&backups, 3_000_000_000);
         assert!(!old.exists(), "31 days past is dropped");
         assert!(fresh.exists(), "inside the window is kept");
-        let _ = std::fs::remove_dir_all(&backups);
     }
 }

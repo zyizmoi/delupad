@@ -888,9 +888,7 @@ fn dsync_offscreen() {
         .unwrap_or((1100., 820.));
     let dark = std::env::var("DSYNC_LOOK").unwrap_or_else(|_| "dark".into()) != "light";
 
-    let lib = std::env::temp_dir().join(format!("delu-dsync-shot-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&lib);
-    std::fs::create_dir_all(&lib).expect("shot library");
+    let lib = delu_doc::test_dir::test_dir("delu-dsync-shot");
     std::fs::write(
         lib.join("Plan.md"),
         "# Plan\n\nFirst version from the Mac.\n",
@@ -1151,7 +1149,6 @@ fn dsync_offscreen() {
         image.width(),
         image.height()
     );
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// Delu AI settings captures for the beta.3 owner rounds (point 7 of the
@@ -1190,9 +1187,7 @@ fn ai_settings_offscreen() {
         .unwrap_or((1280., 900.));
     let dark = std::env::var("AI_LOOK").unwrap_or_else(|_| "light".into()) == "dark";
 
-    let lib = std::env::temp_dir().join(format!("delu-ai-shot-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&lib);
-    std::fs::create_dir_all(&lib).expect("shot library");
+    let lib = delu_doc::test_dir::test_dir("delu-ai-shot");
     std::fs::write(
         lib.join("Plan.md"),
         "Everyone always agrees with this claim and nobody has ever shown otherwise at all. A second paragraph follows it here.\n",
@@ -1574,7 +1569,6 @@ fn ai_settings_offscreen() {
         image.width(),
         image.height()
     );
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// The comments sheet and the bar's sentence popover, one picture per row of
@@ -1599,9 +1593,7 @@ fn tone_sheet_offscreen() {
     let dir = std::path::PathBuf::from(dir_raw);
     std::fs::create_dir_all(&dir).expect("shots dir");
 
-    let lib = std::env::temp_dir().join(format!("delu-tone-shot-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&lib);
-    std::fs::create_dir_all(&lib).expect("shot library");
+    let lib = delu_doc::test_dir::test_dir("delu-tone-shot");
     std::fs::write(
         lib.join("Plan.md"),
         "# Plan\n\nEveryone always agrees with this claim and nobody has ever shown otherwise at all. A second paragraph follows it here.\n",
@@ -2027,5 +2019,4 @@ fn tone_sheet_offscreen() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&lib);
 }

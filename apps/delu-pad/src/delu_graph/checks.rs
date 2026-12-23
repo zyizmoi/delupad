@@ -921,7 +921,6 @@ pub(crate) mod tests {
             !left.contains(&(answered.a.clone(), answered.b.clone())),
             "{left:?}"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// S5-2 (review round 4): idea passages are sent as source slices, so a reply
@@ -975,12 +974,11 @@ pub(crate) mod tests {
             futures::executor::block_on(RelationMock.complete(plan.request.clone())).unwrap();
         let out = apply_reply(&mut core, &plan, &reply.text, "mock", 99).unwrap();
         assert_eq!(out.proposed, 1, "dropped: {:?}", out.dropped);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn delu_bad_replies_are_dropped_before_they_are_shown() {
-        let (dir, mut core) = library();
+        let (_, mut core) = library();
         let a = NoteKey::new("Essay.md").unwrap();
         let b = NoteKey::new("Lots.md").unwrap();
         let pair = Pair {
@@ -1037,7 +1035,6 @@ pub(crate) mod tests {
         assert_eq!(o.proposed, 0);
         assert!(core.found_edges(None).is_empty());
         assert!(apply_reply(&mut core, &plan, "not json", "m", 1).is_err());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1161,7 +1158,6 @@ pub(crate) mod tests {
             checked.add(k);
         }
         assert!(candidates(&core, &prefs, None, &checked, &model().to_string(), 5).is_empty());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 
 use delu_crypt::{
-    ApproverHello, BlobId, ChangeRef, JoinPayload, KeyChainLink, Kind, ManualPake, PairContext,
+    ApproverHello, BlobId, HistoryRoot, JoinPayload, KeyChainLink, Kind, ManualPake, PairContext,
     PairingId, RecoveryKey, SealedSlot, Spake2Pake, Spake2Responder, VaultId, VaultKey,
     WrapPayload, b64_decode as crypt_b64_decode, b64_encode, canonical_request, device_fingerprint,
     device_fingerprint_text, generate_pairing_secret, generate_signing_key, generate_wrap_secret,
@@ -38,7 +38,7 @@ use delu_ports::{
 use x25519_dalek::StaticSecret;
 use zeroize::Zeroizing;
 
-use crate::graph::KeyTrust;
+use crate::graph::{HistoryStart, KeyTrust};
 use crate::manifest::{ManifestError, SnapshotManifest};
 use crate::qr::{PairingInvite, QrError};
 use crate::rotation::{Follow, Keys};
@@ -315,7 +315,7 @@ pub struct VaultSession {
     pub links: Vec<KeyChainLink>,
     /// SHA-256 hex of the key record that started `epoch`, once seen.
     pub record: Option<String>,
-    /// What the key records say about whose changes count.
+    /// What the key records say: who was removed and where the history starts.
     pub trust: KeyTrust,
 }
 
@@ -366,67 +366,50 @@ struct StoredKeys {
 /// [`KeyTrust`] as saved, with base64url fingerprints and hashes.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct StoredTrust {
-    members_epoch: u16,
-    members: Vec<String>,
-    removals: Vec<StoredRemoval>,
+    #[serde(default)]
+    removed: Vec<String>,
+    #[serde(default)]
+    history: Option<StoredHistory>,
 }
 
-/// A removed device, the epoch of its removal and its last changes (id and
-/// hash).
+/// [`HistoryStart`] as saved.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct StoredRemoval {
-    device: String,
+struct StoredHistory {
     epoch: u16,
-    tips: Vec<(String, String)>,
+    root: String,
+    hash: String,
+    signer: String,
 }
 
 impl From<&KeyTrust> for StoredTrust {
     fn from(trust: &KeyTrust) -> Self {
         Self {
-            members_epoch: trust.members_epoch,
-            members: trust.members.iter().map(|fp| b64_encode(fp)).collect(),
-            removals: trust
-                .removals
-                .iter()
-                .map(|(gone, (epoch, tips))| {
-                    let tips = tips
-                        .iter()
-                        .map(|tip| (tip.blob_id.to_string(), b64_encode(&tip.hash)))
-                        .collect();
-                    StoredRemoval {
-                        device: b64_encode(gone),
-                        epoch: *epoch,
-                        tips,
-                    }
-                })
-                .collect(),
+            removed: trust.removed.iter().map(|fp| b64_encode(fp)).collect(),
+            history: trust.history.map(|start| StoredHistory {
+                epoch: start.epoch,
+                root: start.root.blob_id.to_string(),
+                hash: b64_encode(&start.root.hash),
+                signer: b64_encode(&start.signer),
+            }),
         }
     }
 }
 
 impl StoredTrust {
     fn open(&self) -> Result<KeyTrust, ClientError> {
-        let mut trust = KeyTrust {
-            members_epoch: self.members_epoch,
-            ..KeyTrust::default()
-        };
-        for member in &self.members {
-            trust.members.insert(decode_array(member)?);
+        let mut trust = KeyTrust::default();
+        for device in &self.removed {
+            trust.removed.insert(decode_array(device)?);
         }
-        for removal in &self.removals {
-            let signer = decode_array(&removal.device)?;
-            let tips = removal
-                .tips
-                .iter()
-                .map(|(blob_id, hash)| {
-                    Ok(ChangeRef {
-                        signer,
-                        blob_id: blob_id.parse().map_err(|_| ClientError::BadResponse)?,
-                        hash: decode_array(hash)?,
-                    })
-                })
-                .collect::<Result<Vec<_>, ClientError>>()?;
-            trust.removals.insert(signer, (removal.epoch, tips));
+        if let Some(start) = &self.history {
+            trust.history = Some(HistoryStart {
+                epoch: start.epoch,
+                root: HistoryRoot {
+                    blob_id: start.root.parse().map_err(|_| ClientError::BadResponse)?,
+                    hash: decode_array(&start.hash)?,
+                },
+                signer: decode_array(&start.signer)?,
+            });
         }
         Ok(trust)
     }

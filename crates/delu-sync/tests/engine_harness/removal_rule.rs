@@ -1,17 +1,22 @@
-//! "What a removal takes back" (§7.2), tried from its six statements: three to
-//! six devices, one or two of them removed and one added again, deletions,
-//! cuts, moves and clashes, histories summarised and trimmed, and a server
-//! that withholds, reorders and repeats, and shows devices that have not
-//! heard what a removed one did afterwards.
+//! A removal starts a new history (§7.2), tried in random order: three to six
+//! devices, one or two of them removed and one added again, deletions, cuts,
+//! moves and clashes, histories summarised and trimmed, and a server with its
+//! own feed for every device, which withholds, reorders, repeats, and shows
+//! devices that have not heard what a removed one did afterwards.
 //!
-//! After every round nothing has left a device that no honest device took out.
-//! At the end all who are left agree, the words honest devices wrote are
-//! there, what they took out stayed out, and nothing a removed device did
-//! afterwards is anywhere unless a device took it before it heard.
+//! What has to hold, however it goes:
 //!
-//! `RULE_FIRST` and `RULE_CASES` run other seeds. Some past the default ones
-//! reach the known fault that
-//! `a_refused_join_of_two_honest_changes_loses_neither` shows.
+//! - I1: every line a device that stays held, that no such device cut, is on
+//!   all of them at the end. A removed device's words that the remover never
+//!   saw are not owed.
+//! - I2: a round takes a line off a device only if a device that stays cut it,
+//!   or a removed one did and this device has not heard.
+//! - I3: what a removed device writes afterwards reaches a device only if one
+//!   took it before it heard.
+//! - I4: the devices that stay end with the same files.
+//!
+//! What was deleted or cut may come back: a device whose copy the new history
+//! had not seen keeps both. `RULE_FIRST` and `RULE_CASES` run other seeds.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,7 +39,9 @@ struct Reached {
     /// Devices that took a removed device's change before they heard.
     met_late: usize,
     /// Deletions, cuts and moves a removed device made after its removal.
-    refused_deletions: usize,
+    late_deletions: usize,
+    /// Honest devices' words a removed device cut after its removal.
+    words_cut: usize,
     summaries: usize,
     trims: usize,
     clashes: usize,
@@ -57,9 +64,6 @@ struct Case {
     deleted: BTreeSet<String>,
     moved: BTreeSet<String>,
     cut: BTreeSet<usize>,
-    /// Cut after a removal, under an edit of the list a device that had not
-    /// heard signed: the spec's limit, gone or back.
-    either: BTreeSet<usize>,
     /// What each device wrote and has not sent.
     unsent: BTreeMap<usize, BTreeSet<String>>,
     /// What must be on every device at the end.
@@ -67,13 +71,10 @@ struct Case {
     /// Written after a removal, and whether a device that had not heard took
     /// it.
     late: BTreeMap<String, bool>,
-    late_cuts: BTreeSet<usize>,
-    /// First words of notes a device in the dark signed without them: the
-    /// same limit, for a note a removed device emptied.
-    emptied: BTreeSet<String>,
     tokens: usize,
-    /// A person pressed Merge and sync, which deletes nothing.
-    merged: bool,
+    /// Whether a removed device also cuts words honest devices wrote. The
+    /// named scenes leave it out, to run as they were found.
+    cuts_words: bool,
     log: Vec<String>,
 }
 
@@ -127,14 +128,11 @@ impl Case {
             deleted: BTreeSet::new(),
             moved: BTreeSet::new(),
             cut: BTreeSet::new(),
-            either: BTreeSet::new(),
             unsent: BTreeMap::new(),
             words: BTreeSet::new(),
             late: BTreeMap::new(),
-            late_cuts: BTreeSet::new(),
-            emptied: BTreeSet::new(),
             tokens: 0,
-            merged: false,
+            cuts_words: true,
             log: vec![format!("seed {seed}: {count} devices")],
         }
     }
@@ -195,7 +193,6 @@ impl Case {
         let mut result = self.w.round(d);
         if matches!(result, Err(EngineError::Rollback)) {
             reached.merges += 1;
-            self.merged = true;
             result = self.w.merge(d).and_then(|()| self.w.round(d));
         }
         self.log.push(format!(
@@ -234,11 +231,10 @@ impl Case {
         let all: String = after.values().cloned().collect();
         for text in before.values() {
             for word in text.split_whitespace().filter(|w| w.ends_with('q')) {
-                let held = self.emptied.contains(word)
-                    || self
-                        .deleted
-                        .iter()
-                        .any(|path| before.get(path).is_some_and(|t| t.contains(word)));
+                let held = self
+                    .deleted
+                    .iter()
+                    .any(|path| before.get(path).is_some_and(|t| t.contains(word)));
                 if !held && !all.contains(word) {
                     self.fail(&format!("{word} left device {d}\n{before:#?}\n{after:#?}"));
                 }
@@ -247,11 +243,7 @@ impl Case {
         if let (Some(was), Some(is)) = (before.get("list.md"), after.get("list.md")) {
             for i in 0..ITEMS {
                 let item = format!("item{i}x");
-                if was.contains(&item)
-                    && !is.contains(&item)
-                    && !self.cut.contains(&i)
-                    && !self.either.contains(&i)
-                {
+                if was.contains(&item) && !is.contains(&item) && !self.cut.contains(&i) {
                     self.fail(&format!("{item} left the list on device {d}"));
                 }
             }
@@ -416,20 +408,26 @@ impl Case {
 
     /// What a removed device does on the server as it was.
     fn late_act(&mut self, gone: usize, reached: &mut Reached) {
-        let which = self.pick(7);
+        let which = self.pick(if self.cuts_words { 8 } else { 7 });
         let n = self.pick(KEEP);
         match which {
+            7 => {
+                // It reads what others wrote, and takes a word out again.
+                if self.w.round(gone).is_err() || !self.cut_word(gone) {
+                    return;
+                }
+                reached.words_cut += 1;
+            }
             0 if self.has(gone, &keep(n)) => {
                 self.log.push(format!("  removed {gone} deletes keep{n}"));
                 remove(&self.w.devices[gone].vault, &keep(n));
-                reached.refused_deletions += 1;
+                reached.late_deletions += 1;
             }
             1 => {
                 let i = self.pick(ITEMS);
                 if self.cut_item(gone, i) {
                     self.log.push(format!("  removed {gone} cuts item{i}"));
-                    self.late_cuts.insert(i);
-                    reached.refused_deletions += 1;
+                    reached.late_deletions += 1;
                 }
             }
             2 if self.has(gone, &keep(n)) => {
@@ -437,7 +435,7 @@ impl Case {
                 let text = self.w.read(gone, &keep(n));
                 remove(&self.w.devices[gone].vault, &keep(n));
                 self.w.write(gone, &format!("late-{}", keep(n)), &text);
-                reached.refused_deletions += 1;
+                reached.late_deletions += 1;
             }
             _ => {
                 let word = self.token('z');
@@ -462,26 +460,52 @@ impl Case {
         let _ = self.w.round(gone);
     }
 
+    /// Takes one honest word out of a file the device holds.
+    fn cut_word(&mut self, d: usize) -> bool {
+        let honest: BTreeSet<&String> = self
+            .words
+            .iter()
+            .chain(self.unsent.values().flatten())
+            .collect();
+        let held: Vec<(String, String)> = self
+            .files(d)
+            .into_iter()
+            .flat_map(|(path, text)| {
+                honest
+                    .iter()
+                    .filter(|word| text.contains(word.as_str()))
+                    .map(|word| (path.clone(), (*word).clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if held.is_empty() {
+            return false;
+        }
+        let (path, word) = held[self.pick(held.len())].clone();
+        let text = self.w.read(d, &path);
+        self.w.write(d, &path, &text.replacen(&word, "", 1));
+        self.log
+            .push(format!("  removed {d} cuts {word} from {path}"));
+        true
+    }
+
+    /// Notes the late words `d`, which has not heard, now holds.
+    fn took(&mut self, d: usize) {
+        let all: String = self.files(d).values().cloned().collect();
+        for (word, taken) in &mut self.late {
+            *taken |= all.contains(word.as_str());
+        }
+    }
+
     /// A device that has not heard takes what the server shows it, and goes
     /// on.
     fn dark_device(&mut self, d: usize, reached: &mut Reached) {
         if self.w.round(d).is_err() {
             return;
         }
-        let took: Vec<String> = {
-            let all: String = self.files(d).values().cloned().collect();
-            self.late
-                .keys()
-                .filter(|word| all.contains(word.as_str()))
-                .cloned()
-                .collect()
-        };
-        for word in took {
-            self.late.insert(word, true);
-        }
+        self.took(d);
         reached.met_late += 1;
         self.log.push(format!("  dark {d} takes"));
-        self.carries(d);
         for _ in 0..self.pick(3) {
             match self.pick(5) {
                 0 => {
@@ -499,7 +523,6 @@ impl Case {
                     if self.cut_item(d, i) && self.w.round(d).is_ok() {
                         self.log.push(format!("  dark {d} cuts item{i}"));
                         self.cut.insert(i);
-                        self.carries(d);
                     }
                 }
                 2 => {
@@ -536,30 +559,13 @@ impl Case {
                     self.ghost.push(true);
                     self.log.push(format!("  dark {d} summarises"));
                     let _ = self.w.round(new);
+                    self.took(new);
                     let _ = self.w.round(d);
                 }
             }
-        }
-    }
-
-    /// A device in the dark signs what it holds, so a cut it took may count
-    /// from here on: the spec's limit.
-    fn carries(&mut self, d: usize) {
-        let mut files = self.files(d);
-        for n in 0..KEEP {
-            let body = format!("keepbody{n}q");
-            if files
-                .get(&keep(n))
-                .is_some_and(|text| !text.contains(&body))
-            {
-                self.emptied.insert(body);
-            }
-        }
-        let list = files.remove("list.md").unwrap_or_default();
-        for i in &self.late_cuts {
-            if !list.contains(&format!("item{i}x")) {
-                self.either.insert(*i);
-            }
+            // A later round of the same visit takes more, say through the
+            // summary of the device it added.
+            self.took(d);
         }
     }
 
@@ -706,7 +712,6 @@ impl Case {
     }
 
     fn check(&mut self, reached: &mut Reached) {
-        let merged = self.merged;
         let here = self.here();
         let first = self.files(here[0]);
         for &d in &here {
@@ -721,16 +726,10 @@ impl Case {
         let all: String = first.values().cloned().collect();
         for n in 0..KEEP {
             let path = keep(n);
-            // A removed device's words in it, taken before the news, are kept.
-            let kept = first
-                .get(&path)
-                .is_some_and(|text| self.late.keys().any(|word| text.contains(word.as_str())));
-            if first.contains_key(&path) == self.deleted.contains(&path) && !merged && !kept {
-                self.fail(&format!(
-                    "{path}: there {}, deleted {}",
-                    first.contains_key(&path),
-                    self.deleted.contains(&path)
-                ));
+            // One deleted may come back, from a device whose copy the new
+            // history had not seen. One nobody deleted may not go.
+            if !first.contains_key(&path) && !self.deleted.contains(&path) {
+                self.fail(&format!("{path} is gone and no honest device deleted it"));
             }
         }
         for path in &self.moved {
@@ -739,19 +738,12 @@ impl Case {
             }
         }
         let list = first.get("list.md").cloned().unwrap_or_default();
-        // A clash keeps both sides, so what one of them cut shows in the other.
-        let clashed = list.contains(CLASH);
+        // A line cut may come back the same way; one nobody cut may not go.
         for i in 0..ITEMS {
-            let cut = self.cut.contains(&i);
-            if if cut {
-                clashed
-            } else {
-                self.either.contains(&i)
-            } {
-                continue;
-            }
-            if list.contains(&format!("item{i}x")) == cut && !merged {
-                self.fail(&format!("item {i}, cut {cut}: {list:?}"));
+            if !self.cut.contains(&i) && !list.contains(&format!("item{i}x")) {
+                self.fail(&format!(
+                    "item {i} is gone and no honest device cut it: {list:?}"
+                ));
             }
         }
         for word in &self.words {
@@ -795,7 +787,7 @@ impl Case {
 }
 
 #[test]
-fn a_removed_device_takes_back_nothing_however_it_is_shown() {
+fn a_removal_loses_no_line_however_it_is_shown() {
     let read = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
     let first = read("RULE_FIRST").unwrap_or(0);
     let cases = read("RULE_CASES").unwrap_or(24);
@@ -810,11 +802,34 @@ fn a_removed_device_takes_back_nothing_however_it_is_shown() {
             reached.removals > 0
                 && reached.added_again > 0
                 && reached.met_late > 0
-                && reached.refused_deletions > 0
+                && reached.late_deletions > 0
+                && reached.words_cut > 0
                 && reached.summaries > 0
                 && reached.trims > 0
                 && reached.clashes > 0,
             "{reached:?}"
         );
     }
+}
+
+/// Runs that once lost a line: a join that was refused took one side with it.
+fn scene(seed: u64) {
+    let mut case = Case::new(seed);
+    case.cuts_words = false;
+    case.run(22, &mut Reached::default());
+}
+
+#[test]
+fn a_refused_join_under_a_late_cut_of_an_item_loses_nothing() {
+    scene(10_089);
+}
+
+#[test]
+fn a_refused_join_under_a_dark_edit_keeps_the_word_typed_before() {
+    scene(11_942);
+}
+
+#[test]
+fn a_refused_join_after_two_removals_loses_no_item() {
+    scene(15_043);
 }

@@ -164,7 +164,7 @@ impl TopFolders {
     /// `DELU_FOLDERS` says (test runs with several top-level folders, which must not
     /// touch this computer's list).
     pub fn list_file() -> PathBuf {
-        #[cfg(not(feature = "test-state-root"))]
+        #[cfg(not(any(test, feature = "test-state-root")))]
         if let Some(f) = std::env::var_os("DELU_FOLDERS") {
             return PathBuf::from(f);
         }
@@ -175,15 +175,15 @@ impl TopFolders {
     /// when `folders.json` is not there yet, and left in place (older builds
     /// read it; it is also the way back). Drop the reading after 0.1.16.
     fn old_list_file() -> Option<PathBuf> {
-        #[cfg(not(feature = "test-state-root"))]
+        #[cfg(not(any(test, feature = "test-state-root")))]
         if std::env::var_os("DELU_FOLDERS").is_some() {
             return None;
         }
-        #[cfg(feature = "test-state-root")]
+        #[cfg(any(test, feature = "test-state-root"))]
         {
             None
         }
-        #[cfg(not(feature = "test-state-root"))]
+        #[cfg(not(any(test, feature = "test-state-root")))]
         {
             Some(crate::app_dirs::data_dir().join("roots.json"))
         }
@@ -200,7 +200,7 @@ impl TopFolders {
     /// builds before it used, and the folders it had opened in place. With
     /// `DELU_HOME`, that folder alone (test runs touch nothing else).
     pub fn entries() -> (Vec<TopFolderEntry>, bool) {
-        #[cfg(feature = "test-state-root")]
+        #[cfg(any(test, feature = "test-state-root"))]
         {
             if let Some(v) = Self::read_list(&Self::list_file()) {
                 return (v, false);
@@ -216,7 +216,7 @@ impl TopFolders {
                 true,
             )
         }
-        #[cfg(not(feature = "test-state-root"))]
+        #[cfg(not(any(test, feature = "test-state-root")))]
         {
             // Several top-level folders in a test run: the list in its own file, `DELU_HOME` first when it is new.
             if std::env::var_os("DELU_FOLDERS").is_some() {
@@ -267,7 +267,7 @@ impl TopFolders {
     }
 
     /// The library and opened folders builds before top-level folders kept.
-    #[cfg(not(feature = "test-state-root"))]
+    #[cfg(not(any(test, feature = "test-state-root")))]
     fn from_legacy() -> Vec<TopFolderEntry> {
         let lib = Store::legacy_dir();
         let mut out = vec![];
@@ -1072,9 +1072,11 @@ mod tests {
     use crate::model::{Document, RichText};
 
     fn dir(name: &str) -> PathBuf {
-        let d = crate::vfs::temp_dir().join(format!("delu-tops-{name}-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&d).unwrap();
-        d
+        // one level down, under a name of its own: a test may move it or put folders beside it
+        let root = crate::test_dir::test_dir(&format!("delu-tops-{name}"));
+        let dir = root.join(root.file_name().expect("a named folder"));
+        crate::vfs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     fn doc(t: &str) -> Document {

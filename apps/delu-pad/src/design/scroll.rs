@@ -12,6 +12,7 @@
 use super::color;
 use gpui::*;
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 use web_time::Instant;
 
@@ -177,13 +178,41 @@ pub fn bar_alpha(sticky: bool, fade: f32) -> f32 {
     if sticky { 1. } else { fade }
 }
 
+/// The redraw a thumb is waiting for. Every paint of a moving or lingering thumb asks again, and
+/// a timer for each would draw the window as many times over: one that is due soon enough serves
+/// them all.
+#[derive(Default)]
+struct Wake(Rc<Cell<Option<Instant>>>);
+
+impl Wake {
+    /// Has the window drawn again in `wait`, or sooner if a redraw already pending comes first.
+    fn after(&self, wait: Duration, window: &mut Window, cx: &mut App) {
+        let due = crate::clock::now() + wait;
+        if self.0.get().is_some_and(|pending| pending <= due) {
+            return;
+        }
+        self.0.set(Some(due));
+        wake(self.0.clone(), due, window, cx, wait);
+    }
+}
+
 /// Draws the window again after `wait` (a paint can't ask for the next one: `refresh` is ignored
 /// while drawing), the view being painted too: a refresh alone reuses a view's last frame where the
 /// view hasn't changed, and the thumb, inside it, never stepped (the countdown's lists).
-fn wake(window: &mut Window, cx: &mut App, wait: Duration) {
+fn wake(
+    pending: Rc<Cell<Option<Instant>>>,
+    due: Instant,
+    window: &mut Window,
+    cx: &mut App,
+    wait: Duration,
+) {
     let (handle, view) = (window.window_handle(), window.current_view());
     cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
+        // before the redraw, whose paint asks for the next one
+        if pending.get() == Some(due) {
+            pending.set(None);
+        }
         let _ = handle.update(cx, |_, window, cx| redraw(view, window, cx));
     })
     .detach();
@@ -199,6 +228,7 @@ fn redraw(view: EntityId, _window: &mut Window, cx: &mut App) {
 #[derive(Default)]
 pub struct Tone {
     at: Cell<Option<(f32, Instant)>>,
+    wake: Wake,
 }
 
 impl Tone {
@@ -220,7 +250,7 @@ impl Tone {
         };
         self.at.set(Some((v, now)));
         if v != target {
-            wake(window, cx, Duration::from_millis(16));
+            self.wake.after(Duration::from_millis(16), window, cx);
         }
         v
     }
@@ -236,6 +266,7 @@ pub struct Fade {
     moved: Cell<Option<(f32, Option<Instant>)>>,
     /// The last time the thumb had cause to show.
     seen: Cell<Option<Instant>>,
+    wake: Wake,
 }
 
 impl Fade {
@@ -293,7 +324,7 @@ impl Fade {
             None
         };
         if let Some(wait) = wait {
-            wake(window, cx, wait);
+            self.wake.after(wait, window, cx);
         }
         a
     }
@@ -635,7 +666,67 @@ pub fn handle(key: &'static str) -> ScrollHandle {
 
 #[cfg(test)]
 mod tests {
-    use super::bar_alpha;
+    use super::{Fade, HIDE, bar_alpha};
+    use crate::design::motion;
+    use gpui::{Context, IntoElement, Render, TestAppContext, VisualTestContext, Window, div};
+    use std::time::Duration;
+
+    /// A box with a thumb: how often it was drawn, and how opaque the thumb was at the last draw.
+    #[derive(Default)]
+    struct Thumb {
+        fade: Fade,
+        offset: f32,
+        draws: usize,
+        shown: f32,
+    }
+
+    impl Render for Thumb {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.draws += 1;
+            self.shown = self.fade.step(false, self.offset, window, cx);
+            div()
+        }
+    }
+
+    /// Every paint of a moving thumb asks to be drawn again. They share one pending redraw, so
+    /// one step of the clock draws the box once, not once for every paint that asked; and the
+    /// thumb still comes, stays for `HIDE` and goes.
+    #[gpui::test]
+    fn the_paints_of_a_thumb_share_one_redraw(cx: &mut TestAppContext) {
+        crate::test_state::fresh(cx);
+        motion::set_test_level(Some(motion::Level::Gentle));
+        let (thumb, cx) = cx.add_window_view(|_, _| Thumb::default());
+        cx.run_until_parked();
+        for i in 1..=20 {
+            thumb.update(cx, |t, cx| {
+                t.offset = i as f32 * 10.;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        let draws = |cx: &mut VisualTestContext| thumb.read_with(cx, |t, _| t.draws);
+        let step = |cx: &mut VisualTestContext| {
+            crate::clock::advance(Duration::from_millis(16));
+            cx.run_until_parked();
+        };
+        let before = draws(cx);
+        step(cx);
+        assert_eq!(draws(cx) - before, 1, "one redraw for the twenty paints");
+        for _ in 0..20 {
+            step(cx);
+        }
+        assert_eq!(thumb.read_with(cx, |t, _| t.shown), 1., "shown while held");
+        for _ in 0..HIDE.as_millis() / 8 {
+            step(cx);
+        }
+        assert_eq!(thumb.read_with(cx, |t, _| t.shown), 0., "and then gone");
+        let before = draws(cx);
+        for _ in 0..20 {
+            step(cx);
+        }
+        assert_eq!(draws(cx), before, "nothing left to draw");
+        motion::set_test_level(None);
+    }
 
     /// F05: a sticky thumb is fully there at rest; a fading one follows the fade.
     #[test]

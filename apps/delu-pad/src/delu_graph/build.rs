@@ -1246,9 +1246,7 @@ pub(crate) mod tests {
     use delu_graph::GraphEngine;
 
     pub(crate) fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("delu-graph-{name}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        delu_doc::test_dir::test_dir(&format!("delu-graph-{name}"))
     }
 
     pub(crate) fn spec_for(
@@ -1354,8 +1352,6 @@ pub(crate) mod tests {
         let (ga, gb) = (built(&dir_a, &emb), built(&dir_b, &emb));
         assert_eq!(labels(&ga), labels(&gb));
         assert_eq!(shape(&ga.engine), shape(&gb.engine));
-        let _ = std::fs::remove_dir_all(&dir_a);
-        let _ = std::fs::remove_dir_all(&dir_b);
     }
 
     fn built(dir: &std::path::Path, emb: &Arc<dyn Embedder>) -> Built {
@@ -1434,7 +1430,6 @@ pub(crate) mod tests {
                 .collect()
         };
         assert!(idea_sim(&done.engine).is_subset(&idea_sim(&full.engine)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1491,7 +1486,6 @@ pub(crate) mod tests {
                 ..
             }
         ));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1531,7 +1525,6 @@ pub(crate) mod tests {
             panic!("update")
         };
         assert!(over.areas_refreshed && over.churn == 0);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1571,7 +1564,6 @@ pub(crate) mod tests {
                 .iter()
                 .any(|a| a.hub == hub && a.label.starts_with("Hub "))
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1616,7 +1608,6 @@ pub(crate) mod tests {
                 .unwrap_or(0)
                 >= 1
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// QA 31: a note renamed (or moved) and renamed back kept its text, but its confirmed and dismissed
@@ -1726,7 +1717,6 @@ pub(crate) mod tests {
             statuses(&first, "Essays/Talent.md", "Edwards.md")
         );
         assert_eq!(third.engine.decisions().iter().count(), 2);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// QA 31: the demo's areas laid out and packed: no two circles round an area's notes touch, so every ring can be
@@ -1786,7 +1776,6 @@ pub(crate) mod tests {
                 assert!(gap > 0., "areas {a} and {c} touch (gap {gap})");
             }
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A live-passage dismissal (passage basis) survives the lapse pass a build

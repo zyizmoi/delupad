@@ -38,11 +38,7 @@ fn tour_and_its_listing(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> (String, Vec<crate::store::Entry>, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "delu-reader-buttons-{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::create_dir_all(&dir).expect("library folder");
+    let dir = delu_doc::test_dir::test_dir("delu-reader-buttons");
     let id = crate::welcome::seed_tutorial(&dir)
         .expect("seeded")
         .expect("the tour's id");
@@ -68,7 +64,7 @@ fn listing_lands_after_the_note_opened(
 ) {
     let (ws, cx) = open(cx);
     draw(cx, &ws, (1440., 900.));
-    let (id, entries, dir) = tour_and_its_listing(&ws, cx);
+    let (id, entries, _) = tour_and_its_listing(&ws, cx);
     cx.update(|window, app| ws.update(app, |w, cx| w.open(&id, window, cx)));
     cx.run_until_parked();
     plain_frame(cx);
@@ -90,7 +86,6 @@ fn listing_lands_after_the_note_opened(
     plain_frame(cx);
     assert_buttons(cx, "for the first note once its listing landed");
     assert_eq!(popover_action(&ws, cx), Some(offers));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[gpui::test]
@@ -136,11 +131,7 @@ fn walking_the_getting_started_tour_keeps_the_buttons_on_the_first_note(cx: &mut
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     crate::buildinfo::set_ships_demo_for_test(Some(false));
     let (ws, cx) = open(cx);
-    let parent = std::env::temp_dir().join(format!(
-        "delu-reader-buttons-gs-{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::create_dir_all(&parent).expect("parent");
+    let parent = delu_doc::test_dir::test_dir("delu-reader-buttons-gs");
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.getting_started_seen = false, cx);
         w.gs_open_at(1, true, cx);
@@ -230,7 +221,7 @@ fn open_before_listing_with_row_state(
 fn a_note_opened_before_its_listing_gets_its_page_width_pin_and_reading_mode(
     cx: &mut TestAppContext,
 ) {
-    let (ws, cx, id, dir) = open_before_listing_with_row_state(cx);
+    let (ws, cx, id, _) = open_before_listing_with_row_state(cx);
     let (width, pinned, reading, markdown) = ws.read_with(cx, |w, app| {
         let e = w.editor.as_ref().expect("the editor").read(app);
         (e.page_width, e.cat_pinned, e.read_only, e.markdown)
@@ -243,12 +234,11 @@ fn a_note_opened_before_its_listing_gets_its_page_width_pin_and_reading_mode(
         "the note is a Markdown file, so its editor is a Markdown editor"
     );
     assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(id));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[gpui::test]
 fn a_note_opened_before_its_listing_gets_its_dates_and_visit_stamp(cx: &mut TestAppContext) {
-    let (ws, cx, id, dir) = open_before_listing_with_row_state(cx);
+    let (ws, cx, id, _) = open_before_listing_with_row_state(cx);
     let (modified, created, row_modified, row_created, opened) = ws.read_with(cx, |w, app| {
         let e = w.editor.as_ref().expect("the editor").read(app);
         let row = w.entries.iter().find(|r| r.id == id).expect("the row");
@@ -266,12 +256,11 @@ fn a_note_opened_before_its_listing_gets_its_dates_and_visit_stamp(cx: &mut Test
     );
     assert_eq!(created, row_created, "the created date is the row's");
     assert!(opened > 0, "the row carries the visit the open made");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[gpui::test]
 fn a_note_opened_before_its_listing_gets_its_sibling_pages(cx: &mut TestAppContext) {
-    let (ws, cx, id, dir) = open_before_listing_with_row_state(cx);
+    let (ws, cx, id, _) = open_before_listing_with_row_state(cx);
     let (pages, expected) = ws.read_with(cx, |w, app| {
         let mine = w.entries.iter().find(|r| r.id == id).expect("the row");
         let mut got: Vec<String> = w
@@ -298,7 +287,6 @@ fn a_note_opened_before_its_listing_gets_its_sibling_pages(cx: &mut TestAppConte
         "the library has pages beside the tour"
     );
     assert_eq!(pages, expected, "the page list a sub-pages block shows");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// What is derived from the listing on every frame (the crumb's folder, the sidebar's row for
@@ -309,7 +297,7 @@ fn a_note_opened_before_its_listing_gets_its_sibling_pages(cx: &mut TestAppConte
 fn the_crumb_sidebar_row_and_active_folder_follow_the_listing(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     draw(cx, &ws, (1440., 900.));
-    let (id, entries, dir) = tour_and_its_listing(&ws, cx);
+    let (id, entries, _) = tour_and_its_listing(&ws, cx);
     cx.update(|window, app| ws.update(app, |w, cx| w.open(&id, window, cx)));
     cx.run_until_parked();
     let (active, top) = ws.read_with(cx, |w, _| (w.store.active_top(), w.store.top_of(&id)));
@@ -345,7 +333,6 @@ fn the_crumb_sidebar_row_and_active_folder_follow_the_listing(cx: &mut TestAppCo
         "the crumb's folder"
     );
     assert!(tree_row, "the sidebar lists the open note's row ({row})");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A reply half-typed on one of Delu's cards: the words, the card and the keys are the writer's
@@ -531,7 +518,7 @@ fn typed_words_are_the_cards_draft_at_once(cx: &mut TestAppContext) {
 fn a_note_listed_by_another_path_first_is_still_bound(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     draw(cx, &ws, (390., 844.));
-    let (id, entries, dir) = tour_and_its_listing(&ws, cx);
+    let (id, entries, _) = tour_and_its_listing(&ws, cx);
     cx.update(|window, app| ws.update(app, |w, cx| w.open(&id, window, cx)));
     cx.run_until_parked();
     ws.update(cx, |w, _| {
@@ -541,7 +528,6 @@ fn a_note_listed_by_another_path_first_is_still_bound(cx: &mut TestAppContext) {
     cx.update(|window, app| ws.update(app, |w, cx| w.loaded(entries, window, cx)));
     cx.run_until_parked();
     assert!(ws.read_with(cx, |w, _| w.reader.path.is_some()));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A press of Check me on a page Delu does not have says why, in one line.
@@ -549,7 +535,7 @@ fn a_note_listed_by_another_path_first_is_still_bound(cx: &mut TestAppContext) {
 fn check_me_says_why_on_a_page_delu_does_not_have(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     draw(cx, &ws, (390., 844.));
-    let (id, entries, dir) = tour_and_its_listing(&ws, cx);
+    let (id, entries, _) = tour_and_its_listing(&ws, cx);
     cx.update(|window, app| ws.update(app, |w, cx| w.loaded(entries, window, cx)));
     let press = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         ws.update(cx, |w, cx| w.reader_check_me(cx));
@@ -562,7 +548,7 @@ fn check_me_says_why_on_a_page_delu_does_not_have(cx: &mut TestAppContext) {
     says(press(&ws, cx), "Open a note, then press Check me.");
 
     // a file opened from outside the folders
-    let outside = std::env::temp_dir().join(format!("{}.md", uuid::Uuid::new_v4().simple()));
+    let outside = delu_doc::test_dir::test_dir("delu-outside-note").join("outside.md");
     std::fs::write(&outside, "# Outside\n\nWords.\n").expect("a file outside");
     let local = ws.update(cx, |w, _| {
         let local = w.store.open_local(&outside).expect("opened");
@@ -593,6 +579,4 @@ fn check_me_says_why_on_a_page_delu_does_not_have(cx: &mut TestAppContext) {
     mock_bridge(&ws, cx);
     ws.update(cx, |w, _| w.reader.bridge = None);
     says(press(&ws, cx), "Delu could not start for this folder.");
-    let _ = std::fs::remove_file(outside);
-    let _ = std::fs::remove_dir_all(dir);
 }

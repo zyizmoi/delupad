@@ -4402,7 +4402,7 @@ mod tests {
 
     #[test]
     fn inline_attachments_export_links_and_copies_including_tables() {
-        let root = crate::vfs::temp_dir().join(format!("delu-export-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("delu-export");
         crate::vfs::create_dir_all(root.join("assets")).unwrap();
         crate::vfs::write(root.join("assets/report (1).pdf"), b"pdf").unwrap();
         let file = FileBlock {
@@ -4460,7 +4460,6 @@ mod tests {
         );
         assert!(plain.files.is_empty());
         assert!(!plain.text.contains("out.assets"));
-        crate::vfs::remove_dir_all(root).unwrap();
     }
 
     /// Obsidian's footnotes: `[^id]` reads as a footnote (drawn as a superscript), its
@@ -4546,7 +4545,7 @@ mod tests {
     /// it is written back byte for byte, resized it keeps the `|width` form.
     #[test]
     fn obsidian_picture_queries_and_widths() {
-        let root = crate::vfs::temp_dir().join(format!("fdl-query-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("fdl-query");
         let dir = root.join("matplotlib讲义/images");
         crate::vfs::create_dir_all(&dir).unwrap();
         crate::vfs::write(dir.join("fig1_charts.png"), b"png").unwrap();
@@ -4637,7 +4636,6 @@ mod tests {
             out,
             "<img src=\"matplotlib讲义/images/fig1_charts.png\" alt=\"b\" width=\"480\">\n"
         );
-        let _ = crate::vfs::remove_dir_all(&root);
     }
 
     /// Obsidian / GitHub callouts in a library file are 高亮块 with their colour and icon,
@@ -4859,7 +4857,7 @@ mod tests {
 
     #[test]
     fn clipboard_keeps_structure_equations_and_local_paths() {
-        let root = crate::vfs::temp_dir().join("delu-clip-root");
+        let root = crate::test_dir::test_dir("delu-clip-root");
         let mut eq = RichText::plain("e: ");
         eq.push(
             "\u{fffc}",
@@ -6947,7 +6945,7 @@ mod tests {
     /// in the vault's attachment folder, or by a name only one file has.
     #[test]
     fn wiki_embeds_become_pictures_when_the_file_is_there() {
-        let root = crate::vfs::temp_dir().join(format!("fdl-embed-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("fdl-embed");
         let notes = root.join("notes");
         for d in ["notes", ".obsidian", "files", "deep/er"] {
             crate::vfs::create_dir_all(root.join(d)).unwrap();
@@ -7017,14 +7015,13 @@ mod tests {
             matches!(&blocks[0].kind, BlockKind::Image { src, .. } if Path::new(src) == root.join("files/att.png")),
             "{blocks:?}"
         );
-        let _ = crate::vfs::remove_dir_all(&root);
     }
 
     /// A name several files have is the one with the shortest path, as in
     /// Obsidian; two equally short stay the text they were.
     #[test]
     fn wiki_embeds_take_the_shortest_path_of_a_shared_name() {
-        let root = crate::vfs::temp_dir().join(format!("fdl-shortest-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("fdl-shortest");
         let notes = root.join("notes");
         for d in ["notes", ".obsidian", "a/b/c", "d", "e"] {
             crate::vfs::create_dir_all(root.join(d)).unwrap();
@@ -7040,7 +7037,6 @@ mod tests {
             doc.blocks[0]
         );
         assert_eq!(doc.blocks[1].text.text, "![[tie.png]]");
-        let _ = crate::vfs::remove_dir_all(&root);
     }
 
     /// Read with `wiki` (as a library document is), the embeds are pictures;
@@ -7048,7 +7044,7 @@ mod tests {
     /// a block beside them changed. Another picture in one's place is `![](…)`.
     #[test]
     fn wiki_embeds_round_trip_in_place() {
-        let root = crate::vfs::temp_dir().join(format!("fdl-embed-rt-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("fdl-embed-rt");
         let notes = root.join("notes");
         for d in ["notes", ".obsidian", "files"] {
             crate::vfs::create_dir_all(root.join(d)).unwrap();
@@ -7139,7 +7135,6 @@ mod tests {
             "{out}"
         );
         assert_relative(&out);
-        let _ = crate::vfs::remove_dir_all(&root);
     }
 
     /// No picture in `out` is an absolute path: no drive (`C:`), no leading `/` or `\\`.
@@ -7166,7 +7161,7 @@ mod tests {
     /// on any platform with `/`. A local file (`base`) the same way.
     #[test]
     fn in_place_pictures_are_relative_to_the_file() {
-        let root = crate::vfs::temp_dir().join(format!("fdl-relative-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("fdl-relative");
         let notes = root.join("notes");
         for d in ["notes/pics", "files", "far/away"] {
             crate::vfs::create_dir_all(root.join(d)).unwrap();
@@ -7237,14 +7232,13 @@ mod tests {
             "![](../files/b.png)\n"
         );
         assert!(srcs.iter().all(|p| p.fs_is_file()));
-        let _ = crate::vfs::remove_dir_all(&root);
     }
 
     /// #469: a note written on Windows names its pictures with `\\` (alone or with `/`): read on
     /// any system, from the file's folder (a library note) or `base` (an import), each is the file.
     #[test]
     fn windows_separators_in_a_picture_reach_the_file() {
-        let root = crate::vfs::temp_dir().join(format!("fdl-backslash-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("fdl-backslash");
         crate::vfs::create_dir_all(root.join("pics/sub")).unwrap();
         for f in ["pics/a.png", "pics/sub/b c.png"] {
             crate::vfs::write(root.join(f), b"png").unwrap();
@@ -7268,7 +7262,6 @@ mod tests {
         resolve_present(&mut here.blocks, &root);
         assert_eq!(srcs(&here), want);
         assert_eq!(srcs(&parse_file(text, "t", Some(&root))), want);
-        let _ = crate::vfs::remove_dir_all(&root);
     }
 
     /// A vault may keep its pictures in a hidden folder (`.attachments`) and
@@ -7277,7 +7270,7 @@ mod tests {
     /// library's own folders are still not the vault's.
     #[test]
     fn wiki_embeds_reach_pictures_in_a_hidden_attachment_folder() {
-        let root = crate::vfs::temp_dir().join(format!("fdl-hidden-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("fdl-hidden");
         let notes = root.join("notes");
         for d in [
             "notes",
@@ -7341,7 +7334,6 @@ mod tests {
                 "![[app.png]]"
             ]
         );
-        let _ = crate::vfs::remove_dir_all(&root);
     }
 
     /// Obsidian's `[[page]]`, `[[page|alias]]` and `[[page#heading]]` read as
@@ -7509,7 +7501,7 @@ mod tests {
     /// path picks among same names; a missing page is nothing.
     #[test]
     fn wiki_links_resolve_like_obsidian() {
-        let v = crate::vfs::temp_dir().join(format!("fdl-wiki-{}", uuid::Uuid::new_v4()));
+        let v = crate::test_dir::test_dir("fdl-wiki");
         for f in [
             "Top.md",
             "notes/Page.md",
@@ -7567,14 +7559,13 @@ mod tests {
             resolve_wiki("Page", &from, &v),
             Some(v.join("notes/Page.md"))
         );
-        let _ = crate::vfs::remove_dir_all(&v);
     }
 
     /// Where links are looked up: the vault, a mounted folder, an imported
     /// vault's top folder in the library, else the page's folder.
     #[test]
     fn attachments_follow_the_vaults_settings() {
-        let v = crate::vfs::temp_dir().join(format!("fdl-attach-{}", uuid::Uuid::new_v4()));
+        let v = crate::test_dir::test_dir("fdl-attach");
         let dir = v.join("notes");
         for d in [".obsidian", "notes", "a", "b"] {
             crate::vfs::create_dir_all(v.join(d)).unwrap();
@@ -7619,12 +7610,11 @@ mod tests {
             md.picture("../a/x.png", &dir, Some(200.)),
             "![|200](../a/x.png)"
         );
-        let _ = crate::vfs::remove_dir_all(&v);
     }
 
     #[test]
     fn wiki_vault_is_the_nearest_sensible_root() {
-        let t = crate::vfs::temp_dir().join(format!("fdl-vault-{}", uuid::Uuid::new_v4()));
+        let t = crate::test_dir::test_dir("fdl-vault");
         for d in [
             "obs/.obsidian",
             "obs/sub",
@@ -7653,7 +7643,6 @@ mod tests {
             wiki_vault(&t.join("loose/x.md"), Some(&lib), &mounts),
             t.join("loose")
         );
-        let _ = crate::vfs::remove_dir_all(&t);
     }
     #[test]
     fn code_fences_outlast_the_code() {

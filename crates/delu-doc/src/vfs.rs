@@ -1328,8 +1328,7 @@ mod private_tests {
 
     #[test]
     fn private_writes_are_owner_only_and_replace_loose_files() {
-        let dir = std::env::temp_dir().join(format!("delu-vfs-private-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::test_dir("delu-vfs-private");
         let sub = dir.join("a/b");
         create_private_dir_all(&sub).expect("dirs");
         let mode =
@@ -1346,7 +1345,6 @@ mod private_tests {
             1,
             "no temp file left"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -1357,9 +1355,7 @@ mod rename_new_tests {
     /// C04-13: a name taken after it was found free is never replaced, for files and folders.
     #[test]
     fn rename_new_never_replaces() {
-        let dir = std::env::temp_dir().join(format!("delu-vfs-rename-new-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = crate::test_dir::test_dir("delu-vfs-rename-new");
         let (a, b, c) = (dir.join("a.md"), dir.join("b.md"), dir.join("c.md"));
         std::fs::write(&a, "a").expect("a");
         std::fs::write(&b, "b").expect("b");
@@ -1375,6 +1371,5 @@ mod rename_new_tests {
         std::fs::create_dir_all(e.join("y")).expect("e");
         assert!(rename_new(&d, &e).is_err());
         assert!(e.join("y").is_dir() && d.join("x").is_dir());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

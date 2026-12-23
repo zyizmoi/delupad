@@ -239,9 +239,7 @@ mod tests {
     use crate::delu_reader::bridge::drive;
 
     pub(crate) fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("delu-graph-{name}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        delu_doc::test_dir::test_dir(&format!("delu-graph-{name}"))
     }
 
     #[test]
@@ -282,7 +280,6 @@ mod tests {
             Err(PortError::AlreadyExists(_))
         ));
         drive(v.remove(&to)).unwrap().unwrap();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(unix)]
@@ -304,6 +301,5 @@ mod tests {
                 .is_symlink(),
             "the link itself is still a link"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

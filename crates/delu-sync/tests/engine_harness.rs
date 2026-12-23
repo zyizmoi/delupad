@@ -74,6 +74,9 @@ struct FakeServer {
     /// A dishonest server: these are left out of the change feed, and still
     /// answered by id.
     hidden_rows: Vec<BlobId>,
+    /// A dishonest server: what a read of one of these by id is answered with,
+    /// `None` for not there.
+    served: Vec<(BlobId, Option<Vec<u8>>)>,
     /// Run once on the store just before the next removal reaches it.
     before_removal: Option<Hook>,
     /// Run once on the store just after the next reply with key records.
@@ -298,6 +301,25 @@ impl HttpClient for FakeHttp {
             if method_is_removal && let Some(hook) = guard.before_removal.take() {
                 hook(&mut guard.store);
             }
+            if method == "GET"
+                && let Some((_, bytes)) = guard
+                    .served
+                    .iter()
+                    .find(|(blob, _)| path.ends_with(&format!("/blobs/{blob}")))
+            {
+                return Ok(match bytes {
+                    Some(bytes) => HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: bytes.clone(),
+                    },
+                    None => HttpResponse {
+                        status: 404,
+                        headers: vec![],
+                        body: br#"{"error":{"code":"not_found","message":"Not found."}}"#.to_vec(),
+                    },
+                });
+            }
             let records_read = method == "GET" && path.contains("/epochs?");
             let device = request
                 .headers
@@ -454,6 +476,7 @@ impl Harness {
             refuse_removals: false,
             shown_records: None,
             hidden_rows: Vec::new(),
+            served: Vec::new(),
             shown_recovery: None,
             shown_wrap_key: None,
             old_server: false,

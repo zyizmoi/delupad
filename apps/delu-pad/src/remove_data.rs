@@ -428,20 +428,13 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    /// A temp folder removed when the test ends.
+    /// A test folder, and what fills it.
     struct Temp(PathBuf);
 
     impl Temp {
         fn new(name: &str) -> Self {
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let dir =
-                std::env::temp_dir().join(format!("delu-remove-{}-{name}-{n}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = delu_doc::test_dir::test_dir(&format!("delu-remove-{name}"));
             Self(dir)
         }
         fn path(&self) -> &Path {
@@ -459,12 +452,6 @@ mod tests {
             }
             std::fs::write(&p, b"x").unwrap();
             p
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

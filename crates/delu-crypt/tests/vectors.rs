@@ -6,8 +6,8 @@
 //! (§7), never silently. Reproduce by re-running the same fixed inputs.
 
 use delu_crypt::{
-    BlobId, CHANGE_TRAILER_LEN, ChangeRef, HistoryRoot, JoinPayload, KeyRecord, Kind, ManualPake,
-    PairContext, PairingId, Recipient, RecoveryKey, Spake2Pake, VaultId, VaultKey, WrapPayload,
+    BlobId, CHANGE_TRAILER_LEN, HistoryRoot, JoinPayload, KeyRecord, Kind, ManualPake, PairContext,
+    PairingId, Recipient, RecoveryKey, Spake2Pake, VaultId, VaultKey, WrapPayload,
     adopt_rotated_key, canonical_request, content_hash, device_fingerprint,
     device_fingerprint_text, enrol_public_bytes, generate_signing_key, generate_wrap_secret,
     manual_pair_key, nonce_text, open, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
@@ -46,7 +46,7 @@ const REQ_PUB: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333d
 const CHANGE_HASH: &str = "da67c04999c810e3f323315412505b65ce5b363304964f7fc5ffc6eb65bb44be";
 const CHANGE_TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7ca9fa78984f98abb0c4ac3dc23954128a717f6839e504ad96b74b97175543b95b33cbbda388308903f3aed2267677a8489256944610da884a668a0dde59ab0800";
 const WRAP_KEY_SIGNATURE: &str = "a2dcdd86f3a122474697afe0fb968240a73c9d889fc65e9bb28d88c84ca2162af4c880e07fdc9b73159b5181cfc5260933bf281e5571a466b7ecde4f1308f507";
-const RECORD_SHA256: &str = "ee684c9f109cac3b990ebb6f75d7b2fa167a14f89dc7157d3930b74384736d4a";
+const RECORD_SHA256: &str = "1ba5dcd709c502d9bd432620ca2fb7fc8896b46ef7edd78cf03cd9d153876a72";
 
 #[test]
 fn envelope_vector() {
@@ -435,20 +435,15 @@ fn key_record_vector() {
         2,
         [6; 32],
         &wrap_public_bytes(&recovery),
-        Some(HistoryRoot {
+        HistoryRoot {
             blob_id: BlobId::from_bytes([11; 16]),
             hash: [12; 32],
-        }),
+        },
         &[Recipient {
             fingerprint: [7; 16],
             x25519_public: wrap_public_bytes(&stays),
         }],
         &[[8; 16]],
-        &[ChangeRef {
-            signer: [8; 16],
-            blob_id: BlobId::from_bytes([9; 16]),
-            hash: [10; 32],
-        }],
     )
     .unwrap();
     // Version 2, epoch 2, the signer, then the record before.
@@ -458,9 +453,8 @@ fn key_record_vector() {
     let parsed = KeyRecord::parse(&record).unwrap();
     assert!(parsed.signed_by(vault, &[signing_public_bytes(&signer)]));
     assert!(parsed.confirmed_by(vault, &VaultKey::from_bytes([2; 32])));
-    assert_eq!(parsed.tips()[0].hash, [10; 32]);
     assert_eq!(parsed.previous(), &[6; 32]);
-    assert_eq!(parsed.root().map(|root| root.hash), Some([12; 32]));
+    assert_eq!(parsed.root().hash, [12; 32]);
 }
 
 #[test]

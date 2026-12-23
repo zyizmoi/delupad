@@ -7316,8 +7316,7 @@ mod set_aside_tests {
     /// A06-02: a file that does not parse is kept as `.bad`, not left to be overwritten.
     #[test]
     fn a_file_that_does_not_parse_is_set_aside() {
-        let dir = std::env::temp_dir().join(format!("delu-set-aside-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-set-aside");
         let p = dir.join("shortcuts.json");
         let bad = dir.join("shortcuts.json.bad");
         let _ = std::fs::remove_file(&bad);
@@ -7330,7 +7329,6 @@ mod set_aside_tests {
         assert_eq!(read_json_or_set_aside::<BTreeMap<String, String>>(&p), None);
         assert!(!p.exists(), "the broken file moved");
         assert_eq!(std::fs::read(&bad).unwrap(), br#"{"a":"cmd-k""#);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A06-02: a provider this build does not know (a newer build's) keeps the rest of the file.

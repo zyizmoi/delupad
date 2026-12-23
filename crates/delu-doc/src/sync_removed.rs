@@ -444,9 +444,7 @@ mod tests {
         String,
         VanishedHint,
     ) {
-        let root =
-            crate::vfs::temp_dir().join(format!("delu-sync-removed-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&root).unwrap();
+        let root = crate::test_dir::test_dir("delu-sync-removed");
         std::fs::write(root.join("Plan.md"), body).unwrap();
         let mut store = crate::store::Store::open_library(root.clone()).unwrap();
         let _ = store.list();
@@ -480,7 +478,6 @@ mod tests {
             "# Plan\n\nMine.\n"
         );
         assert_eq!(crate::versions::list(&internal, &id, false).len(), 1);
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -497,7 +494,6 @@ mod tests {
         let internal = root.join(crate::store::INTERNAL);
         assert!(!crate::versions::list(&internal, &live, false).is_empty());
         assert!(crate::versions::list(&internal, &id, true).is_empty());
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -521,7 +517,6 @@ mod tests {
         );
         let internal = root.join(crate::store::INTERNAL);
         assert!(!crate::versions::list(&internal, &id, false).is_empty());
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -538,7 +533,6 @@ mod tests {
         let _ = store.list();
         assert!(!store.ids_at("New.md").is_empty(), "the new note is live");
         assert!(store.ids_at("Plan.md").is_empty());
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -563,7 +557,6 @@ mod tests {
         );
         let _ = store.list();
         assert!(!store.ids_at("A.md").is_empty() && !store.ids_at("B.md").is_empty());
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -582,7 +575,6 @@ mod tests {
             .unwrap();
         assert_eq!(second, RemovedReport::default(), "second pass is a no-op");
         assert_eq!(std::fs::read(&trash_file).unwrap(), bytes_before);
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -647,13 +639,11 @@ mod tests {
             .finish_sync_removed(&[hint_a], crate::time::now_ms())
             .unwrap();
         assert_eq!(report.trashed, vec![(id_a.clone(), "Plan.md".to_string())]);
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn folder_delete_trashes_children_not_the_folder() {
-        let root =
-            crate::vfs::temp_dir().join(format!("delu-sync-removed-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("delu-sync-removed");
         crate::vfs::create_dir_all(root.join("Sub")).unwrap();
         std::fs::write(root.join("Sub/Plan.md"), b"# Plan\n").unwrap();
         let mut store = crate::store::Store::open_library(root.clone()).unwrap();
@@ -687,16 +677,12 @@ mod tests {
             trash.iter().all(|t| t.id != folder_id),
             "the folder itself is never trashed"
         );
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn local_file_is_never_trashed_by_the_pass() {
-        let root =
-            crate::vfs::temp_dir().join(format!("delu-sync-removed-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&root).unwrap();
-        let outside =
-            crate::vfs::temp_dir().join(format!("delu-outside-{}.md", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("delu-sync-removed");
+        let outside = crate::test_dir::test_dir("delu-outside").join("outside.md");
         std::fs::write(&outside, b"# Outside\n").unwrap();
         let mut store = crate::store::Store::open_library(root.clone()).unwrap();
         let _ = store.list();
@@ -707,7 +693,6 @@ mod tests {
             .unwrap();
         assert_eq!(report, RemovedReport::default());
         assert!(store.list_trash().iter().all(|t| t.id != local_id));
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -733,14 +718,12 @@ mod tests {
             !crate::versions::list(&internal, &id, false).is_empty(),
             "History followed the recreated note"
         );
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn flat_library_pass_is_out_of_scope() {
         // D3: pre-v5 (flat) libraries keep snapshot-only behaviour.
-        let root =
-            crate::vfs::temp_dir().join(format!("delu-sync-removed-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("delu-sync-removed");
         crate::vfs::create_dir_all(root.join("docs")).unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         std::fs::write(root.join("docs").join(format!("{id}.md")), b"# Hi\n").unwrap();
@@ -760,7 +743,6 @@ mod tests {
             .finish_sync_removed(&[hint], crate::time::now_ms())
             .unwrap();
         assert_eq!(report, RemovedReport::default());
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -779,7 +761,6 @@ mod tests {
         assert!(store.list_trash().is_empty());
         let _ = store.list();
         assert_eq!(store.ids_at("plan.md"), vec![id]);
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -791,9 +772,7 @@ mod tests {
         // hints: nothing is trashed, History stays put, and when the
         // files return the notes are live under the same ids with
         // their History intact (never live-and-trashed).
-        let root =
-            crate::vfs::temp_dir().join(format!("delu-sync-removed-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&root).unwrap();
+        let root = crate::test_dir::test_dir("delu-sync-removed");
         let internal = root.join(crate::store::INTERNAL);
         let mut ids = vec![];
         let mut bodies = vec![];
@@ -856,6 +835,5 @@ mod tests {
             assert!(!crate::versions::list(&internal, id, false).is_empty());
         }
         assert!(store.list_trash().is_empty());
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 }
