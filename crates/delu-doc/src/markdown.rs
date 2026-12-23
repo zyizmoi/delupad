@@ -3579,22 +3579,16 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
                     .join(crate::paste::MATH_GAP)
             }
             None => match &m.inline {
-                Some(Inline {
-                    kind: InlineKind::Footnote(id),
-                    ..
-                }) => t.text[r].chars().map(|_| format!("[^{id}]")).collect(),
-                Some(Inline {
-                    kind: InlineKind::File(f),
-                    ..
-                }) => t.text[r].chars().map(|_| f.name.clone()).collect(),
                 Some(obj) => {
                     // An 打开超链接 button exports as a link.
-                    let (text, link) = crate::docxml::raw_summary(&obj.xml);
                     // (its words written as a link's, not as words with brackets in them)
-                    button = link.filter(|l| {
-                        matches!(obj.kind, InlineKind::Button(_)) && crate::paste::link_ok(l)
-                    });
-                    t.text[r].chars().map(|_| text.clone()).collect()
+                    if matches!(obj.kind, InlineKind::Button(_)) {
+                        button = crate::docxml::raw_summary(&obj.xml)
+                            .1
+                            .filter(|l| crate::paste::link_ok(l));
+                    }
+                    let words = chip_words(obj);
+                    t.text[r].chars().map(|_| words.as_str()).collect()
                 }
                 None => t.text[r].to_string(),
             },
@@ -3857,13 +3851,30 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
     out.replace('\n', br)
 }
 
-/// `t` as words with no styles, for where a chip cannot be (a code block): the text as it is,
-/// and each link, formula, date, file, mention and footnote as a Markdown file holds it, so
-/// nothing it says is lost. `files` gives the address of a file card or a mention.
-pub(crate) fn plain_words(
-    t: &RichText,
-    files: &mut impl FnMut(&InlineKind) -> Option<String>,
-) -> String {
+/// How [`plain_words`] writes a chip and a link.
+pub(crate) enum Spelled<'a> {
+    /// As the note's Markdown file holds it, so nothing it says is lost (a code block holds it
+    /// so). The closure gives the address of a file card or a mention.
+    Held(&'a mut dyn FnMut(&InlineKind) -> Option<String>),
+    /// As a person reads it, for another app: what each chip shows and a link's words, with no
+    /// address and no marks. The closure gives the title a page has now.
+    Read(&'a dyn Fn(&str) -> Option<String>),
+}
+
+/// What a chip itself says, with nothing around it.
+fn chip_words(obj: &Inline) -> String {
+    match &obj.kind {
+        InlineKind::Equation(src) => src.clone(),
+        InlineKind::Footnote(id) => format!("[^{id}]"),
+        InlineKind::File(f) => f.name.clone(),
+        _ => crate::docxml::raw_summary(&obj.xml).0,
+    }
+}
+
+/// `t` as words with no styles, for where a chip cannot be (a code block, plain text on the
+/// clipboard): the text as it is, and each link, formula, date, file, mention and footnote in
+/// words, `spelled` one way or the other.
+pub(crate) fn plain_words(t: &RichText, mut spelled: Spelled) -> String {
     let mut groups: Vec<(Marks, RichText)> = vec![];
     for (r, m) in t.spans() {
         let kept = Marks {
@@ -3886,36 +3897,57 @@ pub(crate) fn plain_words(
             out.push_str(&part.text);
             continue;
         }
-        // (a mention read from a file that names a page the library does not have)
-        let href = marks
-            .inline
-            .as_ref()
-            .and_then(|i| crate::docxml::doc_link_href(&i.xml));
-        let mut words = inline(&part, "\n", &mut |k| href.clone().or_else(|| files(k)));
+        let mut words = match &mut spelled {
+            Spelled::Held(files) => {
+                // (a mention read from a file that names a page the library does not have)
+                let href = marks
+                    .inline
+                    .as_ref()
+                    .and_then(|i| crate::docxml::doc_link_href(&i.xml));
+                inline(&part, "\n", &mut |k| href.clone().or_else(|| files(k)))
+            }
+            Spelled::Read(title) => match &marks.inline {
+                // A link is its words.
+                None => part.text.clone(),
+                Some(obj) => {
+                    let one = match &obj.kind {
+                        InlineKind::DocLink(l) => title(&l.id).unwrap_or_else(|| l.title.clone()),
+                        _ => chip_words(obj),
+                    };
+                    part.text.chars().map(|_| one.as_str()).collect()
+                }
+            },
+        };
         match marks.inline.as_ref().map(|i| &i.kind) {
             // Nothing to show, yet something is held.
             Some(InlineKind::Reminder(r)) if words.is_empty() => words = r.label(" "),
             Some(InlineKind::Button(b)) if words.is_empty() => words.clone_from(&b.src),
             // An address a Markdown file leaves out is written all the same.
-            Some(InlineKind::Button(b)) if !b.src.is_empty() && !crate::paste::link_ok(&b.src) => {
+            Some(InlineKind::Button(b))
+                if matches!(spelled, Spelled::Held(_))
+                    && !b.src.is_empty()
+                    && !crate::paste::link_ok(&b.src) =>
+            {
                 words = format!("[{words}]({})", b.src);
             }
             _ => {}
         }
         // (nor does it write one around a formula or a chip with an address of its own)
-        if let Some(url) = marks.link.as_ref().filter(|url| {
-            matches!(
-                marks.inline.as_ref().map(|i| &i.kind),
-                Some(
-                    InlineKind::Equation(_)
-                        | InlineKind::File(_)
-                        | InlineKind::DocLink(_)
-                        | InlineKind::Button(_)
-                )
-            ) || !(crate::paste::link_ok(url)
-                || crate::paste::relative_link(url)
-                || url.starts_with("delu-wiki:"))
-        }) {
+        if matches!(spelled, Spelled::Held(_))
+            && let Some(url) = marks.link.as_ref().filter(|url| {
+                matches!(
+                    marks.inline.as_ref().map(|i| &i.kind),
+                    Some(
+                        InlineKind::Equation(_)
+                            | InlineKind::File(_)
+                            | InlineKind::DocLink(_)
+                            | InlineKind::Button(_)
+                    )
+                ) || !(crate::paste::link_ok(url)
+                    || crate::paste::relative_link(url)
+                    || url.starts_with("delu-wiki:"))
+            })
+        {
             words = format!("[{words}]({url})");
         }
         out.push_str(&words);

@@ -64,6 +64,9 @@ pub struct Register {
     pub text: String,
     pub blocks: Vec<Block>,
     pub linewise: bool,
+    /// Lines out of a paragraph (Shift+Return), not the whole of it: `blocks` is one paragraph
+    /// holding just their words, to go back as lines.
+    pub part: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1316,17 +1319,27 @@ impl VimState {
     fn yank(&mut self, core: &mut Core, a: Pos, b: Pos, linewise: bool) {
         core.sel = Selection { anchor: a, head: b };
         let text = core.selected_text();
+        let mut part = false;
         let blocks = if !linewise || a.block != b.block {
             core.selected_blocks_content()
         } else if is_full_block_span(core, a, b) {
             core.block(a.block).cloned().into_iter().collect()
         } else {
-            vec![]
+            part = true;
+            let words = core.text_of(a.block).map(|t| {
+                let lines = t.slice(a.offset..b.offset);
+                lines.slice(0..lines.text.trim_end_matches('\n').len())
+            });
+            words
+                .map(|w| Block::new(BlockKind::Text, w))
+                .into_iter()
+                .collect()
         };
         self.register = Register {
             text,
             blocks,
             linewise,
+            part,
         };
     }
 
@@ -1475,6 +1488,7 @@ impl VimState {
                             text: txt,
                             blocks: vec![],
                             linewise: true,
+                            part: false,
                         };
                         if op == Operator::Yank {
                             return false;
@@ -1491,6 +1505,7 @@ impl VimState {
                             text: b.text.plain_text(),
                             blocks: vec![b],
                             linewise: true,
+                            part: false,
                         };
                     }
                     if op == Operator::Yank {
@@ -1530,6 +1545,7 @@ impl VimState {
                         text: String::new(),
                         blocks: vec![b],
                         linewise: true,
+                        part: false,
                     };
                 }
                 delete_single_block_safely(core, h.block);
@@ -1660,7 +1676,10 @@ impl VimState {
                 DropPlace::Before
             };
             // (from the title they go in before the first block, code or not: nothing joins it)
-            if !self.register.blocks.is_empty() && (h.block == TITLE || !core.is_code(target)) {
+            if !self.register.part
+                && !self.register.blocks.is_empty()
+                && (h.block == TITLE || !core.is_code(target))
+            {
                 let mut blocks: Vec<Block> = (0..n)
                     .flat_map(|_| self.register.blocks.iter().map(|b| b.fresh_ids()))
                     .collect();
@@ -1674,31 +1693,51 @@ impl VimState {
                 core.sel = Selection::caret(first_non_blank(core, Pos::new(first_id, 0)));
                 return true;
             }
-            let mut line = self.register.text.trim_end_matches('\n').to_owned();
+            // Lines out of a paragraph keep their chips and marks.
+            let mut line = match self.register.blocks.first() {
+                Some(b) if self.register.part => b.text.clone(),
+                _ => RichText::plain(self.register.text.trim_end_matches('\n')),
+            };
             let mut kept = vec![];
             // Into code the lines go as a paste writes them there, chips and links as words.
             if core.is_code(target) && !self.register.blocks.is_empty() {
-                (line, kept) = core.code_lines_of(&self.register.blocks);
+                let (words, blocks) = core.code_lines_of(&self.register.blocks);
+                (line, kept) = (RichText::plain(words), blocks);
             }
-            let Some(t) = core.text_of(target) else {
-                return false;
-            };
-            if h.block == TITLE || (!core.is_code(target) && !t.text.contains('\n')) {
-                let blocks: Vec<Block> = (0..n).map(|_| Block::text(&line)).collect();
+            // A paragraph of their own from the title, beside a paragraph of one line, or beside
+            // a picture or divider; inside any other, lines of it.
+            let own = h.block == TITLE
+                || core
+                    .text_of(target)
+                    .is_none_or(|t| !core.is_code(target) && !t.text.contains('\n'));
+            if own {
+                let blocks: Vec<Block> = (0..n)
+                    .map(|_| Block::new(BlockKind::Text, line.clone()))
+                    .collect();
                 let id = blocks[0].id;
                 core.insert_blocks_at(blocks, target, place);
                 core.sel = Selection::caret(Pos::new(id, 0));
                 return true;
             }
-            let (ls, le) = line_bounds(&t.text, h.offset);
-            core.checkpoint(EditKind::Other);
-            let at = if after {
-                core.replace_in_block(target, le..le, &format!("\n{line}").repeat(n));
-                le + 1
-            } else {
-                core.replace_in_block(target, ls..ls, &format!("{line}\n").repeat(n));
-                ls
+            let Some(t) = core.text_of(target) else {
+                return false;
             };
+            let (ls, le) = line_bounds(&t.text, h.offset);
+            // Inside the paragraph, as lines of it, pasted as ⌘V pastes words.
+            let newline = RichText::plain("\n");
+            let mut lines = RichText::default();
+            for _ in 0..n {
+                let (first, second) = if after {
+                    (&newline, &line)
+                } else {
+                    (&line, &newline)
+                };
+                lines.append(first);
+                lines.append(second);
+            }
+            core.sel = Selection::caret(Pos::new(target, if after { le } else { ls }));
+            core.paste_blocks(vec![Block::new(BlockKind::Text, lines)]);
+            let at = if after { le + 1 } else { ls };
             for b in kept.iter().rev() {
                 core.insert_after(target, b.fresh_ids());
             }

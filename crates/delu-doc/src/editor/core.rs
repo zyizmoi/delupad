@@ -713,6 +713,9 @@ fn covers(outer: &[Seg], inner: &[Seg]) -> bool {
 /// See [`Core::address_of`].
 pub type AddressOf = std::rc::Rc<dyn Fn(&InlineKind) -> Option<String>>;
 
+/// See [`Core::title_of`].
+pub type TitleOf = std::rc::Rc<dyn Fn(&str) -> Option<String>>;
+
 #[derive(Clone)]
 pub struct Core {
     pub doc: Document,
@@ -769,6 +772,9 @@ pub struct Core {
     /// The address the note's file writes for a file card or a mention. Set by the view,
     /// which has the library; without it a file is named by its path as held.
     pub address_of: Option<AddressOf>,
+    /// The title a mentioned page has now, by its id, as its chip shows it. Set by the view;
+    /// without it a mention is named by its title as held.
+    pub title_of: Option<TitleOf>,
     /// The note is a Markdown file, which cannot keep heading numbers: a number typed on a
     /// heading stays text.
     pub markdown_file: bool,
@@ -1016,6 +1022,7 @@ impl Core {
             backspace_to_title: false,
             anchored: Vec::new(),
             address_of: None,
+            title_of: None,
             markdown_file: false,
             split_seam: None,
             typed_in_equation: None,
@@ -1799,8 +1806,7 @@ impl Core {
             if !out.is_empty() {
                 out.push('\n');
             }
-            // Equations as their LaTeX source (#69): copied text keeps them.
-            out.push_str(&t.slice(a.min(b)..b).plain_text());
+            out.push_str(&self.read_words(&t.slice(a.min(b)..b)));
         }
         if self.clash_maybe.get() {
             strip_clash_tokens(&out)
@@ -1809,11 +1815,21 @@ impl Core {
         }
     }
 
+    /// `t` as the clipboard's plain text holds it: what each chip shows and each link's words
+    /// (a formula as its LaTeX source, #69), with no marks.
+    fn read_words(&self, t: &RichText) -> String {
+        if !t.text.contains('\u{fffc}') {
+            return t.text.clone();
+        }
+        let title = |id: &str| self.title_of.as_ref().and_then(|f| f(id));
+        crate::markdown::plain_words(t, crate::markdown::Spelled::Read(&title))
+    }
+
     /// What ⌘C copies: the text for the clipboard and the blocks (for the
     /// DocxXML and HTML beside it); None with nothing selected. The text is
     /// the user's text as written, no Markdown marks (「复制为 Markdown」 is
     /// its own command): whole blocks and cells as the document's plain text,
-    /// a selection inside the text as it reads.
+    /// a selection inside the text as it reads, chips in words either way.
     /// A caret on a picture or other textless block selects it (`atomic_selected`): ⌘C copies
     /// it and ⌘X removes it.
     pub fn caret_on_atomic(&self) -> bool {
@@ -1856,7 +1872,7 @@ impl Core {
                 blocks: blocks.clone(),
                 ..Default::default()
             }
-            .plain_text()
+            .text_with(&|t| self.read_words(t))
         } else if self.sel.is_collapsed() {
             return None;
         } else {
@@ -1891,10 +1907,10 @@ impl Core {
             ) && b.text.is_empty()
                 && b.children.iter().all(blank)
         }
-        // No clone for the text: `plain_text` walks blocks only (the title is never
+        // No clone for the text: it walks blocks only (the title is never
         // in it), so the document itself reads directly; the one clone returned is
         // the payload's.
-        let text = strip_clash_tokens(&self.doc.plain_text());
+        let text = strip_clash_tokens(&self.doc.text_with(&|t| self.read_words(t)));
         if text.trim().is_empty() && self.doc.blocks.iter().all(blank) {
             return None;
         }
@@ -1908,8 +1924,7 @@ impl Core {
         if s.block == e.block {
             return self
                 .text_of(s.block)
-                .and_then(|t| t.text.get(s.offset..e.offset))
-                .map(str::to_string)
+                .map(|t| self.read_words(&t.slice(s.offset..e.offset)))
                 .unwrap_or_default();
         }
         let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
@@ -1930,11 +1945,7 @@ impl Core {
             if wrote {
                 out.push('\n');
             }
-            out.push_str(
-                t.text
-                    .get(a.min(t.len())..b.min(t.len()))
-                    .unwrap_or_default(),
-            );
+            out.push_str(&self.read_words(&t.slice(a.min(t.len())..b.min(t.len()))));
             wrote = true;
         }
         out
@@ -6847,7 +6858,8 @@ impl Core {
     /// `t` as a code block holds it: words only, with what each chip and link says written
     /// out ([`crate::markdown::plain_words`]).
     fn code_words(&self, t: &RichText) -> String {
-        crate::markdown::plain_words(t, &mut |k| self.address(k))
+        let mut address = |k: &InlineKind| self.address(k);
+        crate::markdown::plain_words(t, crate::markdown::Spelled::Held(&mut address))
     }
 
     fn address(&self, k: &InlineKind) -> Option<String> {
@@ -12085,6 +12097,76 @@ mod tests {
                 assert_eq!(xml(&c), before, "{rich}");
             }
         }
+    }
+
+    /// What a copy puts in the plain text, for each chip: what it shows, with no address or
+    /// marks.
+    const SAID: &[(&str, &str)] = &[
+        (
+            "<time expire-time=\"1761200000000\">10/23/2026</time>",
+            "10/23/2026",
+        ),
+        ("<source path=\"/a/my c.pdf\" name=\"c.pdf\"/>", "c.pdf"),
+        ("<latex>x_1</latex>", "x_1"),
+        (
+            "<cite type=\"doc\" doc-id=\"d1\" file-type=\"docx\">Plans_2</cite>",
+            "Plans_2",
+        ),
+        ("<a href=\"https://x.y/\">the *site*</a>", "the *site*"),
+        (
+            "<button action=\"OpenLink\" src=\"https://a.com/go\">Go</button>",
+            "Go",
+        ),
+        ("<footnote-ref id=\"1\"/>", "[^1]"),
+    ];
+
+    #[test]
+    fn a_copy_says_what_each_chip_shows() {
+        for (rich, words) in SAID {
+            let mut c = doc(&format!(
+                "<title>T</title><p>a {rich} b</p><p>c {rich} d</p>"
+            ));
+            let (p, q) = (id(&c, 1), id(&c, 2));
+            let want = format!("a {words} b");
+            // A selection in the words.
+            c.sel = Selection {
+                anchor: Pos::new(p, 0),
+                head: Pos::new(p, c.len_of(p)),
+            };
+            assert_eq!(c.copied().unwrap().0, want, "{rich}");
+            // Across paragraphs, all of it, and whole blocks.
+            let both = format!("{want}\nc {words} d");
+            c.sel.head = Pos::new(q, c.len_of(q));
+            assert_eq!(c.copied().unwrap().0, both, "{rich}");
+            assert_eq!(c.copied_all().unwrap().0, both, "{rich}");
+            c.select_blocks(p, q);
+            assert_eq!(c.copied().unwrap().0, both, "{rich}");
+            // Several selections.
+            c.block_sel = None;
+            c.sel = Selection {
+                anchor: Pos::new(p, 0),
+                head: Pos::new(p, c.len_of(p)),
+            };
+            c.extras = vec![Selection {
+                anchor: Pos::new(q, 0),
+                head: Pos::new(q, c.len_of(q)),
+            }];
+            assert_eq!(c.copied().unwrap().0, both, "{rich}");
+        }
+    }
+
+    #[test]
+    fn a_copied_mention_says_the_title_its_chip_shows() {
+        let mut c = doc(
+            "<title>T</title><p><cite type=\"doc\" doc-id=\"d1\" file-type=\"docx\">Old</cite></p>",
+        );
+        c.title_of = Some(std::rc::Rc::new(|id| (id == "d1").then(|| "New".into())));
+        let p = id(&c, 1);
+        c.sel = Selection {
+            anchor: Pos::new(p, 0),
+            head: Pos::new(p, c.len_of(p)),
+        };
+        assert_eq!(c.copied().unwrap().0, "New");
     }
 
     #[test]
