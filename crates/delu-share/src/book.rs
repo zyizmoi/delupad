@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::client::Refusal;
+use crate::error::Error;
 use crate::send::Shared;
 
 /// How long typing pauses after a save before the change goes out.
@@ -57,10 +58,68 @@ impl From<&Refusal> for Wait {
         match refusal {
             Refusal::Offline => Self::Offline,
             Refusal::UnknownKey | Refusal::NotYours | Refusal::WrongPassword => Self::NotAllowed,
-            Refusal::TooLarge => Self::TooLarge,
+            Refusal::TooLarge | Refusal::Local(Error::TooLarge) => Self::TooLarge,
             Refusal::TooManyLinks | Refusal::ServerFull => Self::Full,
             Refusal::Clock => Self::Clock,
             _ => Self::Server,
+        }
+    }
+}
+
+/// What a link carries besides the note: the person's ticks, each off until ticked.
+///
+/// ```
+/// use delu_share::Extras;
+///
+/// let seen = Extras { comments: true, ..Extras::default() };
+/// assert!(seen.more_than(&Extras::default()));
+/// assert!(!Extras::default().more_than(&seen));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Extras {
+    /// Comments on the note.
+    pub comments: bool,
+    /// The note's properties.
+    pub properties: bool,
+    /// The linked notes the person saw by name and ticked, by their library ids; none: not
+    /// ticked.
+    pub linked: Option<Vec<String>>,
+}
+
+impl Extras {
+    /// Whether anything besides the note is ticked.
+    #[must_use]
+    pub fn any(&self) -> bool {
+        self.comments || self.properties || self.linked.is_some()
+    }
+
+    /// Whether this holds something `other` does not: what readers would lose going to `other`.
+    #[must_use]
+    pub fn more_than(&self, other: &Self) -> bool {
+        let linked = self.linked.iter().flatten();
+        (self.comments && !other.comments)
+            || (self.properties && !other.properties)
+            || linked
+                .into_iter()
+                .any(|id| !other.linked.iter().flatten().any(|o| o == id))
+    }
+
+    /// Everything either of the two holds: what readers may see when one of them was on its way
+    /// to replace the other.
+    #[must_use]
+    pub fn with(&self, other: &Self) -> Self {
+        let linked = match (&self.linked, &other.linked) {
+            (Some(a), Some(b)) => {
+                let new = b.iter().filter(|id| !a.contains(id));
+                Some(a.iter().chain(new).cloned().collect())
+            }
+            (a, b) => a.clone().or_else(|| b.clone()),
+        };
+        Self {
+            comments: self.comments || other.comments,
+            properties: self.properties || other.properties,
+            linked,
         }
     }
 }
@@ -85,6 +144,13 @@ pub struct Kept {
     /// The pictures that could not be read when the person made the link.
     #[serde(default)]
     pub agreed_unread: Vec<String>,
+    /// What the person ticked to go with the note.
+    #[serde(default)]
+    pub extras: Extras,
+    /// What readers may be able to see of it, which is more than `extras` while an untick has
+    /// not reached the server.
+    #[serde(default)]
+    pub readers: Extras,
     /// A saved change that readers may not see yet.
     #[serde(default)]
     pub pending: bool,
@@ -153,6 +219,36 @@ mod tests {
         assert_eq!(holds_back(&agreed, &agreed), None);
         let now = vec!["old.png".to_owned(), "new.png".to_owned()];
         assert_eq!(holds_back(&now, &agreed), Some(&now[1]));
+    }
+
+    fn extras(comments: bool, linked: Option<&[&str]>) -> Extras {
+        Extras {
+            comments,
+            properties: false,
+            linked: linked.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
+        }
+    }
+
+    #[test]
+    fn an_untick_and_a_dropped_note_are_both_something_to_take_back() {
+        let seen = extras(true, Some(&["a", "b"]));
+        assert!(!seen.more_than(&seen));
+        assert!(seen.more_than(&extras(false, Some(&["a", "b"]))));
+        assert!(seen.more_than(&extras(true, Some(&["a"]))));
+        assert!(seen.more_than(&extras(true, None)));
+        assert!(!extras(false, None).more_than(&seen));
+        // Ticked, with no linked note yet: nothing of theirs to take back.
+        assert!(!extras(false, Some(&[])).more_than(&extras(false, None)));
+        let both = extras(false, Some(&["a"])).with(&extras(true, Some(&["b", "a"])));
+        assert_eq!(both, extras(true, Some(&["a", "b"])));
+    }
+
+    #[test]
+    fn a_link_kept_before_the_ticks_has_none() {
+        let old = r#"{"link":"x","note":"n","expires_at":null,"sent_at":null,"record":"","version":0,"shown":null}"#;
+        let kept: Kept =
+            serde_json::from_str(&format!(r#"{{"server":"s","shared":{old}}}"#)).unwrap();
+        assert!(!kept.extras.any() && !kept.readers.any());
     }
 
     proptest! {
