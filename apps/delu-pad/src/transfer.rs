@@ -2118,6 +2118,7 @@ impl Workspace {
         let option = |id: &'static str, on: bool, label: &'static str, value: bool| {
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .flex()
                 .items_center()
                 .max_w_full()
@@ -2206,6 +2207,7 @@ impl Workspace {
                     )
                     .child(
                         Button::primary("export-md-ok")
+                            .debug_name("export-md-ok")
                             .label(crate::settings::text("导出"))
                             .min_w(px(80.))
                             .on_click(

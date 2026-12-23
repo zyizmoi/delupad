@@ -265,11 +265,16 @@ END
     let source = out.join("delu-pad.rc");
     let resource = out.join("delu-pad.res");
     std::fs::write(&source, rc).unwrap();
-    let status = std::process::Command::new("rc.exe")
+    // `RC` is the usual name for another resource compiler, as `embed-resource` reads it:
+    // `cargo xtask windows-clippy` points it at `llvm-rc` on a host without the Windows SDK.
+    println!("cargo:rerun-if-env-changed=RC");
+    let rc_tool = std::env::var_os("RC").unwrap_or_else(|| "rc.exe".into());
+    // Bare names, run in OUT_DIR: llvm-rc reads a Unix path such as /Users/... as an option.
+    let status = std::process::Command::new(rc_tool)
+        .current_dir(&out)
         .arg("/nologo")
         .arg("/fo")
-        .arg(&resource)
-        .arg(&source)
+        .args([resource.file_name().unwrap(), source.file_name().unwrap()])
         .status()
         .expect("Windows SDK rc.exe is required; build from a Visual Studio developer shell");
     assert!(status.success(), "Windows resource compilation failed");

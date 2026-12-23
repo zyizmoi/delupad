@@ -10,6 +10,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Changed
 
+- **Copy as Markdown gives the title and the text.** The title is a heading at the top, and
+  the note's properties are left behind. A copied selection is still only the selection.
+- A note that fits on screen opens at its top.
 - **The sidebar's notes are one Tab stop.** Tab used to stop at every row's + and …,
   and never at a note or a folder. Now it lands once, on the open note; arrows move,
   Right and Left open and close a folder, a letter jumps, Return opens, and Shift+F10
@@ -21,6 +24,13 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- The source builds for Windows again. No Windows version is given out, and this one has not
+  been run on Windows.
+- **Restore this version can be undone**, with Undo on its message or with Cmd+Z (Ctrl+Z).
+- The buttons over an earlier version are no longer hidden under Version history.
+- Pasting a whole copied note into a new note gives its title and text, with no `#` in
+  the title.
+- **In the web version, Markdown export and saving a picture or file now download it.**
 - **Dragging a selection next to its own place changes nothing.** Holding words from
   several paragraphs just beside where they were could cut a paragraph in two and stay
   stuck like that. Now the note moves only when the words would change order, and the
@@ -43,6 +53,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - In a narrow window, Tab stays inside the open sidebar instead of walking the page
   behind it.
 - New note shows its ring when you reach it with Tab.
+- Building the Mac app yourself with `scripts/mac-app.sh` no longer ends by
+  removing the finished app because it named folders of your computer.
 - Shift+click at the end of a wrapped line leaves the caret on that line.
 - Clicking a passage with a sync conflict no longer selects everything from the old caret to it.
 - After typing, deleting or undoing, the Up and Down keys start from where the caret is, not from an older column.
@@ -58,6 +70,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **Screen readers have names to read.** TalkBack on Android had nothing to read in
+  Delupad. Buttons, switches, tabs, menus, sheets and the Undo message now have names,
+  on the desktop too. A note's own words are not read yet; TalkBack says so. With
+  Android's "Time to take action" setting on, the Undo message stays that much longer.
+
+- **Read-only share links, server side.** A sync server built with
+  `crates/delu-sync-server/scripts/build.sh` can keep them. The app cannot make
+  links yet.
 - **Share a note by a read-only link.** With your own server (a sync server built
   with `crates/delu-sync-server/scripts/build.sh`), **Share link…** in a note's
   menu makes a link anyone can read. The link shows your later edits and lasts

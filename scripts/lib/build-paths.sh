@@ -26,7 +26,8 @@
 #   the Rust sysroot            /sysroot
 #   CARGO_HOME                  /cargo        (registry/src/<crate>: where dependency panics point)
 #   ANDROID_HOME, ANDROID_NDK_HOME when set: /android-sdk, /android-ndk
-#   the target directory        /target       (OUT_DIR: generated files, build-script output)
+#   the target directory        /target       (generated files, build-script output)
+#   Cargo's build folder        /build-dir    (OUT_DIR; see delu_bp_build_dir)
 # Each is remapped in its symlink-free form too (macOS: /var is /private/var).
 #
 # Three traps, all handled here:
@@ -84,6 +85,28 @@ delu_bp_add() {
   return 0
 }
 
+# delu_bp_build_dir TARGET: a name for Cargo's build folder (build.build-dir: every OUT_DIR is in it) that says
+# nothing about the builder. Some strings no remap reaches: OpenSSL, built from source (openssl-src), configures
+# --prefix=OUT_DIR/openssl-build/install and compiles its engines and modules folders in as C string literals, and
+# openssl-sys can move only --openssldir (OPENSSL_CONFIG_DIR), not the prefix. A fat-LTO link (--profile dist) may
+# drop those strings; a --release link keeps them. The name is a link in /tmp to TARGET/build-dir: Cargo passes
+# the link's name on, while the files stay in the target directory (removed with it, and a personal build's
+# generated key stays there).
+delu_bp_build_dir() {
+  _bp_links=/tmp/delupad-$(id -u)
+  mkdir -m 700 "$_bp_links" 2>/dev/null || true
+  # /tmp is shared: only a real folder of this user's is used, so nobody else can point a build elsewhere.
+  if [ -L "$_bp_links" ] || [ ! -d "$_bp_links" ] || [ -z "$(find "$_bp_links" -prune -user "$(id -u)")" ]; then
+    echo "build-paths.sh: $_bp_links is not a folder of this user; remove it and run again" >&2
+    return 1
+  fi
+  _bp_link=$_bp_links/$(printf '%s' "$1" | cksum | cut -d' ' -f1)
+  mkdir -p "$1/build-dir" || return 1
+  [ "$(readlink "$_bp_link")" = "$1/build-dir" ] || ln -sfn "$1/build-dir" "$_bp_link" || return 1
+  CARGO_BUILD_BUILD_DIR=$_bp_link
+  export CARGO_BUILD_BUILD_DIR
+}
+
 # --clang (a build whose C compiler is always clang, such as the NDK's): the C maps go through the driver's own
 # environment (CCC_OVERRIDE_OPTIONS) and not through CFLAGS. A C library that records its compiler command line
 # (OpenSSL's "compiler:" line) would otherwise carry the maps, and so the paths they remove.
@@ -115,6 +138,8 @@ delu_remap_paths() {
   delu_bp_add "${ANDROID_HOME:-}" /android-sdk
   delu_bp_add "${ANDROID_NDK_HOME:-}" /android-ndk
   delu_bp_add "$_bp_target" /target
+  # A build folder the caller chose is kept; the guard still scans what comes out.
+  [ -n "${CARGO_BUILD_BUILD_DIR:-}" ] || delu_bp_build_dir "$_bp_target" || return 1
   delu_bp_add "${CARGO_BUILD_BUILD_DIR:-}" /build-dir
   delu_bp_emit
   # The flags the caller already set come first and stay.

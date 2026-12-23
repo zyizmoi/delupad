@@ -696,9 +696,13 @@ impl WindowsWindowInner {
     }
 
     fn update_ime_enabled(&self, handle: HWND) {
-        let ime_enabled = self
-            .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
-            .unwrap_or(false);
+        // delu: a modal editor's switch (`set_ime_active`) joins the text field's own answer here,
+        // so that one never undoes the other. Off, keys arrive as WM_KEYDOWN, not VK_PROCESSKEY.
+        let allowed = self.state.ime_allowed.get();
+        let ime_enabled = allowed
+            && self
+                .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
+                .unwrap_or(false);
         if ime_enabled == self.state.ime_enabled.get() {
             return;
         }
@@ -714,7 +718,10 @@ impl WindowsWindowInner {
                 if GetFocus() == handle
                     && let Some(ctx) = ImeContext::get(handle)
                 {
-                    ImmNotifyIME(*ctx, NI_COMPOSITIONSTR, CPS_COMPLETE, 0)
+                    // delu: the modal editor's switch discards what was being composed, as
+                    // macOS does; leaving a text field commits it.
+                    let action = if allowed { CPS_COMPLETE } else { CPS_CANCEL };
+                    ImmNotifyIME(*ctx, NI_COMPOSITIONSTR, action, 0)
                         .ok()
                         .log_err();
                 }
