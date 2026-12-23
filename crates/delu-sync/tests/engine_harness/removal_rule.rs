@@ -816,6 +816,10 @@ impl Case {
                 }
             }
         }
+        // Nor a renamed note that was only there.
+        let staying: Vec<_> = self.here().into_iter().map(|i| self.files(i)).collect();
+        self.moved
+            .retain(|path| !kept(&before, path) || staying.iter().any(|files| kept(files, path)));
         self.note_taken(d, &before);
         reached.met_late += 1;
         self.log.push(format!("  dark {d} takes"));
