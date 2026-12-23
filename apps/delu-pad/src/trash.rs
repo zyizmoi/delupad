@@ -1764,8 +1764,9 @@ fn remove_data_details(ask: &crate::remove_data::Ask, cx: &mut Context<Workspace
                 .items_start()
                 .gap(px(8.))
                 .cursor_pointer()
+                .when(crate::delu_mobile::touch_targets(), |d| d.min_h(px(44.)))
                 .child(Checkbox::new(ask.sidecars))
-                .child(div().child(tr(
+                .child(div().flex_1().min_w_0().child(tr(
                     "同时移除笔记旁 .delu 文件夹里的 Delu 评论、Graph 数据、历史记录、索引和设置，以及 Delupad 回收站",
                     "Also remove Delu's comments, Graph data, history, index and settings, and the Delupad Trash beside your notes (.delu folders)",
                 )))
@@ -1777,7 +1778,11 @@ fn remove_data_details(ask: &crate::remove_data::Ask, cx: &mut Context<Workspace
                 })),
         );
     }
-    d.into_any_element()
+    // at a large text size it is taller than a phone: it scrolls, and the buttons stay in reach
+    d.id("remove-data-details")
+        .min_h_0()
+        .overflow_y_scroll()
+        .into_any_element()
 }
 
 #[cfg(test)]

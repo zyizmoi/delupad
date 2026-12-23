@@ -521,6 +521,15 @@ impl RenderOnce for Popover {
                 }),
             None => d,
         };
+        // tests: the fit check finds a menu's parts by this (render_tests/fit.rs)
+        #[cfg(test)]
+        let d = match self.debug {
+            Some(_) => d,
+            None => {
+                let id = self.id.clone();
+                d.debug_selector(move || format!("popover:{id}"))
+            }
+        };
         if bare {
             return MenuScope {
                 id: self.id,

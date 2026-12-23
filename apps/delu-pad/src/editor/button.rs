@@ -526,7 +526,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn open_button_panel(
+    pub(crate) fn open_button_panel(
         &mut self,
         p: Pos,
         window: &mut Window,

@@ -868,9 +868,21 @@ impl TextLayout {
     }
 
     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
+        // delu: a layout check reads each line with the text and box it came from.
+        #[cfg(feature = "debug-selectors")]
+        {
+            let bounds = self.0.borrow().as_ref().and_then(|state| state.bounds);
+            if let (Some(scope), Some(bounds)) = (window.paint_scope.as_mut(), bounds) {
+                scope.source = Some((SharedString::from(text.to_owned()), bounds));
+            }
+        }
         self.paint_lines(TextPaintPass::All, window, cx)
             .with_context(|| format!("failed to paint {text}"))
             .unwrap();
+        #[cfg(feature = "debug-selectors")]
+        if let Some(scope) = window.paint_scope.as_mut() {
+            scope.source = None;
+        }
     }
 
     /// Paints the backgrounds of the text runs without the glyphs, so that callers can paint

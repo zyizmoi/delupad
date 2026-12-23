@@ -1687,11 +1687,18 @@ impl Element for List {
             }
         });
 
+        // delu: a row cut by the list's edge is a row scrolled partly out of view.
+        #[cfg(feature = "debug-selectors")]
+        let paint_scope = window.enter_paint_scope(None);
+        #[cfg(feature = "debug-selectors")]
+        window.scroll_paint_scope(false, true);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for item in &mut prepaint.layout.item_layouts {
                 item.element.paint(window, cx);
             }
         });
+        #[cfg(feature = "debug-selectors")]
+        window.leave_paint_scope(paint_scope);
     }
 }
 

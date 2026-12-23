@@ -2808,6 +2808,20 @@ impl Interactivity {
                     return ((), element_state);
                 }
 
+                // delu: before the listeners are moved out of `self` below.
+                #[cfg(feature = "debug-selectors")]
+                let paint_scope = window.enter_paint_scope(self.debug_selector.as_deref());
+                #[cfg(feature = "debug-selectors")]
+                {
+                    if hitbox.is_some() {
+                        self.record_painted(&style, bounds, window);
+                    }
+                    window.scroll_paint_scope(
+                        style.overflow.x == Overflow::Scroll,
+                        style.overflow.y == Overflow::Scroll,
+                    );
+                }
+
                 let mut tab_group = None;
                 if self.tab_group {
                     tab_group = self.tab_index;
@@ -2914,10 +2928,38 @@ impl Interactivity {
                         });
                     });
                 });
+                #[cfg(feature = "debug-selectors")]
+                window.leave_paint_scope(paint_scope);
 
                 ((), element_state)
             },
         );
+    }
+
+    /// delu: what this element is to a layout check: a cover, a control, both or neither.
+    #[cfg(feature = "debug-selectors")]
+    fn record_painted(&self, style: &Style, bounds: Bounds<Pixels>, window: &mut Window) {
+        if style.opacity.is_some_and(|opacity| opacity <= 0.01) {
+            return;
+        }
+        if self.hitbox_behavior != HitboxBehavior::Normal {
+            window.record_painted(crate::Painted::Cover, bounds);
+        }
+        let clicks = !self.click_listeners.is_empty()
+            || !self.aux_click_listeners.is_empty()
+            || (style.mouse_cursor == Some(crate::CursorStyle::PointingHand)
+                && !self.mouse_down_listeners.is_empty());
+        if clicks {
+            let hit = self.min_hit_area.map_or(bounds, |least| {
+                let size = bounds.size.max(&least);
+                let spare = size - bounds.size;
+                Bounds::new(
+                    bounds.origin - point(spare.width / 2., spare.height / 2.),
+                    size,
+                )
+            });
+            window.record_painted(crate::Painted::Control { hit }, bounds);
+        }
     }
 
     #[cfg(debug_assertions)]

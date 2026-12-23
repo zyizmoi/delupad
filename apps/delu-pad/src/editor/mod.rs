@@ -12,6 +12,9 @@ mod drag_rows;
 mod effects;
 pub mod emoji;
 mod emoji_picker;
+// the fit check opens the picker (app/render_tests/fit/scenes.rs)
+#[cfg(all(test, not(any(target_family = "wasm", target_os = "android"))))]
+pub(crate) use emoji_picker::EmojiTarget;
 mod file;
 mod find;
 mod gap;
