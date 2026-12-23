@@ -3166,11 +3166,23 @@ impl Editor {
         any
     }
 
-    /// Whether `block` can become another kind here: a Markdown file writes a table cell as
-    /// its blocks' inline text, so a block in one keeps what it is (the words are written, the
-    /// kind is not).
+    /// Whether `block` can become another kind here: never the title, and not in a Markdown
+    /// table cell, which is written as its blocks' inline text (the words are written, the kind
+    /// is not).
     pub fn can_turn(&self, block: BlockId) -> bool {
-        !(self.markdown && self.core.cell_of(block).is_some())
+        block != TITLE && !(self.markdown && self.core.cell_of(block).is_some())
+    }
+
+    /// Whether the selection or caret lies wholly inside the title. A title is plain words: it
+    /// keeps no formatting, link, block kind or place among the blocks, so nothing offers them.
+    pub(crate) fn in_title(&self) -> bool {
+        let (a, b) = self.core.ordered();
+        a.block == TITLE && b.block == TITLE
+    }
+
+    /// Whether the selection starts in the title, where no link can be made from.
+    pub(crate) fn starts_in_title(&self) -> bool {
+        self.core.ordered().0.block == TITLE
     }
 
     pub fn turn(
@@ -3886,12 +3898,15 @@ impl Editor {
             blocks,
             ..Default::default()
         };
-        crate::clipboard::forget(cx);
-        cx.write_to_clipboard(crate::clipboard::copied(
-            text,
-            docxml::serialize(&doc),
-            &doc.blocks,
-        ));
+        let xml = docxml::serialize(&doc);
+        // From the title into the body the blocks leave the title's words out: hold nothing, so
+        // that where the clipboard keeps the text alone the paste still has every word.
+        if self.starts_in_title() && !self.in_title() {
+            crate::clipboard::forget(cx);
+            cx.write_to_clipboard(crate::clipboard::copied(text, xml, &doc.blocks));
+        } else {
+            crate::clipboard::write(text, xml, &doc.blocks, cx);
+        }
         true
     }
 
@@ -3918,12 +3933,7 @@ impl Editor {
             blocks,
             ..Default::default()
         };
-        crate::clipboard::forget(cx);
-        cx.write_to_clipboard(crate::clipboard::copied(
-            text,
-            docxml::serialize(&doc),
-            &doc.blocks,
-        ));
+        crate::clipboard::write(text, docxml::serialize(&doc), &doc.blocks, cx);
         true
     }
 
@@ -3956,8 +3966,7 @@ impl Editor {
             };
             return true;
         }
-        crate::clipboard::forget(cx);
-        cx.write_to_clipboard(crate::clipboard::copied(text, xml, &doc.blocks));
+        crate::clipboard::write(text, xml, &doc.blocks, cx);
         true
     }
 
@@ -4067,7 +4076,7 @@ impl Editor {
         self.paste(None, plain, window, cx);
     }
 
-    /// The blocks a Copy as Markdown made here stands for, when `text` is that copy and the
+    /// The blocks a copy made here stands for, when `text` is that copy and the
     /// caret takes blocks. A picture whose file has gone since leaves its caption.
     fn remembered(&mut self, text: &str, cx: &mut Context<Self>) -> Option<Vec<Block>> {
         let head = self.core.sel.head.block;
@@ -4964,35 +4973,45 @@ impl Editor {
         .on_action(guard(cx, Self::on_undo))
         .on_action(guard(cx, Self::on_redo))
         .on_action(guard(cx, Self::on_save))
-        .on_action(guard(cx, Self::on_bold))
-        .on_action(guard(cx, Self::on_italic))
-        .on_action(guard(cx, Self::on_underline))
-        .on_action(guard(cx, Self::on_strike))
-        .on_action(guard(cx, Self::on_inline_code))
-        .on_action(guard(cx, Self::on_link))
+        // macOS dims a menu-bar row that no listener takes, so what a title cannot take is not
+        // listened for there (Zed registers an action only where it applies). Elsewhere there is
+        // no menu bar, and an unclaimed chord would fall to the browser or the desktop.
+        .when(!(cfg!(target_os = "macos") && self.in_title()), |d| {
+            d.on_action(guard(cx, Self::on_bold))
+                .on_action(guard(cx, Self::on_italic))
+                .on_action(guard(cx, Self::on_underline))
+                .on_action(guard(cx, Self::on_strike))
+                .on_action(guard(cx, Self::on_inline_code))
+                .on_action(guard(cx, Self::on_turn_text))
+                .on_action(guard(cx, Self::on_turn_h1))
+                .on_action(guard(cx, Self::on_turn_h2))
+                .on_action(guard(cx, Self::on_turn_h3))
+                .on_action(guard(cx, Self::on_turn_ordered))
+                .on_action(guard(cx, Self::on_turn_bullet))
+                .on_action(guard(cx, Self::on_turn_todo))
+                .on_action(guard(cx, Self::on_turn_code))
+                .on_action(guard(cx, Self::on_turn_quote))
+                .on_action(guard(cx, Self::on_align_left))
+                .on_action(guard(cx, Self::on_align_center))
+                .on_action(guard(cx, Self::on_align_right))
+        })
+        .when(
+            !(cfg!(target_os = "macos") && self.starts_in_title()),
+            |d| {
+                d.on_action(guard(cx, Self::on_link))
+                    .on_action(guard(cx, Self::on_insert_reminder))
+            },
+        )
         .on_action(guard(cx, Self::on_apply_last_color))
-        .on_action(guard(cx, Self::on_insert_reminder))
-        .on_action(guard(cx, Self::on_turn_text))
-        .on_action(guard(cx, Self::on_turn_h1))
-        .on_action(guard(cx, Self::on_turn_h2))
-        .on_action(guard(cx, Self::on_turn_h3))
         .on_action(guard(cx, Self::on_turn_h4))
         .on_action(guard(cx, Self::on_turn_h5))
         .on_action(guard(cx, Self::on_turn_h6))
         .on_action(guard(cx, Self::on_turn_h7))
         .on_action(guard(cx, Self::on_turn_h8))
         .on_action(guard(cx, Self::on_turn_h9))
-        .on_action(guard(cx, Self::on_turn_ordered))
-        .on_action(guard(cx, Self::on_turn_bullet))
-        .on_action(guard(cx, Self::on_turn_todo))
         .on_action(guard(cx, Self::on_turn_into))
-        .on_action(guard(cx, Self::on_turn_code))
-        .on_action(guard(cx, Self::on_turn_quote))
         .on_action(guard(cx, Self::on_insert_divider))
         .on_action(guard(cx, Self::on_insert_table))
-        .on_action(guard(cx, Self::on_align_left))
-        .on_action(guard(cx, Self::on_align_center))
-        .on_action(guard(cx, Self::on_align_right))
         .on_action(guard(cx, Self::on_move_block_up))
         .on_action(guard(cx, Self::on_move_block_down))
         .on_action(guard(cx, Self::on_move_selection_up))

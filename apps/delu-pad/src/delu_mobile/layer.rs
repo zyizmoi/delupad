@@ -1137,18 +1137,9 @@ impl Render for TouchLayer {
             if self.clip && selection::fit(&slots, vw).0 > vw - 2. * selection::EDGE {
                 slots = selection::bar_slots(self.format_open, self.link_open, attach_armed, false);
             }
-            if self.ed.read(cx).touch_selection_is_title_only() {
-                // Highlight and Note would do nothing on a title-only selection (they act
-                // on body blocks); do not offer dead controls. Copy, Copy all and Aa stay.
-                slots.retain(|s| {
-                    !matches!(
-                        s,
-                        selection::BarSlot::Item(BarItem::Highlight | BarItem::Note)
-                    )
-                });
-                while matches!(slots.first(), Some(selection::BarSlot::Sep)) {
-                    slots.remove(0);
-                }
+            let ed = self.ed.read(cx);
+            if ed.starts_in_title() {
+                slots = selection::for_title(slots, ed.in_title());
             }
             let (w, tight) = selection::fit(&slots, vw);
             // The bar's bounds: the editor's own viewport (below the phone top bar,
@@ -1291,11 +1282,8 @@ impl Render for TouchLayer {
                 pressed: self.check.press.get() == Some(super::CheckSpot::Toolbar),
                 paint: Some(self.check.toolbar.clone()),
             };
-            let dim: &[ToolKey] = if self.ed.read(cx).core.can_undo() {
-                &[]
-            } else {
-                &[ToolKey::Undo]
-            };
+            let ed = self.ed.read(cx);
+            let dim = toolbar::dimmed(ed.core.can_undo(), ed.starts_in_title(), ed.in_title());
             let safe = super::insets::safe();
             root = root.child(
                 div()
@@ -1306,7 +1294,7 @@ impl Render for TouchLayer {
                     .child(toolbar::toolbar(
                         mode,
                         f32::from(content.size.width) - safe.left - safe.right,
-                        dim,
+                        &dim,
                         check,
                         press,
                         self.kb_toolbar_scroll.clone(),

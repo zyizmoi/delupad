@@ -291,14 +291,6 @@ impl Editor {
         cx.notify();
     }
 
-    /// Whether the selection lies wholly inside the title: Highlight and Note act on body
-    /// blocks only (`touch_block_ranges` filters the title out), so the touch layer does
-    /// not offer them there (Copy, Copy all, Cut/Paste and the formats still work).
-    pub(crate) fn touch_selection_is_title_only(&self) -> bool {
-        let (a, b) = self.core.ordered();
-        a.block == core::TITLE && b.block == core::TITLE
-    }
-
     /// The selection's ends on screen, when text is selected and at least one end is in the
     /// last painted layout (a taller-than-viewport selection reports the in-view end only).
     /// A head in the title counts: dragging the start handle to the top of the note lands

@@ -214,6 +214,9 @@ impl Editor {
             MENU_PAD_Y + 5. * row_h() + 2. * SEP_H,
         );
 
+        // A title takes no link, formatting, highlight or move: none of those rows show for it.
+        let (in_title, from_title) = (self.in_title(), self.starts_in_title());
+
         match kind {
             CtxKind::Selection => {
                 p = p
@@ -245,20 +248,22 @@ impl Editor {
                         crate::settings::text("粘贴为纯文本"),
                         k::PastePlain,
                     ))
-                    .push(fire_row(
-                        cx,
-                        "ctx-move-up",
-                        "arrow-up",
-                        crate::settings::text("上移"),
-                        k::MoveSelectionUp,
-                    ))
-                    .push(fire_row(
-                        cx,
-                        "ctx-move-down",
-                        "arrow-down",
-                        crate::settings::text("下移"),
-                        k::MoveSelectionDown,
-                    ))
+                    .when(!in_title, |p| {
+                        p.push(fire_row(
+                            cx,
+                            "ctx-move-up",
+                            "arrow-up",
+                            crate::settings::text("上移"),
+                            k::MoveSelectionUp,
+                        ))
+                        .push(fire_row(
+                            cx,
+                            "ctx-move-down",
+                            "arrow-down",
+                            crate::settings::text("下移"),
+                            k::MoveSelectionDown,
+                        ))
+                    })
                     .rule()
                     .push(fire_row(
                         cx,
@@ -275,7 +280,7 @@ impl Editor {
                         k::SelectAll,
                     ))
                     .rule()
-                    .when(self.markdown, |p| {
+                    .when(self.markdown && !in_title, |p| {
                         p.push(fire_row(
                             cx,
                             "ctx-highlight",
@@ -292,20 +297,24 @@ impl Editor {
                         ))
                         .rule()
                     })
-                    .push(fire_row(
-                        cx,
-                        "ctx-link",
-                        "link",
-                        crate::settings::text("插入链接"),
-                        k::Link,
-                    ))
-                    .push(fire_row(
-                        cx,
-                        "ctx-code",
-                        "code",
-                        crate::settings::text("行内代码"),
-                        k::InlineCode,
-                    ))
+                    .when(!from_title, |p| {
+                        p.push(fire_row(
+                            cx,
+                            "ctx-link",
+                            "link",
+                            crate::settings::text("插入链接"),
+                            k::Link,
+                        ))
+                    })
+                    .when(!in_title, |p| {
+                        p.push(fire_row(
+                            cx,
+                            "ctx-code",
+                            "code",
+                            crate::settings::text("行内代码"),
+                            k::InlineCode,
+                        ))
+                    })
                     .push(
                         danger_row("ctx-delete", "trash-2", crate::settings::text("删除"))
                             .on_mouse_move(hover(None, cx))
@@ -571,13 +580,15 @@ impl Editor {
             (CtxKind::Caret | CtxKind::Title, Some(CtxSub::Insert)) => Some((
                 insert_y,
                 sub_menu("ctx-insert-sub")
-                    .child(fire_row(
-                        cx,
-                        "ctx-ins-link",
-                        "link",
-                        crate::settings::text("链接"),
-                        k::Link,
-                    ))
+                    .when(!from_title, |m| {
+                        m.child(fire_row(
+                            cx,
+                            "ctx-ins-link",
+                            "link",
+                            crate::settings::text("链接"),
+                            k::Link,
+                        ))
+                    })
                     .child(fire_row(
                         cx,
                         "ctx-ins-table",
@@ -592,8 +603,8 @@ impl Editor {
                         crate::settings::text("分隔线"),
                         k::InsertDivider,
                     ))
-                    // A Markdown file can't keep a reminder.
-                    .when(!self.markdown, |m| {
+                    // A Markdown file can't keep a reminder, nor can a title.
+                    .when(!self.markdown && !from_title, |m| {
                         m.child(fire_row(
                             cx,
                             "ctx-ins-reminder",

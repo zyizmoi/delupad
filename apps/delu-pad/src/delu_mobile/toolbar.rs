@@ -121,6 +121,24 @@ pub(crate) fn fixed(mode: ToolbarMode) -> Vec<ToolKey> {
     }
 }
 
+/// The keys that cannot act right now, drawn dimmed: Undo with nothing to undo, the link from a
+/// selection that starts in the title, and with the caret in the title every key that formats or
+/// moves a block (a title is plain words and stays where it is).
+pub(crate) fn dimmed(can_undo: bool, starts_in_title: bool, in_title: bool) -> Vec<ToolKey> {
+    use ToolKey::*;
+    let mut dim = Vec::new();
+    if !can_undo {
+        dim.push(Undo);
+    }
+    if starts_in_title {
+        dim.push(WikiLink);
+    }
+    if in_title {
+        dim.extend([TurnInto, Bold, Italic, Todo, Unnest, Nest, MoveUp, MoveDown]);
+    }
+    dim
+}
+
 /// The y of the toolbar's top edge in window coordinates: its bottom sits on the bottom of the
 /// visible bounds.
 pub(crate) fn top_for(visible_bottom: f32) -> f32 {
@@ -288,7 +306,7 @@ fn edge_fades(scroll: ScrollHandle) -> impl IntoElement {
 }
 
 /// The toolbar for `mode`, on a bar `width` wide. `dim` lists keys that cannot act right now
-/// (undo with nothing to undo); `check` is the Check me key's state; `press` runs a key; `scroll_handle` tracks
+/// (see [`dimmed`]); `check` is the Check me key's state; `press` runs a key; `scroll_handle` tracks
 /// the scrolling part so its edges can fade where keys remain beyond them (11.8).
 pub(crate) fn toolbar(
     mode: ToolbarMode,
@@ -487,6 +505,23 @@ mod tests {
             vec![Bold, Italic, WikiLink, Redo]
         );
         assert_eq!(fixed(ToolbarMode::Reduced), vec![Undo, Done, HideKeyboard]);
+    }
+
+    #[test]
+    fn a_title_dims_every_key_it_cannot_take() {
+        use ToolKey::*;
+        assert_eq!(dimmed(true, false, false), Vec::<ToolKey>::new());
+        assert_eq!(dimmed(false, false, false), vec![Undo]);
+        // from the title into the body: the body takes formatting, no link starts in a title
+        assert_eq!(dimmed(true, true, false), vec![WikiLink]);
+        let dim = dimmed(true, true, true);
+        assert_eq!(
+            dim,
+            vec![
+                WikiLink, TurnInto, Bold, Italic, Todo, Unnest, Nest, MoveUp, MoveDown
+            ]
+        );
+        assert!(!dim.contains(&AddBlock), "+ writes under the title");
     }
 
     #[test]
