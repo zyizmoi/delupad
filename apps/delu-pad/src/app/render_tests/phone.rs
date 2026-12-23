@@ -4447,3 +4447,107 @@ fn the_open_drawer_follows_the_back_gesture(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("mobile-drawer").is_none());
 }
+
+/// The link panel fits a phone: 320 wide, at a large system text size and with the keyboard up,
+/// its fields and OK stay on screen.
+#[gpui::test]
+fn the_link_panel_fits_a_narrow_phone(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    draw(cx, &ws, (320., 640.));
+    let (block, _) = text_block(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.open_link_panel(block, 0..6, false, window, cx)
+        });
+    });
+    crate::delu_mobile::set_keyboard(300.);
+    for scale in [1.0, 1.3] {
+        crate::themes::set_system_text_scale(scale);
+        draw(cx, &ws, (320., 640.));
+        draw(cx, &ws, (320., 640.));
+        for part in ["link-panel", "link-ok"] {
+            let b = cx
+                .debug_bounds(part)
+                .unwrap_or_else(|| panic!("{scale}: {part} is drawn"));
+            assert!(
+                b.left() >= px(0.) && b.right() <= px(320.),
+                "{scale}: {part} runs off the screen: {b:?}"
+            );
+            assert!(
+                b.bottom() <= px(340.),
+                "{scale}: {part} is under the keyboard: {b:?}"
+            );
+        }
+    }
+    crate::themes::set_system_text_scale(1.0);
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The dock's pill never shows a bare number or a cut word: Delu's face stands beside whatever
+/// fits, on a small phone and at a large system text size too.
+#[gpui::test]
+fn the_dock_pill_keeps_delus_face_and_whole_words(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_a_tension(cx);
+    for (width, scale) in [(320., 1.0), (411., 1.0), (411., 1.3)] {
+        crate::themes::set_system_text_scale(scale);
+        draw(cx, &ws, (width, 844.));
+        draw(cx, &ws, (width, 844.));
+        let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
+        for part in ["bb-notes-mark", "bb-notes-label"] {
+            let b = cx
+                .debug_bounds(part)
+                .unwrap_or_else(|| panic!("{width} at {scale}: {part} is drawn"));
+            assert!(
+                b.left() >= pill.left() && b.right() <= pill.right(),
+                "{width} at {scale}: {part} is cut: {b:?} in {pill:?}"
+            );
+        }
+    }
+    crate::themes::set_system_text_scale(1.0);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The open comment card follows a sideways swipe: right is Fair point, left is Dismiss with its
+/// Undo line (design-notes 11.6).
+#[gpui::test]
+fn swiping_a_comment_card_answers_it(cx: &mut TestAppContext) {
+    use delu_annot::State;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for (reach, answered) in [(-100., State::Dismissed), (100., State::Accepted)] {
+        let (ws, cx) = open_with_a_tension(cx);
+        draw(cx, &ws, (390., 844.));
+        let card = ws.read_with(cx, |w, _| w.reader.cards[0].id.clone());
+        ws.update_in(cx, |w, window, cx| w.reader_show(card.clone(), window, cx));
+        draw(cx, &ws, (390., 844.));
+        // the sheet rises by its own height before it can be swiped
+        crate::clock::advance(std::time::Duration::from_millis(400));
+        draw(cx, &ws, (390., 844.));
+        let at = cx
+            .debug_bounds("card-swipe")
+            .expect("the sheet's card")
+            .center();
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        drawer_swipe(
+            cx,
+            1,
+            x - reach,
+            x + reach,
+            y,
+            std::time::Duration::from_millis(20),
+        );
+        draw(cx, &ws, (390., 844.));
+        let state = ws.read_with(cx, |w, _| {
+            w.reader
+                .cards
+                .iter()
+                .find(|c| c.id == card)
+                .map(|c| c.state)
+        });
+        assert_eq!(state, Some(answered), "swiped {reach}");
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}

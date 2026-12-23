@@ -7768,8 +7768,8 @@ fn the_consent_sheet_shows_more_below_on_a_short_phone(cx: &mut TestAppContext) 
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
 }
 
-/// A manual check that flags nothing says so once, in a toast, and leaves no phrase on the
-/// note: no per-note phrase map and no timer. (Automatic reads stay silent, BRIEF 5.4.)
+/// A manual check that flags nothing shows no toast and leaves no phrase on the note: no
+/// per-note phrase map and no timer. (Automatic reads stay silent, BRIEF 5.4.)
 #[gpui::test]
 fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
@@ -7785,7 +7785,7 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
         !titles.iter().any(|t| t == "Nothing to add"),
-        "no toast on top of the bar's nothing-new: {titles:?}"
+        "nothing to add shows nothing: {titles:?}"
     );
     assert!(
         ws.read_with(cx, |w, cx| w
@@ -7804,6 +7804,33 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
             .status_text(cx, ws.entity_id())
             .contains("nothing to add")),
         "a check that landed nothing left no phrase behind"
+    );
+}
+
+/// Comments on the note change nothing: "nothing to add" is a normal result and shows nothing
+/// (DESIGN.md). The status words say the check ended.
+#[gpui::test]
+fn a_check_that_lands_nothing_beside_a_comment_shows_no_toast(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (1440., 900.));
+    own_comment_on(&ws, cx, "rained");
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1440., 900.));
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        !titles.iter().any(|t| t == "Nothing to add"),
+        "no toast: {titles:?}"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.reader.bar_status(cx, ws.entity_id()).word),
+        "nothing new",
+        "the bar says the check ended"
     );
 }
 

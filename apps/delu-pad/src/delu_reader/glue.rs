@@ -4022,29 +4022,10 @@ impl Workspace {
         if open && added {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
         }
-        // A check the author asked for answers out loud when it lands nothing: the model
-        // flagged nothing, or everything it offered was already on the note. The toast is
-        // the whole of it (no phrase is left on the note); an automatic read stays silent,
-        // as BRIEF section 5.4 says. A check whose note is not on screen says nothing here:
-        // its cards, or lack of them, are on its own note when it opens.
+        // A check that lands nothing is a normal result and says nothing (DESIGN.md): the person
+        // sees it end in the status words ("reading", then "nothing new") and Check me coming back.
         self.reader.prune_parked();
         self.reader_evaluate(cx);
-        // Not while another read is already running (the pill says so), and
-        // not when the note has no comments yet: the bar's "nothing new"
-        // already says it there, and a toast on top would double it.
-        if nothing_to_add_toast(
-            manual,
-            open,
-            live,
-            trouble.is_none(),
-            added,
-            empty_validated.is_some(),
-            self.reader.busy(),
-            self.reader.comment_count(),
-            streamed_cards,
-        ) {
-            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
-        }
     }
 
     /// Test seam: settle a run the engine has already dropped, to pin the failure line.
@@ -4149,6 +4130,38 @@ impl Workspace {
             self.reader_offer_undo(vec![(id.to_owned(), was)], false, cx);
         }
         self.reader_refresh(cx);
+    }
+
+    /// A card swiped on a phone or tablet: the card's own button, and after Fair point the next
+    /// open comment opens, so a run of them is cleared with one thumb (design-notes 11.6). A
+    /// dismissed card keeps its place for its Undo line.
+    pub(crate) fn reader_swiped(
+        &mut self,
+        id: &str,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // read before the answer moves anything
+        let open: Vec<&Card> = self
+            .reader
+            .live()
+            .filter(|c| c.state == State::Open || c.id == id)
+            .collect();
+        let next = open
+            .iter()
+            .position(|c| c.id == id)
+            .filter(|_| open.len() > 1)
+            .map(|at| open[(at + 1) % open.len()].id.clone());
+        self.dismiss_soft_keyboard(window, cx);
+        self.reader_act(id, action, cx);
+        self.reader_hand_back_keys(window, cx);
+        if action == Action::Accept
+            && self.reader.card_failed.is_none()
+            && let Some(next) = next
+        {
+            self.reader_show(next, window, cx);
+        }
     }
 
     /// The card that was just dismissed or deleted stops being the open one — except on a phone
@@ -4975,6 +4988,18 @@ impl Workspace {
                 .is_some_and(|id| self.reader.detached.iter().any(|d| d.id == id));
         let opened = id.is_some() && self.reader.selected != id;
         self.reader.selected = id;
+        // the words a note is about are never left folded away
+        if let Some(block) = self
+            .reader
+            .live()
+            .find(|c| Some(&c.id) == self.reader.selected.as_ref())
+            .and_then(|c| c.block)
+            && let Some(ed) = self.editor.clone()
+        {
+            ed.update(cx, |e, cx| {
+                e.open_toggles_around(crate::model::BlockId(block), cx)
+            });
+        }
         // a card or the phone sheet arriving is a playful moment: Delu perks up (its limiter decides)
         if opened {
             crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
@@ -7369,27 +7394,6 @@ mod hint_tests {
     use super::*;
 
     #[test]
-    fn nothing_to_add_never_beside_a_card_this_check_made() {
-        // (manual, open, live, trouble_none, added, empty, busy, live_cards, streamed)
-        let base = (true, true, true, true, false, true, false, 1, 0);
-        assert!(nothing_to_add_toast(
-            base.0, base.1, base.2, base.3, base.4, base.5, base.6, base.7, base.8
-        ));
-        // Cards streamed in by this very check: never "nothing to add".
-        assert!(!nothing_to_add_toast(
-            base.0, base.1, base.2, base.3, base.4, base.5, base.6, base.7, 1
-        ));
-        // A card landed at finish: not empty either.
-        assert!(!nothing_to_add_toast(
-            base.0, base.1, base.2, base.3, true, base.5, base.6, base.7, base.8
-        ));
-        // Automatic reads stay silent.
-        assert!(!nothing_to_add_toast(
-            false, base.1, base.2, base.3, base.4, base.5, base.6, base.7, base.8
-        ));
-    }
-
-    #[test]
     fn uncertain_hint_names_where_the_note_sits_now() {
         assert_eq!(
             Workspace::uncertain_hint(Some("The objection I keep dodging".into())),
@@ -7401,33 +7405,6 @@ mod hint_tests {
             "Two paragraphs read alike."
         );
     }
-}
-
-/// Whether a finished manual check says "Nothing to add" out loud: asked
-/// for by the person, on screen, landed nothing new, nothing running, the
-/// note already has comments (so the bar alone would double it) — and this
-/// very check did not just stream cards in, which would put the toast
-/// beside a card it made itself.
-fn nothing_to_add_toast(
-    manual: bool,
-    open: bool,
-    live: bool,
-    trouble_none: bool,
-    added: bool,
-    empty: bool,
-    busy: bool,
-    live_cards: usize,
-    streamed_cards: usize,
-) -> bool {
-    manual
-        && open
-        && live
-        && trouble_none
-        && !added
-        && empty
-        && !busy
-        && live_cards > 0
-        && streamed_cards == 0
 }
 
 /// Whether every counted drop is placement (the quote sits in no reviewed

@@ -59,6 +59,13 @@ pub(crate) fn page_active() -> bool {
     true
 }
 
+/// Whether Android's `EXTRA_PLUGGED` means on battery: 0 is plugged into nothing; any source (AC,
+/// USB, wireless, dock) is power, whether or not the level is rising. Below 0 the system did not say.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn on_battery_when_plugged(plugged: i32) -> Option<bool> {
+    (plugged >= 0).then_some(plugged == 0)
+}
+
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::JsCast;
 
@@ -137,7 +144,7 @@ fn native_on_battery() -> Option<bool> {
     Some(any && discharging)
 }
 
-/// Android: `BatteryManager.isCharging()` over JNI (src/android/power.rs).
+/// Android: whether anything is plugged in, over JNI (src/android/power.rs).
 #[cfg(target_os = "android")]
 fn native_on_battery() -> Option<bool> {
     crate::android::power::state().0
@@ -276,4 +283,19 @@ fn install_web(on_event: impl Fn() + Clone + 'static) {
         }
         on_event();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_battery_when_plugged;
+
+    #[test]
+    fn a_phone_on_any_charger_is_not_on_battery() {
+        assert_eq!(on_battery_when_plugged(0), Some(true));
+        // AC, USB, wireless, dock
+        for source in [1, 2, 4, 8] {
+            assert_eq!(on_battery_when_plugged(source), Some(false));
+        }
+        assert_eq!(on_battery_when_plugged(-1), None);
+    }
 }

@@ -470,6 +470,56 @@ impl Editor {
         Some((px(left), px(top), px(16. + pad), px(16.), el))
     }
 
+    /// A toggle's chevron, where a callout's glyph sits: a button that says whether the toggle
+    /// is open. It changes the view only; the file keeps the toggle's own sign.
+    fn toggle_chevron(&self, b: &Block, top: Pixels, cx: &mut Context<Editor>) -> AnyElement {
+        let folded = b.is_folded();
+        let id = b.id;
+        let turn = if folded {
+            0.
+        } else {
+            std::f32::consts::FRAC_PI_2
+        };
+        div()
+            .id(("toggle", id.0))
+            .debug_selector(|| "toggle-chevron".into())
+            .role(Role::Button)
+            .aria_label("Toggle")
+            .aria_expanded(!folded)
+            .flex_none()
+            .size(px(24.))
+            .mt(top)
+            .rounded(px(4.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_default()
+            .hover(|s| s.bg(Theme::fill_hover()))
+            .when(crate::delu_mobile::touch_targets(), |d| {
+                d.min_hit_area(size(px(44.), px(44.)))
+            })
+            .child(
+                crate::design::icon("delu-tri", 16., Theme::icon())
+                    .with_transformation(Transformation::rotate(radians(turn))),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |e, _, window, cx| {
+                    cx.stop_propagation();
+                    let selection = (e.core.sel, e.core.block_sel);
+                    e.core.toggle_callout(id);
+                    e.keep_read_only_fold();
+                    if selection == (e.core.sel, e.core.block_sel) {
+                        e.changed_preserving_viewport(window, cx);
+                    } else {
+                        // A caret folded away left for the toggle itself.
+                        e.changed(window, cx);
+                    }
+                }),
+            )
+            .into_any_element()
+    }
+
     /// The parent's `Shift` element moves a block by the live spring value,
     /// not its settled target. Unbend exactly that value in the layout cache.
     pub(super) fn spec_for_block(&self, b: &Block, env: Env) -> TextSpec {
@@ -580,6 +630,26 @@ impl Editor {
             (Theme::block_selected(), 6.)
         }
     }
+}
+
+/// What a callout shows inside: all of it, or for a folded toggle its first line alone.
+fn shown_in_callout(b: &Block) -> std::borrow::Cow<'_, [Block]> {
+    use std::borrow::Cow;
+    let Some(first) = b
+        .children
+        .first()
+        .filter(|_| b.is_toggle() && b.is_folded())
+    else {
+        return Cow::Borrowed(&b.children);
+    };
+    if first.children.is_empty() {
+        return Cow::Borrowed(&b.children[..1]);
+    }
+    let mut line = first.clone();
+    if line.kind.has_text() {
+        line.children.clear();
+    }
+    Cow::Owned(vec![line])
 }
 
 /// Text, heading and list blocks whose children are drawn as separate rows.
@@ -1579,38 +1649,45 @@ impl R<'_> {
                     })
                     .when(!menu_on && !selected, |d| d.bg(bgc))
                     .when(menu_on, |d| d.child(outer_ring(Theme::code_hover_ring())))
-                    .child(
-                        div()
-                            .id(("callout-emoji", id.0))
-                            .flex_none()
-                            .size(px(24.))
-                            .mt(px((super::emoji_picker::callout_emoji_height(
-                                b.children.first().map(|c| &c.kind),
-                            ) - 24.)
-                                / 2.))
-                            .rounded(px(4.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(20.))
-                            .line_height(px(24.))
-                            .cursor_default()
-                            .hover(|s| s.bg(Theme::fill_hover()))
-                            .tip_above(crate::settings::text("点击更换图标"), None)
-                            .child(emoji.clone())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |e, _, _, cx| {
-                                    cx.stop_propagation();
-                                    e.toggle_emoji_picker(
-                                        super::emoji_picker::EmojiTarget::Callout(id),
-                                        cx,
-                                    );
-                                }),
-                            ),
-                    )
+                    .when(b.is_toggle(), |d| {
+                        let first = b.children.first().map(|c| &c.kind);
+                        let top = (super::emoji_picker::callout_emoji_height(first) - 24.) / 2.;
+                        d.child(self.ed.toggle_chevron(b, px(top), cx))
+                    })
+                    .when(!b.is_toggle(), |d| {
+                        d.child(
+                            div()
+                                .id(("callout-emoji", id.0))
+                                .flex_none()
+                                .size(px(24.))
+                                .mt(px((super::emoji_picker::callout_emoji_height(
+                                    b.children.first().map(|c| &c.kind),
+                                ) - 24.)
+                                    / 2.))
+                                .rounded(px(4.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(20.))
+                                .line_height(px(24.))
+                                .cursor_default()
+                                .hover(|s| s.bg(Theme::fill_hover()))
+                                .tip_above(crate::settings::text("点击更换图标"), None)
+                                .child(emoji.clone())
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |e, _, _, cx| {
+                                        cx.stop_propagation();
+                                        e.toggle_emoji_picker(
+                                            super::emoji_picker::EmojiTarget::Callout(id),
+                                            cx,
+                                        );
+                                    }),
+                                ),
+                        )
+                    })
                     .child(div().flex_1().min_w_0().ml(px(10.)).child(self.blocks(
-                        &b.children,
+                        &shown_in_callout(b),
                         Env {
                             color: tc,
                             in_callout: true,
@@ -4471,39 +4548,46 @@ impl R<'_> {
                     })
                     .when(!menu_on && !selected, |d| d.bg(bgc))
                     .when(menu_on, |d| d.child(outer_ring(Theme::code_hover_ring())))
-                    .child(
-                        div()
-                            .id(("callout-emoji", id.0))
-                            .flex_none()
-                            .size(px(24.))
-                            .mt(px((super::emoji_picker::callout_emoji_height(
-                                b.children.first().map(|c| &c.kind),
-                            ) - 24.)
-                                / 2.))
-                            .rounded(px(4.))
-                            .when(plain, |d| d.bg(crate::theme::Theme::callout_glyph()))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(20.))
-                            .line_height(px(24.))
-                            .cursor_default()
-                            .hover(|s| s.bg(Theme::fill_hover()))
-                            .tip_above(crate::settings::text("点击更换图标"), None)
-                            .child(SharedString::from(emoji.clone()))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |e, _, _, cx| {
-                                    cx.stop_propagation();
-                                    e.toggle_emoji_picker(
-                                        super::emoji_picker::EmojiTarget::Callout(id),
-                                        cx,
-                                    );
-                                }),
-                            ),
-                    )
+                    .when(b.is_toggle(), |d| {
+                        let first = b.children.first().map(|c| &c.kind);
+                        let top = (super::emoji_picker::callout_emoji_height(first) - 24.) / 2.;
+                        d.child(self.ed.toggle_chevron(b, px(top), cx))
+                    })
+                    .when(!b.is_toggle(), |d| {
+                        d.child(
+                            div()
+                                .id(("callout-emoji", id.0))
+                                .flex_none()
+                                .size(px(24.))
+                                .mt(px((super::emoji_picker::callout_emoji_height(
+                                    b.children.first().map(|c| &c.kind),
+                                ) - 24.)
+                                    / 2.))
+                                .rounded(px(4.))
+                                .when(plain, |d| d.bg(crate::theme::Theme::callout_glyph()))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(20.))
+                                .line_height(px(24.))
+                                .cursor_default()
+                                .hover(|s| s.bg(Theme::fill_hover()))
+                                .tip_above(crate::settings::text("点击更换图标"), None)
+                                .child(SharedString::from(emoji.clone()))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |e, _, _, cx| {
+                                        cx.stop_propagation();
+                                        e.toggle_emoji_picker(
+                                            super::emoji_picker::EmojiTarget::Callout(id),
+                                            cx,
+                                        );
+                                    }),
+                                ),
+                        )
+                    })
                     .child(div().flex_1().min_w_0().ml(px(12.)).child(self.blocks(
-                        &b.children,
+                        &shown_in_callout(b),
                         Env {
                             color: tc,
                             in_callout: true,

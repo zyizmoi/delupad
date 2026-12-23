@@ -37,6 +37,16 @@ const CELL: f32 = 36.;
 /// Rows start 24px in from the popover edge (23 inside its border).
 const INSET: f32 = 23.;
 
+/// [`W`], or the window's room where that is less (a phone).
+fn width() -> f32 {
+    W.min(crate::design::menu::room_w())
+}
+
+/// Emoji to a row: [`PER_LINE`] at the full width, as many as fit below it.
+fn per_line() -> usize {
+    (((width() - 2. * INSET + 1.) / (CELL + 1.)) as usize).clamp(1, PER_LINE)
+}
+
 fn nav_items() -> [(&'static str, &'static str); 8] {
     use crate::settings::tr;
     [
@@ -60,7 +70,7 @@ struct Section {
 
 impl Section {
     fn height(&self) -> f32 {
-        self.title_h + self.emojis.len().div_ceil(PER_LINE) as f32 * ROW_H
+        self.title_h + self.emojis.len().div_ceil(per_line()) as f32 * ROW_H
     }
 }
 
@@ -154,8 +164,8 @@ impl Editor {
                 self.emoji_scroll.set_offset(Point::default());
                 0
             }
-            TextFieldEvent::Up if n > 0 => step(-(PER_LINE as isize)),
-            TextFieldEvent::Down if n > 0 => step(PER_LINE as isize),
+            TextFieldEvent::Up if n > 0 => step(-(per_line() as isize)),
+            TextFieldEvent::Down if n > 0 => step(per_line() as isize),
             TextFieldEvent::LeftEdge if n > 0 => step(-1),
             TextFieldEvent::RightEdge if n > 0 => step(1),
             TextFieldEvent::Submit => {
@@ -169,7 +179,7 @@ impl Editor {
         };
         if sel != selected {
             // Keep the highlighted row in view.
-            let y = RESULTS_TITLE_H + (sel / PER_LINE) as f32 * ROW_H;
+            let y = RESULTS_TITLE_H + (sel / per_line()) as f32 * ROW_H;
             let off = -f32::from(self.emoji_scroll.offset().y);
             let off = if y < off {
                 y
@@ -270,7 +280,7 @@ impl Editor {
                         .left_0(),
                 );
             }
-            for (ri, row) in s.emojis.chunks(PER_LINE).enumerate() {
+            for (ri, row) in s.emojis.chunks(per_line()).enumerate() {
                 let y = s.top + s.title_h + ri as f32 * ROW_H;
                 if y > off + SCROLL_H || y + ROW_H < off {
                     continue;
@@ -283,7 +293,7 @@ impl Editor {
                     .gap(px(1.));
                 for (ci, e) in row.iter().enumerate() {
                     let e: &'static Emoji = e;
-                    let i = ri * PER_LINE + ci;
+                    let i = ri * per_line() + ci;
                     let lit = searching && i == selected;
                     r = r.child(
                         div()
@@ -356,7 +366,8 @@ impl Editor {
         let search = Field::new("emoji-search")
             .focused(field_on)
             .relative()
-            .w(px(363.))
+            // the row's 363 at the full width; a narrower picker takes it from the field
+            .w(px(width() - (W - 363.)))
             .pl(px(39.))
             .pr(px(43.))
             .child(div().absolute().left(px(11.)).top(px(9.)).child(icon(
@@ -460,7 +471,8 @@ impl Editor {
             .owned(Popover::new("emoji-picker"), cx)
             .entry(self.emoji_field.read(cx).focus_handle(cx))
             .relative()
-            .w(px(W))
+            .debug_selector("emoji-picker")
+            .w(px(width()))
             .h(px(h))
             .flex()
             .flex_col()
@@ -523,7 +535,7 @@ impl Editor {
         } else {
             (r + OFFSET, t)
         };
-        let x = x.min(vw - BOUNDARY - W).max(BOUNDARY);
+        let x = x.min(vw - BOUNDARY - width()).max(BOUNDARY);
         let y = y.min(vh - BOUNDARY - h).max(BOUNDARY);
         Some(at(self.rel(point(px(x), px(y))), Anchor::TopLeft, el))
     }
@@ -546,7 +558,12 @@ fn title_el(t: &'static str, h: f32) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::sections;
+    use super::{PER_LINE, per_line, sections};
+
+    #[test]
+    fn a_full_picker_has_its_whole_row() {
+        assert_eq!(per_line(), PER_LINE);
+    }
 
     #[test]
     fn section_geometry() {

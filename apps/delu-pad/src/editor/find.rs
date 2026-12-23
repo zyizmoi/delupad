@@ -1,7 +1,7 @@
 //! 查找和替换 (⌘F / ⌘⇧H): the floating box at the top right of the page,
 //! match search over every visible text line and the replace commands.
 
-use super::core::{Core, EditKind, Pos, Selection, TITLE};
+use super::core::{Core, EditKind, Pos, Selection, TITLE, units_with_toggles_open};
 use super::view::Editor;
 use crate::design::{Button, ButtonSize, ButtonVariant, Field, FieldSize, Popover};
 use crate::editor_ui::{TipExt, TipSide};
@@ -43,7 +43,7 @@ pub use delu_doc::find::{MAX_HITS, compile, expand_all, find_in, find_re, replac
 /// The first hit of `q` below the title, on a line the page shows: where a
 /// 搜索 result found in the body opens (#64).
 pub fn first_body_hit(core: &Core, q: &str) -> Option<(BlockId, Range<usize>)> {
-    core.units()
+    units_with_toggles_open(&core.doc)
         .iter()
         .filter(|u| u.text && u.id != TITLE)
         .find_map(|u| {
@@ -122,6 +122,7 @@ impl Editor {
         let Some((id, r)) = first_body_hit(&self.core, q) else {
             return false;
         };
+        self.core.open_toggles_around(id);
         self.select_hit(id, &r);
         self.restore_top = None;
         self.reveal = Some((super::render::Reveal::Find(Pos::new(id, r.start)), 0));
@@ -179,7 +180,8 @@ impl Editor {
     pub fn refresh_find(&mut self, from_caret: bool, cx: &App) {
         let Some(old) = self.find.take() else { return };
         let q = self.find_field.read(cx).text.clone();
-        let units = self.core.units();
+        // Folded toggles are read too: going to a hit opens its toggle.
+        let units = units_with_toggles_open(&self.core.doc);
         let re = if old.regex { compile(&q) } else { Ok(None) };
         let invalid = re.is_err();
         let re = re.ok().flatten();
@@ -266,6 +268,9 @@ impl Editor {
         else {
             return;
         };
+        if self.core.open_toggles_around(id) {
+            self.keep_read_only_fold();
+        }
         self.reveal = Some((super::render::Reveal::Find(Pos::new(id, r.start)), 0));
         window.refresh();
     }
@@ -338,7 +343,10 @@ impl Editor {
             None
         };
         let mut out = vec![];
-        for u in self.core.units().iter().filter(|u| u.text) {
+        for u in units_with_toggles_open(&self.core.doc)
+            .iter()
+            .filter(|u| u.text)
+        {
             if out.len() >= limit {
                 break;
             }
