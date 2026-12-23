@@ -3133,27 +3133,6 @@ mod tests {
         );
     }
 
-    /// Frame cost of a 500-note scene (pan and zoom recompute it every frame). Prints the mean; the bound only
-    /// catches an order-of-magnitude regression, since debug builds are slow.
-    #[test]
-    fn a_500_note_frame_is_cheap() {
-        let s = ring(500, 7);
-        let mut p = params(1.);
-        p.cam = s.fit([1000., 700.], 72.);
-        for zoom in [p.cam.zoom, 1.0, 2.5] {
-            p.cam.zoom = zoom;
-            let t = std::time::Instant::now();
-            let mut lines = 0;
-            for i in 0..200 {
-                p.cam.x = i as f32;
-                lines += s.frame(&p).edges.len();
-            }
-            let per = t.elapsed().as_secs_f64() * 1000. / 200.;
-            eprintln!("frame zoom {zoom:.2}: {per:.3} ms, {} lines", lines / 200);
-            assert!(per < 25., "{per} ms per frame");
-        }
-    }
-
     #[test]
     fn scrolling_up_zooms_in_and_pinching_out_zooms_in() {
         assert!(Camera::wheel_factor(20., false) > 1.);
@@ -3417,21 +3396,25 @@ mod tests {
         }
     }
 
+    /// The canvas builds a frame on every pan and zoom: it holds what is on screen, not the
+    /// whole library.
     #[test]
-    fn two_thousand_nodes_and_three_thousand_edges_frame_in_budget() {
+    fn a_zoomed_in_frame_holds_only_what_is_on_screen() {
         let s = ring(2000, 2);
-        let mut p = params(1.);
-        p.cam = s.fit([1200., 800.], 72.);
-        p.cam.zoom *= 2.5;
-        let t = std::time::Instant::now();
-        let mut n = 0;
-        for k in 0..50 {
-            p.cam.x += k as f32;
-            n += s.frame(&p).edges.len();
+        let mut p = params(4.);
+        [p.cam.x, p.cam.y] = s.nodes[0].p;
+        let f = s.frame(&p);
+        let [w, h] = p.size;
+        assert!(!f.nodes.is_empty() && !f.edges.is_empty());
+        assert!(f.nodes.len() < s.nodes.len() / 4, "{}", f.nodes.len());
+        assert!(f.edges.len() < s.edges.len() / 4, "{}", f.edges.len());
+        for n in &f.nodes {
+            let [x, y] = n.p;
+            assert!(
+                x > -40. && y > -40. && x < w + 40. && y < h + 40.,
+                "{x} {y}"
+            );
         }
-        let ms = t.elapsed().as_secs_f64() * 1000. / 50.;
-        eprintln!("frame prep, 2000 nodes: {ms:.3} ms, {n} edges over 50 frames");
-        assert!(ms < 40., "{ms} ms");
     }
 
     #[test]

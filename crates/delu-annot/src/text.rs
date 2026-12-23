@@ -423,7 +423,8 @@ mod tests {
 
     #[test]
     fn block_hash_out_of_range_is_safe() {
-        let _ = block_hash("abc", 99);
-        let _ = block_hash("", 5);
+        // past the end is the end
+        assert_eq!(block_hash("abc", 99), block_hash("abc", 3));
+        assert_eq!(block_hash("", 5), block_hash("", 0));
     }
 }

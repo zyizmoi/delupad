@@ -800,6 +800,12 @@ impl LayoutCache {
         self.text.clear();
     }
 
+    /// Shaped blocks held across frames, up to [`MAX_PREPARED`] (tests).
+    #[cfg(test)]
+    pub(crate) fn shaped_debug(&self) -> usize {
+        self.order.len()
+    }
+
     fn prepared(&self, key: u64) -> Option<Prepared> {
         self.prepared.get(&key).cloned()
     }

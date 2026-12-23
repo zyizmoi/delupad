@@ -3079,8 +3079,20 @@ mod tests {
         aged(&from.join("vault/a.md"), "a", THEN + 500);
         aged(&from.join("vault/sub/b.md"), "b", THEN);
         aged(&from.join("vault/sub/deep/c.md"), "c", THEN + 900);
-        // Imported a second later than the folders were made, so the two differ.
-        std::thread::sleep(std::time::Duration::from_millis(1100));
+        // Long-made folders, so a time taken from the import itself cannot pass for theirs.
+        #[cfg(target_os = "macos")]
+        for (dir, made) in [
+            ("vault", THEN + 100),
+            ("vault/sub", THEN + 200),
+            ("vault/sub/deep", THEN + 300),
+        ] {
+            use std::os::macos::fs::FileTimesExt as _;
+            let made = std::time::UNIX_EPOCH + std::time::Duration::from_secs(made);
+            std::fs::File::open(from.join(dir))
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_created(made))
+                .unwrap();
+        }
         let tree = super::scan_folder(&from.join("vault"), 0).unwrap();
         let mut failed = 0;
         store
@@ -3088,10 +3100,10 @@ mod tests {
             .unwrap()
             .unwrap();
         let entries = store.list();
-        for (name, dir, earliest) in [
-            ("vault", "vault", THEN),
-            ("sub", "vault/sub", THEN),
-            ("deep", "vault/sub/deep", THEN + 900),
+        for (name, dir, earliest, set) in [
+            ("vault", "vault", THEN, THEN + 100),
+            ("sub", "vault/sub", THEN, THEN + 200),
+            ("deep", "vault/sub/deep", THEN + 900, THEN + 300),
         ] {
             let e = entries
                 .iter()
@@ -3100,8 +3112,8 @@ mod tests {
             // Where the system keeps when a folder was made, that; else its first file's time.
             let want = delu_doc::vfs::made_time(&from.join(dir)).unwrap_or(earliest);
             assert_eq!(e.meta.created, want, "{name}");
-            if cfg!(any(target_os = "macos", windows)) {
-                assert!(e.meta.created > earliest, "{name}: the folder was made now");
+            if cfg!(target_os = "macos") {
+                assert_eq!(e.meta.created, set, "{name}: when the folder was made");
             }
         }
         assert_eq!(

@@ -5,7 +5,7 @@
 //!
 //! | Command | What it does |
 //! | --- | --- |
-//! | `guard <name>` | a repo gate: `brand`, `build-paths [--deny text] <files or folders>`, `changes`, `network`, `no-dev-keys [--web [--web-built]] [files]`, `no-keychain-dev`, `no-hotpatch`, `no-perf-hud`, `no-voice`, `no-trial-ledger`, `patches`, `secrets [--staged] [files]`, `version`, `size`, `screenshots`, `english`, `no-nucleo` |
+//! | `guard <name>` | a repo gate: `brand`, `build-paths [--deny text] <files or folders>`, `changes`, `network`, `no-dev-keys [--web [--web-built]] [files]`, `no-keychain-dev`, `no-hotpatch`, `no-perf-hud`, `no-voice`, `no-trial-ledger`, `patches`, `secrets [--staged] [files]`, `version`, `size`, `test-checks`, `screenshots`, `english`, `no-nucleo` |
 //! | `fmt [--check]` | rustfmt over the tracked .rs files outside vendor/ (works in nested worktrees, unlike cargo fmt --all) |
 //! | `core-wasm <build\|clippy>` | the core crates for wasm32-unknown-unknown |
 //! | `windows-clippy` | Clippy of the app for Windows, from a host without the Windows SDK |
@@ -51,7 +51,7 @@ fn run(args: &[String]) -> Result<()> {
         Some("shot") => shot::run(rest),
         Some("test-affected") => test_affected::run_affected(rest),
         _ => bail!(
-            "usage: cargo xtask <guard <brand|build-paths|changes|network|no-dev-keys|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-test-flush|no-voice|no-trial-ledger|patches|secrets|version|size|temp-dirs|screenshots|english|no-nucleo> | fmt [--check] | core-wasm <build|clippy> | windows-clippy | vendor <sync|check|save|refresh> | links | test-affected [--base <ref>] [--dry-run] [--no-doc] [--profile <name>] [-- <nextest args>] | shot <note-page|dsync|ai-settings|tone-sheet|state-word|narrow-reading|mermaid-dump>>"
+            "usage: cargo xtask <guard <brand|build-paths|changes|network|no-dev-keys|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-test-flush|no-voice|no-trial-ledger|patches|secrets|version|size|temp-dirs|test-checks|screenshots|english|no-nucleo> | fmt [--check] | core-wasm <build|clippy> | windows-clippy | vendor <sync|check|save|refresh> | links | test-affected [--base <ref>] [--dry-run] [--no-doc] [--profile <name>] [-- <nextest args>] | shot <note-page|dsync|ai-settings|tone-sheet|state-word|narrow-reading|mermaid-dump>>"
         ),
     }
 }

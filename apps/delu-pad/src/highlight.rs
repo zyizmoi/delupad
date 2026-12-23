@@ -1072,14 +1072,15 @@ mod tests {
     fn kinds(lang: &str, text: &str) -> Vec<(String, u32)> {
         spans(lang, text)
             .into_iter()
-            .map(|(r, h, _)| {
-                let rgb: gpui::Rgba = h.into();
-                let v = ((rgb.r * 255.).round() as u32) << 16
-                    | ((rgb.g * 255.).round() as u32) << 8
-                    | (rgb.b * 255.).round() as u32;
-                (text[r].to_string(), v)
-            })
+            .map(|(r, h, _)| (text[r].to_string(), hex(h)))
             .collect()
+    }
+
+    fn hex(h: Hsla) -> u32 {
+        let rgb: gpui::Rgba = h.into();
+        ((rgb.r * 255.).round() as u32) << 16
+            | ((rgb.g * 255.).round() as u32) << 8
+            | (rgb.b * 255.).round() as u32
     }
 
     #[test]
@@ -1106,10 +1107,22 @@ mod tests {
     #[test]
     fn markup_tags() {
         let k = kinds("HTML", "<a href=\"x\">t</a>");
-        assert_eq!(k[0], ("a".into(), 0xb2565c));
-        assert_eq!(k[1], ("href".into(), 0x3878b1));
-        assert_eq!(k[2], ("\"x\"".into(), 0x89713a));
-        assert_eq!(k[3], ("a".into(), 0xb2565c));
+        let theme = |key| hex(crate::editor_theme::style().color(key).expect(key));
+        let (tag, attr, string) = (
+            theme("syntax.tag"),
+            theme("syntax.attr"),
+            theme("syntax.string"),
+        );
+        assert!(tag != attr && attr != string && tag != string);
+        assert_eq!(
+            k,
+            vec![
+                ("a".into(), tag),
+                ("href".into(), attr),
+                ("\"x\"".into(), string),
+                ("a".into(), tag),
+            ]
+        );
     }
 
     #[test]
@@ -1156,7 +1169,11 @@ mod tests {
             ("CSS", "/* open"),
             ("CSS", "a { color: \"x; }"),
         ] {
-            let _ = spans(lang, text);
+            let got = spans(lang, text);
+            assert!(
+                got.iter().all(|(r, ..)| text.get(r.clone()).is_some()),
+                "{lang} {text:?}: {got:?}"
+            );
         }
     }
 }
