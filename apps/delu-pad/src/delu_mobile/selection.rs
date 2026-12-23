@@ -224,7 +224,7 @@ fn tight_item_w(i: BarItem) -> f32 {
     match i {
         BarItem::Highlight => TIGHT_HIGHLIGHT_W,
         BarItem::Aa => TIGHT_AA_W,
-        BarItem::Bold | BarItem::Italic | BarItem::LinkStep | BarItem::Back => TIGHT_ICON_W,
+        BarItem::Bold | BarItem::Italic | BarItem::LinkStep => TIGHT_ICON_W,
         other => item_w(other),
     }
 }

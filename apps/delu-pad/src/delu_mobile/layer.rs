@@ -695,8 +695,8 @@ pub(crate) fn bar_item(
                 d.w(px(selection::TIGHT_ICON_W)).child(ico("link-chain"))
             }
         }
-        BarItem::LinkNote => link_kind(d, pad, tight).child("Link to a note"),
-        BarItem::LinkWeb => link_kind(d, pad, tight).child("Link to a website"),
+        BarItem::LinkNote => link_kind(d, pad, tight, "Link to a note"),
+        BarItem::LinkWeb => link_kind(d, pad, tight, "Link to a website"),
         BarItem::Aa => d
             .w(px(match tight {
                 BarTight::Roomy => 44.,
@@ -705,28 +705,30 @@ pub(crate) fn bar_item(
             .font_weight(gpui::FontWeight::BOLD)
             .text_size(px(16.))
             .child("Aa"),
-        BarItem::Back => d
-            .w(px(if tight == BarTight::Roomy {
-                44.
-            } else {
-                selection::TIGHT_ICON_W
-            }))
-            .child(ico("chevron-left")),
+        BarItem::Back => d.w(px(44.)).child(ico("chevron-left")),
         BarItem::AttachHere => d.px(px(11.)).child("Attach here"),
     };
     d.into_any_element()
 }
 
 /// One of the link step's two labels. A squeezed bar lets it give way and take a second line.
-fn link_kind<E: Styled>(d: E, pad: Pixels, tight: BarTight) -> E {
+fn link_kind<E: Styled + ParentElement>(
+    d: E,
+    pad: Pixels,
+    tight: BarTight,
+    words: &'static str,
+) -> E {
     let d = d.px(pad);
     if tight != BarTight::Squeezed {
-        return d;
+        return d.child(words);
     }
+    // GPUI measures a text's least width as its whole line: the box round it has to be told it
+    // may be narrower, and the text to take that width
     d.flex_shrink(1.)
+        .min_w_0()
         .whitespace_normal()
         .line_height(gpui::relative(1.15))
-        .text_center()
+        .child(div().w_full().text_center().child(words))
 }
 
 /// The selection bar's surface around its items, at (`x`, `y`), no wider than `max_w`.
