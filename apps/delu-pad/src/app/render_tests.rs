@@ -4321,6 +4321,13 @@ fn a_narrow_diagram_block_keeps_its_toolbar_inside(cx: &mut TestAppContext) {
     }
     let narrow = cx.debug_bounds("code-wrap").expect("wrap").size.width;
     assert!(narrow <= px(30.), "the icon alone, not {narrow:?}");
+    // "Code block", the name an unnamed block shows, takes about 70px.
+    let name = cx
+        .debug_bounds("code-caption")
+        .expect("the name")
+        .size
+        .width;
+    assert!(name >= px(74.), "the block's name keeps room, not {name:?}");
 
     draw(cx, &ws, (1280., 844.));
     let wide = cx.debug_bounds("code-wrap").expect("wrap").size.width;

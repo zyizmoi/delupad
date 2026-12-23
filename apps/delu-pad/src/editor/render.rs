@@ -2062,12 +2062,13 @@ impl R<'_> {
                 .hover(|s| s.bg(Theme::fill_hover_strong()))
                 .active(|s| s.bg(crate::theme::adapt(rgba(0x1f232933).into())))
         };
-        // 1px divider centred in the 17px gap after a toolbar item.
+        // 1px divider in the gap after a toolbar item, never past the gap's middle.
+        let gap = toolbar_gap(narrow);
         let sep = |right: f32| {
             div()
                 .absolute()
                 .top(px(3.))
-                .right(px(right))
+                .right(px(right.max(-(gap + 1.) / 2.)))
                 .w(px(1.))
                 .h(px(16.))
                 .bg(Theme::line_divider())
@@ -2105,10 +2106,11 @@ impl R<'_> {
         let caption = self.ed.caption_field(id).map(|f| {
             div()
                 .id(("code-caption", id.0))
+                .debug_selector(|| "code-caption".into())
                 .flex_1()
                 .min_w(px(50.))
                 .ml(px(if gutter_w > 0. { gutter_w + 10. } else { 16. }))
-                .mr(px(if narrow { 8. } else { 16. }))
+                .mr(px(if narrow { 0. } else { 16. }))
                 .h(px(28.))
                 .flex()
                 .child(f)
@@ -2222,7 +2224,7 @@ impl R<'_> {
                             .flex()
                             .flex_none()
                             .items_center()
-                            .gap(px(17.))
+                            .gap(px(gap))
                             .when(!editing, |d| {
                                 d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.))
                             })
@@ -2356,6 +2358,12 @@ const GUTTER_W: f32 = 36.;
 /// The narrowest code block whose toolbar shows every word beside the block's name. Under it (a
 /// phone, a grid column) the wrap and diagram buttons are their icons alone.
 const CODE_TOOLBAR_WORDS: f32 = 540.;
+
+/// The space between a code block's toolbar items. A narrow block closes it up so the block's
+/// name keeps room.
+fn toolbar_gap(narrow: bool) -> f32 {
+    if narrow { 7. } else { 17. }
+}
 
 /// A code block toolbar button: its icon and word, or on a narrow block the icon alone, which
 /// then has the word as its tooltip and as its name for screen readers.
@@ -4818,12 +4826,13 @@ impl R<'_> {
                 .hover(|s| s.bg(Theme::fill_hover_strong()))
                 .active(|s| s.bg(crate::theme::adapt(rgba(0x1f232933).into())))
         };
-        // 1px divider centred in the 17px gap after a toolbar item.
+        // 1px divider in the gap after a toolbar item, never past the gap's middle.
+        let gap = toolbar_gap(narrow);
         let sep = |right: f32| {
             div()
                 .absolute()
                 .top(px(3.))
-                .right(px(right))
+                .right(px(right.max(-(gap + 1.) / 2.)))
                 .w(px(1.))
                 .h(px(16.))
                 .bg(Theme::line_divider())
@@ -4861,10 +4870,11 @@ impl R<'_> {
         let caption = self.ed.caption_field(id).map(|f| {
             div()
                 .id(("code-caption", id.0))
+                .debug_selector(|| "code-caption".into())
                 .flex_1()
                 .min_w(px(50.))
                 .ml(px(28.))
-                .mr(px(if narrow { 8. } else { 16. }))
+                .mr(px(if narrow { 0. } else { 16. }))
                 .h(px(30.))
                 .flex()
                 .child(f)
@@ -4961,7 +4971,7 @@ impl R<'_> {
                             .flex()
                             .flex_none()
                             .items_center()
-                            .gap(px(17.))
+                            .gap(px(gap))
                             .when(!editing, |d| {
                                 d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.))
                             })
