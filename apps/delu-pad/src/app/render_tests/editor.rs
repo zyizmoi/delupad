@@ -5,11 +5,11 @@
 use super::{
     block_with_text, body_text, caret_point, draw, full_key_press, full_return_press, long_note,
     note_markdown, note_snapshot, open, open_bytes_with, open_files, open_with_note,
-    open_with_text, open_with_two_notes, overlap, painted_glyphs_at, quotes_of, select_text,
-    select_words, shape_of, text_block, text_blocks, utf16,
+    open_with_text, open_with_two_notes, overlap, painted_glyphs_at, phone_touch, quotes_of,
+    select_text, select_words, shape_of, text_block, text_blocks, utf16,
 };
 use crate::app::{View, Workspace};
-use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 
 /// The handle menu of one of several selected blocks acts on all of them; the menu of a block
 /// outside the selection takes that block alone.
@@ -3548,4 +3548,94 @@ fn closing_find_drops_the_selected_table_cells(cx: &mut TestAppContext) {
         assert_eq!(e.core.selected_text(), "needle");
         assert!(e.core.cell_sel.is_none());
     });
+}
+
+/// The words of the page's lines, as they show.
+fn shown_lines(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    ws.read_with(cx, |w, cx| {
+        let core = &w.editor.as_ref().expect("the note").read(cx).core;
+        core.units()
+            .iter()
+            .filter(|u| u.id != crate::editor::core::TITLE)
+            .filter_map(|u| core.text_of(u.id).map(|t| t.text.clone()))
+            .collect()
+    })
+}
+
+/// A toggle is a folded callout (BRIEF: `> [!note]-`): it folds and opens by a click and by a
+/// tap, and neither writes the file, so it comes back folded.
+#[gpui::test]
+fn a_toggle_folds_and_opens_by_click_and_tap(cx: &mut TestAppContext) {
+    let text = "# N\n\nabove\n\n> [!note]-\n> **Sources**\n>\n> folded words\n\nbelow\n";
+    let folded = ["N", "above", "Sources", "below"];
+    let open = ["N", "above", "Sources", "folded words", "below"];
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(shown_lines(&ws, cx), folded);
+    for tap in [false, true] {
+        cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, tap));
+        let size = if tap { (390., 844.) } else { (1200., 800.) };
+        draw(cx, &ws, size);
+        for now in [&open[..], &folded[..]] {
+            let at = cx
+                .debug_bounds("toggle-chevron")
+                .expect("the chevron")
+                .center();
+            if tap {
+                phone_touch(cx, 7, gpui::TouchPhase::Started, at);
+                phone_touch(cx, 7, gpui::TouchPhase::Ended, at);
+            } else {
+                cx.simulate_click(at, Modifiers::none());
+            }
+            draw(cx, &ws, size);
+            assert_eq!(shown_lines(&ws, cx), now, "tap: {tap}");
+        }
+    }
+    crate::clock::advance(std::time::Duration::from_secs(3));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(note_file(&ws, cx), text, "folding is never written");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// "Toggle" from the "/" list and the + menu stays open while it is written, and Find opens a
+/// folded one to show what it hid.
+#[gpui::test]
+fn a_new_toggle_is_written_open_and_find_reaches_into_it(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(cx, "# N\n\nabove\n");
+    draw(cx, &ws, (1200., 800.));
+    let above = block_with_text(&ws, cx, "above");
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(above, "above".len()));
+            e.core.enter();
+            e.run_slash(crate::editor::menus::SlashKind::Toggle, window, cx);
+            window.focus(&e.focus, cx);
+        })
+    });
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("hidden words");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(shown_lines(&ws, cx), ["N", "above", "hidden words"]);
+    crate::clock::advance(std::time::Duration::from_secs(3));
+    draw(cx, &ws, (1200., 800.));
+    let file = note_file(&ws, cx);
+    assert!(file.contains("> [!note]-\n> hidden words"), "{file}");
+
+    // fold it with the caret elsewhere, then look for its words
+    let hidden = block_with_text(&ws, cx, "hidden words");
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            let toggle = e.core.parent_of(hidden).expect("in the toggle").id;
+            e.core.sel = Selection::caret(Pos::new(above, 0));
+            e.core.toggle_callout(toggle);
+            e.open_find(false, window, cx);
+        })
+    });
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("words");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(shown_lines(&ws, cx), ["N", "above", "hidden words"]);
 }

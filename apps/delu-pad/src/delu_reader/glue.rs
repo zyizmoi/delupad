@@ -4988,6 +4988,18 @@ impl Workspace {
                 .is_some_and(|id| self.reader.detached.iter().any(|d| d.id == id));
         let opened = id.is_some() && self.reader.selected != id;
         self.reader.selected = id;
+        // the words a note is about are never left folded away
+        if let Some(block) = self
+            .reader
+            .live()
+            .find(|c| Some(&c.id) == self.reader.selected.as_ref())
+            .and_then(|c| c.block)
+            && let Some(ed) = self.editor.clone()
+        {
+            ed.update(cx, |e, cx| {
+                e.open_toggles_around(crate::model::BlockId(block), cx)
+            });
+        }
         // a card or the phone sheet arriving is a playful moment: Delu perks up (its limiter decides)
         if opened {
             crate::delu_face::play(crate::delu_face::Moment::Perk, cx);

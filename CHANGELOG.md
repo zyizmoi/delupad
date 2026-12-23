@@ -40,6 +40,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **A Toggle folds.** It was a callout that stayed open. Tap or click its arrow to fold and
+  open it; the file holds `> [!note]-` as before, and Find, links and comments open it.
 - **Phone screens.** "Link to a website" fits the screen and stays above the keyboard, the
   emoji picker fits narrow screens, and the bottom bar's Delu button never cuts a word.
 - **Swiping a comment card works on phones.** Right is Fair point, left is Dismiss.
