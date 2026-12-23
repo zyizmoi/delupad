@@ -52,6 +52,10 @@ fn main() {
             &Path::new(&out_dir).join("../THIRD_PARTY_NOTICES.md"),
         );
         link_or_copy(
+            &manifest.join("../../CHANGELOG.md"),
+            &Path::new(&out_dir).join("../CHANGELOG.md"),
+        );
+        link_or_copy(
             &manifest.join("../../docs"),
             &Path::new(&out_dir).join("../docs"),
         );

@@ -5678,6 +5678,7 @@ fn the_keyboard_opens_the_graph_menu_and_returns(cx: &mut TestAppContext) {
 /// H3: "Check the whole library" is reached and pressed by keyboard.
 #[gpui::test]
 fn the_keyboard_presses_check_the_whole_library(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let (ws, cx) = open_with_pairs(cx);
     super::ai_page::connect(&ws, cx);
     ws.update(cx, |w, cx| {

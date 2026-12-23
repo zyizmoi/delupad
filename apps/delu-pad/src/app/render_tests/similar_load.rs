@@ -335,6 +335,7 @@ fn save_a_change(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
 /// H1: a changed note that is due a comparison is a first need; with comparing off it is not.
 #[gpui::test]
 fn a_comparison_due_loads_them(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     for compares in [false, true] {
         let _device = Device::new(true, true, true);
         let model = Model::hand_in();

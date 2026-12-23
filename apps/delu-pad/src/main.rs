@@ -37,6 +37,8 @@ mod perf_hud;
 mod personal_key {
     include!(concat!(env!("OUT_DIR"), "/personal_key.rs"));
 }
+#[cfg(test)]
+mod leak_check;
 mod quick_note;
 #[cfg_attr(target_family = "wasm", path = "share_web.rs")]
 mod share;

@@ -751,6 +751,7 @@ fn a_settings_address_draws_its_page_and_the_phone_list(cx: &mut TestAppContext)
 /// PO point 2: the status line's Review and Replace key are the page's one button face too.
 #[gpui::test]
 fn the_status_line_buttons_are_the_add_key_button(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
@@ -775,6 +776,7 @@ fn the_status_line_buttons_are_the_add_key_button(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -855,6 +857,7 @@ fn the_delu_ai_page_fits_320_nothing_connected(cx: &mut TestAppContext) {
 /// Picture 2: a provider connected and in use.
 #[gpui::test]
 fn the_delu_ai_page_fits_320_connected(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     for look in ["light", "dark"] {
         ai_page_fits_320(cx, look, &|ws, cx| {
@@ -890,6 +893,7 @@ fn the_delu_ai_page_fits_320_row_open_no_key(cx: &mut TestAppContext) {
 /// Picture 4: a refused key, its row open.
 #[gpui::test]
 fn the_delu_ai_page_fits_320_key_refused(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000"]);
     use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
     for look in ["light", "dark"] {
         ai_page_fits_320(cx, look, &|_, cx| {
@@ -906,6 +910,7 @@ fn the_delu_ai_page_fits_320_key_refused(cx: &mut TestAppContext) {
 /// Picture 5: a key and a remote provider, the permission not given.
 #[gpui::test]
 fn the_delu_ai_page_fits_320_permission_missing(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     for look in ["light", "dark"] {
         ai_page_fits_320(cx, look, &|ws, cx| ready_remote(ws, cx));
     }
@@ -924,6 +929,7 @@ fn the_delu_ai_page_fits_320_more_open(cx: &mut TestAppContext) {
 /// Picture 7: the remove-key confirmation.
 #[gpui::test]
 fn the_delu_ai_page_fits_320_remove_sheet(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::{Provider, ReaderUi};
     for look in ["light", "dark"] {
         ai_page_fits_320(cx, look, &|ws, cx| {
@@ -1111,6 +1117,7 @@ fn settings_fade_turns_around_mid_flight(cx: &mut TestAppContext) {
 /// control.
 #[gpui::test]
 fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, cx| {
@@ -1140,6 +1147,7 @@ fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppCo
 /// the models that are offered; a model offered again loses the mark.
 #[gpui::test]
 fn a_withdrawn_model_is_marked_on_the_row_and_in_the_menu(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
@@ -1383,6 +1391,7 @@ fn a_wrapped_more_row_keeps_its_padding(cx: &mut TestAppContext) {
 /// keeps the small field (owner review, 16 Dec).
 #[gpui::test]
 fn the_model_menu_draws_at_touch_size_on_a_phone(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, cx| {
@@ -1427,6 +1436,7 @@ fn the_model_menu_draws_at_touch_size_on_a_phone(cx: &mut TestAppContext) {
 /// 16 Dec).
 #[gpui::test]
 fn a_refused_key_is_said_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000"]);
     use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
     let (ws, cx) = open_with_text(cx, &long_note());
     use_a_keyring(cx);
@@ -1471,6 +1481,7 @@ fn a_refused_key_is_said_once(cx: &mut TestAppContext) {
 /// JSON), not the accessibility tree.
 #[gpui::test]
 fn the_saved_secret_never_reaches_the_rendered_settings_page(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-api03-fake-render-secret-7q7q"]);
     use crate::delu_settings::Provider;
     const SECRET: &str = "sk-ant-api03-fake-render-secret-7q7q";
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -1577,6 +1588,7 @@ fn an_unconfirmed_check_shows_could_not_confirm_with_the_wrong_service_hint(
 /// moving every control below it down. A click at the painted segment must still reach it.
 #[gpui::test]
 fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1500.));
     ws.update(cx, |w, cx| {
@@ -1886,6 +1898,7 @@ fn key_up_enter(cx: &mut VisualTestContext) {
 /// gone by decision.
 #[gpui::test]
 fn static_model_line_is_plain_text_not_a_box(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let (ws, cx) = open_with_note(cx);
     // A one-choice provider: its model line is plain text (exactly one
     // choice, nothing to press), never an input-shaped box. The model
@@ -1945,6 +1958,7 @@ fn static_model_line_is_plain_text_not_a_box(cx: &mut TestAppContext) {
 /// delu_settings unit tests.)
 #[gpui::test]
 fn a_legacy_openai_pick_gets_a_menu_and_says_not_found(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-openai-0000000000"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_note(cx);
     cx.update(|_, app| {
@@ -1995,6 +2009,7 @@ fn a_legacy_openai_pick_gets_a_menu_and_says_not_found(cx: &mut TestAppContext) 
 /// type, at desktop and phone widths.
 #[gpui::test]
 fn a_long_model_list_scrolls_and_filters_at_both_widths(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["or-test-1"]);
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1440., 900.));
@@ -2143,6 +2158,7 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
 /// painted controls stay within the frame; compact controls are full touch height).
 #[gpui::test]
 fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let (ws, cx) = open_with_note(cx);
     // A one-model provider, so the static model line the bounds check names exists (the default
     // no-provider state has no model line at all). The model section shows
@@ -2710,6 +2726,7 @@ fn a_press_that_opens_the_key_field_asks_for_the_keyboard(cx: &mut TestAppContex
 /// switches with Undo, and the switch is announced in the sentence.
 #[gpui::test]
 fn sentence_names_in_use_and_use_switches_with_undo(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-openai-0000000000", "sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
@@ -2868,6 +2885,7 @@ fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
 /// carries the refusal sentence.
 #[gpui::test]
 fn refused_in_use_shows_status_and_replace_key_opens_detail(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
@@ -2912,6 +2930,7 @@ fn refused_in_use_shows_status_and_replace_key_opens_detail(cx: &mut TestAppCont
 /// never replaced by anything the page does.
 #[gpui::test]
 fn missing_model_reads_not_found_and_is_never_replaced(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
@@ -2986,6 +3005,7 @@ fn missing_model_reads_not_found_and_is_never_replaced(cx: &mut TestAppContext) 
 /// side's model.
 #[gpui::test]
 fn remembered_models_survive_switching(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-openai-0000000000", "sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 2400.));
@@ -3056,6 +3076,7 @@ fn remembered_models_survive_switching(cx: &mut TestAppContext) {
 /// is accepted; acceptance switches once.
 #[gpui::test]
 fn typed_connect_and_use_switches_only_when_accepted(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000", "sk-typed-settings-7777"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
@@ -3107,6 +3128,7 @@ fn typed_connect_and_use_switches_only_when_accepted(cx: &mut TestAppContext) {
 /// texts say so.
 #[gpui::test]
 fn removing_keys_follows_what_is_in_use(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-openai-0000000000", "sk-test-000000000000"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
@@ -3154,6 +3176,12 @@ fn removing_keys_follows_what_is_in_use(cx: &mut TestAppContext) {
 /// again, and neither has Use.
 #[gpui::test]
 fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[
+        "oc-refused-2222",
+        "oc-unchecked-1111",
+        "sk-openai-0000000000",
+        "sk-test-000000000000",
+    ]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
@@ -3251,6 +3279,11 @@ fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAp
 /// save brings nothing back.
 #[gpui::test]
 fn pasted_key_saves_at_once_and_is_never_shown(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[
+        "sk-failed-save-7777",
+        "sk-pasted-secret-9999",
+        "sk-quoted-4321",
+    ]);
     use crate::delu_settings::Provider;
     const KEY: &str = "sk-pasted-secret-9999";
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -3327,6 +3360,7 @@ fn pasted_key_saves_at_once_and_is_never_shown(cx: &mut TestAppContext) {
 /// nothing (the clipboard keeps what it had).
 #[gpui::test]
 fn typed_key_is_dots_only_and_copy_gives_nothing(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-failed-save-7777", "sk-typed-dots-5555"]);
     use crate::delu_settings::Provider;
     const KEY: &str = "sk-typed-dots-5555";
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -3414,6 +3448,7 @@ fn invalid_paste_is_refused_and_never_shown(cx: &mut TestAppContext) {
 /// the retry saves it.
 #[gpui::test]
 fn failed_save_keeps_the_dots_and_try_again_saves(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-failed-save-7777"]);
     use crate::delu_settings::Provider;
     const KEY: &str = "sk-failed-save-7777";
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -3471,6 +3506,7 @@ fn failed_save_keeps_the_dots_and_try_again_saves(cx: &mut TestAppContext) {
 /// server is in use; the block follows the provider in use.
 #[gpui::test]
 fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-openai-0000000000"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 2400.));
@@ -3530,6 +3566,7 @@ fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
 /// when nothing is.
 #[gpui::test]
 fn header_mark_carries_the_in_use_sentence(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
@@ -3574,6 +3611,7 @@ fn header_mark_carries_the_in_use_sentence(cx: &mut TestAppContext) {
 /// next key's generation and land as its answer.
 #[gpui::test]
 fn removing_a_key_never_resets_the_check_generation(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-ant-test-0000", "sk-ant-test-1111"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
@@ -3621,6 +3659,7 @@ fn removing_a_key_never_resets_the_check_generation(cx: &mut TestAppContext) {
 /// sheet. Removing the switched-to key takes the toast offer away.
 #[gpui::test]
 fn undo_restores_the_exact_prior_state_and_dies_with_its_key(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-openai-0000000000", "sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1280., 1200.));
@@ -3733,6 +3772,7 @@ fn undo_restores_the_exact_prior_state_and_dies_with_its_key(cx: &mut TestAppCon
 /// provider stays in use.
 #[gpui::test]
 fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-openai-0000000000", "sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1280., 2400.));
@@ -3801,6 +3841,7 @@ fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
 /// Review round 2: same rule for ChatGPT signed out behind the offer.
 #[gpui::test]
 fn undo_offer_dies_when_chatgpt_signs_out(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["chatgpt-token-test", "sk-ant-test-0000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1280., 1200.));
@@ -3888,6 +3929,11 @@ fn undo_offer_dies_when_chatgpt_signs_out(cx: &mut TestAppContext) {
 /// offer ends it too.
 #[gpui::test]
 fn undo_offer_dies_when_the_previous_key_is_replaced(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[
+        "sk-ant-replacement-2222",
+        "sk-openai-0000000000",
+        "sk-test-000000000000",
+    ]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1280., 1200.));
@@ -3947,6 +3993,7 @@ fn undo_offer_dies_when_the_previous_key_is_replaced(cx: &mut TestAppContext) {
 /// The press must do nothing: consent stays cleared and nothing is sent.
 #[gpui::test]
 fn forget_then_undo_in_the_same_moment_sends_nothing(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-openai-0000000000", "sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1280., 1200.));
@@ -4007,6 +4054,7 @@ fn forget_then_undo_in_the_same_moment_sends_nothing(cx: &mut TestAppContext) {
 /// after a failed remove removes again (it does not save the empty field).
 #[gpui::test]
 fn retry_after_a_failed_remove_removes_and_empty_is_never_saved(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1280., 1200.));
@@ -4059,6 +4107,7 @@ fn retry_after_a_failed_remove_removes_and_empty_is_never_saved(cx: &mut TestApp
 /// field, and says so plainly when the clipboard holds no key.
 #[gpui::test]
 fn the_clipboard_button_cleans_like_a_paste(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-quoted-key-9876"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
     // Consent given: a first key comes into use at once and then asks for it in a sheet, whose
@@ -4110,6 +4159,7 @@ fn the_clipboard_button_cleans_like_a_paste(cx: &mut TestAppContext) {
 /// ring is never drawn off-screen. More is open so its controls count too.
 #[gpui::test]
 fn tab_walk_keeps_every_stop_in_the_fold(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
     ws.update(cx, |w, cx| {
@@ -4220,6 +4270,7 @@ fn tab_walk_keeps_every_stop_in_the_fold(cx: &mut TestAppContext) {
 /// the cadence is one stop, and the on-save switch and More follow it.
 #[gpui::test]
 fn tab_order_holds_the_cadence_the_save_switch_and_more(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     let (ws, cx) = open_with_text(cx, &long_note());
     super::ai_page::connect(&ws, cx);
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
@@ -4247,6 +4298,7 @@ fn tab_order_holds_the_cadence_the_save_switch_and_more(cx: &mut TestAppContext)
 /// no Undo is left behind. With consent already given the toast speaks alone (the test above).
 #[gpui::test]
 fn the_consent_sheet_replaces_the_switch_toast(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-openai-0000000000"]);
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
@@ -4276,6 +4328,7 @@ fn the_consent_sheet_replaces_the_switch_toast(cx: &mut TestAppContext) {
 /// the run (an empty pick there means the tier map's default, which is what is shown).
 #[gpui::test]
 fn the_shown_model_is_the_model_that_runs_for_every_provider(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-agree-0000000000000000"]);
     use crate::delu_settings::{Provider, reader_choice, shown_model};
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
@@ -4444,6 +4497,7 @@ fn settings_pages_fit_the_largest_text_size(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg(not(target_family = "wasm"))]
 fn without_a_keyring_each_key_entry_says_it_is_kept_until_quit(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-made-up-0001"]);
     use crate::delu_settings::{KeyCheck, OpenFailure, Provider, Secrets};
     const AT: (f32, f32) = (1440., 1200.);
     const MODEL: &str = "gpt-test-model";
@@ -4633,6 +4687,7 @@ fn general_has_no_quick_new_choice(cx: &mut TestAppContext) {
 /// there.
 #[gpui::test]
 fn what_leaves_this_device_scrolls_to_its_block(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["g-test-1"]);
     const PHONE: (f32, f32) = (390., 844.);
     let (ws, cx) = open_with_note(cx);
     super::ai_page::connect(&ws, cx);
@@ -4710,6 +4765,7 @@ fn a_local_model_with_permission_can_take_it_back(cx: &mut TestAppContext) {
 /// The same on a phone for Replace key: the field it opens is on screen.
 #[gpui::test]
 fn replace_key_on_a_phone_shows_the_field_it_opens(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::{KeyCheck, Provider};
     const PHONE: (f32, f32) = (390., 844.);
     let (ws, cx) = open_with_text(cx, &long_note());

@@ -175,6 +175,7 @@ fn confirm(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_refused_permission_keeps_the_words_across_a_restart(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws, cx, card, dir, ..
     } = setup(cx);
@@ -190,6 +191,7 @@ fn a_refused_permission_keeps_the_words_across_a_restart(cx: &mut TestAppContext
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_provider_removed_under_the_sheet_keeps_the_words(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws,
         cx,
@@ -217,6 +219,7 @@ fn a_provider_removed_under_the_sheet_keeps_the_words(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui::test]
 fn a_reply_that_cannot_be_saved_keeps_the_words(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use std::os::unix::fs::PermissionsExt as _;
     let Setup {
         ws, cx, card, dir, ..
@@ -246,6 +249,7 @@ fn a_reply_that_cannot_be_saved_keeps_the_words(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_note_closed_under_the_sheet_keeps_the_words(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws,
         cx,
@@ -272,6 +276,7 @@ fn a_note_closed_under_the_sheet_keeps_the_words(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_note_renamed_under_the_sheet_gets_the_reply(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws, cx, card, dir, ..
     } = setup(cx);
@@ -292,6 +297,7 @@ fn a_note_renamed_under_the_sheet_gets_the_reply(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_half_typed_reply_is_saved_at_a_pause_and_comes_back(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws,
         cx,
@@ -334,6 +340,7 @@ fn a_half_typed_reply_is_saved_at_a_pause_and_comes_back(cx: &mut TestAppContext
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_half_typed_reply_is_saved_on_the_way_out(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws, cx, card, dir, ..
     } = setup(cx);
@@ -351,6 +358,7 @@ fn a_half_typed_reply_is_saved_on_the_way_out(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_draft_goes_when_it_is_sent_emptied_or_its_card_is_gone(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws, cx, card, dir, ..
     } = setup(cx);
@@ -410,6 +418,7 @@ fn a_draft_goes_when_it_is_sent_emptied_or_its_card_is_gone(cx: &mut TestAppCont
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_window_opened_during_undo_keeps_the_half_typed_reply(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws, cx, card, dir, ..
     } = setup(cx);
@@ -450,6 +459,7 @@ fn a_window_opened_during_undo_keeps_the_half_typed_reply(cx: &mut TestAppContex
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_dismissed_cards_draft_waits_for_the_undo(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws, cx, card, dir, ..
     } = setup(cx);
@@ -547,6 +557,7 @@ fn a_window_that_typed_nothing_takes_the_other_windows_words(cx: &mut TestAppCon
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn words_taken_from_another_window_leave_the_caret_in_place(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws: a,
         cx: ax,
@@ -655,6 +666,7 @@ fn the_newer_words_come_back_after_a_restart(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn words_typed_elsewhere_under_the_sheet_stay(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup {
         ws: a,
         cx: ax,
@@ -679,6 +691,7 @@ fn words_typed_elsewhere_under_the_sheet_stay(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui::test]
 fn an_unreadable_drafts_file_empties_no_field(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use std::os::unix::fs::PermissionsExt as _;
     let Setup {
         ws, cx, card, dir, ..
@@ -756,6 +769,7 @@ fn draft_cards(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
 /// is counted, the note is untouched, and the words come back on the same words.
 #[gpui::test]
 fn a_new_comment_stays_a_draft_until_done(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup { ws, cx, dir, .. } = setup(cx);
     let (note, stored, count) = (
         note_bytes(&dir),
@@ -841,6 +855,7 @@ fn a_new_comment_stays_a_draft_until_done(cx: &mut TestAppContext) {
 /// were typed and taken out again.
 #[gpui::test]
 fn an_empty_new_comment_is_kept_nowhere(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup { ws, cx, dir, .. } = setup(cx);
     let (stored, count) = (comments_in_store(&ws, cx), counted(&ws, cx));
     start_comment(&ws, cx, 0, 8);
@@ -878,6 +893,7 @@ fn an_empty_new_comment_is_kept_nowhere(cx: &mut TestAppContext) {
 /// Esc is the person's own discard, as it is in a reply: the draft goes with it.
 #[gpui::test]
 fn escape_lets_a_new_comment_go(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup { ws, cx, dir, .. } = setup(cx);
     let stored = comments_in_store(&ws, cx);
     start_comment(&ws, cx, 0, 8);
@@ -896,6 +912,7 @@ fn escape_lets_a_new_comment_go(cx: &mut TestAppContext) {
 /// field; opening it and pressing Done sends it.
 #[gpui::test]
 fn a_new_comment_draft_comes_back_after_a_restart(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let Setup { ws, cx, dir, .. } = setup(cx);
     start_comment(&ws, cx, 0, 8);
     cx.simulate_input("half a thought");

@@ -567,6 +567,26 @@ impl TextLayout {
         (ix, self.row_wraps(ri) && ix == r.range.end)
     }
 
+    /// Where each row starts in the block's text, painted or not.
+    pub(super) fn row_starts(&self) -> Vec<usize> {
+        (0..self.total_rows)
+            .filter_map(|ri| Some(self.row(ri)?.range.start))
+            .collect()
+    }
+
+    /// The rectangle of `range`, one character, if the row it is on is painted.
+    pub(super) fn char_rect(&self, range: Range<usize>) -> Option<Bounds<Pixels>> {
+        let ri = self.row_for(range.start);
+        let built = ri.checked_sub(self.first_row)?;
+        let row = self
+            .rows
+            .get(built)
+            .filter(|_| self.painted().contains(&built))?;
+        let mut out = Vec::new();
+        self.row_rects(ri, row, &range, &mut out);
+        out.first().copied()
+    }
+
     /// Rectangles covering `range` (window coords), one per row the layout paints: a windowed
     /// layout paints the mask's rows only, and those are the rows this frame shows.
     pub fn rects_for(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {

@@ -236,6 +236,7 @@ fn no_fixture_holds_a_real_secret_and_every_item_names_itself() {
 /// attributes the app sets, taken out of the legacy service, and asked for once.
 #[test]
 fn a_key_saved_by_an_earlier_build_is_read_moved_and_asked_for_once() {
+    let _leaks = crate::leak_check::watch(&[FIXTURE_KEY]);
     for b in &BUILDS {
         let kc = Keychain::of(b);
         let had_legacy = kc
@@ -309,6 +310,7 @@ fn a_key_left_under_the_legacy_service_migrates_and_a_missing_one_is_asked_once(
 /// current entry wins, and the legacy service is not asked or touched.
 #[test]
 fn the_key_in_the_current_service_wins_over_one_another_build_left() {
+    let _leaks = crate::leak_check::watch(&[FIXTURE_KEY, "sk-ant-fake-fixture-older-build-0000"]);
     let kc = Keychain::of(&BUILDS[2]);
     kc.service(AI_KEYS_LEGACY_SERVICE)
         .set_for_test("reader.anthropic", "sk-ant-fake-fixture-older-build-0000");

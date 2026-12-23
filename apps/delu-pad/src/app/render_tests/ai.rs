@@ -188,6 +188,7 @@ fn refused_press_says_reason_once_narrow(cx: &mut TestAppContext) {
 /// (or an accepted deliberate connect) does.
 #[gpui::test]
 fn looking_at_a_provider_row_does_not_activate_it(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::Provider;
 
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -248,6 +249,12 @@ fn looking_at_a_provider_row_does_not_activate_it(cx: &mut TestAppContext) {
 /// key is untouched, the check goes to B's address only, and A stays active.
 #[gpui::test]
 fn a_typed_key_saves_under_the_viewed_provider_only(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[
+        "sk-openai-pasted-2222",
+        "sk-openai-replaced-3333",
+        "sk-openai-typed-1111",
+        "sk-test-000000000000",
+    ]);
     use crate::delu_settings::Provider;
 
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -1037,6 +1044,7 @@ fn check_me_says_the_provider_refused_the_key(cx: &mut TestAppContext) {
 /// instead of Connected. An answered run takes it back.
 #[gpui::test]
 fn a_refused_key_is_not_connected_after_a_restart(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::{Provider, StatusState};
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
@@ -1944,6 +1952,7 @@ fn check_on_save_fires_only_on_an_explicit_save(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn enter_at_the_end_of_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
          seats and the rent carries the bill for all of us.\n";
@@ -1986,6 +1995,7 @@ fn enter_at_the_end_of_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = "# Parking\n";
     let (ws, cx) = open_with_text(cx, text);
     // The owner's provider: OpenCode Go, so the Jev gate is asked first.
@@ -2070,6 +2080,7 @@ fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext)
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
          seats and the rent carries the bill for all of us.\n";
@@ -2279,6 +2290,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn enter_inside_an_untouched_paragraph_reads_nothing(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
          seats and the rent carries the bill for all of us, every single time.\n";
@@ -2322,6 +2334,7 @@ fn enter_inside_an_untouched_paragraph_reads_nothing(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn leaving_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
          seats and the rent carries the bill for all of us.\n\nA second paragraph sits here.\n";
@@ -2371,6 +2384,7 @@ fn leaving_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn check_on_save_reads_once_with_a_connected_provider(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use delu_doc::editor::core::{Pos, Selection};
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
@@ -2418,6 +2432,7 @@ fn check_on_save_reads_once_with_a_connected_provider(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn enter_inside_an_untouched_paragraph_reads_nothing_on_the_phone_layout(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
          seats and the rent carries the bill for all of us, every single time.\n";
@@ -2462,6 +2477,7 @@ fn enter_inside_an_untouched_paragraph_reads_nothing_on_the_phone_layout(cx: &mu
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn on_battery_the_status_says_automatic_reads_are_paused(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
          seats and the rent carries the bill for all of us.\n";
@@ -2638,6 +2654,7 @@ fn open_markdown(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn merging_with_backspace_reads_nothing_at_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     merging_with_backspace_reads_nothing_at_once_at(cx, (1360., 900.));
 }
 
@@ -2645,6 +2662,7 @@ fn merging_with_backspace_reads_nothing_at_once(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn merging_with_backspace_reads_nothing_at_once_on_the_phone_layout(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     merging_with_backspace_reads_nothing_at_once_at(cx, (390., 844.));
 }
 
@@ -2674,6 +2692,7 @@ fn merging_with_backspace_reads_nothing_at_once_at(cx: &mut TestAppContext, size
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn deleting_the_caret_paragraph_reads_nothing_at_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     deleting_the_caret_paragraph_reads_nothing_at_once_at(cx, (1360., 900.));
 }
 
@@ -2681,6 +2700,7 @@ fn deleting_the_caret_paragraph_reads_nothing_at_once(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn deleting_the_caret_paragraph_reads_nothing_at_once_on_the_phone_layout(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     deleting_the_caret_paragraph_reads_nothing_at_once_at(cx, (390., 844.));
 }
 
@@ -2716,6 +2736,7 @@ fn deleting_the_caret_paragraph_reads_nothing_at_once_at(
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn undoing_a_split_reads_nothing_at_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     undoing_a_split_reads_nothing_at_once_at(cx, (1360., 900.));
 }
 
@@ -2723,6 +2744,7 @@ fn undoing_a_split_reads_nothing_at_once(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn undoing_a_split_reads_nothing_at_once_on_the_phone_layout(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     undoing_a_split_reads_nothing_at_once_at(cx, (390., 844.));
 }
 
@@ -2867,6 +2889,7 @@ const LONG_A_S1: &str = "Everyone always agrees that the rent carries the bill f
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn pure_split_of_a_read_paragraph_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
     let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
@@ -3926,6 +3949,7 @@ fn held_return_in_the_command_panel_never_reaches_the_note_from_any_surface(
 
 #[gpui::test]
 fn held_return_on_the_consent_sheet_never_reaches_the_note(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
     draw(cx, &ws, SURFACE_SIZE);
     ready_remote(&ws, cx);
@@ -4584,6 +4608,7 @@ fn opening_a_non_markdown_note_shows_no_detached_from_the_open_note(cx: &mut Tes
 fn pure_split_of_an_unread_paragraph_and_a_seeded_card_paragraph_make_no_calls(
     cx: &mut TestAppContext,
 ) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     // (a) A never-read paragraph: no engine state, a stored card adds nothing.
     let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
     let (ws, cx) = open_with_text(cx, &text);
@@ -4635,6 +4660,7 @@ fn pure_split_of_an_unread_paragraph_and_a_seeded_card_paragraph_make_no_calls(
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn split_inside_a_word_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = "# Parking\n\nEveryone always agrees that parking mandates raise the cost of \
          every new apartment building in town and nobody checks the numbers at all here today now.\n";
     let (ws, cx) = open_with_text(cx, text);
@@ -4664,6 +4690,7 @@ fn split_inside_a_word_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn typing_in_one_split_half_reads_only_that_half(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
     draw(cx, &ws, (1360., 900.));
@@ -4725,6 +4752,7 @@ fn typing_in_one_split_half_reads_only_that_half(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn merging_read_paragraphs_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
     let (ws, cx) = open_with_text(cx, &text);
     let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
@@ -4752,6 +4780,7 @@ fn merging_read_paragraphs_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn merge_then_split_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
     let (ws, cx) = open_with_text(cx, &text);
     let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
@@ -4793,6 +4822,7 @@ fn merge_then_split_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn undo_and_redo_of_a_split_make_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
     let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
@@ -4823,6 +4853,7 @@ fn undo_and_redo_of_a_split_make_no_gate_or_read_call(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn undo_and_redo_of_a_typed_edit(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
     let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
@@ -4852,6 +4883,7 @@ fn undo_and_redo_of_a_typed_edit(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn ime_return_split_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use gpui::EntityInputHandler as _;
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
@@ -4879,6 +4911,7 @@ fn ime_return_split_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn ime_composition_commit_reads_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use gpui::EntityInputHandler as _;
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
@@ -4946,6 +4979,7 @@ fn ime_composition_commit_reads_once(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn pasting_twenty_words_reads_once(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use gpui::EntityInputHandler as _;
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
@@ -5003,6 +5037,7 @@ fn pasting_twenty_words_reads_once(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn card_survives_a_split_and_a_merge(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
     let (ws, cx) = open_with_text(cx, &text);
     let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
@@ -5134,6 +5169,7 @@ fn card_survives_a_split_and_a_merge(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_split_inside_a_quote_paints_its_underline_in_both_halves(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
     let (mock, _http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
@@ -5202,6 +5238,7 @@ fn a_split_inside_a_quote_paints_its_underline_in_both_halves(cx: &mut TestAppCo
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn typing_inside_a_quote_stales_the_card_and_restoring_reopens_it(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
     let (mock, _http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
@@ -5455,6 +5492,7 @@ fn consent_auto(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
 
 #[gpui::test]
 fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -5476,6 +5514,7 @@ fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppCon
 /// At 390 every line of the sheet, and both buttons, sit wholly inside it.
 #[gpui::test]
 fn the_consent_sheet_at_390_keeps_every_line_whole(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
@@ -5509,6 +5548,7 @@ fn the_consent_sheet_at_390_keeps_every_line_whole(cx: &mut TestAppContext) {
 /// left once `--dur-exit` is up (design/motion.md, "Phone bottom sheet").
 #[gpui::test]
 fn the_consent_sheet_fades_out_with_its_scrim(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use std::time::Duration;
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
@@ -5556,6 +5596,7 @@ fn the_consent_sheet_fades_out_with_its_scrim(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_held_banner_draws_until_it_is_closed_for_the_session(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -5586,6 +5627,7 @@ pub(super) fn fake_bridge(
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -5611,6 +5653,7 @@ fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppCo
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn consent_is_asked_once_even_after_a_provider_switch(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -5699,6 +5742,7 @@ fn consent_is_asked_once_even_after_a_provider_switch(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -5756,6 +5800,7 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
 #[cfg(feature = "voice")]
 #[gpui::test]
 fn a_jev_route_waits_for_consent(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
@@ -5792,6 +5837,7 @@ fn a_jev_route_waits_for_consent(cx: &mut TestAppContext) {
 /// stay consented (no sheet for them).
 #[gpui::test]
 fn a_stale_consent_yes_is_asked_again_before_pairs_are_sent(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -5840,6 +5886,7 @@ fn a_stale_consent_yes_is_asked_again_before_pairs_are_sent(cx: &mut TestAppCont
 /// plain words with its button beside it, and the button opens the sheet.
 #[gpui::test]
 fn the_held_panel_line_offers_choose_where_it_stands(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -5958,6 +6005,7 @@ fn yes_after_silence(
 /// then finds is not read at the next start as a sign they had switched comparing off.
 #[gpui::test]
 fn comparing_stays_on_after_a_start_that_finds_results(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     let fakes = keyed_without_a_yes(cx, &ws);
     yes_after_silence(cx, &ws, &fakes);
@@ -5970,6 +6018,7 @@ fn comparing_stays_on_after_a_start_that_finds_results(cx: &mut TestAppContext) 
 /// Switched off by hand, it stays off through a restart, a new key and a second yes.
 #[gpui::test]
 fn comparing_switched_off_stays_off_through_a_new_key(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     let fakes = keyed_without_a_yes(cx, &ws);
     yes_after_silence(cx, &ws, &fakes);
@@ -6027,6 +6076,7 @@ fn relations_choice_migrates_from_library_traces(cx: &mut TestAppContext) {
 /// nothing is written before the yes, and after it comparing is on.
 #[gpui::test]
 fn synced_results_do_not_switch_comparing_off_for_a_new_person(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     leave_results(cx, &ws);
     let fakes = keyed_without_a_yes(cx, &ws);
@@ -6056,6 +6106,7 @@ fn relations_choice_without_traces_stays_never_chosen(cx: &mut TestAppContext) {
 #[cfg(feature = "voice")]
 #[gpui::test]
 fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -6124,6 +6175,7 @@ fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (a, cx) = open_with_note(cx);
     draw(cx, &a, (1360., 900.));
     ready_remote(&a, cx);
@@ -6194,6 +6246,7 @@ async fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppConte
 
 #[gpui::test]
 fn the_sheet_confirms_once_for_whichever_provider_follows(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -6220,6 +6273,7 @@ fn the_sheet_confirms_once_for_whichever_provider_follows(cx: &mut TestAppContex
 #[cfg(feature = "voice")]
 #[gpui::test]
 fn every_automatic_path_after_not_now_sends_nothing(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     #[derive(Clone, Copy, Debug)]
     enum Automatic {
         Read,
@@ -6304,6 +6358,7 @@ fn every_automatic_path_after_not_now_sends_nothing(cx: &mut TestAppContext) {
 #[cfg(feature = "voice")]
 #[gpui::test]
 fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -6343,6 +6398,7 @@ fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppCon
 /// opening and closing windows does not accumulate entries.
 #[gpui::test]
 async fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (a, cx) = open_with_note(cx);
     draw(cx, &a, (1360., 900.));
     ready_remote(&a, cx);
@@ -6402,6 +6458,7 @@ async fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn an_automatic_read_opens_the_sheet_but_not_after_not_now(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -6429,6 +6486,7 @@ fn an_automatic_read_opens_the_sheet_but_not_after_not_now(cx: &mut TestAppConte
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn the_hold_stops_a_run_and_argue_back(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -6525,6 +6583,7 @@ fn the_network_guide_closes_from_every_way_out(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn the_held_chip_stays_in_the_top_bar_where_a_status_would_fold(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_text(cx, &long_note());
     // 1000 with the library beside it is the narrowest desktop bar; the status line folds here.
     ws.update(cx, |w, cx| {
@@ -6605,6 +6664,7 @@ fn argue_back_with_no_ai_leads_to_set_up(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn argue_back_opens_with_a_pointer_and_a_held_reply_opens_the_sheet(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
     let id = a_card(&ws, cx);
@@ -6681,6 +6741,7 @@ fn argue_back_opens_with_a_pointer_and_a_held_reply_opens_the_sheet(cx: &mut Tes
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn argue_back_asks_for_the_keyboard_on_the_phone(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (390., 844.));
@@ -6752,6 +6813,7 @@ fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppCont
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (390., 844.));
     let id = a_card(&ws, cx);
@@ -6811,6 +6873,7 @@ fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut 
 /// painted center confirms.
 #[gpui::test]
 fn a_phone_consent_sheet_refits_when_the_safe_area_arrives(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     // The paint offsets come from the arrival animation, which a test's clock does not advance:
     // pin it settled so the bounds are the final frame's.
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(300)));
@@ -7297,6 +7360,7 @@ fn phone_return_from_the_ime_runs_the_shared_enter_command(cx: &mut TestAppConte
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn confirming_sends_the_held_reply_once_and_the_read_that_was_due(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     const TEXT: &str = "# Parking\n\n\
 Cities keep copying the same parking quota from each other and nobody checks the numbers, so \
 every new café opens with more spaces than seats and the rent carries the bill for all of us.\n\
@@ -7455,6 +7519,7 @@ fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::Provider;
 
     // and a note in the old format, the only kind that takes notes under it
@@ -7685,6 +7750,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
 /// The sheet asks for one yes and changes no setting: the saved cadence stays as it was.
 #[gpui::test]
 fn the_consent_sheet_leaves_the_saved_cadence_alone(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     use crate::delu_settings::Cadence;
 
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -7713,6 +7779,7 @@ fn the_consent_sheet_leaves_the_saved_cadence_alone(cx: &mut TestAppContext) {
 /// does not take the keys.
 #[gpui::test]
 fn a_toast_stays_under_the_consent_sheet(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     // The sheet slides in on the wall clock; where it stands is what is measured here.
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -7744,6 +7811,7 @@ fn a_toast_stays_under_the_consent_sheet(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_consent_sheet_shows_more_below_on_a_short_phone(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (390., 844.));
     ready_remote(&ws, cx);
@@ -10399,6 +10467,7 @@ impl delu_ports::HttpClient for Keyed {
 /// list sends it nowhere else.
 #[gpui::test]
 fn a_key_is_sent_only_to_the_address_it_was_typed_for(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["local-test-key-0123456789"]);
     let list = r#"{"object":"list","data":[{"id":"m","object":"model"}]}"#;
     let ports = || {
         Ports(vec![
@@ -11147,6 +11216,7 @@ fn dismiss_review(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn under_the_banner_the_bars_delu_opens_the_review(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     const SIZE: (f32, f32) = (1440., 900.);
     let (ws, cx) = open_with_text(cx, &long_note());
     held_with_banner(&ws, cx, SIZE);
@@ -11200,6 +11270,7 @@ fn under_the_banner_the_bars_delu_opens_the_review(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn under_the_banner_the_phones_sheet_never_repeats_it(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     const SIZE: (f32, f32) = (390., 844.);
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -11262,6 +11333,7 @@ fn under_the_banner_the_phones_sheet_never_repeats_it(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn tab_reaches_the_banners_close(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_text(cx, &long_note());
     held_with_banner(&ws, cx, (1440., 900.));
     ws.update_in(cx, |w, window, cx| window.focus(&w.focus.clone(), cx));
@@ -11275,6 +11347,7 @@ fn tab_reaches_the_banners_close(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn the_held_words_are_whole_or_gone(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     assert_eq!(
         crate::delu_reader::state::say::PERMISSION_SHORT,
         "needs your permission"
@@ -11687,6 +11760,7 @@ fn lose_the_saved_model(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_saved_model_the_provider_lacks_is_named_not_connect_an_ai(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     lose_the_saved_model(&ws, cx);
@@ -11706,6 +11780,7 @@ fn a_saved_model_the_provider_lacks_is_named_not_connect_an_ai(cx: &mut TestAppC
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn beside_comments_a_missing_saved_model_is_named(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nEveryone always loves this idea and nobody disagrees with it at all.\n",
