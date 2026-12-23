@@ -856,3 +856,26 @@ fn words_outside_any_control_are_told(cx: &mut TestAppContext) {
     let named = |name: &str| tree.iter().filter(|node| node.name == name).count();
     assert_eq!(named("Keep my line in the middle"), 1, "{tree:#?}");
 }
+
+#[gpui::test]
+fn an_open_menu_is_a_menu_and_a_dialog_has_its_name(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    listen(cx, &ws, PHONE);
+    press(cx, "More");
+    draw(cx, &ws, PHONE);
+    let tree = said(cx);
+    assert!(tree.iter().any(|node| node.role == Role::Menu), "{tree:#?}");
+    assert!(
+        tree.iter().all(|node| node.role != Role::Dialog),
+        "{tree:#?}"
+    );
+
+    ws.update(cx, |w, cx| {
+        w.doc_menu = false;
+        cx.notify();
+    });
+    cx.update(|window, app| ws.update(app, |w, cx| w.open_note_sheet(window, cx)));
+    draw(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    assert_eq!(find(&said(cx), "Note").role, Role::Dialog);
+}

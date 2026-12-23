@@ -10753,6 +10753,7 @@ impl Workspace {
             .gap_0()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .closable(close)
+            .aria_label("Network and privacy")
             .child(
                 div()
                     .flex_none()
