@@ -3275,7 +3275,15 @@ impl Workspace {
                 .line_height(px(21.))
                 .text_color(c(Token::Ink))
                 .child(prefix)
-                .child(mono_chip(&path_text, true)),
+                .child(
+                    mono_chip(&path_text, true)
+                        .flex_shrink_1()
+                        .min_w_0()
+                        .max_w_full()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle(),
+                ),
         );
         if live {
             let mut buttons = div().flex().flex_row().flex_wrap().gap(px(8.));
