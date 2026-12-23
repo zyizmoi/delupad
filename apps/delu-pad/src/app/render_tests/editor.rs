@@ -3601,92 +3601,107 @@ fn a_toggle_folds_and_opens_by_click_and_tap(cx: &mut TestAppContext) {
 /// typed, the caret goes to the end of the title line, the keys stay, and typing is in sight.
 #[gpui::test]
 fn folding_a_toggle_under_the_caret_keeps_typing_in_sight(cx: &mut TestAppContext) {
+    fold_under_the_caret(cx, false);
+}
+
+#[gpui::test]
+fn a_tap_folding_a_toggle_under_the_caret_keeps_typing_in_sight(cx: &mut TestAppContext) {
+    fold_under_the_caret(cx, true);
+}
+
+fn fold_under_the_caret(cx: &mut TestAppContext, tap: bool) {
     use crate::editor::core::{Pos, Selection};
     use gpui::EntityInputHandler;
     let text = "# N\n\n> [!note]+\n> Sources\n>\n> folded words\n\nbelow\n";
-    for tap in [false, true] {
-        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, tap));
-        let size = if tap { (390., 844.) } else { (1200., 800.) };
-        let (ws, cx) = open_with_text(cx, text);
-        draw(cx, &ws, size);
-        let title = block_with_text(&ws, cx, "Sources");
-        let inside = block_with_text(&ws, cx, "folded words");
-        let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note"));
-        ed.update_in(cx, |e, window, cx| {
-            window.focus(&e.focus, cx);
-            e.core.sel = Selection::caret(Pos::new(inside, "folded words".len()));
-            e.replace_and_mark_text_in_range(None, " more", None, window, cx);
-        });
-        draw(cx, &ws, size);
-        let at = cx
-            .debug_bounds("toggle-chevron")
-            .expect("the chevron")
-            .center();
-        if tap {
-            phone_touch(cx, 7, gpui::TouchPhase::Started, at);
-            phone_touch(cx, 7, gpui::TouchPhase::Ended, at);
-        } else {
-            cx.simulate_click(at, Modifiers::none());
-        }
-        draw(cx, &ws, size);
-        cx.update(|window, cx| {
-            let e = ed.read(cx);
-            assert_eq!(e.core.block_sel, None, "tap: {tap}");
-            assert_eq!(
-                e.core.sel,
-                Selection::caret(Pos::new(title, "Sources".len()))
-            );
-            assert!(e.focus.is_focused(window), "the keys stay");
-        });
-        cx.simulate_input("!");
-        draw(cx, &ws, size);
-        assert_eq!(shown_lines(&ws, cx), ["N", "Sources!", "below"]);
-        assert_eq!(
-            body_text(&ws, cx, inside),
-            "folded words more",
-            "tap: {tap}"
-        );
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, tap));
+    let size = if tap { (390., 844.) } else { (1200., 800.) };
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, size);
+    let title = block_with_text(&ws, cx, "Sources");
+    let inside = block_with_text(&ws, cx, "folded words");
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note"));
+    ed.update_in(cx, |e, window, cx| {
+        window.focus(&e.focus, cx);
+        e.core.sel = Selection::caret(Pos::new(inside, "folded words".len()));
+        e.replace_and_mark_text_in_range(None, " more", None, window, cx);
+    });
+    draw(cx, &ws, size);
+    let at = cx
+        .debug_bounds("toggle-chevron")
+        .expect("the chevron")
+        .center();
+    if tap {
+        phone_touch(cx, 7, gpui::TouchPhase::Started, at);
+        phone_touch(cx, 7, gpui::TouchPhase::Ended, at);
+    } else {
+        cx.simulate_click(at, Modifiers::none());
     }
-    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    draw(cx, &ws, size);
+    cx.update(|window, cx| {
+        let e = ed.read(cx);
+        assert_eq!(e.core.block_sel, None, "tap: {tap}");
+        assert_eq!(
+            e.core.sel,
+            Selection::caret(Pos::new(title, "Sources".len()))
+        );
+        assert!(e.focus.is_focused(window), "the keys stay");
+    });
+    cx.simulate_input("!");
+    draw(cx, &ws, size);
+    assert_eq!(shown_lines(&ws, cx), ["N", "Sources!", "below"]);
+    assert_eq!(
+        body_text(&ws, cx, inside),
+        "folded words more",
+        "tap: {tap}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// A fold made in another window of the note takes this window's caret out of what it hides.
 #[gpui::test]
-fn a_fold_from_another_window_takes_the_caret_to_the_title(cx: &mut TestAppContext) {
+fn a_heading_folded_in_another_window_takes_the_caret_to_it(cx: &mut TestAppContext) {
+    fold_in_another_window(cx, "# N\n\n## Head\n\ninside\n", "Head");
+}
+
+#[gpui::test]
+fn a_toggle_folded_in_another_window_takes_the_caret_to_its_title(cx: &mut TestAppContext) {
+    fold_in_another_window(cx, "# N\n\n> [!note]+\n> Head\n>\n> inside\n", "Head");
+}
+
+#[gpui::test]
+fn code_folded_in_another_window_takes_the_caret_to_the_line_above(cx: &mut TestAppContext) {
+    fold_in_another_window(cx, "# N\n\n```\ninside\n```\n", "N");
+}
+
+fn fold_in_another_window(cx: &mut TestAppContext, text: &str, title: &str) {
     use crate::editor::core::{Pos, Selection};
-    for (text, title) in [
-        ("# N\n\n## Head\n\ninside\n", "Head"),
-        ("# N\n\n> [!note]+\n> Head\n>\n> inside\n", "Head"),
-        ("# N\n\n```\ninside\n```\n", "N"),
-    ] {
-        let (ws, cx) = open_with_text(cx, text);
-        draw(cx, &ws, (1200., 800.));
-        let inside = block_with_text(&ws, cx, "inside");
-        let head = block_with_text(&ws, cx, title);
-        let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note"));
-        ed.update_in(cx, |e, window, cx| {
-            window.focus(&e.focus, cx);
-            e.core.sel = Selection::caret(Pos::new(inside, 2));
-            let mut next = e.core.clone();
-            if let Some(toggle) = next
-                .parent_of(inside)
-                .filter(|p| p.is_toggle())
-                .map(|p| p.id)
-            {
-                next.toggle_callout(toggle);
-            } else if !next.set_code_folded(inside, true) {
-                next.toggle_fold(head);
-            }
-            e.receive_document(&next, cx);
-            assert_eq!(e.core.sel, Selection::caret(Pos::new(head, title.len())));
-            assert_eq!(e.core.block_sel, None);
-        });
-        draw(cx, &ws, (1200., 800.));
-        cx.simulate_input("!");
-        draw(cx, &ws, (1200., 800.));
-        assert_eq!(body_text(&ws, cx, head), format!("{title}!"), "{text}");
-        assert_eq!(body_text(&ws, cx, inside), "inside", "{text}");
-    }
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1200., 800.));
+    let inside = block_with_text(&ws, cx, "inside");
+    let head = block_with_text(&ws, cx, title);
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note"));
+    ed.update_in(cx, |e, window, cx| {
+        window.focus(&e.focus, cx);
+        e.core.sel = Selection::caret(Pos::new(inside, 2));
+        let mut next = e.core.clone();
+        if let Some(toggle) = next
+            .parent_of(inside)
+            .filter(|p| p.is_toggle())
+            .map(|p| p.id)
+        {
+            next.toggle_callout(toggle);
+        } else if !next.set_code_folded(inside, true) {
+            next.toggle_fold(head);
+        }
+        e.receive_document(&next, cx);
+        assert_eq!(e.core.sel, Selection::caret(Pos::new(head, title.len())));
+        assert_eq!(e.core.block_sel, None);
+    });
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("!");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, head), format!("{title}!"), "{text}");
+    assert_eq!(body_text(&ws, cx, inside), "inside", "{text}");
 }
 
 /// A link, a comment or a search result that points into a folded section opens it.

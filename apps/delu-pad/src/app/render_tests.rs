@@ -1759,9 +1759,15 @@ fn block_with_text(
                         .is_some_and(|t| t.text.contains(needle))
             })
             .map(|u| u.id)
-            .ok_or_else(|| format!("{:#?}", e.core.doc.blocks))
+            .ok_or_else(|| {
+                let mut lines = Vec::new();
+                e.core
+                    .doc
+                    .for_each_block(|b| lines.push((b.text.text.clone(), b.folded)));
+                lines
+            })
     })
-    .unwrap_or_else(|note| panic!("no line in sight holds {needle:?}: {note}"))
+    .unwrap_or_else(|note| panic!("no line in sight holds {needle:?}: {note:?}"))
 }
 
 /// The drop's text built from the stable paragraph and the run at `at`, with

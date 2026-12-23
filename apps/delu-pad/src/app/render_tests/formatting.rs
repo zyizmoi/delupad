@@ -1488,55 +1488,59 @@ fn the_bar_buttons_type_nothing_of_their_own(cx: &mut TestAppContext) {
 /// "+" on a code block, or on a title with nothing under it, adds its line only with what is
 /// chosen or typed: closed without a choice, the note is as it was.
 #[gpui::test]
-fn the_plus_button_adds_its_line_only_with_the_choice(cx: &mut TestAppContext) {
+fn the_plus_button_on_code_adds_its_line_only_with_the_choice(cx: &mut TestAppContext) {
+    plus_adds_its_line_with_the_choice(cx, "# Alpha\n\n```\ncode\n```\n", "code");
+}
+
+/// The note's title is its file's name; the divider under it takes no writing.
+#[gpui::test]
+fn the_plus_button_on_the_title_adds_its_line_only_with_the_choice(cx: &mut TestAppContext) {
+    plus_adds_its_line_with_the_choice(cx, "***\n", "Parking");
+}
+
+fn plus_adds_its_line_with_the_choice(cx: &mut TestAppContext, text: &str, at: &str) {
     use crate::editor::menus::SlashKind;
     use crate::model::BlockKind;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    // the note's title is its file's name, over a divider that takes no writing
-    for (text, at) in [
-        ("# Alpha\n\n```\ncode\n```\n", "code"),
-        ("***\n", "Parking"),
-    ] {
-        let (ws, cx) = open_with_text(cx, text);
-        draw(cx, &ws, (390., 844.));
-        let block = if at == "code" {
-            block_with_text(&ws, cx, at)
-        } else {
-            crate::editor::core::TITLE
-        };
-        let was = note_markdown_of(&ws, cx);
-        let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
-        let lines = |cx: &mut VisualTestContext| ed.read_with(cx, |e, _| e.core.units().len());
-        let before = lines(cx);
-        for how in ["Esc", "backspace"] {
-            caret_in(&ws, cx, block, at.len());
-            bar_key(&ws, cx, "+");
-            assert_eq!(a_list_is_open(&ws, cx), (false, true), "{at}");
-            assert_eq!(lines(cx), before, "{at}: no line yet");
-            cx.simulate_keystrokes(if how == "Esc" { "escape" } else { how });
-            draw(cx, &ws, (390., 844.));
-            assert_eq!(a_list_is_open(&ws, cx), (false, false), "{at}, {how}");
-            assert_eq!(lines(cx), before, "{at}, {how}");
-            assert_eq!(note_markdown_of(&ws, cx), was, "{at}, {how}");
-        }
-        // Typing filters the list on a line of its own, never in the title or the code.
-        caret_in(&ws, cx, block, 1);
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (390., 844.));
+    let block = if at == "code" {
+        block_with_text(&ws, cx, at)
+    } else {
+        crate::editor::core::TITLE
+    };
+    let was = note_markdown_of(&ws, cx);
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let lines = |cx: &mut VisualTestContext| ed.read_with(cx, |e, _| e.core.units().len());
+    let before = lines(cx);
+    for how in ["Esc", "backspace"] {
+        caret_in(&ws, cx, block, at.len());
         bar_key(&ws, cx, "+");
-        cx.simulate_input("to");
-        draw(cx, &ws, (390., 844.));
         assert_eq!(a_list_is_open(&ws, cx), (false, true), "{at}");
-        assert_eq!(body_text(&ws, cx, block), at);
-        assert_eq!(lines(cx), before + 1, "{at}");
-        ed.update_in(cx, |e, window, cx| e.run_slash(SlashKind::Todo, window, cx));
+        assert_eq!(lines(cx), before, "{at}: no line yet");
+        cx.simulate_keystrokes(if how == "Esc" { "escape" } else { how });
         draw(cx, &ws, (390., 844.));
-        ed.read_with(cx, |e, _| {
-            let line = e.core.block(e.core.sel.head.block).expect("the new line");
-            assert_eq!(line.kind, BlockKind::Todo { done: false }, "{at}");
-            assert!(line.text.is_empty(), "{at}");
-        });
-        assert_eq!(lines(cx), before + 1, "{at}");
+        assert_eq!(a_list_is_open(&ws, cx), (false, false), "{at}, {how}");
+        assert_eq!(lines(cx), before, "{at}, {how}");
+        assert_eq!(note_markdown_of(&ws, cx), was, "{at}, {how}");
     }
-    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    // Typing filters the list on a line of its own, never in the title or the code.
+    caret_in(&ws, cx, block, 1);
+    bar_key(&ws, cx, "+");
+    cx.simulate_input("to");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(a_list_is_open(&ws, cx), (false, true), "{at}");
+    assert_eq!(body_text(&ws, cx, block), at);
+    assert_eq!(lines(cx), before + 1, "{at}");
+    ed.update_in(cx, |e, window, cx| e.run_slash(SlashKind::Todo, window, cx));
+    draw(cx, &ws, (390., 844.));
+    ed.read_with(cx, |e, _| {
+        let line = e.core.block(e.core.sel.head.block).expect("the new line");
+        assert_eq!(line.kind, BlockKind::Todo { done: false }, "{at}");
+        assert!(line.text.is_empty(), "{at}");
+    });
+    assert_eq!(lines(cx), before + 1, "{at}");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// With nothing typed for the list Link or "+" opened, Backspace closes it and leaves the
