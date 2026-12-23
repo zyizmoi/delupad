@@ -759,6 +759,10 @@ pub struct Core {
     /// Backspace at the start of the body merges the first paragraph into the
     /// title and moves the caret there (设置 › 退格键回到标题).
     pub backspace_to_title: bool,
+    /// The blocks with commented or highlighted words and where the last of them ends, as the
+    /// view draws them. Comments are found in the note's text, which the title is not part of,
+    /// so words that carry one do not join it.
+    pub anchored: Vec<(BlockId, usize)>,
     /// The note is a Markdown file, which cannot keep heading numbers: a number typed on a
     /// heading stays text.
     pub markdown_file: bool,
@@ -1004,6 +1008,7 @@ impl Core {
             path_misses: Cell::new((0, 1)),
             notice: None,
             backspace_to_title: false,
+            anchored: Vec::new(),
             markdown_file: false,
             split_seam: None,
             typed_in_equation: None,
@@ -1977,8 +1982,6 @@ impl Core {
     /// one within 700 ms (the window slides).
     pub fn checkpoint(&mut self, kind: EditKind) {
         self.generation += 1;
-        self.selection_history.clear();
-        self.expansions.clear();
         let now = Instant::now();
         let block = self.sel.head.block;
         let coalesce = matches!(
@@ -2003,6 +2006,9 @@ impl Core {
         if self.group.0.is_some() {
             self.group.0 = Some(true);
         }
+        // The step keeps the other carets for Undo; the edit itself ends them. One that types or
+        // deletes at every caret read them first and puts them back where they land.
+        self.clear_extras();
         self.last_edit = Some((kind, now, block));
         self.redo.clear();
         self.dirty = true;
@@ -2921,7 +2927,9 @@ impl Core {
             }
         }
         if start_unit.text {
-            // A title that keeps its hidden lines stays a line of its own.
+            // A title that keeps its hidden lines stays a line of its own, and so does a rest
+            // the start block cannot take whole.
+            let keeps_e = keeps_e || !self.joins_whole(s.block, e, &tail);
             let tail = if keeps_e {
                 if let Some(t) = self.text_mut(e.block) {
                     t.replace(0..e.offset, &RichText::default());
@@ -2931,7 +2939,8 @@ impl Core {
                 // The title is one plain line (C07-08).
                 title_text(&tail)
             } else if self.is_code(s.block) {
-                RichText::plain(tail.plain_text())
+                // At most an inline-code mark is left to drop, which code says already.
+                RichText::plain(tail.text)
             } else {
                 tail
             };
@@ -2984,6 +2993,32 @@ impl Core {
                 self.remove_subtree(e.block);
                 self.delete_atomic(s.block)
             }
+        }
+    }
+
+    /// Whether `words`, the text from `from` on, can join block `into` with nothing lost.
+    /// Code holds words alone, so any style or object keeps them apart (inline code says
+    /// nothing more there). The title is plain text too: a style is let go, but a link, an
+    /// object or a comment is content of its own.
+    fn joins_whole(&self, into: BlockId, from: Pos, words: &RichText) -> bool {
+        if self.is_code(into) {
+            words.runs.iter().all(|r| {
+                Marks {
+                    code: false,
+                    ..r.marks.clone()
+                } == Marks::default()
+            })
+        } else if into == TITLE {
+            words
+                .runs
+                .iter()
+                .all(|r| r.marks.link.is_none() && r.marks.inline.is_none())
+                && !self
+                    .anchored
+                    .iter()
+                    .any(|&(block, end)| block == from.block && end > from.offset)
+        } else {
+            true
         }
     }
 
@@ -6186,12 +6221,12 @@ impl Core {
             }
             return;
         }
-        if self.is_code(prev.id) {
-            // Don't merge text into code; just move the caret.
+        let text = self.text_of(id).cloned().unwrap_or_default();
+        // Text never joins code, nor the title when something would be lost: the caret moves.
+        if self.is_code(prev.id) || !self.joins_whole(prev.id, Pos::new(id, 0), &text) {
             self.sel = Selection::caret(Pos::new(prev.id, self.len_of(prev.id)));
             return;
         }
-        let text = self.text_of(id).cloned().unwrap_or_default();
         // Into the title (backspace_to_title) only plain text on one line goes (C07-08).
         let text = if prev.id == TITLE {
             title_text(&text)
@@ -6355,14 +6390,21 @@ impl Core {
         {
             return;
         }
+        if next.text
+            && (self.is_code(next.id)
+                || self.is_code(p.block)
+                || self.holds_out_of_fold(next.id)
+                || self
+                    .text_of(next.id)
+                    .is_some_and(|t| !self.joins_whole(p.block, Pos::new(next.id, 0), t)))
+        {
+            return;
+        }
         self.checkpoint(EditKind::Other);
         if !next.text {
             self.remove_subtree(next.id);
             self.normalize();
             self.sel = Selection::caret(p);
-            return;
-        }
-        if self.is_code(next.id) || self.is_code(p.block) || self.holds_out_of_fold(next.id) {
             return;
         }
         self.merge_into_previous(next.id);
@@ -10480,9 +10522,9 @@ mod tests {
             "{}",
             xml(&c)
         );
-        // Deleting into code merges the tail as plain text, its children after the code block.
+        // Deleting into code merges plain words, their children after the code block.
         let mut c = doc(
-            "<title>T</title><pre lang=\"plaintext\"><code>c</code></pre><p>b <b>bold</b><ul><li>kid</li></ul></p>",
+            "<title>T</title><pre lang=\"plaintext\"><code>c</code></pre><p>b bold<ul><li>kid</li></ul></p>",
         );
         c.sel = Selection {
             anchor: Pos::new(id(&c, 1), 1),
@@ -15127,6 +15169,155 @@ mod tests {
         c.backspace();
         assert_eq!(c.doc.title.text, "Ta b");
         assert!(c.doc.title.runs.iter().all(|r| r.marks == Marks::default()));
+    }
+
+    /// Things a paragraph holds and code cannot, the title only in part.
+    const CARRIED: [&str; 4] = [
+        "<a href=\"https://a.com\">link</a>",
+        "<time expire-time=\"1761200000000\" notify-time=\"1761199700000\" should-notify=\"false\">x</time>",
+        "<source path=\"/a/c.pdf\" name=\"c.pdf\"/>",
+        "<latex>x^2</latex>",
+    ];
+    const STYLED: [&str; 3] = [
+        "<b>bold</b>",
+        "<del>struck</del>",
+        "<span text-color=\"red\">red</span>",
+    ];
+
+    /// The words after a selection were never chosen: when code cannot hold them whole they stay
+    /// a line of their own, whichever command took the selection.
+    #[test]
+    fn a_selection_from_code_leaves_a_styled_or_chipped_rest_on_its_own_line() {
+        let ops: [(&str, fn(&mut Core), &str); 4] = [
+            ("delete", Core::delete_selection, "co"),
+            ("backspace", Core::backspace, "co"),
+            ("type over", |c| c.insert_text("y"), "coy"),
+            ("paste over", |c| c.paste_text("1\n2"), "co1\n2"),
+        ];
+        for rest in CARRIED.iter().chain(&STYLED) {
+            for (name, op, code_after) in ops {
+                let mut c = doc(&format!(
+                    "<title>T</title><pre lang=\"plaintext\"><code>code</code></pre><p>gone {rest}</p>"
+                ));
+                let before = xml(&c);
+                let (code, p) = (id(&c, 1), id(&c, 2));
+                let kept = c.text_of(p).unwrap().slice(5..c.len_of(p));
+                c.sel = Selection {
+                    anchor: Pos::new(code, 2),
+                    head: Pos::new(p, 5),
+                };
+                op(&mut c);
+                assert_eq!(c.text_of(code).unwrap().text, code_after, "{name} {rest}");
+                assert_eq!(c.text_of(p), Some(&kept), "{name} {rest}");
+                assert!(c.undo());
+                assert_eq!(xml(&c), before, "{name} {rest}");
+            }
+        }
+    }
+
+    /// Plain words, and inline code (which says nothing more inside code), still join.
+    #[test]
+    fn a_selection_from_code_joins_a_plain_rest() {
+        for rest in ["plain", "<code>mono</code>"] {
+            let mut c = doc(&format!(
+                "<title>T</title><pre lang=\"plaintext\"><code>code</code></pre><p>gone {rest}</p>"
+            ));
+            let (code, p) = (id(&c, 1), id(&c, 2));
+            c.sel = Selection {
+                anchor: Pos::new(code, 2),
+                head: Pos::new(p, 5),
+            };
+            c.delete_selection();
+            let words = if rest == "plain" { "coplain" } else { "comono" };
+            assert_eq!(c.text_of(code).unwrap(), &RichText::plain(words));
+            assert!(c.block(p).is_none());
+        }
+    }
+
+    /// The title takes words and lets their styles go, but a link, an object or a commented
+    /// word keeps them in the body: from a selection, Delete at its end and Backspace into it.
+    #[test]
+    fn the_title_never_takes_what_it_would_lose() {
+        let body = |rest: &str| doc(&format!("<title>T</title><p>{rest}</p>"));
+        let commented = |c: &mut Core, p: BlockId| c.anchored = vec![(p, c.len_of(p))];
+        for (rest, comment) in CARRIED.iter().map(|r| (*r, false)).chain([("noted", true)]) {
+            let mut c = body(rest);
+            let p = id(&c, 1);
+            if comment {
+                commented(&mut c, p);
+            }
+            let before = xml(&c);
+            let text = c.text_of(p).cloned();
+
+            c.sel = Selection::caret(Pos::new(TITLE, 1));
+            c.delete_forward();
+            assert_eq!(xml(&c), before, "Delete {rest}");
+            assert_eq!(c.sel, Selection::caret(Pos::new(TITLE, 1)));
+            assert!(!c.undo(), "Delete {rest} left an undo step");
+
+            c.backspace_to_title = true;
+            c.sel = Selection::caret(Pos::new(p, 0));
+            c.backspace();
+            assert_eq!(xml(&c), before, "Backspace {rest}");
+            assert_eq!(c.sel, Selection::caret(Pos::new(TITLE, 1)));
+
+            c.sel = Selection {
+                anchor: Pos::new(TITLE, 0),
+                head: Pos::new(p, 0),
+            };
+            c.delete_selection();
+            assert_eq!(c.doc.title.text, "", "selection {rest}");
+            assert_eq!(c.text_of(p), text.as_ref(), "selection {rest}");
+        }
+        for rest in STYLED {
+            let mut c = body(rest);
+            let words = format!("T{}", c.text_of(id(&c, 1)).unwrap().text);
+            c.sel = Selection::caret(Pos::new(TITLE, 1));
+            c.delete_forward();
+            assert_eq!(c.doc.title.text, words, "{rest}");
+        }
+        // A comment on words the selection takes does not hold back the rest.
+        let mut c = body("noted tail");
+        let p = id(&c, 1);
+        c.anchored = vec![(p, 5)];
+        c.sel = Selection {
+            anchor: Pos::new(TITLE, 1),
+            head: Pos::new(p, 5),
+        };
+        c.delete_selection();
+        assert_eq!(c.doc.title.text, "T tail");
+    }
+
+    /// Undo brings the other cursors back; the next command may be one that acts at one only
+    /// (a soft keyboard's Return, Vim's `o`). The others would be left past their text.
+    #[test]
+    fn an_edit_at_one_cursor_drops_the_others() {
+        fn vim_open_line(c: &mut Core) {
+            use crate::editor::vim::{VimKey, VimState};
+            let mut vim = VimState::default();
+            vim.enter_normal(c);
+            vim.handle_key(c, VimKey::char('O'));
+        }
+        let ops: [(&str, fn(&mut Core)); 4] = [
+            ("vim O", vim_open_line),
+            ("enter", Core::enter),
+            ("paste lines", |c| c.paste_text("1\n2")),
+            ("paste blocks", |c| c.paste_blocks(vec![Block::text("😀")])),
+        ];
+        for (name, op) in ops {
+            let mut c = doc("<title>T</title><p>ab cd</p>");
+            let p = id(&c, 1);
+            c.sel = Selection::caret(Pos::new(p, 1));
+            assert!(c.add_caret(Pos::new(p, 5)));
+            c.insert_text("x");
+            assert!(c.undo());
+            assert_eq!(c.extras().len(), 1);
+            op(&mut c);
+            assert!(c.extras().is_empty(), "{name}");
+            // Undo of that command brings both back.
+            assert!(c.undo());
+            assert_eq!(c.extras().len(), 1, "{name}");
+        }
     }
 
     /// C07-11: a selection whose ends are both gone deletes nothing instead

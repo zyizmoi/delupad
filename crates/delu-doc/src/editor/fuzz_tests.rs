@@ -2476,12 +2476,15 @@ fn run_cut(seed: u64) {
         head: random_pos(&c, &ids, &mut rng),
     };
     c.fix_selection();
-    // What joins into a code block turns plain there, so a selection ending in code is left out.
-    let code = |id| matches!(c.block(id).map(|b| &b.kind), Some(BlockKind::Code { .. }));
-    let (a, b) = (c.sel.anchor.block, c.sel.head.block);
-    if a == b || code(a) || code(b) {
+    let (s, e) = c.ordered();
+    if s.block == e.block {
         return;
     }
+    // The words after the selection were never chosen: their marks and objects stay with them.
+    let rest = c
+        .text_of(e.block)
+        .map(|t| t.slice(e.offset..t.len()))
+        .unwrap_or_default();
     let at = format!("seed {seed}: {:?}\n{}", c.sel, serialize(&c.doc));
     let before = c.doc.clone();
     let Some((_, copy)) = c.copied() else { return };
@@ -2490,6 +2493,22 @@ fn run_cut(seed: u64) {
     kept.extend(words(&copy));
     kept.sort_unstable();
     assert_eq!(kept, words(&before.blocks), "{at}");
+    let styled = |m: &Marks| {
+        Marks {
+            code: false,
+            ..m.clone()
+        } != Marks::default()
+    };
+    if rest.runs.iter().any(|r| styled(&r.marks)) {
+        let still = |t: &RichText| {
+            t.len()
+                .checked_sub(rest.len())
+                .is_some_and(|from| t.text.is_char_boundary(from) && t.slice(from..t.len()) == rest)
+        };
+        let mut found = false;
+        c.doc.for_each_block(|b| found |= still(&b.text));
+        assert!(found, "{at}: the rest lost its marks, {rest:?}");
+    }
     assert!(check(&c).is_ok(), "{at}");
     assert!(c.undo(), "{at}");
     assert_eq!(unfolded(&c.doc), unfolded(&before), "{at}");
