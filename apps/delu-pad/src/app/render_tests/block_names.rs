@@ -201,6 +201,16 @@ fn each_block_is_named_as_the_cursor_comes_into_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn two_boxes_that_are_said_alike_are_each_told(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    assert_eq!(on(cx, &ws, "count spaces"), "checkbox, unchecked");
+    // the same word for each, and each a new message
+    for words in ["count again", "count spaces", "count again"] {
+        assert_eq!(on(cx, &ws, words), "unchecked", "{words}");
+    }
+}
+
+#[gpui::test]
 fn nothing_is_said_while_words_are_selected_or_the_note_has_no_keys(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     assert_eq!(on(cx, &ws, "count spaces"), "checkbox, unchecked");
