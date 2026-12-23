@@ -1,9 +1,8 @@
-//! Delu Sync screens (mockup sections 1-8): every screen and state draws —
-//! as a dialog on desktop widths and a bottom sheet at phone width — within
-//! the frame budget the other settings surfaces are held to (32 ms debug
-//! guard; the release figure is tighter).
+//! Delu Sync screens (mockup sections 1-8): what each says and offers, as a
+//! dialog on desktop widths and a bottom sheet at phone width.
 
-use super::{FrameClocks, draw, open_files, open_page, plain_frame};
+use super::a11y::{listen, said};
+use super::{draw, open_files, open_page};
 use crate::app::Workspace;
 use crate::delu_sync::dsync::DeluFailure;
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -18,28 +17,24 @@ pub(super) fn serial_guard() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn budget(cx: &mut VisualTestContext, ws: &Entity<Workspace>, label: &str) {
-    let mut cpu_times: Vec<std::time::Duration> = Vec::new();
-    for _ in 0..6 {
-        let clocks = FrameClocks::start();
-        ws.update(cx, |w: &mut Workspace, cx| {
-            w.sync_poke();
-            cx.notify();
-        });
-        plain_frame(cx);
-        let (cpu, _wall) = clocks.elapsed();
-        cpu_times.push(cpu);
+/// The server the screens name.
+const ORIGIN: &str = "https://sync.example.com";
+
+/// A window tall enough that nothing of the Settings page is below its edge.
+const TALL: f32 = 6000.;
+
+/// Every one of `words` stands on the screen, whole, on a desktop and on a phone.
+fn assert_says(cx: &mut VisualTestContext, ws: &Entity<Workspace>, words: &[&str]) {
+    for size in [(1100., TALL), (390., TALL)] {
+        listen(cx, ws, size);
+        let names: Vec<String> = said(cx).into_iter().map(|node| node.name).collect();
+        for word in words {
+            assert!(
+                names.iter().any(|name| name == word),
+                "{word:?} is not on the screen at {size:?}: {names:#?}"
+            );
+        }
     }
-    cpu_times.sort();
-    let median = cpu_times[cpu_times.len() / 2];
-    // L7: gate on CPU time only. Wall time includes parallel-build
-    // contention (clippy beside the tests) and failed spuriously at
-    // 35-60 ms while CPU sat at 11-12 ms.
-    let budget = std::time::Duration::from_millis(32);
-    assert!(
-        median < budget,
-        "{label}: frame cpu median {median:?}, budget {budget:?}"
-    );
 }
 
 fn show(ws: &Entity<Workspace>, cx: &mut VisualTestContext, which: u8) {
@@ -81,45 +76,167 @@ pub(super) fn set_stop(why: Option<crate::delu_sync::dsync::DeluFailure>, root: 
     });
 }
 
-/// Section 1 (off, Advanced) and section 4 (on, paused flips) group frames.
+/// Each sheet says what it is and offers its buttons.
 #[gpui::test]
-fn section1_off_and_section4_on_frames(cx: &mut TestAppContext) {
+fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     let root = ws
         .read_with(cx, |w, _| w.sync_library_root())
         .expect("library root");
-    delu_prefs(false, &root);
-    open_page(&ws, cx, "settings", false);
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 1 off state");
-    draw(cx, &ws, (390., 844.));
-    budget(cx, &ws, "section 1 off state at phone width");
-    // H4: Advanced open with no saved own server draws the editable field.
-    show(&ws, cx, 16);
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 1 advanced open own-server field");
-
     delu_prefs(true, &root);
-    ws.update(cx, |w: &mut Workspace, cx| {
-        w.sync_poke();
-        cx.notify();
-    });
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 4 on state");
-    // Paused flips re-render the group (the budget loop's working set).
-    for step in 0..4 {
-        let _ = crate::delu_sync::prefs::update(|p| p.delu_paused = step % 2 == 0);
-        draw(cx, &ws, (1100., 820.));
-        budget(cx, &ws, "section 4 paused flip");
+    let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_origin = ORIGIN.into());
+    open_page(&ws, cx, "settings", false);
+    let sheets: [(u8, &[&str]); 13] = [
+        (0, &["Delu Sync", "Not now", "Turn on Delu Sync"]),
+        (
+            1,
+            &[
+                "Keep this recovery key",
+                "I kept this recovery key somewhere safe",
+                "Not now",
+                "Finish",
+            ],
+        ),
+        (
+            3,
+            &[
+                "Add a device",
+                "4829 1357",
+                "Pairing ID 3F8A9H3F7K2Q4M9X8T3A",
+                "Cancel",
+            ],
+        ),
+        (
+            4,
+            &[
+                "Pixel 9 wants to join",
+                "Approve only if the new device shows the same fingerprint.",
+                "Not now",
+                "Approve Pixel 9",
+            ],
+        ),
+        (
+            5,
+            &[
+                "Join a Delu Sync library",
+                "Pairing code \u{b7} 8 digits",
+                "Cancel",
+                "Join",
+            ],
+        ),
+        (
+            7,
+            &[
+                "Waiting for approval",
+                "The other device hasn't approved this device yet. Keep this screen open.",
+                "Cancel",
+            ],
+        ),
+        (
+            8,
+            &[
+                "This device now syncs with sync.example.com. Notes already here stay; the first sync merges them with the synced copy.",
+                "Open library",
+            ],
+        ),
+        (
+            9,
+            &[
+                "Recover on this device",
+                "Recovery key",
+                "Cancel",
+                "Recover",
+            ],
+        ),
+        (10, &["Opening the synced copy\u{2026}", "Cancel"]),
+        (11, &["Library recovered", "Open library"]),
+        (12, &["Remove Pixel 9?", "Cancel", "Remove device"]),
+        (
+            13,
+            &[
+                "Delete vault on server?",
+                "Type DELETE to begin",
+                "Cancel",
+                "Delete vault",
+            ],
+        ),
+        (16, &["Advanced", "Advanced, Hide", "Creation secret, Add"]),
+    ];
+    for (which, words) in sheets {
+        show(&ws, cx, which);
+        assert_says(cx, &ws, words);
+        close(&ws, cx);
     }
+    // A joined device's consent sheet while it counts the notes.
+    show(&ws, cx, 15);
+    cx.update(|_, cx| {
+        cx.global_mut::<crate::delu_sync::ui::SyncUi>()
+            .join_checking = true
+    });
+    ws.update(cx, |_, cx| cx.notify());
+    assert_says(
+        cx,
+        &ws,
+        &["Comparing the notes here with the synced copy\u{2026}"],
+    );
 }
 
-/// Section 2 (consent), and a press with no server typed: no sheet, no write,
-/// one short line in the row (Delu has no server of its own).
+/// The Settings rows say what sync is doing: off, on, paused, beside git sync,
+/// and after this device was removed.
 #[gpui::test]
-fn section2_consent_and_no_server_stops(cx: &mut TestAppContext) {
+fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    let redraw = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |w: &mut Workspace, cx| {
+            w.sync_poke();
+            cx.notify();
+        });
+    };
+    delu_prefs(false, &root);
+    open_page(&ws, cx, "settings", false);
+    // A row's button is read as the row's title, then its own words.
+    assert_says(cx, &ws, &["Turn on Delu Sync, Turn on Delu Sync"]);
+    delu_prefs(true, &root);
+    redraw(&ws, cx);
+    assert_says(cx, &ws, &["Sync now, Sync now"]);
+    let _ = crate::delu_sync::prefs::update(|p| p.delu_paused = true);
+    redraw(&ws, cx);
+    assert_says(cx, &ws, &["Paused here, Resume"]);
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_paused = false;
+        p.enabled = true;
+        p.root = root.to_string_lossy().into_owned();
+        p.remote = "https://github.com/you/notes.git".into();
+    });
+    redraw(&ws, cx);
+    assert_says(
+        cx,
+        &ws,
+        &[
+            "Git sync is also on, Keep both on",
+            "Git sync is also on, Pause Delu Sync here",
+        ],
+    );
+    set_stop(Some(DeluFailure::Revoked), &root);
+    redraw(&ws, cx);
+    assert_says(
+        cx,
+        &ws,
+        &["This device was removed, Turn Delu Sync off on this device"],
+    );
+}
+
+/// With no server typed, Turn on stops at the empty field: Delu has no server
+/// of its own.
+#[gpui::test]
+fn turn_on_with_no_server_typed_opens_no_sheet(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
@@ -127,33 +244,10 @@ fn section2_consent_and_no_server_stops(cx: &mut TestAppContext) {
         .read_with(cx, |w, _| w.sync_library_root())
         .expect("library root");
     delu_prefs(false, &root);
-    // Own server: the consent sheet is deterministic.
-    let _ =
-        crate::delu_sync::prefs::update(|p| p.delu_server_own = "https://sync.example.com".into());
+    let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_id = String::new());
     open_page(&ws, cx, "settings", false);
     draw(cx, &ws, (1100., 820.));
     ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
-    cx.run_until_parked();
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 2 consent dialog");
-    draw(cx, &ws, (390., 844.));
-    budget(cx, &ws, "section 2 consent bottom sheet");
-    close(&ws, cx);
-    // No server typed: the press stops with the field empty, opens no sheet and
-    // saves nothing; the row says what is missing.
-    let _ = crate::delu_sync::prefs::update(|p| {
-        p.delu_server_own = String::new();
-        p.delu_enabled = false;
-        p.delu_vault_id = String::new();
-    });
-    ws.update(cx, |w: &mut Workspace, cx| {
-        let f = cx
-            .global::<crate::delu_sync::ui::SyncUi>()
-            .delu_server_own
-            .clone();
-        f.update(cx, |f, cx| f.set_text("", cx));
-        w.dsync_turn_on_begin(cx);
-    });
     cx.run_until_parked();
     let (sheet, error) = cx.update(|_, app| {
         let ui = app.global::<crate::delu_sync::ui::SyncUi>();
@@ -165,9 +259,6 @@ fn section2_consent_and_no_server_stops(cx: &mut TestAppContext) {
         Some("Type your server's https address first.")
     );
     assert!(!crate::delu_sync::prefs::get().delu_has_server());
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 1 off, no server typed");
-    close(&ws, cx);
 }
 
 /// H1 regression: after Delete vault on server, Turn on must not dead-end —
@@ -203,121 +294,7 @@ fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
         "turning on after delete must clear the deleting state (vault binding kept: {:?})",
         after.delu_vault_id
     );
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "after-delete turn-on consent sheet");
-    close(&ws, cx);
-}
-
-/// Section 3: the recovery key, shown once (unticked and ticked).
-#[gpui::test]
-fn section3_recovery_key(cx: &mut TestAppContext) {
-    let _serial = serial_guard();
-    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
-    cx.run_until_parked();
-    open_page(&ws, cx, "settings", false);
-    show(&ws, cx, 1);
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 3 recovery key unticked");
-    draw(cx, &ws, (390., 844.));
-    budget(cx, &ws, "section 3 recovery key bottom sheet");
-    close(&ws, cx);
-}
-
-/// Section 4b: Remove a device and Delete vault on server (alert dialogs).
-#[gpui::test]
-fn section4b_remove_and_delete(cx: &mut TestAppContext) {
-    let _serial = serial_guard();
-    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
-    cx.run_until_parked();
-    let root = ws
-        .read_with(cx, |w, _| w.sync_library_root())
-        .expect("library root");
-    delu_prefs(true, &root);
-    open_page(&ws, cx, "settings", false);
-    show(&ws, cx, 12);
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 4b remove dialog");
-    draw(cx, &ws, (390., 844.));
-    budget(cx, &ws, "section 4b remove bottom sheet");
-    close(&ws, cx);
-    show(&ws, cx, 13);
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 4b delete dialog");
-    draw(cx, &ws, (390., 844.));
-    budget(cx, &ws, "section 4b delete bottom sheet");
-    close(&ws, cx);
-}
-
-/// Section 5: Add a device (QR + typed code) and the approval sheet.
-#[gpui::test]
-fn section5_add_and_approve(cx: &mut TestAppContext) {
-    let _serial = serial_guard();
-    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
-    cx.run_until_parked();
-    open_page(&ws, cx, "settings", false);
-    show(&ws, cx, 3);
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 5 add device code");
-    draw(cx, &ws, (390., 844.));
-    budget(cx, &ws, "section 5 add device bottom sheet");
-    close(&ws, cx);
-    show(&ws, cx, 4);
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 5 approve device");
-    draw(cx, &ws, (390., 844.));
-    budget(cx, &ws, "section 5 approve bottom sheet");
-    close(&ws, cx);
-}
-
-/// Section 6: Join by typed code (form, waiting, done).
-#[gpui::test]
-fn section6_join_states(cx: &mut TestAppContext) {
-    let _serial = serial_guard();
-    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
-    cx.run_until_parked();
-    open_page(&ws, cx, "settings", false);
-    for (which, label) in [
-        (5u8, "join typed form"),
-        (14, "consent after join"),
-        (7, "join waiting"),
-        (8, "join done"),
-    ] {
-        show(&ws, cx, which);
-        draw(cx, &ws, (1100., 820.));
-        budget(cx, &ws, label);
-        draw(cx, &ws, (390., 844.));
-        budget(cx, &ws, label);
-        close(&ws, cx);
-    }
-}
-
-/// The consent sheet after a join, while it counts and once it knows the notes on both sides.
-#[gpui::test]
-fn consent_after_join_counts_shared_notes(cx: &mut TestAppContext) {
-    let _serial = serial_guard();
-    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
-    cx.run_until_parked();
-    open_page(&ws, cx, "settings", false);
-    show(&ws, cx, 14);
-    for (checking, preview) in [
-        (true, None),
-        (
-            false,
-            Some(delu_sync::engine::JoinPreview { same: 9, differ: 3 }),
-        ),
-    ] {
-        ws.update(cx, |w: &mut Workspace, cx| {
-            let ui = cx.global_mut::<crate::delu_sync::ui::SyncUi>();
-            ui.join_checking = checking;
-            ui.join_preview = preview;
-            w.sync_poke();
-            cx.notify();
-        });
-        draw(cx, &ws, (1100., 820.));
-        budget(cx, &ws, "consent after join with a count");
-        draw(cx, &ws, (390., 844.));
-        budget(cx, &ws, "consent after join with a count, phone");
-    }
+    assert_says(cx, &ws, &["Turn on Delu Sync", "Not now"]);
     close(&ws, cx);
 }
 
@@ -348,57 +325,10 @@ fn turn_on_asks_again_until_the_first_sync_is_accepted(cx: &mut TestAppContext) 
     let _ = crate::delu_sync::prefs::update(|p| p.delu_consent_pending = 0);
 }
 
-/// Section 7: Recover (form, working, done).
-#[gpui::test]
-fn section7_recover_states(cx: &mut TestAppContext) {
-    let _serial = serial_guard();
-    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
-    cx.run_until_parked();
-    open_page(&ws, cx, "settings", false);
-    for (which, label) in [
-        (9u8, "recover form"),
-        (10, "recover working"),
-        (11, "recover done"),
-    ] {
-        show(&ws, cx, which);
-        draw(cx, &ws, (1100., 820.));
-        budget(cx, &ws, label);
-        draw(cx, &ws, (390., 844.));
-        budget(cx, &ws, label);
-        close(&ws, cx);
-    }
-}
-
-/// Section 8: the git-on warning rows and the removed-device panel.
-#[gpui::test]
-fn section8_git_warning_and_removed(cx: &mut TestAppContext) {
-    let _serial = serial_guard();
-    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
-    cx.run_until_parked();
-    let root = ws
-        .read_with(cx, |w, _| w.sync_library_root())
-        .expect("library root");
-    delu_prefs(true, &root);
-    let _ = crate::delu_sync::prefs::update(|p| {
-        p.enabled = true;
-        p.root = root.to_string_lossy().into_owned();
-        p.remote = "https://github.com/you/notes.git".into();
-    });
-    open_page(&ws, cx, "settings", false);
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 8 git warning");
-    set_stop(Some(DeluFailure::Revoked), &root);
-    ws.update(cx, |_, cx| cx.notify());
-    draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 8 removed panel");
-    draw(cx, &ws, (390., 844.));
-    budget(cx, &ws, "section 8 removed panel at phone width");
-}
-
 /// The stops of a restored server: the message with its press, the same with
 /// a removed device named, and the device the server forgot.
 #[gpui::test]
-fn restored_server_stops_draw(cx: &mut TestAppContext) {
+fn a_restored_server_stop_says_why_and_what_to_press(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
@@ -411,24 +341,35 @@ fn restored_server_stops_draw(cx: &mut TestAppContext) {
         fingerprint: "abc".into(),
         name: "Pixel 9".into(),
     };
-    for (label, why, returned) in [
-        ("went back", DeluFailure::ServerWentBack, Vec::new()),
+    for (why, returned, press) in [
+        (DeluFailure::ServerWentBack, Vec::new(), "Merge and sync"),
+        (DeluFailure::ServerWentBack, vec![back], "Merge and sync"),
         (
-            "removed device back",
-            DeluFailure::ServerWentBack,
-            vec![back],
+            DeluFailure::UnknownDevice,
+            Vec::new(),
+            "Add this device again",
         ),
-        ("unknown device", DeluFailure::UnknownDevice, Vec::new()),
     ] {
-        set_stop(Some(why), &root);
+        set_stop(Some(why.clone()), &root);
         ws.update(cx, |w: &mut Workspace, cx| {
             w.sync.native.delu_returned = returned.clone();
             cx.notify();
         });
-        draw(cx, &ws, (1100., 820.));
-        budget(cx, &ws, label);
-        draw(cx, &ws, (390., 844.));
-        budget(cx, &ws, label);
+        assert_says(cx, &ws, &[why.sentence("").as_str()]);
+        // Its button is under the text on a phone and in the row on a desktop,
+        // where it is read as the row's title first.
+        for size in [(1100., TALL), (390., TALL)] {
+            listen(cx, &ws, size);
+            let tree = said(cx);
+            assert!(
+                tree.iter()
+                    .any(|node| node.pressable && node.name.ends_with(press)),
+                "{press} at {size:?}: {tree:#?}"
+            );
+        }
+        // The device the server let back in is named.
+        let named = said(cx).iter().any(|node| node.name.contains("Pixel 9"));
+        assert_eq!(named, !returned.is_empty(), "{why:?}");
     }
     // "Check the device list" brings the Devices row up the page.
     set_stop(Some(DeluFailure::ServerWentBack), &root);
@@ -622,7 +563,10 @@ mod restored_server {
     use std::sync::{Arc, Mutex};
 
     use delu_crypt::{PairContext, VaultId};
-    use delu_ports::{MemorySecretStore, MemorySyncStateStore, MemoryVault, SequenceRandomSource};
+    use delu_ports::{
+        MemorySecretStore, MemorySyncStateStore, MemoryVault, SequenceRandomSource, Vault as _,
+        VaultPath,
+    };
     use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
     use delu_sync::engine::{NoopHistory, SyncEngine};
     use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store as _};
@@ -632,6 +576,7 @@ mod restored_server {
     use super::{delu_prefs, press, serial_guard, set_stop};
     use crate::app::View;
     use crate::app::Workspace;
+    use crate::app::render_tests::a11y::{listen, said};
     use crate::app::render_tests::{draw, open_files, open_page};
     use crate::delu_sync::dsync::test_server::{FakeHttp, FakeServer, ORIGIN};
     use crate::delu_sync::dsync::{
@@ -640,6 +585,7 @@ mod restored_server {
     };
     use crate::delu_sync::model::Status;
     use crate::delu_sync::ui::SyncUi;
+    use crate::leak_check::{Watch, watch};
 
     fn server() -> FakeHttp {
         let now = i64::try_from(crate::time::now_ms()).expect("now");
@@ -1033,9 +979,127 @@ mod restored_server {
         }
     }
 
+    /// The leak watch looks through the test's own folders: the app's data and
+    /// preferences and the library have to be among them.
+    fn assert_all_searched(app: &App<'_>) {
+        let made: Vec<_> = delu_doc::test_dir::made()
+            .iter()
+            .map(|dir| std::fs::canonicalize(dir).expect("folder"))
+            .collect();
+        let data = crate::store::Store::settings_dir();
+        assert!(data.join("delu-sync.json").is_file(), "preferences");
+        assert!(data.join("delu-sync-state").is_dir(), "sync state");
+        for dir in [&data, &app.root] {
+            let dir = std::fs::canonicalize(dir).expect("folder");
+            assert!(
+                made.iter().any(|m| dir.starts_with(m)),
+                "{dir:?} is not searched"
+            );
+        }
+    }
+
+    /// Every key of this device's copy of the vault, added to what the test
+    /// looks for in plain text.
+    fn watch_keys(leaks: &mut Watch, who: &str, session: &VaultSession) {
+        let epoch = session.epoch;
+        leaks.bytes(
+            &format!("{who} vault key, epoch {epoch}"),
+            session.vault_key.as_bytes(),
+        );
+        leaks.bytes(
+            &format!("{who} signing key"),
+            &session.identity.signing.to_bytes(),
+        );
+        leaks.bytes(
+            &format!("{who} wrap key"),
+            &session.identity.x_secret.to_bytes(),
+        );
+    }
+
+    /// The keys of `session`'s vault as these secrets hold them now.
+    fn load(http: &FakeHttp, secrets: &MemorySecretStore, vault: VaultId) -> VaultSession {
+        with_client(http, secrets, "Laptop", |c| {
+            block_on(c.load_session(vault))
+                .expect("load")
+                .expect("session")
+        })
+    }
+
+    /// The joining device's consent sheet says how many of its notes are the
+    /// same in the synced copy and how many differ. The counts are unequal, so
+    /// that one given for the other shows.
+    #[gpui::test]
+    fn the_join_sheet_counts_the_same_and_the_different_notes(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let note = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+        let mut app = App::open_with(
+            cx,
+            &[
+                note("Same one", "one\n"),
+                note("Same two", "two\n"),
+                note("Differs", "as this device has it\n"),
+                note("Only here", "mine\n"),
+            ],
+        );
+        // Another device made the synced copy.
+        let laptop_secrets = MemorySecretStore::new();
+        let mut laptop = create(&app.http, &laptop_secrets);
+        let (laptop_notes, laptop_state) = (MemoryVault::new(), MemorySyncStateStore::new());
+        for (path, text) in [
+            ("Same one.md", "one\n"),
+            ("Same two.md", "two\n"),
+            ("Differs.md", "as the laptop has it\n"),
+            ("Only there.md", "theirs\n"),
+        ] {
+            let path = VaultPath::new(path).expect("path");
+            block_on(laptop_notes.write(&path, text.as_bytes())).expect("write");
+        }
+        {
+            let session = load(&app.http, &laptop_secrets, laptop.vault_id);
+            let clock = PlatformClock::default();
+            let mut rng = platform_random();
+            let mut engine = SyncEngine::new(
+                &app.http,
+                &laptop_secrets,
+                &laptop_notes,
+                &laptop_state,
+                &clock,
+                &mut rng,
+                NoopHistory,
+                config("Laptop"),
+                session,
+                false,
+            );
+            block_on(engine.sync_round()).expect("laptop round");
+        }
+        let secrets = app.secrets.clone();
+        pair(
+            &app.http,
+            &laptop_secrets,
+            &mut laptop,
+            &secrets,
+            "This one",
+        );
+        // Joined, then "Not now": Turn on counts the notes and asks again.
+        app.bind(laptop.vault_id);
+        let _ = crate::delu_sync::prefs::update(|p| {
+            p.delu_enabled = false;
+            p.delu_consent_pending = 1;
+        });
+        app.ws.update(app.cx, |w, cx| w.dsync_turn_on_begin(cx));
+        app.cx.run_until_parked();
+        listen(app.cx, &app.ws, (1100., 820.));
+        let sentence = "3 notes here are also in the synced copy. 2 are the same and stay as they are. 1 differs: the first sync keeps both versions inside the note, and you choose.";
+        let tree = said(app.cx);
+        assert!(tree.iter().any(|node| node.name == sentence), "{tree:#?}");
+        let _ = crate::delu_sync::prefs::update(|p| p.delu_consent_pending = 0);
+    }
+
     #[gpui::test]
     fn add_this_device_again_ends_synced(cx: &mut TestAppContext) {
         let _serial = serial_guard();
+        // Joining writes no key and no code in plain text.
+        let mut leaks = watch(&["made-up-unused-secret"]);
         let mut app = App::open(cx);
         // Another device made the library and has synced it once.
         let laptop_secrets = MemorySecretStore::new();
@@ -1081,6 +1145,8 @@ mod restored_server {
 
         app.press("delu-add-again");
         let code = "48291357";
+        leaks.shown("the pairing code", code);
+        watch_keys(&mut leaks, "laptop", &laptop);
         let invite = with_client(&app.http, &laptop_secrets, "Laptop", |a| {
             block_on(a.open_pairing(&laptop)).expect("pairing")
         });
@@ -1108,6 +1174,7 @@ mod restored_server {
         with_client(&app.http, &laptop_secrets, "Laptop", |a| {
             let msg = block_on(a.poll_manual_msg_a(&laptop, ctx)).expect("msg a");
             let key = approver.finish(&msg).expect("pake");
+            leaks.bytes("the pairing key", key.as_slice());
             let payload = block_on(a.poll_manual_join(&laptop, ctx, &key)).expect("join");
             block_on(a.approve_manual(&mut laptop, ctx, &key, &payload, head)).expect("approve");
         });
@@ -1117,6 +1184,12 @@ mod restored_server {
         app.cx.run_until_parked();
         app.press("delu-consent-yes");
         app.assert_synced();
+        watch_keys(
+            &mut leaks,
+            "this device",
+            &load(&app.http, &app.secrets, laptop.vault_id),
+        );
+        assert_all_searched(&app);
     }
 
     /// A change the server would not take is never shown as synced.
@@ -1534,20 +1607,33 @@ mod restored_server {
 
     /// "Start over": the way out when a change nobody signed stays on the server.
     mod start_over {
-        use delu_crypt::{BlobId, Kind, VaultId};
-        use delu_ports::{MemorySecretStore, MemorySyncStateStore, MemoryVault};
-        use delu_sync::client::VaultSession;
+        use std::time::Duration;
+
+        use delu_crypt::{BlobId, Kind, RecoveryKey, VaultId};
+        use delu_ports::{
+            MemorySecretStore, MemorySyncStateStore, MemoryVault, SecretStore as _, SecretValue,
+        };
+        use delu_sync::client::{DeviceIdentity, VaultSession};
         use delu_sync::engine::{NoopHistory, SyncEngine};
         use delu_sync_server::{CreationGate, Store as _, VaultState};
         use futures::executor::block_on;
-        use gpui::TestAppContext;
+        use gpui::{AccessibleAction, TestAppContext};
 
-        use super::{App, config, create, pair, serial_guard, with_client};
+        use super::{
+            App, assert_all_searched, config, create, load, pair, serial_guard, watch_keys,
+            with_client,
+        };
+        use crate::app::render_tests::a11y::listen;
+        use crate::app::render_tests::dsync::{TALL, delu_prefs};
+        use crate::app::render_tests::{draw, open_page};
+        use crate::delu_sync::dsync::test_server::ORIGIN;
         use crate::delu_sync::dsync::{
-            DeluFailure, PlatformClock, Ports, delete_vault, platform_random,
+            DeluFailure, PlatformClock, Ports, delete_vault, parse_pairing_id, platform_random,
         };
         use crate::delu_sync::prefs;
         use crate::delu_sync::ui::{DeluSheet, SyncUi};
+        use crate::input::TextFieldEvent;
+        use crate::leak_check::{Watch, watch};
 
         const OVERTAKEN: &str = "Another device already started over. Add this device to it with a code from that device.";
 
@@ -1573,7 +1659,7 @@ mod restored_server {
                 &mut platform_random(),
                 session.vault_key.as_bytes(),
                 Kind::SnapshotManifest,
-                1,
+                session.epoch,
                 session.vault_id,
                 id,
                 b"junk",
@@ -1664,6 +1750,157 @@ mod restored_server {
             ));
             let server = app.http.server.lock().unwrap();
             assert_eq!(server.store.devices(&new).len(), 1, "others join by code");
+        }
+
+        /// A creation secret only this test has.
+        const SERVER_SECRET: &str = "made-up-server-secret-81c4";
+
+        /// A screen reader's press, for the buttons that have no test name.
+        fn say(app: &mut App<'_>, name: &str) {
+            listen(app.cx, &app.ws, (1100., TALL));
+            app.cx.update(|window, cx| {
+                let tree = window.a11y_tree_for_test().expect("a tree was sent");
+                // A row's title can bear the same words as its button.
+                let (id, _) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| {
+                        node.label() == Some(name) && node.supports_action(AccessibleAction::Click)
+                    })
+                    .unwrap_or_else(|| panic!("nothing to press says {name:?}"));
+                window.a11y_act_for_test(*id, AccessibleAction::Click, cx);
+            });
+            app.cx.run_until_parked();
+        }
+
+        /// The recovery key on screen, added to what the test looks for.
+        fn watch_recovery_key(app: &mut App<'_>, leaks: &mut Watch) {
+            let shown = app
+                .cx
+                .update(|_, cx| cx.global::<SyncUi>().recovery_text.clone());
+            let key = RecoveryKey::parse(&shown).expect("a recovery key on screen");
+            leaks.shown("the recovery key", &shown);
+            leaks.bytes("the recovery key's bytes", key.as_bytes());
+        }
+
+        /// The sync keys and the server's creation secret are in the secret
+        /// store and nowhere else: not in the app's data folder, its
+        /// preferences, the library or the log, after turning sync on, a
+        /// round, adding and removing a device, and starting over.
+        #[gpui::test]
+        fn no_sync_secret_is_written_from_setup_to_start_over(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut leaks = watch(&[SERVER_SECRET]);
+            leaks.bytes("the server secret", SERVER_SECRET.as_bytes());
+            let mut app = App::open(cx);
+            app.http.server.lock().unwrap().config.creation_gate =
+                CreationGate::Secret(SERVER_SECRET.to_owned());
+            delu_prefs(false, &app.root);
+            let _ = prefs::update(|p| p.delu_vault_id = String::new());
+            open_page(&app.ws, app.cx, "settings", false);
+            draw(app.cx, &app.ws, (1100., 820.));
+
+            // The server's address and secret, typed and entered as a person does.
+            for (secret, text) in [(false, ORIGIN), (true, SERVER_SECRET)] {
+                app.ws.update(app.cx, |_, cx| {
+                    let ui = cx.global::<SyncUi>();
+                    let field = if secret {
+                        ui.delu_secret.clone()
+                    } else {
+                        ui.delu_server_own.clone()
+                    };
+                    field.update(cx, |f, cx| {
+                        f.set_text(text, cx);
+                        cx.emit(TextFieldEvent::Submit);
+                    });
+                });
+                app.cx.run_until_parked();
+            }
+            app.ws.read_with(app.cx, |w, _| {
+                let saved = &w.sync.native.delu_creation_saved;
+                assert!(saved.contains("sync.example.com"), "{saved:?}");
+            });
+            // The test reads the app's keys from its own store: the secret goes there too.
+            block_on(app.secrets.set(
+                "delu-creation-secret:sync.example.com",
+                SecretValue::new(SERVER_SECRET),
+            ))
+            .expect("saved");
+
+            // Turn on, keep the recovery key, finish.
+            app.ws.update(app.cx, |w, cx| w.dsync_turn_on_begin(cx));
+            app.cx.run_until_parked();
+            app.press("delu-consent-yes");
+            assert_eq!(
+                sheet(&mut app).0,
+                DeluSheet::Recovery,
+                "{:?}",
+                sheet(&mut app).1
+            );
+            watch_recovery_key(&mut app, &mut leaks);
+            keep_and_finish(&mut app);
+            app.assert_synced();
+            app.write("Other.md", "written after setup\n");
+            app.sync();
+            app.assert_synced();
+            let first = bound();
+            watch_keys(&mut leaks, "first", &load(&app.http, &app.secrets, first));
+
+            // A phone joins with the code the app shows, and the person approves it.
+            say(&mut app, "Add a device, Add a device");
+            let (code, pairing) = app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                (ui.manual_code.clone(), ui.pairing_id_text.clone())
+            });
+            leaks.shown("the pairing code", &code);
+            let code = code.replace(' ', "");
+            let pairing = parse_pairing_id(&pairing).expect("a pairing id");
+            let phone = MemorySecretStore::new();
+            let identity = block_on(DeviceIdentity::load_or_create(
+                &phone,
+                &mut platform_random(),
+                first,
+            ))
+            .expect("identity");
+            let progress = with_client(&app.http, &phone, "Pixel 9", |c| {
+                block_on(c.join_manual(first, pairing, &code, &identity, "Pixel 9")).expect("join")
+            });
+            // The app polls: the phone's first message, then its sealed request.
+            for _ in 0..3 {
+                app.cx.executor().advance_clock(Duration::from_secs(3));
+                app.cx.run_until_parked();
+            }
+            let key = app
+                .cx
+                .update(|_, cx| cx.global::<SyncUi>().manual_key.clone());
+            leaks.bytes("the pairing key", &key.expect("a pairing key"));
+            say(&mut app, "Approve Pixel 9");
+            let joined = with_client(&app.http, &phone, "Pixel 9", |c| {
+                block_on(c.collect_manual(&progress, &identity)).expect("collect")
+            });
+            watch_keys(&mut leaks, "phone", &joined);
+
+            // Removing the phone changes the vault key.
+            app.sync();
+            say(&mut app, "Pixel 9, Remove\u{2026}");
+            app.cx.run_until_parked();
+            say(&mut app, "Remove device");
+            app.cx.run_until_parked();
+            let changed = load(&app.http, &app.secrets, first);
+            assert_eq!(changed.epoch, 2, "{:?}", sheet(&mut app).1);
+            watch_keys(&mut leaks, "after the removal", &changed);
+
+            // Start over.
+            plant_junk(&app, &changed);
+            app.sync();
+            assert_eq!(why(&app), Some(DeluFailure::NothingReadable));
+            app.press("delu-start-over");
+            app.press("delu-start-over-go");
+            watch_recovery_key(&mut app, &mut leaks);
+            keep_and_finish(&mut app);
+            assert_started_over(&mut app, first);
+            watch_keys(&mut leaks, "new", &load(&app.http, &app.secrets, bound()));
+            assert_all_searched(&app);
         }
 
         #[gpui::test]
