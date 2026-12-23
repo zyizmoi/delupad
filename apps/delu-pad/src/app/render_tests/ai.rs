@@ -9042,6 +9042,7 @@ fn sidecar_frozen(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> PermGua
 #[cfg(unix)]
 #[gpui::test]
 fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppContext) {
+    let log = crate::leak_check::watch_log(&["Parking.md", "half typed words", "ferry town"]);
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
@@ -9090,6 +9091,7 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
         dialog,
         "the comment's own dialog answers the failed write, not the note's"
     );
+    assert!(log.wrote("Delu local keeping failed"));
     assert!(
         !body.iter().any(|b| b == "half typed words"),
         "nothing was written: {body:?}"

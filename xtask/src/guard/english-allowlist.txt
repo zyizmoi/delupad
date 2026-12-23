@@ -13,3 +13,6 @@ crates/delu-doc/src/model.rs	未命名文档	UNTITLED is itself the translation 
 apps/delu-pad/src/themes.rs	Craft for macOS	test-only theme description fixture (the shipped English text is in the same const's pair)
 apps/delu-pad/src/file_history.rs	新建 Markdown	historical undo-step labels recorded in the step's language; matched in both spellings, never shown
 apps/delu-pad/src/file_history.rs	新建文档	historical undo-step labels recorded in the step's language; matched in both spellings, never shown
+crates/delu-core/src/scrub.rs	已存在同名文件：	the start of an internal error as the store writes it, matched so that the name after it stays out of the log; never shown
+crates/delu-core/src/scrub.rs	无法读取文档	the start of an internal error as the store writes it, matched so that the name after it stays out of the log; never shown
+crates/delu-core/src/scrub.rs	无法读取	the start of an internal error as the store writes it, matched so that the name after it stays out of the log; never shown

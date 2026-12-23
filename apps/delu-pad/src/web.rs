@@ -203,7 +203,9 @@ fn status(text: &str) {
 
 pub fn main() {
     crate::startup::mark("web:main");
+    crate::logging::init_web();
     gpui_platform::web_init();
+    crate::logging::redact_web_panics();
     // The page's build stamp: the web build passes no DELU_STAMP to
     // cargo, and About still names the build that served the page.
     if let Some(stamp) = web_sys::window()
@@ -245,7 +247,7 @@ pub fn main() {
                     crate::startup::note("seed:got", &format!("{} KB", bytes.len() / 1024));
                     match unpack(&bytes, &root) {
                         Ok(n) => {
-                            log::info!("{n} files from {url}");
+                            log::info!("{n} files from the served library");
                             // Remember which seed this is, so a later build can merge into the saved copy.
                             if let Ok(b) = delu_doc::vfs::read(root.join(".web/seed.json"))
                                 && let Ok(m) = serde_json::from_slice::<crate::seed::Manifest>(&b)
@@ -283,7 +285,7 @@ pub fn main() {
                         let applied = seed_refresh(&root, &bytes, old.as_ref(), &served);
                         match applied {
                             Ok(n) => {
-                                log::info!("{n} seed files from {seed_url}'s build");
+                                log::info!("{n} seed files from the served build");
                                 storage::save_seed_manifest(&name, &served);
                                 storage::save_all_later();
                             }
@@ -294,7 +296,7 @@ pub fn main() {
                 }
             }
         } else {
-            log::info!("no seed manifest at {seed_url}; the saved copy opens");
+            log::info!("no seed manifest in the served build; the saved copy opens");
         }
         register_lazy(&root, url.trim_end_matches(".qmdb"));
         status("");

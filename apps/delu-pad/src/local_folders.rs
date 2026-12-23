@@ -836,11 +836,13 @@ pub(crate) fn follow_folder_list_now(cx: &mut App) {
             })
             .collect();
         if !left.iter().all(|l| *l) {
-            crate::logging::write(&format!("folders.json: {k} waits for a window ({left:?})"));
+            crate::logging::write(&format!(
+                "folders.json: a removed folder waits for a window ({left:?})"
+            ));
             continue;
         }
         if let Err(e) = store.remove_folder(k) {
-            crate::logging::write(&format!("folders.json: could not remove {k}: {e:#}"));
+            crate::logging::write(&format!("folders.json: could not remove a folder: {e:#}"));
         }
         gone = true;
     }

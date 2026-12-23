@@ -220,6 +220,7 @@ fn a_provider_removed_under_the_sheet_keeps_the_words(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_reply_that_cannot_be_saved_keeps_the_words(cx: &mut TestAppContext) {
     let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
+    let log = crate::leak_check::watch_log(&["Parking.md", WORDS, "nobody disagrees"]);
     use std::os::unix::fs::PermissionsExt as _;
     let Setup {
         ws, cx, card, dir, ..
@@ -241,6 +242,7 @@ fn a_reply_that_cannot_be_saved_keeps_the_words(cx: &mut TestAppContext) {
     let failed = ws.read_with(cx, |w, _| w.reader.card_failed.is_some());
     mode(0o600);
     assert!(failed, "setup: the card says the save failed");
+    assert!(log.wrote("Delu saving a card action failed"));
     assert!(stored(&ws, cx, &card).is_empty());
     assert_eq!(field(&ws, cx), WORDS, "the field keeps the words to retry");
     assert!(on_disk(&dir).contains(WORDS));

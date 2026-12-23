@@ -31,6 +31,7 @@ mod hash;
 mod index;
 mod links;
 mod repair;
+mod scrub;
 mod search;
 mod workspace;
 
@@ -47,5 +48,6 @@ pub use hash::fnv1a64;
 pub use index::NoteMeta;
 pub use links::LinkIndex;
 pub use repair::{LogSnapshot, NoteSnapshot, RepairAction, RepairPlan, plan_repairs};
+pub use scrub::scrub_log;
 pub use search::SearchHit;
 pub use workspace::{Backlink, Workspace};

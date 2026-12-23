@@ -16,9 +16,10 @@ use delu_sync_server::http_axum::{AxumState, router};
 use delu_sync_server::share::{ReaderFiles, ShareLimits, ShareStore, Sharing as ServerSharing};
 use delu_sync_server::{CreationGate, Limits, ServerConfig};
 use futures::channel::oneshot;
-use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Role, TestAppContext, VisualTestContext, px, size};
 
-use super::open_files;
+use super::a11y::{assert_told, listen, said};
+use super::{draw, open_files};
 
 mod extras;
 use crate::app::{Confirm, Workspace};
@@ -384,6 +385,40 @@ fn nothing_leaves_and_no_file_changes_before_make_link(cx: &mut TestAppContext) 
     wait(cx, 60);
     assert_eq!(rig.wire.take(), Vec::<String>::new());
     assert!(!rig.text("Parking.md").contains("delu-id"));
+}
+
+#[gpui::test]
+fn the_share_panel_says_what_readers_will_see(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    // a desktop's dialog, then a phone's sheet
+    for size in [(1280., 800.), (390., 844.)] {
+        listen(cx, &rig.ws, size);
+        rig.ws
+            .update_in(cx, |w, window, cx| w.open_share_panel(window, cx));
+        cx.run_until_parked();
+        for _ in 0..3 {
+            draw(cx, &rig.ws, size);
+        }
+        let tree = said(cx);
+        for words in [
+            "Anyone with the link sees this note, including what you write from now on.",
+            "No comments.",
+            "How long the link works",
+            "Sends the title and text.",
+            "Does not send comments, properties, linked notes or attached files.",
+        ] {
+            assert_told(&tree, words);
+        }
+        // a box's words are its name, not told a second time
+        let comments: Vec<Role> = tree
+            .iter()
+            .filter(|node| node.name == "Comments")
+            .map(|node| node.role)
+            .collect();
+        assert_eq!(comments, [Role::CheckBox], "{tree:#?}");
+        rig.ws.update(cx, |w, cx| w.close_share_panel(cx));
+        cx.run_until_parked();
+    }
 }
 
 #[gpui::test]

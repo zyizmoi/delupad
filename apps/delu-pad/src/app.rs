@@ -409,7 +409,7 @@ pub fn bind_keys(cx: &mut App) {
             // Key dispatch already borrows this window; close after it returns.
             cx.defer(move |cx| {
                 if let Err(e) = handle.update(cx, |ws, window, cx| ws.close_window(window, cx)) {
-                    eprintln!("Could not close the note window: {e}");
+                    crate::logging::write(&format!("Could not close the note window: {e}"));
                 }
             });
         }
@@ -3578,10 +3578,7 @@ impl Workspace {
                     &path.iter().map(String::as_str).collect::<Vec<_>>(),
                 )
                 .unwrap_or_else(|e| {
-                    crate::logging::write(&format!(
-                        "Could not make the quick note folder {}: {e:#}",
-                        p.quick_note_path
-                    ));
+                    crate::logging::write(&format!("Could not make the quick note folder: {e:#}"));
                     top
                 })
         };
