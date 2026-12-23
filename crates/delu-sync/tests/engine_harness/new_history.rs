@@ -7,7 +7,7 @@ use delu_crypt::{content_hash, seal, sign_change, verify_change};
 use delu_sync::engine::RoundReport;
 use delu_sync::manifest::SnapshotManifest;
 
-use super::signed::Rows;
+use super::signed::{Rows, inject_into};
 use super::twin::comment;
 use super::*;
 
@@ -188,6 +188,28 @@ fn a_line_put_back_reaches_every_device_and_is_said_once() {
             .count();
         assert_eq!(holding, 1, "{device}: {:?}", w.files(device).keys());
     }
+}
+
+/// A removal that something else got in ahead of runs a round of its own, and
+/// what that round would say is said by the next.
+#[test]
+fn what_came_back_in_a_removals_own_round_is_still_said() {
+    let (mut w, fork, rows) = cut_behind_the_removal();
+    // Sent while the removal is under way, so the server asks for it again.
+    let now = w.h.backup();
+    let late = w.pass_on(&now, |w| {
+        w.write(0, "late.md", "late\n");
+        w.round(0).expect("sends");
+    });
+    let vault = w.vault_id;
+    w.before_removal(move |store| inject_into(store, vault, &late));
+    w.inject_before_removal(&fork, &rows);
+    let gone = w.removed(0);
+    w.with(2, |e| {
+        futures::executor::block_on(e.remove_devices(&[gone]))
+    })
+    .expect("removed");
+    assert!(w.report(2).came_back);
 }
 
 /// The same news by way of Merge and sync: the server never had what the

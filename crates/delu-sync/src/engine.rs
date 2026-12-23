@@ -3235,7 +3235,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 // devices sent at once. One that cannot finish says why at
                 // the next try.
                 Err(error) if is_moved(&error) && tries < 3 => {
-                    let _ = self.sync_round().await;
+                    // Nobody reads this round's report: what it would say
+                    // is kept for the next one.
+                    if self.sync_round().await.is_ok_and(|r| r.came_back) {
+                        let mut state = self.load_state().await?;
+                        state.came_back = true;
+                        self.save_state(&state).await?;
+                    }
                 }
                 Err(error) => return Err(error),
                 Ok(keys) => {

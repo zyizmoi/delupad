@@ -20,10 +20,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 - **Removing a device from Delu Sync gives the others a fresh start** (sync is still
   off in the builds given out). The device you remove it from sends one new list of your
-  library, and nothing the removed device sends afterwards is taken, even with the
-  server's help. What you changed or deleted while offline still arrives. Only after a
-  restored or dishonest server can a note show both versions or a deleted note come
-  back. Removing a device asks you to update Delupad first if another device runs a
+  library, and nothing the removed device sends afterwards is taken. What you changed or
+  deleted while offline still arrives. Only after a restored or dishonest server can a
+  note show both versions, appear twice or come back after you deleted it; nothing is
+  deleted, and the sync card says so once. Removing a device asks you to update Delupad first if another device runs a
   newer version.
 - **Delu Sync knows which device made each change** (sync is still off in the builds
   given out), and syncing stops on a change that no device signed. A new device catches

@@ -176,12 +176,12 @@ impl World {
         .expect("record")
     }
 
-    fn before_removal(&self, hook: impl FnOnce(&mut MemoryStore) + Send + 'static) {
+    pub(super) fn before_removal(&self, hook: impl FnOnce(&mut MemoryStore) + Send + 'static) {
         self.h.server.lock().unwrap().before_removal = Some(Box::new(hook));
     }
 }
 
-fn inject_into(store: &mut MemoryStore, vault: VaultId, rows: &Rows) {
+pub(super) fn inject_into(store: &mut MemoryStore, vault: VaultId, rows: &Rows) {
     for (blob, kind, bytes) in rows {
         store.put_blob(&vault, *blob, bytes.clone(), *kind);
         store.commit_blob(&vault, blob);
