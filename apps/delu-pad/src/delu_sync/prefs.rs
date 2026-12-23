@@ -255,14 +255,17 @@ fn get_saved() -> SyncPrefs {
     {
         return p.clone();
     }
-    let loaded = delu_doc::vfs::read(path())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<SyncPrefs>(&b).ok())
-        .unwrap_or_default();
+    let loaded = load(&path());
     if let Ok(mut p) = PREFS.write() {
         *p = Some(loaded.clone());
     }
     loaded
+}
+
+/// The settings in `file`, or the defaults. One that does not parse is set aside, so the next
+/// save does not replace it.
+fn load(file: &std::path::Path) -> SyncPrefs {
+    crate::settings::read_json_or_set_aside(file).unwrap_or_default()
 }
 
 /// The saved stop alone, for the sign that asks on every frame it draws.
@@ -349,6 +352,18 @@ mod tests {
             let saved = serde_json::to_vec(&p).unwrap();
             assert_eq!(serde_json::from_slice::<SyncPrefs>(&saved).unwrap(), p);
         }
+    }
+
+    #[test]
+    fn damaged_sync_settings_are_set_aside_not_overwritten() {
+        let dir = delu_doc::test_dir::test_dir("delu-sync-prefs-damaged");
+        let file = dir.join("delu-sync.json");
+        let torn = br#"{"enabled":true,"remote":"https://h/x.git""#;
+        std::fs::write(&file, torn).unwrap();
+        assert_eq!(load(&file), SyncPrefs::default());
+        let aside = dir.join("delu-sync.json.bad");
+        assert_eq!(std::fs::read(&aside).unwrap(), torn);
+        assert!(!file.exists(), "nothing left to write over");
     }
 
     #[test]
