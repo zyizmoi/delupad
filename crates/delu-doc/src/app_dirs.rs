@@ -140,7 +140,9 @@ pub fn macos_container_data_dir(home: &Path) -> Option<PathBuf> {
 mod tests {
     #[test]
     fn the_data_folder_is_named_for_the_app() {
-        assert!(super::data_dir().ends_with(super::DIR_NAME));
+        // Tests have a data folder of their own, so the name itself is held: another one would
+        // leave behind what people already have.
+        assert_eq!(super::DIR_NAME, "delu-pad");
     }
 
     #[test]
