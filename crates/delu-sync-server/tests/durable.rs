@@ -259,6 +259,8 @@ fn everything_is_there_after_a_kill() {
     let body = serde_json::json!({
         "epoch": 2,
         "remove": [second.fingerprint()],
+        "keep": [owner.fingerprint()],
+        "after": u64::MAX,
         "record": b64_encode(&[9; 40]),
     })
     .to_string();
@@ -547,6 +549,58 @@ fn a_disk_error_never_answers_success_and_leaves_nothing() {
 
     let retry = owner.signed("PUT", &blob_path(2), &blob_bytes(2, 100), NOW);
     assert_eq!(json(&ask(&mut data, retry, NOW))["seq"], 2);
+}
+
+/// A removal is one transaction: a failure partway through it, as a kill is,
+/// leaves every device enrolled and the key unchanged.
+#[test]
+fn a_removal_cut_off_partway_changes_nothing() {
+    let (_folder, folder) = scratch();
+    let mut owner = Device::new(1);
+    let mut second = Device::new(2);
+    let mut data = created(&folder, &mut owner);
+    let keys = second.keys().to_string();
+    let enrol = owner.signed("POST", &path("/devices"), keys.as_bytes(), NOW);
+    assert_eq!(ask(&mut data, enrol, NOW).status, 201);
+    let database = folder
+        .join("vaults")
+        .join(vault().to_string())
+        .join("vault.db");
+    let sql = |statement: &str| {
+        rusqlite::Connection::open(&database)
+            .unwrap()
+            .execute_batch(statement)
+            .unwrap();
+    };
+    // The record is the last thing written, after the device is dropped.
+    sql("CREATE TRIGGER cut BEFORE INSERT ON key_records BEGIN SELECT RAISE(ABORT, 'cut'); END");
+    let body = serde_json::json!({
+        "epoch": 2,
+        "remove": [second.fingerprint()],
+        "keep": [owner.fingerprint()],
+        "after": 0,
+        "record": b64_encode(&[9; 40]),
+    })
+    .to_string();
+    let cut = owner.signed("POST", &path("/epochs"), body.as_bytes(), NOW);
+    assert_eq!(ask(&mut data, cut, NOW).status, 500);
+    drop(data);
+
+    // A server another test is starting holds the lock for the instant
+    // between its fork and its exec.
+    let mut data = loop {
+        match DataDir::open(&folder) {
+            Err(DataError::InUse) => std::thread::sleep(Duration::from_millis(5)),
+            opened => break opened.unwrap(),
+        }
+    };
+    let still = second.signed("GET", &path("/changes"), b"", NOW);
+    let reply = ask(&mut data, still, NOW);
+    assert_eq!(reply.status, 200, "still enrolled");
+    assert_eq!(json(&reply)["epoch"], 1);
+    sql("DROP TRIGGER cut");
+    let again = owner.signed("POST", &path("/epochs"), body.as_bytes(), NOW);
+    assert_eq!(ask(&mut data, again, NOW).status, 201);
 }
 
 #[test]

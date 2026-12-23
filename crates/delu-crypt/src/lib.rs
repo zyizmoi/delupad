@@ -1,6 +1,7 @@
 //! Delu Sync cryptography (§7.3 of `docs/spec/sync-protocol.md`): sealed
 //! envelopes, the recovery slot, pairing seals and signed wraps, the manual
-//! PAKE, request signing, the key chain for rotation, 128-bit Crockford ids
+//! PAKE, request signing, the signature on every synced change, the key chain
+//! for rotation, 128-bit Crockford ids
 //! and manifest content hashes — one pure, wasm-clean core crate.
 //!
 //! Everything here is a pure function over caller-supplied bytes and keys:
@@ -25,6 +26,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod change;
 mod envelope;
 mod error;
 mod hash;
@@ -37,6 +39,10 @@ mod record;
 mod signing;
 mod slot;
 
+pub use change::{
+    CHANGE_LABEL, CHANGE_TRAILER_LEN, ChangeRef, SignedChange, sign_change, split_change,
+    verify_change,
+};
 pub use envelope::{
     ENVELOPE_VERSION, EnvelopeHeader, HEADER_LEN, Kind, NONCE_LEN, OpenedEnvelope, PAD_BUCKET_LEN,
     SHARE_LABEL, SYNC_LABEL, Sealer, TAG_LEN, open, parse_header, seal,
@@ -69,7 +75,8 @@ pub use pake::{
     generate_manual_code, normalize_manual_code,
 };
 pub use record::{
-    KEY_RECORD_LABEL, KEY_RECORD_VERSION, KeyRecord, Reader, Recipient, seal_key_record,
+    KEY_RECORD_LABEL, KEY_RECORD_VERSION, KeyRecord, Reader, Recipient, WRAP_KEY_LABEL,
+    seal_key_record, sign_wrap_key, verify_wrap_key,
 };
 pub use signing::{canonical_request, nonce_text, parse_nonce_text, sign_request, verify_request};
 pub use slot::{

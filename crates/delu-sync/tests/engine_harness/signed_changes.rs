@@ -1,0 +1,615 @@
+//! Every synced change is signed (§7.2 "Who a change counts from"): a removed
+//! device and a server that helps it add nothing after the removal, and
+//! nothing an honest device wrote is lost.
+
+use delu_sync_server::DeviceRecord;
+
+use super::*;
+
+/// Blobs as one server holds them: id, envelope kind, bytes.
+type Rows = Vec<(BlobId, u8, Vec<u8>)>;
+
+impl World {
+    /// What `write` stores on `fork`, an older or lying copy of the server.
+    /// The server itself is left as it was.
+    pub(super) fn pass_on(&mut self, fork: &MemoryStore, write: impl FnOnce(&mut Self)) -> Rows {
+        let real = self.h.backup();
+        let start = fork
+            .changes(&self.vault_id, 0, 10_000)
+            .0
+            .last()
+            .map_or(0, |row| row.seq);
+        self.h.restore(fork);
+        write(self);
+        let rows = {
+            let server = self.h.server.lock().unwrap();
+            server
+                .store
+                .changes(&self.vault_id, start, 10_000)
+                .0
+                .iter()
+                .map(|row| {
+                    let bytes = server
+                        .store
+                        .get_blob(&self.vault_id, &row.blob_id)
+                        .expect("stored");
+                    (row.blob_id, row.kind, bytes)
+                })
+                .collect()
+        };
+        self.h.restore(&real);
+        rows
+    }
+
+    /// What `fork` holds and the server does not: a lying server shows a change
+    /// with what it was built on.
+    pub(super) fn missing_from_server(&self, fork: &MemoryStore) -> Rows {
+        let server = self.h.server.lock().unwrap();
+        fork.changes(&self.vault_id, 0, 10_000)
+            .0
+            .iter()
+            .filter(|row| {
+                server
+                    .store
+                    .get_blob(&self.vault_id, &row.blob_id)
+                    .is_none()
+            })
+            .map(|row| {
+                let bytes = fork.get_blob(&self.vault_id, &row.blob_id).expect("stored");
+                (row.blob_id, row.kind, bytes)
+            })
+            .collect()
+    }
+
+    /// The server shows `rows` as its own, whoever wrote them.
+    pub(super) fn inject(&self, rows: &Rows) {
+        inject_into(
+            &mut self.h.server.lock().unwrap().store,
+            self.vault_id,
+            rows,
+        );
+    }
+
+    fn has(&self, device: usize, path: &str) -> bool {
+        files_in(&self.devices[device].vault)
+            .iter()
+            .any(|p| p == path)
+    }
+
+    /// How many manifests a device has a copy of.
+    fn stored_copies(&self, device: usize) -> usize {
+        let state = &self.devices[device].state;
+        self.rows_after(0)
+            .iter()
+            .filter(|(_, blob)| {
+                let key = format!("sealed/{}/{blob}", self.vault_id);
+                futures::executor::block_on(state.get(&key))
+                    .expect("read")
+                    .is_some()
+            })
+            .count()
+    }
+
+    fn enrolled(&self, fingerprint: [u8; 16]) -> bool {
+        self.h
+            .server
+            .lock()
+            .unwrap()
+            .store
+            .device(&self.vault_id, &fingerprint)
+            .is_some()
+    }
+
+    /// Every device list but the one the vault was made with.
+    fn lists_but_the_first(&self) -> Vec<BlobId> {
+        let server = self.h.server.lock().unwrap();
+        let (rows, _) = server.store.changes(&self.vault_id, 0, 10_000);
+        rows.iter()
+            .filter(|row| row.kind == 3)
+            .skip(1)
+            .map(|row| row.blob_id)
+            .collect()
+    }
+
+    /// The first key record, written again by the holder of `held` under its
+    /// own name, saying `gone` was removed.
+    fn rewrite(&mut self, held: &VaultSession, record: &[u8], gone: [u8; 16]) -> Vec<u8> {
+        let parsed = KeyRecord::parse(record).expect("record");
+        let key = held.key_for(2).expect("held");
+        let previous = held.key_for(1).expect("held");
+        let recipients: Vec<_> = parsed
+            .members()
+            .map(|fingerprint| delu_crypt::Recipient {
+                fingerprint,
+                x25519_public: held.identity.x_pub(),
+            })
+            .chain([delu_crypt::Recipient {
+                fingerprint: held.identity.fingerprint(),
+                x25519_public: held.identity.x_pub(),
+            }])
+            .collect();
+        let mut rng = self.rng();
+        seal_key_record(
+            &mut rng,
+            self.vault_id,
+            &held.identity.signing,
+            &previous,
+            &key,
+            2,
+            [0; 32],
+            &held.recovery_public,
+            &recipients,
+            &[gone],
+            &[],
+        )
+        .expect("record")
+    }
+
+    fn before_removal(&self, hook: impl FnOnce(&mut MemoryStore) + Send + 'static) {
+        self.h.server.lock().unwrap().before_removal = Some(Box::new(hook));
+    }
+}
+
+fn inject_into(store: &mut MemoryStore, vault: VaultId, rows: &Rows) {
+    for (blob, kind, bytes) in rows {
+        store.put_blob(&vault, *blob, bytes.clone(), *kind);
+        store.commit_blob(&vault, blob);
+    }
+}
+
+#[test]
+fn a_removed_device_and_the_server_add_nothing_after_the_removal() {
+    let mut w = World::new(3);
+    w.write(1, "old.md", "from the phone before\n");
+    for device in [1, 0, 2] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    w.round(2).expect("follows");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(1, "late.md", "after the removal\n");
+        w.write(1, "old.md", "rewritten after the removal\n");
+        w.round(1).expect("the old server takes it");
+    });
+    assert_ne!(rows, Vec::new());
+    w.inject(&rows);
+    let added = w.add(0);
+    let recovered = w.recover().expect("recovered");
+    for device in [0, 2, added, recovered, 0, 2] {
+        w.round(device).expect("reads");
+        assert!(!w.has(device, "late.md"), "device {device}");
+        assert_eq!(
+            w.read(device, "old.md"),
+            "from the phone before\n",
+            "device {device}"
+        );
+    }
+}
+
+#[test]
+fn what_a_removed_device_never_sent_stays_on_it_alone() {
+    let mut w = World::new(3);
+    w.write(1, "unsent.md", "typed on the phone\n");
+    w.remove(0, 1).expect("removed");
+    for device in [0, 2] {
+        w.round(device).expect("reads");
+        assert!(!w.has(device, "unsent.md"));
+    }
+    assert!(is_revoked(&w.round(1)));
+    assert_eq!(w.read(1, "unsent.md"), "typed on the phone\n");
+}
+
+/// The server hides the removal from two devices while it passes the removed
+/// one's later changes to them. What they add stays; what the removed device
+/// deleted or took out of a note comes back.
+#[test]
+fn a_change_taken_before_the_news_is_kept_and_sent_as_ones_own() {
+    let mut w = World::new(4);
+    w.write(0, "gone.md", "to be deleted\n");
+    w.write(0, "top.md", "start\n");
+    w.write(0, "cut.md", "# Plan\n\nfirst part\n\nsecond part\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(1, "new.md", "new from the phone\n");
+        futures::executor::block_on(
+            w.devices[1]
+                .vault
+                .remove(&VaultPath::new("gone.md").unwrap()),
+        )
+        .expect("deleted");
+        w.write(1, "top.md", "start\nfrom the phone\n");
+        w.write(1, "cut.md", "# Plan\n\nfirst part\n");
+        w.round(1).expect("sends");
+        for device in [2, 3] {
+            w.round(device).expect("takes it");
+            assert!(w.has(device, "new.md"), "device {device}");
+            assert!(!w.has(device, "gone.md"), "device {device}");
+        }
+        w.write(2, "top.md", "start\nfrom the phone\non top of it\n");
+        w.round(2).expect("sends");
+        w.round(3).expect("reads");
+    });
+    w.inject(&rows);
+    w.settle(&[2, 3, 0]).expect("settles");
+    let added = w.add(0);
+    w.round(added).expect("reads");
+    for device in [0, 2, 3, added] {
+        assert_eq!(w.read(device, "new.md"), "new from the phone\n", "{device}");
+        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
+        assert_eq!(
+            w.read(device, "cut.md"),
+            "# Plan\n\nfirst part\n\nsecond part\n",
+            "device {device}"
+        );
+        assert_eq!(
+            w.read(device, "top.md"),
+            "start\nfrom the phone\non top of it\n",
+            "device {device}"
+        );
+    }
+}
+
+/// A manifest with its signature taken off, and one copied under another id.
+#[test]
+fn a_change_no_signature_holds_for_stops_the_round() {
+    for (length_off, flip) in [
+        (delu_crypt::CHANGE_TRAILER_LEN, false),
+        (0, false),
+        (0, true),
+    ] {
+        let mut w = World::new(2);
+        let fork = w.h.backup();
+        let mut rows = w.pass_on(&fork, |w| {
+            w.write(0, "a.md", "real\n");
+            w.round(0).expect("sends");
+        });
+        rows.retain(|(_, kind, _)| *kind != 1);
+        let (_, kind, mut bytes) = rows.pop().expect("a manifest");
+        bytes.truncate(bytes.len() - length_off);
+        if flip {
+            let last = bytes.len() - 1;
+            bytes[last] ^= 1;
+        }
+        w.inject(&vec![(BlobId::from_bytes([201; 16]), kind, bytes)]);
+        w.write(1, "mine.md", "kept\n");
+        let before = w.changes();
+        let result = w.round(1);
+        assert!(
+            matches!(result, Err(EngineError::UnsignedChange)),
+            "{result:?}"
+        );
+        assert_eq!(w.changes(), before, "nothing was sent");
+        assert!(!w.has(1, "a.md"), "nothing was applied");
+        // Refused bytes are not kept, so the next round refuses them too.
+        assert!(matches!(w.round(1), Err(EngineError::UnsignedChange)));
+        assert_eq!(w.read(1, "mine.md"), "kept\n");
+    }
+}
+
+#[test]
+fn a_change_that_lands_while_the_removal_is_made_still_counts() {
+    let mut w = World::new(3);
+    let fork = w.h.backup();
+    let rows = w.pass_on(&fork, |w| {
+        w.write(1, "just.md", "sent in time\n");
+        w.round(1).expect("sends");
+    });
+    let vault = w.vault_id;
+    w.before_removal(move |store| inject_into(store, vault, &rows));
+    w.remove(0, 1).expect("removed on the second try");
+    let added = w.add(0);
+    for device in [0, 2, added] {
+        w.round(device).expect("reads");
+        assert_eq!(w.read(device, "just.md"), "sent in time\n", "{device}");
+    }
+}
+
+#[test]
+fn a_removal_that_meets_another_is_made_after_it() {
+    let mut w = World::new(4);
+    let gone = [w.session(1), w.session(3)].map(|s| s.identity.fingerprint());
+    let before = w.h.backup();
+    w.remove(2, 3).expect("the other removal");
+    let other = w.h.backup();
+    w.h.restore(&before);
+    w.before_removal(move |store| *store = other);
+    w.remove(0, 1).expect("removed");
+    assert_eq!(w.server_epoch(), 3);
+    for fingerprint in gone {
+        assert!(!w.enrolled(fingerprint));
+    }
+}
+
+#[test]
+fn a_device_added_while_the_removal_is_made_is_not_left_without_the_key() {
+    let mut w = World::new(3);
+    let phone = w.fingerprint(1);
+    let before = w.h.backup();
+    let new = w.add(2);
+    let new_fp = w.session(new).identity.fingerprint();
+    let record: DeviceRecord =
+        w.h.server
+            .lock()
+            .unwrap()
+            .store
+            .device(&w.vault_id, &new_fp)
+            .expect("enrolled");
+    w.h.restore(&before);
+    let vault = w.vault_id;
+    w.before_removal(move |store| {
+        store.add_device(&vault, record).expect("added");
+    });
+    let gone = RemovedDevice {
+        fingerprint: phone,
+        name: "Device".into(),
+    };
+    let removal = w.with(0, |e| {
+        futures::executor::block_on(e.remove_devices(&[gone]))
+    });
+    assert!(
+        matches!(removal, Err(EngineError::UnnamedDevices)),
+        "{removal:?}"
+    );
+    assert_eq!(w.server_epoch(), 1, "nothing was removed");
+}
+
+#[test]
+fn a_removal_between_reading_the_records_and_the_lists_is_read_again() {
+    let mut w = World::new(4);
+    w.remove(0, 1).expect("first");
+    let first = w.h.backup();
+    w.remove(0, 3).expect("second");
+    w.round(0).expect("publishes the list");
+    let second = w.h.backup();
+    w.h.restore(&first);
+    // The records come from the older server; the lists, read next, from the
+    // newer one.
+    w.h.server.lock().unwrap().after_records = Some(Box::new(move |store| *store = second));
+    w.round(2).expect("follows");
+    assert_eq!(w.session(2).epoch, 3);
+}
+
+#[test]
+fn a_device_follows_more_keys_than_one_reply_holds() {
+    let mut w = World::new(2);
+    for _ in 0..17 {
+        let new = w.add(0);
+        w.round(new).expect("joins");
+        w.remove(0, new).expect("removed");
+    }
+    w.round(1).expect("follows");
+    assert_eq!(w.session(1).epoch, 18);
+    let recovered = w.recover().expect("recovered");
+    assert_eq!(w.session(recovered).epoch, 18);
+}
+
+#[test]
+fn what_a_removed_device_sent_survives_trimmed_history() {
+    let mut w = World::new(3);
+    for n in 0..110 {
+        w.write(1, "long.md", &format!("edit {n}\n"));
+        w.h.wait_a_minute();
+        w.round(1).expect("sends");
+    }
+    for device in [0, 2, 0] {
+        w.round(device).expect("reads");
+    }
+    assert!(w.stored_manifests(0) < 100, "trimmed");
+    w.remove(0, 1).expect("removed");
+    let added = w.add(0);
+    let recovered = w.recover().expect("recovered");
+    // The new ones first: nobody has sent anything again for them.
+    for device in [added, recovered, 2] {
+        w.round(device).expect("reads");
+        assert_eq!(w.read(device, "long.md"), "edit 109\n", "{device}");
+    }
+}
+
+/// What a removed device and the server write under its old key after the
+/// removal, for the server to pass on.
+fn late_from(w: &mut World, fork: &MemoryStore, device: usize) -> Rows {
+    w.pass_on(fork, |w| {
+        w.write(device, "late.md", "after the removal\n");
+        w.round(device).expect("the old server takes it");
+    })
+}
+
+/// The server shows the new device no list naming the one that removed, so
+/// that the record it signed looks like nobody's.
+#[test]
+fn a_new_device_learns_of_a_removal_whoever_signed_it() {
+    let mut w = World::new(3);
+    let fork = w.h.backup();
+    w.remove(2, 1).expect("removed");
+    let added = w.add(2);
+    let rows = late_from(&mut w, &fork, 1);
+    w.inject(&rows);
+    let hidden = w.lists_but_the_first();
+    w.h.server.lock().unwrap().hidden_rows = hidden;
+    let _ = w.round(added);
+    assert!(!w.has(added, "late.md"));
+    let gone = w.fingerprint(1);
+    assert!(w.noted_removed(added).contains(&gone), "not told");
+}
+
+/// The removed device still holds the key of an earlier epoch, so it can write
+/// that epoch's record again, naming an honest device as removed.
+#[test]
+fn a_removed_device_cannot_rewrite_an_older_key_record() {
+    let mut w = World::new(4);
+    w.remove(0, 3).expect("the first removal");
+    w.round(1).expect("follows");
+    let held = w.session(1);
+    let fork = w.h.backup();
+    w.remove(2, 1).expect("removed");
+    let added = w.add(0);
+    let rows = late_from(&mut w, &fork, 1);
+    w.inject(&rows);
+    let honest = w.server_records();
+    let honest_remover = w.fingerprint(2);
+    let remover = w.session(2).identity.fingerprint();
+    let rewritten = w.rewrite(&held, &honest[0], remover);
+    w.show_records(Some(vec![rewritten, honest[1].clone()]));
+    for device in [added, 0, added] {
+        let _ = w.round(device);
+        assert!(
+            !w.noted_removed(device).contains(&honest_remover),
+            "device {device} dropped an honest one"
+        );
+        assert!(!w.has(device, "late.md"), "device {device}");
+    }
+}
+
+/// The remover trimmed its history, so it reads the removed device's last
+/// changes from the server again, and the server limits how fast.
+#[test]
+fn a_removal_that_meets_the_read_limit_gets_further_each_time() {
+    let mut w = World::new(3);
+    for n in 0..130 {
+        w.write(1, "long.md", &format!("edit {n}\n"));
+        w.h.wait_a_minute();
+        w.round(1).expect("sends");
+    }
+    for device in [0, 2, 0] {
+        w.round(device).expect("reads");
+    }
+    assert!(w.stored_manifests(0) < 100, "trimmed");
+    let held = w.stored_copies(0);
+    w.h.server.lock().unwrap().config.limits.get_blob_per_min = 10;
+    let mut tries = 0;
+    while let Err(error) = w.remove(0, 1) {
+        tries += 1;
+        assert!(tries < 30, "never removed: {error:?}");
+    }
+    assert!(tries > 0, "the limit was not met");
+    assert_eq!(
+        w.stored_copies(0),
+        held,
+        "what it read on the way is let go"
+    );
+}
+
+/// Nothing says who made a change from a newer version, so it is not kept: a
+/// later build, which reads kept bytes without checking them again, must be
+/// handed them and check them then.
+#[test]
+fn a_change_from_a_newer_version_is_not_kept_unchecked() {
+    let mut w = World::new(2);
+    let fork = w.h.backup();
+    let mut rows = w.pass_on(&fork, |w| {
+        w.write(0, "a.md", "real\n");
+        w.round(0).expect("sends");
+    });
+    rows.retain(|(_, kind, _)| *kind != 1);
+    let (_, kind, mut bytes) = rows.pop().expect("a manifest");
+    bytes[0] = 250;
+    let id = BlobId::from_bytes([202; 16]);
+    w.inject(&vec![(id, kind, bytes)]);
+    w.write(1, "mine.md", "kept\n");
+    for _ in 0..2 {
+        let report = w
+            .with(1, |e| futures::executor::block_on(e.sync_round()))
+            .expect("a round that stops short");
+        assert!(report.stopped_unknown_version);
+    }
+    let key = format!("sealed/{}/{id}", w.vault_id);
+    let kept = futures::executor::block_on(w.devices[1].state.get(&key)).expect("read");
+    assert!(kept.is_none(), "unchecked bytes were kept");
+}
+
+/// A device that has not heard goes on writing, and every hundred changes it
+/// writes down the whole library, which then lacks what the removed device
+/// deleted. That summary is not taken by those who had heard.
+#[test]
+fn a_summary_from_a_device_that_had_not_heard_deletes_nothing() {
+    let mut w = World::new(4);
+    for n in 0..8 {
+        w.write(0, &format!("other{n}.md"), "stays\n");
+    }
+    w.write(0, "gone.md", "to be deleted\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        let gone = VaultPath::new("gone.md").unwrap();
+        futures::executor::block_on(w.devices[1].vault.remove(&gone)).expect("deleted");
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+        for n in 0..110 {
+            w.write(2, "long.md", &format!("edit {n}\n"));
+            w.h.wait_a_minute();
+            w.round(2).expect("sends");
+        }
+    });
+    assert!(rows.iter().any(|(_, kind, _)| *kind == 3), "a summary");
+    w.inject(&rows);
+    for device in [0, 3] {
+        w.h.wait_a_minute();
+        w.round(device).expect("reads");
+        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
+    }
+    let added = w.add(0);
+    w.h.wait_a_minute();
+    w.round(added).expect("reads");
+    assert_eq!(w.read(added, "gone.md"), "to be deleted\n");
+    // Once it hears, what was in the summary and was its own is sent again.
+    w.settle(&[2, 3, 0, added]).expect("settles");
+    for device in [0, 2, 3, added] {
+        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
+        assert_eq!(w.read(device, "long.md"), "edit 109\n", "{device}");
+    }
+}
+
+/// A server can name records without end, each naming the one before it.
+#[test]
+fn a_device_reads_only_so_much_of_key_records() {
+    let mut w = World::new(3);
+    let held = w.session(0);
+    let key = held.key_for(1).expect("held");
+    w.remove(0, 1).expect("removed");
+    let mut records: Vec<Vec<u8>> = Vec::new();
+    let tip = delu_crypt::ChangeRef {
+        signer: [0; 16],
+        blob_id: BlobId::from_bytes([0; 16]),
+        hash: [0; 32],
+    };
+    let mut rng = w.rng();
+    // Eight records of over 5 MB each.
+    for epoch in 2..10 {
+        let previous = records.last().map_or([0; 32], |record| {
+            let hex = delu_crypt::sha256_hex(record);
+            delu_crypt::hex_decode(&hex)
+                .expect("hex")
+                .try_into()
+                .expect("32 bytes")
+        });
+        let record = seal_key_record(
+            &mut rng,
+            w.vault_id,
+            &held.identity.signing,
+            &key,
+            &key,
+            epoch,
+            previous,
+            &held.recovery_public,
+            &[],
+            &vec![[0; 16]; 65_535],
+            &vec![tip; 65_535],
+        )
+        .expect("record");
+        records.push(record);
+    }
+    w.show_records(Some(records));
+    let result = w.round(2);
+    assert!(
+        matches!(result, Err(EngineError::Client(ClientError::BadResponse))),
+        "{result:?}"
+    );
+}

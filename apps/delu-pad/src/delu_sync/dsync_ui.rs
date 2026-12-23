@@ -523,9 +523,13 @@ impl Workspace {
                         .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
                         .disabled(busy || p.delu_paused)
                         .on_click(cx.listener(|w, _, _, cx| {
-                            // An unchecked key stops the rounds Delupad starts
-                            // itself; the person may have seen to the server.
-                            if w.dsync_stop() == Some(DeluFailure::UncheckedKey) {
+                            // An unchecked key or change stops the rounds
+                            // Delupad starts itself; the person may have seen
+                            // to the server.
+                            if matches!(
+                                w.dsync_stop(),
+                                Some(DeluFailure::UncheckedKey | DeluFailure::UnsignedChange)
+                            ) {
                                 w.sync.native.delu_stopped = false;
                             }
                             w.dsync_run(cx);
@@ -2594,6 +2598,7 @@ impl Workspace {
                         | DeluFailure::ServerWentBack
                         | DeluFailure::UnknownDevice
                         | DeluFailure::UncheckedKey
+                        | DeluFailure::UnsignedChange
                         | DeluFailure::LeftOut
                         | DeluFailure::NewSigner
                 ) {
@@ -3134,6 +3139,7 @@ impl Workspace {
                 ui.join_payload = Some(delu_crypt::JoinPayload {
                     ed_public: [3u8; 32],
                     x25519_public: [4u8; 32],
+                    wrap_signature: [0u8; 64],
                     ephemeral_public: [5u8; 32],
                     device_name: "Pixel 9".into(),
                 });

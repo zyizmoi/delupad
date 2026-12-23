@@ -1136,6 +1136,9 @@ pub(crate) enum DeluFailure {
     /// The server sent a key that no device this one trusts signed. Syncing
     /// stays stopped until the person has seen to the server.
     UncheckedKey,
+    /// The server sent a change that no device signed, or not in these
+    /// bytes. Syncing stays stopped until the person has seen to the server.
+    UnsignedChange,
     /// Another device changed the sync key without this one. Only adding
     /// this device again gets it the new key.
     LeftOut,
@@ -1171,6 +1174,7 @@ impl DeluFailure {
             | Self::DamagedState
             | Self::UpdateNeeded
             | Self::UncheckedKey
+            | Self::UnsignedChange
             | Self::LeftOut
             | Self::NewSigner => true,
             Self::Gated
@@ -1241,6 +1245,10 @@ impl DeluFailure {
             }
             Self::UncheckedKey => {
                 "This server sent a key that Delupad could not check, so syncing stopped. Your notes are unchanged. Check the server address, or ask whoever runs the server."
+                    .to_owned()
+            }
+            Self::UnsignedChange => {
+                "Syncing stopped: your server sent a change that can't be traced to one of your devices. Your notes are unchanged. Check the server address, or ask whoever runs the server."
                     .to_owned()
             }
             Self::NewSigner => {
@@ -1316,6 +1324,7 @@ pub(crate) fn failure_of_client(
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
         ClientError::UnfamiliarSigner => DeluFailure::NewSigner,
+        ClientError::UnsignedChange => DeluFailure::UnsignedChange,
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -1341,6 +1350,7 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         EngineError::Port(_) => DeluFailure::Unreachable,
         EngineError::BadState => DeluFailure::DamagedState,
         EngineError::Rollback => DeluFailure::ServerWentBack,
+        EngineError::UnsignedChange => DeluFailure::UnsignedChange,
         EngineError::NotListed => DeluFailure::Other("Sync once, then remove the device.".into()),
         EngineError::RecoveryKeyDiffers { .. } => DeluFailure::Other(error.to_string()),
         EngineError::UnnamedDevices => DeluFailure::Other(
@@ -1387,6 +1397,7 @@ pub(crate) fn retry_edit_at(
         | DeluFailure::ServerWentBack
         | DeluFailure::UnknownDevice
         | DeluFailure::UncheckedKey
+        | DeluFailure::UnsignedChange
         | DeluFailure::LeftOut
         | DeluFailure::NewSigner
         | DeluFailure::UpdateNeeded
@@ -3232,10 +3243,18 @@ mod flow_tests {
             )),
             DeluFailure::NewSigner
         );
+        for unsigned in [
+            delu_sync::engine::EngineError::UnsignedChange,
+            delu_sync::engine::EngineError::Client(delu_sync::client::ClientError::UnsignedChange),
+        ] {
+            assert_eq!(failure_of_engine(&unsigned), DeluFailure::UnsignedChange);
+        }
+        assert!(DeluFailure::UnsignedChange.needs_you());
         for stop in [
             DeluFailure::UnknownDevice,
             DeluFailure::ServerWentBack,
             DeluFailure::UncheckedKey,
+            DeluFailure::UnsignedChange,
             DeluFailure::LeftOut,
             DeluFailure::NewSigner,
         ] {
@@ -4356,6 +4375,7 @@ mod flow_tests {
             recovery_from: session_a.recovery_from.clone(),
             links: session_a.links.clone(),
             record: session_a.record.clone(),
+            trust: session_a.trust.clone(),
         };
         a.round(&h, &mut rng_a, session_a_for_round)
             .expect("a round");

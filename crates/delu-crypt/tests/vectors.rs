@@ -6,13 +6,15 @@
 //! (§7), never silently. Reproduce by re-running the same fixed inputs.
 
 use delu_crypt::{
-    BlobId, JoinPayload, Kind, ManualPake, PairContext, PairingId, RecoveryKey, Spake2Pake,
-    VaultId, VaultKey, WrapPayload, adopt_rotated_key, canonical_request, content_hash,
-    device_fingerprint, device_fingerprint_text, enrol_public_bytes, generate_signing_key,
-    generate_wrap_secret, manual_pair_key, nonce_text, open, open_join, open_slot,
-    open_vault_key_at_epoch, open_wrap, pair_key, seal, seal_join, seal_key_chain_link, seal_slot,
-    seal_wrap, sign_enrolment, sign_request, signing_public_bytes, verify_enrolment,
-    verify_request, verify_wrap_signature, wrap_public_bytes, wrap_vault_key,
+    BlobId, CHANGE_TRAILER_LEN, ChangeRef, JoinPayload, KeyRecord, Kind, ManualPake, PairContext,
+    PairingId, Recipient, RecoveryKey, Spake2Pake, VaultId, VaultKey, WrapPayload,
+    adopt_rotated_key, canonical_request, content_hash, device_fingerprint,
+    device_fingerprint_text, enrol_public_bytes, generate_signing_key, generate_wrap_secret,
+    manual_pair_key, nonce_text, open, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
+    pair_key, seal, seal_join, seal_key_chain_link, seal_key_record, seal_slot, seal_wrap,
+    sign_change, sign_enrolment, sign_request, sign_wrap_key, signing_public_bytes, verify_change,
+    verify_enrolment, verify_request, verify_wrap_key, verify_wrap_signature, wrap_public_bytes,
+    wrap_vault_key,
 };
 use delu_ports::SequenceRandomSource;
 
@@ -24,7 +26,7 @@ const SLOT_HEX: &str = "0100010000000000030000000110000102030405060708090a0b0c0d
 const ENROL_PUB: &str = "9efc516a3ea27c8bf1a9f6e1ccd6b6590cc68f299e702917588feff002baa86d";
 const ENROL_SIG: &str = "bda93ad46370351c8425bbaa4e27f72237c8fb787b2a677f9a373f190e6cf0dbb31f127359837a74c8fb3da3f6f2df86845921ec76f4aacbef2be4b65a512f03";
 const PAIR_KEY: &str = "4b4515942208e5ceb833be52bd44a6ed7fee94bed02df2dbbb4cddc5cc3ddb72";
-const JOIN_HEX: &str = "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f167948af3209f5fe5fce022c2dab8487bc42eaef26e821114219c01610f0049d37767f64f7b6fb267e82ca7898d5abb91de45a06bfa5bf32a6f8ccfa55f8959c81b7a8d7f25145c1a5d1e96e7596838c5530ab7a7ca6ae3bc07a471a0b248fa1f7db2994bb4752ed5bc5a9f5897ab65e41ccbab7388b0d72";
+const JOIN_HEX: &str = "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f157948af3209f5fe5fce022c2dab8487bc42eaef26e821114219c01610f0049d37767f64f7b6fb267e82ca7898d5abb91de45a06bfa5bf32a6f8ccfa55f8959c81a0bfc0e54652d6b2c6fe796281949b4227bc6d6bb1b92cd76d500d1c3398b6e00ff81007fce85cca3e45251b071e46d18b2b0da125e894b36e305c901a2efb04a3415648cf848ca6ec5cca36adf1faf618397afa7db2cd7908beeb0280b643f74f6d0f3f585ee52fc80b3ea20ba6a84bb6a2848bdf09ff";
 const APPROVER_PUB: &str = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
 /// A version 1 wrap: the bytes this vector pinned before the recovery public
 /// key joined the payload. It is refused by its version.
@@ -40,6 +42,11 @@ const PAKE_KEY: &str = "def0f3f3aa4cbd08b45f1429cede877bc465d2881b91952861e57035
 const CANONICAL: &str = "delu-sync-v1\nPUT\nhttps://sync.example\n/v1/vaults/v/blobs/b?x=1\n230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5\n1700000000000\nCQkJCQkJCQkJCQkJCQkJCQ\nxblA7T9lw5GWXegpX8XSXw";
 const REQ_SIG: &str = "d77f09a4660605d1ac5525eb140f220fd6195d90ff4942daea5da0cc43ff3819fc7f06b3028c7f6c5352196e71b3c6b01a89a0865a33993555fc729ab4f0a005";
 const REQ_PUB: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
+
+const CHANGE_HASH: &str = "da67c04999c810e3f323315412505b65ce5b363304964f7fc5ffc6eb65bb44be";
+const CHANGE_TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7ca9fa78984f98abb0c4ac3dc23954128a717f6839e504ad96b74b97175543b95b33cbbda388308903f3aed2267677a8489256944610da884a668a0dde59ab0800";
+const WRAP_KEY_SIGNATURE: &str = "a2dcdd86f3a122474697afe0fb968240a73c9d889fc65e9bb28d88c84ca2162af4c880e07fdc9b73159b5181cfc5260933bf281e5571a466b7ecde4f1308f507";
+const RECORD_SHA256: &str = "920dbfe38807d4272170536800da8c1eaa29ea7467dd051e29b7b9da0949b9c2";
 
 #[test]
 fn envelope_vector() {
@@ -169,6 +176,7 @@ fn pairing_join_and_wrap_vectors() {
     let joiner = JoinPayload {
         ed_public: [0xA1; 32],
         x25519_public: [0xB2; 32],
+        wrap_signature: [0xD4; 64],
         ephemeral_public: [0xC3; 32],
         device_name: "Phone".into(),
     };
@@ -195,6 +203,7 @@ fn pairing_join_and_wrap_vectors() {
     let wrap_joiner = JoinPayload {
         ed_public: [0xA1; 32],
         x25519_public: wrap_public_bytes(&recipient),
+        wrap_signature: [0xD4; 64],
         ephemeral_public: wrap_public_bytes(&recipient_eph),
         device_name: "Phone".into(),
     };
@@ -365,6 +374,88 @@ fn request_signing_vector() {
     let signature = sign_request(&key, &canonical);
     assert_eq!(hex_of(&signature), REQ_SIG);
     assert_eq!(verify_request(&public, &canonical, &signature), Ok(()));
+}
+
+#[test]
+fn signed_change_vector() {
+    let (vault, blob) = (VaultId::from_bytes([1; 16]), BlobId::from_bytes([2; 16]));
+    let device = generate_signing_key(&mut SequenceRandomSource::repeated(4)).unwrap();
+    let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
+    let envelope = seal(&mut rng, &[7u8; 32], Kind::Manifest, 1, vault, blob, b"{}").unwrap();
+    let (stored, hash) = sign_change(&device, vault, blob, envelope.clone()).unwrap();
+    assert_eq!(stored.len(), envelope.len() + CHANGE_TRAILER_LEN);
+    assert_eq!(hex_of(&hash), CHANGE_HASH);
+    assert_eq!(hex_of(&stored[envelope.len()..]), CHANGE_TRAILER);
+    assert_eq!(
+        verify_change(&stored, vault, blob).unwrap().signer,
+        signing_public_bytes(&device)
+    );
+}
+
+/// With the identity point as a key, `R` the identity and `s` zero satisfy the
+/// plain Ed25519 equation for every message. The strict check refuses keys of
+/// small order, so one trailer cannot sign everything.
+#[test]
+fn a_key_of_small_order_signs_nothing() {
+    let (vault, blob) = (VaultId::from_bytes([1; 16]), BlobId::from_bytes([2; 16]));
+    let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
+    let mut stored = seal(&mut rng, &[7u8; 32], Kind::Manifest, 1, vault, blob, b"{}").unwrap();
+    let mut identity = [0u8; 32];
+    identity[0] = 1;
+    stored.extend_from_slice(&identity); // the signer
+    stored.extend_from_slice(&identity); // R
+    stored.extend_from_slice(&[0; 32]); // s
+    assert_eq!(
+        verify_change(&stored, vault, blob),
+        Err(delu_crypt::Error::BadSignature)
+    );
+}
+
+#[test]
+fn wrap_key_signature_vector() {
+    let device = generate_signing_key(&mut SequenceRandomSource::repeated(4)).unwrap();
+    let signature = sign_wrap_key(&device, &[3; 32]);
+    assert_eq!(hex_of(&signature), WRAP_KEY_SIGNATURE);
+    verify_wrap_key(&signing_public_bytes(&device), &[3; 32], &signature).unwrap();
+}
+
+#[test]
+fn key_record_vector() {
+    let vault = VaultId::from_bytes([4; 16]);
+    let signer = generate_signing_key(&mut SequenceRandomSource::repeated(4)).unwrap();
+    let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(1024).collect::<Vec<u8>>());
+    let stays = generate_wrap_secret(&mut rng).unwrap();
+    let recovery = generate_wrap_secret(&mut rng).unwrap();
+    let record = seal_key_record(
+        &mut rng,
+        vault,
+        &signer,
+        &VaultKey::from_bytes([1; 32]),
+        &VaultKey::from_bytes([2; 32]),
+        2,
+        [6; 32],
+        &wrap_public_bytes(&recovery),
+        &[Recipient {
+            fingerprint: [7; 16],
+            x25519_public: wrap_public_bytes(&stays),
+        }],
+        &[[8; 16]],
+        &[ChangeRef {
+            signer: [8; 16],
+            blob_id: BlobId::from_bytes([9; 16]),
+            hash: [10; 32],
+        }],
+    )
+    .unwrap();
+    // Version 2, epoch 2, the signer, then the record before.
+    assert_eq!(hex_of(&record[..3]), "020002");
+    assert_eq!(&record[35..67], &[6; 32]);
+    assert_eq!(content_hash(&record).to_string(), RECORD_SHA256);
+    let parsed = KeyRecord::parse(&record).unwrap();
+    assert!(parsed.signed_by(vault, &[signing_public_bytes(&signer)]));
+    assert!(parsed.confirmed_by(vault, &VaultKey::from_bytes([2; 32])));
+    assert_eq!(parsed.tips()[0].hash, [10; 32]);
+    assert_eq!(parsed.previous(), &[6; 32]);
 }
 
 #[test]

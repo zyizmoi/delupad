@@ -78,7 +78,9 @@ In a build where Delu Sync is on, open Settings, then Sync:
 
 ## Remove a device
 
-In Settings, under Sync, press **Remove…** next to the device. From then on it cannot sync: your other devices move to a new key that it never gets, and what they save with that key it cannot read. It keeps what it already has. A device that cannot be given the new key, such as one you have only just added, is named before you press and removed with it. Add it again afterwards. Then look down the list: a device you no longer trust could have added another before you removed it.
+In Settings, under Sync, press **Remove…** next to the device. From then on it cannot sync: your other devices move to a new key that it never gets, and what they save with that key it cannot read. It keeps what it already has. A device that cannot be given the new key, such as one your other devices have not heard of yet, is named before you press and removed with it. Add it again afterwards. Then look down the list: a device you no longer trust could have added another before you removed it.
+
+Anything the removed device had written but not yet synced stays on that device, in its own files. Nothing on it is deleted.
 
 If your recovery key is saved on the device you remove, removing is not enough: the recovery key can add it again. Delete the synced copy and turn sync on again to get a new one.
 
@@ -89,7 +91,7 @@ If your recovery key is saved on the device you remove, removing is not enough: 
 These all need your server to be dishonest, or to have gone back to a backup. A server you run yourself and trust does none of the first three.
 
 - **Keep the news from a device.** A device that has not yet heard of the removal still saves with the old key, which the removed device has. A dishonest server can keep it that way, showing one device something different from another. Once a device has heard, it never goes back to the old key without you pressing **Merge and sync**.
-- **Pass on the removed device's changes.** A dishonest server working with that device can hand your devices notes it wrote after you removed it, sealed with the old key. They arrive as ordinary changes.
+- **Pass on the removed device's changes, to a device that has not heard.** Every change is signed by the device that made it, so a device that has heard of the removal takes nothing the removed device wrote afterwards. A dishonest server working with that device can still hand such notes to a device that has not heard yet. That device keeps them once it hears, and sends what was added on as its own: Delupad never takes text back out of your notes by itself. A note the removed device deleted comes back, and text it took out of a note returns, unless you have since edited that note on a device that had not heard.
 - **Fool a recovery.** If you have lost every device and come back with only your recovery key, the same pair can show you your library as it was before the removal, followed by changes that device made. The recovery key alone cannot tell the difference.
 - **Undo the removal by going back.** A server restored from a backup made before the removal lets the removed device in again, and devices that never heard of the removal go on using the old key. On a device that did hear of it, press **Merge and sync**: it removes the device again. So sync that device soon after a restore. If no device you still have heard of the removal, remove it again yourself.
 
@@ -108,6 +110,10 @@ All are optional environment variables.
 | `DELU_SYNC_CREATION_SECRET` | Use this creation secret instead of the file. Set it empty to stop new libraries |
 | `DELU_SYNC_CHALLENGE_SECRET` | Use this key (64 hex characters) instead of the file |
 | `DELU_SYNC_CORS_ORIGINS` | Extra web page addresses allowed to call the server, separated by commas |
+
+## Libraries synced by an earlier source build
+
+Delu Sync is switched off in every build given out, and the format of what it stores has changed without a way to carry the old one over. If you synced a library with a build you made from source, start again: turn sync off on each device, delete the server's data folder, start the server, and turn sync on again from one device, then add the others. Your notes are the files on your devices and are not touched.
 
 ## Read-only share links
 
@@ -218,5 +224,9 @@ Update the server and the app together: an app that changes keys needs a server 
 The server does not start if the folder cannot be written, another server is using it, a secret file is missing, or a newer version made it. The message says which.
 
 If the disk fills up, the server refuses new changes and keeps nothing half written. The app says "Your sync server is full. Your changes are saved on this device and will sync when there is room." Free some space. The app tries again on its own, or press **Sync now**.
+
+If a device says syncing stopped because the server sent a change that can't be traced to one of your devices, and **Sync now** does not clear it, the copy on the server holds something none of your devices made. Ask whoever runs the server to restore it from a backup. If that is you and there is no good backup, press **Delete vault on server…**, turn Delu Sync on again and add your other devices. Your notes stay on each device. Removing a device still works while syncing is stopped, but does not clear the stop.
+
+A device you add reads every change there is, at most 6,000 a minute, so a long history takes a few minutes and the app says it is waiting.
 
 Restarting the server also resets its one-minute limit on callers who are not signed in.

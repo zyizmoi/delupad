@@ -10,6 +10,13 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Changed
 
+- **Delu Sync knows which device made each change** (sync is still off in the builds
+  given out). A device that knows of a removal takes nothing the removed device signs
+  afterwards, even with the server's help, a removed device's deletions do not spread
+  to your notes, and syncing stops on a change that no device signed. A new device
+  catches up on a long history in minutes. A library synced by a build from source
+  has to be set up again, and the server updated with the app.
+
 - **Copy as Markdown gives the title and the text.** The title is a heading at the top, and
   the note's properties are left behind. A copied selection is still only the selection.
 - A note that fits on screen opens at its top.

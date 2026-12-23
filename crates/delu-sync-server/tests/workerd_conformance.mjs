@@ -362,7 +362,13 @@ const device2 = new Client();
 }
 {
   const body = Buffer.from(
-    JSON.stringify({ epoch: 2, remove: [device2.fingerprint], record: b64url(randomBytes(40)) }),
+    JSON.stringify({
+      epoch: 2,
+      remove: [device2.fingerprint],
+      keep: [creator.fingerprint],
+      after: Number.MAX_SAFE_INTEGER,
+      record: b64url(randomBytes(40)),
+    }),
   );
   const headers = creator.signed("POST", vpath("/epochs"), body);
   const resp = await call("POST", vpath("/epochs"), { headers, body });
