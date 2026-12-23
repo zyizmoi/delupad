@@ -16,7 +16,7 @@ just version check             # cargo xtask guard version
 
 Semantic Versioning 2.0, in 0.x. A patch is anything a person can install over the last build on any device: features, fixes, performance, copy, prompts, and data changes that older versions ignore without loss. A minor asks something of the person or their other devices: a breaking change to a data-format promise (an epoch bump), a removed or renamed shortcut or setting, a dropped platform, or a milestone the maintainer names. There is no major before 1.0.
 
-The data format has its own number, the epoch in `.delu/format.json` (`crates/delu-annot/src/format.rs`). A build opens a vault whose epoch is above what it reads read-only, with a notice, and writes nothing. A pre-release build never advances an epoch. Each release's notes state the epoch (below).
+The data format has its own number, the epoch in `.delu/format.json` (`crates/delu-annot/src/format.rs`). A build opens a vault whose epoch is above what it reads read-only, with a notice, and writes nothing. A pre-release build never advances an epoch. A release that advances it says so in its [notes](../../changes/README.md).
 
 ## Channels
 
