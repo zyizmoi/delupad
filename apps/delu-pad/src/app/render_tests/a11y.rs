@@ -263,6 +263,7 @@ fn a_note_is_read_block_by_block(cx: &mut TestAppContext) {
         note(cx),
         [
             r#"Heading "Parking" (title)"#,
+            r#"Heading "Parking" (heading level 1)"#,
             r#"Label "Cities copy the same quota.""#,
             r#"Heading "Rules" (heading level 2)"#,
             r#"ListItem "first" (bullet, 1 of 2)"#,
@@ -276,7 +277,7 @@ fn a_note_is_read_block_by_block(cx: &mut TestAppContext) {
             r#"  Label "quoted words""#,
             r#"Group "callout""#,
             r#"  Label "called out""#,
-            r#"Label "fn main() {}" (code, rust)"#,
+            r#"Label "fn main() {}" (code, Rust)"#,
         ]
     );
     let tree = said(cx);
@@ -303,6 +304,7 @@ fn a_screen_readers_press_ticks_folds_and_places_the_caret(cx: &mut TestAppConte
     draw(cx, &ws, DESK);
     let folded = [
         r#"Heading "Parking" (title)"#,
+        r#"Heading "Parking" (heading level 1)"#,
         r#"Heading "Rules" (heading level 2, folded)"#,
     ];
     assert_eq!(note(cx), folded);
