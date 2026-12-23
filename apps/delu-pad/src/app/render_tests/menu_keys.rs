@@ -416,6 +416,7 @@ fn a_markdown_table_cell_slash_list_keeps_inline_items(cx: &mut TestAppContext) 
                 start: 0,
                 selected: 0,
                 pick: false,
+                new_line: false,
             });
             let kinds: Vec<SlashKind> = e
                 .slash_results()
