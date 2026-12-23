@@ -349,7 +349,7 @@ impl Workspace {
                 .selected(i == 0)
                 .on_click(cx.listener(move |w, _, window, cx| w.go_nth(dir, i, window, cx)));
             if !folder.is_empty() {
-                item = item.shortcut(folder);
+                item = item.trailing(folder);
             }
             menu = menu.child(item);
         }

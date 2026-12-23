@@ -46,7 +46,8 @@ test('several paragraphs dragged keep every word once, and undo puts them back',
   await page.mouse.move(held.x + 5, held.y + held.h / 2);
   await page.mouse.down();
   const end = await words(page, 'six.');
-  await page.mouse.move(end.x + end.w - 1, end.y + end.h / 2, { steps: 14 });
+  // Below the last line: after the last paragraph.
+  await page.mouse.move(end.x + end.w - 1, end.y + end.h + 12, { steps: 14 });
   await page.mouse.up();
 
   await expect.poll(async () => (await note(page)).blocks).not.toEqual(paragraphs);

@@ -2286,21 +2286,16 @@ impl Workspace {
                         })),
                 );
             }
-            // key hints only on a device that has a keyboard in play (B3): nowhere on a phone's
-            // touch screen, Ctrl+ rather than ⌘ where there is one
-            let hints = crate::shortcuts::show_hints();
             menu = menu
                 .child(MenuSeparator::new())
                 .child(
                     MenuItem::new("library-add")
                         .icon("folder-plus")
                         .label("Add folder\u{2026}")
-                        .when(hints, |d| {
-                            d.shortcut(crate::shortcuts::hint(
-                                "workspace::OpenFolder",
-                                "\u{21e7}\u{2318}O",
-                            ))
-                        })
+                        .shortcut(crate::shortcuts::hint(
+                            "workspace::OpenFolder",
+                            "\u{21e7}\u{2318}O",
+                        ))
                         .on_click(cx.listener(|w, _, window, cx| {
                             w.shell.lib_open = false;
                             w.open_folder_dialog(window, cx);
@@ -2311,12 +2306,10 @@ impl Workspace {
                         .debug_selector(|| "library-settings-row".into())
                         .icon("sliders")
                         .label("Settings")
-                        .when(hints, |d| {
-                            d.shortcut(crate::shortcuts::hint(
-                                "workspace::OpenSettings",
-                                "\u{2318} + ,",
-                            ))
-                        })
+                        .shortcut(crate::shortcuts::hint(
+                            "workspace::OpenSettings",
+                            "\u{2318} + ,",
+                        ))
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.shell.lib_open = false;
                             w.show_view(View::Settings, cx);
