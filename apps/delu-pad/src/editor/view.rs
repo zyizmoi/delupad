@@ -6281,6 +6281,12 @@ impl EntityInputHandler for Editor {
             return;
         }
         let block = self.core.sel.head.block;
+        // A keyboard selects a word before it rewrites it (a correction, a capital, a delete),
+        // so a selection within the words typed for the "/" menu or the "@" box leaves it open.
+        let within =
+            |of: BlockId, start: usize| anchor != head && of == block && anchor.min(head) >= start;
+        let slash = self.slash.clone().filter(|s| within(s.block, s.start));
+        let mention = self.mention.clone().filter(|m| within(m.block, m.start));
         self.leave_caret();
         self.core.sel = Selection {
             anchor: Pos::new(block, anchor),
@@ -6288,6 +6294,12 @@ impl EntityInputHandler for Editor {
         };
         self.toolbar_hidden = anchor == head;
         self.changed(window, cx);
+        if slash.is_some() {
+            self.slash = slash;
+        }
+        if mention.is_some() {
+            self.mention = mention;
+        }
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
