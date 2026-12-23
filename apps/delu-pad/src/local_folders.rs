@@ -16,6 +16,14 @@ use std::path::PathBuf;
 /// a row menu offers no Show in File Manager and no Copy Path there (QA 48 D1).
 pub(crate) const PATHS_ON_DISK: bool = !cfg!(target_family = "wasm");
 
+/// Whether a library's path means anything to a person. A phone keeps it in the app's private
+/// storage and a browser in its own, so there the library's name stands for it.
+pub(crate) const PATHS_READABLE: bool = !cfg!(any(
+    target_family = "wasm",
+    target_os = "android",
+    target_os = "ios"
+));
+
 /// "在访达中显示", in the system's words.
 pub(crate) fn show_in_files() -> &'static str {
     if cfg!(target_os = "macos") {

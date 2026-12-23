@@ -145,6 +145,8 @@ pub(crate) struct MobileUi {
     /// The library list must go to its end once it has the new rows (the refused group's `Show`
     /// runs before the frame that lists them).
     pub(crate) library_to_end: bool,
+    /// A rename has just started: the next drawer or library list brings its row into sight.
+    pub(crate) reveal_rename: bool,
     /// The drawer's position and settle: a finger moves it, a tap flows it in or out with no
     /// bounce (`super::shell::DrawerFlow`).
     pub(crate) drawer_flow: super::shell::DrawerFlow,
@@ -1289,6 +1291,12 @@ impl Render for TouchLayer {
                 pressed: self.check.press.get() == Some(super::CheckSpot::Toolbar),
                 paint: Some(self.check.toolbar.clone()),
             };
+            let dim: &[ToolKey] = if self.ed.read(cx).core.can_undo() {
+                &[]
+            } else {
+                &[ToolKey::Undo]
+            };
+            let safe = super::insets::safe();
             root = root.child(
                 div()
                     .absolute()
@@ -1297,7 +1305,8 @@ impl Render for TouchLayer {
                     .top(px(toolbar::top_for(bottom_y)))
                     .child(toolbar::toolbar(
                         mode,
-                        &[],
+                        f32::from(content.size.width) - safe.left - safe.right,
+                        dim,
                         check,
                         press,
                         self.kb_toolbar_scroll.clone(),

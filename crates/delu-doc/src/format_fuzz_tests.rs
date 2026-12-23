@@ -6,7 +6,9 @@
 
 use crate::docxml::{parse, serialize, to_inline};
 use crate::editor::fuzz_tests::{Rng, check_blocks, report, run_seeds, seeds_from_env};
-use crate::markdown::{Options, export, front_matter, parse_file, write_file, write_file_with};
+use crate::markdown::{
+    Options, blocks_with_lines, export, front_matter, parse_file, write_file, write_file_with,
+};
 use crate::model::*;
 
 // ------------------------------------------------------------------ random documents
@@ -887,9 +889,10 @@ fn md_block(rng: &mut Rng) -> String {
         ),
         6 | 7 => md_list(rng, 0),
         8 => {
+            let mark = *rng.pick(&["> ", "> ", ">"]);
             md_lines(rng, 1, 3)
                 .lines()
-                .map(|l| format!("> {l}"))
+                .map(|l| format!("{mark}{l}"))
                 .collect::<Vec<_>>()
                 .join("\n")
                 + if rng.chance(20) { "\nlazy 续行" } else { "" }
@@ -1021,6 +1024,13 @@ fn random_markdown(rng: &mut Rng) -> String {
     let n = 1 + rng.below(8);
     for i in 0..n {
         s.push_str(&md_block(rng));
+        // A block id on a line of its own, and a quote with nothing in it.
+        if rng.chance(8) {
+            s.push_str(rng.pick(&["\n\n^blk-2", "\n^blk-2", "\n\n\n^blk-2"]));
+        }
+        if rng.chance(3) {
+            s.push_str("\n\n>");
+        }
         if i + 1 < n {
             s.push_str(rng.pick(&["\n\n", "\n\n", "\n", "\n\n\n", "\n \n"]))
         }
@@ -1030,6 +1040,8 @@ fn random_markdown(rng: &mut Rng) -> String {
     }
     if rng.chance(8) {
         s = s.replace('\n', "\r\n")
+    } else if rng.chance(5) {
+        s = s.replace('\n', "\r")
     }
     if rng.chance(5) {
         s.insert(0, '\u{feff}')
@@ -1097,6 +1109,56 @@ fn markdown_file_kept(seed: u64) {
         "seed {seed}: an edited Markdown file doesn't read back as edited, {}\n--- file\n{text}\n--- saved\n{out}",
         first_difference(&canon(&edited), &canon(&back))
     );
+}
+
+/// One edit in one block of a random Markdown file: every line outside that block keeps its
+/// bytes.
+fn markdown_other_lines_kept(seed: u64) {
+    let mut rng = seed_rng(seed, 0x0b6);
+    let text = random_markdown(&mut rng);
+    let doc = parse_file(&text, "t", None);
+    let body = front_matter(text.trim_start_matches('\u{feff}')).1;
+    let norm = body.replace("\r\n", "\n").replace('\r', "\n");
+    let Some((_, spans)) = blocks_with_lines(&norm) else {
+        panic!("seed {seed}: blocks without lines\n--- file\n{text}");
+    };
+    let typable: Vec<usize> = (0..spans.len())
+        .filter(|&i| {
+            let b = &doc.blocks[i];
+            b.kind.has_text() && !matches!(b.kind, BlockKind::Code { .. }) && !b.text.is_empty()
+        })
+        .collect();
+    if typable.is_empty() {
+        return;
+    }
+    let i = *rng.pick(&typable);
+    let mut edited = doc.clone();
+    edited.blocks[i].text.push(" 改", Marks::default());
+    let out = save_markdown(&edited, &text);
+    // The body's lines, each with its ending.
+    let mut lines = vec![];
+    let mut rest = body;
+    while let Some(k) = rest.find(['\n', '\r']) {
+        let end = k + if rest[k..].starts_with("\r\n") { 2 } else { 1 };
+        lines.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    lines.push(rest);
+    let (a, b) = spans[i];
+    let before = text[..text.len() - body.len()].to_string() + &lines[..a].concat();
+    let last = lines[b - 1];
+    let after =
+        last[last.trim_end_matches(['\n', '\r']).len()..].to_string() + &lines[b..].concat();
+    assert!(
+        out.starts_with(&before) && out.ends_with(&after),
+        "seed {seed}: editing block {i} (lines {a}..{b}) changed another line\n--- file\n{text:?}\n--- saved\n{out:?}"
+    );
+}
+
+#[test]
+fn an_edit_leaves_the_other_lines_of_a_markdown_file_alone() {
+    let fails = run_seeds(seeds_from_env(300), markdown_other_lines_kept);
+    assert!(fails.is_empty(), "{}", report(&fails));
 }
 
 /// Pieces of markup in no order: what a damaged file, or one another app half wrote, may hold.
@@ -1232,13 +1294,6 @@ proptest::proptest! {
     /// Any text at all is a Markdown file: read and saved untouched, it keeps every byte.
     #[test]
     fn any_markdown_file_saves_unchanged(text in soup(MARKDOWN_PIECES)) {
-        // Three things are still written the writer's own way: a file with no words saves
-        // empty, a lone CR saves as LF, and a block id on a line of its own may respace the
-        // quote above it.
-        let words = |c: char| !c.is_whitespace() && c != '>' && c != '\u{feff}';
-        proptest::prop_assume!(text.contains(words));
-        proptest::prop_assume!(!text.replace("\r\n", "").contains('\r'));
-        proptest::prop_assume!(!text.split(['\n', '\r']).any(|l| l.trim_start().starts_with('^')));
         let doc = parse_file(&text, "t", None);
         proptest::prop_assert_eq!(save_markdown(&doc, &text), text);
     }
@@ -1257,6 +1312,70 @@ fn an_unclosed_code_fence_at_the_end_gains_no_line() {
     for text in ["```\n", "a\n\n```rust\nfn a() {}\n", "~~~\r\nx\r\n"] {
         assert_eq!(save_markdown(&parse_file(text, "t", None), text), text);
     }
+}
+
+#[test]
+fn a_markdown_file_with_no_words_keeps_its_spacing_under_what_is_typed() {
+    for (text, typed) in [
+        ("", "Z\n"),
+        ("\n\n\n", "\n\n\nZ\n"),
+        ("   ", "   \nZ"),
+        ("\r\n\r\n", "\r\n\r\nZ\r\n"),
+        (">", ">\n\nZ"),
+        ("> \n>\n", "> \n>\n\nZ\n"),
+        ("\u{feff}\n\n", "\u{feff}\n\nZ\n"),
+        ("---\na: 1\n---\n\n", "---\na: 1\n---\n\nZ\n"),
+    ] {
+        let mut doc = parse_file(text, "t", None);
+        assert_eq!(save_markdown(&doc, text), text);
+        doc.blocks[0].text = RichText::plain("Z");
+        assert_eq!(save_markdown(&doc, text), typed, "{text:?}");
+    }
+}
+
+#[test]
+fn old_mac_line_endings_are_kept() {
+    for (text, typed) in [
+        ("a\rb\r", "a!\rb\r"),
+        ("a\r\rb", "a!\r\rb"),
+        ("# h\r- x\r", "# h!\r- x\r"),
+        ("a\r\nb\rc\n", "a!\r\nb\rc\n"),
+    ] {
+        let mut doc = parse_file(text, "t", None);
+        assert_eq!(save_markdown(&doc, text), text);
+        doc.blocks[0].text.push("!", Marks::default());
+        assert_eq!(save_markdown(&doc, text), typed, "{text:?}");
+    }
+    // A line added at the end ends as the file's do.
+    let mut doc = parse_file("a\rb", "t", None);
+    doc.blocks.push(Block::text("Z"));
+    assert_eq!(save_markdown(&doc, "a\rb"), "a\rb\rZ");
+}
+
+#[test]
+fn an_item_set_in_without_nesting_keeps_its_spaces_when_edited() {
+    for (text, i, typed) in [
+        ("  - two\n  - three\n", 0, "  - two!\n  - three\n"),
+        (
+            "1. one\n\n  - two\n  - three\n",
+            1,
+            "1. one\n\n  - two!\n  - three\n",
+        ),
+        ("  1) two\n  2) three\n", 0, "  1) two!\n  2) three\n"),
+    ] {
+        let mut doc = parse_file(text, "t", None);
+        doc.blocks[i].text.push("!", Marks::default());
+        assert_eq!(save_markdown(&doc, text), typed, "{text:?}");
+    }
+}
+
+#[test]
+fn a_block_id_line_leaves_the_block_above_it_as_written() {
+    let text = ">x\n\n^k7f2\n\nafter\n";
+    let mut doc = parse_file(text, "t", None);
+    assert_eq!(save_markdown(&doc, text), text);
+    doc.blocks[1].text.push("!", Marks::default());
+    assert_eq!(save_markdown(&doc, text), ">x\n\n^k7f2\n\nafter!\n");
 }
 
 #[test]

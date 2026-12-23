@@ -520,7 +520,7 @@ After an update, a card at the foot of the sidebar, under the notes list and abo
 
 - It stays, over restarts, until it is opened or closed. A newer version replaces it. A first install shows none.
 - It never takes the keys, is not announced, and Esc leaves it. Tab reaches "See all" then Close after the notes. A window with no sidebar, or with it hidden, has none.
-- "See all" opens the sheet: the newest five versions, newest first, in a 640 × 640 dialog, a tall bottom sheet on a phone. Settings › About has a "What's new" row with a "Show" button, and the command panel lists it.
+- "See all" opens the sheet: the newest five versions, newest first, in a 640 × 640 dialog, a tall bottom sheet on a phone (over the drawer when opened from it, so closing returns to the drawer). Settings › About has a "What's new" row with a "Show" button, and the command panel lists it.
 - One card in that place. Highest first: something about the writer's own files, an update waiting for a restart, this card.
 
 Mockup: [design/mockup-whats-new.html](design/mockup-whats-new.html). Code: `changelog.rs`.
@@ -656,7 +656,8 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 **Touch metrics**
 
 - Hit area at least 48 × 48, with 8 between neighbours. Drawn size is usually 44.
-- Small marks keep their size and get a large hit area: gutter glyph 26 drawn / 48 hit; to-do box 22 / 44 × 48; selection handle 14 px knob on a 2 px stem / 44; block handle 20 px icon / 44 high.
+- Small marks keep their size and get a large hit area: gutter glyph 26 drawn / 48 hit; to-do box 22 / 44 × 48; selection handle 14 px knob on a 2 px stem / 44; block handle 20 px icon / 44 high; fold arrow 16 drawn / 44 high and gutter-wide, up to 44.
+- **Folding by touch.** No pointer brings the fold arrow, so it stands beside the heading or list item that holds the cursor, while something is under it, and beside every folded one. Same drawing, same place, same press as with a mouse; its target runs from the arrow to the page's edge and never over the text.
 - Rows: 48 on the phone, 44 on tablets, 52 to 60 with two lines. Switches 44 × 26. Stepper keys 44.
 - Touch density applies whenever the primary pointer is coarse, at every width.
 - Hover is never the only way in.
@@ -674,10 +675,11 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 | Block | Add block, turn into |
 | Inline | Bold, italic, highlight (pear tile), wikilink, to-do |
 | Structure | Un-nest, nest, move up, move down |
-| History | Undo, redo |
-| Fixed, right | Check me, hide keyboard |
+| History | Redo |
+| Fixed, right | Undo, Check me, hide keyboard |
 
-- In a reply or your own note it drops to bold, italic, link, undo, redo, Done.
+- Undo is pinned so it never scrolls away, dimmed while there is nothing to undo. Under 380 px every key draws 40 wide, so that add block, turn into, bold, italic and link are whole at 360.
+- In a reply or your own note it drops to bold, italic, link, redo, with Undo and Done pinned.
 - In the palette it becomes prefix chips: `>` commands, `#` tags, `@` link to a note, `/` blocks.
 - With a hardware keyboard there is no toolbar. The first physical key press turns key-cap hints on.
 - The caret stays at least 72 px above the toolbar. The dock and status strip hide while the keyboard is up.
