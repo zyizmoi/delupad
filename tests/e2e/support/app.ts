@@ -141,6 +141,22 @@ export async function words(page: Page, quote: string): Promise<Rect> {
   return (await found.jsonValue())!;
 }
 
+/** Whether the last frame painted `quote` in the note's body. A folded line is not painted. */
+export const shows = (page: Page, quote: string): Promise<boolean> =>
+  page.evaluate((quote) => JSON.parse(window.__delu!.textRects(quote)).length > 0, quote);
+
+/**
+ * From an empty first paragraph, by keys: a line, a Toggle from the "/" menu with a line inside it,
+ * and a line below. Returns the Markdown that makes.
+ */
+export async function typeToggle(page: Page) {
+  await page.keyboard.type('above\n/toggle');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Sources\nfolded words\n\nbelow');
+  await expect.poll(async () => (await note(page)).blocks).toEqual(['above', '', 'Sources', 'folded words', 'below']);
+  return 'above\n\n> [!note]-\n> Sources\n>\n> folded words\n\nbelow\n';
+}
+
 /** The open note's title and block texts. */
 export const note = (page: Page): Promise<{ title: string; blocks: string[] }> =>
   page.evaluate(() => JSON.parse(window.__delu!.text()));

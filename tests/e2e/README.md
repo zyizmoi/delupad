@@ -14,7 +14,7 @@ FAST=1 platforms/web/build.sh target/e2e-web    # from the repo root
 tests/e2e/run.sh target/e2e-web                 # builds nothing; exit code 0 only if all passed
 ```
 
-`run.sh` serves the folder on the first free port from 8863 to 8866, runs up to four browsers, ends
+`run.sh` serves the folder on the first free port from 8863 to 8866 (or on `E2E_PORT`), runs up to four browsers, ends
 the server, and prints one line per test and then only the failures, each with its line and trace
 (`npx playwright show-trace <trace.zip>`, https://playwright.dev/docs/trace-viewer). Arguments after
 the folder go to Playwright: `run.sh target/e2e-web rename --repeat-each=20`.
@@ -32,7 +32,11 @@ stored files after it: a note the flow did not name must be the same bytes, with
 | --- | --- |
 | `keeps-words` | a typed note is there after a reload |
 | `delete-restore` | delete a note, restore it from Trash, byte for byte |
+| `delete-keys` | the key typed after a delete changes no file; undo brings the note back |
 | `rename-links` | `[[` link, follow it and go back, find a note in the palette, rename and see the link follow |
+| `title-rename` | a word typed into an empty title and erased renames nothing; a half-typed title moves nothing until Return, then the link follows |
+| `title-reload` | a reload while a title is half typed: the file keeps its name and the letters come back (a known fault) |
+| `toggle` | a Toggle folded by a click writes nothing, stays folded after a reload, and Find opens it |
 | `move` | move a note to another folder from its menu |
 | `markdown` | headings, lists, to-dos and quotes typed as shortcuts; tick a box; reload |
 | `slash` | a code block from the `/` menu |
@@ -50,14 +54,18 @@ stored files after it: a note the flow did not name must be the same bytes, with
 | `download` | a Markdown export is a browser download, alone and as a zip with its pictures; a picture saved from the viewer |
 | `consent`, `no-provider` | no words sent without a yes, none with no provider |
 | `check-me`, `refused` | a read and a reply; the provider answers 401, 429, 500 |
-| `touch` | the phone layout at 390 x 844: make a note, hold a word, drag it, undo, Connections |
+| `touch` | the phone layout at 390 x 844: make a note, hold a word, drag it, undo, Connections; fold a Toggle by a tap |
 | `screenshot` | off unless `E2E_SHOT=1`: one picture, compared on the machine that wrote it |
 
-Not here: find in note. The app's own tests press its keys and check what it finds, and the one
-thing a browser could add, its own find bar taking the key, does not happen in a headless one.
+Find in note is only how `toggle` reaches folded words. The app's own tests check what it finds, and
+the one thing a browser could add, its own find bar taking the key, does not happen in a headless one.
 
 A test marked `test.fail` records a fault in the app, with the reason: it passes while the fault is
-there and turns red when it is fixed, which is when the mark comes off. None is marked today.
+there and turns red when it is fixed, which is when the mark comes off. Marked today:
+
+- `title-reload`: the letters of a half-typed title do not come back after a reload. They are kept
+  in `.delu/library/local/<device id>/titles/`, and the web build does not keep its device id, so
+  every page load makes a new one. The desktop app keeps its id.
 
 ## Rules
 
