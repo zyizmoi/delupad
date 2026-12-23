@@ -356,23 +356,16 @@ pub(crate) fn open_main_window_for_files(
 /// Everything that needs the library, then the main window.
 /// `opening` hands over the top-level folders: the desktop's waits for its thread.
 fn start(
-    existed: bool,
     scripted: bool,
     opening: impl FnOnce() -> delu_doc::top_folders::TopFolders,
     incoming: local_files::Incoming,
     cx: &mut App,
 ) {
-    changelog::startup(existed);
+    changelog::startup(cx);
     shortcuts::init(cx);
     // No top-level folder is fatal: one that can't be opened shows as such in the sidebar.
     let tops = opening();
     cx.set_global(shared_store::SharedStore::with_top_folders(tops));
-    let mut moved = vec![];
-    cx.global::<shared_store::SharedStore>()
-        .each(|s| moved.extend(s.migrated.take()));
-    for r in moved {
-        changelog::migrated(&r);
-    }
     // The top-level folder in front brings its own look (W21).
     settings::top_switched(cx);
     // The web build has no global shortcut to register; a scripted run takes ⌘⇧N but registers none.
@@ -664,7 +657,6 @@ fn main() {
         init_app(cx);
         let quick_enabled = !scripted;
         start(
-            existed,
             scripted,
             move || {
                 opening

@@ -1888,6 +1888,7 @@ impl Workspace {
                         0.,
                     )),
             )
+            .children(self.whats_new_card(false, window, cx))
             .child(footer)
             .into_any_element()
     }

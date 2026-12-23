@@ -1243,9 +1243,10 @@ impl Workspace {
     /// How many items the drawer list shows from its head: the window height minus the
     /// drawer's own chrome (vault and search above, footer below), at the height its
     /// rows draw at (phone rows carry the mono sub-line; tablet rows `m.height`).
-    fn drawer_fit(window: &Window, m: Rows, compact: bool) -> usize {
+    fn drawer_fit(window: &Window, m: Rows, compact: bool, card: f32) -> usize {
         let unit = if compact { 60. } else { m.height };
-        let room = (f32::from(crate::window_frame::content(window).size.height) - 176.).max(unit);
+        let room =
+            (f32::from(crate::window_frame::content(window).size.height) - 176. - card).max(unit);
         (room / unit).floor() as usize
     }
 
@@ -1605,6 +1606,7 @@ impl Workspace {
         );
         let _ = window;
         let sync = self.dsync_strip(cx);
+        let card = self.whats_new_card(true, window, cx);
         div()
             .size_full()
             .flex()
@@ -1616,6 +1618,7 @@ impl Workspace {
             .children(sync)
             .child(search)
             .child(div().flex_1().min_h_0().child(list))
+            .children(card)
             .child(footer)
             .into_any_element()
     }
@@ -1657,12 +1660,16 @@ impl Workspace {
         let env = super::env(cx);
         let compact = env.layout == super::Layout::Compact;
         let m = if compact { PHONE } else { TABLET };
+        let card = self.whats_new_card(true, window, cx);
+        // what the card takes from the list (its height, near enough, for the drawer's opening)
+        let card_room = if card.is_some() { 110. } else { 0. };
         let scroll = if drawer {
+            let fit = Self::drawer_fit(window, m, compact, card_room);
             div()
                 .id("sb-scroll")
                 .flex_1()
                 .min_h_0()
-                .child(self.drawer_list(m, compact, Self::drawer_fit(window, m, compact), cx))
+                .child(self.drawer_list(m, compact, fit, cx))
         } else {
             let (quick, notes) = self.touch_list(m, compact, cx);
             // One scroller under the search, as the phone's library screen has: the quick
@@ -1912,6 +1919,7 @@ impl Workspace {
                     .min_h_0()
                     .child(scroll),
             )
+            .children(card)
             .child(foot)
             .into_any_element()
     }
