@@ -2851,11 +2851,9 @@ impl Workspace {
         }
         match result {
             Ok(report) => {
-                if !report.missing.is_empty() {
-                    crate::logging::write(&format!(
-                        "Delu Sync, missing on the server: {}",
-                        report.missing.join(", ")
-                    ));
+                // A line each, so the log keeps how many and what kind of file.
+                for path in &report.missing {
+                    crate::logging::write(&format!("Delu Sync, missing on the server: {path}"));
                 }
                 if let Some(line) = CardLine::of(&report) {
                     let _ = prefs::update(|q| q.delu_line = Some(line));

@@ -688,10 +688,10 @@ impl AppHistory {
         let store = match &self.store {
             HistoryStore::Ready(store) => store,
             HistoryStore::NoLibrary => {
-                eprintln!(
+                crate::logging::write(&format!(
                     "[delu-sync] no Delu library at this folder: applying the change to {path} \
                      without a History snapshot (History is unavailable by design here)"
-                );
+                ));
                 return Ok(None);
             }
             HistoryStore::Broken(detail) => {
@@ -699,7 +699,7 @@ impl AppHistory {
                     "couldn't open the library store for {path} ({detail}); \
                      fix the library folder, then sync again"
                 );
-                eprintln!("[delu-sync] pre-sync snapshot refused for {path}: {msg}");
+                crate::logging::write(&format!("[delu-sync] pre-sync snapshot refused: {msg}"));
                 return Err(msg);
             }
         };
@@ -726,7 +726,7 @@ impl AppHistory {
                 "couldn't save a backup copy of {path} to History ({e}); \
                  free disk space or fix the History folder, then sync again"
             );
-            eprintln!("[delu-sync] pre-sync snapshot refused for {path}: {msg}");
+            crate::logging::write(&format!("[delu-sync] pre-sync snapshot refused: {msg}"));
             msg
         })?;
         Ok(note_id)
@@ -792,7 +792,9 @@ impl AppHistory {
             return;
         };
         let Ok(store) = store.lock() else {
-            eprintln!("[delu-sync] clash snapshot skipped (store locked): {path}");
+            crate::logging::write(&format!(
+                "[delu-sync] clash snapshot skipped (store locked): {path}"
+            ));
             return;
         };
         snapshot_clash_pair(&store, &self.internal, path, our, local, their, remote);
@@ -884,7 +886,9 @@ pub(crate) fn snapshot_clash_pair(
     remote: &[u8],
 ) {
     let Some(id) = store.ids_at(path).into_iter().next() else {
-        eprintln!("[delu-sync] clash snapshot skipped (no note id yet): {path}");
+        crate::logging::write(&format!(
+            "[delu-sync] clash snapshot skipped (no note id yet): {path}"
+        ));
         return;
     };
     let limit = store.settings().history_limit();
@@ -899,7 +903,9 @@ pub(crate) fn snapshot_clash_pair(
         match delu_doc::versions::snapshot_bytes(internal, &id, "md", bytes, now, limit, true) {
             Ok(_) => {}
             Err(e) => {
-                eprintln!("[delu-sync] clash snapshot failed for {path}: {e}");
+                crate::logging::write(&format!(
+                    "[delu-sync] clash snapshot failed for {path}: {e}"
+                ));
                 continue;
             }
         }
@@ -927,13 +933,15 @@ pub(crate) fn snapshot_clash_pair(
         text.push_str(&line);
         text.push('\n');
         if let Err(e) = delu_doc::vfs::write(&sidecar, text) {
-            eprintln!("[delu-sync] clash pair record failed for {path}: {e}");
+            crate::logging::write(&format!(
+                "[delu-sync] clash pair record failed for {path}: {e}"
+            ));
         }
     } else {
-        eprintln!(
+        crate::logging::write(&format!(
             "[delu-sync] clash snapshot incomplete for {path}: {} of 2 sides written",
             written.len()
-        );
+        ));
     }
 }
 
@@ -1567,10 +1575,14 @@ pub(crate) async fn run_round(
                     .map(|(_, path)| path.clone())
                     .collect();
                 for (id, why) in &report.failed {
-                    eprintln!("[delu-sync] sync-removed pass failed for {id}: {why}");
+                    crate::logging::write(&format!(
+                        "[delu-sync] sync-removed pass failed for {id}: {why}"
+                    ));
                 }
             }
-            Err(e) => eprintln!("[delu-sync] sync-removed pass failed: {e}"),
+            Err(e) => {
+                crate::logging::write(&format!("[delu-sync] sync-removed pass failed: {e}"));
+            }
         }
     }
     history.fit_budget();

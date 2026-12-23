@@ -5353,7 +5353,7 @@ impl Workspace {
             if let Err(e) = self.store.with(Some(&entry), |s| {
                 s.set_note_id(&entry, id.as_deref()).map(|_| ())
             }) {
-                crate::logging::write(&format!("Could not set the note id in {path}: {e:#}"));
+                crate::logging::write(&format!("Could not set the id of note {entry}: {e:#}"));
             }
         }
     }
