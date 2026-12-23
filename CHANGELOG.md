@@ -16,6 +16,7 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   scrolls along as you read. Table cells are called by their column, links and buttons can be pressed,
   and pictures, formulas, files and page lists are read. Highlights, comments and Delu's notes are
   buttons after their paragraph, and plain text in Settings, dialogs and side panels is read too.
+  VoiceOver and TalkBack can jump from heading to heading.
 - **Delu Sync has a way out when it stops for good** (sync is still off in the builds
   given out). Where the server holds a change or key that none of your devices made,
   **Start over…** beside Sync now makes a new synced copy from this device's notes.
