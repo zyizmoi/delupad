@@ -632,3 +632,18 @@ fn a_device_added_a_moment_ago_is_not_taken_for_an_unreadable_one() {
     assert!(!report.unread && !report.nothing_read, "{report:?}");
     assert_eq!(w.read(2, "new.md"), "from the new one\n");
 }
+
+/// One is enough where nothing of the others was ever read.
+#[test]
+fn one_unreadable_change_is_all_there_is_to_read_and_is_said() {
+    // Added, and nothing sent by it yet.
+    let mut w = World::new(1);
+    let added = w.add(0);
+    w.send_by_hand(
+        added,
+        BlobId::from_bytes([84; 16]),
+        Kind::Manifest,
+        b"not a manifest",
+    );
+    assert!(w.report(0).nothing_read);
+}

@@ -1560,9 +1560,15 @@ mod restored_server {
             session
         }
 
-        /// Leaves a change no device signed on the server.
+        /// Leaves two changes no device signed on the server: after good ones,
+        /// a single one is only left out.
         fn plant_junk(app: &App<'_>, session: &VaultSession) {
-            let id = BlobId::from_bytes([201; 16]);
+            for id in [201, 202] {
+                plant(app, session, BlobId::from_bytes([id; 16]));
+            }
+        }
+
+        fn plant(app: &App<'_>, session: &VaultSession, id: BlobId) {
             let junk = delu_crypt::seal(
                 &mut platform_random(),
                 session.vault_key.as_bytes(),

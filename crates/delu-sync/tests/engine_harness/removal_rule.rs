@@ -257,6 +257,7 @@ impl Case {
             self.out[d] = true;
             self.unsent.remove(&d);
             self.log.push(format!("{d} has to be added again"));
+            self.stop_owing_what_only_it_holds(d);
         }
         if self.stored(d) < stored {
             reached.trims += 1;
@@ -267,6 +268,25 @@ impl Case {
             self.words.extend(sent);
         }
         ok
+    }
+
+    /// `d` is out until it is added again, its notes with it: a word or a
+    /// renamed note that it alone holds is not owed by the others meanwhile.
+    fn stop_owing_what_only_it_holds(&mut self, d: usize) {
+        let its = self.files(d);
+        let mut theirs: BTreeMap<String, String> = BTreeMap::new();
+        for other in self.here() {
+            for (path, text) in self.files(other) {
+                theirs.entry(path).or_default().push_str(&text);
+            }
+        }
+        let holds = |files: &BTreeMap<String, String>, word: &str| {
+            files.values().any(|text| text.contains(word))
+        };
+        self.words
+            .retain(|word| holds(&theirs, word) || !holds(&its, word));
+        self.moved
+            .retain(|path| kept(&theirs, path) || !kept(&its, path));
     }
 
     fn stored(&self, d: usize) -> usize {
