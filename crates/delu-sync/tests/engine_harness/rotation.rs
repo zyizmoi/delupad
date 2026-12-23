@@ -2,6 +2,8 @@
 //! still open, how the others follow, and what a restored or dishonest server
 //! can do about it.
 
+use std::collections::BTreeSet;
+
 use delu_crypt::{
     KeyRecord, Reader, RecoveryKey, VaultKey, device_fingerprint_text, parse_header,
     seal_key_record,
@@ -9,6 +11,7 @@ use delu_crypt::{
 use delu_ports::{SecretStore, SecretValue};
 use delu_sync::client::{ClientError, RemovedDevice};
 use delu_sync::engine::EngineError;
+use delu_sync::{CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN};
 use proptest::prelude::*;
 
 use super::*;
@@ -303,6 +306,18 @@ impl World {
         }
     }
 
+    /// Every file of `device`, whole: a scene whose end is known compares all
+    /// of it, so that a line twice or out of place shows.
+    fn library(&self, device: usize) -> Vec<(String, String)> {
+        files_in(&self.devices[device].vault)
+            .into_iter()
+            .map(|path| {
+                let text = self.read(device, &path);
+                (path, text)
+            })
+            .collect()
+    }
+
     fn all_of(&self, device: usize) -> String {
         files_in(&self.devices[device].vault)
             .iter()
@@ -320,6 +335,62 @@ fn no_root() -> delu_crypt::HistoryRoot {
 }
 
 /// The hash a later record names `record` by.
+/// What [`World::library`] answers for exactly these files, in path order.
+fn files(all: &[(&str, &str)]) -> Vec<(String, String)> {
+    all.iter()
+        .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+        .collect()
+}
+
+/// A marked clash of two versions, as a merge writes it.
+fn clash(first: &str, second: &str) -> String {
+    format!("{CLASH_OPEN}\n{first}{CLASH_ALSO}\n{second}{CLASH_CLOSE}\n")
+}
+
+/// A line of a note that a reader gets twice: there twice outside every marked
+/// clash, twice on one side of one, or once outside and once on a side. The
+/// random tests write no line twice, so no merge may either.
+fn doubled(text: &str) -> Option<&str> {
+    let (mut outside, mut inside, mut side) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    let mut in_clash = false;
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        match line {
+            CLASH_OPEN => {
+                in_clash = true;
+                side.clear();
+            }
+            CLASH_ALSO => side.clear(),
+            CLASH_CLOSE => in_clash = false,
+            _ if in_clash => {
+                if outside.contains(line) || !side.insert(line) {
+                    return Some(line);
+                }
+                inside.insert(line);
+            }
+            _ => {
+                if inside.contains(line) || !outside.insert(line) {
+                    return Some(line);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn a_line_a_reader_gets_twice_is_found_and_one_on_both_sides_is_not() {
+    let both = clash("same\nmine\n", "same\ntheirs\n");
+    assert_eq!(doubled(&format!("# Plan\n\n{both}\nlast\n")), None);
+    for text in [
+        "one\n\none\n".to_owned(),
+        clash("one\none\n", "two\n"),
+        format!("one\n\n{}", clash("one\n", "two\n")),
+        format!("{}\none\n", clash("two\n", "one\n")),
+    ] {
+        assert_eq!(doubled(&text), Some("one"), "{text:?}");
+    }
+}
+
 fn hash_of(record: &[u8]) -> [u8; 32] {
     let hex = delu_crypt::sha256_hex(record);
     let bytes = delu_crypt::hex_decode(&hex).expect("hex");
@@ -1034,6 +1105,9 @@ proptest! {
         prop_assert!(settled.is_ok(), "{settled:?}");
 
         for &d in &honest {
+            for (path, text) in w.library(d) {
+                prop_assert_eq!(doubled(&text), None, "{}: {} holds a line twice: {}", d, path, text);
+            }
             let text = w.files_text(d);
             for (by, line) in &late {
                 prop_assert!(

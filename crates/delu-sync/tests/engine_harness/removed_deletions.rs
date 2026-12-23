@@ -339,6 +339,9 @@ proptest! {
                     list
                 );
             }
+            for (path, text) in &first {
+                prop_assert_eq!(doubled(text), None, "{} holds a line twice: {}", path, text);
+            }
             let all: String = first.values().cloned().collect();
             for line in &honest.lines {
                 prop_assert!(all.contains(line.as_str()), "lost {}", line);

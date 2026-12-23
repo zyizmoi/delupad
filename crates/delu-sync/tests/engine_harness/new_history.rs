@@ -137,14 +137,6 @@ impl World {
         self.with(device, |e| futures::executor::block_on(e.sync_round()))
             .expect("a round")
     }
-
-    /// Every file of `device`, as text.
-    pub(super) fn texts(&self, device: usize) -> Vec<String> {
-        self.files(device)
-            .into_values()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .collect()
-    }
 }
 
 /// The third device writes a line that only a lying server and the removed
@@ -169,6 +161,17 @@ fn cut_behind_the_removal() -> (World, MemoryStore, Rows) {
     (w, fork, rows)
 }
 
+/// The cut note as the others have it, and the line beside it.
+fn put_back() -> Vec<(String, String)> {
+    files(&[
+        (
+            "top (conflict 2023-11-14 Device).md",
+            "start\nfrom the third\n",
+        ),
+        ("top.md", "start\n"),
+    ])
+}
+
 /// The line comes back beside the note, which is left as the others have it,
 /// and the device that put it back says so once.
 #[test]
@@ -180,13 +183,7 @@ fn a_line_put_back_reaches_every_device_and_is_said_once() {
     assert!(!w.report(2).came_back);
     w.settle(&[2, 0]).expect("settles");
     for device in [0, 2] {
-        assert_eq!(w.read(device, "top.md"), "start\n", "{device}");
-        let holding = w
-            .texts(device)
-            .iter()
-            .filter(|text| text.contains("from the third"))
-            .count();
-        assert_eq!(holding, 1, "{device}: {:?}", w.files(device).keys());
+        assert_eq!(w.library(device), put_back(), "device {device}");
     }
 }
 
@@ -228,8 +225,7 @@ fn merge_and_sync_puts_back_a_line_the_removed_device_cut() {
     assert!(w.report(2).came_back);
     w.settle(&[2, 0]).expect("settles");
     for device in [0, 2] {
-        let all = w.texts(device).concat();
-        assert!(all.contains("from the third"), "{device}: {all:?}");
+        assert_eq!(w.library(device), put_back(), "device {device}");
     }
     // Nothing of it goes out where the removed device can read it.
     w.assert_closed_to(&held, since);
@@ -348,9 +344,12 @@ fn typed_offline() -> (World, BlobId) {
 /// The third device's note with both texts kept, marked: its copy was no base.
 fn assert_both_kept(w: &mut World) {
     w.round(2).expect("follows");
-    let text = w.read(2, "top.md");
-    assert!(text.contains("delu-clash"), "merged as if seen: {text:?}");
-    assert!(text.contains("zero") && text.contains("two"), "{text:?}");
+    let both = clash("one\ntwo\n", "zero\none\n");
+    assert_eq!(
+        w.library(2),
+        files(&[("stays.md", "stays\n"), ("top.md", &both)]),
+        "merged as if seen"
+    );
 }
 
 #[test]
@@ -397,13 +396,14 @@ fn a_row_withheld_from_the_remover_means_not_seen() {
     w.serve_honestly();
     remove(&w.devices[2].vault, "gone.md");
     w.settle(&[2, 0]).expect("settles");
+    let both = clash("start\n", "start\nfrom the third\n");
+    let library = files(&[
+        ("other.md", "other\n"),
+        ("stays.md", "stays\n"),
+        ("top.md", &both),
+    ]);
     for device in [0, 2] {
-        assert!(!w.there(device, "gone.md"), "{device}");
-        assert!(
-            w.read(device, "top.md").contains("from the third"),
-            "{device}"
-        );
-        assert_eq!(w.read(device, "other.md"), "other\n", "{device}");
+        assert_eq!(w.library(device), library, "device {device}");
     }
 }
 
@@ -489,20 +489,6 @@ fn a_root_whose_bytes_are_not_what_the_record_names_is_refused() {
     assert_eq!(w.session(2).epoch, 2);
 }
 
-/// Whether a clash mark opens inside another.
-fn nested(text: &str) -> bool {
-    let mut open = false;
-    text.lines().any(|line| {
-        if line.contains("<!-- delu-clash -->") {
-            return std::mem::replace(&mut open, true);
-        }
-        if line.contains("<!-- /delu-clash -->") {
-            open = false;
-        }
-        false
-    })
-}
-
 /// The first leaves clash marks in the note; the second, not seen either, must
 /// not put marks around them.
 #[test]
@@ -524,18 +510,15 @@ fn two_devices_not_seen_one_after_the_other_leave_a_note_that_reads() {
     w.round(3).expect("follows");
     w.serve_honestly();
     w.settle(&[3, 2, 0]).expect("settles");
+    // What the first left stays at the path; the second's is beside it, so no
+    // mark goes inside another.
+    let both = clash("one\ntwo\n", "zero\none\n");
+    let library = files(&[
+        ("top (conflict 2023-11-14 Device).md", "one\nthree\n"),
+        ("top.md", &both),
+    ]);
     for device in [0, 2, 3] {
-        let texts = w.texts(device);
-        assert!(!texts.iter().any(|text| nested(text)), "{texts:?}");
-        for line in ["zero", "one", "two", "three"] {
-            assert!(
-                texts.iter().any(|text| text.contains(line)),
-                "{line}: {texts:?}"
-            );
-        }
-        // What the first left stays at the path; the second's is beside it.
-        assert!(w.read(device, "top.md").contains("delu-clash"), "{device}");
-        assert!(texts.contains(&"one\nthree\n".to_string()), "{texts:?}");
+        assert_eq!(w.library(device), library, "device {device}");
     }
 }
 
@@ -565,7 +548,7 @@ fn restored_with_two_versions(second: (&str, &str), third: (&str, &str)) -> Worl
 
 /// No round can join them, as each stops on the server that went back: Merge
 /// and sync has to get on without one.
-fn merge_and_settle(w: &mut World, lines: &[&str]) {
+fn merge_and_settle(w: &mut World, library: &[(&str, &str)]) {
     let held = w.keys_of(1);
     let since = w.last_seq();
     assert!(matches!(w.round(0), Err(EngineError::Rollback)));
@@ -573,10 +556,7 @@ fn merge_and_settle(w: &mut World, lines: &[&str]) {
         .expect("merge");
     w.settle(&[0, 2, 3]).expect("settles");
     for device in [0, 2, 3] {
-        let all = w.texts(device).concat();
-        for line in lines {
-            assert!(all.contains(line), "device {device}, {line}: {all:?}");
-        }
+        assert_eq!(w.library(device), files(library), "device {device}");
     }
     w.assert_closed_to(&held, since);
 }
@@ -584,10 +564,14 @@ fn merge_and_settle(w: &mut World, lines: &[&str]) {
 #[test]
 fn merge_and_sync_gets_on_with_two_versions_not_yet_joined() {
     let mut w = restored_with_two_versions(("a.md", "second\n"), ("b.md", "third\n"));
-    merge_and_settle(&mut w, &["start", "second", "third"]);
-    for device in [0, 2, 3] {
-        assert_eq!(w.files(device).len(), 3, "{device}");
-    }
+    merge_and_settle(
+        &mut w,
+        &[
+            ("a.md", "second\n"),
+            ("b.md", "third\n"),
+            ("top.md", "start\n"),
+        ],
+    );
 }
 
 #[test]
@@ -596,5 +580,15 @@ fn merge_and_sync_keeps_both_of_two_versions_of_one_note() {
         ("top.md", "start\nfrom the second\n"),
         ("top.md", "from the third\nstart\n"),
     );
-    merge_and_settle(&mut w, &["start", "from the second", "from the third"]);
+    let both = clash("from the third\nstart\n", "start\n");
+    merge_and_settle(
+        &mut w,
+        &[
+            (
+                "top (conflict 2023-11-14 Device).md",
+                "start\nfrom the second\n",
+            ),
+            ("top.md", &both),
+        ],
+    );
 }
