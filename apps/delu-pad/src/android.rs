@@ -375,7 +375,6 @@ fn android_main(app: AndroidApp) {
     application.run(move |cx: &mut App| {
         init_app(cx);
         start(
-            true,
             false,
             delu_doc::top_folders::TopFolders::load,
             local_files::Incoming::default(),

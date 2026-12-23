@@ -1,107 +1,693 @@
-//! What's new: after an update, a calm card at the foot of the sidebar lists what this version
-//! changed, once. The notes are Delu's own release notes (docs/releases), compiled in (no network);
-//! a new library (first launch) never sees it, and a version without notes shows nothing.
-use std::sync::atomic::{AtomicBool, Ordering};
+//! What's new (design/mockup-whats-new.html): after an update a small card stands at the foot of
+//! the sidebar until it is opened or closed, also over restarts; the notes open in a sheet, from
+//! the card, Settings › About or the palette. The text is CHANGELOG.md, compiled in (no network),
+//! read only when one of these asks for it.
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// What each Delu version tells people who update to it: the "What's new" lines of that version's
-/// `docs/releases/X.Y.Z.md`, copied here at release time (English only, no network). The test below
-/// fails when a version's lines differ from its file. Delupad's notes from before the fork never show:
-/// a version with no entry shows no card. 0.1.0 is the first Delu version, so nobody updates to it.
-const NOTES: &[(&str, &[&str])] = &[];
+use crate::app::Workspace;
+use crate::delu_theme::{self as delu, Token};
+use crate::design::{Button, ButtonSize, motion};
+use crate::settings::tr;
+use delu_md::changelog::{Prose, Release, releases};
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+use std::sync::LazyLock;
 
-static PENDING: AtomicBool = AtomicBool::new(false);
-/// The library just moved to real folders: (documents, folders), until the card is closed.
-static MIGRATED: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+/// How many versions the sheet holds.
+const SHOWN: usize = 5;
 
-/// The library was moved to real folders this launch: say so on the card.
-pub fn migrated(r: &crate::store::MigrationReport) {
-    *MIGRATED.lock().unwrap() = Some((r.docs, r.folders));
+/// The sections a build of `version` may show, newest first: none newer than itself.
+fn released<'a>(changelog: &'a str, version: &str) -> impl Iterator<Item = Release<'a>> {
+    releases(changelog).filter(move |r| !crate::update::newer(r.version, version))
 }
 
-fn notes() -> Option<&'static [&'static str]> {
-    notes_of(NOTES, VERSION)
+/// This build's newest sections, read the first time they are shown.
+fn notes() -> &'static [Release<'static>] {
+    static NOTES: LazyLock<Vec<Release<'static>>> = LazyLock::new(|| {
+        released(CHANGELOG, &crate::buildinfo::version())
+            .take(SHOWN)
+            .collect()
+    });
+    &NOTES
 }
 
-fn notes_of<'a>(table: &'a [(&'a str, &'a [&'a str])], version: &str) -> Option<&'a [&'a str]> {
-    table
-        .iter()
-        .find(|(v, _)| *v == version)
-        .map(|(_, n)| *n)
-        .filter(|n| !n.is_empty())
+/// What a start makes of the version that opened the library last.
+#[derive(Debug, PartialEq, Eq)]
+enum AtStart {
+    /// An update with something to tell: the card, and nothing stored until it is seen.
+    Card,
+    /// Nothing to tell: this version is stored at once.
+    Record,
+    /// The same version or an older one: the stored one stays.
+    Nothing,
 }
 
-/// At launch, once preferences and themes are loaded: a library that existed
-/// before this launch and was last opened by an older version gets the card.
-/// Records this version either way, so it shows only once.
-pub fn startup(existed: bool) {
-    let mut p = crate::settings::prefs();
-    if p.seen_version == VERSION {
-        return;
+/// `seen` is the stored version, `version` this build's and `noted` the newest one with notes
+/// that this build may show. An empty `seen` is a new install (every public build wrote it).
+fn at_start(seen: &str, version: &str, noted: Option<&str>) -> AtStart {
+    if seen == version {
+        AtStart::Nothing
+    } else if semver::Version::parse(seen).is_err() {
+        AtStart::Record
+    } else if !crate::update::newer(version, seen) {
+        AtStart::Nothing
+    } else if noted.is_some_and(|v| crate::update::newer(v, seen)) {
+        AtStart::Card
+    } else {
+        AtStart::Record
     }
-    let upgraded =
-        existed && (p.seen_version.is_empty() || crate::update::newer(VERSION, &p.seen_version));
-    PENDING.store(upgraded && notes().is_some(), Ordering::Relaxed);
-    p.seen_version = VERSION.into();
+}
+
+/// The card this run has: one for all windows.
+struct News {
+    /// The version it tells about.
+    version: &'static str,
+    /// The first two entries' bold sentences.
+    lines: Vec<SharedString>,
+    /// This build's version, stored once the card is seen.
+    running: String,
+    /// Off once it is opened or closed (it may still be fading out).
+    open: bool,
+}
+
+impl Global for News {}
+
+fn record(version: &str) {
+    let mut p = crate::settings::prefs();
+    version.clone_into(&mut p.seen_version);
     if let Err(e) = crate::settings::save(&p) {
         log::warn!("changelog: {e:#}");
     }
 }
 
+/// At launch, once preferences are loaded. A start with no update reads nothing.
+pub fn startup(cx: &mut App) {
+    startup_from(CHANGELOG, &crate::buildinfo::version(), cx);
+}
+
+/// [`startup`] for a build of `version` with `changelog` compiled in.
+pub(crate) fn startup_from(changelog: &'static str, version: &str, cx: &mut App) {
+    let seen = crate::settings::prefs().seen_version;
+    if seen == version {
+        return;
+    }
+    let newest = released(changelog, version).next();
+    match at_start(&seen, version, newest.as_ref().map(|r| r.version)) {
+        AtStart::Card => {
+            if let Some(release) = newest {
+                cx.set_global(News {
+                    version: release.version,
+                    lines: release
+                        .titles()
+                        .take(2)
+                        .map(|t| t.to_owned().into())
+                        .collect(),
+                    running: version.to_owned(),
+                    open: true,
+                });
+            }
+        }
+        AtStart::Record => record(version),
+        AtStart::Nothing => {}
+    }
+}
+
+/// The notes were opened or the card closed: it is gone from every window, for good.
+fn seen(cx: &mut App) {
+    if !cx.try_global::<News>().is_some_and(|n| n.open) {
+        return;
+    }
+    let news = cx.global_mut::<News>();
+    news.open = false;
+    let running = news.running.clone();
+    record(&running);
+    cx.refresh_windows();
+}
+
+/// The open sheet of one window.
+pub(crate) struct Sheet {
+    scroll: ScrollHandle,
+    /// The text's: it has the keys when the sheet opens.
+    text: FocusHandle,
+}
+
+/// What Settings › About says in its row: the summary of this version's notes, or which version
+/// the latest are for. None when there are no notes at all.
+fn about_line(notes: &[Release<'_>], version: &str) -> Option<String> {
+    let latest = notes.first()?;
+    let own = notes.iter().find(|r| r.version == version);
+    Some(match own {
+        Some(r) => r.summary.as_ref().map_or_else(
+            || r.titles().collect::<Vec<_>>().join(". "),
+            |s| s.text.clone(),
+        ),
+        None => format!(
+            "This version has no notes. The latest are for {}.",
+            latest.version
+        ),
+    })
+}
+
+/// The Settings › About row that opens the sheet.
+pub(crate) fn about_row(cx: &mut Context<Workspace>) -> Option<AnyElement> {
+    let line = about_line(notes(), &crate::buildinfo::version())?;
+    let title = "What\u{2019}s new";
+    Some(
+        crate::settings::row(
+            tr(title, title),
+            Some(line.into()),
+            crate::settings::button("whats-new-show", tr("Show", "Show"))
+                .debug_name("whats-new-show")
+                .on_click(cx.listener(|w, _, _, cx| w.open_whats_new(cx))),
+        )
+        .into_any_element(),
+    )
+}
+
+impl Workspace {
+    /// The card at the foot of the sidebar, if this run has one. `touch` is the phone's and the
+    /// tablet's density.
+    pub(crate) fn whats_new_card(
+        &self,
+        touch: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let news = cx.try_global::<News>()?;
+        let id = window.window_handle().window_id().as_u64();
+        let presence = motion::presence("whats-new", id, news.open, window);
+        if !presence.shown() {
+            return None;
+        }
+        let version = news.version;
+        // a short window and large text keep their room for the notes: the title row alone
+        let height = f32::from(crate::window_frame::content(window).size.height);
+        let alone = height < 640. || crate::themes::system_text_scale() >= 1.5;
+        let lines = if alone {
+            Vec::new()
+        } else {
+            news.lines.clone()
+        };
+        let row_h = if touch { 44. } else { 28. };
+        // by keyboard the button leaves with the card: the keys go to the notes list
+        let keys_back = |w: &mut Workspace, ev: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if matches!(ev, ClickEvent::Keyboard(_)) {
+                w.focus_tree(window, cx);
+            }
+        };
+        let see_all = Button::outline("whats-new-see-all")
+            // small enough that the title leads; a finger's size on touch
+            .sized(if touch {
+                ButtonSize::SmTouch
+            } else {
+                ButtonSize::Xs
+            })
+            .label("See all")
+            .debug_name("whats-new-see-all")
+            .on_click(cx.listener(move |w, ev, window, cx| {
+                keys_back(w, ev, window, cx);
+                w.open_whats_new(cx);
+            }));
+        let close = Button::ghost("whats-new-close")
+            .sized(if touch {
+                ButtonSize::SmTouch
+            } else {
+                ButtonSize::Sm
+            })
+            .icon("x")
+            .aria_label("Close")
+            .debug_name("whats-new-close")
+            .on_click(cx.listener(move |w, ev, window, cx| {
+                keys_back(w, ev, window, cx);
+                seen(cx);
+            }));
+        let head = div()
+            .flex()
+            .items_start()
+            .gap(px(4.))
+            // "See all" goes under the title when it does not fit beside it; ✕ keeps its corner
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(px(row_h))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(px(4.))
+                    .child(
+                        div()
+                            .debug_selector(|| "whats-new-title".into())
+                            .flex_grow(1.)
+                            .whitespace_nowrap()
+                            .text_size(px(if touch { 15.5 } else { 13. }))
+                            .line_height(relative(1.4))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("What\u{2019}s new"),
+                    )
+                    .child(see_all),
+            )
+            .child(close);
+        let lines = lines.into_iter().enumerate().map(|(i, line)| {
+            div()
+                .id(("whats-new-line", i))
+                .debug_selector(move || format!("whats-new-line-{i}"))
+                .role(Role::Label)
+                .aria_label(line.clone())
+                .mt(px(if touch { 2. } else { 4. }))
+                .pr(px(4.))
+                .text_size(px(if touch { 14. } else { 12.5 }))
+                .line_height(relative(1.4))
+                .text_color(delu::color(Token::Ink2))
+                .line_clamp(2)
+                .text_ellipsis()
+                .child(line)
+        });
+        let card = crate::design::Card::new("whats-new-card")
+            .debug_selector(|| "whats-new-card".into())
+            .role(Role::Group)
+            .aria_label(format!("What\u{2019}s new in Delupad {version}"))
+            .flex_none()
+            .map(|d| {
+                if touch {
+                    d.mx(px(14.)).my(px(8.)).pl(px(14.)).pr(px(6.)).pt(px(6.))
+                } else {
+                    d.m(px(8.)).pl(px(12.)).pr(px(8.)).pt(px(8.))
+                }
+            })
+            .pb(px(match (touch, alone) {
+                (true, true) => 6.,
+                (true, false) => 12.,
+                (false, true) => 8.,
+                (false, false) => 10.,
+            }))
+            .child(head)
+            .children(lines);
+        Some(match presence.leaving() {
+            Some(p) => motion::paint_shift(0., 0., 1. - p, card)
+                .muted()
+                .into_any_element(),
+            None => card.into_any_element(),
+        })
+    }
+
+    /// Opens the sheet; the card has done its work.
+    pub(crate) fn open_whats_new(&mut self, cx: &mut Context<Self>) {
+        if notes().is_empty() {
+            return;
+        }
+        seen(cx);
+        // one layer at a time: the phone's drawer gives way
+        if self.mobile.drawer {
+            self.mobile.drawer = false;
+            self.mobile.notify_layer(cx);
+        }
+        self.whats_new = Some(Sheet {
+            scroll: ScrollHandle::new(),
+            text: cx.focus_handle().tab_stop(true),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn close_whats_new(&mut self, cx: &mut Context<Self>) {
+        if self.whats_new.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The sheet: a centred dialog at wide widths, a bottom sheet at Compact.
+    pub(crate) fn render_whats_new(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let sheet = self.whats_new.as_ref()?;
+        let compact = f32::from(crate::window_frame::content(window).size.width)
+            < crate::delu_mobile::size_class::PHONE_MAX;
+        crate::design::focus::autofocus(&sheet.text);
+        let body = sheet_text(sheet, compact, window, cx);
+        let title = "What\u{2019}s new";
+        if compact {
+            let layer = crate::note_sheet::bottom_sheet(
+                crate::note_sheet::SheetIds {
+                    sheet: "whats-new",
+                    close: "whats-new-sheet-close",
+                    mask: "whats-new-mask",
+                },
+                title.into(),
+                vec![body],
+                Workspace::close_whats_new,
+                true,
+                window,
+                cx,
+            );
+            crate::design::focus::mark_dialog_layer(window);
+            return Some(
+                crate::design::focus::trap(
+                    div()
+                        .id("whats-new-layer")
+                        .role(Role::Dialog)
+                        .aria_label(title)
+                        .absolute()
+                        .inset_0(),
+                    &self.dialog_focus.handle,
+                )
+                .child(layer)
+                .into_any_element(),
+            );
+        }
+        let close = cx.listener(|w, _, _, cx| w.close_whats_new(cx));
+        let ws = cx.entity().downgrade();
+        let modal = crate::design::Dialog::new("whats-new")
+            .keys(
+                &self.dialog_focus,
+                move |_, cx| {
+                    let _ = ws.update(cx, |w, cx| w.close_whats_new(cx));
+                },
+                None::<fn(&mut Window, &mut App)>,
+            )
+            .w(px(640.))
+            .h(px(640.))
+            .p_0()
+            .gap_0()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .closable(close)
+            .aria_label(title)
+            .child(
+                div()
+                    .id("whats-new")
+                    .debug_selector(|| "whats-new".into())
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_none()
+                            .h(px(56.))
+                            .px(px(24.))
+                            .flex()
+                            .items_center()
+                            .border_b_1()
+                            .border_color(crate::design::color::border())
+                            .text_size(px(16.))
+                            .child(title),
+                    )
+                    .child(body),
+            );
+        Some(
+            deferred(
+                crate::design::scrim()
+                    .id("whats-new-mask")
+                    .debug_selector(|| "whats-new-mask".into())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|w, _, _, cx| w.close_whats_new(cx)),
+                    )
+                    .child(modal),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        )
+    }
+
+    /// The text's keys: arrows, Page Up and Down, Home and End scroll it.
+    fn whats_new_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.whats_new else {
+            return;
+        };
+        if ev.keystroke.modifiers.modified() {
+            return;
+        }
+        let line = px(40.);
+        let page = sheet.scroll.bounds().size.height - line;
+        let end = sheet.scroll.max_offset().y;
+        let mut at = sheet.scroll.offset();
+        let to = match ev.keystroke.key.as_str() {
+            "up" => at.y + line,
+            "down" => at.y - line,
+            "pageup" => at.y + page,
+            "pagedown" => at.y - page,
+            "home" => px(0.),
+            "end" => -end,
+            _ => return,
+        };
+        at.y = to.max(-end).min(px(0.));
+        sheet.scroll.set_offset(at);
+        crate::app::press_list_key(cx, window, &ev.keystroke.key);
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+/// The sheet's one scrolling body: the versions, newest first.
+fn sheet_text(
+    sheet: &Sheet,
+    compact: bool,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let ringed = crate::design::focus::visible() && sheet.text.is_focused(window);
+    let versions: Vec<Div> = notes()
+        .iter()
+        .enumerate()
+        .map(|(i, r)| version(i, r, cx))
+        .collect();
+    let text = div()
+        .id("whats-new-text")
+        .debug_selector(|| "whats-new-text".into())
+        .track_focus(&sheet.text)
+        .size_full()
+        .overflow_y_scroll()
+        .track_scroll(&sheet.scroll)
+        .px(px(24.))
+        .pt(px(if compact { 8. } else { 20. }))
+        .pb(px(28.))
+        .on_key_down(cx.listener(Workspace::whats_new_key))
+        .child(crate::design::focus::follow(&sheet.scroll))
+        .child(div().max_w(px(560.)).flex().flex_col().children(versions));
+    div()
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .child(text)
+        .child(crate::design::scroll::bar("whats-new", &sheet.scroll, 0.))
+        .when(ringed, |d| d.child(crate::design::focus::inset_ring(6.)))
+        .into_any_element()
+}
+
+/// A heading a screen reader can jump to.
+fn heading(id: impl Into<ElementId>, level: usize, name: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Heading)
+        .aria_level(level)
+        .aria_label(name.into())
+}
+
+/// A paragraph with its bold words, and its link under it.
+fn prose(id: SharedString, p: &Prose<'static>, cx: &mut Context<Workspace>) -> Div {
+    let bold = HighlightStyle {
+        color: Some(delu::color(Token::Ink)),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    let link = p.link.map(|link| {
+        div().flex().child(
+            Button::link(SharedString::from(format!("{id}-link")))
+                .sized(if crate::delu_mobile::touch_density() {
+                    ButtonSize::SmTouch
+                } else {
+                    ButtonSize::Xs
+                })
+                // a label, not a child: a button with neither label nor glyph is drawn as a square
+                .label(link.label)
+                .px(px(0.))
+                .max_w_full()
+                .whitespace_normal()
+                .underline()
+                .debug_selector(|| "whats-new-link".into())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    crate::editor::link::open(cx, link.url);
+                })),
+        )
+    });
+    let words = (!p.text.is_empty()).then(|| {
+        let text = SharedString::from(p.text.clone());
+        div()
+            .id(id)
+            .role(Role::Label)
+            .aria_label(text.clone())
+            .child(StyledText::new(text).with_highlights(p.bold.iter().map(|r| (r.clone(), bold))))
+    });
+    div().flex().flex_col().children(words).children(link)
+}
+
+/// One version's section.
+fn version(i: usize, r: &'static Release<'static>, cx: &mut Context<Workspace>) -> Div {
+    let ink3 = delu::color(Token::Ink3);
+    let rule = delu::color(Token::Rule);
+    let date = r.date.to_string();
+    let head = heading(
+        ("whats-new-version", i),
+        2,
+        format!("{}, {date}", r.version),
+    )
+    .debug_selector(move || format!("whats-new-version-{i}"))
+    .flex()
+    .flex_wrap()
+    .items_baseline()
+    .gap_x(px(10.))
+    .text_size(px(20.))
+    .line_height(relative(1.3))
+    .font_weight(FontWeight::SEMIBOLD)
+    .child(r.version)
+    .child(
+        div()
+            .font_family(crate::theme::MONO_FONT)
+            .font_weight(FontWeight::NORMAL)
+            .text_size(px(12.))
+            .text_color(ink3)
+            // GPUI lays a box on its lower edge, not its text's: up to the version's baseline
+            .mb(px(2.))
+            .child(date),
+    );
+    let summary = r.summary.as_ref().map(|p| {
+        prose(format!("whats-new-summary-{i}").into(), p, cx)
+            .mt(px(6.))
+            .text_size(px(15.))
+            .line_height(relative(1.5))
+            .text_color(delu::color(Token::Ink2))
+    });
+    let mut section = div()
+        .flex()
+        .flex_col()
+        .when(i > 0, |d| {
+            d.mt(px(32.)).pt(px(28.)).border_t_1().border_color(rule)
+        })
+        .child(head)
+        .children(summary);
+    for (g, group) in r.groups.iter().enumerate() {
+        let name = group.kind.name();
+        section = section.child(
+            heading(("whats-new-group", i * 8 + g), 3, name)
+                .mt(px(28.))
+                .pb(px(6.))
+                .border_b_1()
+                .border_color(rule)
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(ink3)
+                .child(name),
+        );
+        for (e, entry) in group.entries.iter().enumerate() {
+            let at = format!("{i}-{g}-{e}");
+            let title = SharedString::from(entry.title.clone());
+            section = section.child(
+                div()
+                    .mt(px(14.))
+                    .flex()
+                    .flex_col()
+                    .text_size(px(14.))
+                    .line_height(relative(1.45))
+                    .child(
+                        heading(
+                            SharedString::from(format!("whats-new-title-{at}")),
+                            4,
+                            title.clone(),
+                        )
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(delu::color(Token::Ink))
+                        .child(title),
+                    )
+                    .child(
+                        prose(format!("whats-new-body-{at}").into(), &entry.body, cx)
+                            .mt(px(2.))
+                            .text_color(delu::color(Token::Ink2)),
+                    ),
+            );
+        }
+    }
+    let note = r.note.as_ref().map(|p| {
+        prose(format!("whats-new-note-{i}").into(), p, cx)
+            .mt(px(28.))
+            .pt(px(14.))
+            .border_t_1()
+            .border_color(rule)
+            .text_size(px(14.))
+            .line_height(relative(1.45))
+            .text_color(ink3)
+    });
+    section.children(note)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // named, not `*`: gpui's prelude has a `test` of its own
+    use super::{AtStart, about_line, at_start, released};
+    use delu_md::changelog::releases;
 
-    /// The "What's new" bullets of a release notes file.
-    fn whats_new(md: &str) -> Vec<String> {
-        let mut inside = false;
-        let mut out = Vec::new();
-        for l in md.lines() {
-            if let Some(h) = l.strip_prefix("## ") {
-                inside = h.trim() == "What's new";
-                continue;
-            }
-            if inside && let Some(b) = l.strip_prefix("- ") {
-                out.push(b.trim().to_owned())
-            }
+    const FILE: &str = "## 0.3.0 - 2027-03-01\n\nNewest.\n\n\
+        ## 0.2.0 - 2027-02-01\n\nTwo.\n\n\
+        ## 0.1.0 - 2027-01-01\n\nOne.\n";
+
+    #[test]
+    fn a_card_is_only_for_an_update_with_notes() {
+        use AtStart::{Card, Nothing, Record};
+        for (seen, version, noted, want, why) in [
+            ("", "0.2.0", Some("0.2.0"), Record, "a first install"),
+            ("0.2.0", "0.2.0", Some("0.2.0"), Nothing, "the same version"),
+            ("0.1.0", "0.2.0", Some("0.2.0"), Card, "an update"),
+            ("0.1.0", "0.3.0", Some("0.3.0"), Card, "several versions"),
+            ("0.1.0", "0.2.0", None, Record, "no notes at all"),
+            (
+                "0.2.0",
+                "0.2.1",
+                Some("0.2.0"),
+                Record,
+                "a version without notes",
+            ),
+            (
+                "0.1.0",
+                "0.2.1",
+                Some("0.2.0"),
+                Card,
+                "notes only in between",
+            ),
+            ("0.3.0", "0.2.0", Some("0.2.0"), Nothing, "an older version"),
+            (
+                "0.2.0-beta.5",
+                "0.2.0",
+                Some("0.2.0"),
+                Card,
+                "the release after a beta",
+            ),
+            (
+                "by hand",
+                "0.2.0",
+                Some("0.2.0"),
+                Record,
+                "a version that is none",
+            ),
+        ] {
+            assert_eq!(at_start(seen, version, noted), want, "{why}");
         }
-        out
     }
 
     #[test]
-    fn calm_notes_are_gone_and_every_entry_matches_its_release_file() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/releases");
-        for (version, lines) in NOTES {
-            assert!(
-                !["0.1.5", "0.1.14", "0.2.0"].contains(version),
-                "{version} is a Delupad version"
-            );
-            let md = std::fs::read_to_string(dir.join(format!("{version}.md")))
-                .unwrap_or_else(|e| panic!("docs/releases/{version}.md: {e}"));
-            assert_eq!(
-                whats_new(&md),
-                *lines,
-                "{version}: the card must say what docs/releases/{version}.md says"
-            );
-        }
+    fn no_section_newer_than_the_build_is_shown() {
+        let shown: Vec<_> = released(FILE, "0.2.0").map(|r| r.version).collect();
+        assert_eq!(shown, ["0.2.0", "0.1.0"]);
     }
 
     #[test]
-    fn a_version_without_notes_shows_no_card() {
-        assert_eq!(notes_of(&[], "0.1.0"), None);
-        assert_eq!(notes_of(&[("0.1.1", &[])], "0.1.1"), None);
+    fn about_says_the_summary_or_whose_notes_are_the_latest() {
+        let notes: Vec<_> = releases(FILE).collect();
+        assert_eq!(about_line(&notes, "0.2.0").as_deref(), Some("Two."));
         assert_eq!(
-            notes_of(&[("0.1.1", &["Margin notes fade in."])], "0.1.1"),
-            Some(&["Margin notes fade in."][..])
+            about_line(&notes, "0.3.1").as_deref(),
+            Some("This version has no notes. The latest are for 0.3.0.")
         );
-        assert_eq!(notes_of(&[("0.1.1", &["x"])], "0.1.2"), None);
-        // Nothing is compiled in for the running version until a release adds it.
-        assert!(NOTES.iter().all(|(v, _)| *v != "0.2.0"));
-    }
-
-    #[test]
-    fn whats_new_reads_only_its_section() {
-        let md = "# 0.1.1\n\n## What's new\n\n- One.\n- Two.\n\n## Fixed\n\n- Not this.\n";
-        assert_eq!(whats_new(md), ["One.", "Two."]);
+        assert_eq!(about_line(&[], "0.3.1"), None);
     }
 }

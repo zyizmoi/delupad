@@ -66,7 +66,6 @@ impl Store {
             inodes_due: Default::default(),
             writes: Default::default(),
             warnings: vec![],
-            migrated: None,
             batch: Default::default(),
             view: Default::default(),
             v5: self.v5,

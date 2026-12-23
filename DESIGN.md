@@ -514,6 +514,17 @@ Task empties (an empty folder or library) follow this anatomy with one primary b
 
 Anatomy: a `--raised` card (1 px `--rule-2` border, pop shadow, radius 14) at most 720 wide on desktop (640 at medium widths), a bottom sheet with top radius 22 on a phone; centred over a flat scrim, clear of the top bar and status strip. Inside: a mono 11 `--ink-3` "n of 4" eyebrow, the title at 30/750, one line of 16 in `--ink-2`, the screen's live sample preview, then progress dots, Skip (ghost, advances; finishes on the last screen), Back (outline, absent on screen 1) and Begin / Continue / Start writing (primary, autofocus). Controls are 36 with a pointer, 44 on touch, 48 on a phone. Screen 4 reuses Settings' segmented controls, switch, and bundled theme thumbs; every pick writes its Settings preference at once. Motion: the Getting started row of design/motion.md (arrival over `--dur-long` on first run, `--dur-exit` leaving; reduced motion draws it at rest). Layer priority 11, under the consent sheet's 21 (over the toasts' 20); hidden under consent, never dismissed. No new primitive and no gallery page: a composition of the design buttons and controls. Code: `getting_started.rs`. Mockup: [design/mockup-getting-started.html](design/mockup-getting-started.html).
 
+### What's new
+
+After an update, a card at the foot of the sidebar, under the notes list and above the footer: the title "What's new", "See all", a close button, then the bold sentences of the first two entries in that version's release notes, two lines each at most. A raised card with no pear; "See all" is small enough that the title leads (24 high beside the pointer, 44 on touch). In a window under 640 high, or with system text at 150 % or more, the title row stands alone.
+
+- It stays, over restarts, until it is opened or closed. A newer version replaces it. A first install shows none.
+- It never takes the keys, is not announced, and Esc leaves it. Tab reaches "See all" then Close after the notes. A window with no sidebar, or with it hidden, has none.
+- "See all" opens the sheet: the newest five versions, newest first, in a 640 × 640 dialog, a tall bottom sheet on a phone. Settings › About has a "What's new" row with a "Show" button, and the command panel lists it.
+- One card in that place. Highest first: something about the writer's own files, an update waiting for a restart, this card.
+
+Mockup: [design/mockup-whats-new.html](design/mockup-whats-new.html). Code: `changelog.rs`.
+
 ### Other inherited components
 
 Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crate::design` and are defined in `apps/delu-pad/src/design/`. They already draw in Delu colours. Add any new component to the gallery panel (`apps/delu-pad/src/gallery/`, `scripts/components.sh`).

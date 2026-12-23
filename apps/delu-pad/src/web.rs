@@ -363,7 +363,6 @@ fn run() {
             delu_mobile::demo::open(cx);
         } else {
             start(
-                true,
                 false,
                 delu_doc::top_folders::TopFolders::load,
                 local_files::Incoming::default(),
@@ -372,7 +371,6 @@ fn run() {
         }
         #[cfg(not(feature = "dev-seed"))]
         start(
-            true,
             false,
             delu_doc::top_folders::TopFolders::load,
             local_files::Incoming::default(),
