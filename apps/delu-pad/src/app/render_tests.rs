@@ -34,6 +34,7 @@ mod drag;
 
 mod drafts;
 
+mod drag_ink;
 mod drag_layout;
 mod drag_place;
 

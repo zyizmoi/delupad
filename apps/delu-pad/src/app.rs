@@ -3271,10 +3271,6 @@ impl Workspace {
                             .and_then(|ed| ed.update(cx, |e, _| e.take_pending_move()))
                         {
                             let mut moved = moved;
-                            moved.old_md = this
-                                .reader_note(cx)
-                                .map(|(_, md)| md.replace(&moved.new, &moved.old))
-                                .unwrap_or_default();
                             if let (Some(path), Some(b)) =
                                 (this.reader.path.clone(), this.reader.bridge.as_ref())
                             {
@@ -3306,6 +3302,14 @@ impl Workspace {
                                         }
                                     }
                                 }
+                            }
+                            // The note as it was, so an undo finds the marks' old places. The whole
+                            // note written out: only for a move that took a mark with it.
+                            if !moved.marks.is_empty() {
+                                moved.old_md = this
+                                    .reader_note(cx)
+                                    .map(|(_, md)| md.replace(&moved.new, &moved.old))
+                                    .unwrap_or_default();
                             }
                             this.reader.pending_move = Some(moved);
                         }
@@ -5567,6 +5571,8 @@ pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 
 #[cfg(all(test, target_os = "macos"))]
 mod about_update_shots;
+#[cfg(all(test, target_os = "macos"))]
+mod drag_bench;
 #[cfg(all(test, target_os = "macos"))]
 mod offscreen_capture;
 #[cfg(test)]
