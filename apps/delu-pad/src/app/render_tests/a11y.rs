@@ -87,10 +87,10 @@ fn note(cx: &mut VisualTestContext) -> Vec<String> {
 
 /// One node as a screen reader gets it.
 #[derive(Debug, Clone)]
-struct Said {
-    role: Role,
-    name: String,
-    pressable: bool,
+pub(super) struct Said {
+    pub(super) role: Role,
+    pub(super) name: String,
+    pub(super) pressable: bool,
     toggled: Option<Toggled>,
     live: bool,
 }
@@ -98,7 +98,7 @@ struct Said {
 /// The frame's tree, without the nodes a screen reader skips (the unnamed containers). A
 /// container that takes a press, holds nothing and is smaller than the window is kept: that is a
 /// control nobody named (a scrim is the window's size).
-fn said(cx: &mut VisualTestContext) -> Vec<Said> {
+pub(super) fn said(cx: &mut VisualTestContext) -> Vec<Said> {
     let (update, width, height) = cx.update(|window, _| {
         let size = window.viewport_size();
         let scale = window.scale_factor();
@@ -137,7 +137,7 @@ fn said(cx: &mut VisualTestContext) -> Vec<Said> {
 }
 
 /// Opens `size` with a screen reader listening.
-fn listen(cx: &mut VisualTestContext, ws: &Entity<Workspace>, size: (f32, f32)) {
+pub(super) fn listen(cx: &mut VisualTestContext, ws: &Entity<Workspace>, size: (f32, f32)) {
     cx.update(|window, _| window.activate_a11y_for_test());
     draw(cx, ws, size);
     draw(cx, ws, size);
@@ -167,7 +167,7 @@ fn assert_all_named(tree: &[Said]) {
 }
 
 /// The screen reader's press on the node named `name`.
-fn press(cx: &mut VisualTestContext, name: &str) {
+pub(super) fn press(cx: &mut VisualTestContext, name: &str) {
     act(cx, name, AccessibleAction::Click);
 }
 

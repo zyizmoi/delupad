@@ -275,8 +275,8 @@ fn lone_link(s: &str) -> Option<Link<'_>> {
         .map(|(link, _)| link)
 }
 
-/// Takes the marks out of one line: `**bold**`, `` `code` `` and `[text](https://…)`. Every
-/// other character is itself, a mark that never closes included.
+/// Takes the marks out of one line: `**bold**` and `[text](https://…)`. Every other character is
+/// itself, a mark that never closes included.
 fn prose(line: &str) -> Prose<'_> {
     let mut out = Prose::default();
     let mut bold_from = None;
@@ -299,11 +299,6 @@ fn prose(line: &str) -> Prose<'_> {
             rest = after;
             continue;
         }
-        if let Some((code, after)) = rest.strip_prefix('`').and_then(|r| r.split_once('`')) {
-            out.text.push_str(code);
-            rest = after;
-            continue;
-        }
         if let Some((link, after)) = link_at(rest) {
             let sentence_before = out.text.trim_end().ends_with(['.', '!', '?']);
             if sentence_before && matches!(after, "" | ".") {
@@ -311,8 +306,7 @@ fn prose(line: &str) -> Prose<'_> {
                 out.link = Some(link);
                 break;
             }
-            out.text
-                .push_str(&link.label.replace("**", "").replace('`', ""));
+            out.text.push_str(&link.label.replace("**", ""));
             rest = after;
             continue;
         }

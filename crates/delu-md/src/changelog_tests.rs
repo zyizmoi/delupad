@@ -21,7 +21,7 @@ Delu asks **plainer** questions. [What to do](https://example.com/do).
 
 ### Fixed
 
-- **`delu new` makes a Markdown note.**
+- **delu new makes a Markdown note.**
 
 Android is experimental and has no download.
 
@@ -91,7 +91,7 @@ fn what_is_not_in_the_form_is_left_out() {
 
 #[test]
 fn a_mark_that_never_closes_is_itself() {
-    for line in ["2 ** 8 is 256", "a ` alone", "[not](http://plain)", "[open"] {
+    for line in ["2 ** 8 is 256", "a `name`", "[not](http://plain)", "[open"] {
         assert_eq!(prose(line).text, line);
         assert_eq!(prose(line).bold, [] as [Range<usize>; 0]);
     }
@@ -137,7 +137,7 @@ fn the_repositorys_changelog_is_read_whole() {
 
 proptest! {
     #[test]
-    fn no_text_makes_it_panic(text in "\\PC{0,40}|(## 1\\.0\\.0 - 2026-01-0[0-9]\n|### (New|Fixed)\n|- |\\*\\*|`|\\[|\\]\\(https://|\\)|\\.|é| |x|\n){0,60}") {
+    fn no_text_makes_it_panic(text in "\\PC{0,40}|(## 1\\.0\\.0 - 2026-01-0[0-9]\n|### (New|Fixed)\n|- |\\*\\*|\\[|\\]\\(https://|\\)|\\.|é| |x|\n){0,60}") {
         for release in releases(&text) {
             let prose = release
                 .summary
