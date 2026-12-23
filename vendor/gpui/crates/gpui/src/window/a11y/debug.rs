@@ -68,6 +68,12 @@ pub(crate) struct A11yDebug {
 }
 
 impl A11yDebug {
+    /// delu: a11y-names — the last tree sent, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn last_update(&self) -> Option<TreeUpdate> {
+        self.last_tree_update.clone()
+    }
+
     pub(crate) fn capture(
         &mut self,
         update: &TreeUpdate,

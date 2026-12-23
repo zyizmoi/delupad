@@ -8,6 +8,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Added
+
+- **Delu Sync has a way out when it stops for good** (sync is still off in the builds
+  given out). Where the server holds a change or key that none of your devices made,
+  **Start over…** beside Sync now makes a new synced copy from this device's notes.
+  It says first what is deleted and what stays, deletes nothing until you have kept the
+  new recovery key, and the other devices are offered **Add this device again**.
+
 ### Changed
 
 - **Delu Sync knows which device made each change** (sync is still off in the builds
@@ -31,6 +39,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **On a phone, a tap brings the keyboard back.** After Back had hidden it, a tap on the
+  blank page under the text did nothing, and neither did a tap on a diagram. Both bring it
+  back now. A tap that opens a comment, or a note from reading mode, no longer brings the
+  keyboard up over what it opened. Tap commented words once to read the comment and again
+  to write in them.
 - The source builds for Windows again. No Windows version is given out, and this one has not
   been run on Windows.
 - **Restore this version can be undone**, with Undo on its message or with Cmd+Z (Ctrl+Z).
@@ -77,6 +90,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **Screen readers have names to read.** TalkBack on Android had nothing to read in
+  Delupad. Buttons, switches, tabs, menus, sheets and the Undo message now have names,
+  on the desktop too. A note's own words are not read yet; TalkBack says so. With
+  Android's "Time to take action" setting on, the Undo message stays that much longer.
+
+- **Read-only share links, server side.** A sync server built with
+  `crates/delu-sync-server/scripts/build.sh` can keep them. The app cannot make
+  links yet.
 - **Share a note by a read-only link.** With your own server (a sync server built
   with `crates/delu-sync-server/scripts/build.sh`), **Share link…** in a note's
   menu makes a link anyone can read. The link shows your later edits and lasts

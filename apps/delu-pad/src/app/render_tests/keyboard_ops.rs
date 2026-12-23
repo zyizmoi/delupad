@@ -1,14 +1,17 @@
 //! A phone keyboard's calls, in order, on the real editor and the real key field
 //! ([`gpui::ImeSession`]). The sequences were recorded from Gboard on a Pixel 7.
 
-use super::{block_with_text, draw, open_with_text, select_text};
+use super::{
+    block_with_text, caret_point, draw, open_files, open_with_text, select_text, text_block,
+};
 use crate::app::Workspace;
+use crate::delu_reader::marks::Mark;
 use crate::editor::core::{Pos, Selection, TITLE};
 use crate::editor::view::Editor;
 use crate::input::TextField;
 use gpui::{
     Bounds, ElementInputHandler, Entity, EntityInputHandler, ImeOp, ImeOutcome, ImeSession,
-    TestAppContext, VisualTestContext,
+    Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 use std::ops::Range;
 
@@ -694,4 +697,141 @@ fn random_keyboard_calls_on_the_editor(cx: &mut TestAppContext) {
             (text, anchor, caret)
         })
     });
+}
+
+// ---- which taps ask for the keyboard ----
+//
+// A keyboard put away by the system Back comes back only when a tap asks for it, so every tap
+// that leaves a caret to type at has to ask, and no other tap may: an ask outlives its tap and
+// covers whatever the tap opened.
+
+const PHONE: (f32, f32) = (390., 844.);
+
+/// Taps `at` and returns the keyboard requests the tap made.
+fn asks_at(cx: &mut VisualTestContext, ws: &Entity<Workspace>, at: Point<Pixels>) -> u32 {
+    let _ = crate::editor::view::take_keyboard_requests();
+    cx.simulate_click(at, Modifiers::none());
+    draw(cx, ws, PHONE);
+    crate::editor::view::take_keyboard_requests()
+}
+
+/// A point on the first paragraph's text, at byte `offset`.
+fn on_text(ws: &Entity<Workspace>, cx: &mut VisualTestContext, offset: usize) -> Point<Pixels> {
+    let (block, _) = text_block(ws, cx);
+    caret_point(ws, cx, block, offset) + point(px(3.), px(6.))
+}
+
+#[gpui::test]
+fn a_tap_on_a_line_or_on_the_page_under_it_asks_for_the_keyboard(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie\n");
+    draw(cx, &ws, PHONE);
+    let line = on_text(&ws, cx, 2);
+    let under = line + point(px(0.), px(120.));
+    assert_eq!(asks_at(cx, &ws, line), 1, "a line");
+    assert_eq!(
+        asks_at(cx, &ws, under),
+        1,
+        "the empty page under the last line"
+    );
+}
+
+#[gpui::test]
+fn a_tap_on_a_diagram_asks_for_the_keyboard(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\n```mermaid\ngraph TD; A-->B\n```\n");
+    draw(cx, &ws, PHONE);
+    draw(cx, &ws, PHONE);
+    let diagram = cx.debug_bounds("code-diagram").expect("the diagram alone");
+    assert_eq!(
+        asks_at(cx, &ws, diagram.center()),
+        1,
+        "it puts the caret in the code"
+    );
+}
+
+#[gpui::test]
+fn a_tap_that_opens_something_asks_for_no_keyboard(cx: &mut TestAppContext) {
+    let note = |name: &str, body: &str| (name.to_owned(), format!("# {name}\n\n{body}\n"));
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            note(
+                "Parking",
+                "See [[Newsletter]] and [a site](https://example.com).",
+            ),
+            note("Newsletter", "Short bus rides."),
+        ],
+    );
+    let parking = ws.read_with(cx, |w, _| {
+        let entry = w.entries.iter().find(|e| e.title == "Parking");
+        entry.map(|e| e.id.clone()).expect("Parking")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, PHONE);
+    let (block, _) = text_block(&ws, cx);
+    let site = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let text = e.core.text_of(block).expect("its text");
+        text.text.find("a site").expect("the link's words")
+    });
+    let link = on_text(&ws, cx, site + 1);
+    assert_eq!(asks_at(cx, &ws, link), 0, "a link");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
+    // The chip is the one character after "See ".
+    let chip = on_text(&ws, cx, "See ".len());
+    assert_eq!(asks_at(cx, &ws, chip), 0, "a note chip");
+    ws.read_with(cx, |w, _| {
+        assert_ne!(
+            w.current.as_ref(),
+            Some(&parking),
+            "the chip opened its note"
+        );
+    });
+}
+
+#[gpui::test]
+fn commented_words_open_their_card_first_and_take_the_keyboard_second(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie\n");
+    draw(cx, &ws, PHONE);
+    let (block, _) = text_block(&ws, cx);
+    let ed = editor(&ws, cx);
+    let underline = |cx: &mut VisualTestContext| {
+        ed.update(cx, |e, cx| {
+            let mark = Mark {
+                ann: "note".into(),
+                range: 6..11,
+                kind: delu_annot::Kind::Comment,
+                quote: "bravo".into(),
+                at: 0,
+                uncertain: false,
+            };
+            e.margin.by_block.insert(block.0, vec![mark]);
+            cx.notify();
+        });
+        draw(cx, &ws, PHONE);
+    };
+    let open = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.reader.selected.clone());
+    underline(cx);
+    let words = on_text(&ws, cx, 8);
+    assert_eq!(asks_at(cx, &ws, words), 0, "the first tap only opens");
+    assert_eq!(open(cx).as_deref(), Some("note"), "it opened the card");
+    // No card stands behind this underline, so opening it redrew the marks without it.
+    underline(cx);
+    assert_eq!(asks_at(cx, &ws, words), 1, "the second tap writes");
+    assert_eq!(open(cx), None, "the phone's sheet is out of the way");
+}
+
+#[gpui::test]
+fn reading_mode_asks_for_no_keyboard(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie\n");
+    draw(cx, &ws, PHONE);
+    let ed = editor(&ws, cx);
+    ed.update(cx, |e, cx| e.set_read_only(true, cx));
+    draw(cx, &ws, PHONE);
+    let line = on_text(&ws, cx, 2);
+    assert_eq!(asks_at(cx, &ws, line), 0, "a line");
+    assert_eq!(
+        asks_at(cx, &ws, line + point(px(0.), px(120.))),
+        0,
+        "under it"
+    );
 }

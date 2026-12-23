@@ -16,9 +16,6 @@ export class Errors {
     context.on('console', (m) => {
       if (m.type() !== 'error') return;
       const { url } = m.location();
-      // On a busy machine a new browser's first connections are now and then cut. The app cannot do
-      // that, and a file it then lacks fails the flow's own steps; a missing file is a 404 and fails.
-      if (/net::ERR_(SOCKET_NOT_CONNECTED|CONNECTION_RESET)/.test(m.text())) return;
       this.seen.push(`console: ${m.text()} (${url})`);
     });
     context.on('weberror', (e) => this.seen.push(`page error: ${e.error().stack ?? e.error()}`));

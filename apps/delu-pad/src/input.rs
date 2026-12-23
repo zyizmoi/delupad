@@ -1226,13 +1226,23 @@ impl Render for TextField {
             .when(self.ends_outside, |d| {
                 d.on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(TextFieldEvent::PressedOut)))
             })
-            .when(self.masked, |d| {
-                d.role(Role::PasswordInput)
-                    .aria_label(if self.text.is_empty() {
-                        self.placeholder.clone()
-                    } else {
-                        SharedString::from("Key entered")
-                    })
+            // what a screen reader is told; a masked field never says what is in it, nor how long
+            // it is
+            .map(|d| {
+                if self.masked {
+                    d.role(Role::PasswordInput)
+                        .aria_label(if self.text.is_empty() {
+                            self.placeholder.clone()
+                        } else {
+                            SharedString::from("Key entered")
+                        })
+                } else {
+                    d.role(Role::TextInput)
+                        .when(!self.placeholder.is_empty(), |d| {
+                            d.aria_label(self.placeholder.clone())
+                        })
+                        .aria_value(self.text.clone())
+                }
             })
             .key_context("TextField")
             .cursor(CursorStyle::IBeam)

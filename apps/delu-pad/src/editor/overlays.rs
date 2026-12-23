@@ -226,11 +226,32 @@ fn tool(id: impl Into<ElementId>, ic: &str, on: bool) -> Button {
         .child(icon(ic, 18., color::foreground()))
 }
 
+/// What a screen reader calls a swatch: "Light red background", or "No background".
+fn colour_name(colour: Option<&str>, of: &str) -> SharedString {
+    let Some(colour) = colour else {
+        return format!("No {of}").into();
+    };
+    let mut words = colour.replace('-', " ");
+    if let Some(first) = words.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    format!("{words} {of}").into()
+}
+
 /// Color-panel swatch: 26 outer with a 2px ring (blue when selected), 22 inner.
 /// Font swatches and the "none" swatch carry a hairline; filled ones don't.
-fn swatch(id: impl Into<ElementId>, sel: bool, hairline: bool, inner: Div) -> Stateful<Div> {
+fn swatch(
+    id: impl Into<ElementId>,
+    name: SharedString,
+    sel: bool,
+    hairline: bool,
+    inner: Div,
+) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(name)
+        .aria_selected(sel)
         .size(px(26.))
         .rounded(px(4.))
         .border_2()
@@ -1720,7 +1741,14 @@ impl Editor {
             let value = name.map(|n| ColorName(n.to_string()));
             let toggled = if sel && value.is_some() { None } else { value };
             fonts = fonts.child(
-                swatch(("fc", i), sel, true, font_swatch(*hex)).on_mouse_down(
+                swatch(
+                    ("fc", i),
+                    colour_name(*name, "text colour"),
+                    sel,
+                    true,
+                    font_swatch(*hex),
+                )
+                .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |e, _, window, cx| {
                         cx.stop_propagation();
@@ -1743,16 +1771,25 @@ impl Editor {
                 Some(fill) => div().bg(fill),
                 None => none_swatch(),
             };
-            bgs = bgs.child(swatch(("bc", i), sel, name.is_none(), inner).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |e, _, window, cx| {
-                    cx.stop_propagation();
-                    match block {
-                        Some(id) => e.set_block_bg(id, toggled.clone(), window, cx),
-                        None => e.apply_color(None, Some(toggled.clone()), window, cx),
-                    }
-                }),
-            ));
+            bgs = bgs.child(
+                swatch(
+                    ("bc", i),
+                    colour_name(*name, "background"),
+                    sel,
+                    name.is_none(),
+                    inner,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |e, _, window, cx| {
+                        cx.stop_propagation();
+                        match block {
+                            Some(id) => e.set_block_bg(id, toggled.clone(), window, cx),
+                            None => e.apply_color(None, Some(toggled.clone()), window, cx),
+                        }
+                    }),
+                ),
+            );
         }
         let title = color_title;
         Popover::new("color-panel")
@@ -1900,7 +1937,14 @@ impl Editor {
                 name.map(|n| ColorName(n.to_string()))
             };
             fonts = fonts.child(
-                swatch(("cf", i), sel, true, font_swatch(*hex)).on_mouse_down(
+                swatch(
+                    ("cf", i),
+                    colour_name(*name, "text colour"),
+                    sel,
+                    true,
+                    font_swatch(*hex),
+                )
+                .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |e, _, window, cx| {
                         cx.stop_propagation();
@@ -1932,14 +1976,23 @@ impl Editor {
                 Some(col) => div().rounded(px(2.)).border_2().border_color(col),
                 None => none_swatch(),
             };
-            borders = borders.child(swatch(("cb", i), sel, name.is_none(), inner).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |e, _, window, cx| {
-                    cx.stop_propagation();
-                    let v = v.clone();
-                    e.set_callout(block, |_, b, _, _| *b = v, window, cx);
-                }),
-            ));
+            borders = borders.child(
+                swatch(
+                    ("cb", i),
+                    colour_name(*name, "border"),
+                    sel,
+                    name.is_none(),
+                    inner,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |e, _, window, cx| {
+                        cx.stop_propagation();
+                        let v = v.clone();
+                        e.set_callout(block, |_, b, _, _| *b = v, window, cx);
+                    }),
+                ),
+            );
         }
         let mut fills = div().flex().flex_wrap().justify_between().gap_y(px(4.));
         for (i, name) in theme::CALLOUT_BG_COLORS.iter().enumerate() {
@@ -1953,14 +2006,23 @@ impl Editor {
                 Some(col) => div().bg(col),
                 None => none_swatch(),
             };
-            fills = fills.child(swatch(("cg", i), sel, name.is_none(), inner).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |e, _, window, cx| {
-                    cx.stop_propagation();
-                    let v = v.clone();
-                    e.set_callout(block, |bg, _, _, _| *bg = v, window, cx);
-                }),
-            ));
+            fills = fills.child(
+                swatch(
+                    ("cg", i),
+                    colour_name(*name, "background"),
+                    sel,
+                    name.is_none(),
+                    inner,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |e, _, window, cx| {
+                        cx.stop_propagation();
+                        let v = v.clone();
+                        e.set_callout(block, |bg, _, _, _| *bg = v, window, cx);
+                    }),
+                ),
+            );
         }
         let title = color_title;
         let button = |id: &'static str, label: &'static str| {
@@ -2366,6 +2428,11 @@ impl Editor {
                 .sized(ButtonSize::Sm)
                 .editor_icon(ic.to_string())
                 .icon_end("chevron-down")
+                .aria_label(if m == Menu::TurnInto {
+                    "Turn into"
+                } else {
+                    "Align"
+                })
                 .has_popup()
                 .selected(dropdown.as_ref() == Some(&m))
         };
@@ -2481,26 +2548,27 @@ impl Editor {
             .id("tb-format")
             .when(cfg!(test), |d| d.debug_selector(|| "tb-format".into()))
             .flex_none()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |e, _, _, cx| {
-                    cx.stop_propagation();
-                    e.menu = None;
-                    if e.tb_format_open() {
-                        e.tb_format = false;
-                        e.tb_format_block = None;
-                    } else {
-                        e.tb_format = true;
-                        e.tb_format_block = Some(e.core.ordered().0.block);
-                    }
-                    cx.notify();
-                }),
-            )
             .child(
                 Toggle::new("tb-format-toggle")
                     .label("Aa")
                     .pressed(format_open)
-                    .tip_above("Format", None),
+                    .tip_above("Format", None)
+                    // on the toggle, so that a screen reader's press on it opens the group
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |e, _, _, cx| {
+                            cx.stop_propagation();
+                            e.menu = None;
+                            if e.tb_format_open() {
+                                e.tb_format = false;
+                                e.tb_format_block = None;
+                            } else {
+                                e.tb_format = true;
+                                e.tb_format_block = Some(e.core.ordered().0.block);
+                            }
+                            cx.notify();
+                        }),
+                    ),
             );
         let mut bar = Toolbar::new("toolbar")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2940,6 +3008,11 @@ impl Editor {
                 .sized(ButtonSize::Sm)
                 .editor_icon(ic.to_string())
                 .icon_end("chevron-down")
+                .aria_label(if m == Menu::TurnInto {
+                    "Turn into"
+                } else {
+                    "Align"
+                })
                 .has_popup()
                 .selected(dropdown.as_ref() == Some(&m))
         };
@@ -3274,7 +3347,14 @@ impl Editor {
                 None => none_swatch(),
             };
             grid = grid.child(
-                swatch(("cbg", i), sel, name.is_none(), inner).on_mouse_down(
+                swatch(
+                    ("cbg", i),
+                    colour_name(*name, "cell background"),
+                    sel,
+                    name.is_none(),
+                    inner,
+                )
+                .on_mouse_down(
                     MouseButton::Left,
                     set(name.map(|n| ColorName(n.to_string()))),
                 ),

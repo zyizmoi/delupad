@@ -1785,6 +1785,7 @@ fn card(
                     .sized(ButtonSize::Xs)
                     .h(px(26.))
                     .icon("pin-tack")
+                    .aria_label("Pin")
                     .selected(pinned)
                     .on_click(act(Action::Pin, p)),
             ),

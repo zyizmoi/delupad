@@ -24,7 +24,7 @@ The model picker and the price table ship a trimmed snapshot of the [models.dev]
 
 ## Rust dependencies
 
-This table lists 871 packages from `cargo metadata` and their declared licenses, including MPL-2.0. Consult each component's license text for its terms.
+This table lists 868 packages from `cargo metadata` and their declared licenses, including MPL-2.0. Consult each component's license text for its terms.
 
 Run `scripts/licences.sh` to regenerate the table from the full dependency list.
 
@@ -38,12 +38,13 @@ Sparkle 2 (the macOS update framework, MIT) is vendored prebuilt in `vendor/spar
 
 | Package | Version | License |
 |---|---|---|
-| accesskit | 0.24.1 | MIT OR Apache-2.0 |
-| accesskit_atspi_common | 0.19.1 | MIT OR Apache-2.0 |
-| accesskit_consumer | 0.38.0 | MIT OR Apache-2.0 |
-| accesskit_macos | 0.26.3 | MIT OR Apache-2.0 |
-| accesskit_unix | 0.22.1 | MIT OR Apache-2.0 |
-| accesskit_windows | 0.34.0 | MIT OR Apache-2.0 |
+| accesskit | 0.25.2 | MIT OR Apache-2.0 |
+| accesskit_android | 0.10.0 | MIT OR Apache-2.0 |
+| accesskit_atspi_common | 0.21.2 | MIT OR Apache-2.0 |
+| accesskit_consumer | 0.39.3 | MIT OR Apache-2.0 |
+| accesskit_macos | 0.27.3 | MIT OR Apache-2.0 |
+| accesskit_unix | 0.24.2 | MIT OR Apache-2.0 |
+| accesskit_windows | 0.35.3 | MIT OR Apache-2.0 |
 | addr2line | 0.27.1 | Apache-2.0 OR MIT |
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | aead | 0.6.1 | MIT OR Apache-2.0 |
@@ -491,17 +492,13 @@ Sparkle 2 (the macOS update framework, MIT) is vendored prebuilt in `vendor/spar
 | petgraph | 0.8.3 | MIT OR Apache-2.0 |
 | phc | 0.6.1 | Apache-2.0 OR MIT |
 | phf | 0.11.3 | MIT |
-| phf | 0.13.1 | MIT |
 | phf | 0.14.0 | MIT |
 | phf_codegen | 0.11.3 | MIT |
 | phf_codegen | 0.14.0 | MIT |
 | phf_generator | 0.11.3 | MIT |
-| phf_generator | 0.13.1 | MIT |
 | phf_generator | 0.14.0 | MIT |
-| phf_macros | 0.13.1 | MIT |
 | phf_macros | 0.14.0 | MIT |
 | phf_shared | 0.11.3 | MIT |
-| phf_shared | 0.13.1 | MIT |
 | phf_shared | 0.14.0 | MIT |
 | pico-args | 0.5.0 | MIT |
 | pin-project | 1.1.13 | Apache-2.0 OR MIT |

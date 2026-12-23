@@ -1034,6 +1034,13 @@ impl PlatformWindow for AndroidWindowHandle {
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.on_appearance_changed(callback)
     }
+    // delu: a11y-names
+    fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+        self.0.a11y_init(callbacks)
+    }
+    fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        self.0.a11y_tree_update(tree_update)
+    }
     fn draw(&self, scene: &gpui::Scene) {
         self.0.draw(scene)
     }

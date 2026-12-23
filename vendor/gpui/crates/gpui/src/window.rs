@@ -2171,7 +2171,7 @@ impl Window {
             }
             let initial_tree = accesskit::TreeUpdate {
                 nodes: vec![(ROOT_NODE_ID, initial_root_node)],
-                tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
+                tree: Some(accesskit::TreeInfo::new(ROOT_NODE_ID)),
                 tree_id: accesskit::TreeId::ROOT,
                 focus: ROOT_NODE_ID,
             };
@@ -4918,7 +4918,7 @@ impl Window {
                 tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
             };
             // clear the builder state regardless
-            let tree_update = self.a11y.end_frame(frame_info);
+            let tree_update = self.a11y.end_frame(frame_info, &self.next_frame.hitboxes);
 
             if should_send_a11y_update {
                 log::debug!(
@@ -9130,6 +9130,50 @@ impl Window {
     /// See the [accessibility guide](https://gpui.rs/docs/app/accessibility/) for an overview.
     pub fn is_a11y_active(&self) -> bool {
         self.a11y.is_active()
+    }
+
+    /// delu: a11y-names — text being drawn, for the name of the element it is drawn in. Elements
+    /// that draw their own text call this while prepainting; GPUI's text elements already do.
+    pub fn a11y_text(&mut self, text: &str) {
+        if self.a11y.is_active() {
+            self.a11y.nodes.add_text(text);
+        }
+    }
+
+    /// delu: a11y-names — for an element that only draws a switch, a checkbox or a radio: the
+    /// enclosing row that takes the press is told to a screen reader as that control, and as on or
+    /// off. Called while prepainting.
+    pub fn a11y_control(&mut self, role: accesskit::Role, state: accesskit::Toggled) {
+        if self.a11y.is_active() {
+            self.a11y.nodes.set_control(role, state);
+        }
+    }
+
+    /// delu: a11y-names — for tests: switches the accessibility tree on, as a screen reader does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn activate_a11y_for_test(&mut self) {
+        self.a11y.activate_for_test();
+        self.refresh();
+    }
+
+    /// delu: a11y-names — for tests: the tree the last frame sent to the platform.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn a11y_tree_for_test(&self) -> Option<accesskit::TreeUpdate> {
+        self.a11y.last_update_for_test()
+    }
+
+    /// delu: a11y-names — for tests: a screen reader's press on a node.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn a11y_press_for_test(&mut self, node: accesskit::NodeId, cx: &mut App) {
+        self.handle_a11y_action(
+            accesskit::ActionRequest {
+                action: accesskit::Action::Click,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node: node,
+                data: None,
+            },
+            cx,
+        );
     }
 
     /// Debug representation of the last frame's accessibility information.

@@ -46,6 +46,8 @@ pub(crate) enum DeluSheet {
     Recover,
     RemoveDevice,
     DeleteVault,
+    /// What "Start over" deletes and keeps, before anything happens.
+    StartOver,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -93,6 +95,8 @@ pub(crate) struct SyncUi {
     pub(crate) join_phase: JoinPhase,
     pub(crate) recover_phase: RecoverPhase,
     pub(crate) kept_recovery: bool,
+    /// The open recovery-key ceremony is "Start over"'s: its Finish replaces the synced copy.
+    pub(crate) starting_over: bool,
     pub(crate) recovery_text: String,
     pub(crate) manual_code: String,
     pub(crate) pairing_id_text: String,
@@ -308,6 +312,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         join_phase: JoinPhase::Form,
         recover_phase: RecoverPhase::Form,
         kept_recovery: false,
+        starting_over: false,
         recovery_text: String::new(),
         manual_code: String::new(),
         pairing_id_text: String::new(),

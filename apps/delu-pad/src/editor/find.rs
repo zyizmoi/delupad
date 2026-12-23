@@ -654,6 +654,7 @@ impl Editor {
                         Button::ghost("find-close")
                             .sized(ButtonSize::Xs)
                             .icon("x")
+                            .aria_label("Close find")
                             .absolute()
                             .top(px(10.))
                             .right(px(10.))
