@@ -111,6 +111,8 @@ impl Workspace {
         let inner = div()
             .id("outline-sheet")
             .debug_selector(|| "outline-sheet".into())
+            // It leaves the keys in the note: a screen reader is kept to the sheet by this.
+            .a11y_modal()
             .relative()
             .w(px(vw))
             .h(px(sheet_h))

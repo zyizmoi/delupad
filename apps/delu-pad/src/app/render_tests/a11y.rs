@@ -504,6 +504,98 @@ fn a_sheet_takes_what_it_covers_out_of_reach(cx: &mut TestAppContext) {
     assert!(!reads_the_note(&tree), "so is the note");
 }
 
+/// The frame's note node has the focus a screen reader is told of.
+fn the_note_has_the_keys(cx: &mut VisualTestContext) -> bool {
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    note_node(&update).is_some_and(|(id, _)| update.focus == *id)
+}
+
+/// The middle of the note's own node, in the tree's pixels.
+fn middle_of_the_note(cx: &mut VisualTestContext) -> (f64, f64) {
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    let bounds = note_node(&update).and_then(|(_, note)| note.bounds());
+    let bounds = bounds.expect("the note is told, and where it is");
+    ((bounds.x0 + bounds.x1) / 2., (bounds.y0 + bounds.y1) / 2.)
+}
+
+/// What the bar over a selected picture takes of the window: from its first button to its last.
+fn picture_bar(cx: &mut VisualTestContext) -> gpui::accesskit::Rect {
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    let button = |name: &str| {
+        let node = update.nodes.iter().find(|(_, node)| named(node, name));
+        let bounds = node.and_then(|(_, node)| node.bounds());
+        bounds.unwrap_or_else(|| panic!("no button {name:?} on the bar"))
+    };
+    button("Edit caption").union(button("Copy"))
+}
+
+#[gpui::test]
+fn a_bar_over_the_middle_of_the_page_leaves_the_note_that_has_the_keys(cx: &mut TestAppContext) {
+    let lines = |n| "<p>Cities copy the same parking quota.</p>\n".repeat(n);
+    let note = format!(
+        "<title>Parking</title>\n{}<img src=\".assets/map.png\" width=\"100\" \
+         caption=\"the old map\"/>\n{}",
+        lines(14),
+        lines(30),
+    );
+    // the file is no picture; a file there is enough to have a viewer open on it
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Parking.xml".to_owned(), note),
+            (".assets/map.png".to_owned(), "map".to_owned()),
+        ],
+    );
+    listen(cx, &ws, DESK);
+    let (x, y) = middle_of_the_note(cx);
+    press(cx, "the old map");
+    draw(cx, &ws, DESK);
+    // the picture is well down the page: scroll until its bar is across the middle
+    let bar = picture_bar(cx);
+    let scale = cx.update(|window, _| f64::from(window.scale_factor()));
+    let down = ((bar.y0 + bar.y1) / 2. - y) / scale;
+    ws.update(cx, |w, cx| {
+        let editor = w.editor.clone().expect("the note is open");
+        editor.update(cx, |e, cx| {
+            e.page.scroll_by(px(down as f32));
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, DESK);
+    let bar = picture_bar(cx);
+    assert!(
+        bar.x0 < x && x < bar.x1 && bar.y0 < y && y < bar.y1,
+        "the bar is over the middle of the page: {bar:?}, {x} {y}"
+    );
+    assert!(the_note_has_the_keys(cx), "{:#?}", said(cx));
+    assert!(reads_the_note(&said(cx)));
+
+    // the picture viewer takes the keys, so the note under it is out of reach
+    press(cx, "the old map");
+    draw(cx, &ws, DESK);
+    let tree = said(cx);
+    assert!(!reads_the_note(&tree), "{tree:#?}");
+}
+
+#[gpui::test]
+fn the_outline_sheet_keeps_a_reader_off_the_note_that_has_the_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\n## Rules\n\nCities copy the parking quota.\n",
+    );
+    listen(cx, &ws, PHONE);
+    press(cx, "Cities copy the parking quota.");
+    draw(cx, &ws, PHONE);
+    assert!(the_note_has_the_keys(cx));
+    ws.update(cx, |w, cx| w.open_outline_sheet(cx));
+    for _ in 0..3 {
+        draw(cx, &ws, PHONE);
+    }
+    let tree = said(cx);
+    assert!(has(&tree, "Rules"), "the sheet's rows: {tree:#?}");
+    assert!(!reads_the_note(&tree), "{tree:#?}");
+}
+
 #[gpui::test]
 fn the_drawers_controls_are_named_and_the_page_behind_is_out_of_reach(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);

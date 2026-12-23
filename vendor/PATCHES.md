@@ -223,6 +223,7 @@ owner's decision of 2026-12-05 keeps them as local patches for now (see the sync
 | 0196 a11y-nested-nodes | New | `gpui/{window.rs, window/a11y.rs, elements/div.rs}` | Synthetic accessibility nodes can hold nodes of their own, and `a11y_bare` leaves a subtree without made-up buttons: the note page is read from the document, not from what its rows draw. |
 | 0198 a11y-plain-text | New | `gpui/{window.rs, window/a11y.rs, elements/text.rs}` | Drawn text that stands in no control was dropped from the tree, so headings, help text, a dialog's sentences and the sidebar's count were never read. It now gets a static text node, placed and covered like any other. |
 | 0202 ime-backspace | New | `gpui/{platform.rs, input.rs, ime_ops.rs}` | A field can say that Backspace at the caret would act on something other than the text before it (the list "+" or Link just opened). A soft keyboard's delete is then answered with `ImeOutcome::Backspace`, so the platform sends the key and the list closes; applied as an edit (0188 selects first, then deletes) it took the writer's own letter. |
+| 0203 a11y-keys-node | New | `gpui/window/a11y.rs` | The open note is one node as big as the page, and a bar across the page's middle (a picture's toolbar, the selection bar) had it dropped: the screen reader went to the window and read the note again from its name. The node with the keys is no longer judged by what is painted over its centre; a sheet takes the keys, and a modal layer still hides it. |
 
 
 ## Retired patches
