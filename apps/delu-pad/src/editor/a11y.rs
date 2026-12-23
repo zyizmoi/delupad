@@ -10,7 +10,7 @@
 //! place until a reader asks for it to be scrolled into view.
 
 use super::core::{self, Pos, TITLE};
-use super::render::{Item, block_at_path, folded_away, shown_children};
+use super::render::{Item, block_at_path, folded_away, shown_children, shown_in_callout};
 use super::view::Editor;
 use crate::model::*;
 use gpui::accesskit::{Action, Affine, Node, NodeId, Rect, Role, Toggled, Vec2};
@@ -31,6 +31,8 @@ enum Press {
     Caret(BlockId),
     Tick(BlockId),
     Fold(BlockId),
+    /// Folds or opens a toggle callout.
+    Toggle(BlockId),
     /// Scrolls the block into view, the caret left where it is.
     Show(BlockId),
 }
@@ -259,20 +261,36 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
                 out.push(Spoken::new(id, 1, words_node(caption.clone())));
             }
         }
-        BlockKind::Quote | BlockKind::Callout { .. } => {
-            let callout = matches!(b.kind, BlockKind::Callout { .. });
-            let (role, name) = if callout {
-                (Role::Group, "callout")
-            } else {
-                (Role::Blockquote, "quote")
+        BlockKind::Quote => {
+            let mut spoken = Spoken::new(id, 0, labelled(Role::Blockquote, "quote"));
+            walk(&b.children, At { depth: 0, ..at }, &mut spoken.children);
+            out.push(spoken);
+        }
+        BlockKind::Callout { .. } => {
+            let name = match (b.is_toggle(), b.is_folded()) {
+                (false, _) => "callout",
+                (true, false) => "toggle, open",
+                (true, true) => "toggle, folded",
             };
-            let mut spoken = Spoken::new(id, 0, labelled(role, name));
+            let mut spoken = Spoken::new(id, 0, labelled(Role::Group, name));
+            if b.is_toggle() {
+                let turn = if b.is_folded() {
+                    Action::Expand
+                } else {
+                    Action::Collapse
+                };
+                spoken = spoken
+                    .on(Action::Click, Press::Toggle(id))
+                    .on(turn, Press::Toggle(id));
+                spoken.node.set_expanded(!b.is_folded());
+            }
             let inside = At {
                 depth: 0,
-                fixed: at.fixed || callout,
+                fixed: true,
                 ..at
             };
-            walk(shown_children(b), inside, &mut spoken.children);
+            // A folded toggle shows its first line alone, and reads the same.
+            walk(&shown_in_callout(b), inside, &mut spoken.children);
             out.push(spoken);
         }
         BlockKind::Image { caption, .. } => {
@@ -446,6 +464,7 @@ impl Editor {
             }
             Press::Tick(id) => self.press_todo(id, window, cx),
             Press::Fold(id) => self.press_fold(id, window, cx),
+            Press::Toggle(id) => self.press_toggle(id, window, cx),
             Press::Show(id) => {
                 let view = self.page.viewport_bounds();
                 // All of it on screen, or so tall that it fills the screen.

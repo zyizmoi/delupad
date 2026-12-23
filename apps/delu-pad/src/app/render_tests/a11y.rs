@@ -289,6 +289,36 @@ fn a_note_is_read_block_by_block(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_folded_toggle_reads_its_first_line_and_a_press_opens_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\n> [!note]-\n> **Sources**\n>\n> folded words\n",
+    );
+    listen(cx, &ws, DESK);
+    let folded = [
+        r#"Heading "Parking" (title)"#,
+        r#"Heading "Parking" (heading level 1)"#,
+        r#"Group "toggle, folded""#,
+        r#"  Label "Sources""#,
+    ];
+    assert_eq!(note(cx), folded);
+    // the chevron draws no second button for it
+    assert!(!has(&said(cx), "Toggle"));
+
+    press(cx, "toggle, folded");
+    draw(cx, &ws, DESK);
+    let read = note(cx);
+    assert!(
+        read.contains(&r#"Group "toggle, open""#.to_owned()),
+        "{read:#?}"
+    );
+    assert!(
+        read.contains(&r#"  Label "folded words""#.to_owned()),
+        "{read:#?}"
+    );
+}
+
+#[gpui::test]
 fn a_screen_readers_press_ticks_folds_and_places_the_caret(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
         cx,

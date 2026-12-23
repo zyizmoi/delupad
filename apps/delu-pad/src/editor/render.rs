@@ -204,6 +204,24 @@ impl Editor {
         }
     }
 
+    /// A press on a toggle's chevron.
+    pub(super) fn press_toggle(
+        &mut self,
+        id: BlockId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = (self.core.sel, self.core.block_sel);
+        self.core.toggle_callout(id);
+        self.keep_read_only_fold();
+        if selection == (self.core.sel, self.core.block_sel) {
+            self.changed_preserving_viewport(window, cx);
+        } else {
+            // A caret folded away left for the toggle itself.
+            self.changed(window, cx);
+        }
+    }
+
     /// A list item's mark (bullet dot, ordered number, task box). A page-root row reserves the
     /// mark column with a plain spacer and the page element paints this mark at the row's
     /// origin (phase 4).
@@ -496,9 +514,8 @@ impl Editor {
         div()
             .id(("toggle", id.0))
             .debug_selector(|| "toggle-chevron".into())
-            .role(Role::Button)
-            .aria_label("Toggle")
-            .aria_expanded(!folded)
+            // The toggle's node in the note tree says whether it is open, and flips it (a11y.rs).
+            .a11y_bare()
             .flex_none()
             .size(px(24.))
             .mt(top)
@@ -519,15 +536,7 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |e, _, window, cx| {
                     cx.stop_propagation();
-                    let selection = (e.core.sel, e.core.block_sel);
-                    e.core.toggle_callout(id);
-                    e.keep_read_only_fold();
-                    if selection == (e.core.sel, e.core.block_sel) {
-                        e.changed_preserving_viewport(window, cx);
-                    } else {
-                        // A caret folded away left for the toggle itself.
-                        e.changed(window, cx);
-                    }
+                    e.press_toggle(id, window, cx);
                 }),
             )
             .into_any_element()
@@ -646,7 +655,7 @@ impl Editor {
 }
 
 /// What a callout shows inside: all of it, or for a folded toggle its first line alone.
-fn shown_in_callout(b: &Block) -> std::borrow::Cow<'_, [Block]> {
+pub(super) fn shown_in_callout(b: &Block) -> std::borrow::Cow<'_, [Block]> {
     use std::borrow::Cow;
     let Some(first) = b
         .children
