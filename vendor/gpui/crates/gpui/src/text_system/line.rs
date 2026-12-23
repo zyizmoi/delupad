@@ -201,6 +201,8 @@ impl ShapedLine {
             &mut Window,
         ),
     ) -> Result<()> {
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout,
@@ -230,6 +232,8 @@ impl ShapedLine {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<()> {
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout,
@@ -258,6 +262,8 @@ impl ShapedLine {
         window: &mut Window,
         _cx: &mut App,
     ) -> Result<usize> {
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout,
@@ -626,6 +632,8 @@ impl WrappedLine {
             None => self.layout.wrap_width,
         };
 
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,
@@ -663,6 +671,8 @@ impl WrappedLine {
             Some(bounds) => Some(bounds.size.width),
             None => self.layout.wrap_width,
         };
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,
@@ -729,6 +739,8 @@ impl WrappedLine {
             Some(bounds) => Some(bounds.size.width),
             None => self.layout.wrap_width,
         };
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,
@@ -761,6 +773,8 @@ impl WrappedLine {
         cx: &mut App,
     ) -> Result<()> {
         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,
@@ -799,6 +813,8 @@ impl WrappedLine {
             return Ok(());
         }
         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,
@@ -838,6 +854,8 @@ impl WrappedLine {
             return Ok(());
         }
         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,
@@ -903,6 +921,8 @@ impl WrappedLine {
         cx: &mut App,
     ) -> Result<()> {
         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,
@@ -936,6 +956,8 @@ impl WrappedLine {
         _cx: &mut App,
     ) -> Result<()> {
         let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
+        #[cfg(feature = "debug-selectors")]
+        name_painted_text(window, &self.text);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,
@@ -997,6 +1019,73 @@ fn row_step(row_tops: &[Pixels], row_ix: usize, line_height: Pixels) -> Pixels {
     }
 }
 
+/// delu: the text of the line about to be painted, for [`record_painted_line`].
+#[cfg(feature = "debug-selectors")]
+fn name_painted_text(window: &mut Window, text: &SharedString) {
+    if let Some(scope) = window.paint_scope.as_mut() {
+        scope.text = text.clone();
+    }
+}
+
+/// delu: one [`crate::Painted::Text`]: the widest row's width (trailing spaces left out) and
+/// every row's height.
+#[cfg(feature = "debug-selectors")]
+fn record_painted_line(
+    origin: Point<Pixels>,
+    layout: &LineLayout,
+    line_height: Pixels,
+    align: TextAlign,
+    align_width: Option<Pixels>,
+    wrap_boundaries: &[WrapBoundary],
+    window: &mut Window,
+) {
+    let Some(scope) = window.paint_scope.as_mut() else {
+        return;
+    };
+    let text = std::mem::take(&mut scope.text);
+    let source = scope.source.clone();
+    if text.trim().is_empty() {
+        return;
+    }
+    let glyphs: Vec<_> = layout.runs.iter().flat_map(|run| &run.glyphs).collect();
+    let breaks: Vec<usize> = wrap_boundaries
+        .iter()
+        .filter_map(|b| Some(layout.runs.get(b.run_ix)?.glyphs.get(b.glyph_ix)?.index))
+        .collect();
+    let ink = |at: usize| {
+        glyphs.get(at).is_some_and(|glyph| {
+            text.get(glyph.index..)
+                .and_then(|rest| rest.chars().next())
+                .is_some_and(|c| !c.is_whitespace())
+        })
+    };
+    let x = |at: usize| glyphs.get(at).map_or(layout.width, |glyph| glyph.position.x);
+    let mut width = px(0.);
+    let mut first = 0;
+    let ends = breaks
+        .iter()
+        .map(|at| glyphs.partition_point(|glyph| glyph.index < *at))
+        .chain([glyphs.len()]);
+    for end in ends {
+        if let Some(last) = (first..end).rev().find(|&at| ink(at)) {
+            width = width.max(x(last + 1) - x(first));
+        }
+        first = end;
+    }
+    let spare = align_width.unwrap_or(layout.width) - width;
+    let left = origin.x
+        + match align {
+            TextAlign::Left => px(0.),
+            TextAlign::Center => spare / 2.,
+            TextAlign::Right => spare,
+        };
+    let bounds = Bounds::new(
+        point(left, origin.y),
+        size(width, line_height * (breaks.len() + 1) as f32),
+    );
+    window.record_painted(crate::Painted::Text { text, source, breaks }, bounds);
+}
+
 fn paint_line(
     origin: Point<Pixels>,
     layout: &LineLayout,
@@ -1020,6 +1109,11 @@ fn paint_line(
         &mut Window,
     ),
 ) -> Result<usize> {
+    // delu: whole lines only; a window of a note's rows is its own text, not a label.
+    #[cfg(feature = "debug-selectors")]
+    if rows.is_none() && transform.is_none() {
+        record_painted_line(origin, layout, line_height, align, align_width, wrap_boundaries, window);
+    }
     let mut skipped_emoji = 0usize;
     window.paint_layer(|window| {
         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;

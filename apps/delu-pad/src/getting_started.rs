@@ -3147,7 +3147,9 @@ impl Workspace {
                         "A number here would make your case.",
                     )),
             );
-        let demo = div().relative().pb(px(96.)).child(page).child(
+        // the card's room under the draft grows with its words
+        let room = 96. * crate::themes::system_text_scale().max(1.);
+        let demo = div().relative().pb(px(room)).child(page).child(
             div()
                 .absolute()
                 .left(px(if compact { 16. } else { 32. }))
@@ -3275,7 +3277,15 @@ impl Workspace {
                 .line_height(px(21.))
                 .text_color(c(Token::Ink))
                 .child(prefix)
-                .child(mono_chip(&path_text, true)),
+                .child(
+                    mono_chip(&path_text, true)
+                        .flex_shrink_1()
+                        .min_w_0()
+                        .max_w_full()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle(),
+                ),
         );
         if live {
             let mut buttons = div().flex().flex_row().flex_wrap().gap(px(8.));

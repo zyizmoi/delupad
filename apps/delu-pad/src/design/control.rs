@@ -306,7 +306,11 @@ impl RenderOnce for Segmented {
             // at a large system text size the segments stack, as the phone's cadence control does,
             // instead of running off the page
             .when(crate::themes::system_text_scale() > 1.2, |d| {
-                d.flex_col().items_stretch().w_full()
+                // the row's whole width only where the row wraps under its title (a phone):
+                // elsewhere it would run past the page by the title's width
+                let phone =
+                    crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+                d.flex_col().items_stretch().when(phone, |d| d.w_full())
             })
             .p(px(g.seg_pad));
         d.style().refine(&caller);

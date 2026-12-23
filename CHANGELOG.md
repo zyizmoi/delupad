@@ -10,6 +10,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Added
 
+- **A screen reader reads your notes.** VoiceOver, TalkBack and the others now get the title
+  and each paragraph, heading, list item, to-do, quote, callout and code block, in order,
+  and can tick a to-do, open or fold a section and put the caret in a block, and the page
+  scrolls along as you read. Tables are read cell by cell for now, and marks and comments are
+  not read yet.
 - **Delu Sync has a way out when it stops for good** (sync is still off in the builds
   given out). Where the server holds a change or key that none of your devices made,
   **Start over…** beside Sync now makes a new synced copy from this device's notes.
@@ -39,6 +44,12 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   and did nothing.
 
 ### Fixed
+
+- **Nothing runs off the screen in a few more places.** The dialog that removes Delupad's
+  data, the publish password's Save, find and replace on a phone, long folder paths and the
+  sample question in Getting started, and stacked choices in Settings on a tablet at large
+  text. A long title in search, and a font's sample, now end in "…", and "Quick note" no
+  longer breaks inside a word on a narrow phone.
 
 - **A half-typed title no longer renames the file.** The file is renamed once, when you are done
   with the title: press Enter, tap the text, open another note or leave the app. An empty title

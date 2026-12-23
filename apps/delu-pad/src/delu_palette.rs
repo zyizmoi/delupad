@@ -1885,9 +1885,17 @@ impl Workspace {
                             .flex()
                             .map(lay)
                             .whitespace_nowrap()
-                            .child(tight(div()).child(text(title, title_hits)))
+                            .child(
+                                tight(div())
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(text(title, title_hits)),
+                            )
                             .child(
                                 div()
+                                    .flex_none()
                                     .ml(px(ml))
                                     .text_size(px(pm.sub))
                                     .text_color(ink(Token::Ink3))
@@ -1934,7 +1942,9 @@ impl Workspace {
                             div()
                                 .ml(px(ml))
                                 .relative()
-                                .when(!pm.stack, |d| d.top(px(4.)))
+                                .when(!pm.stack, |d| {
+                                    d.top(px(4.)).min_w_0().overflow_hidden().text_ellipsis()
+                                })
                                 .text_size(px(pm.snip))
                                 .when(pm.stack, |d| {
                                     d.line_height(px(pm.snip * 1.4)).whitespace_normal()
@@ -1953,6 +1963,10 @@ impl Workspace {
                     (None, Some(f)) => Some(
                         div()
                             .ml(px(ml))
+                            .min_w_0()
+                            .max_w_full()
+                            .overflow_hidden()
+                            .text_ellipsis()
                             .text_size(px(pm.sub))
                             .text_color(ink(Token::Ink3))
                             .child(f)
@@ -1979,6 +1993,10 @@ impl Workspace {
                             .when(!pm.stack, |d| d.whitespace_nowrap())
                             .child(
                                 tight(div().relative())
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
                                     .child(text(title, title_hits))
                                     .child(
                                         canvas(

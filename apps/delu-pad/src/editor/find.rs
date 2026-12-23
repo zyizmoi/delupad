@@ -610,6 +610,7 @@ impl Editor {
                 div()
                     .mt(px(20.))
                     .flex()
+                    .flex_wrap()
                     .justify_end()
                     .gap(px(8.))
                     .when(replace, |d| {
@@ -629,11 +630,13 @@ impl Editor {
                     .child(next),
             );
         // The popover.
+        let width = f32::from(crate::window_frame::content(window).size.width);
         let el = Popover::new("find-box")
             .absolute()
             .top(px(8.))
             .right(px(16.))
-            .min_w(px(BOX_W))
+            .min_w(px(BOX_W.min(width - 32.)))
+            .max_w(px(width - 32.))
             .cursor(CursorStyle::Arrow)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(super::text::covers_caret(&self.caret_sink))

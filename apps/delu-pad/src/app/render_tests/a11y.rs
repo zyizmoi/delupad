@@ -1,5 +1,5 @@
-//! What a screen reader is told: every control has a name and a role, what a layer covers is out
-//! of reach, and nothing of a key or a note's words is in the tree.
+//! What a screen reader is told: every control has a name and a role, the open note is read block
+//! by block, what a layer covers is out of reach, and no key is in the tree.
 
 use super::ai_page::press_add_key;
 use super::{caret_point, draw, open_with_note, open_with_text, text_block};
@@ -9,7 +9,79 @@ use gpui::{AccessibleAction, Entity, Role, TestAppContext, Toggled, VisualTestCo
 
 const PHONE: (f32, f32) = (390., 844.);
 const DESK: (f32, f32) = (1280., 800.);
-const NOTE: &str = "Parking. Delupad can't read notes aloud yet.";
+/// Words only the open note says.
+const WORDS: &str = "parking quota";
+
+/// One of every block read so far.
+const EVERY: &str = "# Parking
+
+Cities copy the same quota.
+
+## Rules
+
+- first
+    - inner
+- second
+
+1. one
+2. two
+
+- [ ] count spaces
+- [x] walk the street
+
+> quoted words
+
+> [!note]
+> called out
+
+```rust
+fn main() {}
+```
+";
+
+/// What stands under the note, in reading order: one line a node, indented as it nests.
+fn note(cx: &mut VisualTestContext) -> Vec<String> {
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    let node = |id| {
+        let found = update.nodes.iter().find(|(node, _)| *node == id);
+        &found.expect("a child is in the tree").1
+    };
+    fn walk<'a>(
+        parent: &'a gpui::accesskit::Node,
+        depth: usize,
+        node: &impl Fn(gpui::accesskit::NodeId) -> &'a gpui::accesskit::Node,
+        out: &mut Vec<String>,
+    ) {
+        for &id in parent.children() {
+            let child = node(id);
+            if child.role() == Role::GenericContainer {
+                walk(child, depth, node, out);
+                continue;
+            }
+            let name = child.label().or_else(|| child.value()).unwrap_or_default();
+            let mut line = format!("{}{:?} {name:?}", "  ".repeat(depth), child.role());
+            if let Some(called) = child.role_description() {
+                line.push_str(&format!(" ({called})"));
+            }
+            match child.toggled() {
+                Some(Toggled::True) => line.push_str(" [x]"),
+                Some(_) => line.push_str(" [ ]"),
+                None => {}
+            }
+            out.push(line);
+            walk(child, depth + 1, node, out);
+        }
+    }
+    let root = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::Document);
+    let mut out = vec![];
+    if let Some((_, root)) = root {
+        walk(root, 0, &node, &mut out);
+    }
+    out
+}
 
 /// One node as a screen reader gets it.
 #[derive(Debug)]
@@ -79,6 +151,10 @@ fn has(tree: &[Said], name: &str) -> bool {
     tree.iter().any(|node| node.name == name)
 }
 
+fn reads_the_note(tree: &[Said]) -> bool {
+    tree.iter().any(|node| node.name.contains(WORDS))
+}
+
 /// Nothing that can be pressed goes without a name.
 fn assert_all_named(tree: &[Said]) {
     let unnamed: Vec<&Said> = tree
@@ -90,14 +166,19 @@ fn assert_all_named(tree: &[Said]) {
 
 /// The screen reader's press on the node named `name`.
 fn press(cx: &mut VisualTestContext, name: &str) {
+    act(cx, name, AccessibleAction::Click);
+}
+
+/// What a screen reader asks of the node named `name`.
+fn act(cx: &mut VisualTestContext, name: &str, action: AccessibleAction) {
     cx.update(|window, app| {
         let update = window.a11y_tree_for_test().expect("a tree was sent");
         let (id, _) = update
             .nodes
             .iter()
-            .find(|(_, node)| node.label() == Some(name))
+            .find(|(_, node)| node.label().or_else(|| node.value()) == Some(name))
             .unwrap_or_else(|| panic!("no node named {name:?}"));
-        window.a11y_press_for_test(*id, app);
+        window.a11y_act_for_test(*id, action, app);
     });
     cx.run_until_parked();
 }
@@ -136,7 +217,7 @@ fn an_open_menu_is_all_there_is_to_reach(cx: &mut TestAppContext) {
     }
     let tree = said(cx);
     assert_all_named(&tree);
-    assert!(!has(&tree, NOTE), "{tree:#?}");
+    assert!(!reads_the_note(&tree), "{tree:#?}");
     assert!(!has(&tree, "More"), "{tree:#?}");
     // the key hint is not spelled out as part of the name
     assert_eq!(find(&tree, "Find and replace").role, Role::MenuItem);
@@ -175,17 +256,183 @@ fn the_desktops_controls_are_named(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_note_is_one_thing_to_press_and_its_words_are_left_out(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    listen(cx, &ws, PHONE);
-    let tree = said(cx);
-    let note = find(&tree, NOTE);
-    assert_eq!(note.role, Role::Group, "not an edit box");
-    assert!(note.pressable);
-    assert!(
-        !tree.iter().any(|node| node.name.contains("parking quota")),
-        "{tree:#?}"
+fn a_note_is_read_block_by_block(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, EVERY);
+    listen(cx, &ws, DESK);
+    assert_eq!(
+        note(cx),
+        [
+            r#"Heading "Parking" (title)"#,
+            r#"Heading "Parking" (heading level 1)"#,
+            r#"Label "Cities copy the same quota.""#,
+            r#"Heading "Rules" (heading level 2)"#,
+            r#"ListItem "first" (bullet, 1 of 2)"#,
+            r#"ListItem "inner" (bullet, 1 of 1, level 2)"#,
+            r#"ListItem "second" (bullet, 2 of 2)"#,
+            r#"ListItem "one" (item 1, 1 of 2)"#,
+            r#"ListItem "two" (item 2, 2 of 2)"#,
+            r#"CheckBox "count spaces" [ ]"#,
+            r#"CheckBox "walk the street" [x]"#,
+            r#"Blockquote "quote""#,
+            r#"  Label "quoted words""#,
+            r#"Group "callout""#,
+            r#"  Label "called out""#,
+            r#"Label "fn main() {}" (code, Rust)"#,
+        ]
     );
+    let tree = said(cx);
+    assert_all_named(&tree);
+    // the rows draw no button of their own for a number or a box
+    assert!(!has(&tree, "1."), "{tree:#?}");
+    let page = find(&tree, "Note");
+    assert_eq!(page.role, Role::Group, "not an edit box");
+}
+
+#[gpui::test]
+fn a_folded_toggle_reads_its_first_line_and_a_press_opens_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\n> [!note]-\n> **Sources**\n>\n> folded words\n",
+    );
+    listen(cx, &ws, DESK);
+    let folded = [
+        r#"Heading "Parking" (title)"#,
+        r#"Heading "Parking" (heading level 1)"#,
+        r#"Group "toggle, folded""#,
+        r#"  Label "Sources""#,
+    ];
+    assert_eq!(note(cx), folded);
+    // the chevron draws no second button for it
+    assert!(!has(&said(cx), "Toggle"));
+
+    press(cx, "toggle, folded");
+    draw(cx, &ws, DESK);
+    let read = note(cx);
+    assert!(
+        read.contains(&r#"Group "toggle, open""#.to_owned()),
+        "{read:#?}"
+    );
+    assert!(
+        read.contains(&r#"  Label "folded words""#.to_owned()),
+        "{read:#?}"
+    );
+}
+
+#[gpui::test]
+fn a_screen_readers_press_ticks_folds_and_places_the_caret(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\n## Rules\n\nCount the spaces.\n\n- [ ] walk\n",
+    );
+    listen(cx, &ws, DESK);
+
+    press(cx, "walk");
+    draw(cx, &ws, DESK);
+    assert!(note(cx).contains(&r#"CheckBox "walk" [x]"#.to_owned()));
+
+    act(cx, "Rules", AccessibleAction::Collapse);
+    draw(cx, &ws, DESK);
+    let folded = [
+        r#"Heading "Parking" (title)"#,
+        r#"Heading "Parking" (heading level 1)"#,
+        r#"Heading "Rules" (heading level 2, folded)"#,
+    ];
+    assert_eq!(note(cx), folded);
+
+    // a press on a folded block opens it
+    press(cx, "Rules");
+    draw(cx, &ws, DESK);
+    assert!(note(cx).contains(&r#"Label "Count the spaces.""#.to_owned()));
+
+    press(cx, "Count the spaces.");
+    draw(cx, &ws, DESK);
+    let at = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .text_of(e.core.sel.head.block)
+            .map(|text| text.text.clone())
+    });
+    assert_eq!(at.as_deref(), Some("Count the spaces."));
+}
+
+/// Where the node named `name` is in the window.
+fn place(cx: &mut VisualTestContext, name: &str) -> gpui::accesskit::Rect {
+    cx.update(|window, _| {
+        let update = window.a11y_tree_for_test().expect("a tree was sent");
+        // the one node that carries the scroll offset
+        let scrolled = update
+            .nodes
+            .iter()
+            .find_map(|(_, node)| node.transform().copied())
+            .expect("the note's nodes are under a scroll offset");
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label().or_else(|| node.value()) == Some(name))
+            .unwrap_or_else(|| panic!("no node named {name:?}"));
+        let rect = scrolled.transform_rect_bbox(node.bounds().expect("a node has a place"));
+        let scale = f64::from(window.scale_factor());
+        gpui::accesskit::Rect {
+            x0: rect.x0 / scale,
+            y0: rect.y0 / scale,
+            x1: rect.x1 / scale,
+            y1: rect.y1 / scale,
+        }
+    })
+}
+
+#[gpui::test]
+fn a_block_has_its_place_and_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let paragraphs: String = (0..200).map(|i| format!("Paragraph {i}.\n\n")).collect();
+    let (ws, cx) = open_with_text(cx, &format!("# Parking\n\n{paragraphs}"));
+    listen(cx, &ws, DESK);
+    let first = place(cx, "Paragraph 0.");
+    let painted = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let unit = e
+            .core
+            .units()
+            .into_iter()
+            .find(|u| {
+                e.core
+                    .text_of(u.id)
+                    .is_some_and(|t| t.text == "Paragraph 0.")
+            })
+            .expect("the first paragraph");
+        e.block_bounds.borrow()[&unit.id]
+    });
+    assert!(
+        (first.y0 - f64::from(f32::from(painted.top()))).abs() < 1.,
+        "{first:?} {painted:?}"
+    );
+    let second = place(cx, "Paragraph 1.");
+    assert!(second.y0 >= first.y1 - 1., "{first:?} {second:?}");
+    // a paragraph the page has not drawn has a place below the screen
+    let last = place(cx, "Paragraph 199.");
+    assert!(last.y0 > f64::from(DESK.1), "{last:?}");
+
+    // what is on screen already stays where it is
+    act(cx, "Paragraph 0.", AccessibleAction::ScrollIntoView);
+    draw(cx, &ws, DESK);
+    assert_eq!(place(cx, "Paragraph 0."), first);
+
+    act(cx, "Paragraph 199.", AccessibleAction::ScrollIntoView);
+    for _ in 0..4 {
+        draw(cx, &ws, DESK);
+    }
+    let shown = place(cx, "Paragraph 199.");
+    assert!(shown.y0 >= 0. && shown.y1 <= f64::from(DESK.1), "{shown:?}");
+}
+
+#[gpui::test]
+fn no_note_tree_is_built_while_no_screen_reader_is_connected(cx: &mut TestAppContext) {
+    crate::editor::a11y::BUILT.set(0);
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, DESK);
+    draw(cx, &ws, PHONE);
+    assert_eq!(crate::editor::a11y::BUILT.get(), 0);
+    listen(cx, &ws, DESK);
+    assert!(crate::editor::a11y::BUILT.get() > 0);
 }
 
 /// The regions of the window are cached views: a frame that replays one must not drop it.
@@ -217,7 +464,7 @@ fn a_sheet_takes_what_it_covers_out_of_reach(cx: &mut TestAppContext) {
     assert_all_named(&tree);
     assert!(find(&tree, "Close").pressable);
     assert!(!has(&tree, "More"), "the header is under the sheet");
-    assert!(!has(&tree, NOTE), "so is the note");
+    assert!(!reads_the_note(&tree), "so is the note");
 }
 
 #[gpui::test]
@@ -234,7 +481,7 @@ fn the_drawers_controls_are_named_and_the_page_behind_is_out_of_reach(cx: &mut T
     let tree = said(cx);
     assert_all_named(&tree);
     assert!(find(&tree, "Settings").pressable);
-    assert!(!has(&tree, NOTE), "the note is under the drawer");
+    assert!(!reads_the_note(&tree), "the note is under the drawer");
 }
 
 #[gpui::test]
