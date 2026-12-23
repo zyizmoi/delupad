@@ -5163,17 +5163,13 @@ impl Workspace {
                         .flex_none()
                         .flex()
                         .gap(px(8.))
-                        // a browser tab has no file manager to show it in, and Android
-                        // cannot be handed a file:// path (V02-13)
-                        .when(
-                            !cfg!(target_family = "wasm") && !cfg!(target_os = "android"),
-                            |d| {
-                                d.child(
-                                    button(SharedString::from(format!("reveal-{key}")), reveal)
-                                        .on_click(move |_, _, cx| cx.reveal_path(&p)),
-                                )
-                            },
-                        )
+                        // no file manager to show it in on a phone or in a browser
+                        .when(crate::local_folders::paths_readable(), |d| {
+                            d.child(
+                                button(SharedString::from(format!("reveal-{key}")), reveal)
+                                    .on_click(move |_, _, cx| cx.reveal_path(&p)),
+                            )
+                        })
                         // A test run's one top-level folder (`DELU_HOME`) is fixed.
                         // and the only folder stays: a library with none is a dead end
                         .when(

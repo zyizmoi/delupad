@@ -12,17 +12,31 @@ use delu_doc::top_folders::{AddError, RenameError};
 use gpui::{prelude::FluentBuilder, *};
 use std::path::PathBuf;
 
-/// Whether the library's files are the system's: a web build keeps them in browser storage, so
-/// a row menu offers no Show in File Manager and no Copy Path there (QA 48 D1).
-pub(crate) const PATHS_ON_DISK: bool = !cfg!(target_family = "wasm");
-
 /// Whether a library's path means anything to a person. A phone keeps it in the app's private
-/// storage and a browser in its own, so there the library's name stands for it.
-pub(crate) const PATHS_READABLE: bool = !cfg!(any(
-    target_family = "wasm",
-    target_os = "android",
-    target_os = "ios"
-));
+/// storage and a browser in its own: there the library's name stands for it, and no menu,
+/// button or shortcut offers to show it or to copy it.
+pub(crate) fn paths_readable() -> bool {
+    #[cfg(test)]
+    if PATHS_HIDDEN.with(std::cell::Cell::get) {
+        return false;
+    }
+    !cfg!(any(
+        target_family = "wasm",
+        target_os = "android",
+        target_os = "ios"
+    ))
+}
+
+#[cfg(test)]
+thread_local! {
+    static PATHS_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Stands in for a phone or a browser in this test's thread.
+#[cfg(test)]
+pub(crate) fn hide_paths_for_test(on: bool) {
+    PATHS_HIDDEN.with(|hidden| hidden.set(on));
+}
 
 /// "在访达中显示", in the system's words.
 pub(crate) fn show_in_files() -> &'static str {
@@ -660,7 +674,7 @@ impl Workspace {
                             .description(tr("这个文件夹保持原名", "This folder keeps its name")),
                     )
                 })
-                .when(PATHS_ON_DISK, |m| {
+                .when(paths_readable(), |m| {
                     m.child(
                         row("rr-reveal", "folder", show_in_files()).on_click(cx.listener(
                             move |w, _, _, cx| {
@@ -672,7 +686,7 @@ impl Workspace {
                     )
                 })
                 // the top-level folder itself: no path from it to copy
-                .when(PATHS_ON_DISK, |menu| {
+                .when(paths_readable(), |menu| {
                     menu.children(crate::copy_path::items(&m.id, false, cx))
                 })
                 .child(crate::design::MenuSeparator::new());
