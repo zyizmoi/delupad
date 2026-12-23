@@ -438,8 +438,7 @@ mod tests {
     use crate::welcome::{FILES, FOLDER};
 
     fn library() -> PathBuf {
-        let root = crate::vfs::temp_dir().join(format!("welcome-import-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&root).unwrap();
+        let root = crate::test_dir::test_dir("welcome-import");
         Store::open_at(root.clone()).unwrap();
         root
     }
@@ -541,7 +540,6 @@ mod tests {
         assert!(tops.iter().all(|e| e.meta.top_order.is_some()) && tops[0].id == b);
         check(&root, &a);
         check(&root, &b);
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// 撤销 sends the whole import to the 回收站 as one step, and 重做 brings it back.
@@ -567,7 +565,6 @@ mod tests {
         s.apply_file_history(&changes, true).unwrap();
         assert!(s.list().iter().any(|e| e.id == a));
         check(&root, &a);
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// A file of a removed kind sitting in the library is just a file: the import neither
@@ -579,7 +576,6 @@ mod tests {
         let mut s = Store::open_at(root.clone()).unwrap();
         s.import_welcome(FILES, FOLDER).unwrap();
         assert_eq!(crate::vfs::read(root.join("old.xml")).unwrap(), b"<doc/>");
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// The tutorial alone: one note and its picture in the welcome folder, and a second
@@ -609,7 +605,6 @@ mod tests {
             root.join(".assets").join("harbour-bench.png").fs_is_file(),
             "the tour's picture came with it"
         );
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// "Open the tutorial" in a library that already imported the welcome notes puts the
@@ -633,7 +628,6 @@ mod tests {
             1,
             "one welcome folder"
         );
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// A folder merely named `Delupad Welcome` is the user's own: the tour is
@@ -681,7 +675,6 @@ mod tests {
             tour,
             "a second import finds the tour in the numbered folder"
         );
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// A note with the tour's title outside our welcome folder is the user's
@@ -718,7 +711,6 @@ mod tests {
             tour,
             "a second import finds the tour, not the user's note"
         );
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// A picture of the user's own under the tour picture's name is never
@@ -763,6 +755,5 @@ mod tests {
             bundled,
             "the tour shows its own picture, not the user's"
         );
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 }

@@ -193,8 +193,7 @@ mod tests {
 
     #[test]
     fn a_files_identity_follows_it_through_a_rename() {
-        let dir = std::env::temp_dir().join(format!("delu-identity-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::test_dir("delu-identity");
         let (a, b, c) = (dir.join("a.md"), dir.join("b.md"), dir.join("c.md"));
         crate::vfs::write(&a, b"one").unwrap();
         crate::vfs::write(&c, b"one").unwrap();
@@ -204,7 +203,6 @@ mod tests {
         crate::vfs::rename(&a, &b).unwrap();
         assert_eq!(crate::vfs::file_identity(&b), before);
         assert_eq!(crate::vfs::file_identity(&a), None);
-        crate::vfs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -242,7 +240,7 @@ mod tests {
 
     #[test]
     fn the_table_reads_back_and_ignores_what_it_does_not_know() {
-        let dir = std::env::temp_dir().join(format!("delu-fileids-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::test_dir("delu-fileids");
         let p = file(&dir, "dev1");
         let mut files = BTreeMap::new();
         files.insert(

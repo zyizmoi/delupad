@@ -411,7 +411,6 @@ fn delu_removing_one_notes_line_leaves_the_others() {
         walk.check(&format!("{} stays", path(stays)));
         walk.toggle_line(gone, stays, "pulls_against");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -461,6 +460,5 @@ fn delu_cards_say_what_the_headers_say_through_any_walk() {
             }
             walk.check(&step);
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

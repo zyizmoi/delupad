@@ -122,10 +122,8 @@ fn cases() -> Vec<Case> {
     out
 }
 
-fn open(tag: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("fdl-matrix-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir");
+fn open(tag: &str, bytes: &[u8]) -> (Store, String, PathBuf) {
+    let dir = delu_doc::test_dir::test_dir(&format!("fdl-matrix-{tag}"));
     std::fs::write(dir.join("Note.md"), bytes).expect("write sample");
     let mut s = Store::open_at(dir.clone()).expect("open");
     let id = s
@@ -140,7 +138,7 @@ fn open(tag: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf) {
         .expect("listed")
         .id;
     let file = s.file_path(&id).expect("file path");
-    (s, id, file, dir)
+    (s, id, file)
 }
 
 /// One library holding every note of a test (`<tag>.md`, one per case).
@@ -152,15 +150,12 @@ fn open(tag: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf) {
 /// and saves; see `REAL_SAVE_EVERY` for which saves reach the disk.
 struct Matrix {
     store: Store,
-    dir: PathBuf,
     ids: std::collections::HashMap<String, String>,
 }
 
 impl Matrix {
     fn open(name: &str, all: &[Case]) -> Self {
-        let dir = std::env::temp_dir().join(format!("fdl-matrix-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
+        let dir = delu_doc::test_dir::test_dir(&format!("fdl-matrix-{name}"));
         for case in all {
             std::fs::write(dir.join(format!("{}.md", case.tag)), &case.bytes)
                 .expect("write sample");
@@ -176,7 +171,7 @@ impl Matrix {
             })
             .collect::<std::collections::HashMap<_, _>>();
         assert_eq!(ids.len(), all.len(), "every case is listed as a note");
-        Self { store, dir, ids }
+        Self { store, ids }
     }
 
     /// The case's note id and file.
@@ -184,10 +179,6 @@ impl Matrix {
         let id = self.ids.get(&case.tag).expect("case listed").clone();
         let file = self.store.file_path(&id).expect("file path");
         (id, file)
-    }
-
-    fn cleanup(self) {
-        cleanup(self.store, &self.dir);
     }
 }
 
@@ -235,11 +226,6 @@ fn mtime(p: &Path) -> SystemTime {
     std::fs::metadata(p)
         .and_then(|m| m.modified())
         .expect("mtime")
-}
-
-fn cleanup(s: Store, dir: &Path) {
-    drop(s);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Undo everything the core recorded; returns when the stack is empty.
@@ -324,7 +310,6 @@ where
             ));
         }
     }
-    lib.cleanup();
     eprintln!(
         "{op_name}: {ran} applicable cases, {} failures",
         fails.len()
@@ -370,7 +355,6 @@ fn no_edit_save_is_byte_identical() {
             Err(e) => fails.push(format!("{}: {e}", case.tag)),
         }
     }
-    lib.cleanup();
     eprintln!("no_edit: {} cases, {} failures", all.len(), fails.len());
     assert!(
         fails.is_empty(),
@@ -587,7 +571,7 @@ fn type_in_math_block_keeps_neighbour() {
                 src = src.replace('\n', "\r\n");
             }
             let tag = format!("math-type-{gap_name}-{}", if crlf { "crlf" } else { "lf" });
-            let (mut s, id, file, dir) = open(&tag, src.as_bytes());
+            let (mut s, id, file) = open(&tag, src.as_bytes());
             let doc = s.load_for_edit(&id, false).expect("load");
             let math = doc.blocks[1].id;
             let len = doc.blocks[1].text.len();
@@ -599,7 +583,7 @@ fn type_in_math_block_keeps_neighbour() {
             undo_all(&mut core);
             s.save_editor(&id, &core.doc).expect("undo save");
             let restored = read(&file);
-            cleanup(s, &dir);
+            drop(s);
             assert_eq!(restored, src.as_bytes(), "{tag}: undo did not restore");
             assert!(
                 saved.contains(&format!("# Head A{eol}")) && saved.contains("$x^2$ EDITED"),
@@ -668,7 +652,7 @@ fn no_case_needs_the_refusal() {
 #[test]
 fn lone_cr_becomes_lf_and_nothing_else() {
     let bytes = b"# Head A\rPara text here.\r";
-    let (mut s, id, file, dir) = open("lonecr", bytes);
+    let (mut s, id, file) = open("lonecr", bytes);
     let doc = s.load_for_edit(&id, false).expect("load");
     let para = doc
         .blocks
@@ -687,7 +671,7 @@ fn lone_cr_becomes_lf_and_nothing_else() {
     core.insert_text(TYPED);
     s.save_editor(&id, &core.doc).expect("save");
     let saved = read(&file);
-    cleanup(s, &dir);
+    drop(s);
     assert_eq!(
         saved, b"# Head A\nPara text here. EDITED\n",
         "lone CRs become LF; every other byte stays"
@@ -736,7 +720,7 @@ fn large_notes_move_two_edits_and_sort_keep_untouched_bytes() {
 
         // Move block 10 near the end; undo restores the first file exactly.
         {
-            let (mut s, id, file, dir) = open(&format!("big{n}-move"), &bytes);
+            let (mut s, id, file) = open(&format!("big{n}-move"), &bytes);
             let doc = s.load_for_edit(&id, false).expect("load");
             let mut core = Core::new(doc);
             let moved = core.doc.blocks[10].id;
@@ -755,12 +739,12 @@ fn large_notes_move_two_edits_and_sort_keep_untouched_bytes() {
             undo_all_big(&mut core);
             s.save_editor(&id, &core.doc).expect("undo save");
             assert_eq!(read(&file), bytes, "n={n}: undo did not restore after move");
-            cleanup(s, &dir);
+            drop(s);
         }
 
         // Two distant edits in one save.
         {
-            let (mut s, id, file, dir) = open(&format!("big{n}-two"), &bytes);
+            let (mut s, id, file) = open(&format!("big{n}-two"), &bytes);
             let doc = s.load_for_edit(&id, false).expect("load");
             let mut core = Core::new(doc);
             for bi in [10usize, n - 10] {
@@ -783,13 +767,13 @@ fn large_notes_move_two_edits_and_sort_keep_untouched_bytes() {
                 "n={n}: untouched emphasis rewritten"
             );
             assert_eq!(saved.matches("__strong").count(), n - 2, "n={n}");
-            cleanup(s, &dir);
+            drop(s);
         }
         // Undo before any save restores the first file byte for byte. (After
         // an intermediate save the edited blocks are already canonicalised
         // on disk; their source style is gone — as in the two-block matrix.)
         {
-            let (mut s, id, file, dir) = open(&format!("big{n}-two-undo"), &bytes);
+            let (mut s, id, file) = open(&format!("big{n}-two-undo"), &bytes);
             let doc = s.load_for_edit(&id, false).expect("load");
             let mut core = Core::new(doc);
             for bi in [10usize, n - 10] {
@@ -804,12 +788,12 @@ fn large_notes_move_two_edits_and_sort_keep_untouched_bytes() {
                 bytes,
                 "n={n}: undo did not restore after edits"
             );
-            cleanup(s, &dir);
+            drop(s);
         }
 
         // Sort (reverse) a section of 200 blocks by moving them one by one.
         {
-            let (mut s, id, file, dir) = open(&format!("big{n}-sort"), &bytes);
+            let (mut s, id, file) = open(&format!("big{n}-sort"), &bytes);
             let doc = s.load_for_edit(&id, false).expect("load");
             let mut core = Core::new(doc);
             let initial = core.doc.clone();
@@ -844,7 +828,7 @@ fn large_notes_move_two_edits_and_sort_keep_untouched_bytes() {
                 );
             }
             assert_eq!(restored, bytes, "n={n}: undo did not restore after sort");
-            cleanup(s, &dir);
+            drop(s);
         }
     }
 }
@@ -857,7 +841,7 @@ fn large_note_all_equal_paragraphs_type_one() {
         s.push_str("Same paragraph.\n\n");
     }
     let bytes = s.into_bytes();
-    let (mut store, id, file, dir) = open("big-equal", &bytes);
+    let (mut store, id, file) = open("big-equal", &bytes);
     let doc = store.load_for_edit(&id, false).expect("load");
     let mut core = Core::new(doc);
     let b = &core.doc.blocks[1_000];
@@ -874,7 +858,7 @@ fn large_note_all_equal_paragraphs_type_one() {
         bytes,
         "undo did not restore the all-equal note"
     );
-    cleanup(store, &dir);
+    drop(store);
 }
 
 #[test]
@@ -883,7 +867,7 @@ fn large_note_many_duplicates_move_keeps_bytes() {
     let texts = ["Alpha _a_.", "Beta __b__.", "Gamma.", "Delta.", "Epsilon."];
     let paras: Vec<String> = (0..n).map(|i| texts[i % texts.len()].to_string()).collect();
     let bytes = join_paras(&paras);
-    let (mut s, id, file, dir) = open("big-dup", &bytes);
+    let (mut s, id, file) = open("big-dup", &bytes);
     let doc = s.load_for_edit(&id, false).expect("load");
     let mut core = Core::new(doc);
     let moved = core.doc.blocks[10].id;
@@ -903,7 +887,7 @@ fn large_note_many_duplicates_move_keeps_bytes() {
         bytes,
         "undo did not restore the duplicates note"
     );
-    cleanup(s, &dir);
+    drop(s);
 }
 
 /// H1: deleting the paragraph between a list and tab-indented code. The
@@ -914,7 +898,7 @@ fn large_note_many_duplicates_move_keeps_bytes() {
 #[test]
 fn tabs_note_delete_paragraph_saves() {
     let bytes = b"- outer\n\nPara after.\n\n\tindented code\n\nLast para.\n";
-    let (mut s, id, file, dir) = open("tabs-delete", bytes);
+    let (mut s, id, file) = open("tabs-delete", bytes);
     let doc = s.load_for_edit(&id, false).expect("load");
     let para = doc
         .blocks
@@ -927,7 +911,7 @@ fn tabs_note_delete_paragraph_saves() {
     s.save_editor(&id, &core.doc)
         .expect("deleting the paragraph must save");
     let saved = read(&file);
-    cleanup(s, &dir);
+    drop(s);
     assert_eq!(
         saved, b"- outer\n\n&#9;indented code\n\nLast para.\n",
         "only the absorbed neighbour is rewritten, in the form that keeps its meaning"
@@ -951,7 +935,7 @@ fn large_note_save_time() {
         let bytes = src.as_bytes();
         // Typing one letter in the first paragraph.
         {
-            let (mut s, id, _file, dir) = open(&format!("large-type{paras}"), bytes);
+            let (mut s, id, _file) = open(&format!("large-type{paras}"), bytes);
             let doc = s.load_for_edit(&id, false).expect("load");
             let mut core = Core::new(doc);
             let first = core.doc.blocks[1].id;
@@ -971,11 +955,11 @@ fn large_note_save_time() {
                 times[times.len() / 2],
                 times
             );
-            cleanup(s, &dir);
+            drop(s);
         }
         // Moving block 10 near the end.
         {
-            let (mut s, id, _file, dir) = open(&format!("large-move{paras}"), bytes);
+            let (mut s, id, _file) = open(&format!("large-move{paras}"), bytes);
             let doc = s.load_for_edit(&id, false).expect("load");
             let mut core = Core::new(doc);
             let moved = core.doc.blocks[10].id;
@@ -994,7 +978,7 @@ fn large_note_save_time() {
                 times[times.len() / 2],
                 times
             );
-            cleanup(s, &dir);
+            drop(s);
         }
     }
 }

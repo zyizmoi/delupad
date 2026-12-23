@@ -5,9 +5,9 @@
 //! of divergent heads resolves every path the hashes can decide, listing
 //! the rest for content merge by the planner.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use delu_crypt::{ChangeRef, KeyRecord, hex_decode};
+use delu_crypt::{HistoryRoot, KeyRecord, hex_decode};
 
 use crate::manifest::{DeltaManifest, ManifestEntry, RosterEntry, SnapshotManifest};
 use crate::rotation::signed_its_wrap_key;
@@ -29,9 +29,6 @@ pub struct GraphManifest {
     pub signer: [u8; 16],
     /// SHA-256 of its envelope.
     pub hash: [u8; 32],
-    /// Whether what it says is taken ([`judge`]). One that does not count
-    /// still holds its place in the graph and says nothing.
-    pub counted: bool,
 }
 
 impl GraphManifest {
@@ -46,7 +43,6 @@ impl GraphManifest {
             delta: None,
             signer: [0; 16],
             hash: [0; 32],
-            counted: true,
         }
     }
 
@@ -61,21 +57,6 @@ impl GraphManifest {
             delta: Some(delta),
             signer: [0; 16],
             hash: [0; 32],
-            counted: true,
-        }
-    }
-
-    /// Drops what it says, keeping who signed it and what it builds on.
-    pub(crate) fn strip(&mut self) {
-        if let Some(snapshot) = &mut self.snapshot {
-            snapshot.files.clear();
-            snapshot.roster.clear();
-            snapshot.extra.clear();
-        }
-        if let Some(delta) = &mut self.delta {
-            delta.upserts.clear();
-            delta.deletes.clear();
-            delta.extra.clear();
         }
     }
 
@@ -90,7 +71,7 @@ impl GraphManifest {
     }
 
     /// The hash it names `parent` by.
-    fn parent_hash(&self, parent: &str) -> Option<[u8; 32]> {
+    pub(crate) fn parent_hash(&self, parent: &str) -> Option<[u8; 32]> {
         let hashes = match (&self.snapshot, &self.delta) {
             (Some(snapshot), _) => &snapshot.parent_hashes,
             (None, Some(delta)) => &delta.parent_hashes,
@@ -100,205 +81,127 @@ impl GraphManifest {
     }
 }
 
-/// What the key records a device believes say about who a change counts from.
+/// Where the history of the newest key starts: the root its record names,
+/// which every device folds from once it holds that key (§7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryStart {
+    /// The key epoch of the history.
+    pub epoch: u16,
+    /// The root's id and the hash of its envelope.
+    pub root: HistoryRoot,
+    /// The fingerprint of the device that signed the record, and so the root.
+    pub signer: [u8; 16],
+}
+
+impl HistoryStart {
+    /// Whether `node` is the root the record names: a whole copy, in the bytes
+    /// named, signed by the device that made the removal.
+    pub(crate) fn names(&self, node: &GraphManifest) -> bool {
+        node.hash == self.root.hash && node.signer == self.signer && node.snapshot.is_some()
+    }
+}
+
+/// What the key records a device believes say: where the history starts and
+/// which devices were removed.
 ///
 /// ```
 /// use delu_sync::graph::KeyTrust;
-/// assert!(KeyTrust::default().members.is_empty());
+/// assert!(KeyTrust::default().removed.is_empty());
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyTrust {
-    /// The epoch of the record `members` is from; 0 with none.
-    pub members_epoch: u16,
-    /// The devices the newest record handed its key to, and its signer.
-    pub members: BTreeSet<[u8; 16]>,
-    /// For each removed device, the epoch of the record that removed it and
-    /// the last changes of its that record names.
-    pub removals: BTreeMap<[u8; 16], (u16, Vec<ChangeRef>)>,
+    /// Every device a record removed.
+    pub removed: BTreeSet<[u8; 16]>,
+    /// Where the history of the newest record starts; `None` before any
+    /// removal.
+    pub history: Option<HistoryStart>,
 }
 
 impl KeyTrust {
-    /// Takes what a believed record says. A later record's word on a device
-    /// replaces an earlier one's.
+    /// Takes what a believed record says.
     pub fn take(&mut self, record: &KeyRecord) {
         let epoch = record.epoch();
-        if epoch >= self.members_epoch {
-            self.members_epoch = epoch;
-            self.members = record.members().collect();
+        if self.history.is_none_or(|start| epoch >= start.epoch) {
+            self.history = Some(HistoryStart {
+                epoch,
+                root: *record.root(),
+                signer: record.signer(),
+            });
         }
-        for gone in record.removed() {
-            let held = self.removals.entry(*gone).or_default();
-            if epoch >= held.0 {
-                let named = record.tips().iter().filter(|tip| tip.signer == *gone);
-                *held = (epoch, named.copied().collect());
-            }
-        }
+        self.removed.extend(record.removed());
     }
 }
 
-/// Who a change counts from (§7.2 "Who a change counts from").
-#[derive(Debug, Clone, Copy)]
-pub struct CountRule<'a> {
-    /// The newest key epoch this device holds.
-    pub epoch: u16,
-    /// Every device known to have been removed.
-    pub removed: &'a BTreeSet<[u8; 16]>,
-    /// What the key records say.
-    pub trust: &'a KeyTrust,
+/// The most manifests a walk of the history reads before it gives up: past it the
+/// device takes the new history as one it has not seen, which keeps both.
+pub(crate) const MAX_WALKED: usize = 20_000;
+
+/// Whether a new history was made from one holding every head this device had
+/// synced (§7.2 "Has seen"): followed from the root's parents, each named by id
+/// and hash. The caller reads each manifest asked for; a link that cannot be
+/// followed leaves its heads unreached.
+#[derive(Debug)]
+pub(crate) struct SeenWalk {
+    /// The synced heads not reached yet.
+    wanted: BTreeMap<String, [u8; 32]>,
+    queue: VecDeque<(String, [u8; 32])>,
+    asked: BTreeSet<(String, [u8; 32])>,
+    /// Nothing was synced, so there is nothing to have seen.
+    nothing: bool,
 }
 
-/// Marks which manifests count. The one place that decides it (§7.2 "What a
-/// removal takes back").
-///
-/// A device the newest record handed its key to is taken at its word. A removed
-/// device's manifest counts only if it was there at the removal: one of its own
-/// changes named in the record is it, or builds on it through parents named by
-/// hash. Anyone else's counts if it is sealed under the newest key, which a
-/// removed device never had: a device that has not heard of a removal yet goes
-/// on sealing under the old one, and it is in the record.
-pub fn judge(graph: &mut BTreeMap<String, GraphManifest>, rule: CountRule<'_>) {
-    let mut vouched: BTreeSet<String> = BTreeSet::new();
-    for tip in rule.trust.removals.values().flat_map(|(_, tips)| tips) {
-        let id = tip.blob_id.to_string();
-        if !graph
-            .get(&id)
-            .is_some_and(|node| node.hash == tip.hash && node.signer == tip.signer)
-        {
-            continue;
-        }
-        let mut built_on = built_on(graph, [id.clone()]);
-        built_on.insert(id);
-        vouched.extend(
-            built_on
-                .into_iter()
-                .filter(|id| graph.get(id).is_some_and(|node| node.signer == tip.signer)),
-        );
-    }
-    let members = &rule.trust.members;
-    for (id, node) in graph.iter_mut() {
-        node.counted = if members.contains(&node.signer) {
-            true
-        } else if rule.removed.contains(&node.signer) {
-            vouched.contains(id)
-        } else {
-            node.epoch >= rule.epoch || members.is_empty()
+impl SeenWalk {
+    pub(crate) fn new(root: &GraphManifest, synced: &[(String, [u8; 32])]) -> Self {
+        let mut walk = Self {
+            wanted: synced.iter().cloned().collect(),
+            queue: VecDeque::new(),
+            asked: BTreeSet::new(),
+            nothing: synced.is_empty(),
         };
+        walk.follow(root);
+        walk
     }
-    refuse_summaries(graph, rule);
-}
 
-/// A device that had not heard of a removal writes a snapshot from all it
-/// holds, what the removed device did afterwards included, deletions and all.
-/// So a snapshot sealed before a removal does not count once it builds on a
-/// change that removal refuses. The deltas under it still do, and its writer
-/// sends its own work again when it hears.
-fn refuse_summaries(graph: &mut BTreeMap<String, GraphManifest>, rule: CountRule<'_>) {
-    // The refused changes of removed devices, with the epoch that removed each.
-    let refused: BTreeMap<&String, u16> = graph
-        .iter()
-        .filter(|(_, node)| !node.counted && rule.removed.contains(&node.signer))
-        .map(|(id, node)| {
-            let removed = rule.trust.removals.get(&node.signer);
-            (id, removed.map_or(rule.epoch, |(epoch, _)| *epoch))
-        })
-        .collect();
-    let Some(newest) = refused.values().copied().max() else {
-        return;
-    };
-    let stale: Vec<String> = graph
-        .iter()
-        .filter(|(_, node)| node.counted && node.snapshot.is_some() && node.epoch < newest)
-        .filter(|(id, node)| {
-            built_on(graph, [(*id).clone()])
-                .iter()
-                .any(|below| refused.get(below).is_some_and(|epoch| *epoch > node.epoch))
-        })
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in stale {
-        if let Some(node) = graph.get_mut(&id) {
-            node.counted = false;
-        }
-    }
-}
-
-/// The manifests `from` build on, following only parents that are what they
-/// were named as.
-fn built_on(
-    graph: &BTreeMap<String, GraphManifest>,
-    from: impl IntoIterator<Item = String>,
-) -> BTreeSet<String> {
-    let mut below = BTreeSet::new();
-    let mut stack: Vec<String> = from.into_iter().collect();
-    while let Some(id) = stack.pop() {
-        let Some(node) = graph.get(&id) else { continue };
+    fn follow(&mut self, node: &GraphManifest) {
         for parent in &node.parents {
-            let named = node.parent_hash(parent);
-            if graph.get(parent).is_some_and(|p| named == Some(p.hash))
-                && below.insert(parent.clone())
-            {
-                stack.push(parent.clone());
+            let Some(named) = node.parent_hash(parent) else {
+                continue;
+            };
+            if self.wanted.get(parent) == Some(&named) {
+                self.wanted.remove(parent);
+            }
+            if self.asked.insert((parent.clone(), named)) {
+                self.queue.push_back((parent.clone(), named));
             }
         }
     }
-    below
-}
 
-/// The last counted changes of each of `signers`: theirs that no other change
-/// of theirs builds on. A removal names these, and with them everything those
-/// devices had sent.
-#[must_use]
-pub fn tips_of(
-    graph: &BTreeMap<String, GraphManifest>,
-    signers: &BTreeSet<[u8; 16]>,
-) -> BTreeSet<ChangeRef> {
-    let mut tips = BTreeSet::new();
-    for signer in signers {
-        let theirs: Vec<&String> = graph
-            .iter()
-            .filter(|(_, node)| node.counted && node.signer == *signer)
-            .map(|(id, _)| id)
-            .collect();
-        let below = built_on(graph, theirs.iter().map(|id| (*id).clone()));
-        tips.extend(
-            theirs
-                .into_iter()
-                .filter(|id| !below.contains(*id))
-                .filter_map(|id| {
-                    Some(ChangeRef {
-                        signer: *signer,
-                        blob_id: id.parse().ok()?,
-                        hash: graph.get(id)?.hash,
-                    })
-                }),
-        );
+    /// The next manifest to read, with the hash it was named by.
+    pub(crate) fn ask(&mut self) -> Option<(String, [u8; 32])> {
+        if self.wanted.is_empty() || self.asked.len() > MAX_WALKED {
+            return None;
+        }
+        self.queue.pop_front()
     }
-    tips
-}
 
-/// The manifests a fold reads: those that count and everything they, or
-/// `targets`, build on. One that does not count and nothing stands on is left
-/// out, so it is never a head to publish on.
-fn scheduled<'g>(
-    graph: &'g BTreeMap<String, GraphManifest>,
-    targets: &[String],
-) -> BTreeSet<&'g str> {
-    let mut live = BTreeSet::new();
-    let mut stack: Vec<&str> = graph
-        .iter()
-        .filter(|(_, node)| node.counted)
-        .map(|(id, _)| id.as_str())
-        .chain(targets.iter().map(String::as_str))
-        .collect();
-    while let Some(id) = stack.pop() {
-        let Some((id, node)) = graph.get_key_value(id) else {
-            continue;
-        };
-        if live.insert(id.as_str()) {
-            stack.extend(node.parents.iter().map(String::as_str));
+    /// Takes the manifest asked for. One that is not what it was named as
+    /// leads nowhere.
+    pub(crate) fn read(&mut self, named: [u8; 32], node: &GraphManifest) {
+        if node.hash == named {
+            self.follow(node);
         }
     }
-    live
+
+    /// Whether every synced head was reached.
+    pub(crate) fn seen(&self) -> bool {
+        !self.nothing && self.wanted.is_empty()
+    }
+
+    /// Every manifest the walk was led to: once it has run out without
+    /// reaching every head, all the new history was made from.
+    pub(crate) fn reached(&self) -> BTreeSet<String> {
+        self.asked.iter().map(|(id, _)| id.clone()).collect()
+    }
 }
 
 /// Why a fold failed.
@@ -353,15 +256,10 @@ fn entry_map_eq(a: &BTreeMap<String, ManifestEntry>, b: &BTreeMap<String, Manife
 /// reachability, not replay order, so a snapshot whose parents were
 /// pruned locally is satisfied by the snapshot itself and never fails
 /// the fold for a missing parent. A delta naming an absent parent is
-/// still [`GraphError::MissingParent`], and so is a snapshot that does not
-/// count.
-fn topo_order(
-    graph: &BTreeMap<String, GraphManifest>,
-    live: &BTreeSet<&str>,
-) -> Result<Vec<String>, GraphError> {
-    let nodes = || graph.iter().filter(|(id, _)| live.contains(id.as_str()));
-    for (_, node) in nodes() {
-        if node.snapshot.is_some() && node.counted {
+/// still [`GraphError::MissingParent`].
+fn topo_order(graph: &BTreeMap<String, GraphManifest>) -> Result<Vec<String>, GraphError> {
+    for node in graph.values() {
+        if node.snapshot.is_some() {
             continue;
         }
         for parent in &node.parents {
@@ -372,7 +270,7 @@ fn topo_order(
     }
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut indegree: HashMap<&str, usize> = HashMap::new();
-    for (id, node) in nodes() {
+    for (id, node) in graph {
         // Only parents present in the graph schedule this node; a
         // snapshot's pruned parents are satisfied by the snapshot.
         let present: Vec<&String> = node
@@ -411,7 +309,7 @@ fn topo_order(
         }
         order.push(id);
     }
-    if order.len() != live.len() {
+    if order.len() != graph.len() {
         return Err(GraphError::Cycle);
     }
     Ok(order)
@@ -538,13 +436,13 @@ fn snapshots_for(
             return Err(GraphError::MissingParent(target.clone()));
         }
     }
-    let order = topo_order(graph, &scheduled(graph, targets))?;
+    let order = topo_order(graph)?;
     let last_use = last_use_map(graph, &order);
     let target_set: BTreeSet<&str> = targets.iter().map(String::as_str).collect();
     let mut memo: BTreeMap<String, NodeSnap> = BTreeMap::new();
     for (index, id) in order.iter().enumerate() {
         let Some(node) = graph.get(id) else { continue };
-        let snap = if let Some(snapshot) = node.snapshot.as_ref().filter(|_| node.counted) {
+        let snap = if let Some(snapshot) = node.snapshot.as_ref() {
             NodeSnap {
                 files: snapshot.files.clone(),
                 roster: snapshot.roster.clone(),
@@ -552,7 +450,7 @@ fn snapshots_for(
                 since_snapshot: 0,
                 extra: snapshot.extra.clone(),
             }
-        } else if node.snapshot.is_some() || node.delta.is_some() {
+        } else if node.delta.is_some() {
             // Parents are taken in id order, never as listed (RC5/RM8):
             // the entry-merge folds pairwise in that order against the
             // one common ancestor of all parents, and a path both sides
@@ -568,8 +466,7 @@ fn snapshots_for(
                 n if n > 1 => merge_parent_snap(graph, &memo, node, &parents_sorted)?,
                 _ => NodeSnap::empty(),
             };
-            // One that does not count passes its parents' state on.
-            if let Some(delta) = node.delta.as_ref().filter(|_| node.counted) {
+            if let Some(delta) = node.delta.as_ref() {
                 for (path, entry) in &delta.upserts {
                     base.files.insert(path.clone(), entry.clone());
                 }
@@ -689,7 +586,7 @@ fn last_use_map(
     let mut last_use: HashMap<String, usize> = HashMap::new();
     for (index, id) in order.iter().enumerate() {
         let Some(node) = graph.get(id) else { continue };
-        if node.snapshot.is_some() && node.counted {
+        if node.snapshot.is_some() {
             continue;
         }
         let mut parents_sorted = node.parents.clone();
@@ -716,16 +613,14 @@ fn last_use_map(
 /// # Errors
 /// [`GraphError::MissingParent`] or [`GraphError::Cycle`].
 pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, GraphError> {
-    let live = scheduled(graph, &[]);
     let named_as_parent: BTreeSet<&str> = graph
-        .iter()
-        .filter(|(id, _)| live.contains(id.as_str()))
-        .flat_map(|(_, n)| n.parents.iter().map(String::as_str))
+        .values()
+        .flat_map(|n| n.parents.iter().map(String::as_str))
         .collect();
-    let heads: Vec<String> = live
-        .iter()
-        .filter(|id| !named_as_parent.contains(*id))
-        .map(|id| (*id).to_string())
+    let heads: Vec<String> = graph
+        .keys()
+        .filter(|id| !named_as_parent.contains(id.as_str()))
+        .cloned()
         .collect();
     // Bounded fold (RC6): compute only head snapshots (plus the common
     // ancestor for the entry-merge), evicting everything else by last
@@ -903,12 +798,22 @@ pub fn entry_merge_snapshot(
     graph: &BTreeMap<String, GraphManifest>,
     parents: &[String],
 ) -> Result<BTreeMap<String, ManifestEntry>, GraphError> {
+    join_heads(graph, parents).map(|(files, _)| files)
+}
+
+/// What [`entry_merge_snapshot`] computes, with the parents it holds every
+/// change of: a parent that changed a path otherwise than one before it lost
+/// that change.
+pub(crate) fn join_heads(
+    graph: &BTreeMap<String, GraphManifest>,
+    parents: &[String],
+) -> Result<(BTreeMap<String, ManifestEntry>, Vec<String>), GraphError> {
     let mut sorted = parents.to_vec();
     sorted.sort();
     sorted.dedup();
     match sorted.len() {
-        0 => Ok(BTreeMap::new()),
-        1 => snapshot_at(graph, &sorted[0]),
+        0 => Ok((BTreeMap::new(), sorted)),
+        1 => Ok((snapshot_at(graph, &sorted[0])?, sorted)),
         _ => {
             let anc = settled_ancestor(graph, common_ancestor(graph, &sorted), &sorted)?;
             let mut targets = sorted.clone();
@@ -926,13 +831,18 @@ pub fn entry_merge_snapshot(
             let mut acc = snaps
                 .get(&sorted[0])
                 .map_or_else(BTreeMap::new, |s| s.files.clone());
+            let mut whole = vec![sorted[0].clone()];
             for parent in &sorted[1..] {
                 let parent_files = snaps
                     .get(parent)
                     .map_or_else(BTreeMap::new, |s| s.files.clone());
-                acc = merge_head_entries(&base_files, &acc, &parent_files).files;
+                let merged = merge_head_entries(&base_files, &acc, &parent_files);
+                if merged.conflicts.is_empty() {
+                    whole.push(parent.clone());
+                }
+                acc = merged.files;
             }
-            Ok(acc)
+            Ok((acc, whole))
         }
     }
 }
@@ -991,6 +901,91 @@ mod tests {
             deletes: deletes.iter().map(|p| (*p).to_string()).collect(),
             extra: serde_json::Map::new(),
         })
+    }
+
+    /// `node` under the hash `own`, naming each parent by the hash given.
+    fn linked(mut node: GraphManifest, own: u8, parents: &[(&str, u8)]) -> GraphManifest {
+        let hashes: BTreeMap<String, String> = parents
+            .iter()
+            .map(|(id, hash)| ((*id).to_string(), delu_crypt::hex_encode(&[*hash; 32])))
+            .collect();
+        node.hash = [own; 32];
+        node.parents = hashes.keys().cloned().collect();
+        if let Some(snapshot) = &mut node.snapshot {
+            snapshot.parent_hashes = hashes;
+        } else if let Some(delta) = &mut node.delta {
+            delta.parent_hashes = hashes;
+        }
+        node
+    }
+
+    /// Follows `root` over what `served` holds, for a device that had synced
+    /// `synced`.
+    fn walked(
+        root: &GraphManifest,
+        synced: &[(&str, u8)],
+        served: &BTreeMap<&str, GraphManifest>,
+    ) -> bool {
+        let synced: Vec<(String, [u8; 32])> = synced
+            .iter()
+            .map(|(id, hash)| ((*id).to_string(), [*hash; 32]))
+            .collect();
+        let mut walk = SeenWalk::new(root, &synced);
+        while let Some((id, named)) = walk.ask() {
+            if let Some(node) = served.get(id.as_str()) {
+                walk.read(named, node);
+            }
+        }
+        walk.seen()
+    }
+
+    #[test]
+    fn a_new_history_has_seen_only_what_its_links_reach() {
+        // x, then y, then the root.
+        let y = linked(delta(2, &[], &[], &[]), 2, &[("x", 1)]);
+        let root = linked(snap(3, &[]), 3, &[("y", 2)]);
+        let served = BTreeMap::from([("y", y.clone())]);
+        assert!(walked(&root, &[("x", 1)], &served));
+        // Its own parent needs no read.
+        assert!(walked(&root, &[("y", 2)], &BTreeMap::new()));
+        // Missing, so what is below it is not reached.
+        assert!(!walked(&root, &[("x", 1)], &BTreeMap::new()));
+        // Other bytes under the same id.
+        let other = linked(delta(2, &[], &[], &[]), 9, &[("x", 1)]);
+        assert!(!walked(&root, &[("x", 1)], &BTreeMap::from([("y", other)])));
+        // A link naming other bytes than were synced.
+        let bent = linked(delta(2, &[], &[], &[]), 2, &[("x", 7)]);
+        assert!(!walked(&root, &[("x", 1)], &BTreeMap::from([("y", bent)])));
+        // Every head, or not seen.
+        assert!(!walked(&root, &[("x", 1), ("z", 4)], &served));
+        // Nothing synced is nothing seen.
+        assert!(!walked(&root, &[], &served));
+    }
+
+    #[test]
+    fn a_root_is_only_the_copy_its_record_names() {
+        let mut root = snap(1, &[]);
+        root.hash = [3; 32];
+        root.signer = [5; 16];
+        let start = HistoryStart {
+            epoch: 2,
+            root: HistoryRoot {
+                blob_id: delu_crypt::BlobId::from_bytes([1; 16]),
+                hash: [3; 32],
+            },
+            signer: [5; 16],
+        };
+        assert!(start.names(&root));
+        let mut signed_by_another = root.clone();
+        signed_by_another.signer = [6; 16];
+        assert!(!start.names(&signed_by_another));
+        let mut other_bytes = root.clone();
+        other_bytes.hash = [4; 32];
+        assert!(!start.names(&other_bytes));
+        let mut a_change = delta(1, &[], &[], &[]);
+        a_change.hash = root.hash;
+        a_change.signer = root.signer;
+        assert!(!start.names(&a_change));
     }
 
     #[test]
@@ -1092,118 +1087,5 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(fold(&cyclic), Err(GraphError::Cycle));
-    }
-
-    const ANN: [u8; 16] = [1; 16];
-    const GONE: [u8; 16] = [2; 16];
-
-    fn blob(n: u8) -> String {
-        delu_crypt::BlobId::from_bytes([n; 16]).to_string()
-    }
-
-    /// A delta `n` by `signer` under `epoch`, writing `<n>.md`, that names its
-    /// parents by their hashes.
-    fn signed(
-        graph: &mut BTreeMap<String, GraphManifest>,
-        n: u8,
-        signer: [u8; 16],
-        epoch: u16,
-        parents: &[u8],
-    ) {
-        let ids: Vec<String> = parents.iter().map(|p| blob(*p)).collect();
-        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let file = format!("{n}.md");
-        let mut node =
-            delta(i64::from(n), &ids, &[(&file, "h")], &[]).signed(signer, [n; 32], epoch);
-        if let Some(delta) = node.delta.as_mut() {
-            for parent in parents {
-                delta
-                    .parent_hashes
-                    .insert(blob(*parent), delu_crypt::hex_encode(&[*parent; 32]));
-            }
-        }
-        graph.insert(blob(n), node);
-    }
-
-    fn files(graph: &BTreeMap<String, GraphManifest>) -> Vec<String> {
-        fold(graph).unwrap().files.into_keys().collect()
-    }
-
-    fn after_removal(graph: &mut BTreeMap<String, GraphManifest>, tips: &BTreeSet<ChangeRef>) {
-        let trust = KeyTrust {
-            members_epoch: 2,
-            members: BTreeSet::from([ANN]),
-            removals: BTreeMap::from([(GONE, (2, tips.iter().copied().collect()))]),
-        };
-        judge(
-            graph,
-            CountRule {
-                epoch: 2,
-                removed: &BTreeSet::from([GONE]),
-                trust: &trust,
-            },
-        );
-    }
-
-    #[test]
-    fn a_removed_devices_change_counts_only_up_to_the_named_ones() {
-        let mut graph = BTreeMap::new();
-        signed(&mut graph, 1, ANN, 1, &[]);
-        signed(&mut graph, 2, GONE, 1, &[1]);
-        signed(&mut graph, 3, ANN, 1, &[2]);
-        signed(&mut graph, 4, GONE, 1, &[3]);
-        let tips = tips_of(&graph, &BTreeSet::from([GONE]));
-        assert_eq!(
-            tips.len(),
-            1,
-            "its newest is enough: it builds on the other"
-        );
-        // Written after the removal and passed on, under the old key.
-        signed(&mut graph, 5, GONE, 1, &[4]);
-        signed(&mut graph, 6, GONE, 2, &[4]);
-        after_removal(&mut graph, &tips);
-        assert_eq!(files(&graph), ["1.md", "2.md", "3.md", "4.md"]);
-        assert_eq!(fold(&graph).unwrap().heads, [blob(4)]);
-    }
-
-    #[test]
-    fn a_change_that_does_not_count_keeps_its_place_and_says_nothing() {
-        let mut graph = BTreeMap::new();
-        signed(&mut graph, 1, ANN, 1, &[]);
-        signed(&mut graph, 2, GONE, 1, &[1]);
-        // A device that has not heard builds on it, under the old key.
-        signed(&mut graph, 3, ANN, 1, &[2]);
-        after_removal(&mut graph, &BTreeSet::new());
-        assert_eq!(files(&graph), ["1.md", "3.md"]);
-    }
-
-    #[test]
-    fn a_change_from_a_device_the_key_never_reached_does_not_count() {
-        let mut graph = BTreeMap::new();
-        signed(&mut graph, 1, ANN, 1, &[]);
-        signed(&mut graph, 2, [9; 16], 1, &[1]);
-        signed(&mut graph, 3, [9; 16], 2, &[1]);
-        after_removal(&mut graph, &BTreeSet::new());
-        assert_eq!(files(&graph), ["1.md", "3.md"]);
-    }
-
-    #[test]
-    fn other_bytes_under_a_named_change_bring_nothing_with_them() {
-        let mut graph = BTreeMap::new();
-        signed(&mut graph, 1, GONE, 1, &[]);
-        signed(&mut graph, 2, GONE, 1, &[1]);
-        let tips = tips_of(&graph, &BTreeSet::from([GONE]));
-        // The removed device signs something else under the first id.
-        let mut other = graph[&blob(1)].clone();
-        other.hash = [99; 32];
-        graph.insert(blob(1), other);
-        after_removal(&mut graph, &tips);
-        assert_eq!(files(&graph), ["2.md"]);
-        // And under the named id itself: nothing of it counts.
-        let mut other = graph[&blob(2)].clone();
-        other.hash = [98; 32];
-        graph.insert(blob(2), other);
-        after_removal(&mut graph, &tips);
-        assert_eq!(files(&graph), Vec::<String>::new());
     }
 }

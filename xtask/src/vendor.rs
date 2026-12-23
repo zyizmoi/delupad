@@ -1004,11 +1004,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("vendor-sync-test-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+        delu_doc::test_dir::test_dir(&format!("vendor-sync-test-{name}"))
     }
 
     const SERIES: &[&str] = &[
@@ -1094,7 +1090,6 @@ mod tests {
                 "0085-names.patch"
             ]
         );
-        fs::remove_dir_all(&d).unwrap();
     }
 
     /// A tree with upstream, patches 0010 (line 2) and 0030 (line 18), then edits.
@@ -1137,7 +1132,6 @@ mod tests {
         git(&d, &["apply", "0020.patch"]).unwrap();
         git(&d, &["apply", "0030.patch"]).unwrap();
         assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), want);
-        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -1151,7 +1145,6 @@ mod tests {
             )
             .unwrap()
         );
-        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -1159,7 +1152,6 @@ mod tests {
         let d = tree("overlap", &[(18, "line 18 edited")]);
         let e = diff_at(&d, 20).unwrap_err().to_string();
         assert!(e.contains("0030-eighteen.patch"), "{e}");
-        fs::remove_dir_all(&d).unwrap();
     }
 
     /// Run by `outer_repository_in_env_is_left_alone` with a hook's environment.
@@ -1168,7 +1160,6 @@ mod tests {
     fn in_hook_env() {
         let d = tree("hook", &[(10, "line 10 edited")]);
         assert!(diff_at(&d, 20).unwrap().contains("+line 10 edited"));
-        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -1198,6 +1189,5 @@ mod tests {
             + &String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success() && log.contains("1 passed"), "{log}");
         assert!(before == snapshot(), "the outer repository changed");
-        fs::remove_dir_all(&outer).unwrap();
     }
 }

@@ -1300,7 +1300,7 @@ pub(crate) mod tests {
             core.dismiss_passage(&a, &b, made, 25).unwrap();
         };
         for passage_first in [true, false] {
-            let (dir, mut core) = library();
+            let (_, mut core) = library();
             if passage_first {
                 passage(&mut core);
                 propose(&mut core, EdgeType::Supports);
@@ -1319,7 +1319,6 @@ pub(crate) mod tests {
                 1,
                 "the passage stays hidden"
             );
-            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -1392,7 +1391,6 @@ pub(crate) mod tests {
         assert_eq!(core.cards("Essay.md", true), []);
         assert_eq!(drawn(&core), [] as [EdgeType; 0]);
         assert_eq!(essay(&dir), ESSAY, "the old record writes no note");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// How many notes Delu has found something between the essay and.
@@ -1428,7 +1426,6 @@ pub(crate) mod tests {
             1,
             "and it is in the list"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1448,7 +1445,6 @@ pub(crate) mod tests {
         );
         core.undo_pick(&done.undo, 40).unwrap();
         assert_eq!(essay(&dir), ESSAY);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A hand-edited note: CRLF line ends, a YAML comment, other keys around the new one, no
@@ -1475,7 +1471,6 @@ pub(crate) mod tests {
         assert!(after.ends_with("in the city."), "no newline was invented");
         core.undo_pick(&done.undo, 40).unwrap();
         assert_eq!(essay(&dir), text);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1490,7 +1485,6 @@ pub(crate) mod tests {
         assert_eq!(err.0, "Could not save. Nothing changed.");
         assert!(!dir.join("Essay.md").exists());
         assert_eq!(std::fs::read_to_string(&log).unwrap(), before);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Review H2: the traces are the decision log on disk — missing or
@@ -1512,7 +1506,6 @@ pub(crate) mod tests {
             Some(true),
             "results on disk are traces"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1538,7 +1531,6 @@ pub(crate) mod tests {
                 .edge(&edge)
                 .is_none_or(|e| e.status != Status::Dismissed)
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1553,7 +1545,6 @@ pub(crate) mod tests {
         .unwrap();
         build(&mut core, None);
         assert_eq!(found(&core), 0, "withdrawn silently");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1601,7 +1592,6 @@ pub(crate) mod tests {
             2,
             "the second session starts from the cached vectors"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1671,7 +1661,6 @@ pub(crate) mod tests {
         assert!(core.needs_update(&["New.md".into()], &[]));
         assert!(core.needs_update(&[], &["N1.md".into()]));
         assert!(!core.needs_update(&[], &["never-existed.md".into()]));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// QA 31: a sidebar rename tells nobody; the graph kept the old name and showed "0 connections" for the note
@@ -1715,7 +1704,6 @@ pub(crate) mod tests {
         );
         core.install(BuildJob::new(spec).run());
         assert!(!core.connections("A.md").is_empty());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A note renamed in the sidebar keeps its links though no text names the new name: the graph on screen carries the
@@ -1749,7 +1737,6 @@ pub(crate) mod tests {
         core.moved(&[("Folder B.md".into(), "B.md".into())]);
         build(&mut core, None);
         assert_eq!(core.connections("B.md").len(), before);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1799,7 +1786,6 @@ pub(crate) mod tests {
         );
         assert!(core.ready(), "and the graph is back as it was");
         assert_eq!(core.note_count(), 8);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Slice C: a live "Not related" between two passages is a `Dismissed` event on the
@@ -1858,7 +1844,6 @@ pub(crate) mod tests {
         );
         assert_eq!(*by, delu_graph::Actor::User);
         assert_eq!(*at, 42);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Slice D: a live "Not related" sticks by passage basis — same passages stay
@@ -1918,7 +1903,6 @@ pub(crate) mod tests {
             live_hit_dismissed(&a, &b, query, hit, &snap),
             "only an unrelated paragraph changed: the basis is untouched, still dismissed"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Slice C: live query runs only once the similarity index exists, returns the
@@ -1926,7 +1910,7 @@ pub(crate) mod tests {
     /// excluded note itself.
     #[test]
     fn delu_live_query_ranks_passages_once_similarity_is_built() {
-        let (dir, mut core) = library();
+        let (_, mut core) = library();
         let emb: Arc<dyn Embedder> = Arc::new(delu_embed::HashingEmbedder::new(64));
         let (essay, lots) = (
             NoteKey::new("Essay.md").unwrap(),
@@ -1958,7 +1942,6 @@ pub(crate) mod tests {
             passage,
             "bytes point at the passage"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn rss_kb() -> u64 {
@@ -2091,7 +2074,6 @@ pub(crate) mod tests {
                 (held - before) / 1024
             );
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn sample_ref(note: &str, hash: u64) -> delu_graph::IdeaRef {
@@ -2115,7 +2097,7 @@ pub(crate) mod tests {
     /// scoped refs seed the map; and a rename carries in-memory refs to the new path.
     #[test]
     fn idea_refs_seed_from_the_log_and_follow_a_rename() {
-        let (dir, mut core) = library();
+        let (_, mut core) = library();
         let (a, b) = (
             NoteKey::new("Essay.md").unwrap(),
             NoteKey::new("Lots.md").unwrap(),
@@ -2172,6 +2154,5 @@ pub(crate) mod tests {
             "Essays/Essay.md",
             "ref note rewritten"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -475,7 +475,7 @@ mod tests {
     #[test]
     /// 豆包 / WorkBuddy: a copy of pictures alone also hands the first picture over; with text, none.
     fn picture_only_copies_hand_the_picture_over() {
-        let dir = std::env::temp_dir().join(format!("clip-pic-{}", std::process::id()));
+        let dir = crate::test_dir::test_dir("clip-pic");
         std::fs::create_dir_all(dir.join(".assets")).unwrap();
         std::fs::write(dir.join(".assets/a.png"), b"\x89PNG\r\n\x1a\nrest").unwrap();
         let img = |src: &str| {
@@ -500,12 +500,11 @@ mod tests {
         assert!(picture_only(&[img(".assets/a.png"), Block::text("words")], &dir).is_none());
         assert!(picture_only(&[img(".assets/missing.png")], &dir).is_none());
         assert!(picture_only(&[], &dir).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn library_images_inline_as_data() {
-        let d = crate::vfs::temp_dir().join(format!("fdl-clip-{}", uuid::Uuid::new_v4()));
+        let d = crate::test_dir::test_dir("fdl-clip");
         std::fs::create_dir_all(d.join(".assets")).unwrap();
         std::fs::write(d.join(".assets/a.png"), b"\x89PNG\r\n\x1a\nrest").unwrap();
         std::fs::write(d.join(".assets/b.svg"), b"<svg/>").unwrap();
@@ -532,7 +531,6 @@ mod tests {
             !html.contains("file:") && !html.contains("big.png"),
             "{html}"
         );
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

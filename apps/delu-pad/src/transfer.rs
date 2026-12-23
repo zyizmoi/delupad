@@ -2287,8 +2287,7 @@ mod tests {
 
     #[test]
     fn importing_many_small_notes_preserves_the_tree() {
-        let tmp =
-            delu_doc::vfs::temp_dir().join(format!("delu-many-notes-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::test_dir::test_dir("delu-many-notes");
         let source = tmp.join("input");
         for n in 0..600 {
             let dir = source.join(format!("dir-{}", n % 253));
@@ -2316,7 +2315,6 @@ mod tests {
                 format!("body {n}")
             );
         }
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// #469 / #464: a Markdown file's pictures however it names them — relative, absolute, with
@@ -2325,8 +2323,7 @@ mod tests {
     /// where it came from. The same, imported as part of a folder one level down.
     #[test]
     fn imported_pictures_are_copied_in_and_written_relative() {
-        let tmp =
-            delu_doc::vfs::temp_dir().join(format!("delu-import-pics-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::test_dir::test_dir("delu-import-pics");
         let src = tmp.join("from");
         for d in ["pics/sub", "my pics"] {
             std::fs::create_dir_all(src.join(d)).unwrap();
@@ -2420,7 +2417,6 @@ mod tests {
             .find(|e| e.title == "Note" && e.meta.parent.as_deref() == Some(folder.as_str()))
             .unwrap();
         check(&mut store, &inner.id);
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// An Obsidian vault imported: its `![[picture.png]]` embeds — in the
@@ -2428,8 +2424,7 @@ mod tests {
     /// copied into the library, written as Markdown writes one; `![[Note]]` stays.
     #[test]
     fn imported_vault_embeds_become_library_pictures() {
-        let tmp =
-            delu_doc::vfs::temp_dir().join(format!("delu-vault-embeds-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::test_dir::test_dir("delu-vault-embeds");
         let v = tmp.join("vault");
         for d in [".obsidian", "attachments", "pics", "notes/deep"] {
             std::fs::create_dir_all(v.join(d)).unwrap();
@@ -2507,12 +2502,11 @@ mod tests {
                 && text.contains(&format!("src=\"{up}.assets/")),
             "{text}"
         );
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
     fn notes_left_in_icloud_are_counted_not_read() {
-        let tmp = delu_doc::vfs::temp_dir().join(format!("delu-icloud-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::test_dir::test_dir("delu-icloud");
         let source = tmp.join("vault");
         std::fs::create_dir_all(source.join("journals")).unwrap();
         std::fs::write(source.join("here.md"), "here").unwrap();
@@ -2529,7 +2523,6 @@ mod tests {
         assert!(super::import_problems(0, 0).is_none());
         assert!(super::import_problems(0, 2).is_some_and(|m| m.contains('2')));
         assert!(super::import_problems(3, 2).is_some_and(|m| m.contains('3') && m.contains('2')));
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// The guard turns iCloud downloads off for its thread only while it lives.
@@ -2673,7 +2666,6 @@ mod tests {
                 "{text}"
             );
         }
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// A level's contents dropped together, files and folders: every folder comes in with all its
@@ -2705,13 +2697,11 @@ mod tests {
                 .map(|p| p.strip_prefix("Notes/").unwrap())
                 .collect::<Vec<_>>()
         );
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// A temporary library and a folder of files to import.
     fn places(name: &str) -> (std::path::PathBuf, std::path::PathBuf, crate::store::Store) {
-        let tmp =
-            delu_doc::vfs::temp_dir().join(format!("delu-times-{name}-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::test_dir::test_dir(&format!("delu-times-{name}"));
         std::fs::create_dir_all(tmp.join("from")).unwrap();
         let store = crate::store::Store::open_at(tmp.join("library")).unwrap();
         (tmp.clone(), tmp.join("from"), store)
@@ -2774,12 +2764,11 @@ mod tests {
                 .iter()
                 .all(|e| e.meta.folder.is_some() || (THEN..THEN + 5000).contains(&e.meta.created))
         );
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
     fn made_is_the_creation_time_where_the_system_keeps_one() {
-        let (tmp, from, mut store) = places("created");
+        let (_, from, mut store) = places("created");
         let src = from.join("later.md");
         let later = delu_doc::time::now() + 86_400;
         aged(&src, "body", later);
@@ -2795,13 +2784,12 @@ mod tests {
         if cfg!(any(target_os = "macos", windows)) {
             assert!(made.is_some() && m.created < later);
         }
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
     fn a_folder_import_keeps_each_files_times() {
         // 导入文件夹, a dropped folder, and 从其他应用导入's Obsidian / Typora import (import_tree).
-        let (tmp, from, mut store) = places("folder");
+        let (_, from, mut store) = places("folder");
         aged(&from.join("vault/a.md"), "a", THEN);
         aged(&from.join("vault/sub/b.md"), "b", THEN + 60);
         aged(
@@ -2822,7 +2810,6 @@ mod tests {
             assert_eq!((e.meta.created, e.meta.modified), (t, t), "{title}");
             assert_eq!(mtime(&store.file_path(&e.id).unwrap()), t);
         }
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// An import keeps the note's bytes (the corpus the delu-doc and delu-md tests share): the
@@ -2831,7 +2818,7 @@ mod tests {
     #[test]
     fn importing_markdown_keeps_every_byte() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let (tmp, from, mut store) = places("bytes");
+        let (_, from, mut store) = places("bytes");
         let mut files = vec![];
         for dir in [
             "crates/delu-md/tests/fixtures",
@@ -2856,13 +2843,12 @@ mod tests {
             }
         }
         assert!(changed.is_empty(), "an import changed: {changed:?}");
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// Markdown is the only format a note is made in: a text file imports as a Markdown note.
     #[test]
     fn a_text_file_imports_as_a_markdown_note() {
-        let (tmp, from, mut store) = places("txt");
+        let (_, from, mut store) = places("txt");
         let src = from.join("Plain.txt");
         let text = "* one\n* two\n\n1) three\n";
         std::fs::write(&src, text).unwrap();
@@ -2871,14 +2857,13 @@ mod tests {
         let made = store.file_path(&id).unwrap();
         assert!(made.extension().is_some_and(|e| e == "md"));
         assert_eq!(std::fs::read_to_string(made).unwrap(), text);
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// The one thing an import must change is a copied picture's address: the lines around it
     /// stay as written.
     #[test]
     fn an_import_changes_only_the_picture_it_copies() {
-        let (tmp, from, mut store) = places("picture");
+        let (_, from, mut store) = places("picture");
         image::RgbImage::new(2, 2)
             .save(from.join("pic.png"))
             .unwrap();
@@ -2894,13 +2879,12 @@ mod tests {
             !made.contains("pic.png\n") && !made.contains("(pic.png)"),
             "{made}"
         );
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
     fn a_copy_of_a_local_file_keeps_its_times() {
         // 导入到文档库 and a 本机文件 row dropped on the tree: a Markdown copy.
-        let (tmp, from, mut store) = places("local");
+        let (_, from, mut store) = places("local");
         let src = from.join("本机.md");
         aged(&src, "# 本机\n\nbody\n", THEN);
         let local = store.open_local(&src).unwrap();
@@ -2918,7 +2902,6 @@ mod tests {
             .meta;
         assert_eq!((m.created, m.modified), (THEN, THEN));
         assert_eq!(mtime(&src), THEN, "the original is left alone");
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
@@ -2931,14 +2914,13 @@ mod tests {
         super::keep_times(&mut store, &id, &tmp.join("no such file.md"));
         let m = store.list().into_iter().find(|e| e.id == id).unwrap().meta;
         assert!(m.created >= before && m.modified >= before);
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// A lone file's import copies the pictures beside it and skips the ones above its
     /// folder (`../`), counting them; a `.markdown` file takes the same rule.
     #[test]
     fn a_lone_files_import_skips_pictures_outside_its_folder() {
-        let tmp = delu_doc::vfs::temp_dir().join(format!("fdl-confine-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::test_dir::test_dir("fdl-confine");
         let folder = tmp.join("note");
         delu_doc::vfs::create_dir_all(&folder).unwrap();
         image::RgbImage::new(2, 2)
@@ -2966,15 +2948,13 @@ mod tests {
             "{}",
             pics[0]
         );
-        delu_doc::vfs::remove_dir_all(tmp).unwrap();
     }
 
     /// A folder import counts a picture a note links from above the picked folder, and
     /// says so through `Brought`; the picture is not copied.
     #[test]
     fn a_folder_import_counts_pictures_outside_the_picked_folder() {
-        let tmp =
-            delu_doc::vfs::temp_dir().join(format!("fdl-confine-tree-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::test_dir::test_dir("fdl-confine-tree");
         let picked = tmp.join("picked");
         delu_doc::vfs::create_dir_all(picked.join("sub")).unwrap();
         image::RgbImage::new(3, 3)
@@ -2992,7 +2972,6 @@ mod tests {
         assert_eq!(b.failed, 0);
         assert_eq!(b.done, 2);
         assert_eq!(b.left_out, 1);
-        delu_doc::vfs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
@@ -3009,7 +2988,7 @@ mod tests {
 
     #[test]
     fn front_matter_times_come_first() {
-        let (tmp, from, mut store) = places("front");
+        let (_, from, mut store) = places("front");
         let t = |s| delu_doc::time::parse_date(s).unwrap();
         let import = |store: &mut crate::store::Store, name: &str, text: &str, changed: u64| {
             let src = from.join(name);
@@ -3089,7 +3068,6 @@ mod tests {
         );
         assert_eq!(times, (t("2024-03-05"), t("2024-03-05")));
         assert_eq!(text, "---\ndate: 2024-03-05\n---\nbody\n");
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
@@ -3141,7 +3119,6 @@ mod tests {
                 .created
         };
         assert_eq!(vault(&again), vault(&entries));
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
@@ -3166,7 +3143,6 @@ mod tests {
             panic!("{:?}", doc.blocks[0].kind)
         };
         assert_eq!(mtime(std::path::Path::new(src)), THEN);
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
@@ -3179,14 +3155,11 @@ mod tests {
             let plain = crate::markdown::parse_file(text, &k.to_string(), Some(&from));
             assert_eq!(crate::docxml::serialize(&doc), crate::docxml::serialize(&plain), "{text}");
         }
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// A library in a temporary folder holding `files` (path, bytes), opened.
     fn library(files: &[(&str, &[u8])]) -> (PathBuf, crate::store::Store) {
-        let root = delu_doc::vfs::temp_dir()
-            .join(format!("delu-export-lib-{}", uuid::Uuid::new_v4()))
-            .join("library");
+        let root = delu_doc::test_dir::test_dir("delu-export-lib").join("library");
         for (rel, bytes) in files {
             let p = root.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();

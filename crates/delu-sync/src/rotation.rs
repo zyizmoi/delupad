@@ -10,7 +10,7 @@
 //! be swapped. Nothing is saved until the whole chain has opened.
 
 use delu_crypt::{
-    BlobId, ChangeRef, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultId, VaultKey,
+    BlobId, HistoryRoot, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultId, VaultKey,
     b64_encode, device_fingerprint_text, hex_decode, open_key_chain_link, parse_header,
     seal_key_record, sha256_hex, verify_change,
 };
@@ -184,12 +184,8 @@ impl<R: RandomSource + Send> Client<'_, R> {
         }
         if follow.rewind {
             // What the server holds now replaces what the lost records said
-            // about who the devices are; nobody removed comes back.
-            trust.members_epoch = 0;
-            trust.members.clear();
-            for (epoch, _) in trust.removals.values_mut() {
-                *epoch = (*epoch).min(common);
-            }
+            // about its history; nobody removed comes back.
+            trust.history = None;
         }
 
         let mut listed = Vec::new();
@@ -355,30 +351,33 @@ impl<R: RandomSource + Send> Client<'_, R> {
     }
 
     /// Posts the record that removes `remove` and starts the epoch after
-    /// `session`'s, under a new key wrapped to `recipients`; `left` are
-    /// devices that stay without it. `tips` are the
-    /// last changes of the removed devices, and `after` the feed number the
-    /// caller had read when it found them. Returns the keys to adopt.
+    /// `session`'s, under `key` wrapped to `recipients`; `left` are
+    /// devices that stay without it. `root` is the first manifest of the new
+    /// history, sealed under `key` and already sent. `after` is the feed
+    /// number the caller had read when it built the root. Returns the keys to
+    /// adopt.
     ///
     /// # Errors
     /// [`ClientError::Rejected`] with `stale_epoch` when another record got
     /// there first, `changes_arrived` when the feed holds newer changes than
     /// `after` and `devices_changed` when the server has a device neither
     /// removed nor given the key; transport errors.
+    // Reason: the parts of one record.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn post_key_record(
         &mut self,
         session: &VaultSession,
+        key: VaultKey,
+        root: HistoryRoot,
         recipients: &[Recipient],
         remove: &[[u8; 16]],
         left: &[String],
-        tips: &[ChangeRef],
         after: u64,
     ) -> Result<Keys, ClientError> {
         let epoch = session
             .epoch
             .checked_add(1)
             .ok_or(ClientError::WrongState("out of key epochs"))?;
-        let key = self.new_vault_key()?;
         // The record this device's key came from: none at the first key.
         let previous = record_hash(session.record.as_deref())?;
         let record = seal_key_record(
@@ -390,11 +389,9 @@ impl<R: RandomSource + Send> Client<'_, R> {
             epoch,
             previous,
             &session.recovery_public,
-            // Nothing publishes a root yet: the record names none.
-            None,
+            root,
             recipients,
             remove,
-            tips,
         )?;
         let remove: Vec<String> = remove.iter().map(|fp| b64_encode(fp)).collect();
         let keep: Vec<String> = recipients
@@ -408,6 +405,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
             "record": b64_encode(&record),
             "keep": keep,
             "after": after,
+            "root": root.blob_id.to_string(),
         })
         .to_string()
         .into_bytes();
@@ -521,7 +519,12 @@ impl<R: RandomSource + Send> Client<'_, R> {
             let page = self.get_json(&path, session).await?;
             let rows = page["changes"].as_array().ok_or(ClientError::BadResponse)?;
             for row in rows {
-                if row["kind"].as_u64() != Some(u64::from(Kind::SnapshotManifest.byte())) {
+                // A root is a snapshot too, and names the devices that stay.
+                let kind = row["kind"].as_u64();
+                if ![Kind::SnapshotManifest, Kind::RootManifest]
+                    .iter()
+                    .any(|list| kind == Some(u64::from(list.byte())))
+                {
                     continue;
                 }
                 ids.push(
@@ -622,13 +625,12 @@ fn open_list(
         .checked_sub(1)
         .and_then(|i| keys.get(usize::from(i)))
         .ok_or_else(rejected_epoch)?;
-    let opened = delu_crypt::open(
-        key.as_bytes(),
-        Kind::SnapshotManifest,
-        vault_id,
-        list.blob_id,
-        &list.sealed,
-    )?;
+    let kind = if parse_header(&list.sealed)?.kind_byte == Kind::RootManifest.byte() {
+        Kind::RootManifest
+    } else {
+        Kind::SnapshotManifest
+    };
+    let opened = delu_crypt::open(key.as_bytes(), kind, vault_id, list.blob_id, &list.sealed)?;
     // A list from a newer version names nobody here; the round that reads it
     // stops and says so.
     Ok(SnapshotManifest::decode(&opened.plaintext)

@@ -19,18 +19,9 @@ struct Lib {
     store: Store,
 }
 
-/// Names the test libraries. The tests of one binary run in parallel, and the wall clock's
-/// tick is far coarser than a test's start (the same `SystemTime::now()` comes back to many
-/// calls), so a time-stamped name let two of them share one directory: one test rewrote the
-/// other's `Draft.md`, and a refusal was missing in one and stale in the other (CI 3beea7eb).
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 impl Lib {
     fn new(files: &[(&str, &[u8])]) -> Self {
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("delu-not-utf8-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("library");
+        let dir = delu_doc::test_dir::test_dir("delu-not-utf8");
         for (rel, bytes) in files {
             let p = dir.join(rel);
             if let Some(parent) = p.parent() {
@@ -44,12 +35,6 @@ impl Lib {
 
     fn write(&self, rel: &str, bytes: &[u8]) {
         std::fs::write(self.dir.join(rel), bytes).expect("write");
-    }
-}
-
-impl Drop for Lib {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

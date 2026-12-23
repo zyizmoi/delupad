@@ -17,6 +17,10 @@ serde_json.workspace = true
 sha2 = { workspace = true, features = ["std"] }
 toml_edit = "0.22"
 
+# Tests only: folders that remove themselves.
+[dev-dependencies]
+delu-doc = { workspace = true, features = ["test-dir", "test-no-flush"] }
+
 # Developer tooling, not a library: forbid unsafe, no pedantic or missing_docs.
 [lints.rust]
 unsafe_code = "forbid"

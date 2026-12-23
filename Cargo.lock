@@ -1618,6 +1618,7 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "sha2 0.10.9",
+ "tempfile",
  "unicode-normalization",
  "unicode-segmentation",
  "unicode-width",
@@ -9772,6 +9773,7 @@ name = "xtask"
 version = "0.2.0-beta.4"
 dependencies = [
  "anyhow",
+ "delu-doc",
  "flate2",
  "regex",
  "serde_json",

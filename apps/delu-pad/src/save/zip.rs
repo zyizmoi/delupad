@@ -187,11 +187,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = delu_doc::vfs::temp_dir()
-            .join(format!("delu-zip-{tag}-{}", delu_doc::vfs::process_id()));
-        let _ = delu_doc::vfs::remove_dir_all(&dir);
-        delu_doc::vfs::create_dir_all(&dir).unwrap();
-        dir
+        delu_doc::test_dir::test_dir(&format!("delu-zip-{tag}"))
     }
 
     #[test]
@@ -202,14 +198,14 @@ mod tests {
 
     #[test]
     fn a_folder_comes_back_file_for_file_in_name_order() {
-        let dir = scratch("tree");
+        // the zips are written beside the folder they hold
+        let root = scratch("tree");
+        let dir = root.join("tree");
         delu_doc::vfs::create_dir_all(dir.join("Note.assets")).unwrap();
         delu_doc::vfs::write(dir.join("Note.md"), "# Note\n\n![](Note.assets/a.png)\n").unwrap();
         delu_doc::vfs::write(dir.join("Note.assets/a.png"), [0_u8, 255, 7, 0, 1]).unwrap();
         delu_doc::vfs::write(dir.join("Note.assets/é 2.txt"), "").unwrap();
-        let to = dir
-            .join("..")
-            .join(format!("delu-zip-tree-{}.zip", delu_doc::vfs::process_id()));
+        let to = root.join("tree.zip");
         zip_dir(&dir, &to).unwrap();
         let zip = delu_doc::vfs::read(&to).unwrap();
         assert_eq!(
@@ -224,22 +220,14 @@ mod tests {
             ]
         );
         // The same folder gives the same bytes.
-        let again = dir.join("..").join(format!(
-            "delu-zip-tree-b-{}.zip",
-            delu_doc::vfs::process_id()
-        ));
+        let again = root.join("again.zip");
         zip_dir(&dir, &again).unwrap();
         assert_eq!(delu_doc::vfs::read(&again).unwrap(), zip);
-        let _ = delu_doc::vfs::remove_file(&to);
-        let _ = delu_doc::vfs::remove_file(&again);
-        let _ = delu_doc::vfs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_missing_folder_is_an_error_not_an_empty_zip() {
-        let to = delu_doc::vfs::temp_dir()
-            .join(format!("delu-zip-none-{}.zip", delu_doc::vfs::process_id()));
+        let to = delu_doc::test_dir::test_dir("delu-zip-none").join("none.zip");
         assert!(zip_dir(Path::new("/definitely/not/here"), &to).is_err());
-        let _ = delu_doc::vfs::remove_file(&to);
     }
 }

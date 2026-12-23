@@ -98,6 +98,12 @@ pub enum PlannedAction {
     /// Write this merged text at the path (clean markdown merge, JSONL
     /// union, or format-epoch max).
     Merged(String),
+    /// Theirs takes the path and ours goes, as it is, to the copy at
+    /// `copy_path`: the shared note stays where the other devices have it.
+    SetAside {
+        /// The free conflict-copy path beside the original.
+        copy_path: String,
+    },
     /// Ours stays (with `merged_text` callout text when `Some`), and the
     /// other side's version goes to the conflict copy at `copy_path`.
     ConflictCopy {
@@ -225,8 +231,12 @@ pub fn plan_paths(
                 plans.push(marker_plan(path, &ours_s, &theirs_s));
             }
             (MergeStrategy::Markdown3Way, Some((ours_s, theirs_s))) => {
-                let base_s = loader.text(Side::Base, path).unwrap_or_default();
-                plans.push(markdown_plan(path, &base_s, &ours_s, &theirs_s, names));
+                let base = loader.text(Side::Base, path);
+                let plan = note_plan(path, base, (&ours_s, &theirs_s), names, &taken);
+                if let PlannedAction::SetAside { copy_path } = &plan.action {
+                    new_copies.insert(copy_path.clone());
+                }
+                plans.push(plan);
             }
             (MergeStrategy::JsonlUnion, Some((ours_s, theirs_s))) => {
                 let union = merge_annotation_logs(&ours_s, &theirs_s)?;
@@ -281,6 +291,72 @@ fn library_format(marker: &str) -> u64 {
         .ok()
         .and_then(|value| value.get("format")?.as_u64())
         .unwrap_or(0)
+}
+
+/// The plan for one note both sides changed. With no base a merge pairs what
+/// differs, so clash marks already there would end up inside new ones.
+fn note_plan(
+    path: &str,
+    base: Option<String>,
+    (ours_s, theirs_s): (&str, &str),
+    names: &PlannerNames<'_>,
+    taken: &BTreeSet<&str>,
+) -> PathPlan {
+    if base.is_none() && (is_clashed(ours_s) || is_clashed(theirs_s)) {
+        clashed_plan(path, ours_s, theirs_s, names, taken)
+    } else {
+        markdown_plan(path, &base.unwrap_or_default(), ours_s, theirs_s, names)
+    }
+}
+
+/// The lines of `text` that say something.
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+}
+
+fn is_clashed(text: &str) -> bool {
+    !crate::resolve::find_clashes(text).is_empty()
+}
+
+/// Whether every line of `part` is in `whole`, in the same order.
+fn holds(whole: &str, part: &str) -> bool {
+    let mut left = lines(whole);
+    lines(part).all(|line| left.any(|other| other == line))
+}
+
+/// The plan for a note with clash marks in it and no base: the side that holds
+/// the other wins, else the two are kept as two notes (theirs at the path), so
+/// that each version is there once and no mark goes inside another.
+fn clashed_plan(
+    path: &str,
+    ours_s: &str,
+    theirs_s: &str,
+    names: &PlannerNames<'_>,
+    taken: &BTreeSet<&str>,
+) -> PathPlan {
+    let (action, conflict) = if holds(theirs_s, ours_s) {
+        (PlannedAction::TakeTheirs, None)
+    } else if holds(ours_s, theirs_s) {
+        (PlannedAction::KeepOurs, None)
+    } else {
+        // The copy holds this device's version, and is named after it.
+        let ours = PlannerNames {
+            their_device: names.our_device,
+            ..*names
+        };
+        let copy = PlannedAction::SetAside {
+            copy_path: free_copy_name(path, &ours, taken),
+        };
+        (copy, Some(PlannedConflict::FileEditedOnBoth))
+    };
+    PathPlan {
+        path: path.to_owned(),
+        action,
+        conflict,
+        clash_spans: Vec::new(),
+    }
 }
 
 /// The plan for one Markdown path both sides changed: clean or clash-marked,
@@ -395,6 +471,40 @@ mod tests {
         assert_eq!(plans.len(), 1);
         assert_eq!(plans[0].action, PlannedAction::TakeTheirs);
         assert_eq!(plans[0].conflict, None);
+    }
+
+    #[test]
+    fn a_note_with_clash_marks_and_no_base_gets_no_mark_inside_another() {
+        let marked = "one\n\n<!-- delu-clash -->\n\nmine\n\n<!-- delu-clash-also -->\n\ntheirs\n\n<!-- /delu-clash -->\n";
+        let base = map(&[]);
+        let sides = |ours: &str, theirs: &str| {
+            let loader =
+                MapLoader::new(&[(Side::Ours, "a.md", ours), (Side::Theirs, "a.md", theirs)]);
+            let (ours, theirs) = (map(&[("a.md", st("1"))]), map(&[("a.md", st("2"))]));
+            plan_paths(&base, &ours, &theirs, &names(), &loader).unwrap()[0].clone()
+        };
+        // The side that holds every line of the other, in order, wins.
+        assert_eq!(
+            sides("one\nmine\n", marked).action,
+            PlannedAction::TakeTheirs
+        );
+        assert_eq!(
+            sides(marked, "one\ntheirs\n").action,
+            PlannedAction::KeepOurs
+        );
+        // Otherwise both are kept whole, as two notes.
+        for (ours, theirs) in [("one\nthird\n", marked), ("mine\none\n", marked)] {
+            let plan = sides(ours, theirs);
+            assert_eq!(plan.conflict, Some(PlannedConflict::FileEditedOnBoth));
+            // Theirs stays at the path; ours goes beside it, under its own
+            // device's name.
+            assert_eq!(
+                plan.action,
+                PlannedAction::SetAside {
+                    copy_path: "a (conflict 2026-12-11 Laptop).md".into()
+                }
+            );
+        }
     }
 
     #[test]

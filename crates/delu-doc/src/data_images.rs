@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn inline_images_become_assets_once() {
-        let root = crate::vfs::temp_dir().join(format!("delu-b64-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("delu-b64");
         let bytes = b"\x89PNG\r\n\x1a\npayload";
         let mut blocks = vec![image_block(&png(bytes))];
 
@@ -212,12 +212,11 @@ mod tests {
             crate::vfs::read_dir(root.join(".assets")).unwrap().count(),
             1
         );
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn what_is_not_a_picture_stays_inline() {
-        let root = crate::vfs::temp_dir().join(format!("delu-b64-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("delu-b64");
         crate::vfs::create_dir_all(root.join("assets")).unwrap();
         let cases = [
             "data:image/svg+xml;base64,PHN2Zz4=".to_string(),
@@ -232,14 +231,13 @@ mod tests {
         for (b, c) in blocks.iter().zip(&cases) {
             assert_eq!(src_of(b), c);
         }
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// A link where the asset folder or the file would be is not written through.
     #[cfg(unix)]
     #[test]
     fn links_in_the_asset_folder_are_not_written_through() {
-        let tmp = crate::vfs::temp_dir().join(format!("delu-b64-{}", uuid::Uuid::new_v4()));
+        let tmp = crate::test_dir::test_dir("delu-b64");
         let (root, outside) = (tmp.join("lib"), tmp.join("outside"));
         crate::vfs::create_dir_all(&root).unwrap();
         crate::vfs::create_dir_all(&outside).unwrap();
@@ -268,24 +266,22 @@ mod tests {
             !outside.join("planted.png").fs_exists(),
             "not written through the link"
         );
-        crate::vfs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]
     fn one_file_writes_at_most_its_budget() {
-        let root = crate::vfs::temp_dir().join(format!("delu-b64-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("delu-b64");
         let mut blocks: Vec<Block> = (0..3u8)
             .map(|i| image_block(&png(&[b"\x89PNG\r\n\x1a\n".as_slice(), &[i; 100]].concat())))
             .collect();
         // Room for two of the three.
         assert_eq!(absorb_within(&mut blocks, &root, &mut 250), 2);
         assert!(src_of(&blocks[2]).starts_with("data:"), "left inline");
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn images_inside_a_table_are_absorbed() {
-        let root = crate::vfs::temp_dir().join(format!("delu-b64-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::test_dir("delu-b64");
         crate::vfs::create_dir_all(root.join("assets")).unwrap();
         let mut cell = crate::model::TableCell::empty();
         cell.blocks = vec![image_block(&png(b"\x89PNG\r\n\x1a\nin a cell"))];
@@ -298,6 +294,5 @@ mod tests {
         };
         let mut blocks = vec![Block::new(BlockKind::Table(table), Default::default())];
         assert_eq!(absorb(&mut blocks, &root), 1);
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 }

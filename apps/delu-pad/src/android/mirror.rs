@@ -288,12 +288,11 @@ mod tests {
 
     #[test]
     fn atomic_write_replaces_whole() {
-        let dir = std::env::temp_dir().join(format!("delu-mirror-test-{}", std::process::id()));
+        let dir = delu_doc::test_dir::test_dir("delu-mirror-test");
         let f = dir.join("x.manifest");
         write_atomic(&f, b"one").unwrap();
         write_atomic(&f, b"two").unwrap();
         assert_eq!(std::fs::read(&f).unwrap(), b"two");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

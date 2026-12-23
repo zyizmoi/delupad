@@ -3070,7 +3070,7 @@ mod tests {
     /// card must still be found.
     #[test]
     fn a_renamed_notes_card_is_found_again_after_a_reopen() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         {
             let mut b = with_mock(
                 Bridge::open(
@@ -3103,7 +3103,6 @@ mod tests {
             1,
             "the card is found again after a reopen"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A check that finishes after its note was renamed lands on the
@@ -3191,7 +3190,7 @@ mod tests {
     /// own annotations.
     #[test]
     fn opening_repairs_two_files_with_one_id() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let id = {
             let mut b = with_mock(
                 Bridge::open(
@@ -3261,7 +3260,6 @@ mod tests {
             delu_md::own_line_id(&texts[0].1).as_deref(),
             Some(id.as_str())
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A pre-Home log (cards, no `Home` event) whose note carries the id is
@@ -3269,7 +3267,7 @@ mod tests {
     /// home, and never again.
     #[test]
     fn an_owned_log_without_a_home_records_its_lone_carrier_once() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let id = {
             let mut b = with_mock(
                 Bridge::open(
@@ -3318,7 +3316,6 @@ mod tests {
             "{after}"
         );
         assert!(!plan_once(&mut b, &mut texts), "recorded: never again");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Sync never queues removing a file's id line. With no recorded home
@@ -3327,7 +3324,7 @@ mod tests {
     /// only the plan strips a loser.
     #[test]
     fn sync_never_queues_removing_an_id_line() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let id = {
             let mut b = with_mock(
                 Bridge::open(
@@ -3405,7 +3402,6 @@ mod tests {
             Some(id.as_str()),
             "the copy does not carry the id in the mirror"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Several renames in a row: no Home per rename. The new
@@ -3413,7 +3409,7 @@ mod tests {
     /// names never reach the log.
     #[test]
     fn renames_in_a_row_record_one_home_when_settled() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let mut b = with_mock(
             Bridge::open(
                 &[("Cars.md".into(), ESSAY.into())],
@@ -3478,14 +3474,13 @@ mod tests {
         );
         b.sync_note("Cars bee.md", &text).unwrap();
         assert_eq!(homes(&b).0, 2, "a further sync at the same name adds none");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A rename outside the app: the lone carrier sits away from its
     /// recorded home, which is a repair problem recorded at the next open.
     #[test]
     fn a_rename_outside_the_app_is_recorded_at_the_next_open() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let id = {
             let mut b = with_mock(
                 Bridge::open(
@@ -3530,7 +3525,6 @@ mod tests {
             Some("Other.md")
         );
         assert!(!plan_once(&mut b, &mut texts), "recorded: never again");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Rename, then quit before any sync settles the name (the deferred
@@ -3538,8 +3532,7 @@ mod tests {
     /// the carrier at the next open.
     #[test]
     fn a_rename_then_quit_is_recorded_at_the_next_open() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let mut b = with_mock(
             Bridge::open(
                 &[("Cars.md".into(), ESSAY.into())],
@@ -3594,7 +3587,6 @@ mod tests {
             delu_annot::home_path(&delu_annot::parse_jsonl(&log).events),
             Some("New name.md")
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Appends are never held: after the move's records land, 263 appends
@@ -3604,8 +3596,8 @@ mod tests {
     /// lost in either direction.
     #[test]
     fn appends_follow_the_move_records_into_the_new_top() {
-        let root_a = std::env::temp_dir().join(format!("delu-gate-a-{}", uuid::Uuid::new_v4()));
-        let root_b = std::env::temp_dir().join(format!("delu-gate-b-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-gate-a");
+        let root_b = delu_doc::test_dir::test_dir("delu-gate-b");
         let mut b = with_mock(
             Bridge::open(
                 &[("Cars.md".into(), ESSAY.into())],
@@ -3702,8 +3694,6 @@ mod tests {
             !disk_log.exists(),
             "and the old log cleared after verifying"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// A check that finishes after the move appends in the new top: the
@@ -3711,8 +3701,8 @@ mod tests {
     /// and registers the minted id with the vault.
     #[test]
     fn a_check_finishing_after_the_move_appends_in_the_new_top() {
-        let root_a = std::env::temp_dir().join(format!("delu-gate-a-{}", uuid::Uuid::new_v4()));
-        let root_b = std::env::temp_dir().join(format!("delu-gate-b-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-gate-a");
+        let root_b = delu_doc::test_dir::test_dir("delu-gate-b");
         let mut b = with_mock(
             Bridge::open(
                 &[("Cars.md".into(), ESSAY.into())],
@@ -3791,16 +3781,13 @@ mod tests {
                 .exists(),
             "A's log cleared once B holds everything"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// Check started on A, note moved A -> B -> C, finish lands in C:
     /// the finish follows the record chain hop by hop.
     #[test]
     fn a_check_started_on_a_moved_a_to_b_to_c_finishes_in_c() {
-        let root =
-            |n: &str| std::env::temp_dir().join(format!("delu-chain-{n}-{}", uuid::Uuid::new_v4()));
+        let root = |n: &str| delu_doc::test_dir::test_dir(&format!("delu-chain-{n}"));
         let (root_a, root_b, root_c) = (root("a"), root("b"), root("c"));
         let mut b = with_mock(
             Bridge::open(
@@ -3865,17 +3852,13 @@ mod tests {
             "the finish appended to A's own log first"
         );
         assert_eq!(created(&root_b), 0, "nothing stopped in B");
-        for r in [&root_a, &root_b, &root_c] {
-            let _ = std::fs::remove_dir_all(r);
-        }
     }
 
     /// Move A -> B, undo (B -> A), then the check finishes: the newest
     /// records point home, so the appends land in A again.
     #[test]
     fn undo_then_finish_appends_at_home() {
-        let root =
-            |n: &str| std::env::temp_dir().join(format!("delu-undo-{n}-{}", uuid::Uuid::new_v4()));
+        let root = |n: &str| delu_doc::test_dir::test_dir(&format!("delu-undo-{n}"));
         let (root_a, root_b) = (root("a"), root("b"));
         let mut b = with_mock(
             Bridge::open(
@@ -3919,8 +3902,6 @@ mod tests {
         };
         assert!(created(&root_a) >= 1, "the check landed back home in A");
         assert_eq!(created(&root_b), 0, "nothing stayed in B");
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// Blocking 1 (round 5): a new note at a moved-away path has nothing
@@ -3928,8 +3909,8 @@ mod tests {
     /// so its move wrote no record; the new note's comments stay in A.
     #[test]
     fn a_new_note_at_a_moved_away_path_keeps_its_own_comments() {
-        let root_a = std::env::temp_dir().join(format!("delu-b1-a-{}", uuid::Uuid::new_v4()));
-        let root_b = std::env::temp_dir().join(format!("delu-b1-b-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-b1-a");
+        let root_b = delu_doc::test_dir::test_dir("delu-b1-b");
         std::fs::create_dir_all(&root_a).unwrap();
         std::fs::write(root_a.join("Cars.md"), ESSAY).unwrap();
         let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
@@ -3977,8 +3958,6 @@ mod tests {
                 .exists(),
             "and nowhere near the old note's top"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// Blocking 3 (round 5): a record naming a top this device does not
@@ -3986,9 +3965,8 @@ mod tests {
     /// does nothing without the target.
     #[test]
     fn a_record_naming_a_missing_top_creates_nothing_there() {
-        let root_a = std::env::temp_dir().join(format!("delu-b3-a-{}", uuid::Uuid::new_v4()));
-        let missing =
-            std::env::temp_dir().join(format!("delu-b3-missing-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-b3-a");
+        let missing = delu_doc::test_dir::test_dir("delu-b3").join("missing");
         let did = "01M9XPQR080009Q59WX2PSCK49";
         std::fs::create_dir_all(root_a.join(".delu/annotations")).unwrap();
         let record = format!(
@@ -4025,7 +4003,6 @@ mod tests {
             log.contains("while B is away"),
             "the event is in A's log: {log}"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
     }
 
     /// The panel path: a check finishes after the move; settle carries its
@@ -4033,8 +4010,8 @@ mod tests {
     /// and syncs — the cards show without a restart.
     #[test]
     fn a_finish_after_the_move_shows_in_the_open_note_in_the_new_top() {
-        let root_a = std::env::temp_dir().join(format!("delu-panel-a-{}", uuid::Uuid::new_v4()));
-        let root_b = std::env::temp_dir().join(format!("delu-panel-b-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-panel-a");
+        let root_b = delu_doc::test_dir::test_dir("delu-panel-b");
         let mut b = with_mock(
             Bridge::open(
                 &[("Cars.md".into(), ESSAY.into())],
@@ -4098,8 +4075,6 @@ mod tests {
             !bb.annotations("Cars.md").is_empty(),
             "the finished cards show in the open note at once"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// Numbers (round 5): 30 appends on a ~230-event log with a 500-line
@@ -4107,8 +4082,8 @@ mod tests {
     /// settle after each appends only the new line to the target.
     #[test]
     fn thirty_appends_with_records_present_are_cheap() {
-        let root_a = std::env::temp_dir().join(format!("delu-num-a-{}", uuid::Uuid::new_v4()));
-        let root_b = std::env::temp_dir().join(format!("delu-num-b-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-num-a");
+        let root_b = delu_doc::test_dir::test_dir("delu-num-b");
         let did = "01M9XPQR080009Q59WX2PSCK49";
         std::fs::create_dir_all(root_a.join(".delu/annotations")).unwrap();
         std::fs::create_dir_all(&root_b).unwrap();
@@ -4200,8 +4175,6 @@ mod tests {
             (after_len - before_len) as u64,
             "exactly the appended lines are written"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// Blocking 1 (round 6): check starts (id reserved), the note is
@@ -4210,8 +4183,8 @@ mod tests {
     /// keyed by entry, so the rename needs no rekeying.
     #[test]
     fn a_renamed_note_with_a_running_check_settles_after_the_move() {
-        let root_a = std::env::temp_dir().join(format!("delu-rn-a-{}", uuid::Uuid::new_v4()));
-        let root_b = std::env::temp_dir().join(format!("delu-rn-b-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-rn-a");
+        let root_b = delu_doc::test_dir::test_dir("delu-rn-b");
         let mut b = with_mock(
             Bridge::open(
                 &[("Cars.md".into(), ESSAY.into())],
@@ -4268,16 +4241,14 @@ mod tests {
                 .any(|e| matches!(e, delu_annot::Event::Created { .. })),
             "the finished cards settled into B: {b_log}"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// Rename, move, undo, then finish: the note is home again and the
     /// cards land in A's own log.
     #[test]
     fn rename_move_undo_then_finish_lands_home() {
-        let root_a = std::env::temp_dir().join(format!("delu-ru-a-{}", uuid::Uuid::new_v4()));
-        let root_b = std::env::temp_dir().join(format!("delu-ru-b-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-ru-a");
+        let root_b = delu_doc::test_dir::test_dir("delu-ru-b");
         let mut b = with_mock(
             Bridge::open(
                 &[("Cars.md".into(), ESSAY.into())],
@@ -4348,8 +4319,6 @@ mod tests {
             0,
             "nothing was left in B"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// Two notes swap names during a check on one of them: the check's
@@ -4357,8 +4326,8 @@ mod tests {
     /// log is untouched.
     #[test]
     fn two_notes_swapping_names_keep_their_own_comments() {
-        let root_a = std::env::temp_dir().join(format!("delu-sw-a-{}", uuid::Uuid::new_v4()));
-        let root_b = std::env::temp_dir().join(format!("delu-sw-b-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-sw-a");
+        let root_b = delu_doc::test_dir::test_dir("delu-sw-b");
         let other_id = "01M9XPQR080009Q59WX2PSCK77";
         let other_text = delu_md::frontmatter_set(ESSAY, "delu-id", other_id);
         std::fs::create_dir_all(&root_a).unwrap();
@@ -4452,8 +4421,6 @@ mod tests {
             "only its own comment crossed into its log (its home record \
              beside it is `.delu` identity, not a card): {a_other}"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// Disk full at the append: the error reaches the caller (glue turns
@@ -4463,7 +4430,7 @@ mod tests {
     /// once, and the next comment lands beside it.
     #[test]
     fn a_failed_append_writes_nothing_and_the_retry_writes_once() {
-        let root_a = std::env::temp_dir().join(format!("delu-df-a-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-df-a");
         let did = "01M9XPQR080009Q59WX2PSCK49";
         std::fs::create_dir_all(root_a.join(".delu/annotations")).unwrap();
         std::fs::create_dir_all(
@@ -4536,7 +4503,6 @@ mod tests {
             1,
             "and the second with it, once: {log}"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
     }
 
     /// A beta.2-shaped library: the log is named by the old path hash, the
@@ -4548,7 +4514,7 @@ mod tests {
     /// logs only.
     #[test]
     fn a_beta2_library_gains_a_home_for_every_annotated_note_at_first_open() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let log_dir = dir.join(".delu").join("annotations");
         std::fs::create_dir_all(&log_dir).unwrap();
         let stem = "00000000000009515GDCKH559V";
@@ -4605,7 +4571,6 @@ mod tests {
             vec![("Inbox cmd title.md".to_owned(), Some(stem.to_owned()))],
             "one own comment queues exactly the one line: {writes:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The leak library after the quit (copied fixture, test text only):
@@ -4616,7 +4581,7 @@ mod tests {
     /// events only, and both splices are queued for the real files.
     #[test]
     fn a_log_holding_two_notes_cards_is_split_at_open() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let log_dir = dir.join(".delu").join("annotations");
         std::fs::create_dir_all(&log_dir).unwrap();
         std::fs::write(
@@ -4687,7 +4652,6 @@ mod tests {
             std::fs::read_to_string(dir.join("Smallest case one.md")).unwrap(),
             smallest
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Round 2 counting test, real files: 5 000 notes and one unsolvable
@@ -4698,8 +4662,7 @@ mod tests {
     /// the session still triggers a plan and is stripped.
     #[test]
     fn a_thousand_autosaves_plan_nothing_and_write_nothing() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let mut notes: Vec<(String, String)> = Vec::new();
         let mut delu_ids: Vec<Option<delu_annot::NoteId>> = Vec::new();
         for i in 0..5000u64 {
@@ -4826,7 +4789,6 @@ mod tests {
                 .is_none(),
             "the copy is stripped by the plan"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Glue-seam simulation for repair triggering: compute problems from
@@ -5081,8 +5043,7 @@ mod tests {
     /// events (no false stale).
     #[test]
     fn finder_copies_with_equal_times_never_take_the_originals_id_or_card() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let text = "---\ndelu-id: 01M9XPQR080009Q59WX2PSCK49\n---\n# Inbox test three\n\nShops should open on Sundays.\n";
         std::fs::write(dir.join("Inbox test three.md"), text).unwrap();
         let mut b = with_mock(
@@ -5181,7 +5142,6 @@ mod tests {
             std::fs::read_to_string(dir.join("Inbox test three.md")).unwrap(),
             text
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Moving an annotated note to another top folder carries its log with
@@ -5189,8 +5149,8 @@ mod tests {
     /// are read back in the new top, and the old top's log is gone.
     #[test]
     fn moving_a_note_to_another_top_folder_keeps_its_comments() {
-        let root_a = std::env::temp_dir().join(format!("delu-bridge-a-{}", uuid::Uuid::new_v4()));
-        let root_b = std::env::temp_dir().join(format!("delu-bridge-b-{}", uuid::Uuid::new_v4()));
+        let root_a = delu_doc::test_dir::test_dir("delu-bridge-a");
+        let root_b = delu_doc::test_dir::test_dir("delu-bridge-b");
         let mut a = with_mock(
             Bridge::open(
                 &[("Cars.md".into(), ESSAY.into())],
@@ -5281,8 +5241,6 @@ mod tests {
                 .any(|c| c.body == "I disagree, see the survey on page two"),
             "{cards:?}"
         );
-        let _ = std::fs::remove_dir_all(&root_a);
-        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// The line is written when a note gets its first comment, the
@@ -5396,8 +5354,7 @@ mod tests {
     /// comment then adds exactly the one `delu-id:` line.
     #[test]
     fn starting_opening_checking_and_quitting_change_no_note_file() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let other = "# Other\n\nSome other words entirely here.\n";
         std::fs::write(dir.join("Cars.md"), ESSAY).unwrap();
         std::fs::write(dir.join("Other.md"), other).unwrap();
@@ -5530,7 +5487,6 @@ mod tests {
             .as_secs();
         assert_eq!(mtime, 1_700_000_000, "the splice restored the file time");
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Blocking case (review P2, at restart): a note with the person's
@@ -5540,8 +5496,7 @@ mod tests {
     /// mints a new id; the old log stays untouched on disk.
     #[test]
     fn path_reuse_after_restart_shows_nothing_and_mints_a_new_id() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let a_text = "# A\n\nA OWNER BODY words here.\n";
         std::fs::write(dir.join("Cars.md"), a_text).unwrap();
         let a_id;
@@ -5599,7 +5554,6 @@ mod tests {
             "the old log is untouched on disk"
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Review P2 while running: the path is reused under the open app.
@@ -5607,8 +5561,7 @@ mod tests {
     /// must not wait for a restart to (wrongly) appear.
     #[test]
     fn path_reuse_while_running_evicts_the_old_identity_at_sync() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let a_text = "# A\n\nA OWNER BODY words here.\n";
         std::fs::write(dir.join("Cars.md"), a_text).unwrap();
         let mut b = with_mock(
@@ -5644,7 +5597,6 @@ mod tests {
             "a new id is minted for the new note: {writes:?}"
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Review probe: a 12+ character template line shared across the
@@ -5656,8 +5608,7 @@ mod tests {
     /// would not be: see `adoption_quote_ok`).
     #[test]
     fn a_template_quote_never_carries_a_log_inside_the_library() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let template = "Pack my box with five dozen liquor jugs.";
         let a_text = format!("# A\n\n{template}\nThe rest is A's own.\n");
         let c_text = format!("# C\n\n{template}\nC has the same boilerplate.\n");
@@ -5758,7 +5709,6 @@ mod tests {
             }
         }
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// TMPL-S (round 9): a note is deleted while the app runs and a new note
@@ -5769,8 +5719,7 @@ mod tests {
     /// its whole text, never by the quote.
     #[test]
     fn a_template_at_a_deleted_notes_path_never_adopts_by_quote() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let template = "Please add agenda items below, with owners and due dates.";
         let old_text = format!("# Standup\n\n{template}\n\nYesterday: shipped the parser.\n");
         std::fs::write(dir.join("Standup.md"), &old_text).unwrap();
@@ -5836,15 +5785,13 @@ mod tests {
             "restoring wrote no note file"
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// One surviving long quote is not enough when the log has another open
     /// card: adoption must hold every open card's quote that can be judged.
     #[test]
     fn adoption_needs_every_open_cards_quote() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let q1 = "The tram line on Fourth Street should run every ten minutes.";
         let q2 = "Parking minimums make every new building wider than its street.";
         let old_text = format!("# Transit\n\n{q1}\n\n{q2}\n");
@@ -5879,7 +5826,6 @@ mod tests {
         assert_eq!(b.annotations("Transit.md").len(), 2);
         assert_eq!(b.note_id_at("Transit.md").as_deref(), Some(id.as_str()));
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Evidence holds across the shapes a note legitimately changes in:
@@ -5889,8 +5835,7 @@ mod tests {
     /// there and back. The cards stay; no file changes.
     #[test]
     fn evidence_holds_across_edit_replace_rename_and_checkout() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let a_text = "# A\n\nA OWNER BODY words here.\n";
         std::fs::write(dir.join("Cars.md"), a_text).unwrap();
         let mut b = with_mock(
@@ -5971,15 +5916,13 @@ mod tests {
             }
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A check that stores no card (the note went away while it ran)
     /// queues no line and changes no file.
     #[test]
     fn a_check_with_no_card_leaves_bytes_and_queue_untouched() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         std::fs::write(dir.join("Cars.md"), ESSAY).unwrap();
         let stamp =
             std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
@@ -6014,7 +5957,6 @@ mod tests {
             .as_secs();
         assert_eq!(mtime, 1_700_000_000, "the file time is untouched");
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Typing while a check runs: the first stored card queues the line,
@@ -6024,8 +5966,7 @@ mod tests {
     /// the card and the single line alone.
     #[test]
     fn typing_during_a_check_keeps_the_words_and_adds_one_line() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         std::fs::write(dir.join("Cars.md"), ESSAY).unwrap();
         let mut b = with_mock(
             Bridge::open(
@@ -6091,7 +6032,6 @@ mod tests {
         assert_eq!(mirror.matches("delu-id:").count(), 1);
         assert!(b.drain_id_writes().is_empty());
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The owner's closed list of moments that may add the one `delu-id:`
@@ -6105,7 +6045,7 @@ mod tests {
         /// A fresh beta.2 note (legacy `id:` line, a log named by it with
         /// the person's comment and one Delu card), opened and synced.
         fn fixture() -> (std::path::PathBuf, Bridge, AnnotationId, AnnotationId) {
-            let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+            let dir = delu_doc::test_dir::test_dir("delu-bridge");
             std::fs::create_dir_all(dir.join(".delu/annotations")).unwrap();
             let text = format!("---\nid: {LEGACY}\n---\n{ESSAY}");
             std::fs::write(dir.join("Cars.md"), &text).unwrap();
@@ -6335,7 +6275,6 @@ mod tests {
                 );
             }
             drop(again);
-            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 
@@ -6347,8 +6286,7 @@ mod tests {
     /// tensions and sources all resolve — and change no file.
     #[test]
     fn a_beta2_library_keeps_everything_and_changes_no_file() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let self_text = "---\nid: 01M9XPQR080009Q59WX2PSCK01\n---\n# Defence\n\nPick the dull tool and keep it for ten years. See [[Why I quit]].\n";
         let src_text = "---\nid: 01M9XPQR080009Q59WX2PSCK02\ncreated: 2026-09-19\n---\n# Why I quit\n\nI kept the tool for six weeks.\n";
         let third_text = "---\nid: 01M9XPQR080009Q59WX2PSCK03\n---\n# Third\n\nEveryone hates parking here too.\n";
@@ -6464,7 +6402,6 @@ mod tests {
             "one own action queues the delu-id line: {writes:?}"
         );
         drop(b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Blocking 1 (round 9): a beta.2 log whose note carries the legacy
@@ -6475,7 +6412,7 @@ mod tests {
     /// card stayed invisible). Two repairs must leave both cards on the note.
     #[test]
     fn a_beta2_log_keeps_its_cards_through_two_repairs() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         std::fs::create_dir_all(dir.join(".delu/annotations")).unwrap();
         let id = "01M9XPQR080009Q59WX2PSCK01";
         let shared = "Everyone hates parking in this town.";
@@ -6531,7 +6468,6 @@ mod tests {
                 .any(|e| e.file_name().to_string_lossy().starts_with("mv-")),
             "no card was moved into a minted log"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A Finder rename before the person's first own action (automatic
@@ -6540,8 +6476,7 @@ mod tests {
     /// nothing is lost, the file is untouched.
     #[test]
     fn a_finder_rename_before_any_own_action_keeps_the_cards_by_repair() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         std::fs::write(dir.join("Cars.md"), ESSAY).unwrap();
         {
             let mut b = with_mock(
@@ -6580,7 +6515,6 @@ mod tests {
             "the renamed file is byte for byte untouched"
         );
         assert!(b.drain_id_writes().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The healthy case end to end at the mirror: a card is stored, the
@@ -6589,7 +6523,7 @@ mod tests {
     /// nothing left to splice.
     #[test]
     fn a_healthy_card_survives_quit_and_reopen() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let spliced = {
             let mut b = with_mock(
                 Bridge::open(
@@ -6634,7 +6568,6 @@ mod tests {
         let anns = b.annotations("Cars.md");
         assert_eq!(anns.len(), 1);
         assert_eq!(anns[0].state, State::Open);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An author's own `id:` is never read as ours, changed, or removed:
@@ -6955,7 +6888,7 @@ mod tests {
     fn a_sidecar_counted_from_the_body_never_rewrites_a_quote_on_undo() {
         // the seeded library's sidecars count from after the frontmatter: their spans name
         // other words in the mirror's text, and restoring them as they are would rewrite the quote
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let md = with_id(ESSAY, "Cars.md");
         let id = delu_md::frontmatter_get(&md, "delu-id").unwrap();
         let quote = "nobody has ever shown otherwise";
@@ -6983,7 +6916,6 @@ mod tests {
         let now = b.annotations("Cars.md");
         assert_eq!(now[0].anchor.exact, quote);
         assert_eq!(now[0].state, State::Open);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// QA log entry 21: "Detached (2)" whose quotes are the front matter (a selection mapped
@@ -6993,7 +6925,7 @@ mod tests {
     /// never deleted; the check is made once per note, kept in a sidecar.
     #[test]
     fn quotes_that_hold_the_front_matter_are_repaired_once() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let note = "---\ndelu-id: 01JET5W3CQ8M2K4N6P7R9S0TVX\nstatus: draft\ndraft: true\ntags:\n  - a\n  - cities\n---\n\nAlmost every new building arrives with a legal quota of parking spaces attached.\n\nSecond paragraph, which is fine.\n";
         let id = "01JET5W3CQ8M2K4N6P7R9S0TVX";
         let ev = |n: u32,
@@ -7424,7 +7356,7 @@ mod tests {
     /// inside the quote, makes no call and keeps the card Open with a refreshed hash.
     #[test]
     fn a_split_of_a_seeded_card_paragraph_makes_no_call() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let s1 = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.";
         let s2 = "Nobody ever rides the bus by choice and transit agencies always waste money on empty routes in every city without fail here always now again.";
         let text = format!("# Cars\n\n{s1} {s2}\n");
@@ -7489,7 +7421,6 @@ mod tests {
             b.tick_at(now_ms() + 35_000, env(true, false, false))
                 .is_empty()
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Split, then type into one half: only that half is read (plan-level proof
@@ -7526,7 +7457,7 @@ mod tests {
     /// elsewhere synced through the bridge. The stored quote stays readable.
     #[test]
     fn split_inside_a_seeded_quote_then_an_edit_elsewhere_keeps_it_readable() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let p1 = "Intro paragraph stays here.";
         let p2 = "The rent carries the bill for every shop on the street.";
         let text = format!("# Cars\n\n{p1}\n\n{p2}\n");
@@ -7571,7 +7502,6 @@ mod tests {
             anns[0].anchor.exact, quote,
             "step 2: the edit-elsewhere sync keeps the readable quote"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Enter inside a paragraph splits it: the part the caret left keeps the paragraph's
@@ -7638,7 +7568,7 @@ mod tests {
     fn a_pending_read_survives_reopening_the_library() {
         // A paragraph finished inside the gap must not be lost when the app
         // (here: the bridge) is closed and reopened over the same library.
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n\n{PARA_C_EDITED}\n");
         let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
         let t0: u64;
@@ -7693,7 +7623,6 @@ mod tests {
         );
         let runs = b.tick_at(t0 + 90_000, env(true, false, false));
         assert_eq!(runs.len(), 1, "the waiting paragraph reads after reopening");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -7701,7 +7630,7 @@ mod tests {
         // M2: the sidecar's fingerprint (provider|model|mode|consent|key hash)
         // must still match on reopen. A moved stamp holds the paragraph like
         // an in-session switch: no send, until its text changes.
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n");
         let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
         let stamp_a = "OpenCodeGo|muse-ember-1.1-free|AfterParagraph|0|0|aaaa";
@@ -7761,14 +7690,13 @@ mod tests {
                 .any(|x| x.text.contains("truly")),
             "the edited text reads"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_renamed_note_does_not_restore_pending_twice() {
         // L5: pending restore is keyed by note id, so a rename cannot restore
         // a second time (re-marking a paragraph the author re-entered).
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n");
         let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
         {
@@ -7830,7 +7758,6 @@ mod tests {
                 .map(|r| r.plan().blocks.len())
                 .collect::<Vec<_>>()
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -7838,7 +7765,7 @@ mod tests {
         // The sidecar is `.delu/pending/<id>.txt`: two comma-separated lines of
         // numbers (owed block hashes, recent run starts), never note text.
         // Removing the note removes its sidecar with it.
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n\n{PARA_C_EDITED}\n");
         let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
         let mut b = with_mock(
@@ -7878,7 +7805,6 @@ mod tests {
             !files[0].path().exists(),
             "removing the note removes its pending sidecar"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -8073,7 +7999,7 @@ mod tests {
     /// from search sent a read nobody asked for.)
     #[test]
     fn a_nothing_read_stays_read_across_switches_and_a_reopen() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
         let edited = ESSAY.replace(PARA, &format!("{PARA} {}", MORE.trim()));
         let nothing = r#"{"annotations":[],"nothing_to_flag":true}"#.to_owned();
@@ -8141,7 +8067,6 @@ mod tests {
             "opening a note read once sends nothing for unchanged paragraphs"
         );
         assert_eq!(mock.calls(), 1, "no read went out on open");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A gate that passes everything: the paragraph was looked at and nothing
@@ -8160,7 +8085,7 @@ mod tests {
     /// plain open.)
     #[test]
     fn a_gate_passed_paragraph_stays_read_across_switches_and_a_reopen() {
-        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-bridge");
         let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
         let edited = ESSAY.replace(PARA, &format!("{PARA} {}", MORE.trim()));
         let mock = Arc::new(delu_ai::MockLlm::new());
@@ -8221,7 +8146,6 @@ mod tests {
             "a passed paragraph is not read again on open"
         );
         assert_eq!(mock.calls(), 0, "no read went out");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Slice 4 step 5: a move is not an ordinary edit. The sidecar takes the

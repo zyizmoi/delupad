@@ -52,9 +52,7 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 fn vault(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("fdl-compat-obsidian-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = delu_doc::test_dir::test_dir(&format!("fdl-compat-obsidian-{name}"));
     copy(&Path::new(FIXTURE).join("vault"), &dir);
     dir
 }
@@ -107,7 +105,6 @@ fn opening_and_saving_unchanged_pages_changes_no_byte() {
         .collect();
     top.sort();
     assert_eq!(top, [".delu", ".obsidian"]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Words typed at the end of every block that has any, as the editor types
@@ -174,5 +171,4 @@ fn an_edit_to_every_block_changes_only_what_the_matrix_lists() {
             .unwrap_or_else(|_| panic!("no expected/{k}: run with FDL_BLESS=1"));
         assert!(*v == want, "{k}:\n{}", String::from_utf8_lossy(v));
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
