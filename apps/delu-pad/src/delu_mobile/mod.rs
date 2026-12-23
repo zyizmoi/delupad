@@ -35,13 +35,6 @@ pub(crate) mod selection;
 pub(crate) mod sheet;
 pub(crate) mod shell;
 pub(crate) mod size_class;
-#[cfg_attr(
-    any(not(target_family = "wasm"), not(feature = "dev-seed")),
-    expect(
-        dead_code,
-        reason = "web-only: swipe cards and their undo strip are phone UI"
-    )
-)]
 pub(crate) mod swipe;
 pub(crate) mod toolbar;
 

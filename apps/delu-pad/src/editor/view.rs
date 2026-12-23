@@ -1856,8 +1856,9 @@ impl Editor {
     pub fn receive_markdown(&mut self, next: &Core, cx: &mut Context<Self>) {
         // Another note: the old note's caret, glide and hint do not carry over.
         self.fx.reset();
-        let old_units = self.core.units();
-        let new_units = next.units();
+        // With toggles open: the one the reader had open reads as folded in the new file.
+        let old_units = core::units_with_toggles_open(&self.core.doc);
+        let new_units = core::units_with_toggles_open(&next.doc);
         let remap = |pos: Pos| {
             if pos.block == TITLE {
                 return pos;
@@ -1919,6 +1920,7 @@ impl Editor {
         self.core.generation = generation.wrapping_add(1);
         self.invalidate_clash_pairs();
         self.core.fix_selection();
+        self.core.open_toggles_at_selection();
         // A caret kept inside code folded meanwhile would open it again.
         let at = self.core.sel.head.block;
         if self
@@ -2027,6 +2029,10 @@ impl Editor {
             && !self.core.in_block_mode()
             && self.core.set_code_folded(self.core.sel.head.block, false)
         {
+            self.keep_read_only_fold();
+        }
+        // So does a folded toggle, and every one a selection reaches into.
+        if reveal && self.core.open_toggles_at_selection() {
             self.keep_read_only_fold();
         }
         if self.core.dirty {
@@ -5936,11 +5942,21 @@ impl Editor {
 
     /// Brings block `id` into view, the caret and any selection left where they are.
     pub fn reveal_block(&mut self, id: BlockId, cx: &mut Context<Self>) {
+        self.open_toggles_around(id, cx);
         self.reveal = Some((super::render::Reveal::Block(id), 0));
         cx.notify();
     }
 
+    /// Opens the folded toggles block `id` stands in: something pointed at it. The view only.
+    pub(crate) fn open_toggles_around(&mut self, id: BlockId, cx: &mut Context<Self>) {
+        if self.core.open_toggles_around(id) {
+            self.keep_read_only_fold();
+            cx.notify();
+        }
+    }
+
     pub fn scroll_to_block(&mut self, id: BlockId, cx: &mut Context<Self>) {
+        self.open_toggles_around(id, cx);
         self.reveal = Some((super::render::Reveal::Block(id), 0));
         if let Some(u) = self.core.units().iter().find(|u| u.id == id) {
             self.fx.arm_jump();

@@ -143,13 +143,6 @@ pub const GRAPH_PLANE_LABEL: f32 = 1.06;
 pub const GRAPH_PARALLAX: f32 = 4.;
 
 /// `--spring-soft`: damping ratio 0.82, 1 % overshoot. Lands what the user was dragging.
-#[cfg_attr(
-    not(any(test, all(target_family = "wasm", feature = "dev-seed"))),
-    expect(
-        dead_code,
-        reason = "web-only: the browser uses the soft spring in the drag release, and only in dev-seed builds (A12-10)"
-    )
-)]
 pub fn spring_soft(t: f32) -> f32 {
     spring(0.82, t)
 }
@@ -881,25 +874,11 @@ pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Pres
 /// lifted. Playful lands it on `spring_soft` over [`MEDIUM`]; Gentle eases it back over [`SHORT`];
 /// Off lets it go at once. None once it is at rest. At every level the thing still follows a finger;
 /// only the settle differs.
-#[cfg_attr(
-    not(any(test, all(target_family = "wasm", feature = "dev-seed"))),
-    expect(
-        dead_code,
-        reason = "web-only: the browser springs a released sheet back to rest, and only in dev-seed builds (A12-10)"
-    )
-)]
 pub fn release(from: f32, elapsed: Duration) -> Option<f32> {
     release_at(level(), from, elapsed)
 }
 
 /// [`release`] at an explicit level, so the three settles are a test.
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "dev-seed"), not(test)),
-    expect(
-        dead_code,
-        reason = "only called by release, which the dev-seed web build alone uses (A12-10)"
-    )
-)]
 fn release_at(level: Level, from: f32, elapsed: Duration) -> Option<f32> {
     if from == 0. {
         return None;
