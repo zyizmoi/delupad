@@ -194,7 +194,7 @@ Code picks the value with `theme::dark()`. Old code that still passes a light he
 
 | Role | Face | Used for | Code |
 |---|---|---|---|
-| The page | **Newsreader** 370 (dark prose), 400, 400 italic, 600 | Body text, to-dos, callouts, quoted notes, the writer's replies. Italic for the writer's own margin notes. | `theme::PROSE_FONT` |
+| The page | **Newsreader** 370 (dark prose), 400, 400 italic, 600, 600 italic | Body text, to-dos, callouts, quoted notes, the writer's replies. Italic for the writer's own margin notes. | `theme::PROSE_FONT` |
 | The UI | **Bricolage Grotesque** 400, 500, 550, 600, 650, 700, 750, 800 | Titles, headings, chrome, menus, every AI word | `theme::UI_FONT` |
 | Meta | **Geist Mono** 400, 500 | Paths, key caps, Markdown hints, model ids, frontmatter chips, counts, dates | `theme::MONO_FONT` |
 

@@ -2,7 +2,8 @@
 //!
 //! Static instances cut from the official variable fonts, Latin subset, so startup stays
 //! light and weight selection is the same on every platform (design notes, section 9):
-//! Bricolage Grotesque 400 / 500 / 550 / 600 / 650 / 700 / 750 / 800, Newsreader 370 / 400 / 400 italic / 600,
+//! Bricolage Grotesque 400 / 500 / 550 / 600 / 650 / 700 / 750 / 800, Newsreader 370 / 400 / 400 italic / 600 /
+//! 600 italic,
 //! Geist Mono 400 / 500 (the extra weights are what the mockups' CSS asks for; each is about 69 KB).
 //! They are embedded in the binary (and in the wasm for the web build); other scripts fall
 //! back to the platform's fonts.
@@ -11,7 +12,7 @@ use gpui::App;
 use std::borrow::Cow;
 
 /// Font files under `assets/`, in the order they are registered.
-const FILES: [&str; 15] = [
+const FILES: [&str; 16] = [
     "fonts/delu/BricolageGrotesque-Regular.ttf",
     "fonts/delu/BricolageGrotesque-Medium.ttf",
     "fonts/delu/BricolageGrotesque-SemiBold.ttf",
@@ -19,6 +20,7 @@ const FILES: [&str; 15] = [
     "fonts/delu/Newsreader-Regular.ttf",
     "fonts/delu/Newsreader-Italic.ttf",
     "fonts/delu/Newsreader-SemiBold.ttf",
+    "fonts/delu/Newsreader-SemiBoldItalic.ttf",
     // Weights the mockups use between the first four (550, 600, 700, 800) and the dark prose (370).
     "fonts/delu/BricolageGrotesque-W550.ttf",
     "fonts/delu/BricolageGrotesque-W600.ttf",
@@ -83,6 +85,17 @@ mod tests {
             id("Newsreader", 600.),
             "the semibold face is chosen for 600"
         );
+        let italic = |weight: f32| {
+            let mut font = gpui::font("Newsreader".to_string()).italic();
+            font.weight = FontWeight(weight);
+            ts.font_id(&font).unwrap()
+        };
+        assert_ne!(
+            italic(600.),
+            italic(400.),
+            "bold italic is not plain italic"
+        );
+        assert_ne!(italic(600.), id("Newsreader", 600.), "nor upright bold");
         // Delu Symbols has no Latin letters, so cosmic-text's primary-font check (a face
         // must draw 'm') refused it and every key hint fell back to the UI face on the web
         // (QA console warning). It resolves as its own face now, at the hint's weight too.
@@ -201,6 +214,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Bold and italic together need a face of their own: without one the run was drawn as plain
+    /// italic on every platform. Both looks write bold at 600 (`strong.weight`).
+    #[test]
+    fn the_prose_face_comes_upright_and_italic_in_regular_and_bold() {
+        let mut found: Vec<(u16, bool)> = embedded()
+            .filter_map(|bytes| ttf_parser::Face::parse(bytes, 0).ok())
+            .filter(|face| {
+                let family = face.names().into_iter().filter(|n| {
+                    n.name_id == ttf_parser::name_id::TYPOGRAPHIC_FAMILY
+                        || n.name_id == ttf_parser::name_id::FAMILY
+                });
+                let mut family = family.filter_map(|n| n.to_string());
+                family.any(|name| name == crate::theme::PROSE_FONT)
+            })
+            .map(|face| (face.weight().to_number(), face.is_italic()))
+            .collect();
+        found.sort_unstable();
+        assert_eq!(
+            found,
+            [
+                (370, false),
+                (400, false),
+                (400, true),
+                (600, false),
+                (600, true)
+            ]
+        );
     }
 
     #[test]
