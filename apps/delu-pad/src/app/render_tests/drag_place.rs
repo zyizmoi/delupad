@@ -278,6 +278,288 @@ fn a_dropped_run_of_paragraphs_cuts_no_other_paragraph(cx: &mut TestAppContext) 
     motion::set_test_level(None);
 }
 
+/// A window the long note does not fit.
+const SHORT: (f32, f32) = (1000., 700.);
+
+/// A note longer than the window, with one paragraph of many lines in the middle.
+fn long_note() -> String {
+    let long = "Look at the gap instead of the object, and then look again. ".repeat(12);
+    let mut note = String::from("# Long\n\n");
+    for i in 0..60 {
+        if i == 40 {
+            note.push_str(&format!("Walk slowly. {long}\n\n"));
+        }
+        note.push_str(&format!("P{i:02} alpha beta gamma.\n\n"));
+    }
+    note
+}
+
+fn painted(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    id: BlockId,
+) -> Option<Bounds<Pixels>> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.block_bounds.borrow().get(&id).copied()
+    })
+}
+
+/// The page's place in the window, and how far down the note it is.
+fn page(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (Bounds<Pixels>, Pixels) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        (e.page.viewport_bounds(), e.page.scroll_top_px())
+    })
+}
+
+fn scroll_by(ws: &Entity<Workspace>, cx: &mut VisualTestContext, by: Pixels) {
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_by(by);
+            cx.notify();
+        });
+    });
+    draw(cx, ws, SHORT);
+}
+
+/// Scrolls until the paragraph's top is `hidden` above the page's.
+fn put_at_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: BlockId, hidden: f32) {
+    scroll_by(ws, cx, px(-100_000.));
+    for _ in 0..40 {
+        let (view, _) = page(ws, cx);
+        let by = match painted(ws, cx, id) {
+            Some(b) => b.top() - view.top() + px(hidden),
+            None => view.size.height / 2.,
+        };
+        if by.abs() < px(0.5) {
+            return;
+        }
+        scroll_by(ws, cx, by);
+    }
+    panic!("the paragraph did not reach the top of the page");
+}
+
+/// Selects the paragraphs `from` to `to` and presses in `on`: the press.
+fn pick(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    (from, to): (BlockId, BlockId),
+    on: BlockId,
+) -> Point<Pixels> {
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection {
+                anchor: Pos::new(from, 0),
+                head: Pos::new(to, e.core.len_of(to)),
+            };
+            cx.notify();
+        });
+    });
+    draw(cx, ws, SHORT);
+    let press = at(ws, cx, Pos::new(on, 3));
+    cx.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+    draw(cx, ws, SHORT);
+    press
+}
+
+fn hold_at(ws: &Entity<Workspace>, cx: &mut VisualTestContext, p: Point<Pixels>) {
+    cx.simulate_mouse_move(p, Some(MouseButton::Left), Modifiers::none());
+    draw(cx, ws, SHORT);
+}
+
+/// Releases at `p`, asserts that none of `watched` moved, and takes the move back.
+fn drop_without_moving(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    p: Point<Pixels>,
+    watched: &[BlockId],
+) {
+    let tops = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        watched
+            .iter()
+            .map(|id| painted(ws, cx, *id).map(|b| b.top()))
+            .collect::<Vec<_>>()
+    };
+    let held = tops(ws, cx);
+    cx.simulate_mouse_up(p, MouseButton::Left, Modifiers::none());
+    draw(cx, ws, SHORT);
+    assert_eq!(tops(ws, cx), held, "the drop moved the page");
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, ws, SHORT);
+}
+
+/// Near the top edge and near the bottom, with the first row whole, partly hidden or long,
+/// the held paragraphs are on the page and under the pointer, and stay there when dropped.
+/// The first test below missed this: its note fits its window, so the row at the page's top
+/// was the title, always before the run, and no row was ever put in above it.
+#[gpui::test]
+fn held_paragraphs_are_on_the_page_near_its_edges(cx: &mut TestAppContext) {
+    motion::set_test_level(Some(motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, SHORT);
+    let mut p = |words| paragraph(&ws, cx, words).0;
+    let (p10, p11, p12) = (p("P10"), p("P11"), p("P12"));
+    let (p16, p17, long) = (p("P16"), p("P17"), p("Walk slowly"));
+    let (p42, p43) = (p("P42"), p("P43"));
+    // A row's height with the gap above it.
+    let row = px(64.);
+
+    for (first, hidden, run) in [
+        (p10, 0., (p16, p17)),
+        (p10, 12., (p16, p17)),
+        (long, 150., (p42, p43)),
+    ] {
+        for on in [run.0, run.1] {
+            put_at_top(&ws, cx, first, hidden);
+            let (view, _) = page(&ws, cx);
+            if first == long {
+                let height = painted(&ws, cx, long).expect("the long row").size.height;
+                assert!(height > px(300.), "not a long row: {height:?}");
+            }
+            let press = pick(&ws, cx, run, on);
+            // Outside the zone that scrolls the page.
+            let p = point(press.x, view.top() + px(22.));
+            hold_at(&ws, cx, p);
+            assert_eq!(target(&ws, cx), Some(Pos::new(first, 0)), "{hidden}");
+            let top = painted(&ws, cx, run.0).expect("the run is painted").top();
+            let bottom = painted(&ws, cx, run.1)
+                .expect("the run is painted")
+                .bottom();
+            assert!(
+                top >= view.top() - px(0.5) && bottom <= view.bottom(),
+                "{hidden}: held {top:?} to {bottom:?} is off the page {view:?}"
+            );
+            assert!(
+                top <= p.y && p.y <= bottom,
+                "{hidden}: held {top:?} to {bottom:?} is not under {p:?}"
+            );
+            let pushed = painted(&ws, cx, first)
+                .expect("the row under the run")
+                .top();
+            assert!(pushed >= bottom, "{hidden}: the row did not move down");
+            drop_without_moving(&ws, cx, p, &[run.0, run.1, first]);
+        }
+    }
+
+    // The place passes the first row on the page, down and back: the run and the row
+    // trade places, and the page's top stays.
+    for hidden in [0., 12.] {
+        put_at_top(&ws, cx, p10, hidden);
+        let (view, _) = page(&ws, cx);
+        let press = pick(&ws, cx, (p16, p17), p16);
+        let above = point(press.x, view.top() + px(22.));
+        let below = point(press.x, view.top() + px(72.));
+        hold_at(&ws, cx, above);
+        let under = page(&ws, cx).1;
+        for (p, place, first_row) in [(below, p11, p10), (above, p10, p16)] {
+            hold_at(&ws, cx, p);
+            assert_eq!(target(&ws, cx), Some(Pos::new(place, 0)), "{hidden}");
+            assert_eq!(page(&ws, cx).1, under, "{hidden}: the page jumped");
+            let top = painted(&ws, cx, first_row).expect("the first row").top();
+            assert!((top - view.top()).abs() < px(1.), "{hidden}: {top:?}");
+        }
+        cx.simulate_keystrokes("escape");
+        cx.simulate_mouse_up(above, MouseButton::Left, Modifiers::none());
+        draw(cx, &ws, SHORT);
+    }
+
+    // Near the bottom edge of a note that goes on below it.
+    for on in [p11, p12] {
+        put_at_top(&ws, cx, p10, 0.);
+        let (view, _) = page(&ws, cx);
+        let press = pick(&ws, cx, (p11, p12), on);
+        let p = point(press.x, view.bottom() - px(22.));
+        hold_at(&ws, cx, p);
+        assert!(target(&ws, cx).is_some(), "no place near the bottom");
+        let picked = painted(&ws, cx, on).expect("the picked line");
+        assert!(
+            picked.top() >= view.top() && picked.top() < view.bottom(),
+            "the picked line {picked:?} is off the page {view:?}"
+        );
+        assert!(
+            picked.top() - row <= p.y && p.y <= picked.bottom() + row,
+            "the picked line {picked:?} is not at {p:?}"
+        );
+        drop_without_moving(&ws, cx, p, &[p10, p11, p12]);
+    }
+    motion::set_test_level(None);
+}
+
+/// The pointer rests at an edge and the page scrolls under it: at every frame the held run is
+/// on the page. A place lost and found again after scrolling moves nothing that is read.
+#[gpui::test]
+fn held_paragraphs_stay_on_the_page_while_it_scrolls(cx: &mut TestAppContext) {
+    motion::set_test_level(Some(motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, SHORT);
+    let ids: Vec<BlockId> = (0..60)
+        .map(|i| paragraph(&ws, cx, &format!("P{i:02}")).0)
+        .collect();
+    let (p10, p16, p17) = (ids[10], ids[16], ids[17]);
+    let row = px(64.);
+
+    for up in [true, false] {
+        put_at_top(&ws, cx, p10, 0.);
+        let (view, from) = page(&ws, cx);
+        let press = pick(&ws, cx, (p16, p17), p16);
+        let y = if up {
+            view.top() + px(5.)
+        } else {
+            view.bottom() - px(12.)
+        };
+        let p = point(press.x, y);
+        hold_at(&ws, cx, p);
+        // About 19px a frame: enough to scroll several rows, short of the title.
+        for frame in 0..20 {
+            draw(cx, &ws, SHORT);
+            let a = painted(&ws, cx, p16).expect("the run is painted");
+            let b = painted(&ws, cx, p17).expect("the run is painted");
+            assert!(
+                a.top() >= view.top() - px(0.5) && a.top() < view.bottom(),
+                "frame {frame}, up {up}: the run at {a:?} is off the page {view:?}"
+            );
+            assert!(
+                a.top() - row <= p.y && p.y <= b.bottom() + row,
+                "frame {frame}, up {up}: the run at {a:?} is not at {p:?}"
+            );
+        }
+        let now = page(&ws, cx).1;
+        assert!(
+            if up { now < from } else { now > from },
+            "up {up}: the page did not scroll: {from:?} to {now:?}"
+        );
+        if !up {
+            // The run's own place is above the page by now. Off the text there is no place,
+            // and coming back gives one: neither moves the rows above it.
+            let p = point(press.x, view.bottom() - px(120.));
+            hold_at(&ws, cx, p);
+            let (view, _) = page(&ws, cx);
+            let seen = *ids
+                .iter()
+                .find(|id| painted(&ws, cx, **id).is_some_and(|b| b.top() >= view.top()))
+                .expect("a row on the page");
+            let top = painted(&ws, cx, seen).map(|b| b.top());
+            hold_at(&ws, cx, point(view.left() + px(2.), p.y));
+            assert_eq!(target(&ws, cx), None);
+            assert_eq!(painted(&ws, cx, seen).map(|b| b.top()), top, "off the text");
+            hold_at(&ws, cx, p);
+            assert!(target(&ws, cx).is_some());
+            assert_eq!(
+                painted(&ws, cx, seen).map(|b| b.top()),
+                top,
+                "back on the text"
+            );
+            drop_without_moving(&ws, cx, p, &[seen, p16, p17]);
+        } else {
+            drop_without_moving(&ws, cx, p, &[p16, p17]);
+        }
+    }
+    motion::set_test_level(None);
+}
+
 /// The case in the report: two whole paragraphs dragged down. Held near a boundary, they
 /// are under the pointer, not a line above it.
 #[gpui::test]
