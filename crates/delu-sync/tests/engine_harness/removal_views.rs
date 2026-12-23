@@ -21,6 +21,8 @@ pub(super) struct Views {
     /// Rows a device is not shown until it is released.
     held: BTreeMap<String, BTreeSet<BlobId>>,
     order: LcgRandom,
+    /// Whether rows the server has since lost stay listed, their content gone.
+    lists_lost: bool,
 }
 
 impl Views {
@@ -30,6 +32,7 @@ impl Views {
             feeds: BTreeMap::new(),
             held: BTreeMap::new(),
             order: LcgRandom::new(seed.wrapping_mul(7919) + 3),
+            lists_lost: seed % 2 == 1,
         }
     }
 
@@ -105,8 +108,12 @@ impl Views {
         feed.extend(news);
         let from = since.min(feed.len());
         let to = (from + 500).min(feed.len());
+        // Reordered and held back, never made up. In even seeds a row the server
+        // has since lost is not listed again, its number left unused.
+        let there: BTreeSet<BlobId> = rows.iter().map(|row| row.blob_id).collect();
         let changes: Vec<serde_json::Value> = (BASE + from + 1..)
             .zip(&feed[from..to])
+            .filter(|(_, (blob, _))| self.lists_lost || there.contains(blob))
             .map(|(seq, (blob, kind))| {
                 serde_json::json!({
                     "seq": seq, "blob_id": blob.to_string(), "size": 0, "kind": kind,

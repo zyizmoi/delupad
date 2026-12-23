@@ -4580,6 +4580,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         parent_hashes: BTreeMap::new(),
         files: base.clone(),
         roster: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(gid(0), GraphManifest::from_snapshot(snap0));
@@ -4593,6 +4594,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         device_name: "Laptop".into(),
         upserts: BTreeMap::from([(path(0), entry(9_000))]),
         deletes: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(gid(1), GraphManifest::from_delta(d1));
@@ -4609,6 +4611,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         parent_hashes: BTreeMap::new(),
         files: s1_files,
         roster: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(gid(1001), GraphManifest::from_snapshot(s1));
@@ -4625,6 +4628,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         parent_hashes: BTreeMap::new(),
         files: s2_files,
         roster: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(gid(1002), GraphManifest::from_snapshot(s2));
@@ -4638,6 +4642,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         device_name: "Laptop".into(),
         upserts: BTreeMap::new(),
         deletes: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     graph.insert(gid(1003), GraphManifest::from_delta(merge));
@@ -4653,6 +4658,7 @@ fn n9_stalled_fork_fold_memory_budget() {
             device_name: "Laptop".into(),
             upserts: BTreeMap::from([(path(n + 2), entry(10_000 + n))]),
             deletes: vec![],
+            left_out: delu_sync::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         };
         graph.insert(gid(idn), GraphManifest::from_delta(delta));

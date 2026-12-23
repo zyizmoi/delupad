@@ -17,7 +17,7 @@ use delu_crypt::{
 use delu_ports::{HttpMethod, RandomSource};
 use x25519_dalek::StaticSecret;
 
-use crate::client::{Client, ClientError, RemovedDevice, VaultSession, b64_decode};
+use crate::client::{Client, ClientError, RemovedDevice, VaultSession, b64_decode, decode_array};
 use crate::graph::{KeyTrust, add_listed};
 use crate::manifest::{RosterEntry, SnapshotManifest};
 
@@ -49,6 +49,9 @@ pub(crate) struct Keys {
     pub listed: Vec<RosterEntry>,
     /// What the records say about whose changes count.
     pub trust: KeyTrust,
+    /// Devices this one took for removed on a record the server no longer
+    /// holds, which changed the key in the history it holds now.
+    pub retracted: Vec<String>,
 }
 
 /// A device list as stored: a sealed snapshot manifest, its id and who
@@ -84,8 +87,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
     /// [`ClientError::Rollback`] when the server holds an older key than this
     /// device or another record for the same epoch; [`ClientError::Crypto`]
     /// when a record does not open ([`delu_crypt::Error::NotWrapped`] when it
-    /// holds no key for this device); [`ClientError::UnsignedChange`] for a
-    /// device list no signature holds for; transport errors.
+    /// holds no key for this device); transport errors.
     pub(crate) async fn follow_keys(
         &mut self,
         session: &VaultSession,
@@ -180,6 +182,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
                 removed: Vec::new(),
                 listed: Vec::new(),
                 trust,
+                retracted: Vec::new(),
             }));
         }
         if follow.rewind {
@@ -192,12 +195,30 @@ impl<R: RandomSource + Send> Client<'_, R> {
         let mut removed: Vec<String> = Vec::new();
         // A removed device never hands out a key again, even when a server
         // that went back has lost the record that says so.
-        let barred: Vec<String> = self
+        let mut barred: Vec<String> = self
             .removed_devices(vault_id)
             .await?
             .into_iter()
             .map(|device| device.fingerprint)
             .collect();
+        // Carrying on from a server that went back: a removal this device only
+        // read, in the history that server lost, does not bar the key of a
+        // device the server's own records show changing it. One the person
+        // made here still does.
+        // Which of them it made itself is read from the records it has taken,
+        // each signed with its own key.
+        let heard: Vec<String> = if follow.rewind {
+            barred
+                .iter()
+                .filter(|fingerprint| {
+                    decode_array::<16>(fingerprint).map_or(true, |fp| !trust.made.contains(&fp))
+                })
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut retracted: Vec<String> = Vec::new();
         if server_epoch > 1 {
             let own = session.identity.fingerprint();
             let (reader, secret) = match follow.recovery {
@@ -249,6 +270,21 @@ impl<R: RandomSource + Send> Client<'_, R> {
                         // nothing, so its own entry vouches for no record.
                         .filter(|ed| follow.recovery.is_none() || *ed != session.identity.ed_pub())
                         .collect();
+                    // A device's fingerprint is made from its signing key,
+                    // so a list naming it cannot give it another.
+                    let mut trusted = trusted;
+                    trusted.extend(
+                        follow
+                            .known
+                            .iter()
+                            .chain(&session.roster)
+                            .chain(&listed)
+                            .filter_map(signer_of)
+                            .filter(|(fingerprint, _)| {
+                                heard.contains(fingerprint) && !removed.contains(fingerprint)
+                            })
+                            .map(|(_, ed)| ed),
+                    );
                     key = match record.open(vault_id, epoch, &trusted, &key, reader, secret) {
                         Ok(key) => key,
                         Err(delu_crypt::Error::BadSignature) if follow.rewind => {
@@ -268,6 +304,12 @@ impl<R: RandomSource + Send> Client<'_, R> {
                     };
                     links.push(record.link().clone());
                     keys.push(key.clone());
+                    let signer = b64_encode(&record.signer());
+                    if heard.contains(&signer) && !removed.contains(&signer) {
+                        barred.retain(|fingerprint| *fingerprint != signer);
+                        trust.removed.remove(&record.signer());
+                        retracted.push(signer);
+                    }
                 } else {
                     // A record of an epoch already held carries no key to
                     // take. It has to be made with that epoch's key, which no
@@ -282,7 +324,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
                     }
                 }
                 removed.extend(record.removed().iter().map(|fp| b64_encode(fp)));
-                trust.take(record);
+                trust.take(record, vault_id, &session.identity.ed_pub());
                 for (_, blob_id) in later.iter().filter(|(at, _)| *at == epoch) {
                     if let Some(list) = self.fetch_list(session, *blob_id).await?
                         && !removed.contains(&list.signer)
@@ -301,6 +343,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
             removed,
             listed,
             trust,
+            retracted,
         }))
     }
 
@@ -422,7 +465,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
         let mut links = session.links.clone();
         links.push(parsed.link().clone());
         let mut trust = session.trust.clone();
-        trust.take(&parsed);
+        trust.take(&parsed, session.vault_id, &session.identity.ed_pub());
         Ok(Keys {
             epoch,
             key,
@@ -431,6 +474,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
             removed: remove,
             listed: Vec::new(),
             trust,
+            retracted: Vec::new(),
         })
     }
 
@@ -547,8 +591,9 @@ impl<R: RandomSource + Send> Client<'_, R> {
         }
     }
 
-    /// One device list, its signature checked. `None` for an envelope from a
-    /// newer version, which names nobody here.
+    /// One device list, its signature checked. `None` for one that cannot be
+    /// taken: from a newer version, under no signature that holds, or gone from
+    /// the server. It names nobody here, and whoever reads the history says so.
     async fn fetch_list(
         &mut self,
         session: &VaultSession,
@@ -556,19 +601,29 @@ impl<R: RandomSource + Send> Client<'_, R> {
     ) -> Result<Option<SealedList>, ClientError> {
         let vault_id = session.vault_id;
         let path = format!("/v1/vaults/{vault_id}/blobs/{blob_id}");
-        let mut bytes = self
+        let response = self
             .call_for_engine(HttpMethod::Get, &path, b"", Some(&session.identity), false)
-            .await?
-            .body;
-        let (epoch, signer, length) = match verify_change(&bytes, vault_id, blob_id) {
-            Ok(signed) => (
-                parse_header(signed.envelope)?.epoch,
-                device_fingerprint_text(&signed.signer),
-                signed.envelope.len(),
-            ),
-            Err(delu_crypt::Error::UnknownVersion(_)) => return Ok(None),
-            Err(_) => return Err(ClientError::UnsignedChange),
+            .await;
+        let mut bytes = match response {
+            Ok(response) => response.body,
+            Err(ClientError::Rejected {
+                status: 404, code, ..
+            }) if code == "not_found" => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
         };
+        let Ok(change) = verify_change(&bytes, vault_id, blob_id) else {
+            return Ok(None);
+        };
+        let Ok(header) = parse_header(change.envelope) else {
+            return Ok(None);
+        };
+        let (epoch, signer, length) = (
+            header.epoch,
+            device_fingerprint_text(&change.signer),
+            change.envelope.len(),
+        );
         bytes.truncate(length);
         Ok(Some(SealedList {
             blob_id,
@@ -630,11 +685,14 @@ fn open_list(
     } else {
         Kind::SnapshotManifest
     };
-    let opened = delu_crypt::open(key.as_bytes(), kind, vault_id, list.blob_id, &list.sealed)?;
-    // A list from a newer version names nobody here; the round that reads it
-    // stops and says so.
-    Ok(SnapshotManifest::decode(&opened.plaintext)
-        .map_or_else(|_| Vec::new(), |snapshot| snapshot.roster))
+    // One that does not open, or does not read, names nobody: what a device
+    // writes there must not stop its own removal. The round that reads the
+    // history says so.
+    let opened = delu_crypt::open(key.as_bytes(), kind, vault_id, list.blob_id, &list.sealed);
+    Ok(opened
+        .ok()
+        .and_then(|opened| SnapshotManifest::decode(&opened.plaintext).ok())
+        .map_or_else(Vec::new, |snapshot| snapshot.roster))
 }
 
 /// The fingerprint text of a roster entry's device, from its own key: the

@@ -1,10 +1,12 @@
 //! With an honest server a new history changes nothing but who can read:
 //! the same run, once with removals and once where the device removed only
-//! stops, ends in the same files on every device left (§7.2 "Has seen").
+//! stops, ends in the same files on every device left, unless a device says
+//! notes may have come back: one that was behind a summary from the removed
+//! device keeps both texts (§7.2 "Has seen").
 //!
 //! `TWIN_FIRST` and `TWIN_CASES` run other seeds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use delu_annot::{Anchor, Annotation, Author, Event, to_jsonl};
 
@@ -29,6 +31,11 @@ struct Reached {
     comments: usize,
     pictures: usize,
     clashes: usize,
+    /// Devices that ended other than the twin's, and said so.
+    kept_both: usize,
+    /// Of those, devices where a deleted note stayed deleted because the edit
+    /// that stood against it in the twin is in a copy.
+    deletion_stood: usize,
 }
 
 struct Case {
@@ -42,6 +49,14 @@ struct Case {
     removals: usize,
     words: usize,
     log: Vec<String>,
+    /// A device said that notes may have come back.
+    said: bool,
+    /// Devices that sent a summary.
+    summarised: BTreeSet<usize>,
+    /// Whether one of those was removed after it did.
+    removed_summary: bool,
+    /// Notes a person deleted, and the words in them.
+    deleted: BTreeSet<String>,
 }
 
 impl Case {
@@ -69,6 +84,10 @@ impl Case {
             removals: 0,
             words: 0,
             log: vec![format!("seed {seed}")],
+            said: false,
+            summarised: BTreeSet::new(),
+            removed_summary: false,
+            deleted: BTreeSet::new(),
         };
         case.settle();
         case
@@ -85,8 +104,23 @@ impl Case {
         files_in(&self.w.devices[d].vault).iter().any(|p| p == path)
     }
 
+    fn summaries(&self) -> usize {
+        self.w.h.server.lock().unwrap().summaries
+    }
+
     fn round(&mut self, d: usize) {
-        let result = self.w.round(d);
+        let before = self.summaries();
+        let result = self
+            .w
+            .with(d, |e| futures::executor::block_on(e.sync_round()));
+        if self.summaries() > before {
+            self.summarised.insert(d);
+        }
+        self.said |= result.as_ref().is_ok_and(|report| report.came_back);
+        assert!(
+            !result.as_ref().is_ok_and(|report| report.nothing_read),
+            "an honest server is never unreadable"
+        );
         if let Err(error) = &result {
             self.log.push(format!("round {d}: {error:?}"));
             assert!(
@@ -137,6 +171,9 @@ impl Case {
             6 => {
                 let gone = text.is_some();
                 if gone {
+                    let held = self.w.read(d, &path);
+                    self.deleted.extend(typed(held.as_bytes()));
+                    self.deleted.insert(path.clone());
                     remove(&self.w.devices[d].vault, &path);
                     reached.deletions += 1;
                 }
@@ -214,11 +251,19 @@ impl Case {
         let at = self.pick(others.len());
         let gone = others[at];
         // The app syncs, then removes.
-        let before = self.w.round(by);
+        let sent = self.summaries();
+        let before = self
+            .w
+            .with(by, |e| futures::executor::block_on(e.sync_round()));
+        self.said |= before.as_ref().is_ok_and(|report| report.came_back);
+        if self.summaries() > sent {
+            self.summarised.insert(by);
+        }
         if before.is_err() {
             return;
         }
         self.unsent[by] = false;
+        self.removed_summary |= self.summarised.contains(&gone);
         self.log.push(format!("{by} removes {gone}"));
         self.here.retain(|d| *d != gone);
         self.removals += 1;
@@ -226,11 +271,16 @@ impl Case {
         reached.offline += self.here.iter().filter(|d| self.unsent[**d]).count();
         if !self.twin {
             let gone = self.w.removed(gone);
+            let sent = self.summaries();
             self.w
                 .with(by, |e| {
                     futures::executor::block_on(e.remove_devices(&[gone]))
                 })
                 .unwrap_or_else(|e| panic!("{e:?}\n{}", self.log.join("\n")));
+            // The root of the new history.
+            if self.summaries() > sent {
+                self.summarised.insert(by);
+            }
         }
     }
 
@@ -255,12 +305,67 @@ impl Case {
     }
 }
 
-fn run(seed: u64, twin: bool, reached: &mut Reached) -> (Ends, Vec<String>) {
+/// How one run ended.
+struct Run {
+    ends: Ends,
+    log: Vec<String>,
+    said: bool,
+    removed_summary: bool,
+    deleted: BTreeSet<String>,
+}
+
+fn run(seed: u64, twin: bool, reached: &mut Reached) -> Run {
     let mut case = Case::new(seed, twin);
     for _ in 0..STEPS {
         case.step(reached);
     }
-    (case.end(), case.log)
+    Run {
+        ends: case.end(),
+        log: case.log,
+        said: case.said,
+        removed_summary: case.removed_summary,
+        deleted: case.deleted,
+    }
+}
+
+/// The words people typed, and the comments they made, that these bytes hold.
+fn typed(bytes: &[u8]) -> BTreeSet<String> {
+    // Looked for anywhere: a merge may join a line to the one after it.
+    String::from_utf8_lossy(bytes)
+        .split('w')
+        .skip(1)
+        .filter_map(|rest| {
+            let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            (digits > 0 && rest[digits..].starts_with('q'))
+                .then(|| format!("w{}q", &rest[..digits]))
+        })
+        .collect()
+}
+
+/// What a device that kept both texts may hold besides what its twin holds:
+/// more files and more text, and nothing less.
+fn nothing_less(
+    ours: &BTreeMap<String, Vec<u8>>,
+    theirs: &BTreeMap<String, Vec<u8>>,
+    deleted: &BTreeSet<String>,
+) -> Result<(), String> {
+    let held: BTreeSet<String> = ours.values().flat_map(|bytes| typed(bytes)).collect();
+    for (path, bytes) in theirs {
+        if !ours.contains_key(path) && !deleted.contains(path) {
+            return Err(format!("{path} is gone"));
+        }
+        if path.starts_with("assets/") && !ours.values().any(|b| b == bytes) {
+            return Err(format!("the picture {path} was replaced"));
+        }
+        for word in typed(bytes) {
+            // A deletion that a text kept beside it no longer stands against
+            // takes what the person who deleted saw.
+            if !held.contains(&word) && !deleted.contains(&word) {
+                return Err(format!("{word} of {path} is missing"));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -270,12 +375,24 @@ fn a_new_history_ends_as_stopping_the_device_would() {
     let cases = read("TWIN_CASES").unwrap_or(24);
     let mut reached = Reached::default();
     for seed in first..first + cases {
-        let (removed, log) = run(seed, false, &mut reached);
-        let (stopped, _) = run(seed, true, &mut Reached::default());
-        assert_eq!(removed.len(), stopped.len(), "{}", log.join("\n"));
-        for ((d, files), (e, expected)) in removed.iter().zip(&stopped) {
+        let removed = run(seed, false, &mut reached);
+        let stopped = run(seed, true, &mut Reached::default());
+        let log = removed.log.join("\n");
+        assert_eq!(removed.ends.len(), stopped.ends.len(), "{log}");
+        for ((d, files), (e, expected)) in removed.ends.iter().zip(&stopped.ends) {
             assert_eq!(d, e);
-            assert_eq!(files, expected, "device {d}\n{}", log.join("\n"));
+            if files != expected {
+                // A removed device's summary that does not hold what a device
+                // had counts for nothing: that device keeps both, and says so.
+                assert!(removed.removed_summary, "device {d}\n{log}");
+                assert!(removed.said, "device {d}\n{log}");
+                if let Err(why) = nothing_less(files, expected, &removed.deleted) {
+                    panic!("device {d}: {why}\n{log}");
+                }
+                reached.kept_both += 1;
+                reached.deletion_stood +=
+                    usize::from(expected.keys().any(|p| !files.contains_key(p)));
+            }
             if files
                 .values()
                 .any(|b| b.windows(10).any(|w| w == b"delu-clash"))

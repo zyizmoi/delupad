@@ -45,6 +45,10 @@ impl Clock for FakeClock {
 /// Something that happens on the server between two requests.
 type Hook = Box<dyn FnOnce(&mut MemoryStore) + Send>;
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each switch of the fake server is set on its own by a scene"
+)]
 struct FakeServer {
     store: MemoryStore,
     config: ServerConfig,
@@ -55,6 +59,10 @@ struct FakeServer {
     full: Arc<AtomicBool>,
     /// Every request that reached the server.
     requests: usize,
+    /// Files the server fails on, as one that is unwell does.
+    broken: Vec<BlobId>,
+    /// Summary manifests sent to the server.
+    summaries: usize,
     /// How often the change feed was asked for from its start.
     feeds_from_start: usize,
     /// Reads of one blob by id, and reads of several in one reply.
@@ -85,6 +93,8 @@ struct FakeServer {
     old_server: bool,
     /// The next removal is carried out and its reply never arrives.
     lose_removal_reply: bool,
+    /// The next manifest is stored and its reply never arrives.
+    lose_manifest_reply: bool,
     /// The recovery public key a dishonest server says the vault was made
     /// with.
     shown_recovery: Option<[u8; 32]>,
@@ -121,6 +131,8 @@ enum Bend {
     AllAbsent,
     /// Honest, but never more than one entry: the client asks again each time.
     OneByOne,
+    /// These two are said to be missing, and the rest is honest.
+    Gone([BlobId; 2]),
 }
 
 impl Bend {
@@ -159,6 +171,13 @@ impl Bend {
             }
             Self::AllAbsent => entries.iter_mut().for_each(|e| e.1 = None),
             Self::OneByOne => entries.truncate(1),
+            Self::Gone(lost) => {
+                for entry in &mut entries {
+                    if lost.iter().any(|blob| entry.0 == blob.as_bytes()) {
+                        entry.1 = None;
+                    }
+                }
+            }
             _ => {}
         }
         let mut out = Vec::new();
@@ -302,6 +321,18 @@ impl HttpClient for FakeHttp {
                 hook(&mut guard.store);
             }
             if method == "GET"
+                && guard
+                    .broken
+                    .iter()
+                    .any(|blob| path.ends_with(&format!("/blobs/{blob}")))
+            {
+                return Ok(HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
+                });
+            }
+            if method == "GET"
                 && let Some((_, bytes)) = guard
                     .served
                     .iter()
@@ -334,6 +365,7 @@ impl HttpClient for FakeHttp {
                 now,
                 rng,
                 requests,
+                summaries,
                 feeds_from_start,
                 single_reads,
                 batch_reads,
@@ -362,6 +394,13 @@ impl HttpClient for FakeHttp {
                     body: format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#).into_bytes(),
                 });
             }
+            let is_manifest_put = method == "PUT"
+                && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3);
+            if method == "PUT"
+                && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 3 || h.kind_byte == 5)
+            {
+                *summaries += 1;
+            }
             let response = handle(
                 store,
                 config,
@@ -376,6 +415,11 @@ impl HttpClient for FakeHttp {
             );
             if records_read && let Some(hook) = guard.after_records.take() {
                 hook(&mut guard.store);
+            }
+            let lose_manifest = guard.lose_manifest_reply && is_manifest_put;
+            if lose_manifest {
+                guard.lose_manifest_reply = false;
+                return Err(PortError::Io("the reply was lost".into()));
             }
             if method_is_removal && std::mem::take(&mut guard.lose_removal_reply) {
                 return Err(PortError::Io("the reply was lost".into()));
@@ -475,12 +519,15 @@ impl Harness {
             refuse_manifests: None,
             refuse_removals: false,
             shown_records: None,
+            summaries: 0,
+            broken: Vec::new(),
             hidden_rows: Vec::new(),
             served: Vec::new(),
             shown_recovery: None,
             shown_wrap_key: None,
             old_server: false,
             lose_removal_reply: false,
+            lose_manifest_reply: false,
             before_removal: None,
             after_records: None,
             real: None,
@@ -586,17 +633,23 @@ type ClashCall = (String, Vec<u8>, Vec<u8>, String);
 #[derive(Clone, Default)]
 struct RecordingHistory {
     calls: Arc<Mutex<Vec<String>>>,
+    /// What a note held before each write or removal: its version history.
+    replaced: Arc<Mutex<Vec<String>>>,
     clashes: Arc<Mutex<Vec<ClashCall>>>,
 }
 
 impl HistoryHook for RecordingHistory {
-    fn before_overwrite(&mut self, path: &str, _old_bytes: &[u8]) -> Result<(), String> {
+    fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("overwrite {path}"));
+        let old = String::from_utf8_lossy(old_bytes).into_owned();
+        self.replaced.lock().unwrap().push(old);
         Ok(())
     }
 
-    fn before_remove(&mut self, path: &str, _old_bytes: &[u8]) -> Result<(), String> {
+    fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("remove {path}"));
+        let old = String::from_utf8_lossy(old_bytes).into_owned();
+        self.replaced.lock().unwrap().push(old);
         Ok(())
     }
 
@@ -1592,6 +1645,19 @@ fn raw_put(
     sealed: &[u8],
     now: i64,
 ) {
+    let status = raw_put_status(h, identity, vault_id, blob, sealed, now);
+    assert!((200..300).contains(&status), "raw put status {status}");
+}
+
+/// [`raw_put`] for one the server may refuse: the status it answers.
+fn raw_put_status(
+    h: &Harness,
+    identity: &DeviceIdentity,
+    vault_id: VaultId,
+    blob: BlobId,
+    sealed: &[u8],
+    now: i64,
+) -> u16 {
     let path = format!("/v1/vaults/{vault_id}/blobs/{blob}");
     let nonce = [5u8; 16];
     let fp = delu_crypt::device_fingerprint_text(&identity.ed_pub());
@@ -1604,7 +1670,7 @@ fn raw_put(
         .header("X-Delu-Signature", b64(&signature))
         .body(sealed.to_vec());
     let resp = futures::executor::block_on(h.http.send(request)).expect("send");
-    assert!(resp.is_success(), "raw put status {}", resp.status);
+    resp.status
 }
 
 #[test]
@@ -1771,6 +1837,7 @@ fn unknown_manifest_field_survives_next_publish() {
         device_name: "Laptop".into(),
         upserts: std::collections::BTreeMap::from([("u.md".to_string(), entry_with_future)]),
         deletes: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     delta
@@ -2041,6 +2108,7 @@ fn bad_sz_skips_one_path_not_the_round() {
         device_name: "Laptop".into(),
         upserts: std::collections::BTreeMap::new(),
         deletes: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     let bad = delta
@@ -2112,6 +2180,8 @@ fn bad_sz_skips_one_path_not_the_round() {
 }
 
 #[test]
+// Reason: one scene, its manifest written out by hand.
+#[allow(clippy::too_many_lines)]
 fn unknown_data_version_skips_path_stops_push() {
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
@@ -2178,6 +2248,7 @@ fn unknown_data_version_skips_path_stops_push() {
         device_name: "Laptop".into(),
         upserts: std::collections::BTreeMap::from([("v.md".to_string(), bad_entry)]),
         deletes: vec![],
+        left_out: delu_sync::manifest::LeftOut::new(),
         extra: serde_json::Map::new(),
     };
     let mut seal_rng = LcgRandom::new(6);
@@ -2555,6 +2626,7 @@ fn snapshot_publish_prunes_sealed_ancestors() {
             device_name: "Laptop".into(),
             upserts: std::collections::BTreeMap::new(),
             deletes: vec![],
+            left_out: delu_sync::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         };
         let m_blob = BlobId::from_bytes([60u8.wrapping_add(i); 16]);

@@ -66,13 +66,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         &mut self,
         root: &GraphManifest,
         synced: &[(String, String)],
+        held: &BTreeMap<String, ManifestEntry>,
         graph: &BTreeMap<String, GraphManifest>,
     ) -> Result<Option<BTreeSet<String>>, EngineError> {
-        let mut walk = SeenWalk::new(root, &named(synced));
+        let held = held
+            .iter()
+            .map(|(path, entry)| (path.clone(), entry.h.clone()))
+            .collect();
+        let removed = &self.session.trust.removed;
+        let mut walk = SeenWalk::new(root, &named(synced), removed, held);
         let mut fetched = Vec::new();
         while let Some((id, hash)) = walk.ask() {
             if let Some(node) = self.read_old(&id, hash, &mut fetched).await? {
-                walk.read(hash, &node);
+                walk.read(&id, hash, &node);
             }
         }
         fetched.retain(|id| !graph.contains_key(id));
@@ -125,14 +131,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     /// Writes each of `versions` of a note as a copy beside it, when it holds
-    /// a line that neither the note here, the new history's note nor an
-    /// earlier copy does.
+    /// a line more often than the note here, the new history's note and each
+    /// earlier copy do.
     async fn write_beside(
         &mut self,
         root: &GraphManifest,
         versions: Vec<(String, ManifestEntry)>,
     ) -> Result<bool, EngineError> {
-        let mut held: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut held: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
         let mut wrote = false;
         for (path, entry) in versions {
             let Ok(note) = VaultPath::new(&path) else {
@@ -142,10 +148,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 continue;
             };
             if !held.contains_key(&path) {
-                let mut have = BTreeSet::new();
+                let mut have = BTreeMap::new();
                 match self.vault.read(&note).await {
                     Ok(bytes) => {
-                        have.extend(lines(&String::from_utf8_lossy(&bytes)).map(String::from));
+                        take_in(&mut have, &String::from_utf8_lossy(&bytes));
                     }
                     Err(PortError::NotFound(_)) => {}
                     Err(error) => return Err(error.into()),
@@ -154,15 +160,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 if let Some(new) = new
                     && let Some(text) = self.old_text(&path, new).await?
                 {
-                    have.extend(lines(&text).map(String::from));
+                    take_in(&mut have, &text);
                 }
                 held.insert(path.clone(), have);
             }
             let have = held.entry(path.clone()).or_default();
-            if lines(&version).all(|line| have.contains(line)) {
+            if !take_in(have, &version) {
                 continue;
             }
-            have.extend(lines(&version).map(String::from));
             wrote |= self.write_copy(&path, version.as_bytes()).await?;
         }
         Ok(wrote)
@@ -181,6 +186,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(
                     EngineError::BadState
                     | EngineError::BlobHashMismatch { .. }
+                    | EngineError::MissingContent { .. }
                     | EngineError::Crypto(_)
                     | EngineError::Client(ClientError::Rejected { status: 404, .. }),
                 ) => return Ok(None),
@@ -211,6 +217,24 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         Err(EngineError::BadState)
     }
+}
+
+/// Counts the lines of `text` into `have`, which holds how often a line stands
+/// in the text that has it most. Says whether `text` has one more often.
+fn take_in(have: &mut BTreeMap<String, usize>, text: &str) -> bool {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in lines(text) {
+        *counts.entry(line).or_default() += 1;
+    }
+    let mut more = false;
+    for (line, count) in counts {
+        let held = have.entry(line.to_owned()).or_default();
+        if count > *held {
+            *held = count;
+            more = true;
+        }
+    }
+    more
 }
 
 /// Rule 3, for a copy the new history had not seen: takes out of `base` every
@@ -352,6 +376,15 @@ mod tests {
             h: version.into(),
             extra: serde_json::Map::new(),
         }
+    }
+
+    #[test]
+    fn a_line_counts_as_often_as_it_stands() {
+        let mut have = BTreeMap::new();
+        assert!(take_in(&mut have, "- milk\n- eggs\n"));
+        assert!(!take_in(&mut have, "- eggs\n- milk\n"));
+        assert!(take_in(&mut have, "- milk\n- milk\n"), "the second one");
+        assert!(!take_in(&mut have, "- milk\n- milk\n- eggs\n"));
     }
 
     /// Every way one file can stand at the last sync, here and in the new
