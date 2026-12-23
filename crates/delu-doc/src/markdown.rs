@@ -2020,7 +2020,7 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
     if let Some(dir) = base {
         resolve_images(&mut blocks, dir);
     }
-    take_md_ids(&mut blocks, true);
+    take_md_ids(&mut blocks);
     if blocks.is_empty() {
         blocks.push(Block::text(""));
     }
@@ -2040,8 +2040,9 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
 ///
 /// A save reads the file's own blocks this way too, so the two sides of its comparison are
 /// written alike: `a<br> ^id` is otherwise written one way with the id lifted and another with
-/// it in the words. It passes `own_lines: false`: its blocks keep step with their lines.
-fn take_md_ids(blocks: &mut Vec<Block>, own_lines: bool) {
+/// it in the words. Returns where each `^id` line was taken out of `blocks`, in order, so the
+/// save can give its lines to the block above.
+fn take_md_ids(blocks: &mut Vec<Block>) -> Vec<usize> {
     fn valid(id: &str) -> bool {
         !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     }
@@ -2090,7 +2091,7 @@ fn take_md_ids(blocks: &mut Vec<Block>, own_lines: bool) {
             b.md_id = Some(id);
         }
     }
-    fn walk(blocks: &mut Vec<Block>, own_lines: bool) {
+    fn walk(blocks: &mut Vec<Block>) -> Vec<usize> {
         for b in blocks.iter_mut() {
             let titled = matches!(b.kind, BlockKind::Callout { md: Some(_), .. });
             let mut title_done = false;
@@ -2099,13 +2100,14 @@ fn take_md_ids(blocks: &mut Vec<Block>, own_lines: bool) {
                 if relaxed {
                     title_done = true;
                 }
-                walk(&mut c.children, own_lines);
+                walk(&mut c.children);
                 lift(c, relaxed);
             }
             lift(b, false);
         }
+        let mut taken = vec![];
         let mut i = 1;
-        while own_lines && i < blocks.len() {
+        while i < blocks.len() {
             let own = (blocks[i].md_id.is_none()
                 && matches!(blocks[i].kind, BlockKind::Text)
                 && blocks[i].children.is_empty()
@@ -2128,12 +2130,14 @@ fn take_md_ids(blocks: &mut Vec<Block>, own_lines: bool) {
                 Some(id) => {
                     blocks[i - 1].md_id = Some(id);
                     blocks.remove(i);
+                    taken.push(i);
                 }
                 None => i += 1,
             }
         }
+        taken
     }
-    walk(blocks, own_lines);
+    walk(blocks)
 }
 
 /// The title of a Markdown file named `stem`: Delu's `delu-title:` or `title:` of its front
@@ -2346,7 +2350,7 @@ pub(crate) fn write_file_with_layout(
     let own = opts.original.map_or(0, |_| {
         split_front(layout)
             .1
-            .lines()
+            .split(['\n', '\r'])
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .rev()
@@ -2410,6 +2414,7 @@ pub(crate) fn write_file_with_layout(
             });
             (body, refusal)
         }
+        None if pieces.is_empty() => (String::new(), None),
         None => (canonical, None),
     };
     let body = if front.is_empty() {
@@ -2419,7 +2424,7 @@ pub(crate) fn write_file_with_layout(
     };
     // (front matter whose closing `---` ends the file has no line break after it to start the
     // body on: use its own EOL, never a hardcoded one)
-    let text = if body.trim().is_empty() {
+    let text = if body.is_empty() {
         front.to_string()
     } else if front.is_empty()
         || front == "\u{feff}"
@@ -2443,6 +2448,27 @@ pub(crate) fn write_file_with_layout(
         refusal,
         pictures: 0,
     }
+}
+
+/// A file body's blocks (`norm`: its line breaks all `\n`) and the lines each came from, an
+/// `^id` line's going to the block it names.
+pub(crate) fn blocks_with_lines(norm: &str) -> Option<(Vec<Block>, Vec<(usize, usize)>)> {
+    let (mut blocks, mut spans) = crate::paste::markdown_to_blocks_with_lines(
+        norm,
+        crate::paste::Off {
+            file: true,
+            alt: true,
+            ..Default::default()
+        },
+    );
+    if blocks.len() != spans.len() {
+        return None;
+    }
+    for i in take_md_ids(&mut blocks) {
+        let id_line = spans.remove(i);
+        spans.get_mut(i.checked_sub(1)?)?.1 = id_line.1;
+    }
+    Some((blocks, spans))
 }
 
 /// The body of `original` (a whole file) rewritten to `pieces`: a piece
@@ -2488,7 +2514,7 @@ fn preserve(
                         eols.push("\r\n");
                         i += 2;
                     } else {
-                        eols.push("\n");
+                        eols.push("\r");
                         i += 1;
                     }
                     start = i;
@@ -2514,20 +2540,11 @@ fn preserve(
         eols.get(k)
             .copied()
             .filter(|e| !e.is_empty())
-            .unwrap_or("\n")
+            .unwrap_or(default_eol)
     };
-    let (mut blocks, spans) = crate::paste::markdown_to_blocks_with_lines(
-        &norm,
-        crate::paste::Off {
-            file: true,
-            alt: true,
-            ..Default::default()
-        },
-    );
-    if blocks.len() != spans.len() {
+    let Some((mut blocks, spans)) = blocks_with_lines(&norm) else {
         return joined(pieces);
-    }
-    take_md_ids(&mut blocks, false);
+    };
     // As written, before the sources resolve and `![[…]]` embeds are found (as absolute paths):
     // those stay written as they are.
     let absolute: Vec<bool> = blocks
@@ -2666,7 +2683,21 @@ fn preserve(
             && (matched[j + 1].is_none() || at[j].zip(at[j + 1]).is_some_and(|(p, k)| k > p + 1));
         after_edit || (fresh >= 2 && before_edit)
     };
+    // A body that reads as no block (spacing, a lone `>`) holds nothing the editor could have
+    // changed: it stays, and what is typed follows it.
     let mut out = String::new();
+    if old.is_empty() {
+        out.push_str(body);
+        if !pieces.is_empty() && !body.is_empty() {
+            if !out.ends_with(['\n', '\r']) {
+                out.push_str(default_eol);
+            }
+            // (a blank line after words such as `>`, or what is typed would join them)
+            if !body.trim().is_empty() {
+                out.push_str(default_eol);
+            }
+        }
+    }
     let mut last_eol = default_eol;
     for (j, p) in pieces.iter().enumerate() {
         let m = matched[j];
@@ -2771,7 +2802,10 @@ fn preserve(
                         }
                         text_of((old[k].1.0, old[end - 1].1.1))
                     })
-                    .unwrap_or_default();
+                    .unwrap_or_default()
+                    // (read line by line below, whatever ends them)
+                    .replace("\r\n", "\n")
+                    .replace('\r', "\n");
                 out.push_str(
                     &least_escaped(&as_written(&p.text, &was, opts), &p.text, &was, opts)
                         .replace('\n', written_eol),
@@ -2791,11 +2825,11 @@ fn preserve(
                 out.push_str(lines.get(i).copied().unwrap_or(""));
                 out.push_str(eols.get(i).copied().unwrap_or(""));
             }
-            if !out.ends_with('\n') {
+            if !out.ends_with(['\n', '\r']) {
                 out.push_str(default_eol);
             }
         }
-        _ if out.is_empty() => {}
+        _ if pieces.is_empty() => {}
         _ => {
             let n = out.trim_end().len();
             out.truncate(n);
@@ -2803,18 +2837,13 @@ fn preserve(
         }
     }
     // A file that did not end in a line break still does not.
-    if !body.trim().is_empty() && !body.ends_with(['\n', '\r']) && out.ends_with('\n') {
-        let two = out.ends_with("\n\n")
-            || out.ends_with("\r\n\r\n")
-            || out.ends_with("\n\r\n")
-            || out.ends_with("\r\n\n");
-        if !two {
-            if out.ends_with("\r\n") {
-                let n = out.len() - 2;
-                out.truncate(n);
-            } else {
-                out.pop();
-            }
+    if !body.is_empty() && !body.ends_with(['\n', '\r']) {
+        fn line(s: &str) -> Option<&str> {
+            s.strip_suffix("\r\n")
+                .or_else(|| s.strip_suffix(['\n', '\r']))
+        }
+        if let Some(n) = line(&out).filter(|s| line(s).is_none()).map(str::len) {
+            out.truncate(n);
         }
     }
     out
@@ -2982,6 +3011,18 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
             );
         }
         try_it(&mut out, next);
+    }
+    // An item set in a little without being nested keeps its spaces: written without them,
+    // the items after it would nest under it.
+    let indent = &was[..was.len() - was_t.len()];
+    let item = |s: &str| {
+        s.starts_with(['-', '*', '+'])
+            || s.starts_with(|c: char| c.is_ascii_digit())
+                && s.trim_start_matches(|c: char| c.is_ascii_digit())
+                    .starts_with(['.', ')'])
+    };
+    if item(&out) && item(was_t) {
+        out.insert_str(0, indent);
     }
     out
 }
@@ -3153,7 +3194,7 @@ fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
             ..Default::default()
         },
     );
-    take_md_ids(&mut blocks, false);
+    take_md_ids(&mut blocks);
     if let Some(dir) = opts.base {
         resolve_images(&mut blocks, dir);
     }
@@ -6385,7 +6426,7 @@ mod tests {
                 }
             )
             .text,
-            "---\na: 1\n---\n"
+            src
         );
     }
 

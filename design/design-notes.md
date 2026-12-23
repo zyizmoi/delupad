@@ -253,7 +253,7 @@ Considered and dropped: inline chips after the sentence (they put reader words i
 ### 11.5 Touch targets
 
 - Hit area 48 × 48 logical px minimum for anything tappable, with 8 px between neighbouring hit areas. Drawn size is usually 44 (buttons, toolbar keys, sidebar rows on tablets); the hit area extends past the drawn edge. 48 rather than 44 because Android's guidance is 48 dp and one number for both platforms is simpler.
-- Small marks keep their size and get a large hit area: gutter glyph 26 drawn, 48 hit; to-do box 22 drawn, 44 × 48 hit; selection handle 14 px knob on a 2 px stem, 44 hit; block handle 20 px icon, 44 high and gutter-wide (it may overlap the first 8 px of text on phones).
+- Small marks keep their size and get a large hit area: gutter glyph 26 drawn, 48 hit; to-do box 22 drawn, 44 × 48 hit; selection handle 14 px knob on a 2 px stem, 44 hit; block handle 20 px icon, 44 high and gutter-wide (it may overlap the first 8 px of text on phones); fold arrow 16 drawn, 44 high and gutter-wide up to 44, never over the text.
 - List rows: 48 on the phone, 44 on tablets, 52 to 60 where a row has two lines. Switches are 44 × 26. Steppers have 44 px keys.
 - Touch density applies whenever the primary pointer is coarse, at every width. Attaching a mouse or keyboard to a tablet does not shrink anything.
 
@@ -311,12 +311,13 @@ A 48 px toolbar sits on top of the on-screen keyboard whenever the caret is in t
 | Block | Add block (opens the slash menu), turn into |
 | Inline | Bold, italic, highlight, wikilink `[[`, to-do |
 | Structure | Un-nest, nest, move up, move down |
-| History | Undo, redo |
-| Fixed, right | Check me, hide keyboard |
+| History | Redo |
+| Fixed, right | Undo, Check me, hide keyboard |
 
 - Scroll hint: where the scrolling part has more keys beyond an edge, that edge carries a 24 px fade from `--paper-2` (the toolbar's own colour) to transparent, so a cut key reads as cut, not missing. It follows the scroll offset — at the start only the right edge, in the middle both, at the end only the left, and none at all when every key fits — and it never blocks a tap. No chevron. This surface-to-transparent fade over a sideways-scrolling row is the one gradient the app draws (the Graph chips row does the same); it is static at rest, asks for no frame, and costs nothing when the keys fit.
 
-- In a reply or in your own margin note the toolbar drops to bold, italic, link, undo, redo, Done.
+- Undo is pinned so it never scrolls away, dimmed while there is nothing to undo. On a bar under 380 px every key draws 40 wide instead of 44 (the touch floor stays 48), so that add block, turn into, bold, italic and link are whole at 360.
+- In a reply or in your own margin note the toolbar drops to bold, italic, link, redo, with Undo and Done pinned.
 - In the palette it becomes prefix chips: `>` commands, `#` tags, `[[` links, `/` blocks.
 - With a hardware keyboard attached there is no on-screen keyboard and no toolbar.
 - The slash menu takes the shape the free space allows: a popover at the caret when at least 320 px is free above or below it; otherwise a list docked on the toolbar (compact); otherwise a single row of tiles (short viewports such as a tablet in landscape with the keyboard up). Typing filters all three, and each row still shows the Markdown it writes.

@@ -171,6 +171,20 @@ impl Shell {
     }
 }
 
+/// 重命名: the box a row's label turns into while it is renamed (sidebar, drawer and library rows).
+pub(crate) fn rename_box(field: Entity<crate::input::TextField>) -> Div {
+    div()
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .bg(c(Token::Paper))
+        .border_1()
+        .border_color(c(Token::Ink3))
+        .text_color(c(Token::Ink))
+        .child(field)
+}
+
 fn c(t: Token) -> Hsla {
     delu::color(t)
 }
@@ -798,19 +812,7 @@ impl Workspace {
             .children(probe)
             .children(lead)
             .child(match field {
-                Some(field) => div()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(24.))
-                    .px(px(6.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(5.))
-                    .bg(c(Token::Paper))
-                    .border_1()
-                    .border_color(c(Token::Ink3))
-                    .text_color(c(Token::Ink))
-                    .child(field),
+                Some(field) => rename_box(field).flex_1().min_w_0().h(px(24.)),
                 None => div()
                     .flex_1()
                     .min_w_0()
@@ -1814,18 +1816,14 @@ impl Workspace {
         .track_scroll(&scroll)
         .size_full();
 
-        // the browser has no folder to show: the library's name stands in for the path
-        #[cfg(target_family = "wasm")]
-        let path = {
-            let _ = &lib_path;
+        // no path a person can read (a phone, a browser): the library's name stands in for it
+        let path = if !crate::local_folders::PATHS_READABLE {
             if lib_name.is_empty() {
                 "notes".to_string()
             } else {
                 lib_name.clone()
             }
-        };
-        #[cfg(not(target_family = "wasm"))]
-        let path = if lib_path.as_os_str().is_empty() {
+        } else if lib_path.as_os_str().is_empty() {
             format!("~/{lib_name}")
         } else {
             crate::ui::tilde(&lib_path)
@@ -3350,9 +3348,12 @@ impl Workspace {
                     .map(|e| (crate::settings::display_title(&e.title), Some(e.id.clone())))
             })
             .or_else(|| {
-                self.store
-                    .shown_tops()
-                    .first()
+                // at the top of its library: that library, which is not always the first
+                let tops = self.store.shown_tops();
+                let own = current.and_then(|id| self.store.top_of(id));
+                tops.iter()
+                    .find(|t| Some(&t.0) == own.as_ref())
+                    .or(tops.first())
                     .map(|t| (t.1.clone(), self.top_crumb(&t.0)))
             })
             .unwrap_or_default()
@@ -3360,19 +3361,36 @@ impl Workspace {
 
     /// Where the note in front is, as the status bar writes it.
     pub(crate) fn status_path(&self) -> String {
-        let Some(id) = self.current.as_deref() else {
-            return String::new();
-        };
+        self.current.as_deref().map_or_else(String::new, |id| {
+            self.shown_path(id, crate::local_folders::PATHS_READABLE)
+        })
+    }
+
+    /// Where note `id` is, as a person reads it: its path where `paths` are readable
+    /// (`local_folders::PATHS_READABLE`), else the library's name and the file within it.
+    pub(crate) fn shown_path(&self, id: &str, paths: bool) -> String {
         if let Some(file) = self.outside_file(id) {
-            return crate::ui::tilde(file);
+            return match file.file_name() {
+                Some(name) if !paths => name.to_string_lossy().into_owned(),
+                _ => crate::ui::tilde(file),
+            };
         }
         let Some(entry) = self.entries.iter().find(|e| e.id == id) else {
             return String::new();
         };
-        match self.store.top_of(id).and_then(|k| self.store.top_path(&k)) {
-            Some(top) => format!("{}/{}", crate::ui::tilde(&top), entry.meta.rel),
-            None => entry.meta.rel.clone(),
-        }
+        let Some((key, top)) = self
+            .store
+            .top_of(id)
+            .and_then(|k| self.store.top_path(&k).map(|top| (k, top)))
+        else {
+            return entry.meta.rel.clone();
+        };
+        let library = if paths {
+            crate::ui::tilde(&top)
+        } else {
+            self.folder_name(&key)
+        };
+        format!("{library}/{}", entry.meta.rel)
     }
 
     /// The status bar of the mockup: path and saved state on the left, and "Not syncing" when

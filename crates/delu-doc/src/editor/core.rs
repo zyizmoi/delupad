@@ -7010,6 +7010,35 @@ impl Core {
         }
     }
 
+    /// Whether folding `id` would put anything out of sight: what is nested under it, or, for a
+    /// heading, the lines after it up to the next heading of its level or higher.
+    pub fn hides_lines(&self, id: BlockId) -> bool {
+        if !self.can_fold(id) {
+            return false;
+        }
+        let Some(path) = self.path(id) else {
+            return false;
+        };
+        let Some((list, i)) = siblings_at(&self.doc.blocks, &path) else {
+            return false;
+        };
+        let Some(b) = list.get(i) else {
+            return false;
+        };
+        let BlockKind::Heading { level, .. } = b.kind else {
+            return !b.children.is_empty();
+        };
+        !b.children.is_empty()
+            || list.get(i + 1).is_some_and(
+                |n| !matches!(n.kind, BlockKind::Heading { level: l, .. } if l <= level),
+            )
+    }
+
+    /// Whether [`Core::undo`] has a step to take back.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
     /// `folded` is part of the document (a single transaction).
     pub fn toggle_fold(&mut self, id: BlockId) {
         let reach = self.selection_reach();
@@ -10865,6 +10894,49 @@ mod tests {
         assert!(c.can_fold(find("gone")));
         assert!(!c.can_fold(find("x")));
         assert!(!c.can_fold(find("in cell")));
+    }
+
+    #[test]
+    fn only_a_line_with_something_under_it_hides_lines() {
+        let c = doc(concat!(
+            "<title>T</title><h2>over text</h2><p>a</p><h2>over a smaller one</h2><h3>nothing under</h3>",
+            "<h2>over nothing</h2><h2>parent</h2><ul><li>leaf</li><li>list<ul><li>child</li></ul></li></ul>",
+            "<h2>last</h2>"
+        ));
+        let hides = |t: &str| {
+            fn walk(list: &[Block], t: &str) -> Option<BlockId> {
+                list.iter().find_map(|b| {
+                    (b.text.text == t)
+                        .then_some(b.id)
+                        .or_else(|| walk(&b.children, t))
+                })
+            }
+            c.hides_lines(walk(&c.doc.blocks, t).unwrap())
+        };
+        assert!(hides("over text"));
+        assert!(hides("over a smaller one"));
+        assert!(!hides("nothing under"));
+        assert!(!hides("over nothing"));
+        assert!(hides("parent"));
+        assert!(hides("list"));
+        assert!(!hides("leaf"));
+        assert!(!hides("child"));
+        assert!(!hides("a"));
+        assert!(!hides("last"));
+    }
+
+    #[test]
+    fn there_is_something_to_undo_only_after_an_edit() {
+        let mut c = doc("<title>T</title><p>a</p>");
+        let a = id(&c, 1);
+        assert!(!c.can_undo());
+        c.checkpoint(EditKind::Other);
+        if let Some(t) = c.text_mut(a) {
+            t.insert_plain(0, "x", Marks::default());
+        }
+        assert!(c.can_undo());
+        assert!(c.undo());
+        assert!(!c.can_undo());
     }
 
     #[test]

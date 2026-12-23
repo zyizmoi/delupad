@@ -507,9 +507,18 @@ impl Workspace {
 
         let is_refused = refused.is_some();
         let key = key.to_string();
+        // 重命名: the label turns into the field, as the desktop sidebar's row does
+        let field = (key == "doc")
+            .then(|| {
+                self.rename
+                    .as_ref()
+                    .filter(|r| r.id == id)
+                    .map(|r| r.field.clone())
+            })
+            .flatten();
         // a library row has its menu: a "..." that is always drawn (a touch screen has no hover), a
         // long press (design-notes: Library row, 500 ms) and a right-click
-        let menu = (key == "doc").then(|| {
+        let menu = (key == "doc" && field.is_none()).then(|| {
             let (slot, lookup, mid) = (
                 format!("touch-more-{id}"),
                 self.more_bounds.clone(),
@@ -674,8 +683,12 @@ impl Workspace {
                     .whitespace_nowrap()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
+                    .child(match field {
+                        Some(field) => crate::delu_shell::rename_box(field)
+                            .w_full()
+                            .h(px(36.))
+                            .when(cfg!(test), |d| d.debug_selector(|| "touch-rename".into())),
+                        None => div()
                             .overflow_hidden()
                             .relative()
                             .text_ellipsis()
@@ -706,7 +719,7 @@ impl Workspace {
                                     .inset_0(),
                                 )
                             }),
-                    )
+                    })
                     .children(sub.map(|s| {
                         let text = gpui::StyledText::new(s);
                         #[cfg(test)]
@@ -789,6 +802,10 @@ impl Workspace {
                 }),
             )
             .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| {
+                // a tap in the field places the caret; the row under it opens nothing
+                if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
+                    return;
+                }
                 // A file the library cannot read opens its explanation, not a document
                 if let Some(path) = &refused_path {
                     w.mobile.drawer = false;
@@ -1213,6 +1230,7 @@ impl Workspace {
             // The refused group's rows may have arrived after `scroll_to_end` was called.
             state.scroll_to_end();
         }
+        self.reveal_rename_row(&state, &rows, layout.head());
         let current = (self.view == View::Doc)
             .then(|| self.current.clone())
             .flatten();
@@ -1238,6 +1256,25 @@ impl Workspace {
         )
         .size_full()
         .into_any_element()
+    }
+
+    /// A rename has just started: its row goes near the head of the list, above where the
+    /// keyboard comes up. Once, so a finger can still scroll away.
+    fn reveal_rename_row(
+        &mut self,
+        state: &ListState,
+        rows: &[crate::sidebar_model::TreeRow],
+        head: usize,
+    ) {
+        let Some(r) = &self.rename else { return };
+        if let Some(k) = rows.iter().position(|row| row.id == r.id)
+            && std::mem::take(&mut self.mobile.reveal_rename)
+        {
+            state.scroll_to(gpui::ListOffset {
+                item_ix: (head + k).saturating_sub(2),
+                offset_in_item: px(0.),
+            });
+        }
     }
 
     /// How many items the drawer list shows from its head: the window height minus the
@@ -1305,6 +1342,7 @@ impl Workspace {
                 offset_in_item: px(0.),
             });
         }
+        self.reveal_rename_row(&state, &rows, layout.head());
         let now_notes = if compact {
             self.reader.comment_count()
         } else {
@@ -1971,11 +2009,15 @@ impl Workspace {
                 .drawer_focus
                 .get_or_insert_with(|| cx.focus_handle())
                 .clone();
-            self.mobile.drawer_back = crate::design::focus::borrow(&focus, false, window, cx);
-            window.dismiss_virtual_keyboard();
-            #[cfg(test)]
-            {
-                self.mobile.keyboard_hides = self.mobile.keyboard_hides.wrapping_add(1);
+            self.mobile.drawer_back = None;
+            // A rename keeps the keys and the keyboard: its field is a row of this drawer.
+            if self.rename.is_none() {
+                self.mobile.drawer_back = crate::design::focus::borrow(&focus, false, window, cx);
+                window.dismiss_virtual_keyboard();
+                #[cfg(test)]
+                {
+                    self.mobile.keyboard_hides = self.mobile.keyboard_hides.wrapping_add(1);
+                }
             }
             if self.view == View::Doc
                 && let Some(id) = self.current.clone()
@@ -2015,6 +2057,11 @@ impl Workspace {
             // The caret and selection are back in the document, but the keyboard is not: it
             // returns only with a tap in the text (`Editor::on_mouse_down` focuses the editor
             // and requests it), so closing the drawer leaves the page still.
+        }
+        if was && !open && self.rename.is_some() {
+            // The row being renamed went with the drawer: as a press outside its field. After
+            // this frame: a rename saves and writes.
+            cx.defer_in(window, |w, window, cx| w.finish_rename(true, window, cx));
         }
         if was && !open {
             // The keys go back to whoever had them when the drawer opened: the note's editor
@@ -2171,7 +2218,12 @@ impl Workspace {
             .absolute()
             .left_0()
             .top_0()
-            .bottom_0()
+            // while a row is renamed the list ends above the keyboard, the row in sight
+            .bottom(px(if self.rename.is_some() {
+                super::insets::keyboard()
+            } else {
+                0.
+            }))
             .w(px(width))
             // a press on it is the drawer's own: it never reaches the note beneath
             .occlude()
@@ -2308,7 +2360,12 @@ impl Workspace {
             |b, _, _| b,
             move |_, _, window, _| {
                 window.on_mouse_event(move |ev: &LongPressEvent, phase, window, cx| {
-                    if !phase.bubble() || ev.phase != TouchPhase::Started {
+                    // a raw listener, not hit-tested: a press on a sheet over the drawer
+                    // is the sheet's
+                    if !phase.bubble()
+                        || ev.phase != TouchPhase::Started
+                        || ws.read(cx).whats_new.is_some()
+                    {
                         return;
                     }
                     let id = rows

@@ -76,11 +76,8 @@ fn cases() -> Vec<Case> {
                 continue;
             }
             for (gap_name, gap) in [("tight", "\n"), ("one", "\n\n"), ("three", "\n\n\n\n")] {
-                for crlf in [false, true] {
-                    let mut src = format!("{a_src}{gap}{b_src}\n");
-                    if crlf {
-                        src = src.replace('\n', "\r\n");
-                    }
+                for (eol_name, eol) in [("lf", "\n"), ("crlf", "\r\n"), ("cr", "\r")] {
+                    let src = format!("{a_src}{gap}{b_src}\n").replace('\n', eol);
                     let doc = parse(&src);
                     if doc.blocks.len() != 2 {
                         continue;
@@ -89,13 +86,7 @@ fn cases() -> Vec<Case> {
                     // as placed (converted to the case's line endings), so
                     // they stay exact even where a generic Markdown parser
                     // would merge the pair into one block.
-                    let conv = |s: &str| -> String {
-                        if crlf {
-                            s.replace('\n', "\r\n")
-                        } else {
-                            s.to_string()
-                        }
-                    };
+                    let conv = |s: &str| -> String { s.replace('\n', eol) };
                     let tail_off = |snippet: &str, tail: &str| -> usize {
                         if tail.is_empty() {
                             return 0;
@@ -107,7 +98,7 @@ fn cases() -> Vec<Case> {
                     };
                     let head = conv(a_src);
                     out.push(Case {
-                        tag: format!("{an}-{bn}-{gap_name}-{}", if crlf { "crlf" } else { "lf" }),
+                        tag: format!("{an}-{bn}-{gap_name}-{eol_name}"),
                         tail_at: [
                             tail_off(a_src, a_tail),
                             head.len() + conv(gap).len() + tail_off(b_src, b_tail),
@@ -646,11 +637,9 @@ fn no_case_needs_the_refusal() {
     );
 }
 
-/// Item 3: a lone CR line ending is recorded as LF by `preserve` (old Mac
-/// files change their endings on save, nothing else). Kept deliberately,
-/// pinned here so the normalization is a decision, not a drift.
+/// An old Mac file (lone CR line endings) keeps them, through the store and the editor.
 #[test]
-fn lone_cr_becomes_lf_and_nothing_else() {
+fn lone_cr_line_endings_are_kept() {
     let bytes = b"# Head A\rPara text here.\r";
     let (mut s, id, file) = open("lonecr", bytes);
     let doc = s.load_for_edit(&id, false).expect("load");
@@ -672,10 +661,7 @@ fn lone_cr_becomes_lf_and_nothing_else() {
     s.save_editor(&id, &core.doc).expect("save");
     let saved = read(&file);
     drop(s);
-    assert_eq!(
-        saved, b"# Head A\nPara text here. EDITED\n",
-        "lone CRs become LF; every other byte stays"
-    );
+    assert_eq!(saved, b"# Head A\rPara text here. EDITED\r");
 }
 
 /// B1: large notes. A block move or two distant edits must not rewrite the
