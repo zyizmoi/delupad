@@ -84,7 +84,7 @@ fn note(cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 /// One node as a screen reader gets it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Said {
     role: Role,
     name: String,
@@ -545,19 +545,22 @@ fn a_settings_switch_is_called_by_its_row(cx: &mut TestAppContext) {
     assert!(ws.read_with(cx, |w, _| w.view == View::Settings));
     let tree = said(cx);
     assert_all_named(&tree);
-    let switch = find(&tree, "Keep my line in the middle");
-    assert_eq!(switch.role, Role::Switch);
-    assert!(switch.pressable);
+    // the row's title is told as text, and then the switch called by it
+    let switch = |tree: &[Said]| {
+        tree.iter()
+            .find(|node| node.role == Role::Switch && node.name == "Keep my line in the middle")
+            .cloned()
+            .expect("the switch")
+    };
+    let found = switch(&tree);
+    assert!(found.pressable);
     let on = |on: bool| Some(Toggled::from(on));
-    assert_eq!(switch.toggled, on(crate::settings::typewriter()));
+    assert_eq!(found.toggled, on(crate::settings::typewriter()));
     let before = crate::settings::typewriter();
-    press(cx, "Keep my line in the middle");
+    press_the(cx, Role::Switch, "Keep my line in the middle");
     draw(cx, &ws, size);
     assert_eq!(crate::settings::typewriter(), !before);
-    assert_eq!(
-        find(&said(cx), "Keep my line in the middle").toggled,
-        on(!before)
-    );
+    assert_eq!(switch(&said(cx)).toggled, on(!before));
 }
 
 #[gpui::test]
@@ -682,7 +685,7 @@ const CARDS: &str = concat!(
 );
 
 fn open_cards(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-    open_files(
+    let (ws, cx) = open_files(
         cx,
         &[
             ("Parking.xml".to_owned(), CARDS.to_owned()),
@@ -691,7 +694,14 @@ fn open_cards(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestCon
                 "<title>Visitors</title>\n<p>x</p>\n".to_owned(),
             ),
         ],
-    )
+    );
+    ws.update_in(cx, |w, window, cx| {
+        let parking = w.entries.iter().find(|e| e.title == "Parking");
+        let id = parking.expect("the note is listed").id.clone();
+        w.open(&id, window, cx);
+    });
+    cx.run_until_parked();
+    (ws, cx)
 }
 
 #[gpui::test]
@@ -853,8 +863,12 @@ fn words_outside_any_control_are_told(cx: &mut TestAppContext) {
     assert_eq!(help.role, Role::Label);
     assert!(!help.pressable);
     // a control's own words are not told a second time
-    let named = |name: &str| tree.iter().filter(|node| node.name == name).count();
-    assert_eq!(named("Keep my line in the middle"), 1, "{tree:#?}");
+    let about: Vec<Role> = tree
+        .iter()
+        .filter(|node| node.name == "About")
+        .map(|node| node.role)
+        .collect();
+    assert_eq!(about, [Role::Button], "{tree:#?}");
 }
 
 #[gpui::test]
@@ -877,5 +891,10 @@ fn an_open_menu_is_a_menu_and_a_dialog_has_its_name(cx: &mut TestAppContext) {
     cx.update(|window, app| ws.update(app, |w, cx| w.open_note_sheet(window, cx)));
     draw(cx, &ws, DESK);
     draw(cx, &ws, DESK);
-    assert_eq!(find(&said(cx), "Note").role, Role::Dialog);
+    let tree = said(cx);
+    assert!(
+        tree.iter()
+            .any(|node| node.role == Role::Dialog && node.name == "Note"),
+        "{tree:#?}"
+    );
 }
