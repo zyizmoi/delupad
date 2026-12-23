@@ -17,10 +17,12 @@ use super::selection::{self, BarItem, BarSlot, BarTight};
 use super::toolbar::{self, ToolKey, ToolbarMode};
 use super::{Env, InputMode};
 use crate::app::Workspace;
+use crate::delu_reader::Writing;
 use crate::delu_theme::{self as delu, Token};
 use crate::editor::keymap as k;
 use crate::editor::touch::TouchGeometry;
 use crate::editor::view::Editor;
+use crate::input::TextField;
 
 /// Which selection handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,18 +203,29 @@ impl TouchLayer {
     fn new(
         ws: WeakEntity<Workspace>,
         ed: Entity<Editor>,
+        fields: [Entity<TextField>; 2],
         check: CheckWiring,
         cx: &mut Context<Self>,
     ) -> Self {
         // On a pointer the layer draws nothing that follows the caret's blink; under a finger it is
         // notified as before.
         let mut last = None;
-        let subs = vec![cx.observe(&ed, move |_, ed, cx| {
+        let mut subs = vec![cx.observe(&ed, move |_, ed, cx| {
             let key = ed.read(cx).follow_key();
             if last.replace(key) != Some(key) || super::env(cx).input.mode() == InputMode::Touch {
                 cx.notify();
             }
         })];
+        // the bar's undo and redo dim by the field being typed in
+        subs.extend(fields.map(|field| {
+            let mut last = None;
+            cx.observe(&field, move |_, field, cx| {
+                let ends = field.read(cx).history_ends();
+                if last.replace(ends) != Some(ends) {
+                    cx.notify();
+                }
+            })
+        }));
         Self {
             ws,
             ed,
@@ -382,8 +395,8 @@ impl TouchLayer {
             ToolKey::Unnest => window.dispatch_action(Box::new(k::ShiftTab), cx),
             ToolKey::MoveUp => window.dispatch_action(Box::new(k::MoveBlockUp), cx),
             ToolKey::MoveDown => window.dispatch_action(Box::new(k::MoveBlockDown), cx),
-            ToolKey::Undo => window.dispatch_action(Box::new(k::Undo), cx),
-            ToolKey::Redo => window.dispatch_action(Box::new(k::Redo), cx),
+            ToolKey::Undo => self.step(true, window, cx),
+            ToolKey::Redo => self.step(false, window, cx),
             ToolKey::CheckMe => {
                 self.hide_keyboard(window, cx);
                 let ws = self.ws.clone();
@@ -391,7 +404,7 @@ impl TouchLayer {
                     let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
                 });
             }
-            ToolKey::Done => self.hide_keyboard(window, cx),
+            ToolKey::Done => self.done(window, cx),
             ToolKey::HideKeyboard => self.hide_keyboard(window, cx),
         }
         cx.notify();
@@ -401,6 +414,52 @@ impl TouchLayer {
         window.dismiss_virtual_keyboard();
         self.dismissed = true;
         cx.notify();
+    }
+
+    /// What the keys are writing, as the workspace says it ([`Workspace::writing`]).
+    fn writing(&self, window: &Window, cx: &App) -> Option<Writing> {
+        self.ws
+            .upgrade()
+            .and_then(|ws| ws.read(cx).writing(window, cx))
+    }
+
+    /// The field of your own note or of a reply, while the keys are in it.
+    fn writing_field(&self, window: &Window, cx: &App) -> Option<Entity<TextField>> {
+        let ws = self.ws.upgrade()?;
+        let w = ws.read(cx);
+        match w.writing(window, cx)? {
+            Writing::OwnNote => Some(w.reader.note_field.clone()),
+            Writing::Reply => Some(w.reader.reply_field.clone()),
+            Writing::Note => None,
+        }
+    }
+
+    /// The bar's undo (`back`) and redo: the field's own step while one is being typed in, never
+    /// the note's behind it.
+    fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(field) = self.writing_field(window, cx) {
+            field.update(cx, |f, cx| {
+                f.step(back, cx);
+            });
+        } else if back {
+            window.dispatch_action(Box::new(k::Undo), cx);
+        } else {
+            window.dispatch_action(Box::new(k::Redo), cx);
+        }
+    }
+
+    /// The bar's Done in your own note or a reply ([`Workspace::reader_done_writing`]).
+    fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (ws, layer, h) = (self.ws.clone(), cx.weak_entity(), window.window_handle());
+        // deferred: what it saves tells this layer, which is being updated here
+        cx.defer(move |cx| {
+            let _ = h.update(cx, |_, window, cx| {
+                let left = ws.update(cx, |w, cx| w.reader_done_writing(window, cx));
+                if left.unwrap_or(false) {
+                    let _ = layer.update(cx, |l, cx| l.hide_keyboard(window, cx));
+                }
+            });
+        });
     }
 
     fn bar_press(&mut self, item: BarItem, window: &mut Window, cx: &mut Context<Self>) {
@@ -1265,7 +1324,7 @@ impl Render for TouchLayer {
         }
 
         // The keyboard toolbar, on the bottom of what is visible, and the note being written above it.
-        let editing = self.ed.read(cx).touch_typing(window);
+        let writing = self.writing(window, cx);
         // the toolbar rides on the on-screen keyboard: with none up (a hardware keyboard, a desktop browser) there is nothing to sit on
         let kbd = env.input.soft_keyboard();
         // "Hide keyboard" keeps it away until the keyboard is shown again, which is the next tap
@@ -1275,13 +1334,16 @@ impl Render for TouchLayer {
             self.dismissed = false;
         }
         self.kbd = kbd;
-        let show_tb = !self.dismissed && env.input.keyboard_toolbar(editing) && kbd;
+        let show_tb = !self.dismissed && env.input.keyboard_toolbar(writing.is_some()) && kbd;
         // `?kbd=` stands in for a keyboard the browser does not raise: ride on it as well
         let bottom_y =
             f32::from(vis.bottom()).min(f32::from(content.top()) + env.size.1 - env.keyboard);
         if show_tb {
             let t = this.clone();
-            let mode = ToolbarMode::Full;
+            let mode = match writing {
+                Some(Writing::OwnNote | Writing::Reply) => ToolbarMode::Reduced,
+                Some(Writing::Note) | None => ToolbarMode::Full,
+            };
             let press: Rc<dyn Fn(ToolKey, &mut Window, &mut App)> =
                 Rc::new(move |k, window, cx| {
                     t.update(cx, |l, cx| l.press(k, window, cx));
@@ -1291,10 +1353,17 @@ impl Render for TouchLayer {
                 pressed: self.check.press.get() == Some(super::CheckSpot::Toolbar),
                 paint: Some(self.check.toolbar.clone()),
             };
-            let dim: &[ToolKey] = if self.ed.read(cx).core.can_undo() {
-                &[]
-            } else {
-                &[ToolKey::Undo]
+            // what has nothing to take back, or nothing to put again, draws dim
+            let dim: Vec<ToolKey> = match self.writing_field(window, cx) {
+                Some(field) => {
+                    let (undo, redo) = field.read(cx).history_ends();
+                    [(!undo, ToolKey::Undo), (!redo, ToolKey::Redo)]
+                        .into_iter()
+                        .filter_map(|(none, key)| none.then_some(key))
+                        .collect()
+                }
+                None if self.ed.read(cx).core.can_undo() => Vec::new(),
+                None => vec![ToolKey::Undo],
             };
             let safe = super::insets::safe();
             root = root.child(
@@ -1306,7 +1375,7 @@ impl Render for TouchLayer {
                     .child(toolbar::toolbar(
                         mode,
                         f32::from(content.size.width) - safe.left - safe.right,
-                        dim,
+                        &dim,
                         check,
                         press,
                         self.kb_toolbar_scroll.clone(),
@@ -1332,7 +1401,11 @@ impl Workspace {
             self.mobile.check_press.set(None);
             let ws = cx.entity().downgrade();
             let check = self.mobile.check_wiring();
-            let layer = cx.new(|cx| TouchLayer::new(ws, ed, check, cx));
+            let fields = [
+                self.reader.note_field.clone(),
+                self.reader.reply_field.clone(),
+            ];
+            let layer = cx.new(|cx| TouchLayer::new(ws, ed, fields, check, cx));
             self.mobile.layer = Some((id, layer));
         }
         self.mobile.layer.as_ref().map(|(_, l)| {

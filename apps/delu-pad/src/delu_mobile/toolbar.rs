@@ -1,8 +1,8 @@
 //! The 48 px keyboard accessory toolbar (design-notes 11.8).
 //!
 //! It scrolls sideways with a fixed right-hand group. Two modes: [`ToolbarMode::Full`] in the
-//! note, and [`ToolbarMode::Reduced`] (bold, italic, link, redo, then undo and Done) in a reply or in your
-//! own margin note. It is anchored to the bottom of `fully_visible_bounds()`, so it sits on the
+//! note, and [`ToolbarMode::Reduced`] (undo and redo, then Done) in a reply or in your own margin
+//! note, which are plain text and have no formats to offer. It is anchored to the bottom of `fully_visible_bounds()`, so it sits on the
 //! on-screen keyboard when there is one and above the home indicator when there is not.
 
 use std::rc::Rc;
@@ -31,14 +31,7 @@ pub(crate) fn key_width(bar: f32) -> f32 {
 pub(crate) enum ToolbarMode {
     /// In the note: blocks, inline marks, structure, history, Check me.
     Full,
-    #[cfg_attr(
-        all(target_family = "wasm", not(feature = "dev-seed"), not(test)),
-        expect(
-            dead_code,
-            reason = "web-only: the reduced reply toolbar is shown by the phone demo (A12-10)"
-        )
-    )]
-    /// In a reply or your own margin note: bold, italic, link, undo, redo, Done.
+    /// In a reply or your own margin note: undo, redo, Done.
     Reduced,
 }
 
@@ -89,10 +82,11 @@ pub(crate) enum Slot {
 
 /// The scrolling keys of a mode, in order. Full has no Highlight key: with a selection
 /// the selection bar is its home, and a collapsed caret keeps ⌘⇧Y where a keyboard exists.
-/// Undo is not among them: it is pinned ([`fixed`]), where it never scrolls away.
+/// In the note Undo is not among them: it is pinned ([`fixed`]), where it never scrolls away.
 pub(crate) fn scrolling(mode: ToolbarMode) -> Vec<Slot> {
     use ToolKey::{
-        AddBlock, Bold, Italic, MoveDown, MoveUp, Nest, Redo, Todo, TurnInto, Unnest, WikiLink,
+        AddBlock, Bold, Italic, MoveDown, MoveUp, Nest, Redo, Todo, TurnInto, Undo, Unnest,
+        WikiLink,
     };
     let keys: &[&[ToolKey]] = match mode {
         ToolbarMode::Full => &[
@@ -101,7 +95,7 @@ pub(crate) fn scrolling(mode: ToolbarMode) -> Vec<Slot> {
             &[Unnest, Nest, MoveUp, MoveDown],
             &[Redo],
         ],
-        ToolbarMode::Reduced => &[&[Bold, Italic, WikiLink], &[Redo]],
+        ToolbarMode::Reduced => &[&[Undo, Redo]],
     };
     let mut out = Vec::new();
     for (i, g) in keys.iter().enumerate() {
@@ -117,7 +111,7 @@ pub(crate) fn scrolling(mode: ToolbarMode) -> Vec<Slot> {
 pub(crate) fn fixed(mode: ToolbarMode) -> Vec<ToolKey> {
     match mode {
         ToolbarMode::Full => vec![ToolKey::Undo, ToolKey::CheckMe, ToolKey::HideKeyboard],
-        ToolbarMode::Reduced => vec![ToolKey::Undo, ToolKey::Done, ToolKey::HideKeyboard],
+        ToolbarMode::Reduced => vec![ToolKey::Done, ToolKey::HideKeyboard],
     }
 }
 
@@ -196,6 +190,7 @@ fn key_button(
         ToolKey::HideKeyboard => b = b.debug_selector(|| "tb-hide".into()),
         ToolKey::WikiLink => b = b.debug_selector(|| "tb-link".into()),
         ToolKey::Undo => b = b.debug_selector(|| "tb-undo".into()),
+        ToolKey::Redo => b = b.debug_selector(|| "tb-redo".into()),
         _ => {}
     }
     b = match k {
@@ -391,6 +386,8 @@ pub(crate) fn toolbar(
             let p = press.clone();
             div()
                 .id("tb-done")
+                .aria_label(name_of(ToolKey::Done))
+                .debug_selector(|| "tb-done".into())
                 .flex_none()
                 .h(px(HEIGHT))
                 .px(px(12.))
@@ -480,13 +477,10 @@ mod tests {
     }
 
     #[test]
-    fn reduced_mode_is_bold_italic_link_undo_redo_done() {
+    fn reduced_mode_is_undo_redo_done() {
         use ToolKey::*;
-        assert_eq!(
-            keys(ToolbarMode::Reduced),
-            vec![Bold, Italic, WikiLink, Redo]
-        );
-        assert_eq!(fixed(ToolbarMode::Reduced), vec![Undo, Done, HideKeyboard]);
+        assert_eq!(keys(ToolbarMode::Reduced), vec![Undo, Redo]);
+        assert_eq!(fixed(ToolbarMode::Reduced), vec![Done, HideKeyboard]);
     }
 
     #[test]

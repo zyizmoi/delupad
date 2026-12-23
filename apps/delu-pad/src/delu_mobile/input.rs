@@ -137,14 +137,14 @@ impl InputState {
         self.mode() == InputMode::Pointer || self.hardware_keyboard
     }
 
-    /// The 48 px toolbar over the keyboard: touch and a caret in text. The caller shows it only
+    /// The 48 px toolbar over the keyboard: touch and something being written. The caller shows it only
     /// while the on-screen keyboard is up, which is what it rides on (design-notes 11.8); a
     /// tablet with a hardware keyboard has no on-screen keyboard and so no toolbar (11.9). A
     /// physical key typed while the IME stays up (an adb injection, a Bluetooth key with the IME
     /// open) does not take it away: QA 59 found the toolbar gone after Ctrl+Z and after typed
     /// dashes, while the keyboard was still on screen.
-    pub(crate) fn keyboard_toolbar(&self, caret_in_text: bool) -> bool {
-        self.mode() == InputMode::Touch && caret_in_text
+    pub(crate) fn keyboard_toolbar(&self, writing: bool) -> bool {
+        self.mode() == InputMode::Touch && writing
     }
 
     /// Hover-only affordances may be relied on only with a mouse or trackpad in play.

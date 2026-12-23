@@ -4867,8 +4867,55 @@ impl Workspace {
     /// Whether the keys are on a card, in a comment field or in a reply field.
     fn reader_holds_keys(&self, window: &Window, cx: &gpui::App) -> bool {
         self.reader.focus.is_focused(window)
-            || self.reader.note_field.focus_handle(cx).is_focused(window)
-            || self.reader.reply_field.focus_handle(cx).is_focused(window)
+            || matches!(
+                self.writing(window, cx),
+                Some(Writing::OwnNote | Writing::Reply)
+            )
+    }
+
+    /// What is being typed in, of the places that get the phone's writing bar: the one answer
+    /// for the bar, the room kept for it and who ⌘Z belongs to. Search, rename and the
+    /// settings' fields are none of these.
+    pub(crate) fn writing(&self, window: &Window, cx: &gpui::App) -> Option<Writing> {
+        if self.reader.note_field.focus_handle(cx).is_focused(window) {
+            Some(Writing::OwnNote)
+        } else if self.reader.reply_field.focus_handle(cx).is_focused(window) {
+            Some(Writing::Reply)
+        } else {
+            self.editor
+                .as_ref()
+                .is_some_and(|e| e.read(cx).touch_typing(window))
+                .then_some(Writing::Note)
+        }
+    }
+
+    /// The phone bar's Done, in your own note or a reply. Your note is saved, as its card's Done
+    /// does. A reply is not sent (its arrow does that): its words wait as the card's draft. False
+    /// when nothing was left: a save that failed keeps the field, its words and the keys.
+    pub(crate) fn reader_done_writing(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.writing(window, cx) {
+            Some(Writing::OwnNote) => {
+                if !self.reader_note_submit(cx) {
+                    return false;
+                }
+                self.reader_focus_editor(window, cx);
+                true
+            }
+            Some(Writing::Reply) => {
+                self.reader_keep_drafts(cx);
+                self.reader.replying = None;
+                // the field goes, its card stays open: the keys are the card's again
+                window.focus(&self.reader.focus, cx);
+                self.reader_refresh(cx);
+                self.reader_hand_back_keys(window, cx);
+                true
+            }
+            Some(Writing::Note) | None => false,
+        }
     }
 
     /// After an action that takes a card or a field away: the keys go to the text now, so a key
@@ -7271,6 +7318,18 @@ mod move_tests {
         assert!(before.chars().count() <= 32 && after.chars().count() <= 32);
         assert_eq!(moved_context(md, "absent", "", ""), None);
     }
+}
+
+/// What the keys are writing, of the places that get the phone's writing bar
+/// ([`Workspace::writing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Writing {
+    /// The note itself: every key.
+    Note,
+    /// Your own margin note: a plain text field, so undo, redo and Done.
+    OwnNote,
+    /// A reply: a plain text field too.
+    Reply,
 }
 
 /// What a Check me press reads (F11): the whole note, only the selection, or from the

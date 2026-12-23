@@ -668,7 +668,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 
 **Safe areas.** The app draws edge to edge. `--paper` (or `--paper-2` in the library) runs under the system bars. Controls and text stay inside the insets (system bars and cutout). Whatever ends at the bottom edge (dock, drawer foot, sheet, card, menu) keeps **8 between its lowest control and the bottom inset**: its own padding, or the inset plus 8 when that is more (8 with no inset, 32 over a 24 gesture bar, 56 over a 48 button bar). Fills still run to the edge, and a list scrolls its last row clear. A sideways drag (the history timeline) also starts outside the system's back-swipe strips; a tap may sit inside them. In landscape, side insets are added to the page padding. With the keyboard up, sheets and search stand on it. Rotation is a resize: the caret block, open note and scroll position are kept.
 
-**Keyboard toolbar.** A 48 px toolbar sits on the on-screen keyboard while the caret is in the note. `--paper-2`, top hairline. It scrolls sideways; the right-hand group is fixed.
+**Keyboard toolbar.** A 48 px toolbar sits on the on-screen keyboard while the note, a reply or your own note is being typed in. `--paper-2`, top hairline. It scrolls sideways; the right-hand group is fixed.
 
 | Group | Keys |
 |---|---|
@@ -679,7 +679,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 | Fixed, right | Undo, Check me, hide keyboard |
 
 - Undo is pinned so it never scrolls away, dimmed while there is nothing to undo. Under 380 px every key draws 40 wide, so that add block, turn into, bold, italic and link are whole at 360.
-- In a reply or your own note it drops to bold, italic, link, redo, with Undo and Done pinned.
+- In a reply or your own note it drops to Undo and Redo at the left, Done and hide keyboard at the right: replies are plain text, so there are no format keys. Done saves your own note; in a reply it keeps the words as a draft and sends nothing.
 - In the palette it becomes prefix chips: `>` commands, `#` tags, `@` link to a note, `/` blocks.
 - With a hardware keyboard there is no toolbar. The first physical key press turns key-cap hints on.
 - The caret stays at least 72 px above the toolbar. The dock and status strip hide while the keyboard is up.
