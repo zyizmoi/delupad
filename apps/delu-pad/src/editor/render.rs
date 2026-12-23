@@ -182,6 +182,46 @@ pub(crate) fn take_spec_shifts() -> HashMap<BlockId, f32> {
 }
 
 impl Editor {
+    /// A press on a to-do's box.
+    pub(super) fn press_todo(&mut self, id: BlockId, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.core.toggle_todo(id);
+        self.changed_preserving_viewport(window, cx);
+    }
+
+    /// A press on a block's fold button.
+    pub(super) fn press_fold(&mut self, id: BlockId, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = (self.core.sel, self.core.block_sel);
+        self.core.toggle_fold(id);
+        self.core.fix_selection();
+        self.keep_read_only_fold();
+        self.fold_anim = Some((id, crate::clock::now()));
+        if selection == (self.core.sel, self.core.block_sel) {
+            self.changed_preserving_viewport(window, cx);
+        } else {
+            // A caret hidden by the fold was moved to its heading.
+            self.changed(window, cx);
+        }
+    }
+
+    /// A press on a toggle's chevron.
+    pub(super) fn press_toggle(
+        &mut self,
+        id: BlockId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = (self.core.sel, self.core.block_sel);
+        self.core.toggle_callout(id);
+        self.keep_read_only_fold();
+        if selection == (self.core.sel, self.core.block_sel) {
+            self.changed_preserving_viewport(window, cx);
+        } else {
+            // A caret folded away left for the toggle itself.
+            self.changed(window, cx);
+        }
+    }
+
     /// A list item's mark (bullet dot, ordered number, task box). A page-root row reserves the
     /// mark column with a plain spacer and the page element paints this mark at the row's
     /// origin (phase 4).
@@ -221,6 +261,7 @@ impl Editor {
             }
             BlockKind::Ordered { .. } => div()
                 .id(("ordered-number", id.0))
+                .a11y_bare()
                 .rounded(px(3.))
                 .cursor_default()
                 .hover(|s| s.bg(Theme::fill_hover()))
@@ -262,6 +303,7 @@ impl Editor {
                 let check = st.color("task.check").unwrap_or_else(gpui::white);
                 div()
                     .id(("todo", id.0))
+                    .a11y_bare()
                     .size(px(box_size))
                     .when(!rtl, |d| d.mr(px(8.)))
                     .when(rtl, |d| d.ml(px(8.)))
@@ -284,9 +326,7 @@ impl Editor {
                         MouseButton::Left,
                         cx.listener(move |e, _, window, cx| {
                             cx.stop_propagation();
-                            window.focus(&e.focus, cx);
-                            e.core.toggle_todo(id);
-                            e.changed_preserving_viewport(window, cx);
+                            e.press_todo(id, window, cx);
                         }),
                     )
                     .into_any_element()
@@ -429,6 +469,7 @@ impl Editor {
         let el = div()
             // A new id per state, so the open tooltip restarts with the new label.
             .id((if b.folded { "unfold" } else { "fold" }, id.0))
+            .a11y_bare()
             .group("fold-handler")
             .w(px(16. + pad))
             .h(px(16.))
@@ -453,17 +494,7 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |e, _, window, cx| {
                     cx.stop_propagation();
-                    let selection = (e.core.sel, e.core.block_sel);
-                    e.core.toggle_fold(id);
-                    e.core.fix_selection();
-                    e.keep_read_only_fold();
-                    e.fold_anim = Some((id, crate::clock::now()));
-                    if selection == (e.core.sel, e.core.block_sel) {
-                        e.changed_preserving_viewport(window, cx);
-                    } else {
-                        // A caret hidden by the fold was moved to its heading.
-                        e.changed(window, cx);
-                    }
+                    e.press_fold(id, window, cx);
                 }),
             )
             .into_any_element();
@@ -483,9 +514,8 @@ impl Editor {
         div()
             .id(("toggle", id.0))
             .debug_selector(|| "toggle-chevron".into())
-            .role(Role::Button)
-            .aria_label("Toggle")
-            .aria_expanded(!folded)
+            // The toggle's node in the note tree says whether it is open, and flips it (a11y.rs).
+            .a11y_bare()
             .flex_none()
             .size(px(24.))
             .mt(top)
@@ -506,15 +536,7 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |e, _, window, cx| {
                     cx.stop_propagation();
-                    let selection = (e.core.sel, e.core.block_sel);
-                    e.core.toggle_callout(id);
-                    e.keep_read_only_fold();
-                    if selection == (e.core.sel, e.core.block_sel) {
-                        e.changed_preserving_viewport(window, cx);
-                    } else {
-                        // A caret folded away left for the toggle itself.
-                        e.changed(window, cx);
-                    }
+                    e.press_toggle(id, window, cx);
                 }),
             )
             .into_any_element()
@@ -633,7 +655,7 @@ impl Editor {
 }
 
 /// What a callout shows inside: all of it, or for a folded toggle its first line alone.
-fn shown_in_callout(b: &Block) -> std::borrow::Cow<'_, [Block]> {
+pub(super) fn shown_in_callout(b: &Block) -> std::borrow::Cow<'_, [Block]> {
     use std::borrow::Cow;
     let Some(first) = b
         .children
@@ -743,13 +765,6 @@ pub(super) struct Env {
     pub row_shift: f32,
 }
 
-/// What a screen reader says where the note is, until it can read the note's words.
-fn spoken_note(title: &str) -> String {
-    let title = title.trim();
-    let name = if title.is_empty() { "Your note" } else { title };
-    format!("{name}. Delupad can't read notes aloud yet.")
-}
-
 fn text_placeholder() -> &'static str {
     crate::settings::tr("输入“/”快速插入内容", "Type / to insert content")
 }
@@ -786,9 +801,33 @@ pub(super) fn margins(b: &Block, env: Env) -> (f32, f32) {
     (mt, if env.column { 0. } else { mb })
 }
 
-/// Indices of the blocks shown in `list` (a folded heading hides what follows
-/// it up to the next heading of the same or a higher level), each with the
-/// collapsed margin above it.
+/// Whether a folded heading above `b` hides it: a folded heading hides what follows it up to the
+/// next heading of the same or a higher level. `hide_below` is carried along one list.
+pub(super) fn folded_away(hide_below: &mut Option<u8>, b: &Block) -> bool {
+    if let Some(level) = *hide_below {
+        match b.kind {
+            BlockKind::Heading { level: l, .. } if l <= level => *hide_below = None,
+            _ => return true,
+        }
+    }
+    if let BlockKind::Heading { level, .. } = b.kind
+        && b.folded
+    {
+        *hide_below = Some(level);
+    }
+    false
+}
+
+/// The children of `b` that are on the page: none under a fold.
+pub(super) fn shown_children(b: &Block) -> &[Block] {
+    if b.folded && b.kind.nests() {
+        &[]
+    } else {
+        &b.children
+    }
+}
+
+/// Indices of the blocks shown in `list`, each with the collapsed margin above it.
 pub(super) fn visible_with_gaps(list: &[Block], env: Env) -> Vec<(usize, f32)> {
     let mut out = vec![];
     let mut prev_mb: Option<f32> = None;
@@ -796,16 +835,8 @@ pub(super) fn visible_with_gaps(list: &[Block], env: Env) -> Vec<(usize, f32)> {
     let mut hide_below: Option<u8> = None;
     let mut prev_id: Option<u64> = None;
     for (i, b) in list.iter().enumerate() {
-        if let Some(level) = hide_below {
-            match b.kind {
-                BlockKind::Heading { level: l, .. } if l <= level => hide_below = None,
-                _ => continue,
-            }
-        }
-        if let BlockKind::Heading { level, .. } = b.kind
-            && b.folded
-        {
-            hide_below = Some(level);
+        if folded_away(&mut hide_below, b) {
+            continue;
         }
         let (mt, mb) = margins(b, env);
         let gap = prev_mb.map(|p| p.max(mt)).unwrap_or(0.);
@@ -3231,6 +3262,8 @@ impl Editor {
                 };
                 let row = div()
                     .relative()
+                    // Its words and presses are the note tree's (a11y.rs).
+                    .when(!super::a11y::keeps_controls(b), |d| d.a11y_bare())
                     .pt(px(gap))
                     .pl(px(25. * depth as f32))
                     .when(dimmed, |d| d.opacity(0.))
@@ -4166,11 +4199,10 @@ impl Editor {
             .child(
                 div()
                     .id("editor-page")
-                    // What a screen reader is told of the note: one thing to press (which puts
-                    // the caret in it) until its words can be read. Not an edit box, which it
-                    // could not fill.
+                    // The page as a screen reader can press it; what it reads is the note tree
+                    // below (a11y.rs).
                     .role(Role::Group)
-                    .aria_label(spoken_note(&self.core.doc.title.text))
+                    .aria_label("Note")
                     .size_full()
                     // The note's own labels (list numbers, captions) keep the
                     // platform face; the menus over it follow 界面字体.
@@ -4187,6 +4219,13 @@ impl Editor {
                             cx.processor(Self::page_decorations),
                         )
                         .size_full(),
+                    )
+                    // Only while a screen reader is connected, and after the page, whose rows
+                    // it takes its places from.
+                    .children(
+                        window
+                            .is_a11y_active()
+                            .then(|| super::a11y::NoteTree::new(cx.entity())),
                     )
                     .children(caret_glide)
                     .children(hint),
@@ -4845,6 +4884,7 @@ impl R<'_> {
             }
             BlockKind::Ordered { .. } => div()
                 .id(("ordered-number", id.0))
+                .a11y_bare()
                 .rounded(px(3.))
                 .cursor_default()
                 .hover(|s| s.bg(Theme::fill_hover()))
@@ -4884,6 +4924,7 @@ impl R<'_> {
                 // design/mockup.html `.todo .box`: 18 px, radius 5, a 1.5 px ink-3 rim; done: filled ink with a paper tick
                 div()
                     .id(("todo", id.0))
+                    .a11y_bare()
                     .size(px(18.))
                     .mt(px(1.3))
                     .when(!rtl, |d| d.mr(px(14.)))
@@ -4911,9 +4952,7 @@ impl R<'_> {
                         MouseButton::Left,
                         cx.listener(move |e, _, window, cx| {
                             cx.stop_propagation();
-                            window.focus(&e.focus, cx);
-                            e.core.toggle_todo(id);
-                            e.changed_preserving_viewport(window, cx);
+                            e.press_todo(id, window, cx);
                         }),
                     )
                     .into_any_element()

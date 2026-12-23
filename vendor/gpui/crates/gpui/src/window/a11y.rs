@@ -390,19 +390,42 @@ impl<'a> A11ySubtreeBuilder<'a> {
     /// in which case the node is discarded.
     pub fn push_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
         let pushed = self.nodes.push_leaf(id, node);
-        #[cfg(debug_assertions)]
         if pushed {
-            self.nodes.record_node_info(
-                id,
-                debug::NodeDebugInfo {
-                    synthetic: true,
-                    view: self.creator.view,
-                    element_id: self.creator.element_id.clone(),
-                    source_location: self.creator.source_location,
-                },
-            );
+            self.record_synthetic(id);
         }
         pushed
+    }
+
+    /// delu: a11y-nested-nodes — appends a synthetic node that takes children of its own: the
+    /// nodes pushed until [`Self::pop_node`] stand under it.
+    ///
+    /// Returns `false` if a node with this id is already present in the tree, in which case
+    /// nothing was pushed and `pop_node` must not be called.
+    pub fn push_node(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+        let pushed = self.nodes.push(id, node);
+        if pushed {
+            self.record_synthetic(id);
+        }
+        pushed
+    }
+
+    /// delu: a11y-nested-nodes — ends the node the last successful [`Self::push_node`] began.
+    pub fn pop_node(&mut self) {
+        self.nodes.pop();
+    }
+
+    fn record_synthetic(&mut self, id: NodeId) {
+        self.nodes.synthetic.insert(id);
+        #[cfg(debug_assertions)]
+        self.nodes.record_node_info(
+            id,
+            debug::NodeDebugInfo {
+                synthetic: true,
+                view: self.creator.view,
+                element_id: self.creator.element_id.clone(),
+                source_location: self.creator.source_location,
+            },
+        );
     }
 
     /// A mutable reference to the parent node.
@@ -431,6 +454,10 @@ pub(crate) struct A11yNodeBuilder {
     provisional_focus: Option<NodeId>,
     /// delu: a11y-names — the row title the nodes being pushed stand under.
     field: Option<SharedString>,
+    /// delu: a11y-nested-nodes — no node is made up for a clickable element while this is set.
+    bare: bool,
+    /// delu: a11y-nested-nodes — the synthetic nodes, which go wherever their element goes.
+    synthetic: FxHashSet<NodeId>,
     /// The node that GPUI considers focused. Note that this may be different to
     /// what is reported to accesskit - see [`Self::active_descendant`]
     focus: Option<NodeId>,
@@ -455,6 +482,8 @@ impl A11yNodeBuilder {
             provisional: FxHashSet::default(),
             provisional_focus: None,
             field: None,
+            bare: false,
+            synthetic: FxHashSet::default(),
             focus: None,
             active_descendant: None,
             #[cfg(debug_assertions)]
@@ -505,7 +534,7 @@ impl A11yNodeBuilder {
     /// delu: a11y-names — [`Self::push`] for a node GPUI made up for a clickable element: two
     /// elements with one id were harmless before it had a node, so the second is just left out.
     pub(crate) fn push_provisional(&mut self, id: NodeId, node: accesskit::Node) -> bool {
-        let pushed = !self.seen_ids.contains(&id) && self.push(id, node);
+        let pushed = !self.bare && !self.seen_ids.contains(&id) && self.push(id, node);
         if pushed {
             self.provisional.insert(id);
         }
@@ -537,6 +566,12 @@ impl A11yNodeBuilder {
     /// delu: a11y-names — sets the row title, and returns the one it replaces.
     pub(crate) fn set_field(&mut self, field: Option<SharedString>) -> Option<SharedString> {
         std::mem::replace(&mut self.field, field)
+    }
+
+    /// delu: a11y-nested-nodes — sets whether clickable elements are left without a node, and
+    /// returns what it replaces.
+    pub(crate) fn set_bare(&mut self, bare: bool) -> bool {
+        std::mem::replace(&mut self.bare, bare)
     }
 
     /// delu: a11y-names — makes the nearest node that can be a control an on/off one.
@@ -599,6 +634,18 @@ impl A11yNodeBuilder {
                 });
             if under {
                 covered.insert(*id);
+            }
+        }
+        // delu: a11y-nested-nodes — what stands under a covered element's synthetic nodes is
+        // covered with them: it has no bounds of its own to be judged by.
+        for (id, node) in self.all_nodes.iter().rev() {
+            if covered.contains(id) {
+                covered.extend(
+                    node.children()
+                        .iter()
+                        .copied()
+                        .filter(|child| self.synthetic.contains(child)),
+                );
             }
         }
         // An open menu is all there is until it shuts. `all_nodes` holds children before their
@@ -683,6 +730,8 @@ impl A11yNodeBuilder {
         self.provisional.clear();
         self.provisional_focus = None;
         self.field = None;
+        self.bare = false;
+        self.synthetic.clear();
         #[cfg(debug_assertions)]
         self.node_info.clear();
         let mut root_node = accesskit::Node::new(accesskit::Role::Window);
