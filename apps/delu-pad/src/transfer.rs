@@ -2115,10 +2115,13 @@ impl Workspace {
     /// on the right.
     pub(crate) fn render_export_md(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all = self.export_md.as_ref()?.all;
+        // a finger's rows are 44 (design-notes 11.5), and stacked ones need no gap of their own
+        let touch = crate::delu_mobile::touch_targets();
         let option = |id: &'static str, on: bool, label: &'static str, value: bool| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
+                .min_h(px(if touch { 44. } else { 0. }))
                 .flex()
                 .items_center()
                 .max_w_full()
@@ -2176,7 +2179,7 @@ impl Workspace {
                             .flex_wrap()
                             .min_w_0()
                             .gap_x(px(24.))
-                            .gap_y(px(10.))
+                            .gap_y(px(if touch { 0. } else { 10. }))
                             .child(option(
                                 "export-md-text",
                                 !all,

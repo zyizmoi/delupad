@@ -2090,8 +2090,9 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// One row of a quick page: 40 px, a hairline above, the page glyph and the title,
-    /// the folder it is in, and when it was last written.
+    /// One row of a quick page: 40 px (under a finger 48 on a phone and 44 on a tablet,
+    /// design-notes 11.5), a hairline above, the page glyph and the title, the folder it is in,
+    /// and when it was last written.
     fn quick_note_row(
         &self,
         kind: Quick,
@@ -2116,7 +2117,11 @@ impl Workspace {
                 move || format!("{slug}-row-{probe_id}")
             })
             .w_full()
-            .h(px(40.))
+            .h(px(match (crate::delu_mobile::touch_targets(), compact) {
+                (false, _) => 40.,
+                (true, false) => 44.,
+                (true, true) => 48.,
+            }))
             .flex()
             .items_center()
             .gap(px(16.))

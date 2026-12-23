@@ -26,6 +26,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **Menu rows are taller under a finger.** On phones and tablets every menu's rows are
   44 px, not 32, and a long menu stops above the on-screen keyboard and scrolls. With a
   mouse they are as before.
+- **Small buttons are easier to hit on a touch screen.** A folder's arrow and a note's "…"
+  in the sidebar, Getting started's buttons, the search chips, the shortcut keys and the find
+  tabs answer a finger 44 px around them; Today, Inbox, Move and export rows are taller.
 
 - **Delu Sync knows which device made each change** (sync is still off in the builds
   given out). A device that knows of a removal takes nothing the removed device signs

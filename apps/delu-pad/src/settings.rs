@@ -2382,7 +2382,7 @@ pub(crate) fn keys_field(
     } else {
         crate::design::KbdGroup::new(crate::shortcuts::strokes(key)).into_any_element()
     };
-    Field::new(id)
+    crate::design::focus::touch_target_close(Field::new(id))
         .sized(FieldSize::Sm)
         .focused(recording)
         .min_w(px(144.))

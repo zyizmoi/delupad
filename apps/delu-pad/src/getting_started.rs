@@ -1484,7 +1484,7 @@ fn gs_button(
         .when(live, |d| d.debug_selector(move || sel.clone()))
         .on_click(cx.listener(move |w, _, window, cx| act(w, window, cx)))
         .child(btn);
-    hit.into_any_element()
+    crate::design::focus::touch_target_close(hit).into_any_element()
 }
 
 /// The mono chip the mockup draws for `#` and `/`.

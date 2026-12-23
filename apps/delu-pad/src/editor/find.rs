@@ -470,7 +470,7 @@ impl Editor {
         let replace = f.replace;
         // Tabs: the chosen one semibold in the accent over a 2pt accent bar.
         let tab = |id: &'static str, label: &'static str, active: bool, to_replace: bool| {
-            div()
+            crate::design::focus::touch_target_close(div())
                 .id(id)
                 .relative()
                 .h_full()

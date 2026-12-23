@@ -516,7 +516,7 @@ impl Workspace {
                 menu_id.clone(),
             );
             let record = (slot.clone(), self.more_bounds.clone());
-            let more = div()
+            let more = crate::design::focus::touch_target_close(div())
                 .id(gpui::SharedString::from(format!("tr-more-{id}")))
                 .aria_label(format!("More for {label}"))
                 // tests find the button by it
@@ -1131,8 +1131,10 @@ impl Workspace {
                                 }
                                 w.focus_tree(window, cx);
                                 cx.notify();
-                            }))
-                            .into_any_element();
+                            }));
+                        // the glyph is 18; a finger gets 44 round it
+                        let lead =
+                            crate::design::focus::touch_target_close(lead).into_any_element();
                         self.touch_row(
                             "doc",
                             &r.id,
