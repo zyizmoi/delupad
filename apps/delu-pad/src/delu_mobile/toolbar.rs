@@ -224,7 +224,7 @@ fn key_button(
             None => b,
         },
     };
-    // The shared 48dp touch floor (`focus::touch_target`): these keys paint 44 wide.
+    // The shared 48dp touch floor (`focus::touch_target`): these keys paint 40 or 44 wide.
     crate::design::focus::touch_target(b).into_any_element()
 }
 
@@ -334,30 +334,33 @@ pub(crate) fn toolbar(
                 crate::design::icon("delu-mark", 20., ink).into_any_element()
             };
             let record = check.paint.clone();
-            div()
-                .id("tb-check")
-                .aria_label(name_of(ToolKey::CheckMe))
-                .debug_selector(|| "tb-check".into())
-                .relative()
-                .flex_none()
-                .w(px(key_w))
-                .h(px(HEIGHT))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(check.pressed, |d| d.top(px(1.)))
-                .when(check.ui.reading, |d| d.opacity(0.6))
-                .on_click(move |_, window, cx| p(ToolKey::CheckMe, window, cx))
-                .child(face)
-                .when_some(record, |d, cell| {
-                    d.child(
-                        canvas(move |b, window, _| cell.record(b, window), |_, _, _, _| {})
-                            .absolute()
-                            .inset_0(),
-                    )
-                })
-                .into_any_element()
+            // the same 48 touch floor as the keys beside it
+            crate::design::focus::touch_target(
+                div()
+                    .id("tb-check")
+                    .aria_label(name_of(ToolKey::CheckMe))
+                    .debug_selector(|| "tb-check".into())
+                    .relative()
+                    .flex_none()
+                    .w(px(key_w))
+                    .h(px(HEIGHT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(check.pressed, |d| d.top(px(1.)))
+                    .when(check.ui.reading, |d| d.opacity(0.6))
+                    .on_click(move |_, window, cx| p(ToolKey::CheckMe, window, cx))
+                    .child(face)
+                    .when_some(record, |d, cell| {
+                        d.child(
+                            canvas(move |b, window, _| cell.record(b, window), |_, _, _, _| {})
+                                .absolute()
+                                .inset_0(),
+                        )
+                    }),
+            )
+            .into_any_element()
         }
         ToolKey::CheckMe => {
             let p = press.clone();

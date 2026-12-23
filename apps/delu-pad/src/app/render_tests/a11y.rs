@@ -1100,10 +1100,10 @@ fn the_keyboard_bars_keys_and_the_add_menus_rows_are_named(cx: &mut TestAppConte
     crate::delu_mobile::set_keyboard(0.);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
     assert_all_named(&bar);
-    for key in ["Add a block", "To-do", "Check me", "Hide keyboard"] {
+    for key in ["Add a block", "Undo", "Check me", "Hide keyboard"] {
         assert!(find(&bar, key).pressable, "{key}");
     }
-    for key in ["Outdent", "Indent"] {
+    for key in ["To-do", "Outdent", "Indent"] {
         assert!(labelled.contains(&key), "{key}: {labelled:?}");
     }
     assert!(

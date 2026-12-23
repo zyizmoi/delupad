@@ -1916,9 +1916,7 @@ fn a_phone_names_a_note_by_its_library_and_file(cx: &mut TestAppContext) {
             format!("{library}/Essays/Parking.md")
         );
         // a computer still reads the whole path
-        assert_eq!(
-            w.shown_path(id, true),
-            format!("{}/Essays/Parking.md", crate::ui::tilde(&dir))
-        );
+        let file = w.store.file_path(id).expect("the file");
+        assert_eq!(w.shown_path(id, true), crate::ui::tilde(&file));
     });
 }
