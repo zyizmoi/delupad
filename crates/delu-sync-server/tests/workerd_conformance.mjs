@@ -433,7 +433,7 @@ const device2 = new Client();
 
 // N1: per-vault rate limits are enforced by the object across
 // requests (counters live in the object instance, not per-request):
-// the 61st change poll and the 121st PUT in a minute answer 429.
+// the 601st change poll and the 121st PUT in a minute answer 429.
 {
   const { vault2, creator2 } = rateCtx;
   const v2 = (suffix) => `/v1/vaults/${vault2}${suffix}`;
@@ -444,33 +444,33 @@ const device2 = new Client();
   // Align to a fresh minute so the pause below stays in-window.
   {
     const sec = new Date().getSeconds();
-    if (sec > 35) await new Promise((r) => setTimeout(r, (61 - sec) * 1000));
+    if (sec > 20) await new Promise((r) => setTimeout(r, (61 - sec) * 1000));
   }
-  for (let i = 0; i < 130 && !limited; i++) {
+  for (let i = 0; i < 1300 && !limited; i++) {
     const headers = creator2.signed("GET", v2("/changes?since=0"), Buffer.alloc(0));
     const resp = await call("GET", v2("/changes?since=0"), { headers });
     if (resp.status === 429) limited = resp;
     else if (resp.status === 200) pollCount += 1;
   }
   check(
-    "change polls limited at 60/min",
-    pollCount >= 60 && limited !== null && limited.headers.get("retry-after") !== null,
+    "change polls limited at 600/min",
+    pollCount >= 600 && limited !== null && limited.headers.get("retry-after") !== null,
     `accepted=${pollCount} status=${limited?.status}`,
   );
   // V2: pause past hibernation (~11s) inside the same minute; the
-  // persisted window reloads (last write at 57/60), so at most the
-  // step deficit (3 polls) more are accepted before refusal resumes.
+  // persisted window reloads, so less than one step (a tenth of the
+  // limit, 60 polls) more is accepted before refusal resumes.
   await new Promise((r) => setTimeout(r, 12000));
   {
     let extra = 0;
     let refused = false;
-    for (let i = 0; i < 4 && !refused; i++) {
+    for (let i = 0; i < 61 && !refused; i++) {
       const headers = creator2.signed("GET", v2("/changes?since=0"), Buffer.alloc(0));
       const resp = await call("GET", v2("/changes?since=0"), { headers });
       if (resp.status === 429) refused = true;
       else if (resp.status === 200) extra += 1;
     }
-    check("poll refusal resumes within step deficit after pause", refused && extra <= 3, `extra=${extra} refused=${refused}`);
+    check("poll refusal resumes within step deficit after pause", refused && extra < 60, `extra=${extra} refused=${refused}`);
   }
   {
     const sec = new Date().getSeconds();

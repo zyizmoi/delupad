@@ -1553,6 +1553,26 @@ fn a_long_history_is_read_at_once_impl<S: TestServer>() {
     );
 }
 
+/// A device reads the feed from its start to join and to remove a device, a
+/// page at a time: 600 pages hold 300,000 rows.
+fn a_long_feed_is_read_at_once_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/changes?since=0&limit=500");
+    for read in 0..600 {
+        let req = a.signed_at("GET", &path, b"", h.now_ms);
+        assert_eq!(h.call(&req).status, 200, "read {read}");
+    }
+    let req = a.signed_at("GET", &path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    assert!(resp.header("Retry-After").is_some());
+}
+
 fn reads_are_limited_by_their_bytes_too_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
@@ -1855,6 +1875,7 @@ fn join_status_poll_budget_is_per_session_impl<S: TestServer>() {
     let mut a = Client::new(1);
     h.create_open(&mut a);
     h.config.limits.changes_per_min = 2;
+    h.config.limits.pairing_polls_per_min = 2;
     for i in 0..10u8 {
         let fake = delu_crypt::PairingId::from_bytes([100 + i; 16]);
         let path = h.vpath(&format!("/pairings/{fake}/join-status"));
@@ -2033,6 +2054,7 @@ conformance! {
     clock_skew_answer_shape_and_order: clock_skew_answer_shape_and_order_impl,
     a_long_history_is_read_at_once: a_long_history_is_read_at_once_impl,
     reads_are_limited_by_their_bytes_too: reads_are_limited_by_their_bytes_too_impl,
+    a_long_feed_is_read_at_once: a_long_feed_is_read_at_once_impl,
     rate_limit_and_oversize_codes: rate_limit_and_oversize_codes_impl,
     vault_delete_grace_cancel_and_purge: vault_delete_grace_cancel_and_purge_impl,
     unknown_and_later_endpoints_answer_not_found: unknown_and_later_endpoints_answer_not_found_impl,
