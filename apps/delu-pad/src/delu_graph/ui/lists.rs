@@ -140,14 +140,19 @@ const TENSION_CARDS: usize = 200;
 const TABLE_WIDTHS: [f32; 5] = [160., 146., 166., 70., 82.];
 
 /// Item 40: on a phone the fixed desktop widths (624 px before Evidence) cut the
-/// To column off. From/Relation/To shrink to fit 360 px (each ellipsises) and
+/// To column off. From/Relation/To share the `pane` (the two names ellipsise) and
 /// Source, Strength and Evidence leave the row; the wide table keeps all six.
-fn table_widths(compact: bool) -> [f32; 5] {
-    if compact {
-        [104., 116., 104., 0., 0.]
-    } else {
-        TABLE_WIDTHS
+/// The relation keeps the room its words need at the system's `text` size, up to
+/// a little over half.
+fn table_widths(compact: bool, pane: f32, text: f32) -> [f32; 5] {
+    if !compact {
+        return TABLE_WIDTHS;
     }
+    // the row's padding left and right
+    let room = (pane - 34.).max(0.);
+    let relation = (124. * text).min(room * 0.55);
+    let name = (room - relation) / 2.;
+    [name, relation, name, 0., 0.]
 }
 
 impl Workspace {
@@ -662,6 +667,12 @@ impl Workspace {
         let rows = self.gx_table_rows(scene, cx);
         let n = rows.len();
         self.gx.table_row = self.gx.table_row.min(n.saturating_sub(1));
+        let compact = self.gx_touch_phone();
+        let widths = table_widths(
+            compact,
+            f32::from(crate::window_frame::content(window).size.width),
+            crate::themes::system_text_scale(),
+        );
         let list = uniform_list(
             "gx-table-list",
             n,
@@ -669,7 +680,7 @@ impl Workspace {
                 let rows = rows.clone();
                 move |w, range: std::ops::Range<usize>, _, cx| {
                     range
-                        .map(|i| w.gx_table_line(&rows, i, ringed, cx))
+                        .map(|i| w.gx_table_line(&rows, i, ringed, widths, cx))
                         .collect::<Vec<_>>()
                 }
             }),
@@ -686,8 +697,6 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(list);
-        let compact = self.gx_touch_phone();
-        let widths = table_widths(compact);
         let head = |i: usize, label: &'static str, cx: &mut Context<Self>| {
             let on = i == self.gx.sort.0;
             let d = div()
@@ -801,6 +810,7 @@ impl Workspace {
         rows: &[TableRow],
         i: usize,
         ringed: bool,
+        widths: [f32; 5],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(r) = rows.get(i) else {
@@ -817,7 +827,6 @@ impl Workspace {
                 plain_evidence(&shown_quote(&q.exact, q.cut))
             });
         let compact = self.gx_touch_phone();
-        let widths = table_widths(compact);
         let mut row = div()
             .id(SharedString::from(format!("tr-{i}")))
             .when(cfg!(test), |d| {
@@ -1174,12 +1183,18 @@ mod table_foot_tests {
         assert!(super::table_key_hints(true));
     }
 
-    /// Item 40: the compact widths fit a 360 px phone with the row's padding
-    /// (18 + 14), so From/Relation/To all show; the wide table keeps its widths.
+    /// Item 40: the compact columns share a phone's width, the narrowest at large text
+    /// too, so From/Relation/To all show; the wide table keeps its widths.
     #[test]
     fn compact_table_columns_fit_a_phone() {
-        let w = super::table_widths(true);
-        assert!(w[0] + w[1] + w[2] + 32. <= 360., "{w:?}");
-        assert_eq!(super::table_widths(false), super::TABLE_WIDTHS);
+        for (pane, text) in [(320., 1.), (320., 1.3), (360., 1.), (411., 1.3)] {
+            let w = super::table_widths(true, pane, text);
+            assert!(
+                w[0] + w[1] + w[2] + 34. <= pane + 0.5,
+                "{pane} {text}: {w:?}"
+            );
+            assert!(w[0] >= 56. && w[1] >= 116., "{pane} {text}: {w:?}");
+        }
+        assert_eq!(super::table_widths(false, 1360., 1.), super::TABLE_WIDTHS);
     }
 }

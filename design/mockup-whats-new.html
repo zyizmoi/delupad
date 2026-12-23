@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad: What's new, mockup</title>
+<style>
+/* What's new after an update: a small card at the foot of the sidebar, the full notes in a sheet,
+ * a row in Settings > About. Tokens are DESIGN.md section 3; sizes are the code's (file names in
+ * the build list at the end). Fonts are the app's own files, so the page needs no network.
+ * One frame alone: ?shot=<frame id>. Frame ids are in FRAMES at the end of the script. */
+@font-face{font-family:"Bricolage Grotesque";font-weight:400;src:url(../apps/delu-pad/assets/fonts/delu/BricolageGrotesque-Regular.ttf)}
+@font-face{font-family:"Bricolage Grotesque";font-weight:500;src:url(../apps/delu-pad/assets/fonts/delu/BricolageGrotesque-Medium.ttf)}
+@font-face{font-family:"Bricolage Grotesque";font-weight:600;src:url(../apps/delu-pad/assets/fonts/delu/BricolageGrotesque-W600.ttf)}
+@font-face{font-family:"Bricolage Grotesque";font-weight:700;src:url(../apps/delu-pad/assets/fonts/delu/BricolageGrotesque-W700.ttf)}
+@font-face{font-family:"Bricolage Grotesque";font-weight:800;src:url(../apps/delu-pad/assets/fonts/delu/BricolageGrotesque-W800.ttf)}
+@font-face{font-family:"Newsreader";font-weight:400;src:url(../apps/delu-pad/assets/fonts/delu/Newsreader-Regular.ttf)}
+@font-face{font-family:"Newsreader";font-weight:370;src:url(../apps/delu-pad/assets/fonts/delu/Newsreader-W370.ttf)}
+@font-face{font-family:"Geist Mono";font-weight:400;src:url(../apps/delu-pad/assets/fonts/delu/GeistMono-Regular.ttf)}
+.th-light{--paper:oklch(97.5% 0.008 85);--paper-2:oklch(95% 0.010 85);--paper-3:oklch(91.6% 0.013 85);--raised:oklch(99% 0.005 85);--rule:oklch(89% 0.012 85);--rule-2:oklch(80% 0.014 85);--rule-3:oklch(62.5% 0.014 82);--ink:oklch(21% 0.012 70);--ink-2:oklch(37% 0.012 70);--ink-3:oklch(49.5% 0.012 75);--hl:oklch(91% 0.17 108);--hl-edge:oklch(80% 0.17 108);--hl-ink:oklch(27% 0.05 108);--focus:var(--ink);--scrim:oklch(21% 0.012 70 / 0.28);--pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);--whisper:0 1px 2px oklch(21% 0.02 70 / 0.07);--prose:400}
+.th-dark{--paper:oklch(18.5% 0.008 80);--paper-2:oklch(15.5% 0.008 80);--paper-3:oklch(24% 0.010 80);--raised:oklch(22.5% 0.010 80);--rule:oklch(26.5% 0.010 80);--rule-2:oklch(36% 0.012 80);--rule-3:oklch(52% 0.012 80);--ink:oklch(93% 0.008 85);--ink-2:oklch(80% 0.008 85);--ink-3:oklch(66% 0.010 85);--hl:oklch(88% 0.16 108);--hl-edge:oklch(88% 0.16 108);--hl-ink:oklch(24% 0.05 108);--focus:var(--hl);--scrim:oklch(8% 0.008 80 / 0.5);--pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);--whisper:0 1px 2px oklch(5% 0.01 80 / 0.4);--prose:370}
+:root{--ui:"Bricolage Grotesque",ui-sans-serif,sans-serif;--serif:"Newsreader",Georgia,serif;--mono:"Geist Mono",ui-monospace,monospace}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:oklch(93.2% 0.012 85);color:oklch(21% 0.012 70);font:400 15px/1.5 var(--ui);-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,h4,ul,figure{margin:0;padding:0;font-weight:inherit;font-size:inherit}
+ul{list-style:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:inherit}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;display:block}
+
+/* the page round the frames */
+.board{max-width:1440px;margin:0 auto;padding:48px 32px 96px}
+.board>header{max-width:76ch;padding-bottom:24px}
+.board>header h1{font-weight:800;font-size:44px;line-height:1.05;letter-spacing:-.035em}
+.board>header p{font-size:17px;margin-top:14px;color:oklch(37% 0.012 70)}
+.part{border-top:1px solid oklch(80% 0.014 85);padding-top:28px;margin-top:56px}
+.part>h2{font-size:26px;font-weight:700;letter-spacing:-.02em}
+.part>ul{margin:12px 0 0;max-width:86ch;color:oklch(37% 0.012 70);display:grid;gap:6px;font-size:14.5px}
+.part>ul b,.build b{color:oklch(21% 0.012 70);font-weight:600}
+code{font-family:var(--mono);font-size:.86em}
+.frames{display:flex;flex-wrap:wrap;gap:40px 32px;margin-top:28px;align-items:flex-start}
+.frames figcaption{font-size:13px;color:oklch(37% 0.012 70);margin-bottom:8px;max-width:60ch}
+.build{max-width:92ch;font-size:14.5px;color:oklch(37% 0.012 70)}
+.build h3{font-weight:700;font-size:17px;margin:24px 0 8px;color:oklch(21% 0.012 70)}
+.build li{padding:5px 0;border-top:1px solid oklch(89% 0.012 85)}
+body.one{background:none}
+body.one .board{padding:0;margin:0;max-width:none}
+
+/* a window; --t is the system's text size, phones only */
+.win{--t:1;position:relative;overflow:hidden;background:var(--paper);color:var(--ink);display:flex;font-size:calc(14px*var(--t));line-height:1.43}
+.board .win{outline:1px solid oklch(80% 0.014 85);border-radius:10px}
+body.one .win{outline:0;border-radius:0}
+.ring{outline:2px solid var(--focus);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;flex:none;height:28px;padding:0 10px;border:1px solid var(--rule-2);border-radius:6px;background:var(--raised);color:var(--ink);font-size:calc(14px*var(--t));font-weight:500;white-space:nowrap}
+.btn:hover,.x:hover{background:var(--paper-3)}
+.btn:active,.x:active{transform:translateY(1px)}
+.x{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:6px}
+.touch .btn,.touch .x{height:44px;min-height:44px}.touch .x{width:44px}
+.touch .btn{padding:0 14px;height:auto;min-height:44px}
+
+/* sidebar: delu_shell.rs render_delu_sidebar */
+.side{width:248px;flex:none;height:100%;display:flex;flex-direction:column;background:var(--paper-2);border-right:1px solid var(--rule);font-size:13px}
+.side .top{height:44px;flex:none;padding:14px 18px;color:var(--ink-2)}
+.lib{display:flex;align-items:center;gap:8px;margin:4px 8px 8px;padding:6px 8px;font-size:14px;font-weight:600}
+.lib svg.logo{width:22px;height:22px}.lib .i{margin-left:auto;color:var(--ink-3)}
+.find{display:flex;align-items:center;gap:8px;height:30px;flex:none;margin:0 12px 8px;padding:0 6px 0 8px;border:1px solid var(--rule-3);border-radius:6px;background:var(--paper);color:var(--ink-3)}
+.key{margin-left:auto;font:400 10.5px/1 var(--mono);color:var(--ink-3)}
+.find .key{border:1px solid var(--rule-2);border-radius:4px;padding:3px 5px}
+.nav{padding:0 8px;flex:none}
+.r{display:flex;align-items:center;gap:8px;height:28px;margin-bottom:1px;padding:0 8px;border-radius:6px;color:var(--ink-2);font-weight:500;white-space:nowrap}
+.r .i{color:var(--ink-3)}.r .n{margin-left:auto;font:400 11px var(--mono);color:var(--ink-3)}
+.r span.w{overflow:hidden;text-overflow:ellipsis}
+.r.on{background:var(--paper-3);color:var(--ink);font-weight:600}
+.lbl{font-size:12px;font-weight:600;color:var(--ink-3);padding:13px 16px 4px;flex:none}
+.tree{flex:1;min-height:0;overflow:hidden;padding:0 8px}
+.foot{display:flex;align-items:center;flex:none;height:49px;padding:0 12px 0 16px;border-top:1px solid var(--rule);font:400 11px var(--mono);color:var(--ink-3)}
+.foot .x{margin-left:auto;color:var(--ink-2)}
+
+/* the card: design::Card (raised, radius 14, one hairline, whisper shadow) */
+.card{flex:none;margin:8px;padding:8px 8px 10px 12px;border:1px solid var(--rule-2);border-radius:14px;background:var(--raised);box-shadow:var(--whisper);color:var(--ink)}
+.card .head{display:flex;flex-wrap:wrap;align-items:center;gap:0 4px}
+.card .t{flex:1;font-size:calc(13px*var(--t));line-height:1.4;font-weight:600;white-space:nowrap}
+.card .e{color:var(--ink-2);font-size:calc(12.5px*var(--t));line-height:1.4;margin-top:4px;padding-right:4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.card.row{padding-bottom:8px}
+.card.drop .btn{order:1}.card.drop .t{flex:1 0 60%}
+.touch .card{margin:8px 14px;padding:6px 6px 12px 14px}
+.touch .card.row{padding-bottom:6px}
+.touch .card .t{font-size:calc(15.5px*var(--t))}.touch .card .e{font-size:calc(14px*var(--t));margin-top:2px}
+.card.leaving{opacity:0;transition:opacity 120ms cubic-bezier(.7,0,.84,0)}
+
+/* the page behind */
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.bar{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 20px 0 26px;border-bottom:1px solid var(--rule);font-size:13px;color:var(--ink-3)}
+.bar b{color:var(--ink);font-weight:600}.bar .sp{flex:1}
+.bar .chk{background:var(--hl);border:1px solid var(--hl-edge);color:var(--hl-ink);font-weight:600;border-radius:6px;height:28px;padding:4px 10px}
+.text{padding:36px 66px;max-width:752px;flex:1;min-height:0;overflow:hidden}
+.text h1{font-size:38px;line-height:1.08;font-weight:700;letter-spacing:-.025em}
+.text .m{font:400 12px var(--mono);color:var(--ink-3);margin:10px 0 22px}
+.text p{font:var(--prose) 20px/1.55 var(--serif);margin-bottom:14px}
+.stat{height:28px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 14px 0 20px;border-top:1px solid var(--rule);background:var(--paper-2);font:400 11px var(--mono);color:var(--ink-3)}
+
+/* phone: delu_mobile/shell.rs mobile_library */
+.phone{flex-direction:column;background:var(--paper-2)}
+.phead{height:56px;flex:none;display:flex;align-items:center;gap:10px;padding:0 4px 0 18px;font-size:21px;font-weight:700}
+.phead svg.logo{width:28px;height:28px}.phead .g{margin-left:auto;width:48px;height:48px;display:grid;place-items:center;color:var(--ink-2)}
+.phead span,.pfind span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;font-size:calc(1em*var(--t))}
+.pfind{display:flex;align-items:center;gap:10px;min-height:48px;flex:none;margin:2px 14px 10px;padding:0 14px;border:1px solid var(--rule-3);border-radius:10px;background:var(--paper);color:var(--ink-3);font-size:15.5px}
+.plist{flex:1;min-height:0;overflow:hidden;padding:0 8px}
+.pr{padding:8px 10px;min-height:56px;font-size:calc(15.5px*var(--t));line-height:1.3;font-weight:500;color:var(--ink-2)}
+.pr small{display:block;font:400 calc(11.5px*var(--t))/1.5 var(--mono);color:var(--ink-3)}
+.pfoot{flex:none;display:flex;align-items:center;gap:6px;padding:8px 10px;border-top:1px solid var(--rule);font:400 calc(11.5px*var(--t)) var(--mono);color:var(--ink-3)}
+.pfoot .c{flex:1;white-space:nowrap;overflow:hidden}
+.round{width:48px;height:48px;border-radius:24px;border:1px solid var(--rule-2);background:var(--raised);color:var(--ink);display:grid;place-items:center;flex:none}
+.new{height:48px;border-radius:24px;background:var(--ink);color:var(--paper);font:600 14px var(--ui);display:flex;align-items:center;gap:6px;padding:0 14px}
+.new.icon{width:48px;padding:0;justify-content:center}
+.pnote{position:absolute;inset:0;background:var(--paper);display:flex;flex-direction:column}
+.pnote .text{padding:14px 28px}.pnote .text h1{font-size:28px}.pnote .text p{font-size:18px}
+
+/* the sheet: design::Dialog on a wide window, note_sheet::bottom_sheet on a phone */
+.scrim{position:absolute;inset:0;background:var(--scrim);display:flex;align-items:center;justify-content:center}
+.dlg{position:relative;width:640px;height:640px;max-height:calc(100% - 32px);max-width:calc(100% - 24px);display:flex;flex-direction:column;background:var(--raised);border:1px solid var(--rule-2);border-radius:14px;box-shadow:var(--pop);overflow:hidden}
+.dlg>.h{height:56px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px 0 24px;border-bottom:1px solid var(--rule);font-size:calc(16px*var(--t))}
+.phone .scrim,.set.touch .scrim{align-items:flex-end}
+.bs{width:100%;height:85%;display:flex;flex-direction:column;background:var(--raised);border-top:1px solid var(--rule-2);border-radius:22px 22px 0 0;box-shadow:var(--pop);overflow:hidden}
+.bs::before{content:"";width:36px;height:5px;border-radius:3px;background:var(--rule);margin:8px auto 2px;flex:none}
+.bs>.h{min-height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 14px 0 24px;font-size:calc(16px*var(--t))}
+.body{flex:1;min-height:0;overflow-y:auto;padding:20px 24px 28px;scrollbar-width:thin;scrollbar-color:var(--rule-2) transparent}
+.bs .body{padding-top:8px}
+.ver{max-width:560px}
+.ver+.ver{border-top:1px solid var(--rule);margin-top:32px;padding-top:28px}
+.ver>h2{display:flex;flex-wrap:wrap;gap:0 10px;align-items:baseline;font-size:calc(20px*var(--t));line-height:1.3;font-weight:600}
+.ver>h2 small{font:400 calc(12px*var(--t)) var(--mono);color:var(--ink-3)}
+.ver .sum{margin-top:6px;font-size:calc(15px*var(--t));line-height:1.5;color:var(--ink-2)}
+.ver .sum b,.ver .en p b{font-weight:600;color:var(--ink)}
+.ver h3{font-size:calc(12.5px*var(--t));font-weight:600;color:var(--ink-3);margin-top:28px;padding-bottom:6px;border-bottom:1px solid var(--rule)}
+.en{margin-top:14px;font-size:calc(14px*var(--t));line-height:1.45}
+.en h4{font-weight:600;color:var(--ink)}
+.en p{color:var(--ink-2);margin-top:2px}
+.lk{display:inline-block;font-weight:500;color:var(--ink);text-decoration:underline;text-underline-offset:3px;margin-top:4px}
+.touch .lk{padding:11px 0;margin:0}
+.last{margin-top:28px;padding-top:14px;border-top:1px solid var(--rule);color:var(--ink-3);font-size:calc(14px*var(--t));line-height:1.45}
+
+/* Settings > About: settings.rs about_page */
+.snav{width:216px;flex:none;background:var(--paper-2);border-right:1px solid var(--rule);display:flex;flex-direction:column;padding:56px 8px 9px;font-size:13px}
+.snav .r.end{margin-top:auto}
+.page{padding:28px 32px;flex:1;min-height:0;overflow:hidden}
+.page .col{width:620px;max-width:100%}
+.page h1{font-size:28px;font-weight:700;line-height:1.2}.page .in{font-size:calc(14.5px*var(--t));color:var(--ink-3);margin-top:8px}
+.id{display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:44px;color:var(--ink-3);text-align:center}
+.id svg{width:88px;height:88px}.id b{font-size:20px;font-weight:600;color:var(--ink)}
+.id .v{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;overflow-wrap:anywhere}
+.id p{text-align:left;width:100%}
+.rows{margin-top:36px}
+.row2{display:flex;align-items:center;gap:14px;padding:9px 0;min-height:44px}
+.row2+.row2{border-top:1px solid var(--rule)}
+.row2>div{flex:1;min-width:calc(140px*var(--t))}
+.row2 .d{color:var(--ink-3);margin-top:4px;line-height:1.5}
+.set.touch{flex-direction:column}.set.touch .row2{flex-wrap:wrap}
+.set.touch .bar{height:56px;padding:0 16px;font-size:16px}
+.set.touch .page{padding:20px 28px}.set.touch .id{padding-top:28px}
+.set.touch .btn{min-height:28px;height:auto;padding:3px 12px}
+@media (prefers-reduced-motion:reduce){.card.leaving{transition:none}}
+</style>
+</head>
+<body>
+<script id="changelog" type="text/plain">
+## 0.2.0-beta.6 - 2026-12-28
+
+Screen readers can read your notes, you can share a note with a link, and moving text and renaming notes are safer.
+
+### New
+
+- **Screen readers read your notes.** VoiceOver and other screen readers go through a note paragraph by paragraph, and say the name of each button and menu.
+- **Share a note with a link.** Anyone with the link can read the note and your later changes, until you stop it. You need a server of your own. [How to set one up](https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md#read-only-share-links)
+- **Whole words in Chinese and Japanese.** A double-click takes the whole word instead of one character, and you can drop dragged text between any two words.
+- **Toggles open and close.** Click the arrow to hide or show what is inside.
+
+### Improved
+
+- **See where dragged paragraphs will land.** The note shows them in their new place before you let go. Several paragraphs go between others, never into the middle of one.
+- **Use the sidebar and the Graph from the keyboard.** Tab reaches them, the arrow keys move through your notes, and Return opens one.
+- **Connections are easier to follow.** Each one is in a single group, Tensions, Links or Similar, and the counts match what you see.
+- **Copy as Markdown gives you the title and the text.** It leaves out the note's properties and any folder names from your computer.
+- **Undo works after Restore this version.** Press Undo on the message to get back what you had.
+- **Linux: the window behaves like other windows.** On GNOME, drag an edge to resize it. A double-click on the title bar maximises it, and the buttons follow your system's layout.
+
+### Fixed
+
+- **A half-typed title no longer renames your file.** The file gets its new name once, when you finish the title.
+- **Deleting a note no longer puts the next one at risk.** The next note opened ready for typing, so one more key press could change it.
+- **PDFs and printouts leave out what you cropped.** The hidden part of a picture, and where a photo was taken, used to stay inside the file.
+- **New note in a folder's menu makes a note Delu can read.** It used to make an older kind. If you have one, open it and press **Convert to Markdown**.
+- **A duplicated note starts without Delu's comments.** It used to show the comments of the note it was copied from.
+- **Moving or cutting text no longer leaves a second copy.** This happened with indented paragraphs and folded items.
+- **Check me always answers.** If Delu cannot read a note, it says why. It used to do nothing.
+- **Delupad tells you when an AI key will not work.** It says when your provider refuses a key, and on Linux without a keyring it says the key is kept only until you quit.
+- **Formulas show as you wrote them.** The signs <, > and & are back, formulas match the size of the words around them, and prices such as $5 and $10 stay text.
+- **Markdown works better with other apps.** Titles underlined with === are headings, and Shift+Return and properties typed at the top of a note are saved the standard way.
+- **Pasting keeps ordinary text ordinary.** One word of code no longer turns the whole paste into a code block, and a formula no longer costs you the headings and lists.
+- **Page Up and Page Down work in a note.** They did nothing.
+
+### Technical
+
+- **Scrolling uses less power.** A fading scrollbar made the window redraw many times over.
+- **The app is about 2 MB larger.** This is the word list for Chinese and Japanese.
+
+Android is experimental and has no download. If you built it yourself, build it again: beta 5 wrote what you typed to the phone's system log and could split a word when you pressed Enter. Both are fixed, and more screens fit a phone.
+
+## 0.2.0-beta.5 - 2026-12-21
+
+Saving a note as a Markdown file works on the Mac. **The Android app was removed from this release on 22 December 2026:** it wrote what you typed, including AI keys, to the phone's system log. [What to do if you installed it](https://github.com/zyizmoi/delupad/releases/tag/v0.2.0-beta.5).
+
+### Improved
+
+- **Download a note with its pictures.** Choose **All content** and you get one zip that holds both.
+
+### Fixed
+
+- **Mac: Download as Markdown works.** It said "Export failed" and saved nothing.
+- **The file you download is your note as you wrote it.** Line breaks and bullets stay, and no heading is added.
+- **Pasting Markdown adds no empty paragraphs.**
+
+</script>
+<div class="board" id="board"></div>
+<script>
+const I={"x":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"2\"><g transform=\"translate(12 12) scale(0.83) translate(-12 -12)\"><path d=\"M18 6 6 18\" /><path d=\"m6 6 12 12\" /></g></svg>","sliders":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"1.333\"><g transform=\"translate(12 12) scale(1.245) translate(-8.0 -8.0)\"><path d=\"M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6\"/><circle cx=\"10\" cy=\"5\" r=\"1.5\"/><circle cx=\"6\" cy=\"11\" r=\"1.5\"/></g></svg>","dl-search":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"1.333\"><g transform=\"translate(12 12) scale(1.245) translate(-8.0 -8.0)\"><circle cx=\"7\" cy=\"7\" r=\"4.25\"/><path d=\"M10.2 10.2 13.5 13.5\"/></g></svg>","dl-chev-d":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"1.333\"><g transform=\"translate(12 12) scale(1.245) translate(-8.0 -8.0)\"><path d=\"m3.5 6 4.5 4.5L12.5 6\"/></g></svg>","dl-chev-r":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"1.333\"><g transform=\"translate(12 12) scale(1.245) translate(-8.0 -8.0)\"><path d=\"m6 3.5 4.5 4.5L6 12.5\"/></g></svg>","dl-graph":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"1.333\"><g transform=\"translate(12 12) scale(1.245) translate(-8.0 -8.0)\"><circle cx=\"4\" cy=\"4.5\" r=\"1.75\"/><circle cx=\"12\" cy=\"6\" r=\"1.75\"/><circle cx=\"6.5\" cy=\"12\" r=\"1.75\"/><path d=\"M5.7 4.9 10.3 5.7M4.6 6.2l1.3 4.1M10.8 7.3 7.7 10.8\"/></g></svg>","pen-line":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"2\"><g transform=\"translate(12 12) scale(0.83) translate(-12 -12)\"><path d=\"M13 21h8\" /><path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\" /></g></svg>","folder-plus":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"2\"><g transform=\"translate(12 12) scale(0.83) translate(-12 -12)\"><path d=\"M12 10v6\" /><path d=\"M9 13h6\" /><path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\" /></g></svg>","inbox":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"1.333\"><g transform=\"translate(12 12) scale(1.245) translate(-8.0 -8.0)\"><path d=\"M2.5 9.5 4 3.5h8l1.5 6v3h-11z\"/><path d=\"M2.5 9.5h3l.75 1.5h3.5l.75-1.5h3\"/></g></svg>","today":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"1.333\"><g transform=\"translate(12 12) scale(1.245) translate(-8.0 -8.0)\"><circle cx=\"8\" cy=\"8\" r=\"2.75\"/><path d=\"M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05\"/></g></svg>","pin":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"2\"><g transform=\"translate(12 12) scale(0.83) translate(-12 -12)\"><g transform=\"rotate(45 12 12)\"><path d=\"M12 17v5\" /><path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\" /></g></g></svg>","sidebar":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"2\"><g transform=\"translate(12 12) scale(0.83) translate(-12 -12)\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" /><path d=\"M9 3v18\" /></g></svg>","dl-arrow-l":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"1.333\"><g transform=\"translate(12 12) scale(1.245) translate(-8.0 -8.0)\"><path d=\"M13 8H3M6.5 4.5 3 8l3.5 3.5\"/></g></svg>","dl-arrow-r":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"1.333\"><g transform=\"translate(12 12) scale(1.245) translate(-8.0 -8.0)\"><path d=\"M3 8h10M9.5 4.5 13 8l-3.5 3.5\"/></g></svg>","ellipsis":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"2\"><g transform=\"translate(12 12) scale(0.83) translate(-12 -12)\"><circle cx=\"12\" cy=\"12\" r=\"1\" /><circle cx=\"19\" cy=\"12\" r=\"1\" /><circle cx=\"5\" cy=\"12\" r=\"1\" /></g></svg>","chevron-left":"<svg class=\"i\" viewBox=\"0 0 24 24\" stroke-width=\"2\"><g transform=\"translate(12 12) scale(0.83) translate(-12 -12)\"><path d=\"m15 18-6-6 6-6\" /></g></svg>"};
+const LOGO='<svg class="logo" viewBox="28 28 200 200" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg>';
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const bold=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+const MONTH='Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+// What the app's parser gives: versions, newest first, each with a summary, groups and a last line.
+// A link that is the last sentence becomes a link button under its text; any other link keeps its words only.
+function read(md){
+  const out=[];let v,g;
+  for(const l of md.split('\n')){let m;
+    if(m=l.match(/^## (\S+) - (\d+)-(\d+)-(\d+)/)){v={name:m[1],date:+m[4]+' '+MONTH[m[3]-1]+' '+m[2],sum:'',groups:[],last:''};g=null;out.push(v)}
+    else if(m=l.match(/^### (.+)/)){g={name:m[1],entries:[]};v.groups.push(g)}
+    else if(m=l.match(/^- \*\*(.+?)\*\*\s*(.*)/))g.entries.push({title:m[1],...link(m[2])});
+    else if(l.trim()&&v){if(g)v.last=l;else v.sum=link(l)}
+  }return out}
+function link(s){const m=s.match(/^(.*[.!?])\s*\[([^\]]+)\]\([^)]+\)\.?$/);return m?{text:m[1],link:m[2]}:{text:s.replace(/\[([^\]]+)\]\([^)]+\)/g,'$1')}}
+const NOTES=read(document.getElementById('changelog').textContent);
+const plain=t=>t.replace(/\.$/,'');
+const firstTwo=v=>v.groups.flatMap(g=>g.entries).slice(0,2).map(e=>plain(e.title));
+
+const card=(o={})=>{const lines=o.lines||firstTwo(o.v||NOTES[0]);
+  return '<section class="card'+(o.row?' row':'')+(o.drop?' drop':'')+'" role="group" aria-label="What’s new in Delupad '+(o.v||NOTES[0]).name+'"><div class="head"><span class="t">What’s new</span><button class="btn'+(o.ring?' ring':'')+'" data-open>See all</button><button class="x" data-close aria-label="Close">'+I.x+'</button></div>'+(o.row?'':lines.map(l=>'<p class="e">'+esc(l)+'</p>').join(''))+'</section>'};
+const lk=t=>t?'<div><a class="lk" role="link" tabindex="0">'+esc(t)+'</a></div>':'';
+const version=v=>'<section class="ver"><h2>'+v.name+' <small>'+v.date+'</small></h2><p class="sum">'+bold(v.sum.text)+'</p>'+lk(v.sum.link)+v.groups.map(g=>'<h3>'+g.name+'</h3>'+g.entries.map(e=>'<div class="en"><h4>'+esc(plain(e.title))+'</h4>'+(e.text?'<p>'+bold(e.text)+'</p>':'')+lk(e.link)+'</div>').join('')).join('')+(v.last?'<p class="last">'+esc(v.last)+'</p>':'')+'</section>';
+const sheet=(phone,vs)=>'<div class="scrim"><div class="'+(phone?'bs':'dlg')+'" role="dialog" aria-label="What’s new"><div class="h"><span>What’s new</span><button class="x" data-shut aria-label="Close">'+I.x+'</button></div><div class="body" tabindex="0">'+(vs||NOTES).map(version).join('')+'</div></div></div>';
+
+const TREE=['Cities should build for the tired','Friendship is mostly logistics','A street is a room','Slowness is a feature','Talent is a rumour','What the walk is for','Build the small version first','The best tools disappear','Notes are for forgetting','A shelf of unfinished things','The map is not the walk','Every book is two books','One correspondent','Benches are a public service','Sleep is a place','A walk is a draft'];
+const row=(i,t,n,on)=>'<div class="r'+(on?' on':'')+'">'+(i?I[i]:'<i style="width:14px"></i>')+'<span class="w">'+t+'</span>'+(n?'<span class="n">'+n+'</span>':'')+'</div>';
+const side=c=>'<aside class="side"><div class="top">'+I.sidebar+'</div><div class="lib">'+LOGO+'Umbrella Notes'+I['dl-chev-d']+'</div><div class="find">'+I['dl-search']+'Search or do anything…<span class="key">⌘K</span></div><div class="nav">'+row('pen-line','New note','⌘N')+row('today','Today')+row('inbox','Inbox','16')+row('pin','Pinned')+row('dl-graph','Graph','⇧⌘G')+'</div><div class="lbl">Notes</div><div class="tree">'+TREE.map((t,i)=>row('',t,'',i==2)).join('')+'</div><div class="slot">'+(c||'')+'</div><div class="foot">Umbrella Notes · 152 files<button class="x" aria-label="Settings">'+I.sliders+'</button></div></aside>';
+const essay='<div class="text"><h1>A street is a room</h1><div class="m">edited 5 days ago</div><p>I have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings. It has furniture, or it ought to.</p><p>It has a door at each end. And like any room, you can tell within a few seconds of walking in whether you are welcome.</p><p>A street is watched by the people who use it, or it is not watched at all.</p></div>';
+const wide=(c,over)=>side(c)+'<main class="main"><div class="bar">'+I['dl-arrow-l']+I['dl-arrow-r']+'<span style="margin-left:24px">Essays</span>'+I['dl-chev-r']+'<b>A street is a room</b><span class="sp"></span><span class="chk">Check me</span>'+I.ellipsis+'</div>'+essay+'<div class="stat"><span>saved</span><span>384 words</span></div></main>'+(over||'');
+const phone=(c,over,big)=>'<div class="phead">'+LOGO+'<span>Umbrella Notes</span><button class="g" aria-label="Settings">'+I.sliders+'</button></div><div class="pfind">'+I['dl-search']+'<span>Search or do anything…</span></div><div class="plist">'+TREE.map((t,i)=>'<div class="pr">'+t+'<small>'+(i+2)+' days ago</small></div>').join('')+'</div><div class="slot">'+(c||'')+'</div><div class="pfoot"><span class="c">152 files</span><span class="round">'+I['folder-plus']+'</span><span class="new'+(big?' icon':'')+'">'+I['pen-line']+(big?'':'New note')+'</span></div>'+(over||'');
+const about=(o={})=>{const none=o.none;
+  const d=none?'This version has no notes. The latest are for '+NOTES[1].name+'.':esc(NOTES[0].sum.text);
+  const r=(t,d,b)=>'<div class="row2"><div>'+t+'<div class="d">'+d+'</div></div><button class="btn"'+(t[0]=='W'&&b=='Show'?' data-open':'')+'>'+b+'</button></div>';
+  const page='<div class="page"><div class="col"><h1>About</h1><div class="in">Version, licences and the small print.</div><div class="id">'+LOGO+'<b>Delupad</b><div class="v">Version '+(none?'0.2.0-nightly.20261224':NOTES[0].name+'+20261228T2026Z')+'<button class="btn">Copy</button></div><p>Delupad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes stay plain Markdown files in a folder you own.</p></div><div class="rows">'+r('What’s new',d,'Show')+r('Tutorial','“A short tour of the editor”: a one-page playground; nothing there is precious.','Open the tutorial')+r('Welcome notes','Puts this version’s welcome notes in a new folder; your existing notes stay as they are.','Import the welcome notes')+'</div></div></div>';
+  return o.phone?'<div class="bar">'+I['chevron-left']+'<b>Settings</b></div>'+page+(o.over||''):'<aside class="snav"><div class="lbl" style="padding:0 8px 8px">Settings</div>'+['General','Appearance','Delu AI','Shortcuts'].map(t=>'<div class="r">'+t+'</div>').join('')+'<div class="r on end">About</div></aside><main class="main"><div class="bar">'+I['dl-arrow-l']+I['dl-arrow-r']+'<i style="width:16px"></i>'+I['chevron-left']+'<b style="margin-right:12px">Back to note</b><span>Settings</span>'+I['dl-chev-r']+'<b>About</b></div>'+page+'</main>'+(o.over||'')};
+
+// id, part, caption, width, height, theme, classes, text size, html, scroll target
+const W=1280,H=800,N=NOTES;
+const F=(id,part,cap,w,h,th,cls,t,html,to)=>({id,part,cap,w,h,th,cls,t,html,to});
+const FRAMES=[
+F('card-wide',1,'After an update. The page is as the writer left it. Try See all and the close button.',W,H,'light','',1,()=>wide(card())),
+F('card-wide-dark',1,'Dark.',W,H,'dark','',1,()=>wide(card())),
+F('card-focus',1,'Reached with Tab, after the notes and before Settings.',248,H,'light','',1,()=>side(card({ring:1}))),
+F('card-no-new',1,'No New entries: the first two of what there is. A long title takes two lines, then an ellipsis.',248,H,'light','',1,()=>side(card({lines:['See where dragged paragraphs will land','Use the sidebar and the Graph from the keyboard']}))),
+F('card-one-fix',1,'A release with one entry.',248,H,'light','',1,()=>side(card({lines:['Mac: Download as Markdown works']}))),
+F('card-short',1,'A window under 640 high: the title row alone, so the notes keep their room.',248,560,'dark','',1,()=>side(card({row:1}))),
+F('card-390',1,'Phone, 390. The library screen; the drawer over a note has the same foot.',390,844,'light','phone touch',1,()=>phone(card())),
+F('card-390-dark',1,'Phone, dark.',390,844,'dark','phone touch',1,()=>phone(card())),
+F('card-320',1,'Phone, 320 by 568: under 640 high, so the title row alone.',320,568,'light','phone touch',1,()=>phone(card({row:1}))),
+F('card-390-large',1,'Text at 200 %: no entries, and See all goes under the title.',390,844,'light','phone touch',2,()=>phone(card({row:1,drop:1}),'',1)),
+F('card-320-large',1,'320 and 200 %: the same.',320,568,'light','phone touch',2,()=>phone(card({row:1,drop:1}),'',1)),
+F('notes-wide',2,'The full notes, over the note.',W,H,'light','',1,()=>wide('',sheet())),
+F('notes-wide-dark',2,'Dark.',W,H,'dark','',1,()=>wide('',sheet())),
+F('notes-wide-fixed',2,'Scrolled to Fixed, the longest group.',W,H,'light','',1,()=>wide('',sheet()),'h3:nth-of-type(3)'),
+F('notes-390',2,'Phone, 390.',390,844,'light','phone touch',1,()=>phone('',sheet(1))),
+F('notes-390-dark',2,'Phone, dark.',390,844,'dark','phone touch',1,()=>phone('',sheet(1))),
+F('notes-320',2,'Phone, 320.',320,568,'light','phone touch',1,()=>phone('',sheet(1))),
+F('notes-390-large',2,'Text at 200 %.',390,844,'light','phone touch',2,()=>phone('',sheet(1),1)),
+F('notes-320-large',2,'320 and 200 %.',320,568,'light','phone touch',2,()=>phone('',sheet(1),1)),
+F('about-wide',3,'The first row under the version. Its text is the summary sentence of this version.',W,H,'light','set',1,()=>about()),
+F('about-wide-dark',3,'Dark.',W,H,'dark','set',1,()=>about()),
+F('about-none',3,'This version has no notes: the row says so and opens the latest there are.',W,H,'light','set',1,()=>about({none:1})),
+F('about-390',3,'Phone, 390.',390,844,'light','set touch',1,()=>about({phone:1})),
+F('about-320',3,'Phone, 320.',320,568,'dark','set touch',1,()=>about({phone:1}),'.rows'),
+F('about-390-large',3,'Text at 200 %.',390,844,'light','set touch',2,()=>about({phone:1}),'.rows'),
+F('about-none-390',3,'No notes, phone.',390,844,'light','set touch',1,()=>about({phone:1,none:1})),
+F('many-versions',4,'Updated over several versions: the end of this version, then the one before it.',W,H,'light','',1,()=>wide('',sheet()),'.last'),
+F('many-versions-390',4,'The same on a phone.',390,844,'dark','phone touch',1,()=>phone('',sheet(1)),'.last'),
+F('small-release',4,'A small release.',W,H,'light','',1,()=>wide('',sheet(0,[N[1]]))),
+F('no-notes',4,'Updated to a version with no notes, a first install, or a card already closed: nothing.',W,H,'light','',1,()=>wide('')),
+];
+
+const INTRO='<header><h1>What’s new</h1><p>After an update a small card stands at the foot of the sidebar. It opens the full notes, or closes with one press, and then never returns for that version. The notes stay in Settings, under About. The text is CHANGELOG.md, compiled in. Version 0.2.0-beta.6 and its date are samples; the entries are the worked example’s, with one link moved to the end of its entry.</p></header>';
+const PARTS=[
+{n:1,t:'1. The card',l:[
+'<b>Says</b> “What’s new” and the titles of the first two entries, in the file’s order. No version, no count, no picture.',
+'<b>See all</b> opens the full notes. <b>The close button</b> closes the card. Either one is for good, in every window.',
+'<b>Until then it stays</b>, also over restarts, because the sidebar may be hidden and on a phone the library is another screen. A newer version replaces it, so there is only ever one. No dot or badge anywhere else.',
+'<b>Place:</b> between the notes and the foot of the sidebar, in the layout, not floating. The list gets shorter and its top stays put. It covers nothing and never opens the sidebar.',
+'<b>Focus:</b> it never takes the keys and is not announced. Tab reaches See all, then Close, after the notes and before Settings. A screen reader finds a group named “What’s new in Delupad 0.2.0-beta.6”. Esc does nothing to it.',
+'<b>Title row alone</b> when the window is under 640 high, or the system’s text is at 150 % or more. If See all does not fit beside the title it goes under it, and Close keeps its corner.',
+'<b>One card in this place.</b> Today nothing else draws here. If more come: something about the writer’s files wins, then an update that waits for a restart, then this one. The one that loses waits. “Not syncing” (phone) and the bottom messages have their own places and stay as they are.',
+'<b>Not shown:</b> on a first install, on a reinstall over old notes, in a window without a sidebar, or while the sidebar is hidden.']},
+{n:2,t:'2. The full notes',l:[
+'<b>A sheet over the note</b>, because the writer keeps their place: closing it gives back the same page and caret, where a Settings page would take them away from it. It is the shape of the Note sheet, and About opens the same one.',
+'<b>Reading 25 entries:</b> each title stands on its own line in ink, with its text under it in a lighter ink, so the eye can run down the titles. Four group names over a hairline. Lines stay under 560 wide. One scroll, nothing folded.',
+'<b>Links:</b> a link that is the last sentence of an entry is a line of its own, which opens the browser when pressed. Nothing is fetched by the app.',
+'<b>Closes</b> with the close button, Esc, a press beside it, or Back on a phone.',
+'<b>Keyboard:</b> the text has the keys when it opens: arrows, Page Up and Page Down, Home and End scroll. Tab goes to the links and Close. On closing, the keys go back to where they were, or to the notes list if that was the card.',
+'<b>Screen reader:</b> a dialog named “What’s new”. The version is a heading of level 2, groups level 3, entry titles level 4, so a reader can jump from title to title.']},
+{n:3,t:'3. The row in About',l:[
+'The first row of the group that holds Tutorial and Welcome notes. <b>Show</b> opens the sheet.',
+'<b>This version has no notes:</b> the row says so and opens the latest there are. With no notes in the file at all, there is no row.',
+'The command palette gets “What’s new” beside “Getting started”, so it can be reached without Settings.']},
+{n:4,t:'4. Other states',l:[
+'<b>Several versions at once:</b> the card shows the newest version’s entries. The sheet always holds the newest five versions, newest first, so the ones the writer skipped are further down. It needs no memory of where they came from.',
+'<b>A version with no notes</b> (a nightly, a build from source): no card, unless a version between the last one and this one has notes; then the card is for that one.',
+'<b>Going back to an older version:</b> nothing shows, and coming forward again does not show the card twice.',
+'<b>Android and the web:</b> the same code and the same text; neither leaves it out. The web shows it on the first load after a new version is put online, in browsers that already hold a library.']},
+{n:5,t:'5. Motion',l:[
+'<b>The card arrives with the window</b> and does not animate. It is still for as long as it stands there.',
+'<b>Closing:</b> it fades over 120 ms, then the list takes the room in one step. Gentle keeps the fade. With Off, which the system’s reduced motion also means, it is simply gone, and the sheet is simply there.',
+'<b>The sheet</b> has the dialog’s own arrival (a fade and 8 px, 160 ms). On a phone it has what the Note sheet has today, nothing. No Delu moment: this is news, not a reaction.']},
+];
+const BUILD='<section class="part build"><h2>Build list</h2>'+
+'<h3>Existing parts used</h3><ul>'+
+'<li>Card: <code>design::Card</code> (design/card.rs)</li>'+
+'<li>See all, Show: <code>Button::outline</code>, small; close: <code>Button::ghost</code> with the x icon; 44 high on touch (<code>ButtonSize::SmTouch</code>); links: <code>Button::link</code>, underlined (design/button.rs)</li>'+
+'<li>Sheet, wide: <code>design::Dialog</code> and <code>scrim</code> (design/dialog.rs), as <code>render_note_sheet</code> does it, 640 by 640, held to the window by the dialog. Phone: <code>bottom_sheet</code>, tall (note_sheet.rs)</li>'+
+'<li>Scrollbar: <code>design::scroll::bar</code> (design/scroll.rs). About row: <code>row</code> in <code>group</code> (settings.rs). Fade: <code>motion::presence</code> with <code>EXIT</code> (design/motion.rs)</li></ul>'+
+'<h3>Add</h3><ul>'+
+'<li><b>changelog.rs, the text:</b> <code>include_str!</code> of the root CHANGELOG.md, read when the card or the sheet is first needed. A pure parser: version, date, summary, groups, entries, last line. It skips Unreleased and versions newer than the running one, keeps the newest five, and drops a part it cannot read rather than failing.</li>'+
+'<li><b>changelog.rs, the decision:</b> one pure function of (existed, last version, this version, versions with notes) that gives the version to show, or none, and what to store.</li>'+
+'<li><b>When to store <code>seen_version</code>:</b> at once when there is no card to show; otherwise when the card is opened or closed. It never goes down. This changes today’s rule, which stores it at every start.</li>'+
+'<li><b>An empty <code>seen_version</code> means no card.</b> Every public beta wrote it, so empty is a new install or removed app data, not an update.</li>'+
+'<li><b>The card</b> in one function, drawn before the footer in three places: <code>render_delu_sidebar</code> (delu_shell.rs), <code>render_touch_sidebar</code> and <code>mobile_library</code> (delu_mobile/shell.rs). Closing it redraws every window.</li>'+
+'<li><b>The sheet:</b> a field on Workspace beside <code>share_panel</code>, in the same lists: <code>dialog_focus.sync</code> and the Esc handling (app.rs), <code>layer_open</code> and <code>BackLayer</code> (nav_history.rs). It must work over Settings too, not only over a note.</li>'+
+'<li><b>The About row</b> in <code>about_page</code> (settings.rs), and the palette command (delu_palette.rs).</li>'+
+'<li><b>changes/README.md:</b> a link stands last in its entry, as a sentence of its own. Fix the share-link entry that way.</li>'+
+'<li><b>Check the version number:</b> the workspace’s Cargo.toml said 0.2.0-beta.4 after beta 5 was out. The card compares the built version with the headings in CHANGELOG.md, so a build with an old number shows no card.</li>'+
+'<li>DESIGN.md: the card and the order of cards in that place, in section 7. CHANGELOG.md: one New entry.</li></ul>'+
+'<h3>Delete</h3><ul>'+
+'<li>In changelog.rs: <code>NOTES</code>, <code>notes</code>, <code>notes_of</code>, <code>PENDING</code>, <code>MIGRATED</code>, <code>migrated</code>, and the three tests, which read docs/releases.</li>'+
+'<li>The two calls of <code>migrated</code>: main.rs (with the loop that collects them) and app.rs (<code>migrate_library</code>). Nothing ever drew that message, and only libraries in the layout from before the public betas are moved. Then drop <code>Store.migrated</code> in crates/delu-doc if only its own test still reads it.</li>'+
+'<li>Settings keys: none to delete. <code>seen_version</code> stays, and settings.rs also reads it to tell an older file from a new one. <code>last_update_check</code> and <code>skipped_update_version</code> belong to the updater.</li></ul>'+
+'<h3>Tests that matter</h3><ul>'+
+'<li>The decision, as a table: first install, empty last version, same version, one update, several, no notes, notes only in between, older version and forward again.</li>'+
+'<li>The parser: a snapshot of the real CHANGELOG.md; a property test that no text makes it panic; Unreleased and newer versions never show.</li>'+
+'<li>The card is still there after a restart when nobody touched it, and gone after Close, and after See all, in every window.</li>'+
+'<li>With the card up, typing goes to the note, and the note’s scroll and the list’s top row do not move when it closes.</li>'+
+'<li>Esc, the close button, a press beside it and Back close the sheet, over a note and over Settings; the caret is where it was.</li>'+
+'<li>About with notes, without notes for this version, and with none at all.</li>'+
+'<li>Fit scenes for the card, the sheet and About at 320 and 390, text at 100 % and 200 %. Accessibility: names, heading levels, Tab order.</li></ul></section>';
+
+const one=new URLSearchParams(location.search).get('shot');
+const board=document.getElementById('board');
+function draw(f){const d=document.createElement('div');d.id=f.id;d.className='win th-'+f.th+' '+f.cls;d.style.cssText='width:'+f.w+'px;height:'+f.h+'px;--t:'+f.t;d.innerHTML=f.html();return d}
+function settle(f,d){if(f.to){const b=d.querySelector('.body')||d.querySelector('.page'),t=d.querySelector(f.to);b.scrollTop+=t.getBoundingClientRect().top-b.getBoundingClientRect().top-24}}
+if(one){document.body.classList.add('one');const f=FRAMES.find(f=>f.id==one),d=draw(f);board.append(d);document.fonts.ready.then(()=>settle(f,d))}
+else{board.innerHTML=INTRO;
+  for(const p of PARTS){const s=document.createElement('section');s.className='part';s.innerHTML='<h2>'+p.t+'</h2><ul>'+p.l.map(x=>'<li>'+x+'</li>').join('')+'</ul><div class="frames"></div>';board.append(s);
+    for(const f of FRAMES.filter(f=>f.part==p.n)){const g=document.createElement('figure');g.innerHTML='<figcaption style="max-width:'+Math.max(f.w,240)+'px">'+f.cap+' <code>'+f.id+'</code></figcaption>';const d=draw(f);g.append(d);s.querySelector('.frames').append(g);document.fonts.ready.then(()=>settle(f,d))}}
+  board.insertAdjacentHTML('beforeend',BUILD)}
+// the card closes with a 120 ms fade, then the list has its room; opening the notes closes it too
+document.addEventListener('click',e=>{const w=e.target.closest('.win');if(!w)return;const c=w.querySelector('.card');
+  const gone=()=>{if(c){c.classList.add('leaving');setTimeout(()=>c.remove(),matchMedia('(prefers-reduced-motion:reduce)').matches?0:120)}};
+  if(e.target.closest('[data-close]'))gone();
+  else if(e.target.closest('[data-open]')){gone();w.insertAdjacentHTML('beforeend',sheet(w.classList.contains('touch')))}
+  else if(e.target.closest('[data-shut]')||e.target.classList.contains('scrim'))w.querySelector('.scrim').remove()});
+document.addEventListener('keydown',e=>{if(e.key=='Escape')document.querySelectorAll('.win .scrim').forEach(s=>s.dataset.keep||s.remove())});
+</script>
+</body>
+</html>

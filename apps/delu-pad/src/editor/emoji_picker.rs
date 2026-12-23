@@ -37,6 +37,16 @@ const CELL: f32 = 36.;
 /// Rows start 24px in from the popover edge (23 inside its border).
 const INSET: f32 = 23.;
 
+/// The picker's height and its list's: [`H`], or less where the window above the keyboard is
+/// lower than that. The list gives the room up.
+fn heights(tabs: bool, window: &Window) -> (f32, f32) {
+    let full = if tabs { H + TABS_H - 10. } else { H };
+    let edges = crate::delu_mobile::insets::margin(BOUNDARY);
+    let window_h = crate::window_frame::content(window).size.height;
+    let h = full.min(f32::from(window_h - edges.top - edges.bottom));
+    (h, (SCROLL_H - (full - h)).max(ROW_H))
+}
+
 /// [`W`], or the window's room where that is less (a phone).
 fn width() -> f32 {
     W.min(crate::design::menu::room_w())
@@ -181,10 +191,11 @@ impl Editor {
             // Keep the highlighted row in view.
             let y = RESULTS_TITLE_H + (sel / per_line()) as f32 * ROW_H;
             let off = -f32::from(self.emoji_scroll.offset().y);
+            let (_, scroll_h) = heights(target == EmojiTarget::DocIcon, window);
             let off = if y < off {
                 y
-            } else if y + ROW_H > off + SCROLL_H {
-                y + ROW_H - SCROLL_H
+            } else if y + ROW_H > off + scroll_h {
+                y + ROW_H - scroll_h
             } else {
                 off
             };
@@ -255,20 +266,20 @@ impl Editor {
     ) -> Option<AnyElement> {
         let a = self.emoji_anchor(target)?;
         let tabs = target == EmojiTarget::DocIcon;
-        let h = if tabs { H + TABS_H - 10. } else { H };
+        let (h, scroll_h) = heights(tabs, window);
         let q = self.emoji_query(cx);
         let searching = !q.is_empty();
         let secs = sections(&q);
         let content_h = secs.last().map_or(0., |s| s.top + s.height());
         let off =
-            (-f32::from(self.emoji_scroll.offset().y)).clamp(0., (content_h - SCROLL_H).max(0.));
+            (-f32::from(self.emoji_scroll.offset().y)).clamp(0., (content_h - scroll_h).max(0.));
 
         // Rows in view, positioned by hand inside a box of the full height.
         let mut content = div().relative().w_full().h(px(content_h));
         let current = secs.iter().rposition(|s| s.top <= off + 0.5).unwrap_or(0);
         let hover_bg = Theme::fill_hover_strong();
         for (si, s) in secs.iter().enumerate() {
-            if s.top > off + SCROLL_H || s.top + s.height() < off {
+            if s.top > off + scroll_h || s.top + s.height() < off {
                 continue;
             }
             // The current section's title is drawn stuck to the top instead.
@@ -282,7 +293,7 @@ impl Editor {
             }
             for (ri, row) in s.emojis.chunks(per_line()).enumerate() {
                 let y = s.top + s.title_h + ri as f32 * ROW_H;
-                if y > off + SCROLL_H || y + ROW_H < off {
+                if y > off + scroll_h || y + ROW_H < off {
                     continue;
                 }
                 let mut r = div()
@@ -347,7 +358,7 @@ impl Editor {
             .relative()
             .flex_none()
             .mt(px(6.))
-            .h(px(SCROLL_H))
+            .h(px(scroll_h))
             .overflow_hidden()
             .child(
                 div()
@@ -521,22 +532,23 @@ impl Editor {
         // bottomLeft, else right-start, whichever overflows the window less,
         // then shifted inside it (`boundaryPadding: 20`).
         let vp = crate::window_frame::content(window);
-        let (vw, vh) = (f32::from(vp.right()), f32::from(vp.bottom()));
+        let edges = crate::delu_mobile::insets::margin(BOUNDARY);
+        let (vw, floor) = (f32::from(vp.right()), f32::from(vp.bottom() - edges.bottom));
         let (l, t, r, b) = (
             f32::from(a.left()),
             f32::from(a.top()),
             f32::from(a.right()),
             f32::from(a.bottom()),
         );
-        let over_below = (b + OFFSET + h - (vh - BOUNDARY)).max(0.);
-        let over_right = (t + h - (vh - BOUNDARY)).max(0.);
+        let over_below = (b + OFFSET + h - floor).max(0.);
+        let over_right = (t + h - floor).max(0.);
         let (x, y) = if over_below <= over_right {
             (l, b + OFFSET)
         } else {
             (r + OFFSET, t)
         };
         let x = x.min(vw - BOUNDARY - width()).max(BOUNDARY);
-        let y = y.min(vh - BOUNDARY - h).max(BOUNDARY);
+        let y = y.min(floor - h).max(BOUNDARY);
         Some(at(self.rel(point(px(x), px(y))), Anchor::TopLeft, el))
     }
 }

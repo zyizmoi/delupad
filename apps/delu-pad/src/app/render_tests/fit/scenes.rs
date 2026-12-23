@@ -511,6 +511,16 @@ pub(super) fn screens() -> Vec<Scene> {
     let mut all = vec![
         Scene::new("note", |_, _, _| {}).prose(),
         view("default page", View::Default),
+        // after an update: the card at the sidebar's foot, and on the phone's library screen
+        Scene::new("what's new: the card", |ws, cx, _| {
+            cx.update(|_, cx| {
+                let mut p = crate::settings::prefs();
+                p.seen_version = "0.0.1".into();
+                crate::settings::save(&p).expect("preferences");
+                crate::changelog::startup(cx);
+            });
+            on_ws(ws, cx, |w, _, cx| w.show_view(View::Default, cx));
+        }),
         view("trash, empty", View::Trash),
         view("today", View::Quick(Quick::Today)),
         view("inbox", View::Quick(Quick::Inbox)),
@@ -698,6 +708,15 @@ pub(super) fn dialogs() -> Vec<Scene> {
         })
         .root("dialog-card")
         .covers(&["note-sheet"]),
+        Scene::new("sheet: what's new", |ws, cx, _| {
+            on_ws(ws, cx, |w, _, cx| {
+                if w.whats_new.is_none() {
+                    w.open_whats_new(cx);
+                }
+            });
+        })
+        .root("dialog-card")
+        .covers(&["whats-new"]),
         Scene::new("sheet: note properties", |ws, cx, _| {
             on_ws(ws, cx, |w, window, cx| {
                 w.open_note_sheet(window, cx);
@@ -795,10 +814,25 @@ pub(super) fn phone() -> Vec<Scene> {
         })
         .keyboard()
         .on(On::Phone),
+        // words in the first heading: lower ones are off a 320 phone at large text, with no bar
         Scene::new("selection bar", |ws, cx, _| {
-            select_words(ws, cx, "parking quota");
+            select_words(ws, cx, "Why the municipal");
         })
         .prose(),
+        Scene::new("selection bar: link step", |ws, cx, size| {
+            select_words(ws, cx, "Why the municipal");
+            for step in ["selbar-aa", "selbar-link"] {
+                draw(cx, ws, size);
+                let at = cx
+                    .debug_bounds(step)
+                    .unwrap_or_else(|| panic!("no {step} on the bar"))
+                    .center();
+                cx.simulate_click(at, gpui::Modifiers::none());
+            }
+            draw(cx, ws, size);
+            cx.debug_bounds("selbar-link-web").expect("the link step");
+        })
+        .on(On::Phone),
     ]
 }
 

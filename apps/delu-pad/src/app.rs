@@ -1363,6 +1363,7 @@ pub struct Workspace {
     pub doc_sheet: Option<crate::note_sheet::NoteSheet>,
     /// The open note's Share panel (⋯ › Share link…).
     pub(crate) share_panel: Option<crate::share::SharePanel>,
+    pub(crate) whats_new: Option<crate::changelog::Sheet>,
     /// 版本历史 drawer, open for `HistoryView::id`.
     pub history: Option<crate::history::HistoryView>,
     /// A snapshot is on screen: the editor state to put back, and which one.
@@ -2145,6 +2146,7 @@ impl Workspace {
             doc_sub_bounds: Rc::new(Cell::new(None)),
             doc_sheet: None,
             share_panel: None,
+            whats_new: None,
             history: None,
             preview: None,
             version_rename: None,
@@ -3489,6 +3491,7 @@ impl Workspace {
         self.outline_sheet = false;
         self.doc_sheet = None;
         self.close_share_panel(cx);
+        self.close_whats_new(cx);
         self.shell.lib_open = false;
         self.gx.scope.open = false;
         self.gx.more.open = false;
@@ -4025,6 +4028,7 @@ impl Workspace {
             || self.confirm.is_some()
             || self.doc_sheet.is_some()
             || self.share_panel.is_some()
+            || self.whats_new.is_some()
             || self.export_md.is_some()
             || self.import_apps.is_some()
             || self.rename.is_some()
@@ -5271,12 +5275,11 @@ impl Workspace {
                 )),
                 cx,
             ),
-            Ok((report, store)) => {
+            Ok((_, store)) => {
                 let _ = self.store.with(None, |s| {
                     *s = store;
                     Ok(())
                 });
-                crate::changelog::migrated(&report);
                 // The new window is a task; the old one closes once it exists,
                 // so the app never has no window (which quits it on some platforms).
                 let at = window.bounds();
@@ -5994,6 +5997,7 @@ impl Workspace {
             || self.refused_dialog.is_some()
             || self.doc_sheet.is_some()
             || self.share_panel.is_some()
+            || self.whats_new.is_some()
             || self.export_md.is_some()
             || self.import_apps.is_some()
             || self.preview.is_some()
@@ -6322,8 +6326,10 @@ impl Workspace {
         // a menu over the drawer is modal (`Popover::dismiss`)
         crate::design::set_modal(self.mobile.drawer);
         let row_menu = self.render_row_menu(window, cx);
-        // the width handle belongs to the sidebar at rest, not to one still arriving
-        let resize = (self.sidebar_open
+        // the width handle belongs to the docked sidebar at rest: not to one still arriving, nor
+        // to the drawer of a narrower window, which leaves no edge to take hold of
+        let resize = (layout.docked()
+            && self.sidebar_open
             && !touch
             && self.view != View::Settings
             && !self.sidebar_progress.moving())
@@ -6340,6 +6346,7 @@ impl Workspace {
         let nav_menu = self.render_nav_menu(window, cx);
         let doc_sheet = self.render_note_sheet(window, cx);
         let share_panel = self.render_share_panel(window, cx);
+        let whats_new = self.render_whats_new(window, cx);
         let history = self.render_history(window, cx);
         let dsync_dialog = self.dsync_overlay(window, cx);
         let epoch_prompt = self.epoch_prompt_layer(window, cx);
@@ -6348,6 +6355,7 @@ impl Workspace {
             self.export_md.is_some()
                 || self.doc_sheet.is_some()
                 || self.share_panel.is_some()
+                || self.whats_new.is_some()
                 || self.import_apps.is_some()
                 || self.refused_dialog.is_some()
                 || self.guide.is_some()
@@ -7144,6 +7152,7 @@ impl Workspace {
                     && !w.doc_menu
                     && w.doc_sheet.is_none()
                     && w.share_panel.is_none()
+                    && w.whats_new.is_none()
                     && w.history.is_none()
                     && w.escape_to_page(window, cx)
                 {
@@ -7152,6 +7161,12 @@ impl Workspace {
                     return;
                 }
                 // One layer at a time, as in the editor's capture handler below.
+                if ev.keystroke.key == "escape" && w.whats_new.is_some() {
+                    w.close_whats_new(cx);
+                    w.esc_spend();
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape" && w.share_panel.is_some() {
                     w.close_share_panel(cx);
                     w.esc_spend();
@@ -7206,6 +7221,12 @@ impl Workspace {
                     }
                     if w.outline_sheet {
                         w.close_outline_sheet(cx);
+                        w.esc_spend();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.whats_new.is_some() {
+                        w.close_whats_new(cx);
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -7505,6 +7526,7 @@ impl Workspace {
             .children(nav_menu)
             .children(doc_sheet)
             .children(share_panel)
+            .children(whats_new)
             .children(dsync_dialog)
             .children(epoch_prompt)
             .children(trash_menu)

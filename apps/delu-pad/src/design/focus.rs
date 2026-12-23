@@ -244,6 +244,16 @@ pub(crate) fn touch_target<E: InteractiveElement>(e: E) -> E {
     }
 }
 
+/// [`touch_target`] where neighbours stand closer than its 48 leaves room for: at least 44
+/// each way, which the 8 between two 36 px controls holds without the areas meeting.
+pub(crate) fn touch_target_close<E: InteractiveElement>(e: E) -> E {
+    if crate::delu_mobile::touch_density() {
+        e.min_hit_area(size(px(44.), px(44.)))
+    } else {
+        e
+    }
+}
+
 /// A control's focus: in the tab order, the ring (corners `r`) while the keyboard put the focus on
 /// it (`visible`), `bordered` controls with a `ring` border too, and no focus from a pointer click
 /// (the click still runs; ↩ and space click it from the keyboard, GPUI's own). `autofocus` asks
@@ -958,10 +968,11 @@ pub fn member(
         }
     };
     let h = h.tab_stop(stop);
+    // a disabled segment answers nothing, and still takes the presses that are meant for it
+    let e = touch_target(e);
     if off {
         return e;
     }
-    let e = touch_target(e);
     let shown = visible() && h.is_focused(window);
     let g2 = group.clone();
     let mut e =

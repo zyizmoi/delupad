@@ -1320,6 +1320,7 @@ impl Workspace {
             || self.gx.more.open
             || self.nav_menu.is_some()
             || self.doc_menu
+            || self.whats_new.is_some()
             || (on_note && self.doc_sheet.is_some())
             || (on_note && self.shortcuts)
             || self.mobile.drawer
@@ -1370,6 +1371,8 @@ impl Workspace {
             BackLayer::Search
         } else if self.doc_menu {
             BackLayer::DocMenu
+        } else if self.whats_new.is_some() {
+            BackLayer::WhatsNew
         } else if self.doc_sheet.is_some() {
             BackLayer::NoteSheet
         } else if self.outline_sheet {
@@ -1448,6 +1451,7 @@ impl Workspace {
                     self.doc_sub = None;
                 }
             }
+            BackLayer::WhatsNew => self.close_whats_new(cx),
             BackLayer::NoteSheet => self.close_note_sheet(cx),
             BackLayer::Outline => {
                 self.outline_sheet = false;
@@ -1486,6 +1490,7 @@ pub(crate) enum BackLayer {
     NavMenu,
     Search,
     DocMenu,
+    WhatsNew,
     NoteSheet,
     Outline,
     Shortcuts,

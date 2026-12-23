@@ -2,7 +2,7 @@
 # Collects the CONSTITUTION budgets for a release.
 #   scripts/release-budgets.sh X.Y.Z [--dist DIR] [--apk FILE] [--installer FILE] [--epoch N]
 #                                    [--set key=value ...] [--table]
-# Writes docs/releases/budgets/X.Y.Z.json and prints the Markdown table for the release notes (stdout).
+# Writes docs/releases/budgets/X.Y.Z.json and prints the Markdown table (stdout).
 # --table prints the table from the existing JSON without measuring anything.
 #
 # What a script can measure it does: the web folder, wasm (raw and brotli), the APK and the installer, from
@@ -12,7 +12,9 @@
 #   --set idle_mem_mb=148.9 --set typing_p50_ms=5.06
 # Values already in X.Y.Z.json are kept on a re-run. A metric with no number is "not measured".
 # MB means 1,000,000 bytes. A row is "worse" when it moved the wrong way by more than 2 % against the last
-# release; a worse row needs a Budget-Waiver: footer (scripts/check-release-notes.sh).
+# release. A worse row is a release that got slower or bigger: the script then fails unless a commit since
+# the last tag carries "Budget-Waiver: <link>", the written reason and the maintainer's sign-off
+# (CONSTITUTION preamble).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -77,7 +79,16 @@ print_table() {
     "| Data format | the epoch line | stated | epoch \(.epoch) | \(if .previous_epoch then "epoch \(.previous_epoch)" else "no earlier release" end) | \(if .previous_epoch == null then "baseline" elif .previous_epoch == .epoch then "unchanged" else "changed" end) |"
   ' "$1"
 }
-if (( table_only )); then [[ -f $out ]] || die "$out does not exist"; print_table "$out"; exit 0; fi
+# A row that got worse needs a written reason in the commits of this release.
+check_waiver() {
+  jq -e 'any(.metrics[]; .verdict | startswith("worse"))' "$1" >/dev/null || return 0
+  local last range=HEAD
+  last=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -vx "v$version" | head -1 || true)
+  [[ -z $last ]] || range="$last..HEAD"
+  git log "$range" --format=%B | grep -E '^Budget-Waiver: +[^ ]' >/dev/null \
+    || die "a budget got worse and no commit in $range carries a 'Budget-Waiver: <link>' footer"
+}
+if (( table_only )); then [[ -f $out ]] || die "$out does not exist"; print_table "$out"; check_waiver "$out"; exit 0; fi
 
 # --- what a script can measure -----------------------------------------------------------------------
 mb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1000000 }'; }
@@ -140,3 +151,4 @@ jq -n --arg version "$version" --argjson defs "$defs" --argjson auto "$auto" --a
 mv "$out.tmp" "$out"
 echo "wrote $out" >&2
 print_table "$out"
+check_waiver "$out"

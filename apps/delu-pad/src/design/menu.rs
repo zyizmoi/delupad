@@ -9,7 +9,7 @@
 //! ```
 //!
 //! A menu's rows sit `PAD` in from every side; code that places a submenu beside a row adds up
-//! `PAD`, `ROW_H` and `SEP_H` rather than measuring.
+//! `PAD`, `row_h()` and `SEP_H` rather than measuring.
 
 use super::base::{element, icon, label, under};
 use super::{G, color, geo, shadow};
@@ -124,6 +124,11 @@ pub fn room(pos: Point<Pixels>, corner: Anchor) -> f32 {
     }
     .max(ROW_H_MIN)
 }
+/// The most any menu may be tall in the window: all of it, `EDGE` short of its edges.
+fn window_room() -> f32 {
+    let edges = insets::margin(EDGE);
+    f32::from(viewport() - viewport_top() - edges.top - edges.bottom).max(ROW_H_MIN)
+}
 thread_local! {
     static VIEWPORT_W: Cell<f32> = const { Cell::new(f32::MAX) };
     /// The window's height, as last laid out (`set_viewport`): `hang` and `room` are asked where no
@@ -155,8 +160,16 @@ fn viewport_top() -> Pixels {
 const ROW_H_MIN: f32 = 64.;
 
 pub const PAD: f32 = G.menu_pad;
-/// A row's height.
-pub const ROW_H: f32 = G.menu_row_h;
+/// A row's height: 32, and 44 under a finger (DESIGN.md 10b, "rows 32 high (44 on touch)").
+/// Every row and every sum of rows asks here.
+pub fn row_h() -> f32 {
+    if crate::delu_mobile::touch_density() {
+        TOUCH_ROW_H
+    } else {
+        G.menu_row_h
+    }
+}
+const TOUCH_ROW_H: f32 = 44.;
 /// A separator with its margin (my-1).
 pub const SEP_H: f32 = SEP_W + 2. * SEP_MY;
 const SEP_MY: f32 = 4.;
@@ -407,7 +420,12 @@ impl RenderOnce for Popover {
         // drawn for its exit: closed, paint only, and it must not keep the keys
         let leaving = self.leaving.is_some();
         set_viewport(window);
-        let fit = self.fit.map(|h| {
+        // Rows a finger high can outgrow a phone, more so over its keyboard: a menu given no
+        // cap of its own takes the window's and scrolls.
+        let cap = self
+            .fit
+            .or_else(|| (menu && crate::delu_mobile::touch_density()).then(window_room));
+        let fit = cap.map(|h| {
             let id = self.id.clone();
             let st = window.use_keyed_state((self.id.clone(), "fit"), cx, move |_, _| {
                 (
@@ -1738,8 +1756,8 @@ impl RenderOnce for MenuItem {
             d.relative()
                 .children(probe)
                 .flex_none()
-                .when(!two_lines, |d| d.min_h(px(g.menu_row_h)))
-                .when(two_lines, |d| d.min_h(px(g.menu_row_h)).py(px(6.)))
+                .min_h(px(row_h()))
+                .when(two_lines, |d| d.py(px(6.)))
                 .mx(px(g.menu_pad))
                 .px(px(g.menu_row_px))
                 .flex()

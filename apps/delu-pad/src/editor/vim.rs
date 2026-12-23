@@ -606,7 +606,7 @@ impl Editor {
                 .children(items.into_iter().map(|(what, keys)| {
                     div()
                         .flex_none()
-                        .h(px(g.menu_row_h))
+                        .h(px(design::menu::row_h()))
                         .mx(px(g.menu_pad))
                         .px(px(g.menu_row_px))
                         .flex()

@@ -622,8 +622,6 @@ pub struct Store {
     /// Problems found while opening the library (a damaged index recovered
     /// from its backup …), for the window to tell the user once.
     pub warnings: Vec<String>,
-    /// What `open` moved to the new layout this launch, for 更新日志.
-    pub migrated: Option<MigrationReport>,
     batch: Batch,
     /// 最近打开 and 阅读位置 not yet on disk, see [`Self::flush_view_state`].
     view: std::cell::RefCell<PendingView>,
@@ -864,7 +862,7 @@ impl ParsedMap {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 11;
+const PARSED_CACHE: u32 = 12;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {
@@ -2706,15 +2704,14 @@ impl Store {
     /// `open_library` for top-level folder `key` (see `open_at_as`).
     pub fn open_library_as(root: PathBuf, key: &str) -> Result<Self> {
         Self::prune_backups(&root);
-        let (mut failed, mut warnings) = (None, vec![]);
-        let report = match Self::migration_state(&root) {
+        let mut warnings = vec![];
+        let failed = match Self::migration_state(&root) {
             MigrationState::Silent => migrate::run(&root, &mut warnings)
-                .map_err(|e| failed = Some(e.to_string()))
-                .ok(),
+                .err()
+                .map(|e| e.to_string()),
             _ => None,
         };
         let mut store = Self::open_at_as(root, key)?;
-        store.migrated = report;
         store.warnings.extend(warnings.into_iter().chain(failed));
         Ok(store)
     }
@@ -3025,7 +3022,6 @@ impl Store {
             trash,
             flat,
             warnings,
-            migrated: None,
             loaded: Default::default(),
             written: Default::default(),
             titled: Default::default(),
@@ -16489,10 +16485,9 @@ mod tests {
         .unwrap();
         let mut s = Store::open_library(lib.0.clone()).unwrap();
         assert!(
-            s.migrated.is_some()
-                && s.take_warnings()
-                    .iter()
-                    .any(|w| w.contains("migration.json.rejected"))
+            s.take_warnings()
+                .iter()
+                .any(|w| w.contains("migration.json.rejected"))
         );
         assert!(outside.0.join("victim.xml").fs_is_file());
     }
@@ -16614,7 +16609,6 @@ mod tests {
             index: HashMap::new(),
             foreign: DiskIndex::new(),
             flat: false,
-            migrated: None,
             trash: serde_json::from_slice(&index).unwrap(),
             warnings: vec![],
             loaded: Default::default(),

@@ -516,7 +516,7 @@ impl Workspace {
                 menu_id.clone(),
             );
             let record = (slot.clone(), self.more_bounds.clone());
-            let more = div()
+            let more = crate::design::focus::touch_target_close(div())
                 .id(gpui::SharedString::from(format!("tr-more-{id}")))
                 .aria_label(format!("More for {label}"))
                 // tests find the button by it
@@ -1131,8 +1131,10 @@ impl Workspace {
                                 }
                                 w.focus_tree(window, cx);
                                 cx.notify();
-                            }))
-                            .into_any_element();
+                            }));
+                        // the glyph is 18; a finger gets 44 round it
+                        let lead =
+                            crate::design::focus::touch_target_close(lead).into_any_element();
                         self.touch_row(
                             "doc",
                             &r.id,
@@ -1241,9 +1243,10 @@ impl Workspace {
     /// How many items the drawer list shows from its head: the window height minus the
     /// drawer's own chrome (vault and search above, footer below), at the height its
     /// rows draw at (phone rows carry the mono sub-line; tablet rows `m.height`).
-    fn drawer_fit(window: &Window, m: Rows, compact: bool) -> usize {
+    fn drawer_fit(window: &Window, m: Rows, compact: bool, card: f32) -> usize {
         let unit = if compact { 60. } else { m.height };
-        let room = (f32::from(crate::window_frame::content(window).size.height) - 176.).max(unit);
+        let room =
+            (f32::from(crate::window_frame::content(window).size.height) - 176. - card).max(unit);
         (room / unit).floor() as usize
     }
 
@@ -1603,6 +1606,7 @@ impl Workspace {
         );
         let _ = window;
         let sync = self.dsync_strip(cx);
+        let card = self.whats_new_card(true, window, cx);
         div()
             .size_full()
             .flex()
@@ -1614,6 +1618,7 @@ impl Workspace {
             .children(sync)
             .child(search)
             .child(div().flex_1().min_h_0().child(list))
+            .children(card)
             .child(footer)
             .into_any_element()
     }
@@ -1655,12 +1660,16 @@ impl Workspace {
         let env = super::env(cx);
         let compact = env.layout == super::Layout::Compact;
         let m = if compact { PHONE } else { TABLET };
+        let card = self.whats_new_card(true, window, cx);
+        // what the card takes from the list (its height, near enough, for the drawer's opening)
+        let card_room = if card.is_some() { 110. } else { 0. };
         let scroll = if drawer {
+            let fit = Self::drawer_fit(window, m, compact, card_room);
             div()
                 .id("sb-scroll")
                 .flex_1()
                 .min_h_0()
-                .child(self.drawer_list(m, compact, Self::drawer_fit(window, m, compact), cx))
+                .child(self.drawer_list(m, compact, fit, cx))
         } else {
             let (quick, notes) = self.touch_list(m, compact, cx);
             // One scroller under the search, as the phone's library screen has: the quick
@@ -1910,6 +1919,7 @@ impl Workspace {
                     .min_h_0()
                     .child(scroll),
             )
+            .children(card)
             .child(foot)
             .into_any_element()
     }
@@ -2163,7 +2173,7 @@ impl Workspace {
             .w(px(width))
             // a press on it is the drawer's own: it never reaches the note beneath
             .occlude()
-            .shadow(crate::design::shadow::popover())
+            .shadow(drawer_shadow(p))
             // A fresh press proves the last touch is over, even if its release was lost. Heard in
             // Capture: a button inside the drawer takes its own press (`no_drag` stops it), and the
             // press still has to count.
@@ -2380,17 +2390,7 @@ impl Workspace {
     /// Back chevron when history holds a place to step back to (owner, 12 Dec 2026), the
     /// folder title, the stable Links slot, the reader count and More.
     pub(crate) fn phone_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let folder = self
-            .current
-            .as_deref()
-            .and_then(|id| {
-                self.ancestors(id)
-                    .into_iter()
-                    .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
-                    .map(|e| crate::settings::display_title(&e.title))
-            })
-            .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
-            .unwrap_or_default();
+        let folder = self.crumb_folder().0;
         let chip = self.gx_chip(cx);
         let count = self.reader.comment_count();
         // The count is the phone's status: "nothing to add" is a normal result and shows nothing.
@@ -2728,6 +2728,25 @@ impl Workspace {
             self.mobile.check_dock.clone(),
             actions,
         )
+    }
+}
+
+/// The drawer's shadow at `p` of the way out. Parked off the left edge (the prewarm's frame, which
+/// can stay on screen until something else draws) it casts none: a shadow reaches back onto the page.
+fn drawer_shadow(p: f32) -> Vec<gpui::BoxShadow> {
+    if p > 0. {
+        crate::design::shadow::popover()
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod drawer_shadow_tests {
+    #[test]
+    fn a_parked_drawer_casts_no_shadow() {
+        assert!(super::drawer_shadow(0.).is_empty());
+        assert!(!super::drawer_shadow(0.5).is_empty());
     }
 }
 

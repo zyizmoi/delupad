@@ -470,7 +470,7 @@ impl Editor {
         let replace = f.replace;
         // Tabs: the chosen one semibold in the accent over a 2pt accent bar.
         let tab = |id: &'static str, label: &'static str, active: bool, to_replace: bool| {
-            div()
+            crate::design::focus::touch_target_close(div())
                 .id(id)
                 .relative()
                 .h_full()
@@ -631,12 +631,22 @@ impl Editor {
             );
         // The popover.
         let width = f32::from(crate::window_frame::content(window).size.width);
+        // Where the comments are icons beside the text, the box ends with the text: their column
+        // is painted over the page, so nothing of the page's may stand in it.
+        let right = if crate::delu_mobile::metrics::current_shape()
+            == crate::delu_mobile::metrics::MarginShape::Gutter
+        {
+            (f32::from(self.page.viewport_bounds().right()) - self.text_column().1).max(16.)
+        } else {
+            16.
+        };
+        let room = width - 16. - right;
         let el = Popover::new("find-box")
             .absolute()
             .top(px(8.))
-            .right(px(16.))
-            .min_w(px(BOX_W.min(width - 32.)))
-            .max_w(px(width - 32.))
+            .right(px(right))
+            .min_w(px(BOX_W.min(room)))
+            .max_w(px(room))
             .cursor(CursorStyle::Arrow)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(super::text::covers_caret(&self.caret_sink))
