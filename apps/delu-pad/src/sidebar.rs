@@ -9,23 +9,23 @@ use gpui::{prelude::FluentBuilder, *};
 
 /// Row "…" menu geometry (`design::menu`): rows, separators, padding.
 const ROW_MENU_W: f32 = crate::design::menu_w::SM;
-const ROW_ITEM: f32 = crate::design::menu::ROW_H;
 const ROW_DIVIDER: f32 = crate::design::menu::SEP_H;
 pub(crate) const ROW_ITEMS: usize = 11;
 pub(crate) const ROW_DIVIDERS: usize = 2;
 const DOWNLOAD_INDEX: usize = 7;
 const DIVIDERS_BEFORE_DOWNLOAD: usize = 1;
 
-pub(crate) const fn row_menu_height(items: usize, dividers: usize) -> f32 {
-    crate::design::menu::PAD * 2. + items as f32 * ROW_ITEM + dividers as f32 * ROW_DIVIDER
+pub(crate) fn row_menu_height(items: usize, dividers: usize) -> f32 {
+    crate::design::menu::PAD * 2.
+        + items as f32 * crate::design::menu::row_h()
+        + dividers as f32 * ROW_DIVIDER
 }
 
-const fn row_sub_top(menu_top: f32) -> f32 {
-    menu_top + DOWNLOAD_INDEX as f32 * ROW_ITEM + DIVIDERS_BEFORE_DOWNLOAD as f32 * ROW_DIVIDER
+fn row_sub_top(menu_top: f32) -> f32 {
+    menu_top
+        + DOWNLOAD_INDEX as f32 * crate::design::menu::row_h()
+        + DIVIDERS_BEFORE_DOWNLOAD as f32 * ROW_DIVIDER
 }
-
-const _: () = assert!(row_menu_height(ROW_ITEMS, ROW_DIVIDERS) == 377.);
-const _: () = assert!(row_sub_top(0.) == 232.5);
 
 pub(crate) const ROW_H: f32 = 30.;
 pub(crate) const ROW_ICON: f32 = 18.;
@@ -604,7 +604,9 @@ impl Workspace {
                 record.set(None);
                 // Level the submenu's first item with 下载: only 新建子文档 comes before it
                 // (转换为 Markdown is after it).
-                let top = row_sub_top(menu_top + usize::from(child) as f32 * ROW_ITEM);
+                let top = row_sub_top(
+                    menu_top + usize::from(child) as f32 * crate::design::menu::row_h(),
+                );
                 let menu_w = ROW_MENU_W;
                 let left = match corner {
                     Anchor::TopRight | Anchor::BottomRight => origin.x - px(menu_w),
@@ -654,5 +656,24 @@ impl Workspace {
             }
             out
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ROW_DIVIDERS, ROW_ITEMS, row_menu_height, row_sub_top};
+    use gpui::TestAppContext;
+
+    /// The row menu's height and its submenu's place are sums of rows, which are 32 with a
+    /// mouse and 44 under a finger (DESIGN.md 10b).
+    #[gpui::test]
+    fn the_row_menu_is_measured_in_the_pointers_rows(cx: &mut TestAppContext) {
+        assert_eq!(row_menu_height(ROW_ITEMS, ROW_DIVIDERS), 377.);
+        assert_eq!(row_sub_top(0.), 232.5);
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+        assert_eq!(crate::design::menu::row_h(), 44.);
+        assert_eq!(row_menu_height(ROW_ITEMS, ROW_DIVIDERS), 509.);
+        assert_eq!(row_sub_top(0.), 316.5);
+        crate::delu_mobile::clear_touch_for_test();
     }
 }

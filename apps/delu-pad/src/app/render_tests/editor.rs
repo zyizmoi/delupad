@@ -6,7 +6,7 @@ use super::{
     block_with_text, body_text, caret_point, draw, full_key_press, full_return_press, long_note,
     note_markdown, note_snapshot, open, open_bytes_with, open_files, open_with_note,
     open_with_text, open_with_two_notes, overlap, painted_glyphs_at, phone_touch, quotes_of,
-    select_text, select_words, shape_of, text_block, text_blocks, utf16,
+    seed_comments, select_text, select_words, shape_of, text_block, text_blocks, utf16,
 };
 use crate::app::{View, Workspace};
 use gpui::{Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
@@ -3638,4 +3638,32 @@ fn a_new_toggle_is_written_open_and_find_reaches_into_it(cx: &mut TestAppContext
     cx.simulate_input("words");
     draw(cx, &ws, (1200., 800.));
     assert_eq!(shown_lines(&ws, cx), ["N", "above", "hidden words"]);
+}
+
+/// On a phone the comments are icons in a column beside the text, painted over the page: the
+/// find box ends with the text rather than under them.
+#[gpui::test]
+fn the_find_box_leaves_the_comment_icons_their_column(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nparking costs money\n");
+    let phone = (360., 780.);
+    draw(cx, &ws, phone);
+    let block = block_with_text(&ws, cx, "parking");
+    seed_comments(&ws, cx, 1);
+    ws.update(cx, |w, cx| {
+        w.reader.cards[0].block = Some(block.0);
+        cx.notify();
+    });
+    draw(cx, &ws, phone);
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| ed.update(cx, |e, cx| e.open_find(false, window, cx)));
+    draw(cx, &ws, phone);
+    draw(cx, &ws, phone);
+    let find = cx.debug_bounds("popover:find-box").expect("the find box");
+    let icon = cx
+        .debug_bounds("glyph-tile-seeded-0")
+        .expect("the comment's icon");
+    assert!(find.right() <= icon.left(), "{icon:?} over {find:?}");
+    assert!(find.left() >= px(0.), "{find:?}");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

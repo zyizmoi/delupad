@@ -12,7 +12,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use super::ai_page::{Device, connect};
 use super::similar_load::Model;
-use super::{consent_pending, draw, open_files};
+use super::{consent_pending, draw, draw_graph_until_ready, open_files};
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::delu_graph::ui::last_line::EndLine;
@@ -518,6 +518,69 @@ fn a_build_that_cannot_find_similar_notes_offers_nothing(cx: &mut TestAppContext
     settle(cx, &ws, WIDE);
     assert_eq!(shown(cx), [""; 0]);
     set_for_test(None);
+}
+
+/// The welcome card stands under the strip, however many lines its words take, and inside a
+/// narrow phone.
+#[gpui::test]
+fn the_graphs_welcome_card_stands_under_its_strip(cx: &mut TestAppContext) {
+    let _device = device(false, false);
+    let files: Vec<_> = (0..12)
+        .map(|i| {
+            let next = (i + 1) % 12;
+            (
+                format!("Note {i}"),
+                format!("# Note {i}\n\nSee [[Note {next}]].\n"),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.onboarded = false, cx);
+        w.gx_open(Mode::Graph, cx);
+    });
+    for scale in [1.0, 1.3] {
+        crate::themes::set_system_text_scale(scale);
+        draw_graph_until_ready(cx, &ws, (320., 640.));
+        let strip = cx.debug_bounds("gx-notice").expect("the strip");
+        let card = cx.debug_bounds("gx-onboarding").expect("the card");
+        assert!(card.top() >= strip.bottom(), "{scale}: {card:?} {strip:?}");
+        assert!(card.right() <= gpui::px(320.), "{scale}: {card:?}");
+    }
+    crate::themes::set_system_text_scale(1.0);
+}
+
+/// The Graph's filter sheet stays under the top bar at a large system text size on a short
+/// phone, and scrolls: its title and Reset are never off the top.
+#[gpui::test]
+fn the_graph_filter_sheet_stays_in_a_short_window(cx: &mut TestAppContext) {
+    let _device = device(false, false);
+    let files: Vec<_> = (0..12)
+        .map(|i| {
+            let next = (i + 1) % 12;
+            (
+                format!("Note {i}"),
+                format!("# Note {i}\n\nSee [[Note {next}]].\n"),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::themes::set_system_text_scale(1.3);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (320., 480.));
+    ws.update(cx, |w, cx| {
+        w.gx.filters = true;
+        cx.notify();
+    });
+    draw_graph_until_ready(cx, &ws, (320., 480.));
+    let sheet = cx.debug_bounds("gx-filters-sheet").expect("the sheet");
+    assert!(
+        sheet.top() >= gpui::px(40.) && sheet.bottom() <= gpui::px(480.),
+        "{sheet:?}"
+    );
+    crate::themes::set_system_text_scale(1.0);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// The Graph's strip says the list's words, keeps the same × state and switches on where it

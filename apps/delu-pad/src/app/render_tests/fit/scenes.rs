@@ -795,10 +795,25 @@ pub(super) fn phone() -> Vec<Scene> {
         })
         .keyboard()
         .on(On::Phone),
+        // words in the first heading: lower ones are off a 320 phone at large text, with no bar
         Scene::new("selection bar", |ws, cx, _| {
-            select_words(ws, cx, "parking quota");
+            select_words(ws, cx, "Why the municipal");
         })
         .prose(),
+        Scene::new("selection bar: link step", |ws, cx, size| {
+            select_words(ws, cx, "Why the municipal");
+            for step in ["selbar-aa", "selbar-link"] {
+                draw(cx, ws, size);
+                let at = cx
+                    .debug_bounds(step)
+                    .unwrap_or_else(|| panic!("no {step} on the bar"))
+                    .center();
+                cx.simulate_click(at, gpui::Modifiers::none());
+            }
+            draw(cx, ws, size);
+            cx.debug_bounds("selbar-link-web").expect("the link step");
+        })
+        .on(On::Phone),
     ]
 }
 

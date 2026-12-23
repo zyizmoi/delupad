@@ -452,7 +452,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - Controls in a row: a switch; a segmented control as wide as its labels (segments 26 high, padding 0 10); a select, drawn as the default button with a chevron-down and as wide as its value; one or two default buttons. A full-width field is for long or mono values only: a key, a model name, a path.
 - The control is 16 from the text and never further right than the column. A row does not stretch to the window's edge.
 - The sample page on Appearance is the one framed surface in Settings: `--paper`, 1 px `--rule-2`, radius 10, with a mono 11 line under it naming the theme and the size. It is a picture of a page (the Getting started guide, a document in the library), not a group of rows.
-- On touch a segmented control that does not fit beside its label drops under it.
+- A control that does not fit beside its name (a segmented control on a phone, a shortcut's keys or the search field at large text) drops under it and starts at the name's left edge.
 - Don't: draw a `--raised` card around a group, centre the column in the window, or put the intro inside a box.
 
 <a href="design/settings-general.png"><img src="design/settings-general.png" width="420" alt="General: one column of flat rows"></a>

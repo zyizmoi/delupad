@@ -1780,6 +1780,18 @@ fn swatch(bg: gpui::Hsla, line: gpui::Hsla, block: gpui::Hsla) -> Div {
         .child(div().w(px(10.)).h(px(3.)).rounded(px(1.)).bg(faint))
 }
 
+/// Two miniature pages and the control that picks between them. The control gives way to the
+/// pages: a stacked one asks for the whole row's width (large text on a phone).
+fn swatched(first: Div, second: Div, control: Segmented) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(first)
+        .child(second)
+        .child(control.flex_shrink(1.))
+}
+
 /// A `Switch` that takes the click (the switch itself only draws).
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
     switch_inner(id, on, None)
@@ -2390,7 +2402,7 @@ pub(crate) fn keys_field(
     } else {
         crate::design::KbdGroup::new(crate::shortcuts::strokes(key)).into_any_element()
     };
-    Field::new(id)
+    crate::design::focus::touch_target_close(Field::new(id))
         .sized(FieldSize::Sm)
         .focused(recording)
         .min_w(px(144.))
@@ -3365,7 +3377,7 @@ impl Workspace {
                     let g = SharedString::from(format!("font-{}-{i}", target.key()));
                     match &choices[i] {
                         // a virtual list's rows are all one height
-                        Choice::Header(label) => MenuLabel::new(label.clone()).h(px(menu::ROW_H)).into_any_element(),
+                        Choice::Header(label) => MenuLabel::new(label.clone()).h(px(menu::row_h())).into_any_element(),
                         Choice::Others(count, open) => {
                             let open = *open;
                             div().w_full().flex().flex_col().child(MenuItem::new(g.clone()).icon(if open { "chevron-down" } else { "chevron-right" })
@@ -3384,7 +3396,7 @@ impl Workspace {
                 }).collect()
             }))
             .track_scroll(&menu.scroll)
-            .h(px((n as f32 * menu::ROW_H).min(420.))), "font-list", menu::PAD)
+            .h(px((n as f32 * menu::row_h()).min(420.))), "font-list", menu::PAD)
             .into_any_element()
             };
             let bar_handle = menu.scroll.0.borrow().base_handle.clone();
@@ -4360,16 +4372,19 @@ impl Workspace {
                                 .child(
                                     div()
                                         .flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap(px(16.))
                                         .child(
                                             // the title never wraps (QA3: "Shortcuts" broke as
                                             // "Shortcut s" beside its search box at 390): on the
                                             // Shortcuts page it keeps its width and the search
-                                            // field beside it shrinks instead.
+                                            // field beside it shrinks, then takes its own line.
                                             div()
                                                 .debug_selector(|| "settings-title".into())
-                                                .when(page == Page::Shortcuts, |d| d.flex_none())
+                                                .when(page == Page::Shortcuts, |d| {
+                                                    d.flex_none().flex_grow_1()
+                                                })
                                                 .when(page != Page::Shortcuts, |d| {
                                                     d.flex_1().min_w_0()
                                                 })
@@ -4390,7 +4405,7 @@ impl Workspace {
                                                 ),
                                         )
                                         .when(page == Page::Shortcuts, |d| {
-                                            d.child(self.shortcut_actions(cx))
+                                            d.children(self.shortcut_actions(cx))
                                         }),
                                 )
                                 .child(
@@ -4906,10 +4921,10 @@ impl Workspace {
                     } else {
                         tr("浅色外观时不用。", "Used when the look is dark.").into()
                     }),
-                        div().flex().items_center().gap(px(8.))
-                            .child(swatch(crate::delu_theme::dark(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)))
-                            .child(swatch(crate::delu_theme::black(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)))
-                            .child(segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
+                        swatched(
+                            swatch(crate::delu_theme::dark(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)),
+                            swatch(crate::delu_theme::black(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)),
+                            segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
                             !dark_look, false, None,
                             |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx))).into_any_element()
                 },
@@ -4931,10 +4946,10 @@ impl Workspace {
                     #[cfg(not(target_family = "wasm"))]
                     let control = segmented("paper-mode", &[tr("关闭", "Off"), tr("自动", "Auto"), tr("开启", "On")], sel,
                         |w, i, cx| w.set_pref(|p| p.paper = words[i].into(), cx), cx);
-                    div().flex().items_center().gap(px(8.))
-                        .child(swatch(crate::delu_theme::paper(crate::delu_theme::Token::Paper), crate::delu_theme::paper(crate::delu_theme::Token::Ink), crate::delu_theme::paper(crate::delu_theme::Token::Paper3)))
-                        .child(swatch(if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Ink) } else { crate::delu_theme::light(crate::delu_theme::Token::Ink) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper3) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper3) }))
-                        .child(control)
+                    swatched(
+                        swatch(crate::delu_theme::paper(crate::delu_theme::Token::Paper), crate::delu_theme::paper(crate::delu_theme::Token::Ink), crate::delu_theme::paper(crate::delu_theme::Token::Paper3)),
+                        swatch(if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Ink) } else { crate::delu_theme::light(crate::delu_theme::Token::Ink) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper3) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper3) }),
+                        control)
                 }).into_any_element(),
                 row(tr("标题滑入", "Title glides in"), Some(tr(if crate::design::motion::level() == crate::design::motion::Level::Playful {
                     "打开笔记时，标题会从列表滑到页面上。"
@@ -5041,7 +5056,17 @@ impl Workspace {
                         .when(!cfg!(target_os = "android"), |d| d.child(button("theme-edit", tr("编辑 CSS", "Edit CSS")).on_click(cx.listener(move |w, _, _, cx| w.edit_theme(&edit_id, cx)))))).into_any_element()
             })).collect()))
             .children(errors.into_iter().chain(warnings.into_iter().take(8).map(|w| format!("{}：{w}", tr("未生效", "Ignored")))).map(|e| div().px(px(4.)).text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.)).text_color(Theme::danger()).child(e)));
-        if compact {
+        // at large text a narrow window leaves the sample too little room beside the rows
+        let text = crate::themes::system_text_scale();
+        let beside_w = crate::design::menu::room_w()
+            - if crate::delu_mobile::metrics::current().docked() {
+                nav_w()
+            } else {
+                0.
+            }
+            - 460.
+            - 48.;
+        if compact || (text > 1.15 && beside_w < 280. * text) {
             div()
                 .w_full()
                 .flex()

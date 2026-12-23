@@ -704,7 +704,12 @@ impl Workspace {
         // below) with 48 px targets; the two-column desktop anatomy cannot fit
         // 360 px (sanity P10). The card itself is clamped by `Dialog` (F16).
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
-        let row_h = if compact { 48. } else { 30. };
+        let touch = crate::delu_mobile::touch_targets();
+        let row_h = match (touch, compact) {
+            (_, true) => 48.,
+            (true, false) => 44.,
+            (false, false) => 30.,
+        };
         let (vw, vh) = crate::delu_mobile::env(cx).size;
         let body_h = (vh - 280.).clamp(260., 512.);
 
@@ -812,9 +817,15 @@ impl Workspace {
                     .child(
                         div()
                             .id(SharedString::from(format!("move-arrow-{}", e.id)))
-                            .size(px(if compact { 48. } else { 20. }))
-                            .when(compact, |d| d.flex().items_center().justify_center())
-                            .when(!compact, |d| d.p(px(5.)))
+                            .size(px(match (touch, compact) {
+                                (_, true) => 48.,
+                                (true, false) => 44.,
+                                (false, false) => 20.,
+                            }))
+                            .when(touch || compact, |d| {
+                                d.flex().items_center().justify_center()
+                            })
+                            .when(!touch && !compact, |d| d.p(px(5.)))
                             .mr(px(8.))
                             .flex_none()
                             .rounded(px(5.))

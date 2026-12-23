@@ -396,7 +396,8 @@ impl Workspace {
         // Part widths, from the parts above: the switch tampers with none of them.
         let num_w = |s: &str| {
             // `num` draws mono 11.5 (advance 0.6em); the max keeps the sum honest.
-            text_w(s, 11.5, FontWeight::MEDIUM).max(s.chars().count() as f32 * 6.9)
+            text_w(s, 11.5, FontWeight::MEDIUM)
+                .max(s.chars().count() as f32 * 6.9 * crate::themes::system_text_scale())
         };
         let tchip_w = |label: &str, count: &str| {
             2. + 6. + 10. + 20. + 6. + text_w(label, 12.5, FontWeight(600.)) + 6. + num_w(count)
@@ -559,21 +560,31 @@ impl Workspace {
                     // is in its filter sheet (design/mockup-ideas.html, frame phone-graph-filters)
                     .when(!phone, |d| d.child(make_scope(cx)))
                 })
-                .when(phone, |d| {
-                    // the relation chips live in a sheet on the phone (spec 6.13)
-                    let filters = icon_btn("gx-filters", "dl-filter")
-                        .debug_selector(|| "gx-filters".into())
-                        .aria_label("Filters")
-                        .size(px(44.))
-                        .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.gx.filters = !w.gx.filters;
-                            cx.notify();
-                        }));
-                    d.child(focusable(filters, 6.))
-                })
-                // both halves of the switch, so the bar says which view is on
-                .when(!phone, |d| {
+                // a phone's three buttons stand together, as the design's two do, so the view's
+                // name keeps the gaps between them
+                .map(|d| {
+                    if phone {
+                        // the relation chips live in a sheet on the phone (spec 6.13)
+                        let filters = icon_btn("gx-filters", "dl-filter")
+                            .debug_selector(|| "gx-filters".into())
+                            .aria_label("Filters")
+                            .size(px(44.))
+                            .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.gx.filters = !w.gx.filters;
+                                cx.notify();
+                            }));
+                        return d.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .child(focusable(filters, 6.))
+                                .child(self.gx_more_button(44., cx))
+                                .child(crate::shell::chrome::close(self, "graph-close", cx)),
+                        );
+                    }
+                    // both halves of the switch, so the bar says which view is on
                     d.when(!searching, |d| {
                         let find = icon_btn("gx-find-btn", "dl-search")
                             .debug_selector(|| "gx-find-btn".into())
@@ -588,12 +599,16 @@ impl Workspace {
                         d.child(focusable(find, 6.))
                     })
                     .child(make_layout(tight, cx))
-                })
-                // an empty box would still take a gap
-                .when(!tight, |d| d.child(tabs))
-                .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
-                .child(self.gx_more_button(if phone { 44. } else { 28. }, cx))
-                .child(crate::shell::chrome::close(self, "graph-close", cx));
+                    // an empty box would still take a gap
+                    .when(!tight, |d| d.child(tabs))
+                    .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
+                    .child(self.gx_more_button(28., cx))
+                    .child(crate::shell::chrome::close(
+                        self,
+                        "graph-close",
+                        cx,
+                    ))
+                });
         }
         if was_in_menu && self.gx.more.open {
             cx.defer_in(window, |_, _, cx| cx.notify());
@@ -1034,6 +1049,201 @@ impl Workspace {
             self.gx_scope_line()
         };
         let summary = hidden_words(self.gx.mask).unwrap_or_else(|| "Nothing hidden".to_owned());
+        let body =
+            div()
+                .flex()
+                .flex_col()
+                .px(px(16.))
+                .pb(px(16.))
+                .child(
+                    div()
+                        .h(px(48.))
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight(650.))
+                                .child("Filters"),
+                        )
+                        .child(div().flex_1())
+                        .child(focusable(
+                            btn("gx-filters-reset", "Reset").on_click(cx.listener(
+                                |w, _, _, cx| {
+                                    w.gx.mask = ALL_ON;
+                                    cx.notify();
+                                },
+                            )),
+                            6.,
+                        )),
+                )
+                .child({
+                    let tens = self.gx_counts(cx);
+                    let mode = self.gx.mode;
+                    let view = |id: &'static str,
+                                label: String,
+                                on: bool,
+                                to: Mode,
+                                cx: &mut Context<Self>| {
+                        let pill = div()
+                            .id(id)
+                            .h(px(36.))
+                            // Item 7 (follow-up): tighter pills so View (Links, Table,
+                            // Tensions) fits one row at 390 and 360 alike.
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) })
+                            .bg(if on {
+                                c(Token::Paper3)
+                            } else {
+                                c(Token::Raised)
+                            })
+                            .text_size(px(13.))
+                            .font_weight(FontWeight(600.))
+                            .text_color(if on { c(Token::Ink) } else { c(Token::Ink2) })
+                            .cursor_pointer()
+                            .child(label)
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx.filters = false;
+                                w.gx_set_mode(to, cx);
+                                cx.notify();
+                            }));
+                        focusable(pill, 8.)
+                    };
+                    let mut row = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.))
+                        .pb(px(10.))
+                        .child(
+                            div()
+                                .font_family(mono())
+                                .text_size(px(11.))
+                                .text_color(c(Token::Ink3))
+                                .child("View"),
+                        )
+                        .child(view(
+                            "gx-view-graph",
+                            "Links".into(),
+                            mode == Mode::Graph,
+                            Mode::Graph,
+                            cx,
+                        ))
+                        .child(view(
+                            "gx-view-table",
+                            "Table".into(),
+                            mode == Mode::Table,
+                            Mode::Table,
+                            cx,
+                        ))
+                        .child(view(
+                            "gx-view-tens",
+                            format!("Tensions {tens}"),
+                            mode == Mode::Tensions,
+                            Mode::Tensions,
+                            cx,
+                        ));
+                    if mode == Mode::Tensions {
+                        row = row.child(
+                            div()
+                                .w_full()
+                                .debug_selector(|| "gx-tensions-view-row".into())
+                                .child(self.gx_view_row(cx)),
+                        );
+                    }
+                    row
+                })
+                .child(self.gx_scope_sheet(cx))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_family(mono())
+                        .text_color(c(Token::Ink3))
+                        .pb(px(8.))
+                        .child("Show these lines"),
+                )
+                .child(div().flex().flex_wrap().gap(px(8.)).children(
+                    self.gx_chips().into_iter().map(|f| {
+                        self.gx_chip_button(f, ready.then(|| self.gx_filter_count(f)), ready, cx)
+                            .into_any_element()
+                    }),
+                ))
+                .child(
+                    div().mt(px(10.)).flex().child(focusable(
+                        div()
+                            .id("fc-only-sheet")
+                            .h(px(36.))
+                            .px(px(10.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(6.))
+                            .w_auto()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if only {
+                                gpui::transparent_black()
+                            } else {
+                                c(Token::Rule2)
+                            })
+                            .bg(if only {
+                                c(Token::Paper3)
+                            } else {
+                                c(Token::Paper)
+                            })
+                            .text_size(px(12.))
+                            .font_weight(FontWeight(550.))
+                            .text_color(if only { c(Token::Ink) } else { c(Token::Ink3) })
+                            .child(kg_plum(16.))
+                            .child("Only tensions")
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.gx.mask = if w.gx.only_tensions() {
+                                    ALL_ON
+                                } else {
+                                    ONLY_TENSIONS
+                                };
+                                cx.notify();
+                            })),
+                        18.,
+                    )),
+                )
+                .child(
+                    div()
+                        .mt(px(14.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .font_family(mono())
+                                .text_size(px(11.5))
+                                .text_color(c(Token::Ink2))
+                                .child(summary),
+                        )
+                        .when_some(scope_line, |d, line| {
+                            d.child(
+                                div()
+                                    .font_family(mono())
+                                    .text_size(px(11.5))
+                                    .text_color(c(Token::Ink2))
+                                    .child(line),
+                            )
+                        })
+                        .child(div().flex_1())
+                        .child(focusable(
+                            btn_primary("gx-filters-done", "Done").on_click(cx.listener(
+                                |w, _, _, cx| {
+                                    w.gx.filters = false;
+                                    cx.notify();
+                                },
+                            )),
+                            6.,
+                        )),
+                );
         div()
             .id("gx-filters-sheet")
             .when(cfg!(test), |d| {
@@ -1043,207 +1253,16 @@ impl Workspace {
             .left_0()
             .right_0()
             .bottom_0()
-            .flex()
-            .flex_col()
-            .px(px(16.))
-            .pb(px(16.))
+            // never taller than the view it stands in: large text on a small phone scrolls it
+            .max_h_full()
+            .overflow_y_scroll()
             .bg(c(Token::Paper))
             .rounded_t(px(16.))
             .border_t_1()
             .border_color(c(Token::Rule2))
             .shadow(crate::design::shadow::popover())
             .occlude()
-            .child(
-                div()
-                    .h(px(48.))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight(650.))
-                            .child("Filters"),
-                    )
-                    .child(div().flex_1())
-                    .child(focusable(
-                        btn("gx-filters-reset", "Reset").on_click(cx.listener(|w, _, _, cx| {
-                            w.gx.mask = ALL_ON;
-                            cx.notify();
-                        })),
-                        6.,
-                    )),
-            )
-            .child({
-                let tens = self.gx_counts(cx);
-                let mode = self.gx.mode;
-                let view = |id: &'static str,
-                            label: String,
-                            on: bool,
-                            to: Mode,
-                            cx: &mut Context<Self>| {
-                    let pill = div()
-                        .id(id)
-                        .h(px(36.))
-                        // Item 7 (follow-up): tighter pills so View (Links, Table,
-                        // Tensions) fits one row at 390 and 360 alike.
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) })
-                        .bg(if on {
-                            c(Token::Paper3)
-                        } else {
-                            c(Token::Raised)
-                        })
-                        .text_size(px(13.))
-                        .font_weight(FontWeight(600.))
-                        .text_color(if on { c(Token::Ink) } else { c(Token::Ink2) })
-                        .cursor_pointer()
-                        .child(label)
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            w.gx.filters = false;
-                            w.gx_set_mode(to, cx);
-                            cx.notify();
-                        }));
-                    focusable(pill, 8.)
-                };
-                let mut row = div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.))
-                    .pb(px(10.))
-                    .child(
-                        div()
-                            .font_family(mono())
-                            .text_size(px(11.))
-                            .text_color(c(Token::Ink3))
-                            .child("View"),
-                    )
-                    .child(view(
-                        "gx-view-graph",
-                        "Links".into(),
-                        mode == Mode::Graph,
-                        Mode::Graph,
-                        cx,
-                    ))
-                    .child(view(
-                        "gx-view-table",
-                        "Table".into(),
-                        mode == Mode::Table,
-                        Mode::Table,
-                        cx,
-                    ))
-                    .child(view(
-                        "gx-view-tens",
-                        format!("Tensions {tens}"),
-                        mode == Mode::Tensions,
-                        Mode::Tensions,
-                        cx,
-                    ));
-                if mode == Mode::Tensions {
-                    row = row.child(
-                        div()
-                            .w_full()
-                            .debug_selector(|| "gx-tensions-view-row".into())
-                            .child(self.gx_view_row(cx)),
-                    );
-                }
-                row
-            })
-            .child(self.gx_scope_sheet(cx))
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .font_family(mono())
-                    .text_color(c(Token::Ink3))
-                    .pb(px(8.))
-                    .child("Show these lines"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .children(self.gx_chips().into_iter().map(|f| {
-                        self.gx_chip_button(f, ready.then(|| self.gx_filter_count(f)), ready, cx)
-                            .into_any_element()
-                    })),
-            )
-            .child(
-                div().mt(px(10.)).flex().child(focusable(
-                    div()
-                        .id("fc-only-sheet")
-                        .h(px(36.))
-                        .px(px(10.))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .w_auto()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(if only {
-                            gpui::transparent_black()
-                        } else {
-                            c(Token::Rule2)
-                        })
-                        .bg(if only {
-                            c(Token::Paper3)
-                        } else {
-                            c(Token::Paper)
-                        })
-                        .text_size(px(12.))
-                        .font_weight(FontWeight(550.))
-                        .text_color(if only { c(Token::Ink) } else { c(Token::Ink3) })
-                        .child(kg_plum(16.))
-                        .child("Only tensions")
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.gx.mask = if w.gx.only_tensions() {
-                                ALL_ON
-                            } else {
-                                ONLY_TENSIONS
-                            };
-                            cx.notify();
-                        })),
-                    18.,
-                )),
-            )
-            .child(
-                div()
-                    .mt(px(14.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .font_family(mono())
-                            .text_size(px(11.5))
-                            .text_color(c(Token::Ink2))
-                            .child(summary),
-                    )
-                    .when_some(scope_line, |d, line| {
-                        d.child(
-                            div()
-                                .font_family(mono())
-                                .text_size(px(11.5))
-                                .text_color(c(Token::Ink2))
-                                .child(line),
-                        )
-                    })
-                    .child(div().flex_1())
-                    .child(focusable(
-                        btn_primary("gx-filters-done", "Done").on_click(cx.listener(
-                            |w, _, _, cx| {
-                                w.gx.filters = false;
-                                cx.notify();
-                            },
-                        )),
-                        6.,
-                    )),
-            )
+            .child(body)
             .into_any_element()
     }
 
@@ -2953,10 +2972,6 @@ impl Workspace {
         // As tall as its button and a margin, and taller where the words wrap: never cut.
         let mut strip = div()
             .debug_selector(|| "gx-notice".into())
-            .absolute()
-            .left_0()
-            .right_0()
-            .top_0()
             .min_h(px(super::page::notice_h(touch)))
             .py(px(if touch { 6. } else { 3. }))
             .flex()
@@ -3031,11 +3046,6 @@ impl Workspace {
         if self.gx.onboarding_dismissed || crate::settings::prefs().graph.onboarded || notes < 12 {
             return None;
         }
-        let top = if self.gx_notice_shows() {
-            super::page::notice_h(self.gx_touch()) + 16.
-        } else {
-            16.
-        };
         // a library with no areas gets the wording about loose notes; one with areas, the one about areas (never both)
         let loose = self
             .gx
@@ -3068,10 +3078,10 @@ impl Workspace {
         let to_loose = loose.is_some();
         Some(
             div()
-                .absolute()
-                .left(px(20.))
-                .top(px(top))
-                .w(px(320.))
+                // 320 wide, and 20 short of each edge on a phone narrower than that
+                .mx(px(20.))
+                .mt(px(16.))
+                .max_w(px(320.))
                 .debug_selector(|| "gx-onboarding".into())
                 .p(px(16.))
                 .rounded(px(10.))
@@ -3257,7 +3267,10 @@ pub(crate) fn gx_notice_block(
     line: String,
 ) -> Div {
     div()
-        .w(px(360.))
+        // 360 wide, and never wider than what it stands in (a phone narrower than that)
+        .w_full()
+        .max_w(px(360.))
+        .px(px(16.))
         .flex()
         .flex_col()
         .items_center()
