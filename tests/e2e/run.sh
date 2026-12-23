@@ -11,9 +11,9 @@ shift
   { echo "$build is not a FAST=1 web build (no __delu): FAST=1 platforms/web/build.sh <folder>" >&2; exit 2; }
 [ -d "$here/node_modules/@playwright" ] ||
   { echo "run first: (cd $here && npm ci && npm run browsers)" >&2; exit 2; }
-# The first free port; Playwright starts the server there and ends it.
-for port in 8863 8864 8865 8866 ""; do
-  [ -n "$port" ] || { echo "ports 8863 to 8866 are all in use" >&2; exit 2; }
+# The first free port, or E2E_PORT when set; Playwright starts the server there and ends it.
+for port in ${E2E_PORT:-8863 8864 8865 8866} ""; do
+  [ -n "$port" ] || { echo "no free port (tried ${E2E_PORT:-8863 to 8866})" >&2; exit 2; }
   lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 || break
 done
 cd "$here"
