@@ -17,7 +17,7 @@
 use super::core::{Core, MoveFrame, Pos, Selection, TITLE, drop_points, word_at};
 use super::drag_rows::{self, Closed, Held as Run};
 use super::reflow_anim;
-use super::render::Item;
+use super::render::{Item, block_at_path};
 use super::text::{ReflowPaint, TextLayout, UnitShift};
 use super::text_reflow;
 use super::view::Editor;
@@ -25,6 +25,7 @@ use crate::design::motion;
 use crate::model::*;
 use delu_doc::editor::words::is_cj_writing;
 use gpui::*;
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -81,6 +82,17 @@ pub(super) enum Phase {
 enum Slot {
     Home,
     At(Pos),
+}
+
+/// What a row's ink is while a run is held ([`Editor::held_ink`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum HeldInk {
+    /// Held, or lit when the run was picked up.
+    Full,
+    /// Every other paragraph.
+    Dim,
+    /// A dimmed paragraph the held words are in: these bytes of it are in full ink.
+    Around(Range<usize>),
 }
 
 /// The same gesture slop the recognizer uses for its long press (8 px): a pointer this close to
@@ -216,7 +228,7 @@ pub(super) struct PreviewFrame {
     /// A target frame in a cross-block move: the run was inserted here, not removed.
     pub cross_target: bool,
     /// The exact frame the drop commits, saved when the slot was built.
-    pub plan: Option<MoveFrame>,
+    pub plan: Option<Rc<MoveFrame>>,
 }
 
 /// The one paragraph a text drag edited, as the reader needs it to keep the
@@ -251,7 +263,7 @@ pub(super) struct CrossDrag {
     pub fold_from: Point<Pixels>,
     pub fold_at: Instant,
     /// The same stored frame the drop commits: the held blocks are its blocks.
-    pub plan: Option<MoveFrame>,
+    pub plan: Option<Rc<MoveFrame>>,
     /// The note as that frame leaves it, which the rows are drawn from.
     view: Option<HeldView>,
 }
@@ -1350,6 +1362,9 @@ fn preview_glide_new(block: BlockId) -> PreviewGlide {
 
 pub(super) struct TextDrag {
     pub source: Selection,
+    /// The paragraphs the run was picked from, in full ink at the lift: they keep it
+    /// while the run is held ([`Editor::held_ink`]).
+    lit: Vec<BlockId>,
     /// The pinnable motion clock's start for this drag (the press): its deadline runs on that
     /// clock, not on real time.
     started: Instant,
@@ -1447,6 +1462,7 @@ impl TextDrag {
     fn new(source: Selection, press: Point<Pixels>, press_para: Point<Pixels>) -> Self {
         TextDrag {
             source,
+            lit: Vec::new(),
             started: motion::now(),
             layout_width: 0.,
             press,
@@ -2736,32 +2752,46 @@ impl Editor {
             .unwrap_or(usize::MAX)
     }
 
-    /// Page rows of the drag's re-flow and glide blocks, resolved once per
-    /// frame: `row_of_block` walks the page, and a table draws dozens of
-    /// cells in one row.
+    /// Page rows of the drag's re-flow and glide blocks, resolved once per frame in one walk
+    /// of the page: a table draws dozens of cells in one row.
     pub(crate) fn gap_rows(&self) -> GapRows {
         let mut rows = GapRows::new();
-        if let Some(d) = self.text_drag.as_ref() {
-            rows.reflow_row = d
-                .reflow
-                .as_ref()
-                .map_or(usize::MAX, |r| self.row_of_block(r.block));
-            rows.gap_row = d
-                .gap_reflow
-                .as_ref()
-                .map_or(usize::MAX, |g| self.row_of_block(g.block));
-            rows.closing_row = d
-                .closing_gap
-                .as_ref()
-                .map_or(usize::MAX, |g| self.row_of_block(g.block));
-            for (block, g) in &d.preview_glides {
-                rows.glides.push((self.row_of_block(*block), g.clone()));
+        let d = self.text_drag.as_ref();
+        let glides: Vec<(BlockId, &Rc<RefCell<PreviewGlide>>)> = d
+            .into_iter()
+            .flat_map(|d| d.preview_glides.iter().map(|(b, g)| (*b, g)))
+            .chain(self.text_landings.iter().map(|l| (l.block, &l.glide)))
+            .collect();
+        let gaps = [
+            d.and_then(|d| d.reflow.as_ref()).map(|r| r.block),
+            d.and_then(|d| d.gap_reflow.as_ref()).map(|g| g.block),
+            d.and_then(|d| d.closing_gap.as_ref()).map(|g| g.block),
+        ];
+        let mut at: FxHashMap<BlockId, usize> = gaps
+            .into_iter()
+            .flatten()
+            .chain(glides.iter().map(|(b, _)| *b))
+            .map(|b| (b, usize::MAX))
+            .collect();
+        if at.is_empty() {
+            return rows;
+        }
+        #[cfg(test)]
+        ROW_LOOKUPS.with(|n| n.set(n.get() + 1));
+        for (ix, item) in self.items.iter().enumerate() {
+            if let Item::Block { path, .. } = item
+                && let Some(row) =
+                    block_at_path(&self.core.doc, path).and_then(|id| at.get_mut(&id))
+            {
+                *row = ix.min(*row);
             }
         }
-        for l in &self.text_landings {
-            rows.glides
-                .push((self.row_of_block(l.block), l.glide.clone()));
-        }
+        let row = |id: Option<BlockId>| id.and_then(|id| at.get(&id)).map_or(usize::MAX, |r| *r);
+        [rows.reflow_row, rows.gap_row, rows.closing_row] = gaps.map(row);
+        rows.glides = glides
+            .into_iter()
+            .map(|(b, g)| (row(Some(b)), g.clone()))
+            .collect();
         rows
     }
 
@@ -3136,6 +3166,30 @@ impl Editor {
             .is_some_and(|d| d.phase == Phase::Moving)
     }
 
+    /// The ink of row `id` while a run is held; `None` when none is. The held words are in
+    /// full ink and every other paragraph keeps the ink it had at the lift. Read by block,
+    /// never by row number: the held picture puts other paragraphs at the same numbers.
+    pub(super) fn held_ink(&self, id: BlockId) -> Option<HeldInk> {
+        let d = self
+            .text_drag
+            .as_ref()
+            .filter(|d| d.phase == Phase::Moving)?;
+        if d.lit.contains(&id) {
+            return Some(HeldInk::Full);
+        }
+        let words = d
+            .cross
+            .as_ref()
+            .and_then(|c| c.frames.iter().find(|f| f.block == id))
+            .map(|f| (f.carried.clone(), f.text.len()))
+            .filter(|(carried, _)| !carried.is_empty());
+        Some(match words {
+            Some((carried, len)) if carried.start == 0 && carried.end >= len => HeldInk::Full,
+            Some((carried, _)) => HeldInk::Around(carried),
+            None => HeldInk::Dim,
+        })
+    }
+
     /// The carried run keeps its selection fill in its own paragraph; the
     /// per-word offsets move that fill with the glyphs.
     pub(super) fn text_drag_covers(&self, id: BlockId) -> bool {
@@ -3337,6 +3391,19 @@ impl Editor {
         // The press became a move: it must not open the card it started in
         // when the pointer comes back near the press and releases.
         self.margin_press = None;
+        let run = self.drag_run(source);
+        let lit = self
+            .core
+            .units()
+            .into_iter()
+            .skip_while(|u| u.id != run.start.block)
+            .scan(false, |past, u| {
+                (!std::mem::replace(past, u.id == run.end.block)).then_some(u.id)
+            })
+            .collect();
+        if let Some(d) = self.text_drag.as_mut() {
+            d.lit = lit;
+        }
         if source.anchor.block == source.head.block && self.start_preview(at, window, cx) {
             self.update_text_drag_target(at, window, cx);
             return;
@@ -3855,14 +3922,19 @@ impl Editor {
             mark_sources: Vec::new(),
             tints: vec![carried.clone()],
             cross_target: false,
-            plan: Some(plan),
+            plan: Some(Rc::new(plan)),
         })
     }
 
     /// The post-move blocks from one plan: one frame per block, in document
     /// order. There is no separate source/target pair and no `\n` splice, so
     /// the held list is the value the drop commits.
-    fn cross_frames(&self, source: Selection, slot: Pos, moved: &MoveFrame) -> Vec<PreviewFrame> {
+    fn cross_frames(
+        &self,
+        source: Selection,
+        slot: Pos,
+        moved: &Rc<MoveFrame>,
+    ) -> Vec<PreviewFrame> {
         let src = source.anchor.block;
         let run = Self::ordered_run(source);
         let src_doc = self.core.text_of(src).cloned().unwrap_or_default();
@@ -4063,32 +4135,32 @@ impl Editor {
         };
         let run = Self::ordered_run(source);
         let slot = self.cross_slot_at(at);
-        // The slot the rows already show keeps its plan: planned again, the new
-        // blocks would have new ids and their rows would start over.
-        let kept = self
-            .text_drag
+        // The rows already show this slot: only the copy under the pointer moves, so a
+        // move inside it plans nothing and copies nothing.
+        let shown = self.held_generation() != 0;
+        if let Some(d) = self.text_drag.as_mut()
+            && let Some(c) = d.cross.as_mut()
+            && c.slot == slot
+            && (slot.is_none() || shown)
+        {
+            (c.fold_from, c.fold_at) = (at - grab, motion::now());
+            d.at = at;
+            cx.notify();
+            return slot.is_some();
+        }
+        let plan = slot
+            .and_then(|s| self.core.plan_move_frame((source.anchor, source.head), s))
+            .map(Rc::new);
+        let view = plan
             .as_ref()
-            .and_then(|d| d.cross.as_ref())
-            .filter(|c| slot.is_some() && c.slot == slot && self.held_generation() != 0)
-            .and_then(|c| Some((c.plan.clone()?, c.view.clone()?)));
-        let (plan, view) = match kept {
-            Some((plan, view)) => (Some(plan), Some(view)),
-            None => {
-                let plan =
-                    slot.and_then(|s| self.core.plan_move_frame((source.anchor, source.head), s));
-                let view = plan
-                    .as_ref()
-                    .and_then(|p| self.core.after_move(p))
-                    .map(|mut held| {
-                        // A generation of its own, so what is cached for the note
-                        // is not read for the picture, nor the other way.
-                        self.held_seq += 1;
-                        held.generation = (1 << 63) | self.held_seq;
-                        HeldView(Box::new(held))
-                    });
-                (plan, view)
-            }
-        };
+            .and_then(|p| self.core.after_move(p))
+            .map(|mut held| {
+                // A generation of its own, so what is cached for the note is not read
+                // for the picture, nor the other way.
+                self.held_seq += 1;
+                held.generation = (1 << 63) | self.held_seq;
+                HeldView(Box::new(held))
+            });
         // A refused place puts everything back.
         let slot = slot.filter(|_| plan.is_some());
         let run_text = plan
@@ -4921,7 +4993,7 @@ impl Editor {
                             new,
                             carried: carried.1.clone(),
                             old_md: String::new(),
-                            frame: Some(frame.clone()),
+                            frame: Some(MoveFrame::clone(frame)),
                             block: src,
                             marks: Vec::new(),
                             remapped: Vec::new(),
