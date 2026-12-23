@@ -2312,14 +2312,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(compass)
-                .child(
-                    div()
-                        .px(px(16.))
-                        .pr(px(12.))
-                        .flex()
-                        .flex_col()
-                        .children(groups),
-                )
+                .child(self.gx_list_body(groups, cx).px(px(16.)).pr(px(12.)))
                 .into_any_element()
         };
         div()
