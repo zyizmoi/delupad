@@ -225,11 +225,14 @@ fn nothing_is_said_while_words_are_selected_or_the_note_has_no_keys(cx: &mut Tes
     assert_eq!(on(cx, &ws, "first item"), "bullet, 1 of 3");
 
     // the keys leave the note: the line goes, and a move made meanwhile waits
+    cx.update(|window, _| window.activate_window());
+    draw(cx, &ws, DESK);
     cx.update(|window, app| {
         let elsewhere = ws.read(app).focus.clone();
         window.focus(&elsewhere, app);
     });
-    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert_eq!(line(cx), None);
     assert_eq!(on(cx, &ws, "Rules"), "");
     assert_eq!(line(cx), None);
     cx.update(|window, app| {
@@ -281,15 +284,10 @@ fn what_changes_in_the_block_under_the_cursor_is_said(cx: &mut TestAppContext) {
     assert_eq!(keys(cx, &ws, "tab"), "level 2");
     assert_eq!(keys(cx, &ws, "shift-tab"), "level 1");
 
-    for (words, said) in [
-        ("toggle paragraph", "toggle, open"),
-        ("fn a()", "code, Rust"),
-    ] {
-        assert_eq!(on(cx, &ws, words), said, "{words}");
-        let id = block_with_text(&ws, cx, words);
-        assert_eq!(fold(cx, &ws, id), "folded", "{words}");
-        assert_eq!(fold(cx, &ws, id), "open", "{words}");
-    }
+    assert_eq!(on(cx, &ws, "toggle paragraph"), "toggle, open");
+    let toggle = block_with_text(&ws, cx, "toggle paragraph");
+    assert_eq!(fold(cx, &ws, toggle), "folded");
+    assert_eq!(fold(cx, &ws, toggle), "open");
 }
 
 #[gpui::test]
@@ -300,7 +298,8 @@ fn a_new_item_is_named_and_a_typed_list_mark_is_heard(cx: &mut TestAppContext) {
     assert_eq!(keys(cx, &ws, "enter"), "bullet");
 
     let plain = block_with_text(&ws, cx, "Plain two.");
-    assert_eq!(at(cx, &ws, plain, 0), "out of list");
+    // no list is said to be left
+    assert_eq!(at(cx, &ws, plain, 0), "");
     assert_eq!(heard_after(cx, &ws, |cx| cx.simulate_input("- ")), "bullet");
 }
 

@@ -156,9 +156,10 @@ enum What {
     Toggle {
         folded: bool,
     },
+    /// Never folded here: the app opens a folded code block the cursor goes into, and moves the
+    /// cursor out of one that is folded.
     Code {
         lang: String,
-        folded: bool,
     },
     /// A picture, a divider, a card and the like, called what their node is called.
     Named(String),
@@ -373,10 +374,7 @@ fn place_of(editor: &Editor, at: Pos) -> Option<Place> {
                 folded,
             }
         }
-        BlockKind::Code { lang, .. } => What::Code {
-            lang: lang.clone(),
-            folded: b.folded,
-        },
+        BlockKind::Code { lang, .. } => What::Code { lang: lang.clone() },
         BlockKind::Image { caption, .. } => {
             What::Named(format!("picture, {}", picture_name(caption.as_deref())))
         }
@@ -419,7 +417,7 @@ fn on_entering(before: &What, what: &What) -> Option<String> {
         What::Text => return None,
         What::Heading { level, folded } => heading_called(*level, *folded),
         What::Toggle { folded } => toggle_called(*folded).to_owned(),
-        What::Code { lang, folded } => code_called(lang, *folded),
+        What::Code { lang } => code_called(lang, false),
         What::Named(name) => name.clone(),
         What::Item {
             list,
@@ -517,22 +515,13 @@ fn on_change(before: &What, what: &What) -> Vec<String> {
         (What::Toggle { folded: shut }, What::Toggle { folded }) if shut != folded => {
             said.push(opened(*folded).to_owned());
         }
-        (
-            What::Code {
-                lang: was,
-                folded: shut,
-            },
-            What::Code { lang, folded },
-        ) => {
-            if was != lang {
-                said.push(code_called(lang, false));
-            }
-            if shut != folded {
-                said.push(opened(*folded).to_owned());
-            }
+        (What::Code { lang: was }, What::Code { lang }) if was != lang => {
+            said.push(code_called(lang, false));
         }
-        // A caption being written and a countdown running change no kind.
-        _ if std::mem::discriminant(before) == std::mem::discriminant(what) => {}
+        // A caption being written and a countdown running change no kind. An item that reaches
+        // here has another mark than it had: it did change.
+        _ if std::mem::discriminant(before) == std::mem::discriminant(what)
+            && !matches!(what, What::Item { .. }) => {}
         (_, What::Text) => said.push("text".to_owned()),
         (_, What::Item { mark, depth, .. }) => said.push(match mark {
             Mark::Bullet => item_word(None, *depth),

@@ -588,9 +588,10 @@ fn the_outline_sheet_keeps_a_reader_off_the_note_that_has_the_keys(cx: &mut Test
     draw(cx, &ws, PHONE);
     assert!(the_note_has_the_keys(cx));
     ws.update(cx, |w, cx| w.open_outline_sheet(cx));
-    for _ in 0..3 {
-        draw(cx, &ws, PHONE);
-    }
+    // it slides up, and holds nothing off until it is on screen
+    draw(cx, &ws, PHONE);
+    crate::clock::advance(std::time::Duration::from_millis(600));
+    draw(cx, &ws, PHONE);
     let tree = said(cx);
     assert!(has(&tree, "Rules"), "the sheet's rows: {tree:#?}");
     assert!(!reads_the_note(&tree), "{tree:#?}");
