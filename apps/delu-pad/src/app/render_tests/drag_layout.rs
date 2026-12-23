@@ -446,3 +446,26 @@ fn block_drag_drop_shows_moved_undo_toast_that_undoes_the_move(cx: &mut TestAppC
     );
     crate::design::motion::set_test_level(None);
 }
+
+/// The first column draws the table's left border: its words still have the room every other
+/// column's have, so "Column 1" does not break where "Column 2" fits.
+#[gpui::test]
+fn a_tables_first_column_has_the_room_of_the_others(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\n| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| a | b | c |\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let widths = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let cache = e.cache.borrow();
+        e.core
+            .units()
+            .iter()
+            .filter(|u| u.scope.is_some())
+            .take(3)
+            .map(|u| cache.get(&u.id).expect("a header cell").bounds.size.width)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(widths[0], widths[1], "{widths:?}");
+}

@@ -231,14 +231,14 @@ impl Workspace {
             .child(
                 MenuItem::new("gx-scope-all")
                     .label("All notes")
-                    .shortcut(all.to_string())
+                    .trailing(all.to_string())
                     .checked(now == Scope::All)
                     .on_click(pick(Scope::All)),
             )
             .child(
                 MenuItem::new("gx-scope-near")
                     .label("Near this note")
-                    .when_some(self.gx_near_count(), |m, n| m.shortcut(n.to_string()))
+                    .when_some(self.gx_near_count(), |m, n| m.trailing(n.to_string()))
                     .checked(now == Scope::Near)
                     .disabled(!near)
                     .on_click(pick(Scope::Near)),
@@ -246,7 +246,7 @@ impl Workspace {
             .child(
                 MenuItem::new("gx-scope-edited")
                     .label("Edited in the last 30 days")
-                    .shortcut(last30.to_string())
+                    .trailing(last30.to_string())
                     .checked(now == edited)
                     .on_click(pick(edited)),
             );
@@ -258,7 +258,7 @@ impl Workspace {
                 menu = menu.child(
                     MenuItem::new(SharedString::from(format!("gx-scope-tag-{i}")))
                         .label(format!("#{t}"))
-                        .shortcut(n.to_string())
+                        .trailing(n.to_string())
                         .checked(now == Scope::Tag(t.to_owned()))
                         .on_click(pick(Scope::Tag(t.to_owned()))),
                 );
@@ -272,7 +272,7 @@ impl Workspace {
                 menu = menu.child(
                     MenuItem::new(SharedString::from(format!("gx-scope-{i}")))
                         .label(f.to_owned())
-                        .shortcut(n.to_string())
+                        .trailing(n.to_string())
                         .checked(now == Scope::Folder(f.to_owned()))
                         .on_click(pick(Scope::Folder(f.to_owned()))),
                 );

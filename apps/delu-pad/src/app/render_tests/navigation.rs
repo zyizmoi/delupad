@@ -3473,6 +3473,10 @@ fn compact_submenus_drill_in_without_overlapping_the_parent(cx: &mut TestAppCont
     );
     assert!(cx.debug_bounds("dm-note").is_some(), "the parent menu");
     no_caps(cx);
+    // A keyboard on a touch screen brings no caps into a menu either.
+    touch_device(cx, true);
+    draw(cx, &ws, (390., 844.));
+    no_caps(cx);
     // Drill into View: the parent rows are swapped out, never overlapped.
     ws.update(cx, |w, cx| {
         w.doc_sub = Some(DocSub::View);

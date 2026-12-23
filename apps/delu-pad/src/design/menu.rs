@@ -1474,6 +1474,7 @@ pub struct MenuItem {
     description: Option<SharedString>,
     extra: Vec<AnyElement>,
     shortcut: Option<SharedString>,
+    trailing: Option<SharedString>,
     checked: Option<bool>,
     switch: Option<bool>,
     submenu: bool,
@@ -1508,6 +1509,7 @@ impl MenuItem {
             description: None,
             extra: vec![],
             shortcut: None,
+            trailing: None,
             checked: None,
             switch: None,
             submenu: false,
@@ -1553,9 +1555,15 @@ impl MenuItem {
         self.description = Some(s.into());
         self
     }
-    /// A key hint at the end (`DropdownMenuShortcut`).
+    /// A key hint at the end (`DropdownMenuShortcut`). A touch screen draws none, keyboard or
+    /// not: callers need not ask.
     pub fn shortcut(mut self, s: impl Into<SharedString>) -> Self {
         self.shortcut = Some(s.into());
+        self
+    }
+    /// A count or a name at the end, in the key hint's place and type, on every screen.
+    pub fn trailing(mut self, s: impl Into<SharedString>) -> Self {
+        self.trailing = Some(s.into());
         self
     }
     /// One of a set of choices: a check at the end when on; when off, its room kept.
@@ -1663,6 +1671,12 @@ impl RenderOnce for MenuItem {
             color::accent()
         };
         let two_lines = self.description.is_some() || self.wrap;
+        // key hints are for a keyboard's screen: none on touch, in any menu
+        let shortcut = self
+            .shortcut
+            .clone()
+            .filter(|_| !crate::delu_mobile::touch_targets());
+        let end = self.trailing.clone().or(shortcut);
         let MenuItem {
             base,
             icon: ic,
@@ -1671,7 +1685,8 @@ impl RenderOnce for MenuItem {
             label: lab,
             description,
             extra,
-            shortcut,
+            shortcut: _,
+            trailing: _,
             checked,
             switch,
             submenu,
@@ -1769,7 +1784,7 @@ impl RenderOnce for MenuItem {
                     }
                 })
                 .children(extra)
-                .when_some(shortcut, |d, s| d.child(shortcut_text(s, caption)))
+                .when_some(end, |d, s| d.child(shortcut_text(s, caption)))
                 .when_some(checked, |d, on| {
                     d.child(
                         div()
