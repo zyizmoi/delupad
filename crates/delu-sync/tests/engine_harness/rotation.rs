@@ -17,6 +17,8 @@ use super::*;
 mod attacks;
 #[path = "removed_deletions.rs"]
 mod deletions;
+#[path = "removal_rule.rs"]
+mod rule;
 #[path = "signed_changes.rs"]
 mod signed;
 

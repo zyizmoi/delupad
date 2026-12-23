@@ -25,6 +25,8 @@ fn b64(bytes: &[u8]) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "engine_harness/real_server.rs"]
 mod real_server;
+#[path = "engine_harness/removal_views.rs"]
+mod removal_views;
 #[path = "engine_harness/rotation.rs"]
 mod rotation;
 #[path = "engine_harness/server_restore.rs"]
@@ -82,6 +84,8 @@ struct FakeServer {
     /// When set, requests go there over loopback instead: a real server
     /// over its data folder.
     real: Option<std::net::SocketAddr>,
+    /// A dishonest server: each device reads a change feed of its own.
+    views: Option<removal_views::Views>,
 }
 
 /// Deterministic xorshift RNG for tests (a cycling byte sequence repeats
@@ -204,6 +208,11 @@ impl HttpClient for FakeHttp {
                 hook(&mut guard.store);
             }
             let records_read = method == "GET" && path.contains("/epochs?");
+            let device = request
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("x-delu-device"))
+                .map_or_else(String::new, |(_, value)| value.clone());
             let hidden: Vec<String> = guard.hidden_rows.iter().map(ToString::to_string).collect();
             let method_is_listing = method == "GET" && path.ends_with("/devices");
             let FakeServer {
@@ -251,6 +260,12 @@ impl HttpClient for FakeHttp {
                 return Err(PortError::Io("the reply was lost".into()));
             }
             let mut body = response.body;
+            let FakeServer { store, views, .. } = &mut *guard;
+            if response.status == 200
+                && let Some(views) = views
+            {
+                body = views.page(store, &device, &path, body);
+            }
             if path.ends_with("/slot")
                 && let Some(lie) = shown_recovery
                 && let Ok(mut reply) = serde_json::from_slice::<serde_json::Value>(&body)
@@ -337,6 +352,7 @@ impl Harness {
             before_removal: None,
             after_records: None,
             real: None,
+            views: None,
         }));
         Self {
             http: FakeHttp {
