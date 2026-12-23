@@ -2282,18 +2282,22 @@ impl R<'_> {
                                 )
                             })
                             .child(
-                                header_btn("code-copy")
-                                    .child(icon("copy", 14., Theme::icon()))
-                                    .child(crate::settings::tr("复制", "Copy"))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            cx.stop_propagation();
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                text.clone(),
-                                            ));
-                                        }),
-                                    ),
+                                toolbar_action(
+                                    header_btn("code-copy"),
+                                    "copy",
+                                    14.,
+                                    crate::settings::tr("复制", "Copy"),
+                                    narrow,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            text.clone(),
+                                        ));
+                                    }),
+                                ),
                             ),
                     ),
             )
@@ -5088,18 +5092,22 @@ impl R<'_> {
                                 )
                             })
                             .child(
-                                header_btn("code-copy")
-                                    .child(icon("copy", 16., Theme::icon()))
-                                    .child(crate::settings::tr("复制", "Copy"))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            cx.stop_propagation();
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                text.clone(),
-                                            ));
-                                        }),
-                                    ),
+                                toolbar_action(
+                                    header_btn("code-copy"),
+                                    "copy",
+                                    16.,
+                                    crate::settings::tr("复制", "Copy"),
+                                    narrow,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            text.clone(),
+                                        ));
+                                    }),
+                                ),
                             ),
                     ),
             )

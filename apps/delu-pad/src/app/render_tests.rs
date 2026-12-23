@@ -4312,32 +4312,34 @@ fn a_narrow_diagram_block_keeps_its_toolbar_inside(cx: &mut TestAppContext) {
     // Both header styles; the second is the one the app starts with.
     for feishu in [false, true] {
         crate::settings::set_base(feishu);
-        draw(cx, &ws, (390., 844.));
-        let diagram = cx.debug_bounds("code-diagram").expect("the diagram");
-        for button in ["code-lang", "code-wrap", "code-view", "code-copy"] {
-            let bounds = cx.debug_bounds(button).expect(button);
+        for width in [360., 390.] {
+            draw(cx, &ws, (width, 844.));
+            let diagram = cx.debug_bounds("code-diagram").expect("the diagram");
+            for button in ["code-lang", "code-wrap", "code-view", "code-copy"] {
+                let bounds = cx.debug_bounds(button).expect(button);
+                assert!(
+                    bounds.right() <= diagram.right(),
+                    "{button} ends at {:?}, the block at {:?} ({width} wide, feishu {feishu})",
+                    bounds.right(),
+                    diagram.right()
+                );
+            }
+            let narrow = cx.debug_bounds("code-wrap").expect("wrap").size.width;
             assert!(
-                bounds.right() <= diagram.right(),
-                "{button} ends at {:?}, the block at {:?} (feishu {feishu})",
-                bounds.right(),
-                diagram.right()
+                narrow <= px(30.),
+                "the icon alone, not {narrow:?} ({width} wide, feishu {feishu})"
+            );
+            // "Code block", the name an unnamed block shows, takes about 70px.
+            let name = cx
+                .debug_bounds("code-caption")
+                .expect("the name")
+                .size
+                .width;
+            assert!(
+                name >= px(74.),
+                "the block's name keeps room, not {name:?} ({width} wide, feishu {feishu})"
             );
         }
-        let narrow = cx.debug_bounds("code-wrap").expect("wrap").size.width;
-        assert!(
-            narrow <= px(30.),
-            "the icon alone, not {narrow:?} (feishu {feishu})"
-        );
-        // "Code block", the name an unnamed block shows, takes about 70px.
-        let name = cx
-            .debug_bounds("code-caption")
-            .expect("the name")
-            .size
-            .width;
-        assert!(
-            name >= px(74.),
-            "the block's name keeps room, not {name:?} (feishu {feishu})"
-        );
 
         draw(cx, &ws, (1280., 844.));
         let wide = cx.debug_bounds("code-wrap").expect("wrap").size.width;
