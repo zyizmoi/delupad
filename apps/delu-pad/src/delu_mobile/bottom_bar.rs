@@ -8,8 +8,8 @@ use crate::window_frame::RoundWindow as _;
 use std::rc::Rc;
 
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, canvas, div, prelude::FluentBuilder, px,
+    App, AvailableSpace, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px, size,
 };
 
 use crate::delu_theme::{self as delu, Token};
@@ -50,53 +50,105 @@ pub(crate) fn pill_text(count: usize, word: &str, detached: usize) -> String {
 
 /// The design's phone frame: below it the dock gives up its marks before its words.
 const NARROW_BELOW: f32 = 390.;
-/// Below this the Check me pill shows its glyph alone (and the Delu mark goes),
-/// which keeps the label whole on a 320 px phone.
+/// Below this the Check me pill shows its glyph alone.
 const TIGHT_BELOW: f32 = 360.;
 /// At and above this width the Search pill carries its word; below it the pill is the
-/// 48 px icon circle (aria-labelled), so the notes pill keeps its whole label at 360 px
-/// even with the dock mic present (empty-states §6, review B1). The Search word is the
-/// first thing the dock gives up, never the notes label.
-const SEARCH_LABEL_MIN: f32 = 400.;
+/// 48 px icon circle (aria-labelled). The Search word is the first thing the dock gives up,
+/// never the notes label: under 430 it left a phone's pill too little for "4 comments".
+const SEARCH_LABEL_MIN: f32 = 430.;
 
-/// The notes pill's label at this width. Below 360 the state word gives
-/// way, then the word "comments" too: the number alone stands (with no
-/// comments, "Delu"). At 390 and 360: "9 comments · will read" whole. A detached count outranks the
-/// state word where the pill is narrow: "4 · 1 detached" whole at 390,
-/// where the full text would ellipsize the very segment that says the
-/// sheet's last group is waiting. The everything-off word is long
-/// ("nothing switched on"): below 430 it shortens to "all off" with the
-/// count, whole at every width; the full sentence stands on the top
-/// bar's status tap, one tap away.
-pub(crate) fn dock_label(count: usize, word: &str, detached: usize, width: f32) -> String {
-    let all_off = || {
-        if count == 0 {
-            "all off".to_owned()
-        } else {
-            format!("{count} \u{b7} all off")
-        }
-    };
-    if width >= TIGHT_BELOW {
-        if word == "nothing switched on" && width < 430. {
-            all_off()
-        } else if detached > 0 && width < 430. {
-            // No number at zero: the pill names Delu instead.
-            if count == 0 {
-                pill_text(0, "", detached)
-            } else {
-                format!("{count} \u{b7} {detached} detached")
-            }
-        } else {
-            pill_text(count, word, detached)
-        }
-    } else if word == "nothing switched on" {
-        all_off()
-    } else if count == 0 {
-        // No number at zero, at any width.
+/// What the notes pill can say beside Delu's face, longest first. The pill shows the first
+/// that fits whole, never a cut word; the last is the number alone ("Delu" with no comments).
+/// The state word outlasts "comments", so a check is seen to run and to end; a detached count
+/// outranks it, and the everything-off word ("nothing switched on") shortens to "all off".
+pub(crate) fn dock_labels(count: usize, word: &str, detached: usize) -> Vec<String> {
+    let number = if count == 0 {
         "Delu".to_owned()
     } else {
         count.to_string()
+    };
+    let mut labels = vec![pill_text(count, word, detached)];
+    if detached > 0 && count > 0 && word != "nothing switched on" {
+        labels.push(pill_text(count, "", detached));
+        labels.push(format!("{count} \u{b7} {detached} detached"));
     }
+    if !word.is_empty() {
+        let word = if word == "nothing switched on" {
+            "all off"
+        } else {
+            word
+        };
+        // with no comments the face already says Delu
+        labels.push(if count == 0 {
+            word.to_owned()
+        } else {
+            format!("{count} \u{b7} {word}")
+        });
+    }
+    labels.push(pill_text(count, "", 0));
+    labels.push(number);
+    labels.dedup();
+    labels
+}
+
+/// Delu's face and the first of `labels` that fits whole in the room the dock leaves the pill.
+/// The room is only known at layout, so the words are chosen there.
+fn pill_words(face: &'static str, width: f32, labels: Vec<String>) -> impl IntoElement {
+    let narrow = width < NARROW_BELOW;
+    let words = move |label: String, height: Pixels| {
+        div()
+            .h(height)
+            .flex()
+            .items_center()
+            .gap(px(if narrow { 8. } else { 4. }))
+            .font_family(crate::theme::UI_FONT)
+            .text_size(px(14.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(delu::color(Token::Ink))
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .flex_none()
+                    .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-mark".into()))
+                    .child(crate::design::icon(
+                        face,
+                        if narrow { 18. } else { 16. },
+                        delu::color(Token::Ink),
+                    )),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-label".into()))
+                    .child(label),
+            )
+            .into_any_element()
+    };
+    canvas(
+        move |bounds, window, cx| {
+            let space = size(
+                AvailableSpace::MaxContent,
+                AvailableSpace::Definite(bounds.size.height),
+            );
+            let last = labels.len().saturating_sub(1);
+            for (i, label) in labels.into_iter().enumerate() {
+                let mut el = words(label, bounds.size.height);
+                if el.layout_as_root(space, window, cx).width <= bounds.size.width || i == last {
+                    el.prepaint_at(bounds.origin, window, cx);
+                    return Some(el);
+                }
+            }
+            None
+        },
+        |_, el, window, cx| {
+            if let Some(mut el) = el {
+                el.paint(window, cx);
+            }
+        },
+    )
+    .flex_1()
+    .min_w_0()
+    .h_full()
 }
 
 /// The width the dock lays out for: the window's, less what the system's text size takes. The
@@ -240,7 +292,12 @@ pub(crate) fn phone_bottom_bar(
     let review = a.review;
     let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
-    let label = dock_label(count, word, detached, width);
+    let labels = dock_labels(count, word, detached);
+    let spoken = if review {
+        "Delu needs your permission. Review".to_owned()
+    } else {
+        pill_text(count, word, detached)
+    };
     div()
         .w_full()
         .flex_none()
@@ -274,41 +331,16 @@ pub(crate) fn phone_bottom_bar(
                 .gap(px(if width >= NARROW_BELOW { 4. } else { 8. }))
                 .pl(px(if width >= NARROW_BELOW { 8. } else { 10. }))
                 .pr(px(if width >= NARROW_BELOW { 4. } else { 10. }))
-                .text_size(px(14.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(delu::color(Token::Ink))
-                .whitespace_nowrap()
                 .cursor_pointer()
                 .role(gpui::Role::Button)
-                .when(review, |d| {
-                    d.aria_label("Delu needs your permission. Review")
-                })
+                .aria_label(spoken)
                 .when_some(pill_focus, |d, f| d.track_focus(f))
                 .focus_visible(|s| {
                     s.border_2()
                         .border_color(crate::design::color::focus_ring())
                 })
                 .on_click(move |_, w, cx| n(w, cx))
-                .when(width >= TIGHT_BELOW, |d| {
-                    d.child(
-                        div()
-                            .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-mark".into()))
-                            .child(crate::design::icon(
-                                delu_mark,
-                                if width >= NARROW_BELOW { 16. } else { 18. },
-                                delu::color(Token::Ink),
-                            )),
-                    )
-                })
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-label".into()))
-                        .child(label),
-                ),
+                .child(pill_words(delu_mark, width, labels)),
         )
         // The New note pen (§11.3): a plain 48 px circle between the notes pill
         // and Check me -- one tap from any open note, never the pear accent. The
@@ -446,34 +478,39 @@ mod tests {
     }
 
     #[test]
-    fn the_all_off_word_shortens_only_where_the_pill_is_narrow() {
-        // Wide: the whole plain phrase stands.
+    fn the_pills_words_shorten_whole_never_cut() {
         assert_eq!(
-            dock_label(0, "nothing switched on", 0, 1440.),
-            "Delu \u{b7} nothing switched on"
+            dock_labels(4, "reading", 0),
+            [
+                "4 comments \u{b7} reading",
+                "4 \u{b7} reading",
+                "4 comments",
+                "4"
+            ]
+        );
+        assert_eq!(dock_labels(4, "", 0), ["4 comments", "4"]);
+        assert_eq!(
+            dock_labels(0, "nothing new", 0),
+            ["Delu \u{b7} nothing new", "nothing new", "Delu"]
+        );
+        assert_eq!(dock_labels(0, "", 0), ["Delu"]);
+        assert_eq!(
+            dock_labels(3, "nothing switched on", 0),
+            [
+                "3 comments \u{b7} nothing switched on",
+                "3 \u{b7} all off",
+                "3 comments",
+                "3"
+            ]
         );
         assert_eq!(
-            dock_label(3, "nothing switched on", 0, 430.),
-            "3 comments \u{b7} nothing switched on"
-        );
-        // Phone widths: "all off" whole, never ellipsized mid-phrase.
-        assert_eq!(dock_label(0, "nothing switched on", 0, 390.), "all off");
-        assert_eq!(
-            dock_label(3, "nothing switched on", 0, 390.),
-            "3 \u{b7} all off"
-        );
-        assert_eq!(dock_label(0, "nothing switched on", 0, 320.), "all off");
-        assert_eq!(
-            dock_label(3, "nothing switched on", 0, 320.),
-            "3 \u{b7} all off"
-        );
-        // Other words keep today's narrowing (count alone below 360).
-        assert_eq!(dock_label(3, "will read", 0, 320.), "3");
-        assert_eq!(dock_label(0, "will read", 0, 320.), "Delu");
-        assert_eq!(dock_label(0, "", 1, 390.), "Delu \u{b7} 1 detached");
-        assert_eq!(
-            dock_label(3, "couldn't place it", 0, 430.),
-            "3 comments \u{b7} couldn't place it"
+            dock_labels(4, "", 1),
+            [
+                "4 comments \u{b7} 1 detached",
+                "4 \u{b7} 1 detached",
+                "4 comments",
+                "4"
+            ]
         );
     }
 

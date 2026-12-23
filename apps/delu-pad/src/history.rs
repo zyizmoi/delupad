@@ -638,6 +638,7 @@ impl Workspace {
         self.drop_restore_undo(cx);
         // Old versions take the page: the note is left, and its comment field with it.
         self.reader_submit_editing(cx);
+        self.finish_title(cx);
         self.flush(cx);
         let versions = self.store.versions(id);
         let delta = version_line_deltas(&self.store, id, &versions);

@@ -13,6 +13,7 @@
 
 use super::scrollbar::OVERDRAW;
 use gpui::*;
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -179,6 +180,28 @@ impl PageState {
                 item_ix: top.item_ix - range.len() + count,
                 offset_in_item: top.offset_in_item,
             });
+        }
+    }
+
+    /// [`Self::splice`] for rows told apart by key, equal keys looking the same: a new row that
+    /// reads like one of those replaced keeps its measured height. Rows that only changed
+    /// places are then never measured again off screen, however far they went.
+    pub fn splice_keyed(&self, range: std::ops::Range<usize>, old: &[u64], new: &[u64]) {
+        let known: FxHashMap<u64, Pixels> = {
+            let state = self.0.borrow();
+            range
+                .clone()
+                .zip(old)
+                .filter_map(|(ix, key)| Some((*key, state.known(ix)?)))
+                .collect()
+        };
+        let start = range.start.min(self.item_count());
+        self.splice(range, new.len());
+        let state = &mut *self.0.borrow_mut();
+        for (i, key) in new.iter().enumerate() {
+            if let Some(height) = known.get(key) {
+                state.set_height(start + i, Some(*height));
+            }
         }
     }
 

@@ -4,8 +4,10 @@
 use super::core::{self, Pos, TITLE, Unit};
 use super::drag::{Flow, Shift};
 use super::text::{RichTextElement, SharedLayoutCache, TextSpec};
+use super::text_drag::HeldInk;
 use super::view::ClashGroup;
 use super::view::{BoundsMap, Editor, LabelWhich, Menu};
+use crate::design::motion;
 use crate::editor_theme::{self as theme, Theme, craft};
 use crate::editor_ui::{TipExt, icon};
 use crate::model::*;
@@ -84,6 +86,45 @@ pub(super) fn block_at_path(doc: &crate::model::Document, path: &[usize]) -> Opt
     id
 }
 
+/// How strong a paragraph stays that 专注模式 is not on (design: .4).
+const FOCUS_INK: f32 = 0.4;
+
+/// The page's paper over a row, at `alpha`. `clear` leaves those bytes of a block bare,
+/// line by line where this frame laid them out.
+fn veil(alpha: f32, clear: Option<(BlockId, Range<usize>)>, cache: SharedLayoutCache) -> Div {
+    let paper = Theme::bg_body().opacity(alpha);
+    let over = div()
+        .absolute()
+        .inset_0()
+        .debug_selector(|| "paragraph-fog".into());
+    let Some((id, words)) = clear else {
+        return over.bg(paper);
+    };
+    let paint = move |row: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let lines = cache
+            .borrow()
+            .get(&id)
+            .map(|l| l.rects_for(words.clone()))
+            .unwrap_or_default();
+        let mut cover = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
+            if right > left && bottom > top {
+                let area = Bounds::from_corners(point(left, top), point(right, bottom));
+                window.paint_quad(fill(area, paper));
+            }
+        };
+        let mut y = row.top();
+        for line in lines {
+            let (top, bottom) = (line.top().max(y), line.bottom().min(row.bottom()));
+            cover(row.left(), y, row.right(), top);
+            cover(row.left(), top, line.left(), bottom);
+            cover(line.right(), top, row.right(), bottom);
+            y = bottom.max(y);
+        }
+        cover(row.left(), y, row.right(), row.bottom());
+    };
+    over.child(canvas(|_, _, _| (), paint).size_full())
+}
+
 /// What to bring into view once the frame is laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Reveal {
@@ -118,6 +159,19 @@ thread_local! {
     /// (a table cell, a quote's, a list item's or a callout's text) must read its page row's
     /// shift, never a lookup of its own.
     static SPEC_SHIFTS: RefCell<HashMap<BlockId, f32>> = RefCell::new(HashMap::new());
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Every row built since the last take: its block, how much of its ink is taken (0 is
+    /// full) and whether some held words are left clear of that.
+    static ROW_INK: RefCell<Vec<(BlockId, f32, bool)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Tests: the rows built since the last call, in the order they were built.
+#[cfg(test)]
+pub(crate) fn take_row_ink() -> Vec<(BlockId, f32, bool)> {
+    ROW_INK.with(|m| std::mem::take(&mut *m.borrow_mut()))
 }
 
 /// Tests: the row shifts the last paint gave each block.
@@ -429,6 +483,56 @@ impl Editor {
         Some((px(left), px(top), px(16. + pad), px(16.), el))
     }
 
+    /// A toggle's chevron, where a callout's glyph sits: a button that says whether the toggle
+    /// is open. It changes the view only; the file keeps the toggle's own sign.
+    fn toggle_chevron(&self, b: &Block, top: Pixels, cx: &mut Context<Editor>) -> AnyElement {
+        let folded = b.is_folded();
+        let id = b.id;
+        let turn = if folded {
+            0.
+        } else {
+            std::f32::consts::FRAC_PI_2
+        };
+        div()
+            .id(("toggle", id.0))
+            .debug_selector(|| "toggle-chevron".into())
+            .role(Role::Button)
+            .aria_label("Toggle")
+            .aria_expanded(!folded)
+            .flex_none()
+            .size(px(24.))
+            .mt(top)
+            .rounded(px(4.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_default()
+            .hover(|s| s.bg(Theme::fill_hover()))
+            .when(crate::delu_mobile::touch_targets(), |d| {
+                d.min_hit_area(size(px(44.), px(44.)))
+            })
+            .child(
+                crate::design::icon("delu-tri", 16., Theme::icon())
+                    .with_transformation(Transformation::rotate(radians(turn))),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |e, _, window, cx| {
+                    cx.stop_propagation();
+                    let selection = (e.core.sel, e.core.block_sel);
+                    e.core.toggle_callout(id);
+                    e.keep_read_only_fold();
+                    if selection == (e.core.sel, e.core.block_sel) {
+                        e.changed_preserving_viewport(window, cx);
+                    } else {
+                        // A caret folded away left for the toggle itself.
+                        e.changed(window, cx);
+                    }
+                }),
+            )
+            .into_any_element()
+    }
+
     /// The parent's `Shift` element moves a block by the live spring value,
     /// not its settled target. Unbend exactly that value in the layout cache.
     pub(super) fn spec_for_block(&self, b: &Block, env: Env) -> TextSpec {
@@ -539,6 +643,26 @@ impl Editor {
             (Theme::block_selected(), 6.)
         }
     }
+}
+
+/// What a callout shows inside: all of it, or for a folded toggle its first line alone.
+fn shown_in_callout(b: &Block) -> std::borrow::Cow<'_, [Block]> {
+    use std::borrow::Cow;
+    let Some(first) = b
+        .children
+        .first()
+        .filter(|_| b.is_toggle() && b.is_folded())
+    else {
+        return Cow::Borrowed(&b.children);
+    };
+    if first.children.is_empty() {
+        return Cow::Borrowed(&b.children[..1]);
+    }
+    let mut line = first.clone();
+    if line.kind.has_text() {
+        line.children.clear();
+    }
+    Cow::Owned(vec![line])
 }
 
 /// Text, heading and list blocks whose children are drawn as separate rows.
@@ -1547,38 +1671,45 @@ impl R<'_> {
                     })
                     .when(!menu_on && !selected, |d| d.bg(bgc))
                     .when(menu_on, |d| d.child(outer_ring(Theme::code_hover_ring())))
-                    .child(
-                        div()
-                            .id(("callout-emoji", id.0))
-                            .flex_none()
-                            .size(px(24.))
-                            .mt(px((super::emoji_picker::callout_emoji_height(
-                                b.children.first().map(|c| &c.kind),
-                            ) - 24.)
-                                / 2.))
-                            .rounded(px(4.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(20.))
-                            .line_height(px(24.))
-                            .cursor_default()
-                            .hover(|s| s.bg(Theme::fill_hover()))
-                            .tip_above(crate::settings::text("点击更换图标"), None)
-                            .child(emoji.clone())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |e, _, _, cx| {
-                                    cx.stop_propagation();
-                                    e.toggle_emoji_picker(
-                                        super::emoji_picker::EmojiTarget::Callout(id),
-                                        cx,
-                                    );
-                                }),
-                            ),
-                    )
+                    .when(b.is_toggle(), |d| {
+                        let first = b.children.first().map(|c| &c.kind);
+                        let top = (super::emoji_picker::callout_emoji_height(first) - 24.) / 2.;
+                        d.child(self.ed.toggle_chevron(b, px(top), cx))
+                    })
+                    .when(!b.is_toggle(), |d| {
+                        d.child(
+                            div()
+                                .id(("callout-emoji", id.0))
+                                .flex_none()
+                                .size(px(24.))
+                                .mt(px((super::emoji_picker::callout_emoji_height(
+                                    b.children.first().map(|c| &c.kind),
+                                ) - 24.)
+                                    / 2.))
+                                .rounded(px(4.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(20.))
+                                .line_height(px(24.))
+                                .cursor_default()
+                                .hover(|s| s.bg(Theme::fill_hover()))
+                                .tip_above(crate::settings::text("点击更换图标"), None)
+                                .child(emoji.clone())
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |e, _, _, cx| {
+                                        cx.stop_propagation();
+                                        e.toggle_emoji_picker(
+                                            super::emoji_picker::EmojiTarget::Callout(id),
+                                            cx,
+                                        );
+                                    }),
+                                ),
+                        )
+                    })
                     .child(div().flex_1().min_w_0().ml(px(10.)).child(self.blocks(
-                        &b.children,
+                        &shown_in_callout(b),
                         Env {
                             color: tc,
                             in_callout: true,
@@ -2606,7 +2737,9 @@ impl Editor {
                 });
             }
         }
-        self.sync_lit(window);
+        // A row number means something in one picture only, so nothing fades from one to
+        // another; while a run is held the ink goes by block ([`Self::held_ink`]).
+        self.sync_lit(swapped || self.text_drag_is_moving(), window);
         let generation = self.core.generation;
         let _s = crate::devtools::span("editor: units");
         let (units, eqnos) = match self.frame.generation == Some(generation) {
@@ -2813,7 +2946,8 @@ impl Editor {
                 let from = pre.saturating_sub(1);
                 (from, y - self.page.row_top(from))
             });
-            self.page.splice(range.clone(), count);
+            self.page
+                .splice_keyed(range.clone(), &old[range.clone()], &keys[pre..pre + count]);
             if let Some((from, down)) = held_at {
                 // A held run never starts above the page.
                 let keep = match items.get(run.start) {
@@ -2976,6 +3110,18 @@ impl Editor {
             bounds: self.block_bounds.clone(),
             ghost: false,
         };
+        let shown = match &item {
+            Item::Block { path, .. } => block_at_path(&r.ed.core.doc, path),
+            _ => None,
+        };
+        let held = shown.and_then(|id| Some((id, r.ed.held_ink(id)?)));
+        // 专注模式 fades every paragraph but the caret's; while a run is held, every
+        // paragraph the held ink leaves dim.
+        let faded = r.ed.focus_mode
+            && match &held {
+                None => shown != Some(r.ed.core.sel.head.block),
+                Some((_, ink)) => *ink == HeldInk::Dim,
+            };
         let content = match item {
             Item::Header => {
                 // The page title above the document body.
@@ -3113,10 +3259,7 @@ impl Editor {
                     .pl(px(25. * depth as f32))
                     .when(dimmed, |d| d.opacity(0.))
                     // focus mode: the paragraph the caret is in stays at full strength (design: .4 for the rest)
-                    .when(
-                        self.focus_mode && !dimmed && self.core.sel.head.block != b.id,
-                        |d| d.opacity(0.4),
-                    )
+                    .when(faded && !dimmed, |d| d.opacity(FOCUS_INK))
                     .children(bgs.into_iter().map(|(d, fill)| {
                         div()
                             .absolute()
@@ -3161,22 +3304,36 @@ impl Editor {
         };
         let targets = r.targets.into_inner();
         self.handle_targets.extend(targets);
-        // W3: the paper fog over the paragraphs the caret is not in.
-        let fog = self.item_fog(ix);
+        // W3: the paper fog over the paragraphs the caret is not in. While a run is held the
+        // ink goes by the held ink, and a paragraph the held words are in is veiled around them.
+        let (veiled, clear) = match held {
+            None => (self.item_fog(ix), None),
+            Some((_, HeldInk::Full)) => (0., None),
+            Some((id, ink)) => {
+                let fog = self.lit.map_or(0., |_| motion::FOG_ALPHA);
+                match ink {
+                    HeldInk::Around(words) => {
+                        let focus = if self.focus_mode { FOCUS_INK } else { 1. };
+                        (1. - (1. - fog) * focus, Some((id, words)))
+                    }
+                    _ => (fog, None),
+                }
+            }
+        };
+        #[cfg(test)]
+        if let Some(id) = shown {
+            let fade = if faded { 1. - FOCUS_INK } else { 0. };
+            let veil = 1. - (1. - veiled) * (1. - fade);
+            ROW_INK.with(|m| m.borrow_mut().push((id, veil, clear.is_some())));
+        }
         let padded = div()
             .relative()
             .w_full()
             .pl(px(self.layout.ml))
             .pr(px(self.layout.mr))
             .child(content)
-            .when(fog > 0., |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .bg(Theme::bg_body().opacity(fog))
-                        .debug_selector(|| "paragraph-fog".into()),
-                )
+            .when(veiled > 0., |d| {
+                d.child(veil(veiled, clear, self.cache.clone()))
             });
         padded.into_any_element()
     }
@@ -3327,12 +3484,12 @@ impl Editor {
 
     /// Follows the selection to the rows 段落聚焦 keeps clear (before the list
     /// draws). Turning it on or off eases too: off is every row at full ink.
-    fn sync_lit(&mut self, window: &mut Window) {
+    fn sync_lit(&mut self, snap: bool, window: &mut Window) {
         const ALL: (usize, usize) = (0, usize::MAX);
         let (to, from) = (self.lit_rows().unwrap_or(ALL), self.lit.unwrap_or(ALL));
-        if to != from {
-            self.lit_fade =
-                crate::design::motion::playful().then(|| (from, crate::design::motion::now()));
+        if to != from || snap {
+            self.lit_fade = (!snap && crate::design::motion::playful())
+                .then(|| (from, crate::design::motion::now()));
             self.lit = Some(to);
         }
         if let Some((_, t0)) = self.lit_fade {
@@ -4421,39 +4578,46 @@ impl R<'_> {
                     })
                     .when(!menu_on && !selected, |d| d.bg(bgc))
                     .when(menu_on, |d| d.child(outer_ring(Theme::code_hover_ring())))
-                    .child(
-                        div()
-                            .id(("callout-emoji", id.0))
-                            .flex_none()
-                            .size(px(24.))
-                            .mt(px((super::emoji_picker::callout_emoji_height(
-                                b.children.first().map(|c| &c.kind),
-                            ) - 24.)
-                                / 2.))
-                            .rounded(px(4.))
-                            .when(plain, |d| d.bg(crate::theme::Theme::callout_glyph()))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(20.))
-                            .line_height(px(24.))
-                            .cursor_default()
-                            .hover(|s| s.bg(Theme::fill_hover()))
-                            .tip_above(crate::settings::text("点击更换图标"), None)
-                            .child(SharedString::from(emoji.clone()))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |e, _, _, cx| {
-                                    cx.stop_propagation();
-                                    e.toggle_emoji_picker(
-                                        super::emoji_picker::EmojiTarget::Callout(id),
-                                        cx,
-                                    );
-                                }),
-                            ),
-                    )
+                    .when(b.is_toggle(), |d| {
+                        let first = b.children.first().map(|c| &c.kind);
+                        let top = (super::emoji_picker::callout_emoji_height(first) - 24.) / 2.;
+                        d.child(self.ed.toggle_chevron(b, px(top), cx))
+                    })
+                    .when(!b.is_toggle(), |d| {
+                        d.child(
+                            div()
+                                .id(("callout-emoji", id.0))
+                                .flex_none()
+                                .size(px(24.))
+                                .mt(px((super::emoji_picker::callout_emoji_height(
+                                    b.children.first().map(|c| &c.kind),
+                                ) - 24.)
+                                    / 2.))
+                                .rounded(px(4.))
+                                .when(plain, |d| d.bg(crate::theme::Theme::callout_glyph()))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(20.))
+                                .line_height(px(24.))
+                                .cursor_default()
+                                .hover(|s| s.bg(Theme::fill_hover()))
+                                .tip_above(crate::settings::text("点击更换图标"), None)
+                                .child(SharedString::from(emoji.clone()))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |e, _, _, cx| {
+                                        cx.stop_propagation();
+                                        e.toggle_emoji_picker(
+                                            super::emoji_picker::EmojiTarget::Callout(id),
+                                            cx,
+                                        );
+                                    }),
+                                ),
+                        )
+                    })
                     .child(div().flex_1().min_w_0().ml(px(12.)).child(self.blocks(
-                        &b.children,
+                        &shown_in_callout(b),
                         Env {
                             color: tc,
                             in_callout: true,
