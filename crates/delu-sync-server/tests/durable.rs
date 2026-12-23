@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use delu_crypt::{
-    BlobId, VaultId, b64_encode, canonical_request, device_fingerprint_text, generate_signing_key,
-    nonce_text, sign_request, signing_public_bytes,
+    BlobId, Kind, VaultId, b64_encode, canonical_request, device_fingerprint_text,
+    generate_signing_key, nonce_text, seal, sign_request, signing_public_bytes,
 };
 use delu_ports::SequenceRandomSource;
 use delu_sync_server::disk::{DataDir, DataError, Secret};
@@ -118,6 +118,16 @@ fn blob_bytes(id: u32, len: usize) -> Vec<u8> {
         .collect();
     out[1] = 1; // a data object
     out
+}
+
+/// The path and bytes of a snapshot manifest sealed for key epoch 2: at
+/// epoch 1, a root the server holds back.
+fn root_blob(id: u8) -> (String, Vec<u8>) {
+    let blob = BlobId::from_bytes([id; 16]);
+    let mut rng = SequenceRandomSource::new(vec![id; 24]);
+    let kind = Kind::SnapshotManifest;
+    let sealed = seal(&mut rng, &[3; 32], kind, 2, vault(), blob, &[id; 100]).unwrap();
+    (path(&format!("/blobs/{blob}")), sealed)
 }
 
 fn json(response: &Response) -> serde_json::Value {
@@ -574,12 +584,16 @@ fn a_removal_cut_off_partway_changes_nothing() {
     };
     // The record is the last thing written, after the device is dropped.
     sql("CREATE TRIGGER cut BEFORE INSERT ON key_records BEGIN SELECT RAISE(ABORT, 'cut'); END");
+    let (root, sealed) = root_blob(2);
+    let put = owner.signed("PUT", &root, &sealed, NOW);
+    assert_eq!(ask(&mut data, put, NOW).status, 201);
     let body = serde_json::json!({
         "epoch": 2,
         "remove": [second.fingerprint()],
         "keep": [owner.fingerprint()],
         "after": 0,
         "record": b64_encode(&[9; 40]),
+        "root": root.rsplit('/').next(),
     })
     .to_string();
     let cut = owner.signed("POST", &path("/epochs"), body.as_bytes(), NOW);
@@ -598,9 +612,58 @@ fn a_removal_cut_off_partway_changes_nothing() {
     let reply = ask(&mut data, still, NOW);
     assert_eq!(reply.status, 200, "still enrolled");
     assert_eq!(json(&reply)["epoch"], 1);
+    assert_eq!(json(&reply)["changes"], serde_json::json!([]));
+    let read = owner.signed("GET", &root, b"", NOW);
+    assert_eq!(ask(&mut data, read, NOW).status, 404, "still held back");
     sql("DROP TRIGGER cut");
     let again = owner.signed("POST", &path("/epochs"), body.as_bytes(), NOW);
     assert_eq!(ask(&mut data, again, NOW).status, 201);
+    let read = owner.signed("GET", &root, b"", NOW);
+    let reply = ask(&mut data, read, NOW);
+    assert_eq!((reply.status, reply.body), (200, sealed));
+}
+
+/// A root that is replaced, or passed over by another device's removal, takes
+/// its file with it: nothing held back piles up.
+#[test]
+fn a_dropped_root_leaves_no_file() {
+    let (_folder, folder) = scratch();
+    let mut owner = Device::new(1);
+    let mut second = Device::new(2);
+    let mut data = created(&folder, &mut owner);
+    let keys = second.keys().to_string();
+    let enrol = owner.signed("POST", &path("/devices"), keys.as_bytes(), NOW);
+    assert_eq!(ask(&mut data, enrol, NOW).status, 201);
+    let on_disk = |route: &str| {
+        folder
+            .join("vaults")
+            .join(vault().to_string())
+            .join("blobs")
+            .join(route.rsplit('/').next().unwrap())
+            .exists()
+    };
+    let [first, next, other] = [1, 2, 3].map(root_blob);
+    for (device, (route, sealed)) in [(&mut owner, &first), (&mut second, &other)] {
+        let put = device.signed("PUT", route, sealed, NOW);
+        assert_eq!(ask(&mut data, put, NOW).status, 201);
+        assert!(on_disk(route));
+    }
+    let put = owner.signed("PUT", &next.0, &next.1, NOW);
+    assert_eq!(ask(&mut data, put, NOW).status, 201);
+    assert!(!on_disk(&first.0), "replaced");
+    let body = serde_json::json!({
+        "epoch": 2,
+        "remove": [second.fingerprint()],
+        "keep": [owner.fingerprint()],
+        "after": 0,
+        "record": b64_encode(&[9; 40]),
+        "root": next.0.rsplit('/').next(),
+    })
+    .to_string();
+    let removal = owner.signed("POST", &path("/epochs"), body.as_bytes(), NOW);
+    assert_eq!(ask(&mut data, removal, NOW).status, 201);
+    assert!(!on_disk(&other.0), "passed over");
+    assert!(on_disk(&next.0));
 }
 
 #[test]
