@@ -143,117 +143,12 @@ const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
 /// A phone, a tablet and a desktop window.
 const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
 
-thread_local! {
-    /// Recent fixture libraries this thread made (A16-04): test threads are reused, so
-    /// older ones are removed here instead of accumulating one per test. A test may
-    /// hold several libraries at once (two top-level folders), so only dirs beyond
-    /// the most recent few go — deleting the previous dir broke those tests.
-    static PREVIOUS_TEST_DIRS: std::cell::RefCell<Vec<std::path::PathBuf>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Remember a just-created fixture library on this thread, removing only the
-/// oldest retained ones (A16-04). Only this thread's earlier dirs go: other
-/// threads and other test processes keep theirs.
-fn track_test_dir(dir: &std::path::Path) {
-    PREVIOUS_TEST_DIRS.with(|p| {
-        let mut p = p.borrow_mut();
-        p.push(dir.to_path_buf());
-        while p.len() > 8 {
-            let old = p.remove(0);
-            // A folder a test froze and a panic left frozen cannot be
-            // removed (its dirs refuse the unlink); the error was swallowed
-            // and the path dropped from this list, so it stayed in the
-            // shared temp dir forever and once blocked deleting a whole
-            // worktree. Make it writable first (PermGuard below keeps new
-            // freezes from needing this).
-            make_removable(&old);
-            let _ = std::fs::remove_dir_all(old);
-        }
-    });
-}
-
-/// Owner-writable again, recursively, so `remove_dir_all` can take the tree.
-/// Never follows a link: a symlinked entry is left alone entirely (its
-/// target may be a folder outside the test tree; `remove_dir_all` takes
-/// the link itself without following, which is all that is wanted).
-fn make_removable(dir: &std::path::Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let Ok(meta) = std::fs::symlink_metadata(dir) else {
-            return;
-        };
-        if meta.file_type().is_symlink() {
-            return;
-        }
-        let add = if meta.is_dir() { 0o700 } else { 0o200 };
-        let _ = std::fs::set_permissions(
-            dir,
-            std::fs::Permissions::from_mode(meta.permissions().mode() | add),
-        );
-        if meta.is_dir()
-            && let Ok(entries) = std::fs::read_dir(dir)
-        {
-            for entry in entries.flatten() {
-                make_removable(&entry.path());
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
-}
-
-#[cfg(unix)]
-mod make_removable_tests {
-    use std::os::unix::fs::PermissionsExt;
-
-    /// M2: a symlinked folder inside the tree being made removable keeps
-    /// its target's permissions untouched (the link itself is all
-    /// `remove_dir_all` takes, and it does not follow).
-    #[test]
-    fn make_removable_never_follows_a_symlink() {
-        let base =
-            std::env::temp_dir().join(format!("delu-make-removable-test-{}", std::process::id()));
-        let victim = base.join("victim");
-        let tree = base.join("tree");
-        std::fs::create_dir_all(victim.join("sub")).expect("victim tree");
-        std::fs::write(victim.join("sub/file.txt"), "x").expect("victim file");
-        std::fs::create_dir_all(&tree).expect("tree");
-        std::os::unix::fs::symlink(&victim, tree.join("link")).expect("the link");
-        for p in [&victim, &victim.join("sub")] {
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o500))
-                .expect("victim dir frozen");
-        }
-        std::fs::set_permissions(
-            victim.join("sub/file.txt"),
-            std::fs::Permissions::from_mode(0o400),
-        )
-        .expect("victim file frozen");
-        super::make_removable(&tree);
-        for (p, mode) in [
-            (&victim, 0o500),
-            (&victim.join("sub"), 0o500),
-            (&victim.join("sub/file.txt"), 0o400),
-        ] {
-            let got = std::fs::metadata(p)
-                .expect("victim still there")
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(got, mode, "{p:?} keeps its mode through the link");
-        }
-        super::make_removable(&base);
-        std::fs::remove_dir_all(&base).expect("the tree removes");
-    }
-}
-
 /// Permissions remembered and put back on drop, panic included. Unix only: Windows has no mode
 /// bits and a read-only folder there still takes new files, so the tests that need a refused write
 /// are `cfg(unix)`. Declare it
 /// before freezing (and before anything that might panic), so the restore
 /// runs when the test ends or unwinds, ahead of the temporary library's
-/// removal above: a frozen folder left behind blocks deleting its tree.
+/// removal (`delu_doc::test_dir`): a frozen folder left behind blocks deleting its tree.
 #[cfg(unix)]
 pub(crate) struct PermGuard {
     saved: Vec<(std::path::PathBuf, std::fs::Permissions)>,
@@ -943,10 +838,7 @@ fn open_files_prepared<'a>(
     prepare: impl FnOnce(&mut gpui::App),
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     crate::test_state::fresh(cx);
-    let dir =
-        std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).expect("temp library");
-    track_test_dir(&dir);
+    let dir = delu_doc::test_dir::test_dir("delu-voice-test");
     for (name, text) in files {
         // a name that starts with a dot is a library file as it is (`.delu/folder-order`)
         let path = if name.starts_with('.') || name.ends_with(".xml") {
@@ -1036,10 +928,9 @@ fn open_in_subfolder_root<'a>(
 ) {
     crate::test_state::fresh(cx);
     // The top folder's name is the crumb's; the parent keeps parallel tests apart.
-    let parent = std::env::temp_dir().join(format!("delu-bar-{}", uuid::Uuid::new_v4().simple()));
+    let parent = delu_doc::test_dir::test_dir("delu-bar");
     let dir = parent.join(root);
     std::fs::create_dir_all(dir.join("Essays")).expect("temp library");
-    track_test_dir(&parent);
     // the title is the file's name in this library (a note's Markdown keeps no title in front
     // matter), so a long title means a long file name, as the demo library's fixture has
     std::fs::write(
@@ -1587,10 +1478,7 @@ fn open_bytes_with<'a>(
     open_first: bool,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     crate::test_state::fresh(cx);
-    let dir =
-        std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).expect("temp library");
-    track_test_dir(&dir);
+    let dir = delu_doc::test_dir::test_dir("delu-voice-test");
     for (name, bytes) in files {
         let path = dir.join(name);
         if let Some(parent) = path.parent() {

@@ -65,7 +65,7 @@ fn about_update_offscreen() {
     };
     let out = std::path::PathBuf::from(out);
     std::fs::create_dir_all(&out).expect("the shots folder");
-    let lib = std::env::temp_dir().join(format!("delu-about-shots-{}", std::process::id()));
+    let lib = delu_doc::test_dir::test_dir("delu-about-shots");
     std::fs::create_dir_all(lib.join("Essays")).expect("a temp library");
     std::fs::write(
         lib.join("Essays").join("A street is a room.md"),
@@ -187,5 +187,4 @@ fn about_update_offscreen() {
         }
         ui::set_caption_buttons_for_test(None);
     }
-    let _ = std::fs::remove_dir_all(&lib);
 }

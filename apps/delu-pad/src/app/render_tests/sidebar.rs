@@ -1025,11 +1025,7 @@ fn open_links_sweep_library(
     std::path::PathBuf,
 ) {
     crate::test_state::fresh(cx);
-    let dir = std::env::temp_dir().join(format!(
-        "delu-links-sweep-{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    super::track_test_dir(&dir);
+    let dir = delu_doc::test_dir::test_dir("delu-links-sweep");
     let filler = |i: usize| {
         format!(
             "Alpha{i} bravo{i} charlie{i} delta{i} echo{i} foxtrot{i} golf{i} hotel{i} india{i} juliet{i}."

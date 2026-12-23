@@ -12,18 +12,10 @@ struct Lib {
     s: Store,
 }
 
-impl Drop for Lib {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 impl Lib {
     /// A library of the files given, as (relative path, text); no `.obsidian`, so the library is the vault.
     fn new(name: &str, files: &[(&str, &str)]) -> Self {
-        let dir = std::env::temp_dir().join(format!("delu-relink-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = delu_doc::test_dir::test_dir(&format!("delu-relink-{name}"));
         for (rel, text) in files {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().expect("parent")).expect("folder");

@@ -108,15 +108,7 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "delu-fs-watch-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        delu_doc::test_dir::test_dir("delu-fs-watch")
     }
 
     /// The read side on synthetic batches: a calm folder reports nothing, a batch is sorted and
@@ -153,7 +145,6 @@ mod tests {
         let rescan = watch.take();
         assert!(rescan.rescan && rescan.paths.is_empty(), "{rescan:?}");
         assert_eq!(watch.paths(), [(dir.clone(), true)]);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

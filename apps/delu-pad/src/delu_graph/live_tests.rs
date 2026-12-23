@@ -57,7 +57,7 @@ fn copy_dir(from: &Path, to: &Path) {
 /// A copy of the web demo library under the temporary folder.
 fn demo_copy() -> PathBuf {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../platforms/web/delu-demo");
-    let dir = delu_doc::vfs::temp_dir().join(format!("delu-live-{}", uuid::Uuid::new_v4()));
+    let dir = delu_doc::test_dir::test_dir("delu-live");
     copy_dir(&src, &dir);
     dir
 }
@@ -157,8 +157,7 @@ fn live(cx: &mut VisualTestContext, ws: &Entity<Workspace>, watch: &str) -> Opti
 
 /// The library as a fresh load reads it: a new graph, nothing carried over.
 fn fresh(lib: &Path, watch: &str) -> Totals {
-    let cache = delu_doc::vfs::temp_dir().join(format!("delu-fresh-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&cache).unwrap();
+    let cache = delu_doc::test_dir::test_dir("delu-fresh");
     let mut core = GraphCore::new(lib.to_path_buf(), cache.clone(), "fresh", Seq::boxed());
     let spec = core.spec(
         &GraphPrefs::default(),
@@ -186,8 +185,7 @@ fn fresh(lib: &Path, watch: &str) -> Totals {
 #[test]
 fn every_connection_the_chip_counts_has_a_row() {
     let lib = demo_copy();
-    let cache = delu_doc::vfs::temp_dir().join(format!("delu-listed-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&cache).unwrap();
+    let cache = delu_doc::test_dir::test_dir("delu-listed");
     let mut core = GraphCore::new(lib.clone(), cache.clone(), "listed", Seq::boxed());
     let spec = core.spec(
         &GraphPrefs::default(),
@@ -220,8 +218,6 @@ fn every_connection_the_chip_counts_has_a_row() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(cache);
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 /// The window on the demo library with the Graph open and built.
@@ -348,7 +344,6 @@ fn a_note_renamed_in_the_sidebar_and_back_keeps_its_relations(cx: &mut TestAppCo
     rename(cx, &ws, &id, "Talent is a rumour");
     hold(cx, &ws, TALENT, &base, TALENT, 9_000, "renamed back");
     assert_eq!(live(cx, &ws, TALENT).unwrap(), fresh(&lib, TALENT));
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 #[gpui::test]
@@ -368,7 +363,6 @@ fn a_note_renamed_in_a_folder_with_a_note_of_its_own_keeps_its_relations(cx: &mu
     rename(cx, &ws, &id, "Snailbox, the case against");
     hold(cx, &ws, SNAILBOX, &base, SNAILBOX, 9_000, "renamed back");
     assert_eq!(live(cx, &ws, SNAILBOX).unwrap(), fresh(&lib, SNAILBOX));
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 #[gpui::test]
@@ -389,7 +383,6 @@ fn a_note_moved_out_of_its_folder_and_back_keeps_its_relations(cx: &mut TestAppC
     ws.update(cx, |w, cx| w.move_docs(&[id], Some(essays), cx));
     hold(cx, &ws, TALENT, &base, TALENT, 9_000, "moved back");
     assert_eq!(live(cx, &ws, TALENT).unwrap(), fresh(&lib, TALENT));
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 #[gpui::test]
@@ -407,7 +400,6 @@ fn a_folder_renamed_with_the_graph_open_keeps_the_scene_and_the_panel(cx: &mut T
     rename(cx, &ws, &essays, "Essays");
     hold(cx, &ws, TALENT, &base, TALENT, 9_000, "folder renamed back");
     assert_eq!(live(cx, &ws, TALENT).unwrap(), fresh(&lib, TALENT));
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 /// The demo library as a fresh load lays it out: built, laid out to rest, packed (what `request_layout` does).
@@ -419,8 +411,7 @@ fn laid_out(
     Scene,
 ) {
     use delu_graph::{GraphEngine as _, Layout, LayoutConfig};
-    let cache = delu_doc::vfs::temp_dir().join(format!("delu-fresh-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&cache).unwrap();
+    let cache = delu_doc::test_dir::test_dir("delu-fresh");
     let mut core = GraphCore::new(lib.to_path_buf(), cache.clone(), "fresh", Seq::boxed());
     let spec = core.spec(
         &GraphPrefs::default(),
@@ -486,7 +477,6 @@ fn the_demo_lays_out_the_same_every_time_and_its_areas_do_not_touch(_cx: &mut Te
         "the demo has its areas: {}",
         scene.areas.len()
     );
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 #[gpui::test]
@@ -516,7 +506,6 @@ fn the_graph_on_screen_is_the_fresh_layout_and_its_rings_do_not_touch(cx: &mut T
     let mut b = fresh_pos;
     b.sort_by(|x, y| x.0.cmp(&y.0));
     assert_eq!(a, b, "the window shows the layout a fresh load makes");
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 /// Item 6 (review round 2/3): a shape change after the first layout warm-starts
@@ -573,7 +562,6 @@ fn adding_one_note_keeps_existing_places_warm(cx: &mut TestAppContext) {
         mean < 40. && worst < 250.,
         "warm start keeps places (mean {mean:.1}px, worst {worst:.1}px)"
     );
-    let _ = std::fs::remove_dir_all(lib);
 }
 /// W1 (review round 4): with default preferences (meaning search off, so no
 /// embedder ever arrives) and similar on, the first layout must still land —
@@ -590,7 +578,6 @@ fn first_layout_lands_with_no_embedder_at_default_prefs(cx: &mut TestAppContext)
     run(cx, &ws, 20_000, |_| {});
     let laid = ws.update(cx, |w, cx| !w.graph.read(cx).positions().is_empty());
     assert!(laid, "positions land without an embedder");
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 /// Everything the window shows of the graph that is not a person's choice: the figures, the lines, the rings round
@@ -677,7 +664,6 @@ fn a_graph_loaded_again_from_its_saved_state_is_the_graph_the_first_load_made(
     assert_eq!(first.lines, again.lines, "the lines drawn");
     assert_eq!(first.rings, again.rings, "the areas, as rings");
     assert_eq!(first.places, again.places, "where the notes sit");
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 /// A tension shows the two passages a find rests on, each as its note has it, or none: the
@@ -705,15 +691,13 @@ fn the_tensions_page_quotes_only_what_the_notes_say(cx: &mut TestAppContext) {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 /// Computed Similar edges answer `why` from note text without storing the quotes.
 #[test]
 fn every_computed_relation_answers_why() {
     let lib = demo_copy();
-    let cache = delu_doc::vfs::temp_dir().join(format!("delu-why-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&cache).unwrap();
+    let cache = delu_doc::test_dir::test_dir("delu-why");
     let mut core = GraphCore::new(lib.clone(), cache.clone(), "why", Seq::boxed());
     let spec = core.spec(
         &GraphPrefs::default(),
@@ -737,8 +721,6 @@ fn every_computed_relation_answers_why() {
         assert_eq!(quotes.len(), 2, "{id}: one passage from each note");
         assert!(quotes.iter().all(|q| !q.exact.is_empty()));
     }
-    let _ = std::fs::remove_dir_all(cache);
-    let _ = std::fs::remove_dir_all(lib);
 }
 
 /// The Table's evidence cell asks the same `why` for a visible Similar row.
@@ -760,5 +742,4 @@ fn the_table_can_fill_evidence_for_a_similar_row(cx: &mut TestAppContext) {
         })
     });
     assert!(found, "a similar row in the Table has serif evidence");
-    let _ = std::fs::remove_dir_all(lib);
 }

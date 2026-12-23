@@ -613,7 +613,7 @@ mod tests {
     /// knows to list once more; without one the writer's rows stand.
     #[test]
     fn listing_meanwhile_reads_nothing_and_is_noticed() {
-        let dir = delu_doc::vfs::temp_dir().join(format!("qmd-loading-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("qmd-loading").join("library");
         std::fs::create_dir_all(&dir).unwrap();
         for i in 0..5 {
             std::fs::write(dir.join(format!("n{i}.md")), format!("# 第 {i} 篇\n\n正文")).unwrap();
@@ -660,7 +660,5 @@ mod tests {
         store.begin_loading();
         assert!(!store.end_loading(vec![("k".into(), writer)]));
         Store::set_active_dir(&active);
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&outside);
     }
 }

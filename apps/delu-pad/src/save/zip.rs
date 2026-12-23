@@ -187,11 +187,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = delu_doc::vfs::temp_dir()
-            .join(format!("delu-zip-{tag}-{}", delu_doc::vfs::process_id()));
-        let _ = delu_doc::vfs::remove_dir_all(&dir);
-        delu_doc::vfs::create_dir_all(&dir).unwrap();
-        dir
+        delu_doc::test_dir::test_dir(&format!("delu-zip-{tag}"))
     }
 
     #[test]
@@ -230,15 +226,12 @@ mod tests {
         ));
         zip_dir(&dir, &again).unwrap();
         assert_eq!(delu_doc::vfs::read(&again).unwrap(), zip);
-        let _ = delu_doc::vfs::remove_file(&to);
         let _ = delu_doc::vfs::remove_file(&again);
-        let _ = delu_doc::vfs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_missing_folder_is_an_error_not_an_empty_zip() {
-        let to = delu_doc::vfs::temp_dir()
-            .join(format!("delu-zip-none-{}.zip", delu_doc::vfs::process_id()));
+        let to = delu_doc::test_dir::test_dir("delu-zip-none").join("none.zip");
         assert!(zip_dir(Path::new("/definitely/not/here"), &to).is_err());
         let _ = delu_doc::vfs::remove_file(&to);
     }

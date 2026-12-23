@@ -3,27 +3,19 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use delu_doc::model::{Document, RichText};
 use delu_doc::store::Store;
 use serde_json::Value;
 
-static N: AtomicU32 = AtomicU32::new(0);
-
 fn temp(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "delu-parity-{tag}-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
+    delu_doc::test_dir::test_dir(&format!("delu-parity-{tag}"))
 }
 
 /// A fresh library holding `docs` (title, Markdown body).
 fn library(docs: &[(&str, &str)]) -> PathBuf {
-    let dir = temp("lib");
+    // one level down: a test may put things beside the library
+    let dir = temp("lib").join("library");
     let mut store = Store::open_at(dir.clone()).unwrap();
     for (title, md) in docs {
         let blocks = delu_doc::paste::markdown_to_blocks(
@@ -181,7 +173,6 @@ fn folders_take_what_documents_take() {
     assert!(lib.join("Projects/Old").is_dir() && lib.join("Projects copy").is_dir());
     // A top-level folder is `delu folders`' to change.
     assert_eq!(fails(&lib, &["rm", "/"]).0, "bad_args");
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// The sidebar's order, as a drag sets it: --before/--after a sibling, --start, --end;
@@ -214,7 +205,6 @@ fn items_are_placed_among_their_siblings() {
         fails(&lib, &["mv", "A", "--in", "F", "--before", "C"]).0,
         "bad_place"
     );
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// Into another top-level folder: the file goes over with its id, mentions of it keep working.
@@ -262,7 +252,6 @@ fn child_pages() {
         fails(&lib, &["new", "X", "--child-of", "Plan", "--kind", "nope"]).0,
         "bad_args"
     );
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// The sidebar's top-level folders: renamed on disk, put in order.
@@ -326,7 +315,6 @@ fn trash_for_good_and_settings() {
         fails(&lib, &["settings", "--trash-days", "90"]).0,
         "bad_args"
     );
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// 版本历史's buttons: 保存当前版本 (named), 重命名, 删除, 另存副本.
@@ -364,7 +352,6 @@ fn versions_are_saved_named_deleted_and_copied() {
         fails(&lib, &["history", "delete", "Plan", "99"]),
         ("not_found".to_string(), 3)
     );
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// 文档信息, a document's own settings (图标, 页宽, 阅读模式 …) and 转换为 Markdown.
@@ -415,7 +402,6 @@ fn info_props_and_convert() {
     assert!(lib.join("Plan.xml").is_file());
     ok(&lib, &["mkdir", "F"]);
     assert_eq!(json(&lib, &["info", "F/"])["kind"], "folder");
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// `--format json` is `--json`, errors included.
@@ -430,7 +416,6 @@ fn format_json_is_json() {
         (e["error"]["code"].as_str(), o.status.code()),
         (Some("not_found"), Some(3))
     );
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// A note that is a Markdown file leaves as its own text, byte for byte (no heading added, no line
@@ -451,8 +436,6 @@ fn export_markdown_note_as_its_own_text() {
         ok(&lib, &args);
         assert_eq!(std::fs::read_to_string(&md).unwrap(), text, "all: {all}");
     }
-    let _ = std::fs::remove_dir_all(&lib);
-    let _ = std::fs::remove_dir_all(&out);
 }
 
 /// Download as › Markdown (text only / everything); never over a file without --force.
@@ -516,8 +499,6 @@ fn export_markdown() {
         .0,
         "bad_args"
     );
-    let _ = std::fs::remove_dir_all(&lib);
-    let _ = std::fs::remove_dir_all(&out);
 }
 
 /// 导入: a folder of notes keeps its folders and its files' times.
@@ -554,8 +535,6 @@ fn imports_folders() {
             .unwrap()
             .starts_with("2020-01-02")
     );
-    let _ = std::fs::remove_dir_all(&lib);
-    let _ = std::fs::remove_dir_all(&src);
 }
 
 /// 查找和替换 › 全部替换, 整理本文空格, and the block menu's 对齐 and 颜色.
@@ -615,7 +594,6 @@ fn replace_text_spacing_and_block_looks() {
         fails(&lib, &["set", "Notes", "1", "--color", "red"]).0,
         "bad_kind"
     );
-    let _ = std::fs::remove_dir_all(&lib);
 }
 
 /// `delu batch`: several operations, one commit; one failing writes none.
@@ -654,5 +632,4 @@ fn batch_is_one_commit() {
         "nothing written when one fails"
     );
     assert_eq!(run(&lib, r#"[{"args":{}}]"#).status.code(), Some(2));
-    let _ = std::fs::remove_dir_all(&lib);
 }

@@ -310,7 +310,7 @@ mod tests {
 
     /// A folder of its own under the temporary folder.
     fn temp(name: &str) -> std::path::PathBuf {
-        delu_doc::vfs::temp_dir().join(format!("delu-demo-{name}-{}", uuid::Uuid::new_v4()))
+        delu_doc::test_dir::test_dir(&format!("delu-demo-{name}"))
     }
 
     /// The note files under `root`, folders included.
@@ -435,7 +435,6 @@ mod tests {
         assert!(store.warnings.is_empty(), "{:?}", store.warnings);
         let pages = list.iter().filter(|e| e.meta.folder.is_none()).count();
         assert_eq!(pages, 152);
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// A folder that already holds notes is a library: nothing is added to it, nothing in it is
@@ -450,7 +449,6 @@ mod tests {
         super::initialize(&root).unwrap();
         assert_eq!(tree(&root), before, "an existing library was written to");
         assert_eq!(docs(&root).len(), 2);
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// A library whose notes were all deleted is still a library (`.delu/library/` keeps its
@@ -472,7 +470,6 @@ mod tests {
         }
         super::initialize(&root).unwrap();
         assert_eq!(docs(&root).len(), 0);
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// The app log's own `logs/` scaffolding in the root is not a library: logging
@@ -484,7 +481,6 @@ mod tests {
         delu_doc::vfs::create_dir_all(root.join("logs")).unwrap();
         super::initialize(&root).unwrap();
         assert_eq!(docs(&root).len(), 152);
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// A demo library that is there is opened as it is: no second seed, no rewritten note.
@@ -496,7 +492,6 @@ mod tests {
         super::initialize(&root).unwrap();
         assert_eq!(tree(&root), before, "a second launch rewrote the demo");
         assert_eq!(docs(&root).len(), 152);
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// Copies launched together on a new library: one seeds it, none fails.
@@ -514,7 +509,6 @@ mod tests {
         }
         assert_eq!(docs(&root).len(), 152);
         assert!(!root.join(super::PENDING).fs_exists());
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// The seeded library's notes as the Graph reads them, and the graph the app's build makes
@@ -598,7 +592,6 @@ mod tests {
         assert_eq!(stats.notes, 152);
         assert!(pairs.len() >= 500, "only {} note pairs", pairs.len());
         assert!(tags.len() >= 270, "only {} note-tag pairs", tags.len());
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// The seed's nine Markdown note links are written as file paths (`../Projects/The bench
@@ -658,7 +651,6 @@ mod tests {
                 .copied()
                 .unwrap_or(0)
         );
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// A beta first run gets exactly one note, the tutorial, and it is the one the window
@@ -679,7 +671,6 @@ mod tests {
             "the tour's picture came with it"
         );
         assert!(!root.join("Start here.md").fs_exists(), "no demo note");
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// An alpha first run still gets the Demo library (owner, 13 Dec 2026).
@@ -689,7 +680,6 @@ mod tests {
         super::android_first_run(&root, Some(super::DEMO), true).unwrap();
         assert_eq!(docs(&root).len(), 152, "the demo");
         assert!(root.join("Start here.md").fs_is_file());
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// The first run by channel, in one table (test audit, 18 Dec 2026, proposal 7). Alpha and a debug build
@@ -758,7 +748,6 @@ mod tests {
                 before,
                 "{channel}: a second launch changed the library"
             );
-            let _ = delu_doc::vfs::remove_dir_all(&root);
         }
     }
 
@@ -772,7 +761,6 @@ mod tests {
         let before = tree(&root);
         assert_eq!(super::seed_tutorial(&root).unwrap(), None);
         assert_eq!(tree(&root), before, "an existing folder was written to");
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
     /// A library of ours with no notes yet (every note deleted) gets the tutorial too.
@@ -786,6 +774,5 @@ mod tests {
             "not a second time"
         );
         assert_eq!(docs(&root).len(), 1);
-        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 }

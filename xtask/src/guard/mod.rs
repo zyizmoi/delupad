@@ -15,6 +15,7 @@ mod perf_hud;
 mod screenshots;
 mod secrets;
 mod size;
+mod temp_dirs;
 mod trial_ledger;
 mod updater;
 mod version;
@@ -40,13 +41,14 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("secrets") => secrets::run(rest),
         Some("version") => version::run(),
         Some("size") => size::run(),
+        Some("temp-dirs") => temp_dirs::run(),
         Some("screenshots") => screenshots::run(),
         Some("english") => english::run(),
         Some("no-updater") => updater::run(),
         Some("no-voice") => voice::run(),
         Some("no-trial-ledger") => trial_ledger::run(),
         _ => bail!(
-            "usage: cargo xtask guard <brand|build-paths [--deny text] <files or folders>|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-test-flush|no-updater|no-voice|no-trial-ledger|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
+            "usage: cargo xtask guard <brand|build-paths [--deny text] <files or folders>|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-test-flush|no-updater|no-voice|no-trial-ledger|patches|secrets [--staged] [files]|version|size|temp-dirs|screenshots|english|no-nucleo>"
         ),
     }
 }

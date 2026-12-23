@@ -1459,8 +1459,7 @@ mod tests {
 
     /// Outer holding Inner, both top-level folders, each with a page of its own and one shared (`inner/<name>`).
     fn nested(name: &str, body: &str) -> (SharedStore, PathBuf) {
-        let o = std::env::temp_dir().join(format!("delu-shared-{}", uuid::Uuid::new_v4()));
-        delu_doc::vfs::create_dir_all(&o).unwrap();
+        let o = delu_doc::test_dir::test_dir("delu-shared");
         let o = o.fs_canonicalize().unwrap();
         delu_doc::vfs::create_dir_all(o.join("inner")).unwrap();
         delu_doc::vfs::write(o.join("inner").join(name), body).unwrap();

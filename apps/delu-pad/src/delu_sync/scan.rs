@@ -112,9 +112,7 @@ mod tests {
     use super::*;
 
     fn temp() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("delu-scan-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        delu_doc::test_dir::test_dir("delu-scan")
     }
 
     /// A legacy callout note as older builds left it (new merges write clash
@@ -156,7 +154,6 @@ mod tests {
             !stamps.contains_key(".git/x.md"),
             "hidden files are not notes"
         );
-        let _ = std::fs::remove_dir_all(d);
     }
 
     /// A copy beside a UTF-16 original is explained, not offered as a "keep this / keep the
@@ -187,7 +184,6 @@ mod tests {
             }),
             "{items:?}"
         );
-        let _ = std::fs::remove_dir_all(d);
     }
 
     /// The focus pass's read set: only the notes it names are opened. `b.md` holds the same
@@ -211,7 +207,6 @@ mod tests {
                 kind: ItemKind::Callouts
             }]
         );
-        let _ = std::fs::remove_dir_all(d);
     }
 
     /// A changed original re-forms both its callout and its copy's item when the pass reads it
@@ -237,6 +232,5 @@ mod tests {
             scan_paths(&d, &[copy.to_owned()]).is_empty(),
             "a removed copy reports nothing"
         );
-        let _ = std::fs::remove_dir_all(d);
     }
 }

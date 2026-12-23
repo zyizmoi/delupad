@@ -40,6 +40,8 @@ pub mod shown;
 pub mod spacing;
 pub mod store;
 pub mod sync_removed;
+#[cfg(feature = "test-dir")]
+pub mod test_dir;
 pub mod time;
 pub mod top_folders;
 pub mod versions;

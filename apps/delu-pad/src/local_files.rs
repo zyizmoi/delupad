@@ -549,8 +549,7 @@ mod tests {
     /// another file needs it.
     #[test]
     fn only_markdown_files_need_no_main_window() {
-        let dir = std::env::temp_dir().join(format!("incoming-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("incoming");
         let q = |paths: &[&str], links: &[&str]| {
             let i = super::Incoming::default();
             i.queue.borrow_mut().0.extend(paths.iter().map(|p| {
@@ -574,7 +573,6 @@ mod tests {
         );
         assert!(!q(&["/notes/a.md"], &["delu://open?path=x"]));
         assert!(!q(&["/notes/a.pdf"], &[]));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

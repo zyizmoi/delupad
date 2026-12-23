@@ -902,9 +902,7 @@ mod tests {
     use super::*;
 
     fn lib() -> PathBuf {
-        let d = crate::vfs::temp_dir().join(format!("delu-versions-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&d).unwrap();
-        d
+        crate::test_dir::test_dir("delu-versions")
     }
 
     #[test]
@@ -929,7 +927,6 @@ mod tests {
             .map(|x| read(&internal_dir, "a", &x.name, false).unwrap())
             .collect();
         assert_eq!(bodies, ["body 4", "body 3", "body 2", "body 1", "body 0"]);
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -981,7 +978,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(list(&internal_dir, "a", false).len(), 20);
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1002,7 +998,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(list(&internal_dir, "a", false).len(), 2);
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1026,7 +1021,6 @@ mod tests {
         move_to_trash(&internal_dir, "a");
         purge(&internal_dir, "a");
         assert!(list(&internal_dir, "a", true).is_empty());
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1067,7 +1061,6 @@ mod tests {
         assert_eq!(v.len(), 1, "only the real snapshot lists: {v:?}");
         assert_eq!(read(&internal_dir, "a", &v[0].name, false).unwrap(), "real");
         assert_eq!(pinned_bytes(&internal_dir), 0);
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1125,7 +1118,6 @@ mod tests {
         move_to_trash(&internal_dir, "a");
         purge(&internal_dir, "a");
         assert!(list(&internal_dir, "a", true).is_empty());
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1156,7 +1148,6 @@ mod tests {
         );
         // Exactly the plain limit (2) plus the pinned pre-sync copy (N2).
         assert_eq!(v.len(), 3, "2 plain + 1 pre-sync pin: {v:?}");
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1191,7 +1182,6 @@ mod tests {
             snapshot_presync(&internal_dir, "a", "md", b"", base + 9_000_000, 20).unwrap(),
             SnapshotOutcome::Empty
         );
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1219,14 +1209,12 @@ mod tests {
         assert!(!safe_name("1700000000000-abcd1234.md.name"));
         assert!(!safe_name("1700000000000-abcd1234.md.pin"));
         assert!(!safe_name("../index.json"));
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
     fn derived_id_snapshots_record_their_path_and_restore_to_it() {
         let internal_dir = lib();
-        let root = crate::vfs::temp_dir().join(format!("delu-origin-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&root).unwrap();
+        let root = crate::test_dir::test_dir("delu-origin");
         let id = "p-0123456789abcdef";
         let origin = ".delu/annotations/abc.jsonl";
         snapshot_presync(
@@ -1275,8 +1263,6 @@ mod tests {
         .unwrap();
         assert_eq!(origin_path(&internal_dir, id, false), None);
         assert!(restore_origin_snapshot(&internal_dir, id, false, None, &root).is_err());
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
-        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -1299,7 +1285,6 @@ mod tests {
             "only copy"
         );
         assert!(list(&internal_dir, "b", false).is_empty());
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1380,7 +1365,6 @@ mod tests {
             "the ordinary limit still applies"
         );
         assert_eq!(pinned_texts("b"), ["b three"]);
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1463,7 +1447,6 @@ mod tests {
             1,
             "the excess came from a's older pin instead"
         );
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1526,7 +1509,6 @@ mod tests {
             list(&internal_dir, "c", false).is_empty(),
             "the filler took the pressure"
         );
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1588,7 +1570,6 @@ mod tests {
             .map(|v| read(&internal_dir, "b", &v.name, false).unwrap())
             .collect();
         assert_eq!(kept, ["new pin"], "expired older pin dropped, newest stays");
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
@@ -1671,6 +1652,5 @@ mod tests {
             "released: ordinary limit applies"
         );
         assert!(has("b", "before sync"), "pre-sync pin keeps its window");
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 }

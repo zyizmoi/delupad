@@ -121,7 +121,7 @@ fn state_word_offscreen() {
     };
     let out = std::path::PathBuf::from(out);
     std::fs::create_dir_all(&out).expect("the shots folder");
-    let lib = std::env::temp_dir().join(format!("delu-state-shots-{}", std::process::id()));
+    let lib = delu_doc::test_dir::test_dir("delu-state-shots");
     std::fs::create_dir_all(lib.join("Essays")).expect("a temp library");
     std::fs::write(
         lib.join("Essays").join(format!("{NOTE}.md")),
@@ -261,5 +261,4 @@ fn state_word_offscreen() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&lib);
 }

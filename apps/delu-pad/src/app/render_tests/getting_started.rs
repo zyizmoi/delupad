@@ -155,7 +155,7 @@ fn the_folder_chip_names_the_notes_path() {
 
 #[test]
 fn markdown_in_the_top_two_levels_counts_deeper_does_not() {
-    let base = std::env::temp_dir().join(format!("delu-gs-md-{}", std::process::id()));
+    let base = delu_doc::test_dir::test_dir("delu-gs-md");
     let nested = base.join("sub").join("deep");
     std::fs::create_dir_all(&nested).expect("dirs");
     let _ = std::fs::remove_file(base.join("sub").join("a.md"));
@@ -173,7 +173,6 @@ fn markdown_in_the_top_two_levels_counts_deeper_does_not() {
         crate::getting_started::has_markdown_top2(&base),
         "level two counts"
     );
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -1074,8 +1073,7 @@ fn dark_and_light_cards_draw_in_both_looks(cx: &mut TestAppContext) {
 fn folder_step_shows_keep_for_a_folder_without_markdown(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    let dir = std::env::temp_dir().join(format!("delu-gs-keep-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dirs");
+    let dir = delu_doc::test_dir::test_dir("delu-gs-keep");
     open_flow(&ws, cx, 1);
     ws.update(cx, |w, _| {
         w.getting_started.pending_folder = Some(dir.clone())
@@ -1137,9 +1135,7 @@ fn beta_first_run_creates_the_default_only_on_continue(cx: &mut TestAppContext) 
 fn choose_another_place_creates_notes_under_the_parent(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    let parent = std::env::temp_dir().join(format!("delu-gs-parent-choice-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&parent);
-    std::fs::create_dir_all(&parent).expect("parent");
+    let parent = delu_doc::test_dir::test_dir("delu-gs-parent-choice");
     open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
@@ -1166,9 +1162,7 @@ fn choose_another_place_creates_notes_under_the_parent(cx: &mut TestAppContext) 
 fn close_on_a_beta_first_run_still_creates_the_default(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    let parent = std::env::temp_dir().join(format!("delu-gs-parent-skip-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&parent);
-    std::fs::create_dir_all(&parent).expect("parent");
+    let parent = delu_doc::test_dir::test_dir("delu-gs-parent-skip");
     open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
@@ -1232,9 +1226,7 @@ fn a_beta_first_run_gets_one_note_the_tour_and_opens_it(cx: &mut TestAppContext)
     // A test build is a debug build, which ships the demo; the beta gate is forced here.
     crate::buildinfo::set_ships_demo_for_test(Some(false));
     let (ws, cx) = open_with_note(cx);
-    let parent = std::env::temp_dir().join(format!("delu-gs-tour-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&parent);
-    std::fs::create_dir_all(&parent).expect("parent");
+    let parent = delu_doc::test_dir::test_dir("delu-gs-tour");
     open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
@@ -1334,9 +1326,7 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
 
     // Beta first run, screen 1: Enter on "Choose another place…" opens its picker
     // and must not advance (which would create the default against the choice).
-    let parent = std::env::temp_dir().join(format!("delu-gs-enter-place-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&parent);
-    std::fs::create_dir_all(&parent).expect("parent");
+    let parent = delu_doc::test_dir::test_dir("delu-gs-enter-place");
     open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
@@ -2161,8 +2151,7 @@ fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppCont
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     // The chosen parent is a plain file: creating notes/ inside it must fail.
-    let parent = std::env::temp_dir().join(format!("delu-gs-parent-file-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&parent);
+    let parent = delu_doc::test_dir::test_dir("delu-gs-parent-file");
     let _ = std::fs::remove_file(&parent);
     std::fs::write(&parent, b"not a folder").expect("parent file");
     open_flow(&ws, cx, 1);

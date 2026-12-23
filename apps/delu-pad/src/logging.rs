@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn log_dir_override_is_limited_to_scratch_places() {
-        let temp = std::env::temp_dir();
+        let temp = delu_doc::test_dir::test_dir("delu-log-scratch");
         let home = temp.join("delu-home-x");
         let exe = Path::new("/repo/target/release/delu-pad");
         let ok = |p: &Path| scratch_log_dir(p, &temp, Some(&home), Some(exe)).is_some();
@@ -377,9 +377,7 @@ mod tests {
 
     #[test]
     fn a_link_in_scratch_cannot_lead_out() {
-        let base = std::env::temp_dir().join(format!("delu-log-link-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).expect("mkdir");
+        let base = delu_doc::test_dir::test_dir("delu-log-link");
         let scratch = base.join("scratch");
         std::fs::create_dir_all(&scratch).expect("mkdir");
         // The "outside" place is a different root than the scratch root being tested.
@@ -388,7 +386,6 @@ mod tests {
         std::os::unix::fs::symlink(&outside, scratch.join("out")).expect("link");
         assert!(scratch_log_dir(&scratch.join("out/logs"), &scratch, None, None).is_none());
         assert!(scratch_log_dir(&scratch.join("in/logs"), &scratch, None, None).is_some());
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -424,8 +421,7 @@ mod tests {
 
     #[test]
     fn the_log_file_and_directory_are_owner_only() {
-        let base = std::env::temp_dir().join(format!("delu-log-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = delu_doc::test_dir::test_dir("delu-log-test");
         let dir = base.join("logs");
         std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -441,7 +437,6 @@ mod tests {
         let fresh = dir.join("new.log");
         drop(open_private(&fresh).expect("open"));
         assert_eq!(mode(&fresh), 0o600);
-        let _ = std::fs::remove_dir_all(&base);
     }
 }
 
