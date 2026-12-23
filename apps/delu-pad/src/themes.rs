@@ -2240,6 +2240,64 @@ mod tests {
         assert!(super::parse(css, &[]).is_ok());
     }
 
+    const CSS_PIECES: &[&str] = &[
+        ":root",
+        "p",
+        "h1",
+        "li::marker",
+        "hr",
+        "{",
+        "}",
+        ",",
+        ":",
+        ";",
+        " ",
+        "\n",
+        "--token-bg",
+        "--color-red",
+        "--a",
+        "--theme-base",
+        "feishu",
+        "var(",
+        "(",
+        ")",
+        "\"",
+        "'",
+        "/*",
+        "*/",
+        "@media",
+        "#",
+        "é",
+        "中",
+        "12",
+        "px",
+        "em",
+        "%",
+        "-",
+        ".",
+        "padding",
+        "margin",
+        "border",
+        "border-left",
+        "font-family",
+        "font-size",
+        "color",
+        "solid",
+        "calc",
+        "rgb(",
+        "!important",
+    ];
+
+    proptest::proptest! {
+        /// A theme is a file anyone edits by hand: whatever is in it, reading it is an answer.
+        #[test]
+        fn no_stylesheet_panics_the_theme_reader(
+            pieces in proptest::collection::vec(proptest::sample::select(CSS_PIECES), 0..60),
+        ) {
+            let _ = super::parse(&pieces.concat(), &[]);
+        }
+    }
+
     /// A06-03: reloading an unchanged theme reuses its style instead of leaking a new one.
     #[test]
     fn reloading_a_theme_reuses_its_style() {
