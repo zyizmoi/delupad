@@ -7,9 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use delu_crypt::{HistoryRoot, KeyRecord, hex_decode};
+use delu_crypt::{HistoryRoot, KeyRecord, VaultId, hex_decode};
 
-use crate::manifest::{DeltaManifest, ManifestEntry, RosterEntry, SnapshotManifest};
+use crate::manifest::{DeltaManifest, LeftOut, ManifestEntry, RosterEntry, SnapshotManifest};
 use crate::rotation::signed_its_wrap_key;
 
 /// One decoded manifest in the graph, keyed by its blob id in maps.
@@ -112,14 +112,18 @@ impl HistoryStart {
 pub struct KeyTrust {
     /// Every device a record removed.
     pub removed: BTreeSet<[u8; 16]>,
+    /// Those of them a record signed by this device removed: the person's
+    /// own, which a server that went back does not undo.
+    pub made: BTreeSet<[u8; 16]>,
     /// Where the history of the newest record starts; `None` before any
     /// removal.
     pub history: Option<HistoryStart>,
 }
 
 impl KeyTrust {
-    /// Takes what a believed record says.
-    pub fn take(&mut self, record: &KeyRecord) {
+    /// Takes what a believed record says. `own` is this device's public
+    /// signing key: the signer a record names is not proof, its signature is.
+    pub fn take(&mut self, record: &KeyRecord, vault_id: VaultId, own: &[u8; 32]) {
         let epoch = record.epoch();
         if self.history.is_none_or(|start| epoch >= start.epoch) {
             self.history = Some(HistoryStart {
@@ -129,6 +133,9 @@ impl KeyTrust {
             });
         }
         self.removed.extend(record.removed());
+        if record.signed_by(vault_id, &[*own]) {
+            self.made.extend(record.removed());
+        }
     }
 }
 
@@ -148,11 +155,25 @@ pub(crate) struct SeenWalk {
     asked: BTreeSet<(String, [u8; 32])>,
     /// Nothing was synced, so there is nothing to have seen.
     nothing: bool,
+    /// Devices since removed.
+    removed: BTreeSet<[u8; 16]>,
+    /// Each file this device last synced, by hash.
+    held: BTreeMap<String, String>,
+    /// Summaries that were not followed.
+    refused: BTreeSet<String>,
 }
 
 impl SeenWalk {
-    pub(crate) fn new(root: &GraphManifest, synced: &[(String, [u8; 32])]) -> Self {
+    pub(crate) fn new(
+        root: &GraphManifest,
+        synced: &[(String, [u8; 32])],
+        removed: &BTreeSet<[u8; 16]>,
+        held: BTreeMap<String, String>,
+    ) -> Self {
         let mut walk = Self {
+            removed: removed.clone(),
+            held,
+            refused: BTreeSet::new(),
             wanted: synced.iter().cloned().collect(),
             queue: VecDeque::new(),
             asked: BTreeSet::new(),
@@ -185,9 +206,23 @@ impl SeenWalk {
     }
 
     /// Takes the manifest asked for. One that is not what it was named as
-    /// leads nowhere.
-    pub(crate) fn read(&mut self, named: [u8; 32], node: &GraphManifest) {
-        if node.hash == named {
+    /// leads nowhere. Neither does a summary signed by a device since removed
+    /// that lacks a file as this device last synced it: its files need not come
+    /// from the changes it names, so naming them proves nothing. A change on
+    /// top of others has to be folded on them, and is followed.
+    pub(crate) fn read(&mut self, id: &str, named: [u8; 32], node: &GraphManifest) {
+        let claimed = node.snapshot.as_ref().is_some_and(|snapshot| {
+            self.removed.contains(&node.signer)
+                && !self.held.iter().all(|(path, hash)| {
+                    snapshot
+                        .files
+                        .get(path)
+                        .is_some_and(|entry| entry.h == *hash)
+                })
+        });
+        if claimed {
+            self.refused.insert(id.to_owned());
+        } else if node.hash == named {
             self.follow(node);
         }
     }
@@ -198,9 +233,16 @@ impl SeenWalk {
     }
 
     /// Every manifest the walk was led to: once it has run out without
-    /// reaching every head, all the new history was made from.
+    /// reaching every head, all the new history was made from. A summary not
+    /// followed is left out, so that what it names is still looked at for this
+    /// device's own words.
     pub(crate) fn reached(&self) -> BTreeSet<String> {
-        self.asked.iter().map(|(id, _)| id.clone()).collect()
+        self.asked
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|id| !self.refused.contains(*id))
+            .cloned()
+            .collect()
     }
 }
 
@@ -234,6 +276,8 @@ pub struct FoldedGraph {
     pub epoch: u16,
     /// Deltas applied since the last snapshot (the §7.4 snapshot trigger).
     pub since_snapshot: usize,
+    /// The versions left out on the way here (§7.2), from every head.
+    pub left_out: LeftOut,
     /// Unknown top-level manifest fields carried forward (§7.4): snapshot
     /// resets them, deltas merge theirs over the carried set. The engine
     /// writes them back on the next manifest it seals.
@@ -248,6 +292,70 @@ fn entry_map_eq(a: &BTreeMap<String, ManifestEntry>, b: &BTreeMap<String, Manife
     a.len() == b.len()
         && a.iter()
             .all(|(path, entry)| b.get(path).is_some_and(|other| entry_eq(entry, other)))
+}
+
+/// Takes out of `graph` every change that cannot be folded: one naming a change
+/// in `gone`, one in a cycle or built on one, and, once the whole feed has been
+/// read (`whole`), a change on top of one that is not there. Each id taken out
+/// joins `gone`, so what is built on it goes too.
+pub(crate) fn drop_unfoldable(
+    graph: &mut BTreeMap<String, GraphManifest>,
+    gone: &mut BTreeSet<String>,
+    whole: bool,
+) {
+    loop {
+        let mut bad: Vec<String> = graph
+            .iter()
+            .filter(|(_, node)| {
+                node.parents.iter().any(|parent| {
+                    gone.contains(parent)
+                        || (whole && node.snapshot.is_none() && !graph.contains_key(parent))
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if bad.is_empty() {
+            bad = in_cycles(graph);
+        }
+        if bad.is_empty() {
+            return;
+        }
+        for id in bad {
+            graph.remove(&id);
+            gone.insert(id);
+        }
+    }
+}
+
+/// The ids no parent-before-child order can reach: a cycle and all on it.
+fn in_cycles(graph: &BTreeMap<String, GraphManifest>) -> Vec<String> {
+    let mut waiting: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (id, node) in graph {
+        let mut count = 0;
+        for parent in node.parents.iter().filter(|p| graph.contains_key(*p)) {
+            children.entry(parent).or_default().push(id);
+            count += 1;
+        }
+        waiting.insert(id, count);
+    }
+    let mut ready: Vec<&str> = waiting
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(id, _)| *id)
+        .collect();
+    while let Some(id) = ready.pop() {
+        waiting.remove(id);
+        for child in children.get(id).into_iter().flatten() {
+            if let Some(count) = waiting.get_mut(child) {
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(child);
+                }
+            }
+        }
+    }
+    waiting.into_keys().map(str::to_string).collect()
 }
 
 /// Manifest ids in parent-before-child order (deterministic: by `at`, then id).
@@ -322,6 +430,7 @@ struct NodeSnap {
     roster: Vec<RosterEntry>,
     epoch: u16,
     since_snapshot: usize,
+    left_out: LeftOut,
     extra: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -332,9 +441,74 @@ impl NodeSnap {
             roster: Vec::new(),
             epoch: 0,
             since_snapshot: 0,
+            left_out: LeftOut::new(),
             extra: serde_json::Map::new(),
         }
     }
+}
+
+/// Adds the names of `more` to `named`. Lists join by union: a name too many
+/// costs a second copy of a text, one too few loses it.
+fn add_left_out(named: &mut LeftOut, more: &LeftOut) {
+    for (path, hashes) in more {
+        named
+            .entry(path.clone())
+            .or_default()
+            .extend(hashes.iter().cloned());
+    }
+}
+
+/// The paths of `after` whose names differ from `before`'s, as a change
+/// carries them.
+pub(crate) fn changed_names(before: &LeftOut, after: &LeftOut) -> LeftOut {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .map(|path| (path.clone(), after.get(path).cloned().unwrap_or_default()))
+        .collect()
+}
+
+/// Every hash `path` had on the way from `heads` back to `kept`, which is not
+/// among them (§7.2). A branch ends there, at a summary without the path or at
+/// a manifest with no parents. The flag is false where a manifest is not in
+/// `graph` before its branch ended: what is behind it is not known.
+pub(crate) fn versions_since(
+    graph: &BTreeMap<String, GraphManifest>,
+    heads: &[String],
+    path: &str,
+    kept: Option<&str>,
+) -> (BTreeSet<String>, bool) {
+    let mut had = BTreeSet::new();
+    let mut whole = true;
+    let mut read = BTreeSet::new();
+    let mut stack: Vec<&String> = heads.iter().collect();
+    while let Some(id) = stack.pop() {
+        if !read.insert(id) {
+            continue;
+        }
+        let Some(node) = graph.get(id) else {
+            whole = false;
+            continue;
+        };
+        let hash = if let Some(snapshot) = &node.snapshot {
+            let Some(entry) = snapshot.files.get(path) else {
+                continue;
+            };
+            Some(&entry.h)
+        } else {
+            node.delta
+                .as_ref()
+                .and_then(|delta| delta.upserts.get(path))
+                .map(|entry| &entry.h)
+        };
+        if hash.is_some_and(|hash| Some(hash.as_str()) == kept) {
+            continue;
+        }
+        had.extend(hash.cloned());
+        stack.extend(&node.parents);
+    }
+    (had, whole)
 }
 
 /// The structural common ancestor of `heads`: a shared ancestor that is
@@ -448,6 +622,7 @@ fn snapshots_for(
                 roster: snapshot.roster.clone(),
                 epoch: node.epoch,
                 since_snapshot: 0,
+                left_out: snapshot.left_out.clone(),
                 extra: snapshot.extra.clone(),
             }
         } else if node.delta.is_some() {
@@ -472,6 +647,13 @@ fn snapshots_for(
                 }
                 for path in &delta.deletes {
                     base.files.remove(path);
+                }
+                for (path, hashes) in &delta.left_out {
+                    if hashes.is_empty() {
+                        base.left_out.remove(path);
+                    } else {
+                        base.left_out.insert(path.clone(), hashes.clone());
+                    }
                 }
                 for (key, value) in &delta.extra {
                     base.extra.insert(key.clone(), value.clone());
@@ -548,12 +730,14 @@ fn merge_parent_snap(
         .ok_or_else(|| GraphError::MissingParent(parents_sorted[0].clone()))?;
     let mut acc = first.files.clone();
     let mut roster = first.roster.clone();
+    let mut left_out = first.left_out.clone();
     for parent in &parents_sorted[1..] {
         let parent_snap = memo
             .get(parent)
             .ok_or_else(|| GraphError::MissingParent(parent.clone()))?;
         acc = merge_head_entries(&base_files, &acc, &parent_snap.files).files;
         add_listed(&mut roster, parent_snap.roster.clone());
+        add_left_out(&mut left_out, &parent_snap.left_out);
     }
     Ok(NodeSnap {
         files: acc,
@@ -572,6 +756,7 @@ fn merge_parent_snap(
             .map(|s| s.since_snapshot)
             .max()
             .unwrap_or(0),
+        left_out,
         extra: first.extra.clone(),
     })
 }
@@ -646,12 +831,14 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
             heads,
             epoch,
             since_snapshot: 0,
+            left_out: LeftOut::new(),
             extra: serde_json::Map::new(),
         });
     };
     let first = snaps.get(first_head).cloned().unwrap_or_default();
     let mut files = first.files.clone();
     let mut roster = first.roster;
+    let mut left_out = first.left_out;
     if heads.len() > 1 {
         let base_files = anc
             .as_ref()
@@ -661,6 +848,7 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
             if let Some(head_snap) = snaps.get(head) {
                 files = merge_head_entries(&base_files, &files, &head_snap.files).files;
                 add_listed(&mut roster, head_snap.roster.clone());
+                add_left_out(&mut left_out, &head_snap.left_out);
             }
         }
     }
@@ -670,6 +858,7 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
         heads,
         epoch,
         since_snapshot: first.since_snapshot,
+        left_out,
         extra: first.extra,
     })
 }
@@ -876,6 +1065,7 @@ mod tests {
                 .map(|(p, h)| ((*p).to_string(), entry(h)))
                 .collect(),
             roster: Vec::new(),
+            left_out: crate::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         })
     }
@@ -899,6 +1089,7 @@ mod tests {
                 .map(|(p, h)| ((*p).to_string(), entry(h)))
                 .collect(),
             deletes: deletes.iter().map(|p| (*p).to_string()).collect(),
+            left_out: crate::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         })
     }
@@ -930,13 +1121,73 @@ mod tests {
             .iter()
             .map(|(id, hash)| ((*id).to_string(), [*hash; 32]))
             .collect();
-        let mut walk = SeenWalk::new(root, &synced);
+        let mut walk = SeenWalk::new(root, &synced, &BTreeSet::new(), BTreeMap::new());
         while let Some((id, named)) = walk.ask() {
             if let Some(node) = served.get(id.as_str()) {
-                walk.read(named, node);
+                walk.read(&id, named, node);
             }
         }
         walk.seen()
+    }
+
+    /// A change that is gone takes what is built on it, and so does a cycle.
+    /// A delta on a parent that is not there goes once the whole feed was read;
+    /// a summary stands without its parents.
+    #[test]
+    fn what_cannot_be_folded_is_left_out_with_what_is_built_on_it() {
+        let graph = || {
+            BTreeMap::from([
+                ("root".to_string(), snap(1, &[])),
+                ("on-gone".to_string(), delta(2, &["gone"], &[], &[])),
+                ("on-that".to_string(), delta(3, &["on-gone"], &[], &[])),
+                ("round".to_string(), delta(4, &["about"], &[], &[])),
+                ("about".to_string(), delta(5, &["round"], &[], &[])),
+                ("early".to_string(), delta(6, &["not-read"], &[], &[])),
+                ("good".to_string(), delta(7, &["root"], &[], &[])),
+            ])
+        };
+        for (whole, kept) in [
+            (false, &["early", "good", "root"][..]),
+            (true, &["good", "root"][..]),
+        ] {
+            let mut left = graph();
+            let mut gone = BTreeSet::from(["gone".to_string()]);
+            drop_unfoldable(&mut left, &mut gone, whole);
+            assert_eq!(left.keys().collect::<Vec<_>>(), kept, "{whole}");
+            assert!(gone.contains("on-that") && gone.contains("round"));
+            if let Err(e) = fold(&left) {
+                assert!(!whole, "{e}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_removed_devices_summary_counts_only_when_it_holds_what_was_synced() {
+        // x, then a summary by device 7 naming it, then the root.
+        let summary = |files: &[(&str, &str)]| {
+            let mut node = linked(snap(2, files), 2, &[("x", 1)]);
+            node.signer = [7; 16];
+            node
+        };
+        let root = linked(snap(3, &[]), 3, &[("y", 2)]);
+        let removed = BTreeSet::from([[7; 16]]);
+        let held = BTreeMap::from([("a.md".to_string(), "h1".to_string())]);
+        let walk_over = |node: GraphManifest| {
+            let mut walk = SeenWalk::new(&root, &[("x".into(), [1; 32])], &removed, held.clone());
+            let (id, named) = walk.ask().expect("the summary");
+            walk.read(&id, named, &node);
+            (walk.seen(), walk.reached())
+        };
+        // It holds the file as synced: following it says nothing new.
+        let (seen, _) = walk_over(summary(&[("a.md", "h1")]));
+        assert!(seen);
+        // It lacks it: naming x proves nothing, and what is under it is still
+        // looked at for this device's own words.
+        for files in [&[][..], &[("a.md", "h2")]] {
+            let (seen, reached) = walk_over(summary(files));
+            assert!(!seen);
+            assert!(!reached.contains("y"), "{reached:?}");
+        }
     }
 
     #[test]
@@ -1087,5 +1338,117 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(fold(&cyclic), Err(GraphError::Cycle));
+    }
+
+    fn hashes(all: &[&str]) -> BTreeSet<String> {
+        all.iter().map(|h| (*h).to_string()).collect()
+    }
+
+    fn since(
+        graph: &BTreeMap<String, GraphManifest>,
+        head: &str,
+        kept: Option<&str>,
+    ) -> (BTreeSet<String>, bool) {
+        versions_since(graph, &[head.to_string()], "a.md", kept)
+    }
+
+    /// Every version on every branch back to the one kept, which is not among
+    /// them; a deletion does not end a branch.
+    #[test]
+    fn versions_since_collects_back_to_the_kept_one() {
+        let graph = BTreeMap::from([
+            ("r".to_string(), snap(1, &[("a.md", "v1")])),
+            ("b".into(), delta(2, &["r"], &[("a.md", "v2")], &[])),
+            ("c".into(), delta(3, &["b"], &[("a.md", "v3")], &[])),
+            ("d".into(), delta(4, &["b"], &[], &["a.md"])),
+            ("m".into(), delta(5, &["c", "d"], &[], &[])),
+            ("e".into(), delta(6, &["m"], &[("a.md", "v4")], &[])),
+        ]);
+        assert_eq!(
+            since(&graph, "e", Some("v1")),
+            (hashes(&["v2", "v3", "v4"]), true)
+        );
+        assert_eq!(
+            since(&graph, "e", Some("v2")),
+            (hashes(&["v3", "v4"]), true)
+        );
+        assert_eq!(since(&graph, "e", Some("v4")), (hashes(&[]), true));
+        assert_eq!(
+            since(&graph, "e", None),
+            (hashes(&["v1", "v2", "v3", "v4"]), true)
+        );
+    }
+
+    /// A branch ends at a summary without the path, and at a manifest with no
+    /// parents. A parent that is not there leaves what is behind untold.
+    #[test]
+    fn versions_since_says_when_it_cannot_tell() {
+        let mut graph = BTreeMap::from([
+            ("r".to_string(), snap(1, &[])),
+            ("b".into(), delta(2, &["r"], &[("a.md", "v1")], &[])),
+        ]);
+        graph.get_mut("r").unwrap().parents = vec!["gone".into()];
+        assert_eq!(since(&graph, "b", None), (hashes(&["v1"]), true));
+        let mut summary = snap(3, &[("a.md", "v3")]);
+        summary.parents = vec!["gone".into()];
+        graph.insert("s".into(), summary);
+        assert_eq!(since(&graph, "s", Some("v1")), (hashes(&["v3"]), false));
+        assert_eq!(since(&graph, "s", Some("v3")), (hashes(&[]), true));
+    }
+
+    proptest::proptest! {
+        /// The names a list leaves out do not depend on the ids or clocks the
+        /// manifests happen to have, so on no order of delivery.
+        #[test]
+        fn the_fold_names_the_same_versions_whatever_the_order(
+            steps in proptest::collection::vec(
+                (0usize..8, 0usize..8, 0u8..3, proptest::collection::vec((0u8..3, 0u8..4), 0..3)),
+                1..8,
+            ),
+            order in proptest::collection::vec(0u32..1000, 16),
+        ) {
+            let named = |list: &[(u8, u8)]| {
+                let mut out = LeftOut::new();
+                for (path, hash) in list {
+                    let set = out.entry(format!("{path}.md")).or_default();
+                    // Hash 0 stands for a change that clears the path's names.
+                    if *hash > 0 {
+                        set.insert(format!("v{hash}"));
+                    }
+                }
+                out
+            };
+            let build = |id: &dyn Fn(usize) -> String, at: &dyn Fn(usize) -> i64| {
+                let mut graph = BTreeMap::from([(id(0), snap(at(0), &[]))]);
+                for (step, (one, two, kind, list)) in steps.iter().enumerate() {
+                    let n = step + 1;
+                    let mut parents = vec![id(one % n)];
+                    if *kind == 1 && two % n != one % n {
+                        parents.push(id(two % n));
+                    }
+                    let parents: Vec<&str> = parents.iter().map(String::as_str).collect();
+                    let node = if *kind == 2 {
+                        let mut node = snap(at(n), &[]);
+                        node.parents = vec![parents[0].into()];
+                        let mut list = named(list);
+                        list.retain(|_, set| !set.is_empty());
+                        node.snapshot.as_mut().unwrap().left_out = list;
+                        node
+                    } else {
+                        let mut node = delta(at(n), &parents, &[], &[]);
+                        node.delta.as_mut().unwrap().left_out = named(list);
+                        node
+                    };
+                    graph.insert(id(n), node);
+                }
+                fold(&graph).expect("folds").left_out
+            };
+            let plain = build(&|n| format!("{n:02}"), &|n| i64::try_from(n).unwrap());
+            let shuffled = build(
+                &|n| format!("{:03}-{n:02}", order[n]),
+                &|n| i64::from(order[15 - n]),
+            );
+            proptest::prop_assert_eq!(plain, shuffled);
+        }
     }
 }

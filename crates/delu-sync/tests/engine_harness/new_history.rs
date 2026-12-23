@@ -133,7 +133,7 @@ impl World {
         self.files(device).contains_key(path)
     }
 
-    fn report(&mut self, device: usize) -> RoundReport {
+    pub(super) fn report(&mut self, device: usize) -> RoundReport {
         self.with(device, |e| futures::executor::block_on(e.sync_round()))
             .expect("a round")
     }
@@ -469,6 +469,15 @@ fn a_root_whose_bytes_are_not_what_the_record_names_is_refused() {
     let forged = w.resealed(2, root);
     w.serve(root, Some(forged));
     let before = w.files(2);
+    let result = w.round(2);
+    assert!(
+        matches!(result, Err(EngineError::RootRefused)),
+        "{result:?}"
+    );
+    assert_eq!(w.files(2), before);
+    // The same for one with no signature at all.
+    w.serve_honestly();
+    w.serve(root, Some(b"no signature".to_vec()));
     let result = w.round(2);
     assert!(
         matches!(result, Err(EngineError::RootRefused)),

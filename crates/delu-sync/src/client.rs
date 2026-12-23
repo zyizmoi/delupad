@@ -70,9 +70,6 @@ pub enum ClientError {
     /// A manifest would not decode.
     #[error(transparent)]
     Manifest(#[from] ManifestError),
-    /// A manifest the server sent carries no signature that holds.
-    #[error("the server sent a change that can't be traced to a device")]
-    UnsignedChange,
     /// The server refused the request with a protocol error code.
     #[error("server refused ({code})")]
     Rejected {
@@ -330,6 +327,7 @@ impl VaultSession {
             trust: std::mem::replace(&mut self.trust, keys.trust.clone()),
             removed: Vec::new(),
             listed: Vec::new(),
+            retracted: Vec::new(),
         }
     }
 
@@ -369,6 +367,8 @@ struct StoredTrust {
     #[serde(default)]
     removed: Vec<String>,
     #[serde(default)]
+    made: Vec<String>,
+    #[serde(default)]
     history: Option<StoredHistory>,
 }
 
@@ -385,6 +385,7 @@ impl From<&KeyTrust> for StoredTrust {
     fn from(trust: &KeyTrust) -> Self {
         Self {
             removed: trust.removed.iter().map(|fp| b64_encode(fp)).collect(),
+            made: trust.made.iter().map(|fp| b64_encode(fp)).collect(),
             history: trust.history.map(|start| StoredHistory {
                 epoch: start.epoch,
                 root: start.root.blob_id.to_string(),
@@ -400,6 +401,9 @@ impl StoredTrust {
         let mut trust = KeyTrust::default();
         for device in &self.removed {
             trust.removed.insert(decode_array(device)?);
+        }
+        for device in &self.made {
+            trust.made.insert(decode_array(device)?);
         }
         if let Some(start) = &self.history {
             trust.history = Some(HistoryStart {
@@ -793,6 +797,22 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         }
     }
 
+    /// Takes back removals only heard of, in a history the server lost.
+    pub(crate) async fn unhear_removed(
+        &mut self,
+        vault_id: VaultId,
+        back: &[String],
+    ) -> Result<(), ClientError> {
+        if back.is_empty() {
+            return Ok(());
+        }
+        let mut removed = self.removed_devices(vault_id).await?;
+        removed.retain(|device| !back.contains(&device.fingerprint));
+        let text = serde_json::to_string(&removed).map_err(|_| ClientError::BadResponse)?;
+        let key = secret_key(vault_id, "removed");
+        Ok(self.secrets.set(&key, SecretValue::new(text)).await?)
+    }
+
     /// Records removals and drops those devices from the session's list, so
     /// that no later key is wrapped to them. A removed device never comes
     /// back under the same keys: joining again makes new ones.
@@ -1011,6 +1031,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             parent_hashes: BTreeMap::new(),
             files: BTreeMap::new(),
             roster: session.roster.clone(),
+            left_out: crate::manifest::LeftOut::new(),
             extra: serde_json::Map::new(),
         };
         let envelope = delu_crypt::seal(

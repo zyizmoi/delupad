@@ -21,6 +21,12 @@ mod batched;
 mod deletions;
 #[path = "new_history.rs"]
 mod history;
+#[path = "left_out.rs"]
+mod left_out;
+#[path = "review4.rs"]
+mod review4;
+#[path = "review5.rs"]
+mod review5;
 #[path = "removal_rule.rs"]
 mod rule;
 #[path = "signed_changes.rs"]
@@ -33,6 +39,7 @@ struct Kept {
     secrets: MemorySecretStore,
     state: MemorySyncStateStore,
     vault: MemoryVault,
+    history: RecordingHistory,
 }
 
 impl Kept {
@@ -41,6 +48,7 @@ impl Kept {
             secrets: MemorySecretStore::new(),
             state: MemorySyncStateStore::new(),
             vault: MemoryVault::new(),
+            history: RecordingHistory::default(),
         }
     }
 }
@@ -126,7 +134,7 @@ impl World {
             &kept.vault,
             &kept.state,
             &mut rng,
-            RecordingHistory::default(),
+            kept.history.clone(),
             "Device",
             session,
         );
@@ -272,6 +280,34 @@ impl World {
 
     fn changes(&self) -> usize {
         self.h.changes(&self.vault_id)
+    }
+}
+
+impl World {
+    /// The server loses the content of the file `device` holds at `path`.
+    fn server_loses(&mut self, device: usize, path: &str) {
+        let blob: BlobId = self.saved_state(device)["snapshot"][path]["b"][0]
+            .as_str()
+            .expect("a chunk")
+            .parse()
+            .expect("an id");
+        let mut server = self.h.server.lock().unwrap();
+        server.bend = Some(Bend::Gone([blob, blob]));
+        server.served.push((blob, None));
+    }
+
+    /// Five files nothing happens to, so that losing one is no mass delete.
+    fn ballast(&mut self) {
+        for n in 0..5 {
+            self.write(0, &format!("still{n}.md"), "still\n");
+        }
+    }
+
+    fn all_of(&self, device: usize) -> String {
+        files_in(&self.devices[device].vault)
+            .iter()
+            .map(|path| self.read(device, path))
+            .collect()
     }
 }
 
