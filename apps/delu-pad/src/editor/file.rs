@@ -86,7 +86,7 @@ pub fn kind_of(name: &str) -> Kind {
 
 /// What 预览视图 can show: a first page / frame, or the audio player for
 /// the formats AVFoundation plays.
-fn preview_of(name: &str) -> Option<Kind> {
+pub(super) fn preview_of(name: &str) -> Option<Kind> {
     let k = kind_of(name);
     let ext = ext_of(name);
     match k {
@@ -228,7 +228,7 @@ pub(super) struct FileUi {
     players: RefCell<HashMap<PathBuf, Option<Rc<player::Player>>>>,
     /// Progress bars of the audio players drawn this frame.
     bars: Rc<RefCell<HashMap<BlockId, Bounds<Pixels>>>>,
-    muted: bool,
+    pub(super) muted: bool,
     ticking: bool,
 }
 
@@ -246,7 +246,7 @@ impl FileUi {
         }
     }
 
-    fn size(&self, p: &Path) -> Option<u64> {
+    pub(super) fn size(&self, p: &Path) -> Option<u64> {
         if let Some(s) = self.sizes.borrow().get(p) {
             return *s;
         }
@@ -292,6 +292,13 @@ impl FileUi {
 
     /// The player of `p` if one was opened (Some(None): it cannot play),
     /// without opening one: drawing never opens a file (A01-02).
+    /// Whether the sound in the file at `p` is playing.
+    pub(super) fn playing(&self, p: &Path) -> bool {
+        self.opened_player(p)
+            .flatten()
+            .is_some_and(|player| player.playing())
+    }
+
     fn opened_player(&self, p: &Path) -> Option<Option<Rc<player::Player>>> {
         self.players.borrow().get(p).cloned()
     }
@@ -410,7 +417,7 @@ fn file_block_from_path(p: &Path) -> Option<Block> {
 /// system's app for it, or its folder). Not on Android: a private file has no
 /// URI another app may read there, so the platform's reveal and open-with are
 /// no-ops and their buttons are hidden (V02-13).
-const fn opens_outside() -> bool {
+pub(super) const fn opens_outside() -> bool {
     !cfg!(target_os = "android")
 }
 
@@ -1093,7 +1100,7 @@ impl Editor {
         self.file.player(&local_path(f)?)
     }
 
-    fn toggle_audio(&mut self, id: BlockId, cx: &mut Context<Self>) {
+    pub(super) fn toggle_audio(&mut self, id: BlockId, cx: &mut Context<Self>) {
         let Some(pl) = self.audio_player(id) else {
             return self.toast(
                 crate::settings::tr("播放音频失败", "Playing the audio failed"),
@@ -1127,7 +1134,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         self.file.muted = !self.file.muted;
         let v = if self.file.muted { 0. } else { 1. };
         for pl in self.file.players.borrow().values().flatten() {

@@ -5822,9 +5822,24 @@ impl Workspace {
                 });
             }
         }
+        let highlights = self.reader.highlights.iter();
+        let told = self
+            .reader
+            .cards
+            .iter()
+            .map(|c| {
+                let told = match c.sub_label() {
+                    Some(more) => format!("{}, {more}", c.label),
+                    None => c.label.to_owned(),
+                };
+                (c.id.clone(), told)
+            })
+            .chain(highlights.map(|h| (h.id.clone(), "highlighted".to_owned())))
+            .collect();
         let selected = self.reader.selected.clone();
         ed.update(cx, |e, cx| {
             e.margin.by_block = by_block;
+            e.margin.told = told;
             e.margin.active = active;
             e.margin.selected = selected;
             cx.notify();

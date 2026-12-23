@@ -9,6 +9,7 @@ use crate::delu_reader::marks::Mark;
 use crate::editor::core::{Pos, Selection, TITLE};
 use crate::editor::view::Editor;
 use crate::input::TextField;
+use crate::model::BlockKind;
 use gpui::{
     Bounds, ElementInputHandler, Entity, EntityInputHandler, ImeOp, ImeOutcome, ImeSession,
     Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px,
@@ -187,6 +188,43 @@ fn a_return_over_a_marked_word_replaces_it(cx: &mut TestAppContext) {
     keys.send(cx, region(4, 7));
     keys.send(cx, commit("\n"));
     assert_eq!(body(&ws, cx), ["One", ""]);
+}
+
+/// "/todo", then `capital` (the keyboard rewriting the word it typed), then Return.
+fn capital_after_a_slash(cx: &mut TestAppContext, capital: &[ImeOp]) {
+    let (ws, cx) = empty_paragraph(cx);
+    let ed = editor(&ws, cx);
+    let mut keys = Keyboard::connect(&ed);
+    keys.letters(cx, "/todo");
+    for op in capital {
+        keys.send(cx, op.clone());
+    }
+    assert_eq!(body(&ws, cx), ["/Todo"]);
+    assert!(
+        ed.read_with(cx, |e, _| e.slash.is_some()),
+        "the menu is still open"
+    );
+    keys.send(cx, commit("\n"));
+    // the first row was taken: the letters are gone and the line is a to-do
+    assert_eq!(body(&ws, cx), [""]);
+    ed.read_with(cx, |e, _| {
+        let kind = e.core.kind_of(e.core.sel.head.block);
+        assert!(matches!(kind, Some(BlockKind::Todo { .. })), "{kind:?}");
+    });
+}
+
+#[gpui::test]
+fn a_marked_and_replaced_word_keeps_the_slash_menu(cx: &mut TestAppContext) {
+    capital_after_a_slash(cx, &[region(1, 5), commit("Todo")]);
+}
+
+#[gpui::test]
+fn a_deleted_and_retyped_word_keeps_the_slash_menu(cx: &mut TestAppContext) {
+    let delete = ImeOp::DeleteSurrounding {
+        before: 4,
+        after: 0,
+    };
+    capital_after_a_slash(cx, &[delete, commit("Todo")]);
 }
 
 #[gpui::test]

@@ -203,6 +203,8 @@ impl Workspace {
             .gap_0()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .closable(close)
+            // it has no `title` of its own: its header is called what it says
+            .aria_label(crate::settings::tr("文档信息", "Note"))
             .child(
                 div()
                     .id("note-sheet")
