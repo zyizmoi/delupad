@@ -10,17 +10,11 @@ use super::{EngineError, HistoryHook, SyncEngine, sealed_key};
 use crate::client::ClientError;
 use crate::graph::{GraphManifest, MAX_WALKED, SeenWalk};
 use crate::manifest::ManifestEntry;
+use crate::planner::lines;
 use crate::strategy::{MergeStrategy, classify, conflict_copy_name, is_own_file};
 
 /// The most names tried for one copy.
 const COPY_NAMES: usize = 100;
-
-/// The lines of `text` that say something.
-pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines()
-        .map(str::trim_end)
-        .filter(|line| !line.is_empty())
-}
 
 impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
     /// A manifest of the history this device was on: its kept copy, else the

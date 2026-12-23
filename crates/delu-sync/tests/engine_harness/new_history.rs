@@ -457,3 +457,51 @@ fn a_root_whose_bytes_are_not_what_the_record_names_is_refused() {
     w.round(2).expect("follows");
     assert_eq!(w.session(2).epoch, 2);
 }
+
+/// Whether a clash mark opens inside another.
+fn nested(text: &str) -> bool {
+    let mut open = false;
+    text.lines().any(|line| {
+        if line.contains("<!-- delu-clash -->") {
+            return std::mem::replace(&mut open, true);
+        }
+        if line.contains("<!-- /delu-clash -->") {
+            open = false;
+        }
+        false
+    })
+}
+
+/// The first leaves clash marks in the note; the second, not seen either, must
+/// not put marks around them.
+#[test]
+fn two_devices_not_seen_one_after_the_other_leave_a_note_that_reads() {
+    let mut w = World::new(4);
+    w.write(0, "top.md", "one\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    w.write(0, "top.md", "one\ntwo\n");
+    w.round(0).expect("sends");
+    let between = w.rows_after(0).last().expect("a row").1;
+    w.remove(0, 1).expect("removed");
+    w.serve(between, None);
+    w.write(2, "top.md", "zero\none\n");
+    w.write(3, "top.md", "one\nthree\n");
+    w.round(2).expect("follows");
+    assert!(w.read(2, "top.md").contains("delu-clash"), "kept both");
+    w.round(3).expect("follows");
+    w.serve_honestly();
+    w.settle(&[3, 2, 0]).expect("settles");
+    for device in [0, 2, 3] {
+        let texts = w.texts(device);
+        assert!(!texts.iter().any(|text| nested(text)), "{texts:?}");
+        for line in ["zero", "one", "two", "three"] {
+            assert!(
+                texts.iter().any(|text| text.contains(line)),
+                "{line}: {texts:?}"
+            );
+        }
+        assert_eq!(w.read(device, "top.md"), "one\nthree\n", "{device}");
+    }
+}
