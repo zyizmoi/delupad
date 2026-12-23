@@ -2000,6 +2000,8 @@ impl Workspace {
                 {
                     e.core.fix_selection();
                 }
+                // Folded from another window meanwhile: the caret stays out.
+                e.core.leave_folds(&[]);
                 cx.notify();
             });
             // The caret and selection are back in the document, but the keyboard is not: it
