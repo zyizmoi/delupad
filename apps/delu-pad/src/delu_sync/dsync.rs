@@ -29,7 +29,9 @@ use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, Meta, PortError, PortFuture, RandomSource,
     SecretStore, SyncStateStore, Vault, VaultPath,
 };
-use delu_sync::client::{Client, ClientConfig, DeviceIdentity, RemovedDevice, VaultSession};
+use delu_sync::client::{
+    Client, ClientConfig, DeviceIdentity, PreparedVault, RemovedDevice, VaultSession,
+};
 use delu_sync::engine::{HistoryHook, JoinPreview, NoopHistory, RoundReport, SyncEngine};
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_family = "wasm", test))]
@@ -1216,7 +1218,7 @@ impl DeluFailure {
                 format!("Can't reach {host}. Check your connection, then try again. Your files on this device are not affected.")
             }
             Self::VaultGone => {
-                "That vault is gone from the server. Your files on this device are unchanged. Turn Delu Sync on again to start a new one."
+                "The synced copy is gone from the server. Your files on this device are unchanged. If you started over on another device, add this one again with a code from it. If not, turn Delu Sync on again to make a new copy."
                     .to_owned()
             }
             Self::AlreadyActive => {
@@ -1260,7 +1262,7 @@ impl DeluFailure {
                     .to_owned()
             }
             Self::VaultDeleting => format!(
-                "Another device is deleting the synced copy on {host}, so syncing has stopped here. Your files on this device are unchanged."
+                "Another device is deleting the synced copy on {host}, so syncing has stopped here. Your files on this device are unchanged. If you started over on another device, add this one again with a code from it."
             ),
             Self::DamagedState => {
                 "Sync state on this device is damaged. Turn Delu Sync off and on again.".to_owned()
@@ -1427,6 +1429,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_enabled = false;
     p.delu_consent_pending = 0;
     p.delu_deleting = false;
+    p.delu_starting_over = String::new();
     p.delu_vault_id = String::new();
     p.delu_root = String::new();
     p.delu_vault_origin = String::new();
@@ -1814,6 +1817,7 @@ fn failure_for_status(status: u16, body: &[u8]) -> DeluFailure {
         Some("revoked") => DeluFailure::Revoked,
         Some("gone") => DeluFailure::Expired,
         Some("vault_not_found") => DeluFailure::VaultGone,
+        Some("vault_deleting") => DeluFailure::VaultDeleting,
         Some("invalid_state") => DeluFailure::AlreadyActive,
         Some("clock_skew") => DeluFailure::ClockSkew,
         Some("creation_closed") => DeluFailure::Gated,
@@ -1856,6 +1860,65 @@ pub(crate) async fn cancel_delete(
         Ok(())
     } else {
         Err(failure_for_status(status, &body))
+    }
+}
+
+/// How "Start over"'s last step ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Replaced {
+    /// The old synced copy is being deleted and the new one is made.
+    Done,
+    /// Another device deleted the old copy first: no new one was made here.
+    Overtaken,
+    /// No new copy yet. With `old_deleting` the old one is being deleted, or may be (the
+    /// answer never came); without it the old one is as it was.
+    Failed {
+        /// What went wrong.
+        why: DeluFailure,
+        /// Whether trying again still has a deletion of ours to carry on from.
+        old_deleting: bool,
+    },
+}
+
+/// The last step of "Start over", run once the new recovery key is kept: deletes the old synced
+/// copy, then makes the new one. The deletion goes first because the server accepts it once,
+/// which is what keeps two devices from both making a new copy. A new copy the server refuses
+/// cancels the deletion. `asked_before` says an earlier try already asked for the deletion, so
+/// finding the old copy gone is our own doing. Safe to run again with the same `prepared`.
+pub(crate) async fn replace_synced_copy(
+    ports: &Ports,
+    client: &mut Client<'_, PlatformRandom>,
+    config: &ClientConfig,
+    old: &DeviceIdentity,
+    old_id: VaultId,
+    prepared: &mut PreparedVault,
+    asked_before: bool,
+) -> Replaced {
+    match delete_vault(ports, old, config, old_id).await {
+        Ok(()) => {}
+        Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone) if asked_before => {}
+        Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone) => return Replaced::Overtaken,
+        Err(why) => {
+            // With no clear answer the server may have done it.
+            let unknown = matches!(why, DeluFailure::Unreachable | DeluFailure::Other(_));
+            return Replaced::Failed {
+                why,
+                old_deleting: unknown || asked_before,
+            };
+        }
+    }
+    match client.commit_create(prepared).await {
+        Ok(_) => Replaced::Done,
+        Err(e) => {
+            let cancelled = matches!(
+                cancel_delete(ports, old, config, old_id).await,
+                Ok(()) | Err(DeluFailure::AlreadyActive)
+            );
+            Replaced::Failed {
+                why: failure_of_client(&e, false),
+                old_deleting: !cancelled,
+            }
+        }
     }
 }
 
@@ -2540,6 +2603,18 @@ pub(crate) mod test_server {
         pub(crate) rng: SequenceRandomSource,
         /// Manifest PUTs are answered with this status and code instead.
         pub(crate) refuse_manifests: Option<(u16, &'static str)>,
+        /// What the wire does to requests.
+        pub(crate) net: Net,
+    }
+
+    /// A network that can be lost at a chosen request.
+    #[derive(Default)]
+    pub(crate) struct Net {
+        /// Nothing gets through.
+        pub(crate) offline: bool,
+        /// The first request with this method and path ending takes the network down. With
+        /// the last `true` the server still does it, and only the answer is lost.
+        pub(crate) cut_at: Option<(&'static str, &'static str, bool)>,
     }
 
     #[derive(Clone)]
@@ -2574,7 +2649,24 @@ pub(crate) mod test_server {
                     now,
                     rng,
                     refuse_manifests,
+                    net,
                 } = &mut *guard;
+                let lost = || delu_ports::PortError::Io("offline".into());
+                if net.offline {
+                    return Err(lost());
+                }
+                let mut answer_lost = false;
+                if let Some((cut, ending, reaches)) = net.cut_at
+                    && cut == method
+                    && path.ends_with(ending)
+                {
+                    net.cut_at = None;
+                    net.offline = true;
+                    if !reaches {
+                        return Err(lost());
+                    }
+                    answer_lost = true;
+                }
                 if let Some((status, code)) = *refuse_manifests
                     && method == "PUT"
                     && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3)
@@ -2599,6 +2691,9 @@ pub(crate) mod test_server {
                     now_ms,
                     rng,
                 );
+                if answer_lost {
+                    return Err(lost());
+                }
                 Ok(HttpResponse {
                     status: response.status,
                     headers: response.headers,
@@ -2676,6 +2771,7 @@ mod flow_tests {
                 now: now.clone(),
                 rng: SequenceRandomSource::new((0u8..=255).cycle().take(16384).collect()),
                 refuse_manifests: None,
+                net: Default::default(),
             }));
             Self {
                 http: FakeHttp { server },

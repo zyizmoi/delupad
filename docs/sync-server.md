@@ -225,7 +225,20 @@ The server does not start if the folder cannot be written, another server is usi
 
 If the disk fills up, the server refuses new changes and keeps nothing half written. The app says "Your sync server is full. Your changes are saved on this device and will sync when there is room." Free some space. The app tries again on its own, or press **Sync now**.
 
-If a device says syncing stopped because the server sent a change that can't be traced to one of your devices, and **Sync now** does not clear it, the copy on the server holds something none of your devices made. Ask whoever runs the server to restore it from a backup. If that is you and there is no good backup, press **Delete vault on server…**, turn Delu Sync on again and add your other devices. Your notes stay on each device. Removing a device still works while syncing is stopped, but does not clear the stop.
+If a device says syncing stopped because the server sent a change that can't be traced to one of your devices, or a key that Delupad could not check, and **Sync now** does not clear it, the copy on the server holds something none of your devices made. Removing a device still works while syncing is stopped, but does not clear the stop. You can restore the server from a backup, or press **Start over…** beside **Sync now**.
+
+## Start over
+
+**Start over…** deletes the synced copy on the server and makes a new one from the notes on the device you press it on. It does not need the server's owner, unless the server asks for a creation secret to make the new copy and this device has none saved: add it under **Advanced**.
+
+- Nothing is deleted until you have kept the new recovery key and pressed **Finish**. The old recovery key stops working.
+- Your notes stay on every device. Read-only share links are kept apart and go on working.
+- On each other device, press **Add this device again** and type a code from the first one. No device comes back by itself, so one you do not trust stays out.
+- What a device had not yet synced is merged in when it joins: a note that differs keeps both versions inside it, and comments from both are kept. A note deleted on one device may come back.
+- If the server or the app stops half way, press **Finish starting over**. It carries on from where it got to.
+- Press it on one device only. A second one is told that another already started over, and is asked for a code.
+
+A note that only one device had ever sent, from a device you no longer have, is only in the synced copy if no other device received it. Restore a backup if you need it.
 
 A device you add reads every change there is, at most 6,000 a minute, so a long history takes a few minutes and the app says it is waiting.
 
