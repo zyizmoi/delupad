@@ -6,12 +6,11 @@
 //!
 //! After every round nothing has left a device that no honest device took out.
 //! At the end all who are left agree, the words honest devices wrote are
-//! there, what they took out stayed out, and nothing a removed device did
-//! afterwards is anywhere unless a device took it before it heard.
+//! there, and nothing a removed device did afterwards is anywhere unless a
+//! device took it before it heard. What honest devices took out may come back:
+//! a device whose copy the new history had not seen keeps both (§7.2).
 //!
-//! `RULE_FIRST` and `RULE_CASES` run other seeds. Some past the default ones
-//! reach the known fault that
-//! `a_refused_join_of_two_honest_changes_loses_neither` shows.
+//! `RULE_FIRST` and `RULE_CASES` run other seeds.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -706,7 +705,6 @@ impl Case {
     }
 
     fn check(&mut self, reached: &mut Reached) {
-        let merged = self.merged;
         let here = self.here();
         let first = self.files(here[0]);
         for &d in &here {
@@ -721,16 +719,10 @@ impl Case {
         let all: String = first.values().cloned().collect();
         for n in 0..KEEP {
             let path = keep(n);
-            // A removed device's words in it, taken before the news, are kept.
-            let kept = first
-                .get(&path)
-                .is_some_and(|text| self.late.keys().any(|word| text.contains(word.as_str())));
-            if first.contains_key(&path) == self.deleted.contains(&path) && !merged && !kept {
-                self.fail(&format!(
-                    "{path}: there {}, deleted {}",
-                    first.contains_key(&path),
-                    self.deleted.contains(&path)
-                ));
+            // One deleted may come back, from a device whose copy the new
+            // history had not seen. One nobody deleted may not go.
+            if !first.contains_key(&path) && !self.deleted.contains(&path) {
+                self.fail(&format!("{path} is gone and no honest device deleted it"));
             }
         }
         for path in &self.moved {
@@ -739,19 +731,15 @@ impl Case {
             }
         }
         let list = first.get("list.md").cloned().unwrap_or_default();
-        // A clash keeps both sides, so what one of them cut shows in the other.
-        let clashed = list.contains(CLASH);
+        // A line cut may come back the same way; one nobody cut may not go.
         for i in 0..ITEMS {
-            let cut = self.cut.contains(&i);
-            if if cut {
-                clashed
-            } else {
-                self.either.contains(&i)
-            } {
-                continue;
-            }
-            if list.contains(&format!("item{i}x")) == cut && !merged {
-                self.fail(&format!("item {i}, cut {cut}: {list:?}"));
+            if !self.cut.contains(&i)
+                && !self.either.contains(&i)
+                && !list.contains(&format!("item{i}x"))
+            {
+                self.fail(&format!(
+                    "item {i} is gone and no honest device cut it: {list:?}"
+                ));
             }
         }
         for word in &self.words {

@@ -5,9 +5,9 @@
 //! of divergent heads resolves every path the hashes can decide, listing
 //! the rest for content merge by the planner.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use delu_crypt::{ChangeRef, KeyRecord, hex_decode};
+use delu_crypt::{ChangeRef, HistoryRoot, KeyRecord, hex_decode};
 
 use crate::manifest::{DeltaManifest, ManifestEntry, RosterEntry, SnapshotManifest};
 use crate::rotation::signed_its_wrap_key;
@@ -90,7 +90,7 @@ impl GraphManifest {
     }
 
     /// The hash it names `parent` by.
-    fn parent_hash(&self, parent: &str) -> Option<[u8; 32]> {
+    pub(crate) fn parent_hash(&self, parent: &str) -> Option<[u8; 32]> {
         let hashes = match (&self.snapshot, &self.delta) {
             (Some(snapshot), _) => &snapshot.parent_hashes,
             (None, Some(delta)) => &delta.parent_hashes,
@@ -100,7 +100,20 @@ impl GraphManifest {
     }
 }
 
-/// What the key records a device believes say about who a change counts from.
+/// Where the history of the newest key starts: the root its record names,
+/// which every device folds from once it holds that key (§7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryStart {
+    /// The key epoch of the history.
+    pub epoch: u16,
+    /// The root's id and the hash of its envelope.
+    pub root: HistoryRoot,
+    /// The fingerprint of the device that signed the record, and so the root.
+    pub signer: [u8; 16],
+}
+
+/// What the key records a device believes say: where the history starts and
+/// who a change counts from.
 ///
 /// ```
 /// use delu_sync::graph::KeyTrust;
@@ -115,6 +128,8 @@ pub struct KeyTrust {
     /// For each removed device, the epoch of the record that removed it and
     /// the last changes of its that record names.
     pub removals: BTreeMap<[u8; 16], (u16, Vec<ChangeRef>)>,
+    /// Where the history of that record starts; `None` before any removal.
+    pub history: Option<HistoryStart>,
 }
 
 impl KeyTrust {
@@ -125,6 +140,11 @@ impl KeyTrust {
         if epoch >= self.members_epoch {
             self.members_epoch = epoch;
             self.members = record.members().collect();
+            self.history = Some(HistoryStart {
+                epoch,
+                root: *record.root(),
+                signer: record.signer(),
+            });
         }
         for gone in record.removed() {
             let held = self.removals.entry(*gone).or_default();
@@ -133,6 +153,72 @@ impl KeyTrust {
                 *held = (epoch, named.copied().collect());
             }
         }
+    }
+}
+
+/// The most manifests a [`SeenWalk`] reads before it gives up: past it the
+/// device takes the new history as one it has not seen, which keeps both.
+const MAX_WALKED: usize = 20_000;
+
+/// Whether a new history was made from one holding every head this device had
+/// synced (§7.2 "Has seen"): followed from the root's parents, each named by id
+/// and hash. The caller reads each manifest asked for; a link that cannot be
+/// followed leaves its heads unreached.
+#[derive(Debug)]
+pub(crate) struct SeenWalk {
+    /// The synced heads not reached yet.
+    wanted: BTreeMap<String, [u8; 32]>,
+    queue: VecDeque<(String, [u8; 32])>,
+    asked: BTreeSet<(String, [u8; 32])>,
+    /// Nothing was synced, so there is nothing to have seen.
+    nothing: bool,
+}
+
+impl SeenWalk {
+    pub(crate) fn new(root: &GraphManifest, synced: &[(String, [u8; 32])]) -> Self {
+        let mut walk = Self {
+            wanted: synced.iter().cloned().collect(),
+            queue: VecDeque::new(),
+            asked: BTreeSet::new(),
+            nothing: synced.is_empty(),
+        };
+        walk.follow(root);
+        walk
+    }
+
+    fn follow(&mut self, node: &GraphManifest) {
+        for parent in &node.parents {
+            let Some(named) = node.parent_hash(parent) else {
+                continue;
+            };
+            // Heads are no ancestors of one another: nothing below one is asked.
+            if self.wanted.get(parent) == Some(&named) {
+                self.wanted.remove(parent);
+            } else if self.asked.insert((parent.clone(), named)) {
+                self.queue.push_back((parent.clone(), named));
+            }
+        }
+    }
+
+    /// The next manifest to read, with the hash it was named by.
+    pub(crate) fn ask(&mut self) -> Option<(String, [u8; 32])> {
+        if self.wanted.is_empty() || self.asked.len() > MAX_WALKED {
+            return None;
+        }
+        self.queue.pop_front()
+    }
+
+    /// Takes the manifest asked for. One that is not what it was named as
+    /// leads nowhere.
+    pub(crate) fn read(&mut self, named: [u8; 32], node: &GraphManifest) {
+        if node.hash == named {
+            self.follow(node);
+        }
+    }
+
+    /// Whether every synced head was reached.
+    pub(crate) fn seen(&self) -> bool {
+        !self.nothing && self.wanted.is_empty()
     }
 }
 
@@ -1134,6 +1220,7 @@ mod tests {
             members_epoch: 2,
             members: BTreeSet::from([ANN]),
             removals: BTreeMap::from([(GONE, (2, tips.iter().copied().collect()))]),
+            history: None,
         };
         judge(
             graph,

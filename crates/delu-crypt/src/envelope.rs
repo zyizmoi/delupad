@@ -61,6 +61,10 @@ pub enum Kind {
     /// Sync kind 4: a secret bundle, small synced secrets between a vault's
     /// devices. Never a vault file: git and folder sync must not carry these.
     SecretBundle,
+    /// Sync kind 5: the root of the history a removal starts, a snapshot
+    /// manifest. The header says what it is (and the seal binds the header),
+    /// so a server can take one only as a root and nobody can relabel it.
+    RootManifest,
     /// Share kind 1: share note data blob (sharing spec §2.6).
     ShareData,
     /// Share kind 2: share manifest (sharing spec §2.6).
@@ -76,6 +80,7 @@ impl Kind {
             Self::Manifest | Self::ShareManifest => 2,
             Self::SnapshotManifest => 3,
             Self::SecretBundle => 4,
+            Self::RootManifest => 5,
         }
     }
 
@@ -102,6 +107,7 @@ impl Kind {
             (false, 2) => Some(Self::Manifest),
             (false, 3) => Some(Self::SnapshotManifest),
             (false, 4) => Some(Self::SecretBundle),
+            (false, 5) => Some(Self::RootManifest),
             (true, 1) => Some(Self::ShareData),
             (true, 2) => Some(Self::ShareManifest),
             _ => None,
@@ -478,7 +484,8 @@ mod tests {
             (false, 2, Some(Kind::Manifest)),
             (false, 3, Some(Kind::SnapshotManifest)),
             (false, 4, Some(Kind::SecretBundle)),
-            (false, 5, None),
+            (false, 5, Some(Kind::RootManifest)),
+            (false, 6, None),
             (true, 1, Some(Kind::ShareData)),
             (true, 2, Some(Kind::ShareManifest)),
             (true, 3, None),

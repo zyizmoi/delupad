@@ -70,6 +70,44 @@ impl World {
         );
     }
 
+    /// The server shows `rows` as sent before the removal made on top of
+    /// `fork`: they take the numbers the device first shown them read them
+    /// under, and the removal's root comes after.
+    pub(super) fn inject_before_removal(&self, fork: &MemoryStore, rows: &Rows) {
+        let mut server = self.h.server.lock().unwrap();
+        let vault = self.vault_id;
+        let real = &server.store;
+        let mut shown = fork.clone();
+        inject_into(&mut shown, vault, rows);
+        for device in shown.devices(&vault) {
+            if real.device(&vault, &device.fingerprint).is_none() {
+                shown
+                    .remove_device(&vault, &device.fingerprint)
+                    .expect("removed");
+            }
+        }
+        for (epoch, record) in real.key_records(&vault, shown.epoch(&vault)) {
+            shown.add_key_record(&vault, epoch, record).expect("record");
+        }
+        for row in real.changes(&vault, 0, 10_000).0 {
+            if shown.get_blob(&vault, &row.blob_id).is_none() {
+                let bytes = real.get_blob(&vault, &row.blob_id).expect("stored");
+                shown.put_blob(&vault, row.blob_id, bytes, row.kind);
+                shown.commit_blob(&vault, &row.blob_id);
+            }
+        }
+        server.store = shown;
+    }
+
+    /// The note holds every one of `lines`: where the new history had not seen
+    /// a device's copy, both texts are kept (§7.2).
+    pub(super) fn holds(&self, device: usize, path: &str, lines: &[&str]) {
+        let text = self.read(device, path);
+        for line in lines {
+            assert!(text.contains(line), "device {device}, {line}: {text:?}");
+        }
+    }
+
     fn has(&self, device: usize, path: &str) -> bool {
         files_in(&self.devices[device].vault)
             .iter()
@@ -112,7 +150,7 @@ impl World {
         let server = self.h.server.lock().unwrap();
         let (rows, _) = server.store.changes(&self.vault_id, 0, 10_000);
         rows.iter()
-            .filter(|row| row.kind == 3)
+            .filter(|row| row.kind == 3 || row.kind == 5)
             .skip(1)
             .map(|row| row.blob_id)
             .collect()
@@ -145,7 +183,7 @@ impl World {
             2,
             [0; 32],
             &held.recovery_public,
-            None,
+            no_root(),
             &recipients,
             &[gone],
             &[],
@@ -210,7 +248,8 @@ fn what_a_removed_device_never_sent_stays_on_it_alone() {
 
 /// The server hides the removal from two devices while it passes the removed
 /// one's later changes to them. What they add stays; what the removed device
-/// deleted or took out of a note comes back.
+/// deleted or took out of a note comes back. A note they both changed keeps
+/// both texts, marked: the new history had not seen theirs.
 #[test]
 fn a_change_taken_before_the_news_is_kept_and_sent_as_ones_own() {
     let mut w = World::new(4);
@@ -242,7 +281,7 @@ fn a_change_taken_before_the_news_is_kept_and_sent_as_ones_own() {
         w.round(2).expect("sends");
         w.round(3).expect("reads");
     });
-    w.inject(&rows);
+    w.inject_before_removal(&fork, &rows);
     w.settle(&[2, 3, 0]).expect("settles");
     let added = w.add(0);
     w.round(added).expect("reads");
@@ -254,17 +293,18 @@ fn a_change_taken_before_the_news_is_kept_and_sent_as_ones_own() {
             "# Plan\n\nfirst part\n\nsecond part\n",
             "device {device}"
         );
-        assert_eq!(
-            w.read(device, "top.md"),
-            "start\nfrom the phone\non top of it\n",
-            "device {device}"
+        w.holds(
+            device,
+            "top.md",
+            &["start", "from the phone", "on top of it"],
         );
     }
 }
 
 /// A device in the dark takes a removed device's change and another written
 /// beside it, joins the two and cannot send the result. What it holds is then
-/// what neither change says, and still nothing may leave it when it hears.
+/// what neither change says, and still nothing may leave it when it hears: the
+/// join is kept beside what the new history holds.
 #[test]
 fn what_was_joined_from_two_changes_before_the_news_stays() {
     let mut w = World::new(4);
@@ -292,20 +332,20 @@ fn what_was_joined_from_two_changes_before_the_news_stays() {
         w.h.disarm_manifest_failure();
         assert_eq!(w.read(2, "top.md"), joined);
     });
-    w.inject(&shown);
+    w.inject_before_removal(&fork, &shown);
     w.round(2).expect("hears");
-    assert_eq!(w.read(2, "top.md"), joined);
+    w.holds(2, "top.md", &joined.lines().collect::<Vec<_>>());
     w.settle(&[2, 3, 0]).expect("settles");
     for device in [0, 2, 3] {
-        assert_eq!(w.read(device, "top.md"), joined, "device {device}");
+        w.holds(device, "top.md", &joined.lines().collect::<Vec<_>>());
     }
 }
 
-/// A removed device joins two honest devices' lines and a third builds on the
-/// result before hearing. Refused, the join says nothing, so one line is lost.
+/// A removed device joins two honest devices' lines and another builds on the
+/// result before hearing. The new history has seen neither line, so both
+/// devices keep theirs.
 #[test]
-#[ignore = "known fault: a refused join of two changes drops one of them, and needs a new rule"]
-fn a_refused_join_of_two_honest_changes_loses_neither() {
+fn a_join_the_new_history_never_saw_loses_neither_line() {
     let mut w = World::new(5);
     w.write(0, "top.md", "one\ntwo\nthree\n");
     for device in [0, 1, 2, 3, 4] {
@@ -336,7 +376,11 @@ fn a_refused_join_of_two_honest_changes_loses_neither() {
     // The fourth device may never come back to send its copy again.
     w.settle(&[0, 2, 3]).expect("settles");
     for device in [0, 2, 3] {
-        assert_eq!(w.read(device, "top.md"), joined, "device {device}");
+        w.holds(
+            device,
+            "top.md",
+            &["from the third", "two", "from the second"],
+        );
     }
 }
 
@@ -496,6 +540,35 @@ fn what_a_removed_device_sent_survives_trimmed_history() {
     }
 }
 
+/// A line an honest device wrote that only a lying server and the removed
+/// device saw, before the removed device cut it there.
+#[test]
+#[ignore = "needs rule 4 (job 3): a device does not yet put its own words back beside the note"]
+fn a_line_the_remover_never_saw_and_the_removed_device_cut_comes_back() {
+    let mut w = World::new(3);
+    w.write(0, "top.md", "start\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(2, "top.md", "start\nfrom the third\n");
+        w.round(2).expect("sends");
+        w.round(1).expect("reads");
+        w.write(1, "top.md", "start\n");
+        w.round(1).expect("cuts");
+        w.round(2).expect("takes the cut");
+        assert_eq!(w.read(2, "top.md"), "start\n");
+    });
+    w.inject_before_removal(&fork, &rows);
+    w.settle(&[2, 0]).expect("settles");
+    let kept = files_in(&w.devices[2].vault)
+        .iter()
+        .any(|path| w.read(2, path).contains("from the third"));
+    assert!(kept, "the line is in no file");
+}
+
 /// The device in the dark writes a summary on top of the removed device's
 /// deletion and trims the history under it, the deletion included. It then
 /// hears before anyone else has written, so nothing it pulls leads it back
@@ -519,7 +592,7 @@ fn a_summary_trimmed_away_before_the_news_deletes_nothing() {
             w.round(2).expect("sends");
         }
     });
-    w.inject(&rows);
+    w.inject_before_removal(&fork, &rows);
     assert!(w.stored_manifests(2) < 100, "trimmed");
     for device in [2, 0, 3] {
         w.round(device).expect("hears");
@@ -533,11 +606,10 @@ fn a_summary_trimmed_away_before_the_news_deletes_nothing() {
     }
 }
 
-/// An honest device that has not heard deletes a note and takes a line out in
-/// the very round that writes its summary. The summary is not taken, what the
-/// device did in that round still is.
+/// A device that has not heard deletes a note and takes a line out. The new
+/// history has seen neither, so both come back, and what it wrote stays.
 #[test]
-fn what_is_taken_out_in_the_round_of_a_summary_stays_out() {
+fn what_a_device_in_the_dark_took_out_comes_back() {
     let mut w = World::new(4);
     w.write(0, "gone.md", "to be deleted\n");
     w.write(0, "cut.md", "# Plan\n\nfirst part\n\nsecond part\n");
@@ -563,22 +635,21 @@ fn what_is_taken_out_in_the_round_of_a_summary_stays_out() {
         w.round(2).expect("sends with a summary");
         assert_eq!(w.since_snapshot(2), 0, "no summary");
     });
-    w.inject(&rows);
+    w.inject_before_removal(&fork, &rows);
     w.settle(&[0, 2, 3]).expect("settles");
     for device in [0, 2, 3] {
-        assert!(!w.has(device, "gone.md"), "device {device}");
-        assert_eq!(
-            w.read(device, "cut.md"),
-            "# Plan\n\nfirst part\n",
-            "{device}"
-        );
+        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
+        w.holds(device, "cut.md", &["# Plan", "first part", "second part"]);
+        w.holds(device, "long.md", &["edit"]);
     }
 }
 
 /// A device that took what the removed one cut hears after an honest device
-/// has cut something else: the first cut is undone, the second stands.
+/// has cut something else: the first cut is undone. Its copy was not seen, so
+/// the second shows as the other side of a clash rather than being lost or
+/// taken without asking.
 #[test]
-fn what_an_honest_device_cut_stays_cut_when_the_news_comes_late() {
+fn a_late_hearer_keeps_both_sides_of_two_cuts() {
     let mut w = World::new(4);
     let shared = "# Plan\n\nfirst part\n\nsecond part\n\nthird part\n\nfourth part\n";
     w.write(0, "plan.md", shared);
@@ -592,41 +663,50 @@ fn what_an_honest_device_cut_stays_cut_when_the_news_comes_late() {
         w.round(1).expect("sends");
         w.round(2).expect("takes it");
     });
-    w.inject(&rows);
+    w.inject_before_removal(&fork, &rows);
     w.write(3, "plan.md", &shared.replace("third part\n\n", ""));
     w.round(3).expect("cuts");
     w.settle(&[2, 0, 3]).expect("settles");
     for device in [0, 2, 3] {
-        assert_eq!(
-            w.read(device, "plan.md"),
-            "# Plan\n\nfirst part\n\nsecond part\n\nfourth part\n",
-            "{device}"
-        );
+        let parts = ["first part", "second part", "third part", "fourth part"];
+        w.holds(device, "plan.md", &parts);
     }
 }
 
-/// Reading the history again after a removal fetches what was trimmed, each
-/// change once and kept, so a long one gets further every try. Reading the
-/// feed from its start would end at the server's limit on feed reads, every
-/// time, for a long enough history.
+/// A device far behind has a long walk from the new history's root back to
+/// what it had synced. What it read is kept, so it gets further every try when
+/// the server limits reads; and having got there, the history counts as seen.
 #[test]
 fn history_read_again_after_a_removal_gets_further_each_time() {
     let mut w = World::new(3);
-    for n in 0..130 {
-        w.write(2, "long.md", &format!("edit {n}\n"));
-        w.round(2).expect("sends");
+    w.write(0, "gone.md", "to be deleted\n");
+    w.write(0, "stays.md", "stays\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
     }
-    assert!(w.stored_manifests(2) < 100, "trimmed");
+    for n in 0..60 {
+        w.write(0, "long.md", &format!("edit {n}\n"));
+        w.h.wait_a_minute();
+        w.round(0).expect("sends");
+    }
     w.remove(0, 1).expect("removed");
+    remove(&w.devices[2].vault, "gone.md");
     let started = w.h.feeds_from_start();
     w.h.server.lock().unwrap().config.limits.get_blob_per_min = 10;
     let mut tries = 0;
     while let Err(error) = w.round(2) {
         tries += 1;
-        assert!(tries < 30, "never read: {error:?}");
+        assert!(tries < 40, "never read: {error:?}");
+        w.h.wait_a_minute();
     }
     assert!(tries > 0, "the limit was not met");
-    assert_eq!(w.h.feeds_from_start(), started, "the feed was read again");
+    assert_eq!(
+        w.h.feeds_from_start(),
+        started,
+        "the feed was read from its start"
+    );
+    assert!(!w.has(2, "gone.md"), "deleted offline, and seen");
+    assert_eq!(w.read(2, "long.md"), "edit 59\n");
 }
 
 /// The server showed the device in the dark a history of its own, so that the
@@ -654,11 +734,8 @@ fn merge_and_sync_does_not_send_on_a_removed_devices_cut() {
     assert!(matches!(w.round(2), Err(EngineError::Rollback)));
     w.settle(&[2, 0, 3]).expect("settles");
     for device in [0, 2, 3] {
-        assert_eq!(
-            w.read(device, "plan.md"),
-            "# Plan\n\nfirst part\n\nsecond part\n\nfourth part\n",
-            "{device}"
-        );
+        let parts = ["first part", "second part", "third part", "fourth part"];
+        w.holds(device, "plan.md", &parts);
     }
 }
 
@@ -878,7 +955,7 @@ fn a_device_reads_only_so_much_of_key_records() {
             epoch,
             previous,
             &held.recovery_public,
-            None,
+            no_root(),
             &[],
             &vec![[0; 16]; 65_535],
             &vec![tip; 65_535],

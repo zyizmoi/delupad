@@ -46,7 +46,7 @@ const REQ_PUB: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333d
 const CHANGE_HASH: &str = "da67c04999c810e3f323315412505b65ce5b363304964f7fc5ffc6eb65bb44be";
 const CHANGE_TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7ca9fa78984f98abb0c4ac3dc23954128a717f6839e504ad96b74b97175543b95b33cbbda388308903f3aed2267677a8489256944610da884a668a0dde59ab0800";
 const WRAP_KEY_SIGNATURE: &str = "a2dcdd86f3a122474697afe0fb968240a73c9d889fc65e9bb28d88c84ca2162af4c880e07fdc9b73159b5181cfc5260933bf281e5571a466b7ecde4f1308f507";
-const RECORD_SHA256: &str = "ee684c9f109cac3b990ebb6f75d7b2fa167a14f89dc7157d3930b74384736d4a";
+const RECORD_SHA256: &str = "496e74d4effe07518c8a7187718e7d1cbd85af402ed851ce2043f2f29ca9c393";
 
 #[test]
 fn envelope_vector() {
@@ -435,10 +435,10 @@ fn key_record_vector() {
         2,
         [6; 32],
         &wrap_public_bytes(&recovery),
-        Some(HistoryRoot {
+        HistoryRoot {
             blob_id: BlobId::from_bytes([11; 16]),
             hash: [12; 32],
-        }),
+        },
         &[Recipient {
             fingerprint: [7; 16],
             x25519_public: wrap_public_bytes(&stays),
@@ -460,7 +460,7 @@ fn key_record_vector() {
     assert!(parsed.confirmed_by(vault, &VaultKey::from_bytes([2; 32])));
     assert_eq!(parsed.tips()[0].hash, [10; 32]);
     assert_eq!(parsed.previous(), &[6; 32]);
-    assert_eq!(parsed.root().map(|root| root.hash), Some([12; 32]));
+    assert_eq!(parsed.root().hash, [12; 32]);
 }
 
 #[test]

@@ -222,10 +222,10 @@ fn a_key_record_keeps_its_root_and_a_changed_one_fails_its_signature_and_tag() {
     let (old, new) = (VaultKey::from_bytes([1; 32]), VaultKey::from_bytes([2; 32]));
     for case in 0..24u16 {
         let vault = VaultId::from_bytes(lcg.bytes(16).try_into().unwrap());
-        let root = (case % 4 != 0).then(|| HistoryRoot {
+        let root = HistoryRoot {
             blob_id: BlobId::from_bytes(lcg.bytes(16).try_into().unwrap()),
             hash: lcg.bytes(32).try_into().unwrap(),
-        });
+        };
         let bytes = seal_key_record(
             &mut rng,
             vault,
@@ -242,10 +242,9 @@ fn a_key_record_keeps_its_root_and_a_changed_one_fails_its_signature_and_tag() {
         )
         .unwrap();
         let record = KeyRecord::parse(&bytes).unwrap();
-        assert_eq!(record.root(), root.as_ref(), "case {case}");
+        assert_eq!(record.root(), &root, "case {case}");
         assert!(record.signed_by(vault, &trusted));
         assert!(record.confirmed_by(vault, &new));
-        let Some(root) = root else { continue };
         let id = root.blob_id.as_bytes();
         let at = bytes
             .windows(16)
@@ -256,7 +255,7 @@ fn a_key_record_keeps_its_root_and_a_changed_one_fails_its_signature_and_tag() {
         let mut bent = bytes.clone();
         bent[changed] ^= 1 << lcg.below(8);
         let bent = KeyRecord::parse(&bent).unwrap();
-        assert_ne!(bent.root(), Some(&root), "byte {changed}");
+        assert_ne!(bent.root(), &root, "byte {changed}");
         assert!(!bent.signed_by(vault, &trusted), "byte {changed}");
         assert!(!bent.confirmed_by(vault, &new), "byte {changed}");
     }

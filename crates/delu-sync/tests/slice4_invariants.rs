@@ -1165,9 +1165,14 @@ fn raw_remove(
     fingerprint: &str,
     now: i64,
 ) {
+    // The server holds the root a removal names before it takes the removal.
+    let root = BlobId::from_bytes([0xee; 16]);
+    let mut sealed = vec![1, Kind::RootManifest.byte(), 0, 2];
+    sealed.extend_from_slice(&[7; 60]);
+    raw_put(h, identity, vault_id, root, &sealed, now);
     let path = format!("/v1/vaults/{vault_id}/epochs");
     let body = format!(
-        r#"{{"epoch":2,"remove":["{fingerprint}"],"record":"{}","keep":["{}"],"after":{}}}"#,
+        r#"{{"epoch":2,"root":"{root}","remove":["{fingerprint}"],"record":"{}","keep":["{}"],"after":{}}}"#,
         b64(&[1; 40]),
         delu_crypt::device_fingerprint_text(&identity.ed_pub()),
         u64::MAX,

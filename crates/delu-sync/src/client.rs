@@ -22,14 +22,14 @@
 use std::collections::BTreeMap;
 
 use delu_crypt::{
-    ApproverHello, BlobId, ChangeRef, JoinPayload, KeyChainLink, Kind, ManualPake, PairContext,
-    PairingId, RecoveryKey, SealedSlot, Spake2Pake, Spake2Responder, VaultId, VaultKey,
-    WrapPayload, b64_decode as crypt_b64_decode, b64_encode, canonical_request, device_fingerprint,
-    device_fingerprint_text, generate_pairing_secret, generate_signing_key, generate_wrap_secret,
-    nonce_text, normalize_manual_code, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
-    open_wrap_manual, pair_key, recovery_wrap_secret, seal_join, seal_wrap, seal_wrap_manual,
-    sign_change, sign_enrolment, sign_request, signing_public_bytes, unwrap_vault_key_self,
-    wrap_public_bytes, wrap_vault_key_self,
+    ApproverHello, BlobId, ChangeRef, HistoryRoot, JoinPayload, KeyChainLink, Kind, ManualPake,
+    PairContext, PairingId, RecoveryKey, SealedSlot, Spake2Pake, Spake2Responder, VaultId,
+    VaultKey, WrapPayload, b64_decode as crypt_b64_decode, b64_encode, canonical_request,
+    device_fingerprint, device_fingerprint_text, generate_pairing_secret, generate_signing_key,
+    generate_wrap_secret, nonce_text, normalize_manual_code, open_join, open_slot,
+    open_vault_key_at_epoch, open_wrap, open_wrap_manual, pair_key, recovery_wrap_secret,
+    seal_join, seal_wrap, seal_wrap_manual, sign_change, sign_enrolment, sign_request,
+    signing_public_bytes, unwrap_vault_key_self, wrap_public_bytes, wrap_vault_key_self,
 };
 use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, RandomSource, SecretStore,
@@ -38,7 +38,7 @@ use delu_ports::{
 use x25519_dalek::StaticSecret;
 use zeroize::Zeroizing;
 
-use crate::graph::KeyTrust;
+use crate::graph::{HistoryStart, KeyTrust};
 use crate::manifest::{ManifestError, SnapshotManifest};
 use crate::qr::{PairingInvite, QrError};
 use crate::rotation::{Follow, Keys};
@@ -369,6 +369,17 @@ struct StoredTrust {
     members_epoch: u16,
     members: Vec<String>,
     removals: Vec<StoredRemoval>,
+    #[serde(default)]
+    history: Option<StoredHistory>,
+}
+
+/// [`HistoryStart`] as saved.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredHistory {
+    epoch: u16,
+    root: String,
+    hash: String,
+    signer: String,
 }
 
 /// A removed device, the epoch of its removal and its last changes (id and
@@ -400,6 +411,12 @@ impl From<&KeyTrust> for StoredTrust {
                     }
                 })
                 .collect(),
+            history: trust.history.map(|start| StoredHistory {
+                epoch: start.epoch,
+                root: start.root.blob_id.to_string(),
+                hash: b64_encode(&start.root.hash),
+                signer: b64_encode(&start.signer),
+            }),
         }
     }
 }
@@ -427,6 +444,16 @@ impl StoredTrust {
                 })
                 .collect::<Result<Vec<_>, ClientError>>()?;
             trust.removals.insert(signer, (removal.epoch, tips));
+        }
+        if let Some(start) = &self.history {
+            trust.history = Some(HistoryStart {
+                epoch: start.epoch,
+                root: HistoryRoot {
+                    blob_id: start.root.parse().map_err(|_| ClientError::BadResponse)?,
+                    hash: decode_array(&start.hash)?,
+                },
+                signer: decode_array(&start.signer)?,
+            });
         }
         Ok(trust)
     }

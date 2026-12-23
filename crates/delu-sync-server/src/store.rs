@@ -482,9 +482,10 @@ pub struct MemoryStore {
     pairing_polls: HashMap<(VaultId, PairingId, i64), u32>,
 }
 
-/// Whether a blob of this envelope kind is a manifest, delta or snapshot.
+/// Whether a blob of this envelope kind is a manifest: a delta, a snapshot or
+/// the root of a history.
 pub(crate) fn is_manifest_kind(kind: u8) -> bool {
-    kind == 2 || kind == 3
+    matches!(kind, 2 | 3 | 5)
 }
 
 impl MemoryStore {
