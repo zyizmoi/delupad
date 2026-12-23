@@ -139,7 +139,7 @@ pub fn verify_wrap_key(
 /// let root = HistoryRoot { blob_id: BlobId::from_bytes([5; 16]), hash: [6; 32] };
 /// let recipient = Recipient { fingerprint: [7; 16], x25519_public: wrap_public_bytes(&stays) };
 /// let bytes = seal_key_record(&mut rng, vault, &signer, &old, &new, 2, [0; 32],
-///     &wrap_public_bytes(&recovery), root, &[recipient], &[[8; 16]], &[])?;
+///     &wrap_public_bytes(&recovery), root, &[recipient], &[[8; 16]])?;
 /// let record = KeyRecord::parse(&bytes)?;
 /// let trusted = [signing_public_bytes(&signer)];
 /// let opened = record.open(vault, 2, &trusted, &old, Reader::Device([7; 16]), &stays)?;
