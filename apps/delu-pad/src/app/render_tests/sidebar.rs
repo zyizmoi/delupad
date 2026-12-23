@@ -1848,7 +1848,8 @@ fn the_pinned_page_still_opens_from_the_sidebar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn only_a_docked_sidebar_has_a_width_handle(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    for (width, docked) in [(1352., true), (984., false), (1352., true)] {
+    // (900: under the 980 a docked window steps down at)
+    for (width, docked) in [(1352., true), (900., false), (1352., true)] {
         draw(cx, &ws, (width, 800.));
         let edge = ws.update_in(cx, |w, window, _| {
             assert!(w.sidebar_open, "at {width} the sidebar is set open");
