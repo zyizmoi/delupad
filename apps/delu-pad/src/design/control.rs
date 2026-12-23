@@ -302,9 +302,12 @@ impl RenderOnce for Segmented {
             .rounded(px(g.seg_r))
             .bg(color::muted())
             .flex()
+            // where the labels don't fit side by side (Text size on a phone) the rest go on a
+            // second line, instead of running off the page
+            .flex_wrap()
+            .gap_y(px(g.seg_pad))
             .items_center()
-            // at a large system text size the segments stack, as the phone's cadence control does,
-            // instead of running off the page
+            // at a large system text size the segments stack, as the phone's cadence control does
             .when(crate::themes::system_text_scale() > 1.2, |d| {
                 // the row's whole width only where the row wraps under its title (a phone):
                 // elsewhere it would run past the page by the title's width
