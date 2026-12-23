@@ -1,0 +1,383 @@
+delu: a touch is a tap again once a fling can do no more, and native Android flings like the system.
+
+- A fling ends when every scroll container reports it cannot move (`Window::report_scroll`), and, on
+  `OverScroller`'s curve, once it is slower than the minimum fling velocity (`ViewConfiguration`,
+  50 dp/s). The iOS curve runs as before.
+- A touch that caught a fling is never a tap, also when it moves within the slop and comes back.
+- Android implements `Platform::gestures` with `ScrollPhysics::android()`; it flung with the iOS curve.
+
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 78a4f5e83ca254ffc9e452f2282b19abc0a7d063..625a77a00c8ed16334f62e933a89cbab895e348b 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -2323,6 +2323,8 @@ pub struct Interactivity {
+     pub hovered: Option<bool>,
+     pub(crate) tooltip_id: Option<TooltipId>,
+     pub(crate) content_size: Size<Pixels>,
++    // delu: how far the content can scroll, from the last prepaint
++    pub(crate) scroll_max: Point<Pixels>,
+     pub(crate) key_context: Option<KeyContext>,
+     pub(crate) focusable: bool,
+     pub(crate) tracked_focus_handle: Option<FocusHandle>,
+@@ -2675,7 +2677,7 @@ impl Interactivity {
+     }
+ 
+     fn clamp_scroll_position(
+-        &self,
++        &mut self,
+         bounds: Bounds<Pixels>,
+         style: &Style,
+         window: &mut Window,
+@@ -2725,6 +2727,7 @@ impl Interactivity {
+             let scroll_max = Point::from(padded_content_size - bounds.size)
+                 .map(round_to_two_decimals)
+                 .max(&Default::default());
++            self.scroll_max = scroll_max;
+             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
+             // were removed or the bounds became larger).
+             let mut scroll_offset = scroll_offset.borrow_mut();
+@@ -3614,6 +3617,7 @@ impl Interactivity {
+             let line_height = window.line_height();
+             let hitbox = hitbox.clone();
+             let current_view = window.current_view();
++            let scroll_max = self.scroll_max;
+             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                     let mut scroll_offset = scroll_offset.borrow_mut();
+@@ -3671,6 +3675,16 @@ impl Interactivity {
+                     if *scroll_offset != old_scroll_offset {
+                         cx.notify(current_view);
+                     }
++                    // delu: a step past either end is taken back at the next prepaint
++                    if !delta_x.is_zero() || !delta_y.is_zero() {
++                        let clamped = |offset: Point<Pixels>| {
++                            point(
++                                offset.x.clamp(-scroll_max.x, px(0.)),
++                                offset.y.clamp(-scroll_max.y, px(0.)),
++                            )
++                        };
++                        window.report_scroll(clamped(*scroll_offset) != clamped(old_scroll_offset));
++                    }
+                 }
+             });
+         }
+@@ -6211,4 +6225,78 @@ mod tests {
+         assert_eq!(bounds("cell-1").origin.x, px(100.));
+         assert_eq!(bounds("cell-2").origin.x, px(300.));
+     }
++
++    // delu: a list the finger can flick, with one row to tap.
++    struct FlickList {
++        height: Pixels,
++        taps: Rc<Cell<usize>>,
++    }
++
++    impl Render for FlickList {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let taps = self.taps.clone();
++            div().id("list").size_full().overflow_y_scroll().child(
++                div()
++                    .id("row")
++                    .w_full()
++                    .h(self.height)
++                    .on_click(move |_, _, _| taps.set(taps.get() + 1)),
++            )
++        }
++    }
++
++    // delu: flicks a 100px list upwards, lets a few frames run, taps, and counts the taps that landed.
++    fn taps_after_a_flick(height: Pixels, cx: &mut TestAppContext) -> usize {
++        let taps = Rc::new(Cell::new(0));
++        let window = cx.open_window(crate::size(px(100.), px(100.)), {
++            let taps = taps.clone();
++            move |_, _| FlickList { height, taps }
++        });
++        let window = AnyWindowHandle::from(window);
++        let draw = |cx: &mut TestAppContext| {
++            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
++                .unwrap();
++        };
++        draw(cx);
++        let touch = |cx: &mut TestAppContext, phase, y: f32| {
++            cx.update_window(window, |_, window, cx| {
++                let touch = TouchEvent {
++                    id: TouchId(1),
++                    phase,
++                    position: point(px(50.), px(y)),
++                    predicted_position: None,
++                    force: None,
++                };
++                window.dispatch_event(touch.to_platform_input(), cx);
++            })
++            .unwrap();
++            // The recognizer times the finger with the real clock.
++            std::thread::sleep(std::time::Duration::from_millis(8));
++        };
++        touch(cx, crate::TouchPhase::Started, 90.);
++        for y in [70., 45., 20.] {
++            touch(cx, crate::TouchPhase::Moved, y);
++        }
++        touch(cx, crate::TouchPhase::Ended, 10.);
++        for _ in 0..4 {
++            draw(cx);
++            cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx))
++                .unwrap();
++            std::thread::sleep(std::time::Duration::from_millis(8));
++        }
++        draw(cx);
++        touch(cx, crate::TouchPhase::Started, 50.);
++        touch(cx, crate::TouchPhase::Ended, 50.);
++        taps.get()
++    }
++
++    #[gpui::test]
++    fn a_tap_after_a_flick_that_reached_the_end_is_a_tap(cx: &mut TestAppContext) {
++        assert_eq!(taps_after_a_flick(px(120.), cx), 1);
++    }
++
++    #[gpui::test]
++    fn a_tap_while_the_list_still_moves_only_stops_it(cx: &mut TestAppContext) {
++        assert_eq!(taps_after_a_flick(px(100_000.), cx), 0);
++    }
+ }
+diff --git a/crates/gpui/src/gestures.rs b/crates/gpui/src/gestures.rs
+index 71425b21a0c8943c0ceb383181b187fda000992c..6e56022baf4c8584d2e006fdcbb4d0ed63eadb24 100644
+--- a/crates/gpui/src/gestures.rs
++++ b/crates/gpui/src/gestures.rs
+@@ -214,6 +214,22 @@ impl ScrollPhysics {
+         }
+     }
+ 
++    /// How long a fling released at `speed` is still one: the spline creeps to its stop, so
++    /// it ends once it is slower than `floor` pixels per second, the platform's minimum fling
++    /// velocity (`ViewConfiguration.getScaledMinimumFlingVelocity` on Android). The content
++    /// stands still to the eye from there on, and a touch must not be spent catching it. The
++    /// exponential model runs its whole curve.
++    fn coasting_duration(self, speed: f32, floor: f32) -> Duration {
++        let whole = self.fling_duration(speed);
++        match self {
++            Self::FrictionSpline { .. } if !whole.is_zero() => {
++                let average = self.fling_distance(speed, whole) / whole.as_secs_f32();
++                whole.mul_f32(friction_spline::last_time_as_steep_as(floor / average))
++            }
++            _ => whole,
++        }
++    }
++
+     /// Distance traveled `elapsed` into a fling released at `speed` pixels
+     /// per second, in pixels along the fling direction. Evaluated in closed
+     /// form so the trajectory is independent of tick timing.
+@@ -324,6 +340,15 @@ mod friction_spline {
+         distance_lower + (time - time_lower) * velocity_coefficient
+     }
+ 
++    /// The fraction of the fling duration after which the curve stays less steep than
++    /// `slope` (distance fraction per duration fraction).
++    pub(super) fn last_time_as_steep_as(slope: f32) -> f32 {
++        SPLINE_POSITION
++            .windows(2)
++            .rposition(|pair| matches!(pair, [from, to] if (to - from) * NB_SAMPLES as f32 >= slope))
++            .map_or(0., |index| (index + 1) as f32 / NB_SAMPLES as f32)
++    }
++
+     #[cfg(test)]
+     pub(super) fn bezier_time_and_position(parameter: f32) -> (f32, f32) {
+         let coefficient = 3. * parameter * (1. - parameter);
+@@ -621,6 +646,9 @@ struct ActiveTouch {
+     /// reverse a pan when integer browser coordinates repeat.
+     last_movement: Point<Pixels>,
+     velocity_tracker: VelocityTracker,
++    /// delu: false for a touch that caught a fling: however it moves, it stopped the content
++    /// and does nothing else.
++    may_tap: bool,
+ }
+ 
+ struct CompletedTap {
+@@ -719,6 +747,7 @@ impl TouchGestureRecognizer {
+                         emitted_position: event.position,
+                         last_movement: Point::default(),
+                         velocity_tracker,
++                        may_tap: !caught_fling,
+                     };
+                     if caught_fling {
+                         // A touch that catches a fling is a drag from the
+@@ -1006,7 +1035,10 @@ impl TouchGestureRecognizer {
+                     if !ended_home && speed >= self.tuning.min_fling_velocity {
+                         let direction = point(velocity.x / speed, velocity.y / speed);
+                         let speed = speed.min(MAX_FLING_VELOCITY);
+-                        let duration = self.tuning.scroll_physics.fling_duration(speed);
++                        let duration = self
++                            .tuning
++                            .scroll_physics
++                            .coasting_duration(speed, self.tuning.min_fling_velocity);
+                         if !duration.is_zero() {
+                             let total_distance =
+                                 self.tuning.scroll_physics.fling_distance(speed, duration);
+@@ -1041,7 +1073,7 @@ impl TouchGestureRecognizer {
+                         release_delta,
+                         TouchPhase::Ended,
+                     )));
+-                    if ended_home {
++                    if ended_home && touch.may_tap {
+                         let tap_count = self.next_tap_count(event.position, now);
+                         recognized.push(RecognizedTouchGesture::Tap {
+                             down: MouseDownEvent {
+@@ -1211,6 +1243,18 @@ impl TouchGestureRecognizer {
+         self.momentum.is_some()
+     }
+ 
++    /// delu: ends momentum that has nothing left to move and closes its scroll stream, so the
++    /// next touch is a tap rather than a catch.
++    pub(crate) fn end_momentum(&mut self) -> Option<RecognizedTouchGesture> {
++        self.momentum.take().map(|momentum| {
++            RecognizedTouchGesture::Scroll(scroll_event(
++                momentum.position,
++                Point::default(),
++                TouchPhase::Ended,
++            ))
++        })
++    }
++
+     /// Advances post-fling momentum by one frame, returning the scroll step
+     /// to dispatch, or `None` when no momentum is in progress. The final step
+     /// carries [`TouchPhase::Ended`] to close the synthetic scroll stream.
+@@ -1224,7 +1268,7 @@ impl TouchGestureRecognizer {
+         let distance = self
+             .tuning
+             .scroll_physics
+-            .fling_distance(momentum.speed, elapsed);
++            .fling_distance(momentum.speed, elapsed.min(momentum.duration));
+         // Prediction overshoot can start momentum ahead of its curve. Hold
+         // that position until the curve catches up instead of stepping back.
+         let step = (distance - momentum.emitted_distance).max(0.);
+@@ -2310,6 +2354,33 @@ mod tests {
+         }
+     }
+ 
++    // delu: the spline creeps to its stop; the fling is over before that.
++    #[test]
++    fn an_android_fling_ends_once_it_moves_too_slowly_to_be_one() {
++        let physics = ScrollPhysics::android();
++        let mut recognizer = TouchGestureRecognizer::new(GestureTuning {
++            scroll_physics: physics,
++            ..GestureTuning::default()
++        });
++        let now = Instant::now();
++        let touch = TouchId(1);
++        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 500.), now);
++        for step in 1..=3 {
++            recognizer.handle_event_at(
++                &touch_event(touch, TouchPhase::Moved, 100., 500. - step as f32 * 10.),
++                now + Duration::from_millis(step * 16),
++            );
++        }
++        let released = now + Duration::from_millis(64);
++        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Ended, 100., 460.), released);
++        let speed = recognizer.momentum.as_ref().map(|momentum| momentum.speed);
++        let speed = speed.expect("a flick starts momentum");
++        let whole = physics.fling_duration(speed);
++
++        recognizer.tick_momentum_at(released + whole - Duration::from_millis(30));
++        assert!(!recognizer.has_momentum(), "still coasting at {speed}px/s");
++    }
++
+     #[test]
+     fn momentum_is_frame_rate_independent() {
+         // The same fling ticked at 60Hz and as one huge stalled frame must
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 3387fe6fdcb85e771f268bf9c8e5584d59430e91..87600e75ba83251db8413532c562f2b1efdc700c 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1704,6 +1704,9 @@ pub struct Window {
+     pub(crate) window_profiler: profiler::WindowProfiler,
+     last_input_modality: InputModality,
+     touch_gestures: TouchGestureRecognizer,
++    // delu: what the scroll containers said about the momentum step being dispatched: whether
++    // any of them moved, or `None` if none of them said.
++    scroll_moved: Option<bool>,
+     touch_prediction_enabled: bool,
+     long_press_timer: Option<Task<()>>,
+     long_press_capture: Option<EntityId>,
+@@ -2916,6 +2919,7 @@ impl Window {
+             #[cfg(feature = "profiler")]
+             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
+             last_input_modality: InputModality::Mouse,
++            scroll_moved: None,
+             touch_gestures: TouchGestureRecognizer::new(
+                 cx.platform
+                     .gestures()
+@@ -7971,10 +7975,24 @@ impl Window {
+         }));
+     }
+ 
++    /// delu: a scroll container says whether the scroll it was handed moved it. Touch momentum
++    /// that every container reports as unable to move ends at once, so the next touch is a tap;
++    /// one that moved outweighs any number that did not.
++    pub fn report_scroll(&mut self, moved: bool) {
++        self.scroll_moved = Some(moved || self.scroll_moved == Some(true));
++    }
++
+     fn schedule_touch_momentum_tick(&mut self) {
+         self.on_next_frame(|window, cx| {
+             if let Some(gesture) = window.touch_gestures.tick_momentum() {
++                window.scroll_moved = None;
+                 window.dispatch_recognized_touch_gesture(gesture, cx);
++                // delu: a fling that can move nothing further is over, not only unseen.
++                if window.scroll_moved == Some(false)
++                    && let Some(end) = window.touch_gestures.end_momentum()
++                {
++                    window.dispatch_recognized_touch_gesture(end, cx);
++                }
+             }
+             if window.touch_gestures.has_momentum() {
+                 window.schedule_touch_momentum_tick();
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index 5af0518208a25e37bdaddd29de5e156c4759c4df..b38d5f824d2af6ccee0ef268528ad183c285e63e 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -11,9 +11,10 @@ use android_activity::{AndroidApp, MainEvent, PollEvent};
+ use futures::channel::oneshot;
+ use gpui::{
+     Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, OperatingSystem, PlatformInfo, PlatformTarget, BackgroundExecutor, ClipboardItem, CursorStyle, DevicePixels,
+-    DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
+-    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
+-    PlatformWindow, RequestFrameOptions, Size, Task, ThermalState, WindowAppearance, WindowParams,
++    DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Keymap, Menu, MenuItem, OwnedMenu,
++    PathPromptOptions, Platform, PlatformDisplay, PlatformGestures, PlatformKeyboardLayout,
++    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, RequestFrameOptions, ScrollPhysics,
++    Size, Task, ThermalState, WindowAppearance, WindowParams,
+ };
+ use gpui_renderer_wgpu::GpuContext;
+ 
+@@ -288,6 +289,19 @@ impl AndroidPlatform {
+     }
+ }
+ 
++// delu: the fling curve is GPUI's one `ScrollPhysics::android()`, which the web build takes too
++// when it runs on Android; iOS keeps its own.
++struct AndroidGestures;
++
++impl PlatformGestures for AndroidGestures {
++    fn tuning(&self) -> GestureTuning {
++        GestureTuning {
++            scroll_physics: ScrollPhysics::android(),
++            ..GestureTuning::default()
++        }
++    }
++}
++
+ /// Convert physical window metrics + scale factor into a logical bounds tuple
+ /// for `PlatformDisplay`.
+ fn logical_bounds(
+@@ -639,6 +653,11 @@ impl Platform for AndroidPlatform {
+         Ok(Box::new(AndroidWindowHandle(window)))
+     }
+ 
++    // delu: a flick coasts and stops as in the system's own apps, with `OverScroller`'s curve
++    fn gestures(&self) -> Option<Rc<dyn PlatformGestures>> {
++        Some(Rc::new(AndroidGestures))
++    }
++
+     fn window_appearance(&self) -> WindowAppearance {
+         android_app()
+             .map(|app| appearance_from_app(&app))

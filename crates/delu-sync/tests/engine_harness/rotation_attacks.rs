@@ -7,8 +7,8 @@ use delu_ports::{SecretStore, SecretValue};
 use super::*;
 
 /// Where a record's removed fingerprints start: version, epoch, signer, the
-/// record before, chain link, recovery wrap, count.
-const REMOVED_AT: usize = 1 + 2 + 32 + 32 + 75 + 203 + 2;
+/// record before, chain link, recovery wrap, no root, count.
+const REMOVED_AT: usize = 1 + 2 + 32 + 32 + 75 + 203 + 1 + 2;
 
 impl World {
     pub(super) fn server_records(&self) -> Vec<Vec<u8>> {

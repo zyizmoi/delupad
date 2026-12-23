@@ -392,12 +392,16 @@ impl<S: TestServer> Harness<S> {
     }
 
     fn seal_blob(&mut self, blob: BlobId, kind: Kind, plaintext: &[u8]) -> Vec<u8> {
+        self.seal_blob_at(blob, kind, 1, plaintext)
+    }
+
+    fn seal_blob_at(&mut self, blob: BlobId, kind: Kind, epoch: u16, plaintext: &[u8]) -> Vec<u8> {
         let mut rng = SequenceRandomSource::new(self.rng_bytes(24));
         seal(
             &mut rng,
             self.vault_key.as_bytes(),
             kind,
-            1,
+            epoch,
             self.vault_id,
             blob,
             plaintext,
@@ -868,8 +872,10 @@ fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestSe
         h.now_ms += 60_000;
         h.call(&req).status
     };
-    // A record for 512 devices kept, as many removed and their last changes.
-    let largest = 1 + 2 + 32 + 75 + 203 + 2 + 512 * 16 + 2 + 512 * 80 + 2 + 512 * 219 + 32 + 64;
+    // A record for 512 devices kept, as many removed and their last changes,
+    // naming a root.
+    let largest =
+        1 + 2 + 32 + 32 + 75 + 203 + 49 + 2 + 512 * 16 + 2 + 512 * 80 + 2 + 512 * 219 + 32 + 64;
     assert_eq!(post(&mut h, 2, &vec![1; largest]), 201);
     assert_eq!(post(&mut h, 3, &vec![1; 160 * 1024 + 1]), 400);
     for epoch in 3..=20 {
@@ -886,6 +892,201 @@ fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestSe
     let rest = read(&mut h, 17);
     assert_eq!(rest["records"].as_array().map(Vec::len), Some(3));
     assert_eq!(rest["has_more"], false);
+}
+
+/// A vault of the first of `clients` with the others enrolled.
+fn vault_of<S: TestServer>(h: &mut Harness<S>, first: &mut Client, others: &[&Client]) {
+    h.create_open(first);
+    for other in others {
+        enrol(h, first, other);
+    }
+}
+
+/// [`epoch_body`] naming `root` as the first manifest of the new history.
+fn rooted_body(epoch: u16, devices: &[&Client], root: BlobId) -> Vec<u8> {
+    let mut body: serde_json::Value =
+        serde_json::from_slice(&epoch_body(epoch, devices)).expect("json");
+    body["root"] = root.to_string().into();
+    body.to_string().into_bytes()
+}
+
+/// What `POST …/epochs` answers: the status and the error code.
+fn remove<S: TestServer>(h: &mut Harness<S>, client: &mut Client, body: &[u8]) -> (u16, String) {
+    let req = client.signed_at("POST", &h.vpath("/epochs"), body, h.now_ms);
+    let resp = h.call(&req);
+    (resp.status, error_code(&resp))
+}
+
+/// Puts an envelope of `kind` sealed for `epoch`, and returns it with the answer.
+fn put_at<S: TestServer>(
+    h: &mut Harness<S>,
+    client: &mut Client,
+    id: u8,
+    kind: Kind,
+    epoch: u16,
+) -> (BlobId, Vec<u8>, Response) {
+    let blob = BlobId::from_bytes([id; 16]);
+    let sealed = h.seal_blob_at(blob, kind, epoch, &[id; 8]);
+    let resp = h.put(client, blob, &sealed);
+    (blob, sealed, resp)
+}
+
+/// The blob ids in the change feed, in order.
+fn feed<S: TestServer>(h: &mut Harness<S>, client: &mut Client) -> Vec<String> {
+    let page = json(&h.changes(client, "since=0"));
+    page["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .map(|row| row["blob_id"].as_str().expect("id").to_owned())
+        .collect()
+}
+
+/// Until the removal is made, its root is nowhere: not in the feed, not to be
+/// read, and nothing else has changed. The removal then lands all at once.
+fn a_root_is_held_back_until_the_removal_names_it_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let (old, _, resp) = put_at(&mut h, &mut a, 80, Kind::Manifest, 1);
+    assert_eq!(resp.status, 201);
+
+    let (root, sealed, resp) = put_at(&mut h, &mut a, 81, Kind::SnapshotManifest, 2);
+    assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (201, Some(0)));
+    // Sent again after a lost answer, it is answered the same.
+    let again = h.put(&mut a, root, &sealed);
+    assert_eq!((again.status, json(&again)["seq"].as_u64()), (201, Some(0)));
+
+    // A removal cut off here has changed nothing.
+    assert_eq!(feed(&mut h, &mut b), [old.to_string()]);
+    let page = json(&h.changes(&mut b, "since=0"));
+    assert_eq!(
+        (page["epoch"].as_u64(), page["record"].is_null()),
+        (Some(1), true)
+    );
+    for client in [&mut a, &mut b] {
+        assert_eq!(h.get_blob(client, root).status, 404);
+    }
+    let mut absent = Vec::new();
+    delu_sync_server::push_blob(&mut absent, root, None);
+    assert_eq!(h.get_blobs(&mut b, &[root]).body, absent);
+
+    assert_eq!(remove(&mut h, &mut a, &rooted_body(2, &[&b], root)).0, 201);
+    assert_eq!(feed(&mut h, &mut a), [old.to_string(), root.to_string()]);
+    assert_eq!(json(&h.changes(&mut a, "since=0"))["epoch"], 2);
+    let read = h.get_blob(&mut a, root);
+    assert_eq!((read.status, read.body), (200, sealed.clone()));
+    assert_eq!(h.get_blob(&mut b, root).status, 403);
+    let again = h.put(&mut a, root, &sealed);
+    assert_eq!((again.status, json(&again)["seq"].as_u64()), (200, Some(2)));
+}
+
+/// A removal that names a root has to name one it holds back itself, sealed
+/// for the key the removal starts. A refusal removes nobody.
+fn a_removal_naming_no_held_root_is_refused_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    let mut c = Client::new(3);
+    vault_of(&mut h, &mut a, &[&b, &c]);
+    let missing = (409, "root_missing".to_owned());
+    let never_sent = BlobId::from_bytes([90; 16]);
+    let (published, _, _) = put_at(&mut h, &mut a, 91, Kind::SnapshotManifest, 1);
+    // Sealed for the key after the next, or not a manifest: neither is a root.
+    let (too_far, _, _) = put_at(&mut h, &mut a, 92, Kind::SnapshotManifest, 3);
+    let (data, _, _) = put_at(&mut h, &mut a, 93, Kind::DataBlob, 2);
+    let (other_devices, _, _) = put_at(&mut h, &mut c, 94, Kind::SnapshotManifest, 2);
+    for root in [never_sent, published, too_far, data, other_devices] {
+        assert_eq!(
+            remove(&mut h, &mut a, &rooted_body(2, &[&b], root)),
+            missing,
+            "{root}"
+        );
+    }
+    let mut body: serde_json::Value = serde_json::from_slice(&epoch_body(2, &[&b])).expect("json");
+    body["root"] = "not an id".into();
+    assert_eq!(
+        remove(&mut h, &mut a, body.to_string().as_bytes()),
+        (400, "bad_request".to_owned())
+    );
+    assert_eq!(h.changes(&mut b, "since=0").status, 200, "nobody removed");
+    assert_eq!(json(&h.changes(&mut a, "since=0"))["epoch"], 1);
+
+    // After a removal, only a manifest for the very next key is taken.
+    let (root, _, _) = put_at(&mut h, &mut a, 95, Kind::SnapshotManifest, 2);
+    assert_eq!(remove(&mut h, &mut a, &rooted_body(2, &[&b], root)).0, 201);
+    for (id, kind, epoch) in [(96, Kind::SnapshotManifest, 4), (97, Kind::DataBlob, 3)] {
+        let (_, _, resp) = put_at(&mut h, &mut a, id, kind, epoch);
+        assert_eq!(error_code(&resp), "stale_epoch");
+    }
+    // One sealed for this key is history, not a root for the next removal.
+    let (current, _, resp) = put_at(&mut h, &mut a, 98, Kind::SnapshotManifest, 2);
+    assert_eq!(resp.status, 201);
+    assert_eq!(
+        remove(&mut h, &mut a, &rooted_body(3, &[&c], current)),
+        missing
+    );
+}
+
+fn of_two_removals_one_lands_and_the_other_root_is_dropped_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    let mut c = Client::new(3);
+    vault_of(&mut h, &mut a, &[&b, &c]);
+    let (first, _, _) = put_at(&mut h, &mut a, 100, Kind::SnapshotManifest, 2);
+    let (second, _, _) = put_at(&mut h, &mut c, 101, Kind::SnapshotManifest, 2);
+    assert_eq!(remove(&mut h, &mut a, &rooted_body(2, &[&b], first)).0, 201);
+    assert_eq!(
+        remove(&mut h, &mut c, &rooted_body(2, &[&b], second)),
+        (409, "stale_epoch".to_owned())
+    );
+    assert_eq!(feed(&mut h, &mut c), [first.to_string()]);
+    assert_eq!(h.get_blob(&mut c, second).status, 404);
+    assert!(h.peek(move |store, vault| store.blob_state(&vault, &second).is_none()));
+    assert_eq!(
+        remove(&mut h, &mut c, &rooted_body(3, &[&b], second)),
+        (409, "root_missing".to_owned())
+    );
+}
+
+/// A root that no removal names does not stay: its device's next one takes
+/// its place.
+fn a_device_holds_one_root_at_a_time_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let (first, _, _) = put_at(&mut h, &mut a, 110, Kind::SnapshotManifest, 2);
+    let (second, _, _) = put_at(&mut h, &mut a, 111, Kind::SnapshotManifest, 2);
+    assert!(h.peek(move |store, vault| store.blob_state(&vault, &first).is_none()));
+    assert_eq!(
+        remove(&mut h, &mut a, &rooted_body(2, &[&b], first)),
+        (409, "root_missing".to_owned())
+    );
+    assert_eq!(
+        remove(&mut h, &mut a, &rooted_body(2, &[&b], second)).0,
+        201
+    );
+    assert_eq!(feed(&mut h, &mut a), [second.to_string()]);
+}
+
+/// A device held by a removal writes nothing but what a removal of its own
+/// needs, its root included.
+fn a_held_device_can_hold_a_root_back_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let first = device_fingerprint_text(&a.ed_pub);
+    let body = epoch_request(2, std::slice::from_ref(&first), &[], 0, &[2; 40]);
+    assert_eq!(remove(&mut h, &mut b, &body).1, "devices_changed");
+    let (_, _, resp) = put_at(&mut h, &mut a, 120, Kind::SnapshotManifest, 1);
+    assert_eq!(error_code(&resp), "removal_pending");
+    let (root, _, resp) = put_at(&mut h, &mut a, 121, Kind::SnapshotManifest, 2);
+    assert_eq!(resp.status, 201);
+    assert_eq!(remove(&mut h, &mut a, &rooted_body(2, &[&b], root)).0, 201);
 }
 
 fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
@@ -2199,6 +2400,11 @@ conformance! {
     a_new_epoch_removes_and_refuses_old_keys: a_new_epoch_removes_and_refuses_old_keys_impl,
     a_removal_made_from_a_stale_view_is_refused: a_removal_made_from_a_stale_view_is_refused_impl,
     a_held_device_can_still_remove_a_device: a_held_device_can_still_remove_a_device_impl,
+    a_root_is_held_back_until_the_removal_names_it: a_root_is_held_back_until_the_removal_names_it_impl,
+    a_removal_naming_no_held_root_is_refused: a_removal_naming_no_held_root_is_refused_impl,
+    of_two_removals_one_lands_and_the_other_root_is_dropped: of_two_removals_one_lands_and_the_other_root_is_dropped_impl,
+    a_device_holds_one_root_at_a_time: a_device_holds_one_root_at_a_time_impl,
+    a_held_device_can_hold_a_root_back: a_held_device_can_hold_a_root_back_impl,
     key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices: key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl,
     wrong_scope_device_is_refused: wrong_scope_device_is_refused_impl,
     pairing_happy_path_forged_wrap_and_wrong_secret: pairing_happy_path_forged_wrap_and_wrong_secret_impl,

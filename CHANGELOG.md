@@ -40,6 +40,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **On a phone, the app fits the screen again after you turn it.** Leaving Delupad in
+  landscape and coming back upright drew it in the top half of the screen, over black.
+- **On a phone, a tap right after a flick counts.** At the top or end of a page, a tap a
+  second or two after a flick did nothing. Flicks on Android now travel and stop like those
+  in the system's own apps.
+- On a touch screen, a tap that stops a moving page no longer also presses what is under it.
+- **A diagram block fits on a phone.** Its toolbar ran off the right edge. On a narrow
+  block, Wrap lines and Show or Hide diagram are now icons.
 - **Devices added at about the same time all stay in the list** (Delu Sync is still off
   in the builds given out). One could drop out of it. Removing another device then meant
   removing that one too, and if the one that dropped out did the removing, syncing could

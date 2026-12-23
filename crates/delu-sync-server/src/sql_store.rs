@@ -119,6 +119,9 @@ const RECOVERY_KEYS_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovery_keys (vau
 
 const HELD_TABLE: &str = "CREATE TABLE IF NOT EXISTS held (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID";
 
+/// The root each device holds back; the key lets it have only one.
+const ROOTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS roots (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, blob_id TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID";
+
 const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS vaults (vault_id TEXT PRIMARY KEY, slot BLOB NOT NULL, enrol_pub BLOB NOT NULL, state_kind TEXT NOT NULL, since_ms INTEGER) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS devices (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, ed_pub BLOB NOT NULL, x_pub BLOB NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
@@ -126,6 +129,7 @@ const SCHEMA: &[&str] = &[
     KEY_RECORDS_TABLE,
     RECOVERY_KEYS_TABLE,
     HELD_TABLE,
+    ROOTS_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS seq_counter (vault_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL) WITHOUT ROWID",
@@ -199,6 +203,8 @@ pub struct SqlStore<E: SqlExec> {
     schema_ready: Cell<bool>,
     error: Cell<bool>,
     staged: Vec<StagedBlob>,
+    /// Blobs whose rows this request dropped: their bytes are to go too.
+    dropped: Vec<BlobId>,
     local_bytes: HashMap<BlobId, Vec<u8>>,
     purge_requested: Cell<bool>,
     defer_purge: bool,
@@ -219,9 +225,14 @@ impl<E: SqlExec> SqlStore<E> {
             )
             .is_ok_and(|rows| !rows.is_empty());
         let error = if ready {
-            [KEY_RECORDS_TABLE, RECOVERY_KEYS_TABLE, HELD_TABLE]
-                .iter()
-                .any(|table| exec.exec(table, &[]).is_err())
+            [
+                KEY_RECORDS_TABLE,
+                RECOVERY_KEYS_TABLE,
+                HELD_TABLE,
+                ROOTS_TABLE,
+            ]
+            .iter()
+            .any(|table| exec.exec(table, &[]).is_err())
         } else {
             exec.exec("SELECT name FROM sqlite_master LIMIT 0", &[])
                 .is_err()
@@ -231,6 +242,7 @@ impl<E: SqlExec> SqlStore<E> {
             schema_ready: Cell::new(ready),
             error: Cell::new(error),
             staged: Vec::new(),
+            dropped: Vec::new(),
             local_bytes: HashMap::new(),
             purge_requested: Cell::new(false),
             defer_purge: false,
@@ -363,6 +375,12 @@ impl<E: SqlExec> SqlStore<E> {
         std::mem::take(&mut self.staged)
     }
 
+    /// The blobs whose rows this request dropped. The adapter deletes their
+    /// bytes once the request's writes are kept, never before.
+    pub fn take_dropped(&mut self) -> Vec<BlobId> {
+        std::mem::take(&mut self.dropped)
+    }
+
     // Reason: call sites build a fresh param vec per statement; taking
     // it by value keeps them one-liners.
     #[allow(clippy::needless_pass_by_value)]
@@ -405,6 +423,35 @@ impl<E: SqlExec> SqlStore<E> {
             vec![text(&vault_id.to_string())],
         )
         .is_some()
+    }
+
+    /// Deletes one blob's row unless it is in the feed, and notes its bytes.
+    fn drop_unsent_blob(&mut self, vault: &str, blob_id: BlobId) -> Result<(), StoreError> {
+        self.run(
+            "DELETE FROM blobs WHERE vault_id = ? AND blob_id = ? AND state != 'stored'",
+            vec![text(vault), text(&blob_id.to_string())],
+        )?;
+        self.staged.retain(|staged| staged.blob_id != blob_id);
+        self.local_bytes.remove(&blob_id);
+        self.dropped.push(blob_id);
+        Ok(())
+    }
+
+    /// Whether a blob is held back with all its bytes.
+    fn is_placed(&self, vault_id: &VaultId, blob_id: &BlobId) -> bool {
+        self.one(
+            "SELECT blob_id FROM blobs WHERE vault_id = ? AND blob_id = ? AND state = 'held'",
+            vec![text(&vault_id.to_string()), text(&blob_id.to_string())],
+        )
+        .is_some()
+    }
+
+    /// Native serving: staged bytes stay with this instance.
+    fn keep_staged(&mut self, blob_id: &BlobId) {
+        if let Some(pos) = self.staged.iter().position(|s| s.blob_id == *blob_id) {
+            let staged = self.staged.remove(pos);
+            self.local_bytes.insert(*blob_id, staged.bytes);
+        }
     }
 
     fn stage(&mut self, blob_id: BlobId, bytes: Vec<u8>, sha256: [u8; 32], kind: u8) {
@@ -541,6 +588,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             "revoked",
             "key_records",
             "held",
+            "roots",
             "blobs",
             "changes",
             "seq_counter",
@@ -731,12 +779,66 @@ impl<E: SqlExec> Store for SqlStore<E> {
         .and_then(|row| row.first().and_then(as_int))
     }
 
-    fn drop_pending_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
-        self.run(
-            "DELETE FROM blobs WHERE vault_id = ? AND state = 'pending' AND kind IN (2, 3)",
-            vec![text(&vault_id.to_string())],
+    fn drop_unsent_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
+        let vault = vault_id.to_string();
+        let unsent = self.run(
+            "SELECT blob_id FROM blobs WHERE vault_id = ? AND state != 'stored' AND kind IN (2, 3)",
+            vec![text(&vault)],
         )?;
+        for row in &unsent {
+            if let Some(blob_id) = col(row, 0).and_then(as_text).and_then(|id| id.parse().ok()) {
+                self.drop_unsent_blob(&vault, blob_id)?;
+            }
+        }
+        self.run("DELETE FROM roots WHERE vault_id = ?", vec![text(&vault)])?;
         Ok(())
+    }
+
+    fn hold_root(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        blob_id: BlobId,
+    ) -> Result<(), StoreError> {
+        let vault = vault_id.to_string();
+        let before: Option<BlobId> = self
+            .one(
+                "SELECT blob_id FROM roots WHERE vault_id = ? AND fingerprint = ?",
+                vec![text(&vault), blob(fingerprint)],
+            )
+            .and_then(|row| as_text(col(&row, 0)?)?.parse().ok());
+        self.run(
+            "INSERT INTO roots (vault_id, fingerprint, blob_id) VALUES (?, ?, ?) \
+             ON CONFLICT(vault_id, fingerprint) DO UPDATE SET blob_id = excluded.blob_id",
+            vec![text(&vault), blob(fingerprint), text(&blob_id.to_string())],
+        )?;
+        if let Some(before) = before.filter(|before| *before != blob_id) {
+            self.drop_unsent_blob(&vault, before)?;
+        }
+        Ok(())
+    }
+
+    fn held_root(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<BlobId> {
+        if !self.schema_ready.get() {
+            return None;
+        }
+        let blob_id: BlobId = self
+            .one(
+                "SELECT blob_id FROM roots WHERE vault_id = ? AND fingerprint = ?",
+                vec![text(&vault_id.to_string()), blob(fingerprint)],
+            )
+            .and_then(|row| as_text(col(&row, 0)?)?.parse().ok())?;
+        self.is_placed(vault_id, &blob_id).then_some(blob_id)
+    }
+
+    fn release_root(&mut self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<u64> {
+        let blob_id = self.held_root(vault_id, fingerprint)?;
+        self.run(
+            "DELETE FROM roots WHERE vault_id = ? AND fingerprint = ?",
+            vec![text(&vault_id.to_string()), blob(fingerprint)],
+        )
+        .ok()?;
+        self.commit_blob(vault_id, &blob_id)
     }
 
     fn put_blob(
@@ -762,7 +864,11 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 if sha256 != hash {
                     return PutOutcome::Conflict;
                 }
-                self.stage(blob_id, bytes, hash, kind_byte);
+                // A held root's bytes are not written over: a request that
+                // then failed would take them with it.
+                if !self.is_placed(vault_id, &blob_id) {
+                    self.stage(blob_id, bytes, hash, kind_byte);
+                }
                 return PutOutcome::ExistsPending;
             }
             None => {}
@@ -819,6 +925,21 @@ impl<E: SqlExec> Store for SqlStore<E> {
             Some(BlobState::Stored { seq, .. }) => Some(seq),
             Some(BlobState::Pending { size, kind, .. }) => {
                 let vault = vault_id.to_string();
+                let root = self
+                    .one(
+                        "SELECT blob_id FROM roots WHERE vault_id = ? AND blob_id = ?",
+                        vec![text(&vault), text(&blob_id.to_string())],
+                    )
+                    .is_some();
+                if root {
+                    self.run(
+                        "UPDATE blobs SET state = 'held' WHERE vault_id = ? AND blob_id = ?",
+                        vec![text(&vault), text(&blob_id.to_string())],
+                    )
+                    .ok()?;
+                    self.keep_staged(blob_id);
+                    return Some(0);
+                }
                 let prior = self
                     .one(
                         "SELECT last_seq FROM seq_counter WHERE vault_id = ?",
@@ -848,11 +969,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
                     vec![int(seq), text(&vault)],
                 )
                 .ok()?;
-                // Native serving: staged bytes stay with this instance.
-                if let Some(pos) = self.staged.iter().position(|s| s.blob_id == *blob_id) {
-                    let staged = self.staged.remove(pos);
-                    self.local_bytes.insert(*blob_id, staged.bytes);
-                }
+                self.keep_staged(blob_id);
                 Some(u64::try_from(seq).unwrap_or(0))
             }
         }
@@ -872,7 +989,13 @@ impl<E: SqlExec> Store for SqlStore<E> {
 
     fn get_blob(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>> {
         let Some(files) = &self.files else {
-            return self.local_bytes.get(blob_id).cloned();
+            // Empty on the Worker, so it asks nothing more there.
+            let bytes = self.local_bytes.get(blob_id)?;
+            let stored = matches!(
+                self.blob_state(vault_id, blob_id),
+                Some(BlobState::Stored { .. })
+            );
+            return stored.then(|| bytes.clone());
         };
         let Some(BlobState::Stored { size, .. }) = self.blob_state(vault_id, blob_id) else {
             return None;

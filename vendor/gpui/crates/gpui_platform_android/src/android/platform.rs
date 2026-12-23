@@ -11,9 +11,10 @@ use android_activity::{AndroidApp, MainEvent, PollEvent};
 use futures::channel::oneshot;
 use gpui::{
     Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, OperatingSystem, PlatformInfo, PlatformTarget, BackgroundExecutor, ClipboardItem, CursorStyle, DevicePixels,
-    DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
-    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, RequestFrameOptions, Size, Task, ThermalState, WindowAppearance, WindowParams,
+    DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Keymap, Menu, MenuItem, OwnedMenu,
+    PathPromptOptions, Platform, PlatformDisplay, PlatformGestures, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, RequestFrameOptions, ScrollPhysics,
+    Size, Task, ThermalState, WindowAppearance, WindowParams,
 };
 use gpui_renderer_wgpu::GpuContext;
 
@@ -285,6 +286,19 @@ impl AndroidPlatform {
                 }
             })
         {}
+    }
+}
+
+// delu: the fling curve is GPUI's one `ScrollPhysics::android()`, which the web build takes too
+// when it runs on Android; iOS keeps its own.
+struct AndroidGestures;
+
+impl PlatformGestures for AndroidGestures {
+    fn tuning(&self) -> GestureTuning {
+        GestureTuning {
+            scroll_physics: ScrollPhysics::android(),
+            ..GestureTuning::default()
+        }
     }
 }
 
@@ -639,6 +653,11 @@ impl Platform for AndroidPlatform {
         Ok(Box::new(AndroidWindowHandle(window)))
     }
 
+    // delu: a flick coasts and stops as in the system's own apps, with `OverScroller`'s curve
+    fn gestures(&self) -> Option<Rc<dyn PlatformGestures>> {
+        Some(Rc::new(AndroidGestures))
+    }
+
     fn window_appearance(&self) -> WindowAppearance {
         android_app()
             .map(|app| appearance_from_app(&app))
@@ -902,6 +921,9 @@ impl raw_window_handle::HasDisplayHandle for AndroidWindowHandle {
 impl PlatformWindow for AndroidWindowHandle {
     fn bounds(&self) -> gpui::Bounds<gpui::Pixels> {
         self.0.bounds()
+    }
+    fn input_time(&self) -> Option<Instant> {
+        self.0.input_time()
     }
     fn is_maximized(&self) -> bool {
         self.0.is_maximized()

@@ -3,10 +3,10 @@
 //! case, and any single-byte tamper or truncation fails closed.
 
 use delu_crypt::{
-    BlobId, JoinPayload, Kind, PairContext, PairingId, RecoveryKey, VaultId, VaultKey, WrapPayload,
-    device_fingerprint, generate_pairing_secret, generate_signing_key, generate_wrap_secret, open,
-    open_join, open_wrap, pair_key, seal, seal_join, seal_wrap, signing_public_bytes,
-    wrap_public_bytes,
+    BlobId, HistoryRoot, JoinPayload, KeyRecord, Kind, PairContext, PairingId, RecoveryKey,
+    VaultId, VaultKey, WrapPayload, device_fingerprint, generate_pairing_secret,
+    generate_signing_key, generate_wrap_secret, open, open_join, open_wrap, pair_key, seal,
+    seal_join, seal_key_record, seal_wrap, signing_public_bytes, wrap_public_bytes,
 };
 use delu_ports::SequenceRandomSource;
 
@@ -209,5 +209,55 @@ fn join_and_wrap_roundtrip_for_random_devices() {
             )
             .is_err()
         );
+    }
+}
+
+#[test]
+fn a_key_record_keeps_its_root_and_a_changed_one_fails_its_signature_and_tag() {
+    let mut lcg = Lcg(0x0BAD_5EED_1234_5678);
+    let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(1 << 16).collect::<Vec<u8>>());
+    let signer = generate_signing_key(&mut rng).unwrap();
+    let recovery = wrap_public_bytes(&generate_wrap_secret(&mut rng).unwrap());
+    let trusted = [signing_public_bytes(&signer)];
+    let (old, new) = (VaultKey::from_bytes([1; 32]), VaultKey::from_bytes([2; 32]));
+    for case in 0..24u16 {
+        let vault = VaultId::from_bytes(lcg.bytes(16).try_into().unwrap());
+        let root = (case % 4 != 0).then(|| HistoryRoot {
+            blob_id: BlobId::from_bytes(lcg.bytes(16).try_into().unwrap()),
+            hash: lcg.bytes(32).try_into().unwrap(),
+        });
+        let bytes = seal_key_record(
+            &mut rng,
+            vault,
+            &signer,
+            &old,
+            &new,
+            2,
+            [0; 32],
+            &recovery,
+            root,
+            &[],
+            &[[8; 16]],
+            &[],
+        )
+        .unwrap();
+        let record = KeyRecord::parse(&bytes).unwrap();
+        assert_eq!(record.root(), root.as_ref(), "case {case}");
+        assert!(record.signed_by(vault, &trusted));
+        assert!(record.confirmed_by(vault, &new));
+        let Some(root) = root else { continue };
+        let id = root.blob_id.as_bytes();
+        let at = bytes
+            .windows(16)
+            .position(|window| window == id)
+            .expect("the id is in the record");
+        // Any byte of the id or of the hash after it.
+        let changed = at + lcg.below(16 + 32);
+        let mut bent = bytes.clone();
+        bent[changed] ^= 1 << lcg.below(8);
+        let bent = KeyRecord::parse(&bent).unwrap();
+        assert_ne!(bent.root(), Some(&root), "byte {changed}");
+        assert!(!bent.signed_by(vault, &trusted), "byte {changed}");
+        assert!(!bent.confirmed_by(vault, &new), "byte {changed}");
     }
 }
