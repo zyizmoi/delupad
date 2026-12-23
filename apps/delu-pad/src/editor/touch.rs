@@ -6,7 +6,6 @@ use std::ops::Range;
 
 use gpui::{Context, EntityInputHandler, Pixels, Point, Window};
 
-use super::keymap as k;
 use super::view::Editor;
 use crate::editor::core::{self, Pos, Selection};
 use crate::model::BlockId;
@@ -369,21 +368,28 @@ impl Editor {
 
     /// The toolbar's "add block": always opens the "/" menu (design-notes 11.8), also right after
     /// a word, where a typed "/" is only a slash. It types no "/", so closed without a choice it
-    /// leaves the line as it was; what is typed next filters the menu. The title and a code block
-    /// take no "/" menu, so it opens on a line of their own; a selection is kept, the menu opening
-    /// at its end.
+    /// leaves the note as it was; what is typed next filters the menu. The title and a code block
+    /// take no "/" menu: it writes on the line under the title, or on a new one made only once
+    /// something is chosen or typed. A selection is kept, the menu opening at its end.
     pub(crate) fn touch_add_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         self.unmark_text(window, cx);
         self.core.sel = Selection::caret(self.core.sel.head);
         let block = self.core.sel.head.block;
-        if block == core::TITLE {
-            self.on_enter(&k::Enter, window, cx);
-        } else if self.core.is_code(block) {
-            let line = self.core.insert_paragraph_after(block);
+        let under = self
+            .core
+            .writing_under_title()
+            .filter(|&id| !self.core.is_code(id));
+        if block == core::TITLE
+            && let Some(line) = under
+        {
             self.core.sel = Selection::caret(Pos::new(line, 0));
+            self.open_slash(0);
+        } else if block == core::TITLE || self.core.is_code(block) {
+            self.open_slash_for_new_line();
+        } else {
+            self.open_slash(0);
         }
-        self.open_slash(0);
         self.changed(window, cx);
     }
 

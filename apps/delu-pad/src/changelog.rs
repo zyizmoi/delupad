@@ -5,6 +5,7 @@
 
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
+use crate::design::focus::HoldsFocus as _;
 use crate::design::{Button, ButtonSize, motion};
 use crate::settings::tr;
 use delu_md::changelog::{Prose, Release, releases};
@@ -456,7 +457,8 @@ fn sheet_text(
     let text = div()
         .id("whats-new-text")
         .debug_selector(|| "whats-new-text".into())
-        .track_focus(&sheet.text)
+        // the keys come as it opens; a press on the text takes none
+        .holds(&sheet.text)
         .size_full()
         .overflow_y_scroll()
         .track_scroll(&sheet.scroll)

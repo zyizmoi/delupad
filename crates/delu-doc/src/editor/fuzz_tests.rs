@@ -284,22 +284,27 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
         }
         18 => {
             let id = any(rng);
-            if let Some(toggle) = c.parent_of(id).filter(|p| p.is_toggle()).map(|p| p.id) {
+            let did = if let Some(toggle) = c.parent_of(id).filter(|p| p.is_toggle()).map(|p| p.id)
+            {
                 c.toggle_callout(toggle);
-                return format!("toggle_callout({toggle:?})");
-            }
-            if let Some(b) = c
+                format!("toggle_callout({toggle:?})")
+            } else if let Some(b) = c
                 .block(id)
                 .filter(|b| matches!(b.kind, BlockKind::Code { .. }))
             {
                 let f = !b.folded;
                 c.set_code_folded(id, f);
-                return format!("set_code_folded({id:?}, {f})");
-            }
-            if c.can_fold(id) {
+                format!("set_code_folded({id:?}, {f})")
+            } else if c.can_fold(id) {
                 c.toggle_fold(id);
+                format!("toggle_fold({id:?})")
+            } else {
+                return format!("no fold at {id:?}");
+            };
+            for at in [c.sel.anchor.block, c.sel.head.block] {
+                assert!(!c.is_hidden(at), "{did} left the caret in hidden {at:?}");
             }
-            format!("toggle_fold({id:?})")
+            did
         }
         19 => {
             let (a, b) = (any(rng), any(rng));
