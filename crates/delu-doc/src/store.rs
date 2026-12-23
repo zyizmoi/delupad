@@ -864,7 +864,7 @@ impl ParsedMap {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 11;
+const PARSED_CACHE: u32 = 12;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {

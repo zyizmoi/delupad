@@ -2378,24 +2378,7 @@ impl Workspace {
             .as_ref()
             .map(|e| crate::settings::display_title(&e.read(cx).core.doc.title.text))
             .unwrap_or_default();
-        // the crumb's folder and the page it opens (its row; the library's own row when the
-        // note sits at the top level)
-        let (folder, folder_page): (String, Option<String>) = self
-            .current
-            .as_deref()
-            .and_then(|id| {
-                self.ancestors(id)
-                    .into_iter()
-                    .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
-                    .map(|e| (crate::settings::display_title(&e.title), Some(e.id.clone())))
-            })
-            .or_else(|| {
-                self.store
-                    .shown_tops()
-                    .first()
-                    .map(|t| (t.1.clone(), self.top_crumb(&t.0)))
-            })
-            .unwrap_or_default();
+        let (folder, folder_page) = self.crumb_folder();
         let (ink, ink2, ink3) = (c(Token::Ink), c(Token::Ink2), c(Token::Ink3));
         // no note open (the last one was deleted): the reader's leftovers are not shown
         let reader =
@@ -3315,6 +3298,57 @@ impl Workspace {
             })
     }
 
+    /// The file of note `id` when it was opened where it is, outside every library.
+    fn outside_file(&self, id: &str) -> Option<&std::path::Path> {
+        let entry = self.entries.iter().find(|e| e.id == id)?;
+        entry.meta.path.as_deref().map(std::path::Path::new)
+    }
+
+    /// The top bar's folder for the note in front, and the page a press on it opens (its row;
+    /// the library's own row when the note sits at the top level). A file outside the library
+    /// names the folder it is in, which has no page here.
+    pub(crate) fn crumb_folder(&self) -> (String, Option<String>) {
+        let current = self.current.as_deref();
+        if let Some(dir) = current
+            .and_then(|id| self.outside_file(id))
+            .and_then(std::path::Path::parent)
+        {
+            let name = dir.file_name().unwrap_or(dir.as_os_str());
+            return (name.to_string_lossy().into_owned(), None);
+        }
+        current
+            .and_then(|id| {
+                self.ancestors(id)
+                    .into_iter()
+                    .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
+                    .map(|e| (crate::settings::display_title(&e.title), Some(e.id.clone())))
+            })
+            .or_else(|| {
+                self.store
+                    .shown_tops()
+                    .first()
+                    .map(|t| (t.1.clone(), self.top_crumb(&t.0)))
+            })
+            .unwrap_or_default()
+    }
+
+    /// Where the note in front is, as the status bar writes it.
+    pub(crate) fn status_path(&self) -> String {
+        let Some(id) = self.current.as_deref() else {
+            return String::new();
+        };
+        if let Some(file) = self.outside_file(id) {
+            return crate::ui::tilde(file);
+        }
+        let Some(entry) = self.entries.iter().find(|e| e.id == id) else {
+            return String::new();
+        };
+        match self.store.top_of(id).and_then(|k| self.store.top_path(&k)) {
+            Some(top) => format!("{}/{}", crate::ui::tilde(&top), entry.meta.rel),
+            None => entry.meta.rel.clone(),
+        }
+    }
+
     /// The status bar of the mockup: path and saved state on the left, and "Not syncing" when
     /// Delu Sync waits for the person; words and format on the right.
     pub(crate) fn delu_status_bar(
@@ -3341,16 +3375,7 @@ impl Workspace {
             .current
             .as_ref()
             .and_then(|id| self.entries.iter().find(|e| &e.id == id));
-        let top = self
-            .current
-            .as_deref()
-            .and_then(|id| self.store.top_of(id))
-            .and_then(|k| self.store.top_path(&k));
-        let path = match (top, entry) {
-            (Some(t), Some(e)) => format!("{}/{}", crate::ui::tilde(&t), e.meta.rel),
-            (_, Some(e)) => e.meta.rel.clone(),
-            _ => String::new(),
-        };
+        let path = self.status_path();
         let markdown = entry.is_some_and(|e| e.meta.markdown);
         // counted once per (note, entries generation), not on every frame
         let words = entry.map_or(0, |e| {

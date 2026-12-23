@@ -56,6 +56,13 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Headings underlined with `===` or `---` show as headings.** A Markdown title written that
+  way used to show as two paragraphs with the marks in sight. The file keeps them until you
+  edit that heading.
+- **A Markdown file opened from outside your library says where it is.** The bottom bar showed
+  your library's folder, and the bar at the top the library's name.
+- **No stray line down a narrow window.** Where the sidebar does not sit beside the note,
+  pointing at its old edge drew a line there, and dragging it changed the sidebar's width.
 - The "/" menu stays open when a phone keyboard rewrites the word you typed in it (a capital,
   a correction), so Return takes the first row instead of leaving "/Todo" in the note.
 - The hide-keyboard key in search on a phone works; it did nothing.
