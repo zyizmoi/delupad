@@ -123,6 +123,14 @@ Start it as above. It prints where the **publish password** is (`delu-sync-data/
 
 A link is `https://your-server/s/<id>#<key>`. The part after `#` opens the note. Browsers do not send it to the server, so the server keeps only locked bytes. Anyone with the whole link can read the note, and the link stays in a reader's browser history and in whatever carried it.
 
+By default a link holds the note's title, text and pictures. In the Share link panel three boxes add to that. Each is off on every new link, what it covers is listed under it before you tick it, and unticking takes it back (the panel says so while your server cannot be reached).
+
+- **Comments**: your own comments with their replies, and the Delu comments you kept or answered, in a list under the note. Never a highlight, a dismissed comment, one whose words are gone from the note, or one that quotes or links another note.
+- **Properties**: your own, in a small table under the title. Never a `delu-` key, nor a value that links a note the page does not hold or names a file.
+- **Linked notes**: the notes this one links to, one step only, below it on the same page: title, text and pictures, live like the note. Never a note in a folder Delu skips, in the Trash, outside the library or with two clashing versions. A note linked later is not sent until you press **Share it**.
+
+Attached files are never sent. The server learns nothing new from any of this: only how big the locked page is.
+
 The server can still see roughly how big a note and its pictures are, when they change, and when and from where they are read. It also sends the page that opens them: a server changed on purpose could send one that keeps the key, show an older version, or go on serving a link you stopped.
 
 A copy of the data folder holds the publish password as plain text. If a copy leaks, delete `shares/publish-password` and the folder `shares/keys`, then start the server again.

@@ -1,0 +1,217 @@
+//! The tick boxes: nothing beside a note goes without one, and each takes back what it sent.
+
+use delu_annot::{Anchor, Annotation, Author, Event, EventId, Kind, to_jsonl};
+
+use super::super::getting_started::click;
+use super::*;
+
+const ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+const MAIN: &str = "---\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\nstatus: PRIVATE-PROPERTY\n---\n\
+                    # Parking\n\nCities copy the same parking quota. See [[Sources]].\n";
+
+/// A comments log with one comment of the author's own on `quota`.
+fn log(body: &str) -> String {
+    let mut anchor = Anchor::from_range("parking quota", 0, 13);
+    anchor.exact = "parking quota".to_owned();
+    let mut comment = Annotation::new("c1", ID, Kind::Comment, Author::User, anchor, 1);
+    comment.body = body.to_owned();
+    to_jsonl(&[Event::Created {
+        event_id: EventId::new("e1"),
+        at: 1,
+        annotation: comment,
+    }])
+    .expect("a log")
+}
+
+/// A note with a property, a comment and a link to another note.
+fn beside(cx: &mut TestAppContext) -> (Rig, &mut VisualTestContext) {
+    let path = format!(".delu/annotations/{ID}.jsonl");
+    let comment = log("PRIVATE-COMMENT");
+    rig(
+        cx,
+        &[
+            ("Parking", MAIN),
+            ("Sources", "PRIVATE-LINKED words.\n"),
+            ("Newer", "PRIVATE-NEWER words.\n"),
+            (&path, &comment),
+        ],
+    )
+}
+
+fn open_panel(rig: &Rig, cx: &mut VisualTestContext) {
+    rig.ws
+        .update_in(cx, |w, window, cx| w.open_share_panel(window, cx));
+    cx.run_until_parked();
+}
+
+/// Presses a box or a button of the open panel and lets what follows land.
+fn press(cx: &mut VisualTestContext, name: &'static str) {
+    click(cx, name);
+    cx.run_until_parked();
+}
+
+const BOXES: [&str; 3] = ["share-comments", "share-properties", "share-linked"];
+
+#[gpui::test]
+fn nothing_beside_the_note_goes_without_its_tick(cx: &mut TestAppContext) {
+    let (rig, cx) = beside(cx);
+    let url = rig.make(cx);
+    assert!(shows(&url, "parking quota"));
+    assert!(!shows(&url, "PRIVATE"));
+    rig.write(cx, "alpha ");
+    wait(cx, 40);
+    assert!(shows(&url, "alpha") && !shows(&url, "PRIVATE"));
+}
+
+#[gpui::test]
+fn boxes_ticked_before_make_link_go_with_the_first_send(cx: &mut TestAppContext) {
+    let (rig, cx) = beside(cx);
+    open_panel(&rig, cx);
+    for name in BOXES {
+        press(cx, name);
+    }
+    assert_eq!(
+        rig.wire.take(),
+        Vec::<String>::new(),
+        "a tick alone sends nothing"
+    );
+    rig.ws.update(cx, |w, cx| w.share_make(cx));
+    cx.run_until_parked();
+    let kept = link(cx).expect("a link");
+    let url = cx
+        .update(|_, cx| sharing(cx).read(cx).url(&kept.shared.link))
+        .expect("its address");
+    for words in [
+        "PRIVATE-PROPERTY",
+        "PRIVATE-COMMENT",
+        "PRIVATE-LINKED",
+        "about:srcdoc#delu-n1",
+    ] {
+        assert!(shows(&url, words), "{words}");
+    }
+    assert!(!shows(&url, "PRIVATE-NEWER"));
+    assert!(
+        !rig.text("Sources.md").contains("delu-id"),
+        "a linked note is not written"
+    );
+}
+
+#[gpui::test]
+fn a_box_ticked_on_a_link_sends_at_once_and_unticked_takes_back(cx: &mut TestAppContext) {
+    let (rig, cx) = beside(cx);
+    let url = rig.make(cx);
+    open_panel(&rig, cx);
+    for (name, words) in
+        BOXES
+            .into_iter()
+            .zip(["PRIVATE-COMMENT", "PRIVATE-PROPERTY", "PRIVATE-LINKED"])
+    {
+        press(cx, name);
+        assert!(shows(&url, words), "{name} sends");
+        press(cx, name);
+        assert!(!shows(&url, words), "{name} takes back");
+    }
+}
+
+#[gpui::test]
+fn an_untick_the_server_has_not_had_is_said_and_sent_later(cx: &mut TestAppContext) {
+    let (rig, cx) = beside(cx);
+    let url = rig.make(cx);
+    open_panel(&rig, cx);
+    press(cx, "share-comments");
+    assert!(cx.debug_bounds("share-still").is_none());
+    rig.wire.cut.store(true, Ordering::SeqCst);
+    press(cx, "share-comments");
+    assert!(shows(&url, "PRIVATE-COMMENT"));
+    assert!(cx.debug_bounds("share-still").is_some());
+    rig.wire.cut.store(false, Ordering::SeqCst);
+    rig.ws.update(cx, |w, cx| w.share_retry(cx));
+    cx.run_until_parked();
+    assert!(!shows(&url, "PRIVATE-COMMENT"));
+    assert!(cx.debug_bounds("share-still").is_none());
+}
+
+#[gpui::test]
+fn a_note_linked_after_the_tick_waits_to_be_shared(cx: &mut TestAppContext) {
+    let (rig, cx) = beside(cx);
+    let url = rig.make(cx);
+    open_panel(&rig, cx);
+    press(cx, "share-linked");
+    let text = rig.text("Parking.md") + "\nAnd [[Newer]].\n";
+    std::fs::write(rig.file("Parking.md"), text).expect("linked");
+    rig.changed_outside(cx);
+    wait(cx, 40);
+    open_panel(&rig, cx);
+    assert!(shows(&url, "And ") && !shows(&url, "PRIVATE-NEWER"));
+    assert!(cx.debug_bounds("share-new").is_some());
+    press(cx, "share-new-add");
+    assert!(shows(&url, "PRIVATE-NEWER"));
+    assert!(cx.debug_bounds("share-new").is_none());
+}
+
+#[gpui::test]
+fn a_linked_note_or_a_comment_that_changes_goes_again(cx: &mut TestAppContext) {
+    let (rig, cx) = beside(cx);
+    let url = rig.make(cx);
+    open_panel(&rig, cx);
+    press(cx, "share-comments");
+    press(cx, "share-linked");
+    std::fs::write(rig.file("Sources.md"), "Rewritten in the linked note.\n").expect("written");
+    rig.changed_outside(cx);
+    assert!(shows(&url, "Rewritten in the linked note."));
+    let path = rig.file(&format!(".delu/annotations/{ID}.jsonl"));
+    std::fs::write(path, log("A second thought.")).expect("commented");
+    rig.changed_outside(cx);
+    assert!(shows(&url, "A second thought."));
+    // Gone from the library, it leaves the page.
+    std::fs::remove_file(rig.file("Sources.md")).expect("removed");
+    rig.changed_outside(cx);
+    assert!(!shows(&url, "Rewritten in the linked note."));
+}
+
+#[gpui::test]
+fn a_note_in_a_folder_delu_skips_never_goes(cx: &mut TestAppContext) {
+    let main = "# Parking\n\nSee [[day]] and [the day](Journal/day.md).\n";
+    let (rig, cx) = rig(
+        cx,
+        &[
+            ("Parking", main),
+            ("Journal/day", "PRIVATE-JOURNAL words.\n"),
+        ],
+    );
+    let url = rig.make(cx);
+    open_panel(&rig, cx);
+    press(cx, "share-linked");
+    assert!(!shows(&url, "PRIVATE-JOURNAL"));
+    assert!(link(cx).is_some_and(|k| k.extras.linked.is_none()));
+}
+
+#[gpui::test]
+fn a_box_does_not_agree_to_a_picture_that_broke_in_the_note(cx: &mut TestAppContext) {
+    let (rig, cx) = beside(cx);
+    let url = rig.make(cx);
+    let text = rig.text("Parking.md") + "\n![](.assets/gone.png)\n";
+    std::fs::write(rig.file("Parking.md"), text).expect("broken");
+    rig.changed_outside(cx);
+    open_panel(&rig, cx);
+    press(cx, "share-comments");
+    assert!(
+        !shows(&url, "PRIVATE-COMMENT"),
+        "the picture holds the send"
+    );
+    assert!(link(cx).is_some_and(|k| k.agreed_unread.is_empty()));
+}
+
+#[gpui::test]
+fn every_new_link_starts_with_no_box_ticked(cx: &mut TestAppContext) {
+    let (rig, cx) = beside(cx);
+    rig.make(cx);
+    open_panel(&rig, cx);
+    press(cx, "share-properties");
+    assert!(link(cx).is_some_and(|k| k.extras.properties));
+    press(cx, "share-stop");
+    rig.make(cx);
+    let kept = cx.update(|_, cx| sharing(cx).read(cx).book.live().next().cloned());
+    assert!(kept.is_some_and(|k| !k.extras.any() && !k.readers.any()));
+}

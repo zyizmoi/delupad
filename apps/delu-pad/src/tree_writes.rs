@@ -766,6 +766,8 @@ impl Workspace {
             }
         }
         self.graph_follow_moves(was, cx);
+        // A shared note, or one that goes with it, is somewhere else now.
+        self.share_listed(cx);
     }
 
     /// What a move wrote takes the place of what the rows recorded for it.

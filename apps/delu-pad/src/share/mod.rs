@@ -7,6 +7,7 @@
 //! The publish password and the sharing key are kept with the other secrets, and are read only
 //! when a request is about to need them. Nothing here runs while nothing changes.
 
+mod beside;
 mod page;
 mod panel;
 mod send;
@@ -16,7 +17,6 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use delu_native::OsRandomSource;
 use delu_ports::{Clock, HttpClient, SecretStore as _, SecretValue};
@@ -66,9 +66,6 @@ impl Stored {
     }
 }
 
-/// A file as it was last looked at: where it is, when it was written and how long it is.
-type Stamp = (PathBuf, Option<SystemTime>, u64);
-
 /// One link as Settings lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
@@ -107,8 +104,8 @@ pub(crate) struct Sharing {
     /// Links with a stop request on its way.
     stopping_now: HashSet<String>,
     timers: HashMap<String, Task<()>>,
-    /// Linked notes' files as last read.
-    seen: HashMap<String, Stamp>,
+    /// The files each link's page was last made from, as they were.
+    seen: HashMap<String, Vec<beside::Stamp>>,
     /// How often every link was stopped, sharing reset or the server removed: a link still on
     /// its way up when that happens is stopped as it lands.
     stops: u64,
