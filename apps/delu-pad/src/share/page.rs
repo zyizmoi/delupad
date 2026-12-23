@@ -53,6 +53,7 @@ fn field(id: &'static str, text: &Entity<TextField>) -> impl IntoElement {
     Field::new(id)
         .sized(FieldSize::Sm)
         .w(px(260.))
+        .max_w_full()
         .child(div().flex_1().min_w_0().child(text.clone()))
 }
 
@@ -283,6 +284,8 @@ impl Workspace {
                 Some(desc.into()),
                 div()
                     .flex()
+                    .flex_wrap()
+                    .justify_end()
                     .items_center()
                     .gap(px(8.))
                     .child(field("share-password", &password_field))
