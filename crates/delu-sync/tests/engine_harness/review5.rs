@@ -189,6 +189,35 @@ fn a_removal_made_here_bars_the_removed_device_for_good() {
     assert!(!taken_over(&mut w, &fork, 0, 2));
 }
 
+/// §7.2: who made a removal is read from its signed record. The laptop presses
+/// Remove for the phone and the tablet's removal of it lands first. The laptop
+/// signed nothing, so it has only heard of this one and, the server gone back,
+/// takes it back (limit 7).
+#[test]
+fn another_devices_removal_that_lands_first_is_only_heard_of() {
+    let mut w = World::new(3);
+    w.write(0, "top.md", "start\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    let before = w.h.backup();
+    w.remove(2, 1).expect("the tablet removes the phone");
+    let after = w.h.backup();
+    w.h.restore(&before);
+    // The laptop's request finds the server as the tablet's removal left it.
+    w.before_removal(move |store| *store = after);
+    w.remove(0, 1).expect("the phone is out either way");
+    assert!(w.h.server.lock().unwrap().before_removal.is_none());
+    assert_eq!(w.server_epoch(), 2);
+    let phone = w.fingerprint(1);
+    assert!(w.noted_removed(0).contains(&phone), "not noted");
+    assert!(
+        taken_over(&mut w, &before, 0, 2),
+        "the laptop barred it as its own removal"
+    );
+    assert!(!w.noted_removed(0).contains(&phone), "not taken back");
+}
+
 // Second ways in: the first held, the second did not.
 
 /// The phone's lie as a change instead of a summary: it names the tablet's

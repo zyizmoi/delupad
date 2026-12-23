@@ -1371,6 +1371,11 @@ impl Case {
         };
         let first = held(here[0]);
         for &d in &here {
+            for (path, text) in self.files(d) {
+                if let Some(line) = doubled(&text) {
+                    self.fail(&format!("{d}: {path} holds {line} twice: {text:?}"));
+                }
+            }
             let files = held(d);
             if files != first {
                 self.fail(&format!(

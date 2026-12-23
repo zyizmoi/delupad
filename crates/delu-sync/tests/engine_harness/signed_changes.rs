@@ -99,15 +99,6 @@ impl World {
         server.store = shown;
     }
 
-    /// The note holds every one of `lines`: where the new history had not seen
-    /// a device's copy, both texts are kept (§7.2).
-    pub(super) fn holds(&self, device: usize, path: &str, lines: &[&str]) {
-        let text = self.read(device, path);
-        for line in lines {
-            assert!(text.contains(line), "device {device}, {line}: {text:?}");
-        }
-    }
-
     fn has(&self, device: usize, path: &str) -> bool {
         files_in(&self.devices[device].vault)
             .iter()
@@ -270,19 +261,15 @@ fn a_change_taken_before_the_news_is_kept_and_sent_as_ones_own() {
     w.settle(&[2, 3, 0]).expect("settles");
     let added = w.add(0);
     w.round(added).expect("reads");
+    let both = clash("start\n", "start\nfrom the phone\non top of it\n");
+    let library = files(&[
+        ("cut.md", "# Plan\n\nfirst part\n\nsecond part\n"),
+        ("gone.md", "to be deleted\n"),
+        ("new.md", "new from the phone\n"),
+        ("top.md", &both),
+    ]);
     for device in [0, 2, 3, added] {
-        assert_eq!(w.read(device, "new.md"), "new from the phone\n", "{device}");
-        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
-        assert_eq!(
-            w.read(device, "cut.md"),
-            "# Plan\n\nfirst part\n\nsecond part\n",
-            "device {device}"
-        );
-        w.holds(
-            device,
-            "top.md",
-            &["start", "from the phone", "on top of it"],
-        );
+        assert_eq!(w.library(device), library, "device {device}");
     }
 }
 
@@ -319,10 +306,11 @@ fn what_was_joined_from_two_changes_before_the_news_stays() {
     });
     w.inject_before_removal(&fork, &shown);
     w.round(2).expect("hears");
-    w.holds(2, "top.md", &joined.lines().collect::<Vec<_>>());
+    let library = files(&[("top.md", &clash(joined, "one\ntwo\nthree\n"))]);
+    assert_eq!(w.library(2), library);
     w.settle(&[2, 3, 0]).expect("settles");
     for device in [0, 2, 3] {
-        w.holds(device, "top.md", &joined.lines().collect::<Vec<_>>());
+        assert_eq!(w.library(device), library, "device {device}");
     }
 }
 
@@ -360,12 +348,17 @@ fn a_join_the_new_history_never_saw_loses_neither_line() {
     w.inject(&shown);
     // The fourth device may never come back to send its copy again.
     w.settle(&[0, 2, 3]).expect("settles");
-    // In the note, or in the one kept beside it.
+    // One line in the note and the other in the one kept beside it.
+    let both = clash("one\ntwo\nthree\n", "one\ntwo\nthree\nfrom the second\n");
+    let library = files(&[
+        (
+            "top (conflict 2023-11-14 Device).md",
+            "from the third\none\ntwo\nthree\n",
+        ),
+        ("top.md", &both),
+    ]);
     for device in [0, 2, 3] {
-        let all = w.texts(device).concat();
-        for line in ["from the third", "two", "from the second"] {
-            assert!(all.contains(line), "device {device}, {line}: {all:?}");
-        }
+        assert_eq!(w.library(device), library, "device {device}");
     }
 }
 
@@ -599,6 +592,7 @@ fn what_a_device_in_the_dark_took_out_comes_back() {
     }
     let fork = w.h.backup();
     w.remove(0, 1).expect("removed");
+    let mut last = String::new();
     let rows = w.pass_on(&fork, |w| {
         w.write(1, "theirs.md", "start\nfrom the removed one\n");
         w.round(1).expect("sends");
@@ -607,7 +601,8 @@ fn what_a_device_in_the_dark_took_out_comes_back() {
             if w.since_snapshot(2) >= 100 {
                 break;
             }
-            w.write(2, "long.md", &format!("edit {n}\n"));
+            last = format!("edit {n}\n");
+            w.write(2, "long.md", &last);
             w.round(2).expect("sends");
         }
         remove(&w.devices[2].vault, "gone.md");
@@ -617,11 +612,26 @@ fn what_a_device_in_the_dark_took_out_comes_back() {
     });
     w.inject_before_removal(&fork, &rows);
     w.settle(&[0, 2, 3]).expect("settles");
+    // What it cut and deleted is back, and the last line it wrote stands. The
+    // removed device's line stays too, as the other side of a clash: this
+    // device took it before it heard.
+    let theirs = clash("start\n", "start\nfrom the removed one\n");
+    let library = files(&[
+        ("cut.md", "# Plan\n\nfirst part\n\nsecond part\n"),
+        ("gone.md", "to be deleted\n"),
+        ("long.md", &last),
+        ("theirs.md", &theirs),
+    ]);
     for device in [0, 2, 3] {
-        assert_eq!(w.read(device, "gone.md"), "to be deleted\n", "{device}");
-        w.holds(device, "cut.md", &["# Plan", "first part", "second part"]);
-        w.holds(device, "long.md", &["edit"]);
+        assert_eq!(w.library(device), library, "device {device}");
     }
+}
+
+/// The note two devices each cut a part of, neither having seen the other's: the
+/// parts cut are the two sides, and the rest is there once.
+fn two_cuts() -> String {
+    let cut = clash("second part\n", "third part\n");
+    format!("# Plan\n\nfirst part\n\n{cut}\nfourth part\n")
 }
 
 /// A device that took what the removed one cut hears after an honest device
@@ -647,9 +657,9 @@ fn a_late_hearer_keeps_both_sides_of_two_cuts() {
     w.write(3, "plan.md", &shared.replace("third part\n\n", ""));
     w.round(3).expect("cuts");
     w.settle(&[2, 0, 3]).expect("settles");
+    let library = files(&[("plan.md", &two_cuts())]);
     for device in [0, 2, 3] {
-        let parts = ["first part", "second part", "third part", "fourth part"];
-        w.holds(device, "plan.md", &parts);
+        assert_eq!(w.library(device), library, "device {device}");
     }
 }
 
@@ -713,9 +723,9 @@ fn merge_and_sync_does_not_send_on_a_removed_devices_cut() {
     w.inject(&rows);
     assert!(matches!(w.round(2), Err(EngineError::Rollback)));
     w.settle(&[2, 0, 3]).expect("settles");
+    let library = files(&[("plan.md", &two_cuts())]);
     for device in [0, 2, 3] {
-        let parts = ["first part", "second part", "third part", "fourth part"];
-        w.holds(device, "plan.md", &parts);
+        assert_eq!(w.library(device), library, "device {device}");
     }
 }
 

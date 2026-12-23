@@ -5,7 +5,8 @@
 //! file it wrote (each folder of `delu_doc::test_dir`, which holds its app data folder and its
 //! libraries, raw bytes and file names) and everything it logged is searched for each secret.
 //! The log is the `log` records at the level the app keeps, and the lines of `logging::write`.
-//! Only made-up secrets go in here.
+//! Only made-up secrets go in here. A secret made while the test runs (a sync key, a pairing code)
+//! is added as it is learned: [`Watch::bytes`] and [`Watch::shown`].
 
 use std::path::Path;
 use std::sync::{Mutex, Once};
@@ -61,13 +62,24 @@ fn log_holds(needle: &[u8]) -> bool {
     holds(&log, needle)
 }
 
+/// Whether `needle` is in `hay`, as it stands or once the white space of both is gone: a code
+/// shown in groups, wrapped base64 and a list of numbers printed one a line.
 fn holds(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
+    let within = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+    let close = |bytes: &[u8]| -> Vec<u8> {
+        bytes
+            .iter()
+            .copied()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect()
+    };
+    within(hay, needle) || within(&close(hay), &close(needle))
 }
 
-/// The secrets one test handles, searched for when it is dropped.
+/// The secrets one test handles, searched for when it is dropped: what to call each in a failure,
+/// and the bytes to look for.
 #[must_use = "the search runs when this is dropped, at the end of the test"]
-pub(crate) struct Watch(Vec<String>);
+pub(crate) struct Watch(Vec<(String, Vec<u8>)>);
 
 /// Watches for these made-up secrets until the end of the test.
 pub(crate) fn watch(secrets: &[&str]) -> Watch {
@@ -79,16 +91,55 @@ pub(crate) fn watch(secrets: &[&str]) -> Watch {
         );
     }
     capture();
-    Watch(secrets.iter().map(|s| (*s).to_owned()).collect())
+    Watch(
+        secrets
+            .iter()
+            .map(|s| ((*s).to_owned(), s.as_bytes().to_vec()))
+            .collect(),
+    )
 }
 
 impl Watch {
+    /// Also searches for a key, in each form it could be written: as it is, in hex, in base64 of
+    /// either alphabet, and as a list of numbers (as serde writes bytes into JSON).
+    pub(crate) fn bytes(&mut self, what: &str, key: &[u8]) {
+        assert!(key.len() >= 16, "too short for a key: {what}");
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        let url = delu_crypt::b64_encode(key);
+        let numbers: Vec<String> = key.iter().map(u8::to_string).collect();
+        for (form, needle) in [
+            ("raw", key.to_vec()),
+            ("hex", hex.clone().into_bytes()),
+            ("upper hex", hex.to_uppercase().into_bytes()),
+            (
+                "base64",
+                url.replace('-', "+").replace('_', "/").into_bytes(),
+            ),
+            ("url base64", url.into_bytes()),
+            ("numbers", numbers.join(",").into_bytes()),
+        ] {
+            self.0.push((format!("{what}, {form}"), needle));
+        }
+    }
+
+    /// Also searches for a code or key as the app showed it, and without its spaces and hyphens,
+    /// each in either case.
+    pub(crate) fn shown(&mut self, what: &str, text: &str) {
+        let plain: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
+        assert!(plain.len() >= SHORTEST, "too short to search for: {what}");
+        for form in [text.to_owned(), plain] {
+            for form in [form.to_lowercase(), form.to_uppercase()] {
+                self.0.push((what.to_owned(), form.into_bytes()));
+            }
+        }
+    }
+
     /// Where a secret is in plain text: `(secret, where)`, empty when it is nowhere.
     fn found(&self) -> Vec<(String, String)> {
         let mut found = Vec::new();
-        for secret in &self.0 {
-            if log_holds(secret.as_bytes()) {
-                found.push((secret.clone(), "the log".to_owned()));
+        for (what, needle) in &self.0 {
+            if log_holds(needle) {
+                found.push((what.clone(), "the log".to_owned()));
             }
         }
         for dir in delu_doc::test_dir::made() {
@@ -110,9 +161,9 @@ impl Watch {
         } else {
             Vec::new()
         };
-        for secret in &self.0 {
-            if holds(name, secret.as_bytes()) || holds(&bytes, secret.as_bytes()) {
-                found.push((secret.clone(), path.display().to_string()));
+        for (what, needle) in &self.0 {
+            if holds(name, needle) || holds(&bytes, needle) {
+                found.push((what.clone(), path.display().to_string()));
             }
         }
         if meta.is_dir() {
@@ -161,6 +212,38 @@ mod tests {
             std::fs::write(dir.join(".hidden.bin"), bytes).expect("written");
         });
         assert!(said.contains(".hidden.bin"), "{said}");
+    }
+
+    /// Each form a key could be written in, one file a form; then a code, grouped as shown.
+    #[test]
+    fn a_key_is_found_in_every_form_and_a_code_without_its_spacing() {
+        let key: Vec<u8> = (0..32_u8)
+            .map(|i| i.wrapping_mul(211).wrapping_add(7))
+            .collect();
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        let url = delu_crypt::b64_encode(&key);
+        let forms = [
+            key.clone(),
+            hex.to_uppercase().into_bytes(),
+            hex.into_bytes(),
+            url.replace('-', "+").replace('_', "/").into_bytes(),
+            url.into_bytes(),
+            serde_json::to_vec_pretty(&key).expect("json"),
+            b"code 48 29 13 57".to_vec(),
+        ];
+        for form in forms {
+            // Every folder so far is searched, so the failure has to name this one.
+            let file = delu_doc::test_dir::test_dir("delu-leak-form").join("state");
+            let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut leaks = watch(&["made-up-unused-secret"]);
+                leaks.bytes("the key", &key);
+                leaks.shown("the code", "4829 1357");
+                std::fs::write(&file, &form).expect("written");
+            }))
+            .expect_err("the planted form is found");
+            let said = failed.downcast_ref::<String>().cloned().unwrap_or_default();
+            assert!(said.contains(&file.display().to_string()), "{said}");
+        }
     }
 
     #[test]
