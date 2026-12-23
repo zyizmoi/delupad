@@ -40,6 +40,10 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **Devices added at about the same time all stay in the list** (Delu Sync is still off
+  in the builds given out). One could drop out of it. Removing another device then meant
+  removing that one too, and if the one that dropped out did the removing, syncing could
+  stop for good on a third device.
 - **Dragged paragraphs stay under the pointer.** Several paragraphs now go between
   paragraphs, never inside one, so none is cut in two, and the same pointer place gives
   the same result however you got there. To split a paragraph, press Return.
