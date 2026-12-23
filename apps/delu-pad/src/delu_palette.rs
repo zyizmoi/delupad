@@ -100,6 +100,8 @@ pub(crate) enum Act {
     Forward,
     /// The getting-started flow (getting_started.rs), from screen 2.
     GettingStarted,
+    /// The sheet with the release notes (changelog.rs).
+    WhatsNew,
     /// The tutorial note: open it, importing it into `Delupad Welcome` when missing.
     OpenTutorial,
     /// Review this merge: the open note's first clash pair or legacy callout, in History.
@@ -497,6 +499,14 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         icon: "delu-mark",
         keys: &[],
         act: Act::GettingStarted,
+        action: None,
+    },
+    Cmd {
+        title: "What\u{2019}s new",
+        sub: Some("what changed in the last versions"),
+        icon: "delu-mark",
+        keys: &[],
+        act: Act::WhatsNew,
         action: None,
     },
     Cmd {
@@ -1336,6 +1346,7 @@ impl Workspace {
                     Act::Back => self.go(crate::nav_history::Dir::Back, window, cx),
                     Act::Forward => self.go(crate::nav_history::Dir::Forward, window, cx),
                     Act::GettingStarted => self.gs_reopen(window, cx),
+                    Act::WhatsNew => self.open_whats_new(cx),
                     Act::OpenTutorial => self.open_tutorial(window, cx),
                     Act::ReviewMerge => self.sync_review_merge(window, cx),
                 }

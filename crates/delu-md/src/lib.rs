@@ -15,6 +15,7 @@
 //! ```
 
 mod blocks;
+pub mod changelog;
 mod error;
 mod frontmatter;
 mod links;

@@ -21,7 +21,7 @@ mod gap;
 mod grid;
 pub mod image;
 pub mod keymap;
-mod link;
+pub(crate) mod link;
 pub mod links;
 pub mod math;
 pub mod menus;
