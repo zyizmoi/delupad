@@ -75,6 +75,27 @@ fn units(core: &Core) -> Vec<BlockId> {
     out
 }
 
+/// The rows that are the run's alone, so they leave and arrive as rows: every block of a run
+/// over several paragraphs but a paragraph it only starts or ends inside. Words within one
+/// paragraph move inside rows.
+pub(super) fn whole_rows(note: &Core, held: Held) -> Vec<BlockId> {
+    if !held.over_paragraphs() {
+        return Vec::new();
+    }
+    let order = units(note);
+    let at = |id: BlockId| order.iter().position(|o| *o == id);
+    let (Some(s), Some(e)) = (at(held.start.block), at(held.end.block)) else {
+        return Vec::new();
+    };
+    let head_stays = held.start.offset > 0;
+    let tail_stays = held.end.offset < note.len_of(held.end.block);
+    let mut out = order.get(s..=e).unwrap_or_default().to_vec();
+    out.retain(|id| {
+        !(head_stays && *id == held.start.block || tail_stays && *id == held.end.block)
+    });
+    out
+}
+
 impl Editor {
     /// How many lines `text` takes as a paragraph like `id` in `width`.
     fn lines_of(&self, id: BlockId, text: &RichText, width: Pixels, window: &Window) -> usize {
@@ -130,14 +151,11 @@ impl Closed {
             cut = carried.iter().filter_map(|id| at(*id)).max();
         } else if !in_note {
             cut = carried.first().and_then(|id| at(*id));
-        } else if let (Some(s), Some(e)) = (at(held.start.block), at(held.end.block)) {
+        } else if at(held.start.block).is_some()
+            && let Some(e) = at(held.end.block)
+        {
             cut = Some(e);
-            if multi {
-                own = order[s..=e].to_vec();
-                own.retain(|id| {
-                    !(head_stays && *id == held.start.block || tail_stays && *id == held.end.block)
-                });
-            }
+            own = whole_rows(&note.core, held);
         }
         let after = |i: usize| cut.is_some_and(|c| i > c);
         let painted: Vec<(usize, BlockId, Bounds<Pixels>)> = order

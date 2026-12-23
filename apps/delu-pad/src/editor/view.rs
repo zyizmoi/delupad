@@ -602,6 +602,8 @@ pub struct Editor {
     pub(super) held_seq: u64,
     /// The held picture the rows were last built from, 0 for the note itself.
     pub(super) held_shown: u64,
+    /// The page rows that are the held run's alone, while a held picture is on the page.
+    pub(super) run_rows: std::ops::Range<usize>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -1556,6 +1558,7 @@ impl Editor {
             paint_gap_rows: RefCell::new(super::text_drag::GapRows::new()),
             held_seq: 0,
             held_shown: 0,
+            run_rows: 0..0,
             touch_lift: false,
             marquee: None,
             long_press: false,
