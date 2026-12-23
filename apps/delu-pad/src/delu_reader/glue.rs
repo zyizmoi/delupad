@@ -5344,6 +5344,9 @@ impl Workspace {
         if self.reader_switched(cx) {
             return;
         }
+        if let Some(entry) = self.current.clone() {
+            self.share_commented(&entry, cx);
+        }
         // The comments hidden with their Undo still on offer, and the state each had.
         let offered: std::collections::HashMap<String, State> = cx
             .try_global::<UndoList>()

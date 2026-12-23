@@ -87,6 +87,13 @@ body { max-width: 720px; margin: 0 auto; padding: 40px 24px 64px; font-family: -
 /* Code scrolls sideways as in the app: a printed page has to break its lines, a screen does not. */
 pre { white-space: pre; word-break: normal; overflow-x: auto; }
 footer { margin-top: 64px; font-size: 13px; line-height: 20px; color: #737477; text-align: center; }
+.props { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 16px; margin: 0 0 24px; font-size: 14px; line-height: 22px; }
+.props dt { color: #737477; }
+.props dd { margin: 0; overflow-wrap: anywhere; }
+.comments, .linked { margin-top: 48px; border-top: 1px solid rgba(0,0,0,0.09); padding-top: 24px; }
+.comments h2 { margin: 0; font-size: 16px; line-height: 24px; }
+.comments blockquote { margin: 20px 0 4px; padding-left: 12px; border-left: 2px solid #e2e3e3; color: #737477; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comments p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   body { padding: 20px 16px 48px; }
   .grid { flex-direction: column; gap: 0; }
@@ -100,7 +107,59 @@ const SHARE_COLUMN: usize = 110;
 
 /// The document as a standalone page, always in the light colours (it is printed or opened elsewhere).
 pub fn to_html(doc: &Document, opts: &Options) -> String {
-    crate::theme::light(|| page(doc, opts, None))
+    crate::theme::light(|| page(doc, opts, None, &Alongside::default()))
+}
+
+/// What a shared page holds besides the note: only what the person ticked, already picked by
+/// the caller. Export has none of it.
+#[derive(Debug, Default)]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "share links are not in the web build")
+)]
+pub(crate) struct Alongside {
+    /// The note's properties, under its title.
+    pub properties: Vec<PageProperty>,
+    /// Comments on the note, under its text.
+    pub comments: Vec<delu_doc::share_extras::SharedComment>,
+    /// The linked notes, below the note: title, text and pictures.
+    pub linked: Vec<PageNote>,
+}
+
+impl Alongside {
+    /// Whether the page holds the note alone. The web app cannot share.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.properties.is_empty() && self.comments.is_empty() && self.linked.is_empty()
+    }
+}
+
+/// One property as the page shows it: each value as words, and the note on the page a run of
+/// them links to.
+#[derive(Debug)]
+pub(crate) struct PageProperty {
+    pub name: String,
+    pub values: Vec<Vec<(String, Option<usize>)>>,
+}
+
+/// A linked note on the page, and the folder its picture paths start from.
+#[derive(Debug)]
+pub(crate) struct PageNote {
+    pub doc: Document,
+    pub root: std::path::PathBuf,
+}
+
+/// What a link's address is set to when the page holds the note it names: `0` is the shared
+/// note, `1` the first linked one. No address in a note's file holds a control character.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn page_link(note: usize) -> String {
+    format!("\u{1}{note}")
+}
+
+/// Where a link to the page's note `n` goes. The page is read in a frame of its own, where only
+/// a whole address stays in the frame: a bare `#…` would be read against the server's.
+fn jump(n: usize, words: &str) -> String {
+    format!("<a href=\"about:srcdoc#delu-n{n}\" target=\"_self\">{words}</a>")
 }
 
 /// Why a note cannot be shared as it is.
@@ -127,11 +186,11 @@ pub(crate) struct Shareable {
     pub files: Vec<Vec<u8>>,
 }
 
-/// The note and its pictures, and nothing else: no list of sub-pages (it names other notes),
-/// no address of a picture on the web (the reader's browser fetches nothing), and pictures
-/// only as [`page_picture`](crate::page_picture) lets them out. Properties and comments are
-/// not part of a [`Document`], so they cannot get in. `root` is the folder the note is in, which
-/// its picture paths start from.
+/// The note and its pictures, and what `beside` holds, and nothing else: no list of sub-pages
+/// (it names other notes), no address of a picture on the web (the reader's browser fetches
+/// nothing), and pictures only as [`page_picture`](crate::page_picture) lets them out.
+/// Properties and comments are not part of a [`Document`], so they get in only through
+/// `beside`. `root` is the folder the note is in, which its picture paths start from.
 #[cfg_attr(
     target_family = "wasm",
     allow(dead_code, reason = "share links are not in the web build")
@@ -139,13 +198,14 @@ pub(crate) struct Shareable {
 pub(crate) fn share_page(
     doc: &Document,
     root: &std::path::Path,
+    beside: &Alongside,
 ) -> Result<Shareable, ShareRefused> {
     let shared = RefCell::new(Shared {
         root: root.to_path_buf(),
         ..Shared::default()
     });
     let opts = Options { sub_pages: &[] };
-    let html = crate::theme::light(|| page(doc, &opts, Some(&shared)));
+    let html = crate::theme::light(|| page(doc, &opts, Some(&shared), beside));
     let Shared {
         root: _,
         pictures,
@@ -181,7 +241,12 @@ struct Shared {
 /// without bound (each source already has its own 20 MiB read cap).
 const IMAGE_BUDGET: usize = 32 * 1024 * 1024;
 
-fn page(doc: &Document, opts: &Options, shared: Option<&RefCell<Shared>>) -> String {
+fn page(
+    doc: &Document,
+    opts: &Options,
+    shared: Option<&RefCell<Shared>>,
+    beside: &Alongside,
+) -> String {
     let title = crate::settings::display_title(&doc.title.text);
     let w = Writer {
         opts,
@@ -206,19 +271,29 @@ fn page(doc: &Document, opts: &Options, shared: Option<&RefCell<Shared>>) -> Str
         "<!DOCTYPE html>\n<html{lang}><head><meta charset=\"utf-8\">{head}<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src {imgs}; style-src 'unsafe-inline'\"><title>{}</title><style>{CSS}{style}</style></head><body>",
         esc(&title)
     );
-    if let Some(c) = &doc.cover
-        && let Some(uri) = w.picture(&c.src, None)
-    {
-        let _ = write!(
-            out,
-            "<div class=\"cover\" style=\"background-image:url('{uri}')\"></div>"
-        );
+    // Where the links of the page jump to.
+    if !beside.linked.is_empty() {
+        out.push_str("<div id=\"delu-n0\"></div>");
     }
-    if let Some(i) = &doc.icon {
-        let _ = write!(out, "<div class=\"icon\">{}</div>", esc(i));
-    }
-    let _ = write!(out, "<h1 class=\"title\">{}</h1>", esc(&title));
+    w.heading(doc, &mut out);
+    properties(&beside.properties, &mut out);
     w.blocks(&doc.blocks, 0, &mut out);
+    comments(&beside.comments, &mut out);
+    for (n, note) in beside.linked.iter().enumerate() {
+        if let Some(shared) = shared {
+            shared.borrow_mut().root.clone_from(&note.root);
+        }
+        let w = Writer {
+            opts,
+            headings: crate::editor::core::heading_orders(&note.doc.blocks),
+            budget: std::cell::Cell::new(IMAGE_BUDGET),
+            shared,
+        };
+        let _ = write!(out, "<article class=\"linked\" id=\"delu-n{}\">", n + 1);
+        w.heading(&note.doc, &mut out);
+        w.blocks(&note.doc.blocks, 0, &mut out);
+        out.push_str("</article>");
+    }
     if shared.is_some() {
         out.push_str("<footer>Shared with Delupad</footer>");
     }
@@ -235,7 +310,77 @@ struct Writer<'a> {
     shared: Option<&'a RefCell<Shared>>,
 }
 
+/// The properties under a shared note's title.
+fn properties(list: &[PageProperty], out: &mut String) {
+    if list.is_empty() {
+        return;
+    }
+    out.push_str("<dl class=\"props\">");
+    for p in list {
+        let values: Vec<String> = p
+            .values
+            .iter()
+            .map(|value| {
+                value
+                    .iter()
+                    .map(|(words, note)| match note {
+                        Some(n) => jump(*n, &esc(words)),
+                        None => esc(words),
+                    })
+                    .collect()
+            })
+            .collect();
+        let _ = write!(
+            out,
+            "<dt>{}</dt><dd>{}</dd>",
+            esc(&p.name),
+            values.join(", ")
+        );
+    }
+    out.push_str("</dl>");
+}
+
+/// The comments under a shared note's text: the words each is about, then what was said. They
+/// are text, never Markdown, and nothing is marked in the note itself.
+fn comments(list: &[delu_doc::share_extras::SharedComment], out: &mut String) {
+    if list.is_empty() {
+        return;
+    }
+    out.push_str("<section class=\"comments\"><h2>Comments</h2>");
+    for comment in list {
+        let _ = write!(out, "<blockquote>{}</blockquote>", esc(&comment.quote));
+        for turn in &comment.turns {
+            let by = if turn.by_delu { "Delu (AI)" } else { "Author" };
+            for (i, text) in turn.text.iter().enumerate() {
+                if i == 0 {
+                    let _ = write!(out, "<p><b>{by}</b> {}</p>", esc(text));
+                } else {
+                    let _ = write!(out, "<p>{}</p>", esc(text));
+                }
+            }
+        }
+    }
+    out.push_str("</section>");
+}
+
 impl Writer<'_> {
+    /// A note's cover, icon and title.
+    fn heading(&self, doc: &Document, out: &mut String) {
+        if let Some(c) = &doc.cover
+            && let Some(uri) = self.picture(&c.src, None)
+        {
+            let _ = write!(
+                out,
+                "<div class=\"cover\" style=\"background-image:url('{uri}')\"></div>"
+            );
+        }
+        if let Some(i) = &doc.icon {
+            let _ = write!(out, "<div class=\"icon\">{}</div>", esc(i));
+        }
+        let title = crate::settings::display_title(&doc.title.text);
+        let _ = write!(out, "<h1 class=\"title\">{}</h1>", esc(&title));
+    }
+
     /// What to put where a picture goes: its data URI, or on a shared page its number, the
     /// bytes going beside the page.
     fn picture(&self, src: &str, crop: Option<[f32; 4]>) -> Option<String> {
@@ -634,6 +779,20 @@ impl Writer<'_> {
 
 /// Whether `b` holds a sync clash marker, as its own block or within its words. Code that
 /// quotes one is code.
+/// Whether any block, or one inside it, still holds two clashing versions from sync.
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "share links are not in the web build")
+)]
+pub(crate) fn holds_clash(blocks: &[Block]) -> bool {
+    blocks.iter().any(|b| {
+        holds_clash_token(b)
+            || holds_clash(&b.children)
+            || matches!(&b.kind, BlockKind::Table(t)
+                if t.rows.iter().flatten().any(|cell| holds_clash(&cell.blocks)))
+    })
+}
+
 fn holds_clash_token(b: &Block) -> bool {
     match &b.kind {
         BlockKind::Code { .. } => false,
@@ -866,8 +1025,12 @@ fn inline(t: &RichText) -> String {
         if m.bold {
             x = format!("<b>{x}</b>");
         }
-        if let Some(url) = m.link.as_ref().filter(|url| crate::paste::link_ok(url)) {
-            x = format!("<a href=\"{}\">{x}</a>", esc(url));
+        if let Some(url) = m.link.as_ref() {
+            if let Some(note) = url.strip_prefix('\u{1}').and_then(|n| n.parse().ok()) {
+                x = jump(note, &x);
+            } else if crate::paste::link_ok(url) {
+                x = format!("<a href=\"{}\">{x}</a>", esc(url));
+            }
         }
         out.push_str(&x);
     }
@@ -1073,7 +1236,7 @@ mod tests {
 
     /// `share_page` for a note whose pictures are all inside it or on the web.
     fn page_of(doc: &Document) -> Result<Shareable, ShareRefused> {
-        share_page(doc, &std::env::temp_dir())
+        share_page(doc, &std::env::temp_dir(), &Alongside::default())
     }
 
     fn shared(blocks: Vec<Block>) -> Shareable {
@@ -1128,6 +1291,68 @@ mod tests {
         );
     }
 
+    #[test]
+    fn what_stands_beside_a_shared_note_is_text_and_its_jumps_stay_in_the_page() {
+        let linking = |url: String, words: &str| {
+            let mut text = RichText::default();
+            text.push(
+                words,
+                crate::model::Marks {
+                    link: Some(url),
+                    ..Default::default()
+                },
+            );
+            Block::new(BlockKind::Text, text)
+        };
+        let beside = Alongside {
+            properties: vec![PageProperty {
+                name: "<k>".into(),
+                values: vec![vec![("<v> ".into(), None), ("there".into(), Some(1))]],
+            }],
+            comments: vec![delu_doc::share_extras::SharedComment {
+                quote: "<script>q</script>".into(),
+                turns: vec![delu_doc::share_extras::Turn {
+                    by_delu: true,
+                    text: vec!["[[x]] <img src=x>".into()],
+                }],
+            }],
+            linked: vec![PageNote {
+                doc: Document {
+                    title: RichText::plain("Other"),
+                    blocks: vec![linking(page_link(0), "back")],
+                    ..Default::default()
+                },
+                root: std::env::temp_dir(),
+            }],
+        };
+        let doc = Document {
+            title: RichText::plain("T"),
+            blocks: vec![linking(page_link(1), "on")],
+            ..Default::default()
+        };
+        let html = share_page(&doc, &std::env::temp_dir(), &beside)
+            .unwrap()
+            .page
+            .html;
+        for part in [
+            "<dt>&lt;k&gt;</dt><dd>&lt;v&gt; <a href=\"about:srcdoc#delu-n1\" target=\"_self\">there</a></dd>",
+            "<blockquote>&lt;script&gt;q&lt;/script&gt;</blockquote>",
+            "<p><b>Delu (AI)</b> [[x]] &lt;img src=x&gt;</p>",
+            "<a href=\"about:srcdoc#delu-n1\" target=\"_self\">on</a>",
+            "<div id=\"delu-n0\"></div>",
+            "<article class=\"linked\" id=\"delu-n1\">",
+            "<a href=\"about:srcdoc#delu-n0\" target=\"_self\">back</a>",
+        ] {
+            assert!(html.contains(part), "{part} in {html}");
+        }
+        assert!(!html.contains('\u{1}'));
+        // With nothing beside it, the page is the note's alone.
+        let alone = page_of(&doc).unwrap().page.html;
+        for part in ["<dl", "<section", "<article", "delu-n0"] {
+            assert!(!alone.contains(part), "{part}");
+        }
+    }
+
     /// A picture file is found from the note's own folder, not from whichever is in front; one
     /// that cannot be read is named.
     #[test]
@@ -1147,6 +1372,7 @@ mod tests {
                 ..Default::default()
             },
             &root,
+            &Alongside::default(),
         )
         .unwrap();
         assert_eq!(out.page.pictures.len(), 1);
@@ -1190,6 +1416,7 @@ mod tests {
                 ..Default::default()
             },
             &root,
+            &Alongside::default(),
         )
         .unwrap();
         assert!(out.page.pictures.is_empty() && out.files.is_empty());

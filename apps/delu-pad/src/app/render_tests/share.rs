@@ -19,6 +19,8 @@ use futures::channel::oneshot;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 
 use super::{open_files, track_test_dir};
+
+mod extras;
 use crate::app::{Confirm, Workspace};
 use crate::share::sharing;
 
