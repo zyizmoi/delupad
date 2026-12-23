@@ -97,7 +97,7 @@ impl World {
             .count()
     }
 
-    fn enrolled(&self, fingerprint: [u8; 16]) -> bool {
+    pub(super) fn enrolled(&self, fingerprint: [u8; 16]) -> bool {
         self.h
             .server
             .lock()
@@ -258,6 +258,84 @@ fn a_change_taken_before_the_news_is_kept_and_sent_as_ones_own() {
             "start\nfrom the phone\non top of it\n",
             "device {device}"
         );
+    }
+}
+
+/// A device in the dark takes a removed device's change and another written
+/// beside it, joins the two and cannot send the result. What it holds is then
+/// what neither change says, and still nothing may leave it when it hears.
+#[test]
+fn what_was_joined_from_two_changes_before_the_news_stays() {
+    let mut w = World::new(4);
+    w.write(0, "top.md", "one\ntwo\nthree\n");
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let phones = w.pass_on(&fork, |w| {
+        w.write(1, "top.md", "one\ntwo\nthree\nfrom the phone\n");
+        w.round(1).expect("sends");
+    });
+    let thirds = w.pass_on(&fork, |w| {
+        w.write(3, "top.md", "from the third\none\ntwo\nthree\n");
+        w.round(3).expect("sends");
+    });
+    let joined = "from the third\none\ntwo\nthree\nfrom the phone\n";
+    // With what it uploaded before the send failed.
+    let shown = w.pass_on(&fork, |w| {
+        w.inject(&phones);
+        w.inject(&thirds);
+        w.h.arm_manifest_failure();
+        let _ = w.round(2);
+        w.h.disarm_manifest_failure();
+        assert_eq!(w.read(2, "top.md"), joined);
+    });
+    w.inject(&shown);
+    w.round(2).expect("hears");
+    assert_eq!(w.read(2, "top.md"), joined);
+    w.settle(&[2, 3, 0]).expect("settles");
+    for device in [0, 2, 3] {
+        assert_eq!(w.read(device, "top.md"), joined, "device {device}");
+    }
+}
+
+/// A removed device joins two honest devices' lines and a third builds on the
+/// result before hearing. Refused, the join says nothing, so one line is lost.
+#[test]
+#[ignore = "known fault: a refused join of two changes drops one of them, and needs a new rule"]
+fn a_refused_join_of_two_honest_changes_loses_neither() {
+    let mut w = World::new(5);
+    w.write(0, "top.md", "one\ntwo\nthree\n");
+    for device in [0, 1, 2, 3, 4] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let seconds = w.pass_on(&fork, |w| {
+        w.write(2, "top.md", "one\ntwo\nthree\nfrom the second\n");
+        w.round(2).expect("sends");
+    });
+    let thirds = w.pass_on(&fork, |w| {
+        w.write(3, "top.md", "from the third\none\ntwo\nthree\n");
+        w.round(3).expect("sends");
+    });
+    let joined = "from the third\none\ntwo\nthree\nfrom the second\n";
+    // The removed device joins them, adding nothing of its own, and another
+    // device writes something else on top.
+    let shown = w.pass_on(&fork, |w| {
+        w.inject(&seconds);
+        w.inject(&thirds);
+        w.round(1).expect("joins");
+        assert_eq!(w.read(1, "top.md"), joined);
+        w.write(4, "other.md", "unrelated\n");
+        w.round(4).expect("sends");
+    });
+    w.inject(&shown);
+    // The fourth device may never come back to send its copy again.
+    w.settle(&[0, 2, 3]).expect("settles");
+    for device in [0, 2, 3] {
+        assert_eq!(w.read(device, "top.md"), joined, "device {device}");
     }
 }
 

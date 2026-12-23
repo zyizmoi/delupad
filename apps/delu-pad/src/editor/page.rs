@@ -71,6 +71,9 @@ struct PageInner {
     /// A page key's scroll, applied by the next prepaint: it measures the rows it passes,
     /// which [`PageState::scroll_by`] would count as nothing.
     step: Pixels,
+    /// A point the next prepaint keeps on the page: a row, and how far under its top
+    /// ([`PageState::hold`]).
+    keep: Option<(usize, Pixels)>,
     /// The page's bounds in the window, from the last prepaint (zeros before the first).
     viewport: Bounds<Pixels>,
     /// The content width the heights were measured at.
@@ -194,6 +197,25 @@ impl PageState {
         state.top = Some(top);
         state.pending = None;
         state.step = px(0.);
+        state.keep = None;
+    }
+
+    /// The top of row `ix` from the note's top, over the rows measured.
+    pub fn row_top(&self, ix: usize) -> Pixels {
+        self.0.borrow().prefix(ix).0
+    }
+
+    /// Puts the page's top `down` below the top of row `from` at the next prepaint, which
+    /// measures the rows it passes: they may be new. The page's top goes no lower than
+    /// `keep`, a point so far under a row's top.
+    pub fn hold(&self, from: usize, down: Pixels, keep: Option<(usize, Pixels)>) {
+        self.scroll_to(ListOffset {
+            item_ix: from,
+            offset_in_item: px(0.),
+        });
+        let state = &mut *self.0.borrow_mut();
+        state.step = down;
+        state.keep = keep;
     }
 
     /// Opens a note at `top`, the place remembered for it. A note that fits on screen whole
@@ -793,6 +815,24 @@ impl Element for NotePageElement {
                 offset_in_item: y.max(px(0.)),
             };
             pending = None;
+        }
+
+        let keep = state.0.borrow_mut().keep.take();
+        if let Some((mut row, mut into)) = keep {
+            while row < count {
+                let h = self.height_of(row, width, window, cx);
+                if into < h {
+                    break;
+                }
+                into -= h;
+                row += 1;
+            }
+            if top.item_ix > row || (top.item_ix == row && top.offset_in_item > into) {
+                top = ListOffset {
+                    item_ix: row,
+                    offset_in_item: into,
+                };
+            }
         }
 
         // Measure the rows just above the page's top, so scrolling back up finds their heights

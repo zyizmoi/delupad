@@ -15,7 +15,7 @@
 )]
 
 use super::core::{Core, MoveFrame, Pos, Selection, TITLE, drop_points, word_at};
-use super::drag_rows::{Closed, Held as Run};
+use super::drag_rows::{self, Closed, Held as Run};
 use super::reflow_anim;
 use super::render::Item;
 use super::text::{ReflowPaint, TextLayout, UnitShift};
@@ -3985,6 +3985,22 @@ impl Editor {
     fn drag_run(&self, source: Selection) -> Run {
         let (start, end) = self.core.order(source.anchor, source.head);
         Run { start, end }
+    }
+
+    /// The run's own blocks ([`drag_rows::whole_rows`]): those of the held picture, or of
+    /// the note.
+    pub(super) fn run_blocks(&self, held: bool) -> Vec<BlockId> {
+        let Some(d) = self.text_drag.as_ref() else {
+            return Vec::new();
+        };
+        if d.source.anchor.block == d.source.head.block {
+            return Vec::new();
+        }
+        match d.cross.as_ref().and_then(|c| c.plan.as_ref()) {
+            Some(plan) if held => plan.carried.iter().map(|(id, _)| *id).collect(),
+            _ if held => Vec::new(),
+            _ => drag_rows::whole_rows(&self.core, self.drag_run(d.source)),
+        }
     }
 
     /// Takes in the rows the page has just painted, for [`Self::cross_slot_at`].

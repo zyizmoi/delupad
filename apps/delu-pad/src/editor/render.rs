@@ -2745,6 +2745,16 @@ impl Editor {
             }
         }
 
+        // The run's rows in the picture leaving the page, and in the one coming.
+        let (old_run, run) = if swapped {
+            let run = match self.held_shown {
+                0 => 0..0,
+                _ => self.rows_of(&items, &self.run_blocks(true)),
+            };
+            (std::mem::replace(&mut self.run_rows, run.clone()), run)
+        } else {
+            (0..0, 0..0)
+        };
         let old = &self.item_keys;
         let pre = old.iter().zip(&keys).take_while(|(a, b)| a == b).count();
         if pre < old.len() || old.len() != keys.len() {
@@ -2761,12 +2771,36 @@ impl Editor {
             // Keep the page still while the item under the top edge changes
             // (the list would otherwise snap to its first line).
             let top = self.page.logical_scroll_top();
+            // A held run of whole paragraphs was placed by the note without it, so the
+            // rows before the change stay where they are: the run takes the place of the
+            // row it is put before and pushes that one down. Following the row at the top
+            // would put the run above the page.
+            let held_at = (top.item_ix >= pre
+                && (!run.is_empty() || old_run.contains(&top.item_ix)))
+            .then(|| {
+                let mut y = self.page.scroll_top_px();
+                let end = self.page.row_top(old_run.end);
+                // The run leaves from above the page: what is read moves up by its height.
+                if old_run.start >= pre && end <= y {
+                    y -= end - self.page.row_top(old_run.start);
+                }
+                let from = pre.saturating_sub(1);
+                (from, y - self.page.row_top(from))
+            });
             self.page.splice(range.clone(), count);
-            // Over a held picture the row at the top edge may only have moved: the
-            // page stays on it. The nearest of rows that look alike.
+            if let Some((from, down)) = held_at {
+                // A held run never starts above the page.
+                let keep = match items.get(run.start) {
+                    Some(Item::Block { gap, .. }) if !run.is_empty() => Some((run.start, px(*gap))),
+                    _ => None,
+                };
+                self.page.hold(from, down, keep);
+            }
+            // Otherwise the row at the top edge may only have moved: the page stays on it.
+            // The nearest of rows that look alike.
             let moved_to = old
                 .get(top.item_ix)
-                .filter(|_| swapped)
+                .filter(|_| swapped && held_at.is_none())
                 .and_then(|top_key| {
                     let at = keys.iter().enumerate().filter(|(_, key)| *key == top_key);
                     at.map(|(ix, _)| ix)
@@ -2777,7 +2811,7 @@ impl Editor {
                     item_ix,
                     offset_in_item: top.offset_in_item,
                 });
-            } else if range.contains(&top.item_ix) {
+            } else if held_at.is_none() && range.contains(&top.item_ix) {
                 self.page.scroll_to(match count {
                     0 => ListOffset {
                         item_ix: pre,
@@ -2807,6 +2841,23 @@ impl Editor {
         }
         self.items = items;
         self.item_keys = keys;
+    }
+
+    /// The rows of `items` that show one of `blocks`, which are next to each other.
+    fn rows_of(&self, items: &[Item], blocks: &[BlockId]) -> std::ops::Range<usize> {
+        let shows = |item: &Item| match item {
+            Item::Block { path, .. } => {
+                block_at_path(&self.core.doc, path).is_some_and(|id| blocks.contains(&id))
+            }
+            Item::Header | Item::Below => false,
+        };
+        if blocks.is_empty() {
+            return 0..0;
+        }
+        match (items.iter().position(shows), items.iter().rposition(shows)) {
+            (Some(first), Some(last)) => first..last + 1,
+            _ => 0..0,
+        }
     }
 
     /// The list item showing `id` (the deepest row on its path).
@@ -3599,6 +3650,10 @@ impl Editor {
         let held = self.held_generation();
         let swapped = held != self.held_shown;
         if swapped {
+            // The note is leaving the page: find its run while its rows are still the page's.
+            if self.held_shown == 0 {
+                self.run_rows = self.rows_of(&self.items, &self.run_blocks(false));
+            }
             self.held_shown = held;
             self.struct_gen += 1;
         }
