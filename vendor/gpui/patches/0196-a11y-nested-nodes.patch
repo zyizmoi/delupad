@@ -1,0 +1,213 @@
+Screen readers: synthetic nodes that nest, content that gets no made-up button (delu)
+
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 625a77a00c8ed16334f62e933a89cbab895e348b..c2aebbd0a0625190beb51e9b161311fbb81c6f13 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -825,6 +825,14 @@ pub trait InteractiveElement: Sized {
+         self
+     }
+ 
++    /// delu: a11y-nested-nodes — no node is made up for this element or a clickable one inside it.
++    /// For content whose words and presses are told to a screen reader some other way; an element
++    /// with a role of its own keeps its node.
++    fn a11y_bare(mut self) -> Self {
++        self.interactivity().aria.bare = true;
++        self
++    }
++
+     /// Assign this element to a group of elements that can be styled together
+     fn group(mut self, group: impl Into<SharedString>) -> Self {
+         self.interactivity().group = Some(group.into());
+@@ -2090,6 +2098,8 @@ impl Element for Div {
+             Some(accesskit::Role::GenericContainer) => None,
+             Some(role) => Some(role),
+             None if self.interactivity.aria.modal => Some(accesskit::Role::Dialog),
++            // delu: a11y-nested-nodes — a bare element gets none made up for it either.
++            None if self.interactivity.aria.bare => None,
+             // delu: a11y-names — a clickable element with no role gets a node, which becomes a
+             // button if it turns out to have a name (its label, its fallback or the text in it).
+             None => self
+@@ -2308,6 +2318,8 @@ pub(crate) struct AriaProperties {
+     pub(crate) disabled: bool,
+     pub(crate) live: Option<accesskit::Live>,
+     pub(crate) modal: bool,
++    // delu: a11y-nested-nodes
++    pub(crate) bare: bool,
+ }
+ 
+ /// The interactivity struct. Powers all of the general-purpose
+@@ -2632,12 +2644,18 @@ impl Interactivity {
+                                 .field
+                                 .as_ref()
+                                 .map(|name| window.a11y.nodes.set_field(Some(name.clone())));
++                            // delu: a11y-nested-nodes
++                            let bare = self.aria.bare.then(|| window.a11y.nodes.set_bare(true));
+                             let result = window.with_element_opacity(style.opacity, |window| {
+                                 f(&style, scroll_offset, hitbox, window, cx)
+                             });
+                             if let Some(outer) = outer {
+                                 window.a11y.nodes.set_field(outer);
+                             }
++                            // delu: a11y-nested-nodes
++                            if let Some(bare) = bare {
++                                window.a11y.nodes.set_bare(bare);
++                            }
+                             (result, element_state)
+                         },
+                     )
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index b8c2656ecc31414c289b85483b56e23b5911cc48..b396d0d96e0fc8d95eb4d80ca6b36322ab68826e 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -9185,9 +9185,20 @@ impl Window {
+     /// delu: a11y-names — for tests: a screen reader's press on a node.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn a11y_press_for_test(&mut self, node: accesskit::NodeId, cx: &mut App) {
++        self.a11y_act_for_test(node, accesskit::Action::Click, cx);
++    }
++
++    /// delu: a11y-nested-nodes — for tests: a screen reader's request of a node.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn a11y_act_for_test(
++        &mut self,
++        node: accesskit::NodeId,
++        action: accesskit::Action,
++        cx: &mut App,
++    ) {
+         self.handle_a11y_action(
+             accesskit::ActionRequest {
+-                action: accesskit::Action::Click,
++                action,
+                 target_tree: accesskit::TreeId::ROOT,
+                 target_node: node,
+                 data: None,
+diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
+index 2a1f96912a34eaf27b06102f40860b1e01f95fd3..04d7a5fe0042257434e32d215269352f8fbefc74 100644
+--- a/crates/gpui/src/window/a11y.rs
++++ b/crates/gpui/src/window/a11y.rs
+@@ -390,21 +390,44 @@ impl<'a> A11ySubtreeBuilder<'a> {
+     /// in which case the node is discarded.
+     pub fn push_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+         let pushed = self.nodes.push_leaf(id, node);
+-        #[cfg(debug_assertions)]
+         if pushed {
+-            self.nodes.record_node_info(
+-                id,
+-                debug::NodeDebugInfo {
+-                    synthetic: true,
+-                    view: self.creator.view,
+-                    element_id: self.creator.element_id.clone(),
+-                    source_location: self.creator.source_location,
+-                },
+-            );
++            self.record_synthetic(id);
++        }
++        pushed
++    }
++
++    /// delu: a11y-nested-nodes — appends a synthetic node that takes children of its own: the
++    /// nodes pushed until [`Self::pop_node`] stand under it.
++    ///
++    /// Returns `false` if a node with this id is already present in the tree, in which case
++    /// nothing was pushed and `pop_node` must not be called.
++    pub fn push_node(&mut self, id: NodeId, node: accesskit::Node) -> bool {
++        let pushed = self.nodes.push(id, node);
++        if pushed {
++            self.record_synthetic(id);
+         }
+         pushed
+     }
+ 
++    /// delu: a11y-nested-nodes — ends the node the last successful [`Self::push_node`] began.
++    pub fn pop_node(&mut self) {
++        self.nodes.pop();
++    }
++
++    fn record_synthetic(&mut self, id: NodeId) {
++        self.nodes.synthetic.insert(id);
++        #[cfg(debug_assertions)]
++        self.nodes.record_node_info(
++            id,
++            debug::NodeDebugInfo {
++                synthetic: true,
++                view: self.creator.view,
++                element_id: self.creator.element_id.clone(),
++                source_location: self.creator.source_location,
++            },
++        );
++    }
++
+     /// A mutable reference to the parent node.
+     pub fn parent_node(&mut self) -> &mut accesskit::Node {
+         self.nodes
+@@ -431,6 +454,10 @@ pub(crate) struct A11yNodeBuilder {
+     provisional_focus: Option<NodeId>,
+     /// delu: a11y-names — the row title the nodes being pushed stand under.
+     field: Option<SharedString>,
++    /// delu: a11y-nested-nodes — no node is made up for a clickable element while this is set.
++    bare: bool,
++    /// delu: a11y-nested-nodes — the synthetic nodes, which go wherever their element goes.
++    synthetic: FxHashSet<NodeId>,
+     /// The node that GPUI considers focused. Note that this may be different to
+     /// what is reported to accesskit - see [`Self::active_descendant`]
+     focus: Option<NodeId>,
+@@ -455,6 +482,8 @@ impl A11yNodeBuilder {
+             provisional: FxHashSet::default(),
+             provisional_focus: None,
+             field: None,
++            bare: false,
++            synthetic: FxHashSet::default(),
+             focus: None,
+             active_descendant: None,
+             #[cfg(debug_assertions)]
+@@ -505,7 +534,7 @@ impl A11yNodeBuilder {
+     /// delu: a11y-names — [`Self::push`] for a node GPUI made up for a clickable element: two
+     /// elements with one id were harmless before it had a node, so the second is just left out.
+     pub(crate) fn push_provisional(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+-        let pushed = !self.seen_ids.contains(&id) && self.push(id, node);
++        let pushed = !self.bare && !self.seen_ids.contains(&id) && self.push(id, node);
+         if pushed {
+             self.provisional.insert(id);
+         }
+@@ -539,6 +568,12 @@ impl A11yNodeBuilder {
+         std::mem::replace(&mut self.field, field)
+     }
+ 
++    /// delu: a11y-nested-nodes — sets whether clickable elements are left without a node, and
++    /// returns what it replaces.
++    pub(crate) fn set_bare(&mut self, bare: bool) -> bool {
++        std::mem::replace(&mut self.bare, bare)
++    }
++
+     /// delu: a11y-names — makes the nearest node that can be a control an on/off one.
+     pub(crate) fn set_control(&mut self, role: Role, state: Toggled) {
+         if let Some(node) = self
+@@ -601,6 +636,18 @@ impl A11yNodeBuilder {
+                 covered.insert(*id);
+             }
+         }
++        // delu: a11y-nested-nodes — what stands under a covered element's synthetic nodes is
++        // covered with them: it has no bounds of its own to be judged by.
++        for (id, node) in self.all_nodes.iter().rev() {
++            if covered.contains(id) {
++                covered.extend(
++                    node.children()
++                        .iter()
++                        .copied()
++                        .filter(|child| self.synthetic.contains(child)),
++                );
++            }
++        }
+         // An open menu is all there is until it shuts. `all_nodes` holds children before their
+         // parent, so one pass from the end reaches every descendant.
+         let mut modal: FxHashSet<NodeId> = self
+@@ -683,6 +730,8 @@ impl A11yNodeBuilder {
+         self.provisional.clear();
+         self.provisional_focus = None;
+         self.field = None;
++        self.bare = false;
++        self.synthetic.clear();
+         #[cfg(debug_assertions)]
+         self.node_info.clear();
+         let mut root_node = accesskit::Node::new(accesskit::Role::Window);
