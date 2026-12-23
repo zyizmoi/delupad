@@ -1709,6 +1709,7 @@ dependencies = [
 name = "delu-md"
 version = "0.2.0-beta.4"
 dependencies = [
+ "proptest",
  "pulldown-cmark",
  "serde",
  "thiserror 2.0.21",
