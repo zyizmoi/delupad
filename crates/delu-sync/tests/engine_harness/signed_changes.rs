@@ -360,12 +360,12 @@ fn a_join_the_new_history_never_saw_loses_neither_line() {
     w.inject(&shown);
     // The fourth device may never come back to send its copy again.
     w.settle(&[0, 2, 3]).expect("settles");
+    // In the note, or in the one kept beside it.
     for device in [0, 2, 3] {
-        w.holds(
-            device,
-            "top.md",
-            &["from the third", "two", "from the second"],
-        );
+        let all = w.texts(device).concat();
+        for line in ["from the third", "two", "from the second"] {
+            assert!(all.contains(line), "device {device}, {line}: {all:?}");
+        }
     }
 }
 

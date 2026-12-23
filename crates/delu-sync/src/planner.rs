@@ -98,6 +98,12 @@ pub enum PlannedAction {
     /// Write this merged text at the path (clean markdown merge, JSONL
     /// union, or format-epoch max).
     Merged(String),
+    /// Theirs takes the path and ours goes, as it is, to the copy at
+    /// `copy_path`: the shared note stays where the other devices have it.
+    SetAside {
+        /// The free conflict-copy path beside the original.
+        copy_path: String,
+    },
     /// Ours stays (with `merged_text` callout text when `Some`), and the
     /// other side's version goes to the conflict copy at `copy_path`.
     ConflictCopy {
@@ -227,7 +233,7 @@ pub fn plan_paths(
             (MergeStrategy::Markdown3Way, Some((ours_s, theirs_s))) => {
                 let base = loader.text(Side::Base, path);
                 let plan = note_plan(path, base, (&ours_s, &theirs_s), names, &taken);
-                if let PlannedAction::ConflictCopy { copy_path, .. } = &plan.action {
+                if let PlannedAction::SetAside { copy_path } = &plan.action {
                     new_copies.insert(copy_path.clone());
                 }
                 plans.push(plan);
@@ -321,8 +327,8 @@ fn holds(whole: &str, part: &str) -> bool {
 }
 
 /// The plan for a note with clash marks in it and no base: the side that holds
-/// the other wins, else the two are kept as two notes, so that each version is
-/// there once and no mark goes inside another.
+/// the other wins, else the two are kept as two notes (theirs at the path), so
+/// that each version is there once and no mark goes inside another.
 fn clashed_plan(
     path: &str,
     ours_s: &str,
@@ -335,9 +341,13 @@ fn clashed_plan(
     } else if holds(ours_s, theirs_s) {
         (PlannedAction::KeepOurs, None)
     } else {
-        let copy = PlannedAction::ConflictCopy {
-            merged_text: None,
-            copy_path: free_copy_name(path, names, taken),
+        // The copy holds this device's version, and is named after it.
+        let ours = PlannerNames {
+            their_device: names.our_device,
+            ..*names
+        };
+        let copy = PlannedAction::SetAside {
+            copy_path: free_copy_name(path, &ours, taken),
         };
         (copy, Some(PlannedConflict::FileEditedOnBoth))
     };
@@ -486,13 +496,14 @@ mod tests {
         for (ours, theirs) in [("one\nthird\n", marked), ("mine\none\n", marked)] {
             let plan = sides(ours, theirs);
             assert_eq!(plan.conflict, Some(PlannedConflict::FileEditedOnBoth));
-            assert!(matches!(
+            // Theirs stays at the path; ours goes beside it, under its own
+            // device's name.
+            assert_eq!(
                 plan.action,
-                PlannedAction::ConflictCopy {
-                    merged_text: None,
-                    ..
+                PlannedAction::SetAside {
+                    copy_path: "a (conflict 2026-12-11 Laptop).md".into()
                 }
-            ));
+            );
         }
     }
 

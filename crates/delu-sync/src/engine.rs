@@ -2244,7 +2244,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     /// Content-resolves one entry-level head conflict in `acc` via the planner.
-    #[allow(clippy::too_many_arguments)]
+    // Reason: one conflict, then what each plan does to the merged entries.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn resolve_entry_conflict(
         &mut self,
         base_files: &BTreeMap<String, crate::manifest::ManifestEntry>,
@@ -2305,7 +2306,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         )?;
         for plan in plans {
             let copy_path = match &plan.action {
-                PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
+                PlannedAction::ConflictCopy { copy_path, .. }
+                | PlannedAction::SetAside { copy_path } => Some(copy_path.clone()),
                 _ => None,
             };
             if let Some(kind) = plan.conflict {
@@ -2351,6 +2353,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 } => {
                     if let Some(entry) = &theirs_entry {
                         acc.insert(copy_path, entry.clone());
+                    }
+                }
+                PlannedAction::SetAside { copy_path } => {
+                    if let Some(entry) = &ours_entry {
+                        acc.insert(copy_path, entry.clone());
+                    }
+                    if let Some(entry) = &theirs_entry {
+                        acc.insert(path.to_string(), entry.clone());
                     }
                 }
                 _ => {}
@@ -2505,9 +2515,58 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
     }
 
+    /// Puts the other side's version at `path`, or takes the file away where
+    /// it has none.
+    #[allow(clippy::too_many_arguments)]
+    async fn take_theirs(
+        &mut self,
+        path: &str,
+        remote: &ResolvedRemote,
+        old_file: Option<&LocalFile>,
+        skipped_dirty: &mut Vec<String>,
+        skip_reasons: &mut Vec<SkipRecord>,
+        stopped_unknown_version: &mut bool,
+    ) -> Result<(), EngineError> {
+        let expected = old_file.map_or_else(String::new, |f| f.hash.clone());
+        if let Some(entry) = remote.files.get(path) {
+            let bytes = match self.remote_bytes(path, entry, remote).await {
+                Ok(bytes) => bytes,
+                Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                    record_skip(skipped_dirty, skip_reasons, path, SkipReason::BadEntry);
+                    return Ok(());
+                }
+                Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
+                    // Unknown data version (RC7): path skipped
+                    // whole, push stops, rest of pull commits.
+                    *stopped_unknown_version = true;
+                    record_skip(
+                        skipped_dirty,
+                        skip_reasons,
+                        path,
+                        SkipReason::UnknownVersion,
+                    );
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            };
+            match self
+                .write_path(path, &bytes, &expected, old_file.is_some())
+                .await?
+            {
+                Ok(()) => {}
+                Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
+            }
+        } else if old_file.is_some()
+            && let Err(reason) = self.remove_path(path, &expected).await?
+        {
+            record_skip(skipped_dirty, skip_reasons, path, reason);
+        }
+        Ok(())
+    }
+
     /// Applies one planner decision. Skipped paths are recorded and keep
     /// their previous base entry (round transaction, §7.4 revision).
-    // Reason: one match over the four plan actions with per-action skip
+    // Reason: one match over the plan actions with per-action skip
     // recording; splitting it would scatter the failure table (FM4).
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn apply_plan(
@@ -2529,37 +2588,42 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         match &plan.action {
             PlannedAction::KeepOurs => Ok(()),
             PlannedAction::TakeTheirs => {
-                if let Some(entry) = remote.files.get(path) {
-                    let bytes = match self.remote_bytes(path, entry, remote).await {
-                        Ok(bytes) => bytes,
-                        Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
-                            record_skip(skipped_dirty, skip_reasons, path, SkipReason::BadEntry);
+                self.take_theirs(
+                    path,
+                    remote,
+                    old_file,
+                    skipped_dirty,
+                    skip_reasons,
+                    stopped_unknown_version,
+                )
+                .await
+            }
+            PlannedAction::SetAside { copy_path } => {
+                if !skip_copy_write {
+                    let bytes = match self.local_bytes(path).await {
+                        Ok(bytes) if content_hash(&bytes).to_string() == expected => bytes,
+                        _ => {
+                            let reason = SkipReason::ChangedDuringRound;
+                            record_skip(skipped_dirty, skip_reasons, path, reason);
                             return Ok(());
                         }
-                        Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
-                            // Unknown data version (RC7): path skipped
-                            // whole, push stops, rest of pull commits.
-                            *stopped_unknown_version = true;
-                            record_skip(
-                                skipped_dirty,
-                                skip_reasons,
-                                path,
-                                SkipReason::UnknownVersion,
-                            );
-                            return Ok(());
-                        }
-                        Err(e) => return Err(e),
                     };
-                    match self.write_path(path, &bytes, &expected, had_old).await? {
-                        Ok(()) => {}
-                        Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
+                    if let Err(reason) = self.write_path(copy_path, &bytes, "", false).await? {
+                        // The note is not replaced without its copy.
+                        record_skip(skipped_dirty, skip_reasons, path, reason);
+                        record_skip(skipped_dirty, skip_reasons, copy_path, reason);
+                        return Ok(());
                     }
-                } else if old_file.is_some()
-                    && let Err(reason) = self.remove_path(path, &expected).await?
-                {
-                    record_skip(skipped_dirty, skip_reasons, path, reason);
                 }
-                Ok(())
+                self.take_theirs(
+                    path,
+                    remote,
+                    old_file,
+                    skipped_dirty,
+                    skip_reasons,
+                    stopped_unknown_version,
+                )
+                .await
             }
             PlannedAction::Merged(text) => {
                 // Both whole sides to the history hook before the write
@@ -4100,7 +4164,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut commits_since_save = 0usize;
         for plan in &plans {
             let copy_path = match &plan.action {
-                PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
+                PlannedAction::ConflictCopy { copy_path, .. }
+                | PlannedAction::SetAside { copy_path } => Some(copy_path.clone()),
                 _ => None,
             };
             if let Some(kind) = plan.conflict
@@ -4116,7 +4181,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 });
             }
             let resulting_hash = match &plan.action {
-                PlannedAction::TakeTheirs => remote
+                PlannedAction::TakeTheirs | PlannedAction::SetAside { .. } => remote
                     .files
                     .get(&plan.path)
                     .map_or_else(String::new, |e| e.h.clone()),
@@ -4206,13 +4271,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             };
             let writes = !matches!(plan.action, PlannedAction::KeepOurs);
             if !resumed && writes {
-                let copy_hash = copy_path.as_ref().and_then(|cp| {
-                    remote
-                        .files
-                        .get(cp)
-                        .or_else(|| remote.files.get(&plan.path))
-                        .map(|e| e.h.clone())
-                });
+                // What the copy will hold: this device's note set aside,
+                // else the other side's.
+                let copy_hash = if matches!(plan.action, PlannedAction::SetAside { .. }) {
+                    local.get(&plan.path).map(|f| f.hash.clone())
+                } else {
+                    copy_path.as_ref().and_then(|cp| {
+                        remote
+                            .files
+                            .get(cp)
+                            .or_else(|| remote.files.get(&plan.path))
+                            .map(|e| e.h.clone())
+                    })
+                };
                 self.append_journal(
                     &mut journal,
                     JournalRecord::Intent(ApplyIntent {
@@ -4261,7 +4332,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             // Per-path pull commit (RC2): base advances only here, only
             // to a published/applied entry's own bytes.
             match &plan.action {
-                PlannedAction::TakeTheirs => {
+                PlannedAction::TakeTheirs | PlannedAction::SetAside { .. } => {
                     if let Some(entry) = remote.files.get(&plan.path).cloned() {
                         self.commit_remote_base(&mut working, &plan.path, &entry, &remote)
                             .await?;

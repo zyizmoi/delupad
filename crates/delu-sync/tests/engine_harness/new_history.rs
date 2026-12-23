@@ -139,7 +139,7 @@ impl World {
     }
 
     /// Every file of `device`, as text.
-    fn texts(&self, device: usize) -> Vec<String> {
+    pub(super) fn texts(&self, device: usize) -> Vec<String> {
         self.files(device)
             .into_values()
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
@@ -502,6 +502,8 @@ fn two_devices_not_seen_one_after_the_other_leave_a_note_that_reads() {
                 "{line}: {texts:?}"
             );
         }
-        assert_eq!(w.read(device, "top.md"), "one\nthree\n", "{device}");
+        // What the first left stays at the path; the second's is beside it.
+        assert!(w.read(device, "top.md").contains("delu-clash"), "{device}");
+        assert!(texts.contains(&"one\nthree\n".to_string()), "{texts:?}");
     }
 }
