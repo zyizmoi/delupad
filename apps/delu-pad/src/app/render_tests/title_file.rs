@@ -4,6 +4,7 @@
 
 use super::{draw, editor_focused, open_files};
 use crate::app::Workspace;
+use crate::shared_store::SharedStore;
 use delu_doc::editor::core::{Pos, Selection, TITLE};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::path::{Path, PathBuf};
@@ -343,4 +344,209 @@ fn after_a_move_nothing_has_the_caret(cx: &mut TestAppContext) {
     assert!(!editor_focused(&ws, cx));
     keys(cx);
     assert_eq!(text(&dir.join("Work"), "Plan.md"), "Plan body.\n");
+}
+
+/// Every note file under the library, by its path from the root.
+fn note_files(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("a folder").flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            if entry.path().is_dir() {
+                walk(&entry.path(), &format!("{rel}{name}/"), out);
+            } else if name.ends_with(".md") {
+                out.push(format!("{rel}{name}"));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out);
+    out.sort();
+    out
+}
+
+fn folder_id(ws: &Entity<Workspace>, cx: &mut VisualTestContext, title: &str) -> String {
+    ws.read_with(cx, |w, _| {
+        let entry = w.entries.iter().find(|e| e.title == title);
+        entry.expect("the folder").id.clone()
+    })
+}
+
+/// The library's own row, the Move dialog's top level.
+fn top_row(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, _| {
+        let row = w.entries.iter().find(|e| e.meta.parent.is_none());
+        row.expect("the library's row").id.clone()
+    })
+}
+
+/// Every task and timer, one at a time, the disk checked after each: what it shows then is what
+/// an app killed there leaves behind.
+fn step_to_the_end(cx: &mut VisualTestContext, check: &dyn Fn(&str)) {
+    check("at the press");
+    for _ in 0..100 {
+        while cx.executor().tick() {
+            check("after a task");
+        }
+        cx.executor().advance_clock(Duration::from_millis(100));
+        check("after a timer");
+    }
+}
+
+/// The note whose name starts "Plan" is one file.
+fn one_plan(dir: &Path, what: &str) {
+    let files = note_files(dir);
+    let plans = files.iter().filter(|f| {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        name.starts_with("Plan")
+    });
+    assert_eq!(plans.count(), 1, "{what}: {files:?}");
+}
+
+/// A move inside one library is one rename: after every task and every timer the note is one
+/// file, never none and never two, so an app killed at any of them leaves one note. Also with
+/// words just typed and their save at each stage of its way.
+#[gpui::test]
+fn a_moved_note_is_one_file_at_every_step(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = front(cx, &[("Plan", "Plan body.\n"), ("Work/Other", "Other.\n")]);
+    let work = folder_id(&ws, cx, "Work");
+    let top = top_row(&ws, cx);
+    let mut at = "Plan.md";
+    for ticks in 0..16 {
+        into_the_text(&ws, cx);
+        cx.simulate_input("x");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        for _ in 0..ticks {
+            cx.executor().tick();
+        }
+        let (to, next) = match at {
+            "Plan.md" => (work.clone(), "Work/Plan.md"),
+            _ => (top.clone(), "Plan.md"),
+        };
+        let id = id_of(&ws, cx, at);
+        ws.update(cx, |w, cx| {
+            w.move_docs(std::slice::from_ref(&id), Some(to), cx)
+        });
+        step_to_the_end(cx, &|step| {
+            one_plan(&dir, &format!("{ticks} ticks, {step}"));
+        });
+        draw(cx, &ws, DESK);
+        let mut want = [next, "Work/Other.md"];
+        want.sort_unstable();
+        assert_eq!(note_files(&dir), want, "{ticks} ticks");
+        // the sidebar lists it once, and no typed letter is lost
+        let listed = ws.read_with(cx, |w, _| {
+            let plan = w.entries.iter().filter(|e| e.meta.rel.ends_with("Plan.md"));
+            plan.count()
+        });
+        assert_eq!(listed, 1, "{ticks} ticks");
+        assert_eq!(text(&dir, next).matches('x').count(), ticks + 1);
+        at = next;
+    }
+}
+
+/// Retitled a moment before the move, so that the file's new name is still to come.
+#[gpui::test]
+fn a_note_retitled_just_before_a_move_is_one_file(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = front(cx, &[("Plan", "Plan body.\n"), ("Work/Other", "Other.\n")]);
+    let work = folder_id(&ws, cx, "Work");
+    let top = top_row(&ws, cx);
+    let (mut at, mut to) = (work, top);
+    for ticks in 0..16 {
+        tap_title(&ws, cx);
+        cx.simulate_input("s");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        for _ in 0..ticks {
+            cx.executor().tick();
+        }
+        let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+        ws.update(cx, |w, cx| {
+            w.move_docs(std::slice::from_ref(&id), Some(at.clone()), cx)
+        });
+        step_to_the_end(cx, &|step| {
+            one_plan(&dir, &format!("{ticks} ticks, {step}"));
+        });
+        draw(cx, &ws, DESK);
+        std::mem::swap(&mut at, &mut to);
+    }
+    into_the_text(&ws, cx);
+    pause(cx);
+    let name = format!("Plan{}.md", "s".repeat(16));
+    let mut want = [name, "Work/Other.md".to_owned()];
+    want.sort();
+    assert_eq!(note_files(&dir), want);
+}
+
+/// There and back before the first write has landed.
+#[gpui::test]
+fn a_note_moved_back_and_forth_at_once_is_one_file(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = front(cx, &[("Plan", "Plan body.\n"), ("Work/Other", "Other.\n")]);
+    let work = folder_id(&ws, cx, "Work");
+    let top = top_row(&ws, cx);
+    for ticks in 0..8 {
+        into_the_text(&ws, cx);
+        cx.simulate_input("x");
+        for to in [&work, &top, &work, &top] {
+            let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+            ws.update(cx, |w, cx| {
+                w.move_docs(std::slice::from_ref(&id), Some(to.clone()), cx)
+            });
+            for _ in 0..ticks {
+                cx.executor().tick();
+                one_plan(&dir, &format!("{ticks} ticks apart"));
+            }
+        }
+        step_to_the_end(cx, &|step| {
+            one_plan(&dir, &format!("{ticks} ticks apart, {step}"));
+        });
+        draw(cx, &ws, DESK);
+        assert_eq!(note_files(&dir), ["Plan.md", "Work/Other.md"], "{ticks}");
+        assert_eq!(text(&dir, "Plan.md").matches('x').count(), ticks + 1);
+    }
+}
+
+/// What a library read from the folder now lists: what the next start's sidebar and search see.
+fn listed_plans(dir: &Path) -> Vec<String> {
+    let mut store = SharedStore::with_top_folders(delu_doc::top_folders::TopFolders::transient());
+    store.add_folder(dir).expect("the library opens");
+    let rows = store.list();
+    let plans = rows.iter().filter(|e| e.meta.rel.ends_with("Plan.md"));
+    plans.map(|e| e.meta.rel.clone()).collect()
+}
+
+/// The app killed right after the press, with a save still waiting: nothing of the move has run,
+/// and the next start finds one note, where it was.
+#[gpui::test]
+fn an_app_killed_right_after_a_move_leaves_one_note(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = front(cx, &[("Plan", "Plan body.\n"), ("Work/Other", "Other.\n")]);
+    let work = folder_id(&ws, cx, "Work");
+    let plan = id_of(&ws, cx, "Plan.md");
+    into_the_text(&ws, cx);
+    cx.simulate_input("x");
+    ws.update(cx, |w, cx| {
+        w.move_docs(std::slice::from_ref(&plan), Some(work), cx)
+    });
+    // no task and no timer runs from here to the look at the folder
+    assert_eq!(note_files(&dir), ["Plan.md", "Work/Other.md"]);
+    assert_eq!(listed_plans(&dir), ["Plan.md"]);
+}
+
+/// The window closed right after the press: the move is made on the way out, the words go with
+/// it and nothing is left at the old place.
+#[gpui::test]
+fn a_window_closed_right_after_a_move_leaves_one_note(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = front(cx, &[("Plan", "Plan body.\n"), ("Work/Other", "Other.\n")]);
+    let work = folder_id(&ws, cx, "Work");
+    let plan = id_of(&ws, cx, "Plan.md");
+    into_the_text(&ws, cx);
+    cx.simulate_input("x");
+    ws.update(cx, |w, cx| {
+        w.move_docs(std::slice::from_ref(&plan), Some(work), cx)
+    });
+    assert!(ws.update(cx, |w, cx| w.may_close(cx)), "it may close");
+    assert_eq!(note_files(&dir), ["Work/Other.md", "Work/Plan.md"]);
+    assert_eq!(text(&dir, "Work/Plan.md"), "xPlan body.\n");
+    assert_eq!(listed_plans(&dir), ["Work/Plan.md"]);
 }

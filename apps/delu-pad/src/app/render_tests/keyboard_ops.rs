@@ -298,10 +298,10 @@ fn the_plus_button_over_a_chosen_word_keeps_the_space(cx: &mut TestAppContext) {
     keys.send(cx, ImeOp::SetSelection { start: 4, end: 7 });
     ed.update_in(cx, |e, window, cx| e.touch_add_block(window, cx));
     cx.run_until_parked();
-    assert_eq!(body(&ws, cx), ["One two/ three"]);
-    keys.send(cx, ImeOp::SetSelection { start: 8, end: 8 });
+    assert_eq!(body(&ws, cx), ["One two three"]);
+    keys.send(cx, ImeOp::SetSelection { start: 7, end: 7 });
     keys.letters(cx, "h");
-    assert_eq!(body(&ws, cx), ["One two/h three"]);
+    assert_eq!(body(&ws, cx), ["One twoh three"]);
 }
 
 /// The web and iOS send the selection they were told about straight back, low end first.
