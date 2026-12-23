@@ -2378,9 +2378,13 @@ impl Workspace {
         }
         let follower_ro = self.tab_follower_read_only();
         if let Some(ed) = self.editor.clone() {
-            ed.update(cx, |e, cx| match &row {
-                Some(m) => e.apply_row(m, follower_ro, cx),
-                None => e.set_read_only(follower_ro, cx),
+            let (store, note) = (self.store.clone(), id.clone());
+            ed.update(cx, |e, cx| {
+                e.core.address_of = Some(std::rc::Rc::new(move |k| store.object_address(&note, k)));
+                match &row {
+                    Some(m) => e.apply_row(m, follower_ro, cx),
+                    None => e.set_read_only(follower_ro, cx),
+                }
             });
         }
         // The sidebar's folders stay as they are (#556): a hidden page marks its folded folder (`here_row`).
