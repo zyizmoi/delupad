@@ -19,10 +19,14 @@ mod attacks;
 mod batched;
 #[path = "removed_deletions.rs"]
 mod deletions;
+#[path = "new_history.rs"]
+mod history;
 #[path = "removal_rule.rs"]
 mod rule;
 #[path = "signed_changes.rs"]
 mod signed;
+#[path = "honest_twin.rs"]
+mod twin;
 
 /// What one device keeps between steps.
 struct Kept {
@@ -203,6 +207,7 @@ impl World {
                 1 => Kind::DataBlob,
                 2 => Kind::Manifest,
                 3 => Kind::SnapshotManifest,
+                5 => Kind::RootManifest,
                 other => panic!("kind {other}"),
             };
             for key in keys {
@@ -241,8 +246,7 @@ impl World {
             epoch,
             before,
             &recovery_public,
-            None,
-            &[],
+            no_root(),
             &[],
             &[],
         )
@@ -268,6 +272,14 @@ impl World {
 
     fn changes(&self) -> usize {
         self.h.changes(&self.vault_id)
+    }
+}
+
+/// A root for a record made by hand, naming nothing on the server.
+fn no_root() -> delu_crypt::HistoryRoot {
+    delu_crypt::HistoryRoot {
+        blob_id: BlobId::from_bytes([0xee; 16]),
+        hash: [0xee; 32],
     }
 }
 

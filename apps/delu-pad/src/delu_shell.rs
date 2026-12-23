@@ -3628,8 +3628,7 @@ mod tests {
     #[test]
     fn a_renamed_note_stays_in_the_sidebar_after_a_reload() {
         use delu_doc::store::Store;
-        let dir = std::env::temp_dir().join(format!("delu-shell-order-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = delu_doc::test_dir::test_dir("delu-shell-order");
         for (rel, text) in [
             ("Essays/Alpha.md", "alpha\n"),
             ("Essays/Beta.md", "beta\n"),
@@ -3670,7 +3669,6 @@ mod tests {
         let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
         assert!(shown.iter().any(|r| r.0.id == id), "{names:?}");
         assert_eq!(names, ["Essays/Alpha.md", "Essays/Gamma.md"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// QA 39: a subfolder made under a folder whose `Folder/*` line lists only some notes stays
@@ -3679,8 +3677,7 @@ mod tests {
     #[test]
     fn a_new_subfolder_stays_in_the_sidebar_under_a_folder_line() {
         use delu_doc::store::Store;
-        let dir = std::env::temp_dir().join(format!("delu-shell-subfolder-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = delu_doc::test_dir::test_dir("delu-shell-subfolder");
         for (rel, text) in [
             ("Essays/Alpha.md", "alpha\n"),
             ("Essays/Beta.md", "beta\n"),
@@ -3718,7 +3715,6 @@ mod tests {
         assert!(names.contains(&"Essays/Sub"), "{names:?}");
         assert!(names.contains(&"Essays/Alpha.md"), "{names:?}");
         assert!(!names.contains(&"Essays/Beta.md"), "{names:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A note saved since the library's last listing keeps its `[[…]]` links for "Linked here",

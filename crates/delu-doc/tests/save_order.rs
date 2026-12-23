@@ -8,9 +8,7 @@ use delu_doc::store::{Store, Superseded};
 use std::path::PathBuf;
 
 fn open_note(name: &str) -> (PathBuf, Store, String, Document) {
-    let dir = std::env::temp_dir().join(format!("delu-save-order-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = delu_doc::test_dir::test_dir(&format!("delu-save-order-{name}"));
     std::fs::write(dir.join("Note.md"), "AAA\n").expect("note");
     let mut s = Store::open_at(dir.clone()).expect("open");
     let id = s
@@ -59,7 +57,6 @@ fn a_background_save_overtaken_by_a_newer_one_does_not_write() {
         on_disk(&dir)
     );
     drop(job);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The background save wrote first: the window's own newer save lands before
@@ -82,7 +79,6 @@ fn a_save_that_lands_late_keeps_the_newer_baseline() {
         matches!(s.refresh_external(&id), Ok(None)),
         "the library's own save was taken for an outside edit"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// What a background save put in the `title:` key is Delu's, until the rename has followed: a later
@@ -106,7 +102,6 @@ fn the_title_key_a_background_save_wrote_is_still_delus() {
         !text.contains("Fruit: Salad"),
         "the key Delu wrote stayed after the title moved on: {text:?}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// C04-17: the overtaken save runs on its own thread, as the window's background writer does. It
@@ -128,15 +123,12 @@ fn an_overtaken_save_on_another_thread_is_superseded() {
     .expect("the writer's thread");
     assert!(superseded, "the overtaken save says so");
     assert_eq!(on_disk(&dir), after, "the newer bytes stay");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// C04-17: the same order for a DocxXML page, whose save also checks the file against what was loaded.
 #[test]
 fn an_overtaken_docxml_save_does_not_write() {
-    let dir = std::env::temp_dir().join(format!("delu-save-order-{}-docxml", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = delu_doc::test_dir::test_dir("delu-save-order-docxml");
     let mut s = Store::open_at(dir.clone()).expect("open");
     let mut page = Document::default();
     page.title.text = "Page".to_string();
@@ -168,5 +160,4 @@ fn an_overtaken_docxml_save_does_not_write() {
     );
     assert_eq!(std::fs::read_to_string(&file).expect("read"), after);
     drop(job);
-    let _ = std::fs::remove_dir_all(&dir);
 }

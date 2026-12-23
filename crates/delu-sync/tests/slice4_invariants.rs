@@ -20,7 +20,7 @@ use delu_ports::{
     MemorySyncStateStore, MemoryVault, PortError, PortFuture, RandomSource, SyncStateStore, Vault,
     VaultPath,
 };
-use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
+use delu_sync::client::{Client, ClientConfig, DeviceIdentity, RemovedDevice, VaultSession};
 use delu_sync::engine::{HistoryHook, RoundReport, SyncEngine};
 use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
 
@@ -1165,9 +1165,14 @@ fn raw_remove(
     fingerprint: &str,
     now: i64,
 ) {
+    // The server holds the root a removal names before it takes the removal.
+    let root = BlobId::from_bytes([0xee; 16]);
+    let mut sealed = vec![1, Kind::RootManifest.byte(), 0, 2];
+    sealed.extend_from_slice(&[7; 60]);
+    raw_put(h, identity, vault_id, root, &sealed, now);
     let path = format!("/v1/vaults/{vault_id}/epochs");
     let body = format!(
-        r#"{{"epoch":2,"remove":["{fingerprint}"],"record":"{}","keep":["{}"],"after":{}}}"#,
+        r#"{{"epoch":2,"root":"{root}","remove":["{fingerprint}"],"record":"{}","keep":["{}"],"after":{}}}"#,
         b64(&[1; 40]),
         delu_crypt::device_fingerprint_text(&identity.ed_pub()),
         u64::MAX,
@@ -6099,5 +6104,79 @@ fn property_oracle_self_check_history_clause_bites() {
     assert!(
         error.contains("lost text"),
         "self-check fails on lost text, got: {error}"
+    );
+}
+
+/// N11: the copy a removal publishes for 10,000 notes stays well under the
+/// server's manifest cap, and building it under the memory budget.
+#[test]
+fn n11_a_removal_at_ten_thousand_notes_budget() {
+    let _g = serial();
+    let h = Harness::with_limits(Limits {
+        put_per_min: u32::MAX,
+        ..Limits::default()
+    });
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let state_a = ProbeStore::default();
+    let vault_a = MemoryVault::new();
+    let (mut rng_a, mut rng_b) = (LcgRandom::new(11), LcgRandom::new(22));
+    for n in 0..10_000 {
+        // Paths as long as a note's in a folder usually is.
+        let path = format!("projects/area {}/meeting notes {n:05}.md", n % 40);
+        seed(&vault_a, &path, format!("note {n}\n").as_bytes());
+    }
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let gone = RemovedDevice {
+        fingerprint: delu_crypt::device_fingerprint_text(&session_b.identity.ed_pub()),
+        name: "Phone".into(),
+    };
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let peak = {
+        let _profiler = dhat::Profiler::builder().testing().build();
+        futures::executor::block_on(ea.remove_devices(&[gone])).expect("removed");
+        dhat::HeapStats::get().max_bytes
+    };
+    let server = h.server.lock().unwrap();
+    let root = server
+        .store
+        .changes(&vault_id, 0, 100_000)
+        .0
+        .iter()
+        .filter_map(|row| server.store.get_blob(&vault_id, &row.blob_id))
+        .find(|bytes| {
+            delu_crypt::parse_header(bytes).is_ok_and(|h| h.kind_byte == Kind::RootManifest.byte())
+        })
+        .expect("a root");
+    eprintln!(
+        "N11 root = {} KiB, removal peak extra = {} MiB",
+        root.len() / 1024,
+        peak / 1_048_576
+    );
+    assert!(root.len() <= 4 * 1024 * 1024, "{} bytes", root.len());
+    assert!(
+        peak <= 64 * 1024 * 1024,
+        "removal peak <= 64 MiB at 10,000 notes (got {} MiB)",
+        peak / 1_048_576
     );
 }

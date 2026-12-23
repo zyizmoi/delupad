@@ -27,8 +27,7 @@ fn save_writer_cost() {
     let Ok(src) = std::env::var("DELU_COST_LIB") else {
         return;
     };
-    let dir = std::env::temp_dir().join(format!("delu-cost-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = delu_doc::test_dir::test_dir("delu-cost").join("library");
     let status = std::process::Command::new("cp")
         .arg("-R")
         .arg(&src)
@@ -78,5 +77,4 @@ fn save_writer_cost() {
     s.adopt_saved(n, &id, writer);
     let landed = t.elapsed().as_secs_f64() * 1e3;
     println!("COST notes {n_notes}: adopt_saved on landing {landed:.2} ms");
-    let _ = std::fs::remove_dir_all(&dir);
 }

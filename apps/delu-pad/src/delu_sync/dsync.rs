@@ -1433,6 +1433,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_vault_id = String::new();
     p.delu_root = String::new();
     p.delu_vault_origin = String::new();
+    p.delu_came_back = false;
 }
 
 /// Deletes every sync-state key belonging to `vault_id` (cursor, scan,
@@ -1986,8 +1987,7 @@ mod tests {
 
     #[test]
     fn state_keys_cannot_escape() {
-        let dir = std::env::temp_dir().join(format!("delu-dsync-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("tempdir");
+        let dir = delu_doc::test_dir::test_dir("delu-dsync-test");
         let store = FileSyncStateStore::in_dir(dir.clone());
         let runtime = futures::executor::block_on(async {
             store.put("state/V1", b"one").await?;
@@ -2007,7 +2007,7 @@ mod tests {
         // A `.delu/` sidecar has no document id: its pre-sync snapshot
         // lands in History under the path-derived id, byte-exact, so the
         // copy a sync deletes stays recoverable from History.
-        let dir = std::env::temp_dir().join(format!("delu-sidecar-pin-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-sidecar-pin");
         std::fs::create_dir_all(dir.join(delu_doc::store::INTERNAL)).expect("library");
         let history = AppHistory::open(&dir, "test".into());
         let sidecar = ".delu/annotations/abc.jsonl";
@@ -2047,8 +2047,7 @@ mod tests {
         // (surfaced in the log) instead of blocking every sync; and
         // empty bytes never had content to lose, so they never block
         // either, library or not.
-        let bare = std::env::temp_dir().join(format!("delu-sidecar-bare-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&bare).expect("bare dir");
+        let bare = delu_doc::test_dir::test_dir("delu-sidecar-bare");
         AppHistory::open(&bare, "test".into())
             .snapshot_presync_path(sidecar, bytes)
             .expect("no library by design: proceed without a snapshot");
@@ -2058,8 +2057,7 @@ mod tests {
         std::fs::remove_dir_all(&bare).expect("cleanup");
         // But a real library whose History folder is broken refuses:
         // a file where the snapshot directory belongs.
-        let broken =
-            std::env::temp_dir().join(format!("delu-sidecar-broken-{}", uuid::Uuid::new_v4()));
+        let broken = delu_doc::test_dir::test_dir("delu-sidecar-broken");
         let hist_dir = broken.join(delu_doc::store::INTERNAL).join("history");
         std::fs::create_dir_all(&hist_dir).expect("history dir");
         std::fs::write(hist_dir.join(derived_id(sidecar)), b"not a dir").expect("sabotage");
@@ -2068,7 +2066,6 @@ mod tests {
         let refusal = refusal.expect_err("broken History folder refuses the sync write");
         assert!(refusal.contains(sidecar), "{refusal}");
         assert!(refusal.contains("then sync again"), "{refusal}");
-        std::fs::remove_dir_all(&broken).expect("cleanup");
     }
 
     #[test]
@@ -2077,8 +2074,7 @@ mod tests {
         // snapshot into the Trash, so restoring from the Trash brings
         // the note (and its History) back instead of the copy sitting
         // unreachable in `history/<id>/`.
-        let dir = std::env::temp_dir().join(format!("delu-sync-trash-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = delu_doc::test_dir::test_dir("delu-sync-trash");
         std::fs::write(dir.join("Plan.md"), "# Plan\n\nMine.\n").expect("note");
         let plan_id = {
             let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("library");
@@ -2151,7 +2147,6 @@ mod tests {
             delu_doc::versions::list(&internal, &plan_id, false).len(),
             1
         );
-        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]
@@ -2160,8 +2155,7 @@ mod tests {
         // conditional delete refuses (the person typed during the
         // round). The post-round pass sees the id live (tier 1) and
         // no-ops; the next round, when the delete lands, trashes it.
-        let dir = std::env::temp_dir().join(format!("delu-sync-noland-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = delu_doc::test_dir::test_dir("delu-sync-noland");
         std::fs::write(dir.join("Plan.md"), "# Plan\n\nMine.\n").expect("note");
         let plan_id = {
             let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("library");
@@ -2214,7 +2208,6 @@ mod tests {
         );
         let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
         assert_eq!(store.list_trash().len(), 1);
-        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]
@@ -2224,9 +2217,7 @@ mod tests {
         // note stays live at its new path, nothing is trashed, and
         // its History follows it (never history-trash).
         for new_path in ["Renamed.md", "Sub/Plan.md"] {
-            let dir =
-                std::env::temp_dir().join(format!("delu-sync-rename-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).expect("dir");
+            let dir = delu_doc::test_dir::test_dir("delu-sync-rename");
             let bytes: &[u8] = b"# Plan\n\nMine.\n";
             std::fs::write(dir.join("Plan.md"), bytes).expect("note");
             let plan_id = {
@@ -2272,7 +2263,6 @@ mod tests {
                 !delu_doc::versions::list(&internal, &live_id, false).is_empty(),
                 "History followed the note to {new_path} (id {live_id})"
             );
-            std::fs::remove_dir_all(&dir).expect("cleanup");
         }
     }
 
@@ -2284,8 +2274,7 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
 
-        let dir = std::env::temp_dir().join(format!("delu-sync-lock-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = delu_doc::test_dir::test_dir("delu-sync-lock");
         let bytes: &[u8] = b"# Plan\n\nMine.\n";
         std::fs::write(dir.join("Plan.md"), bytes).expect("note");
         {
@@ -2323,7 +2312,6 @@ mod tests {
         );
         let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
         assert_eq!(store.list_trash().len(), 1, "the note reached the Trash");
-        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]
@@ -2333,8 +2321,7 @@ mod tests {
         // paused round — no hooks ran). AppHistory's pass then has
         // no hints and must leave everything alone; when the files
         // return they are live under the same ids with History intact.
-        let dir = std::env::temp_dir().join(format!("delu-sync-paused-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = delu_doc::test_dir::test_dir("delu-sync-paused");
         let internal = dir.join(delu_doc::store::INTERNAL);
         let mut ids = vec![];
         let mut bodies = vec![];
@@ -2383,7 +2370,6 @@ mod tests {
             assert!(!delu_doc::versions::list(&internal, id, false).is_empty());
             assert!(delu_doc::versions::list(&internal, id, true).is_empty());
         }
-        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]
@@ -2424,8 +2410,7 @@ mod tests {
 
         use super::EditorLockedVault;
 
-        let dir = std::env::temp_dir().join(format!("delu-editor-lock-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = delu_doc::test_dir::test_dir("delu-editor-lock");
         let vault = FsVault::open(&dir).expect("vault");
         let path = VaultPath::new("Plan.md").expect("path");
         futures::executor::block_on(vault.write(&path, b"v1")).expect("write v1");
@@ -2669,7 +2654,7 @@ pub(crate) mod test_server {
                 }
                 if let Some((status, code)) = *refuse_manifests
                     && method == "PUT"
-                    && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3)
+                    && matches!(delu_crypt::parse_header(&request.body), Ok(h) if matches!(h.kind_byte, 2 | 3 | 5))
                 {
                     return Ok(HttpResponse {
                         status,
@@ -2793,13 +2778,10 @@ mod flow_tests {
 
     impl Device {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("delu-app-flow-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).expect("device dir");
+            let dir = delu_doc::test_dir::test_dir("delu-app-flow");
             Self {
                 vault: FsVault::open(&dir).expect("vault"),
-                state: FileSyncStateStore::in_dir(
-                    std::env::temp_dir().join(format!("delu-app-state-{}", uuid::Uuid::new_v4())),
-                ),
+                state: FileSyncStateStore::in_dir(delu_doc::test_dir::test_dir("delu-app-state")),
                 secrets: MemorySecretStore::new(),
             }
         }
@@ -4612,8 +4594,7 @@ mod flow_tests {
         assert_eq!(super::state_key_prefix("sealed/V/"), "sealed/V");
         assert_eq!(super::state_key_prefix("journal/V/"), "journal/V");
         assert_eq!(super::state_key_prefix("state/V"), "state/V");
-        let dir = std::env::temp_dir().join(format!("delu-prefix-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = delu_doc::test_dir::test_dir("delu-prefix-test");
         let store = super::FileSyncStateStore::in_dir(dir.clone());
         futures::executor::block_on(store.put("sealed/V/blob1", b"one")).expect("put");
         futures::executor::block_on(store.put("sealed/V/blob2", b"two")).expect("put");
@@ -4621,7 +4602,6 @@ mod flow_tests {
             store.keys_with_prefix("sealed/V/"),
             ["sealed/V/blob1", "sealed/V/blob2"]
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4673,9 +4653,7 @@ mod flow_tests {
     fn vfs_vault_guarded_writes_compare_hashes() {
         use delu_ports::Vault as _;
 
-        let dir = std::env::temp_dir().join(format!("delu-vfs-vault-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp vault");
+        let dir = delu_doc::test_dir::test_dir("delu-vfs-vault-test");
         let vault = super::VfsVault::new(dir.clone());
         let path = delu_ports::VaultPath::new("Essays/Plan.md").expect("path");
         let block_on = futures::executor::block_on::<
@@ -4716,7 +4694,6 @@ mod flow_tests {
         block_on(vault.remove_if_unchanged(&path, &two)).expect("missing remove is ok");
         let listed = futures::executor::block_on(vault.list("")).expect("list");
         assert_eq!(listed.len(), 1, "only Fresh.md remains: {listed:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

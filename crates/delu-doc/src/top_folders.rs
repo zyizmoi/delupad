@@ -1072,9 +1072,11 @@ mod tests {
     use crate::model::{Document, RichText};
 
     fn dir(name: &str) -> PathBuf {
-        let d = crate::vfs::temp_dir().join(format!("delu-tops-{name}-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&d).unwrap();
-        d
+        // one level down, under a name of its own: a test may move it or put folders beside it
+        let root = crate::test_dir::test_dir(&format!("delu-tops-{name}"));
+        let dir = root.join(root.file_name().expect("a named folder"));
+        crate::vfs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     fn doc(t: &str) -> Document {

@@ -1236,7 +1236,11 @@ mod tests {
 
     /// `share_page` for a note whose pictures are all inside it or on the web.
     fn page_of(doc: &Document) -> Result<Shareable, ShareRefused> {
-        share_page(doc, &std::env::temp_dir(), &Alongside::default())
+        share_page(
+            doc,
+            &delu_doc::test_dir::test_dir("delu-share-root"),
+            &Alongside::default(),
+        )
     }
 
     fn shared(blocks: Vec<Block>) -> Shareable {
@@ -1304,6 +1308,7 @@ mod tests {
             );
             Block::new(BlockKind::Text, text)
         };
+        let root = delu_doc::test_dir::test_dir("delu-share-root");
         let beside = Alongside {
             properties: vec![PageProperty {
                 name: "<k>".into(),
@@ -1322,7 +1327,7 @@ mod tests {
                     blocks: vec![linking(page_link(0), "back")],
                     ..Default::default()
                 },
-                root: std::env::temp_dir(),
+                root: root.clone(),
             }],
         };
         let doc = Document {
@@ -1330,10 +1335,7 @@ mod tests {
             blocks: vec![linking(page_link(1), "on")],
             ..Default::default()
         };
-        let html = share_page(&doc, &std::env::temp_dir(), &beside)
-            .unwrap()
-            .page
-            .html;
+        let html = share_page(&doc, &root, &beside).unwrap().page.html;
         for part in [
             "<dt>&lt;k&gt;</dt><dd>&lt;v&gt; <a href=\"about:srcdoc#delu-n1\" target=\"_self\">there</a></dd>",
             "<blockquote>&lt;script&gt;q&lt;/script&gt;</blockquote>",
@@ -1357,7 +1359,7 @@ mod tests {
     /// that cannot be read is named.
     #[test]
     fn a_shared_page_reads_pictures_from_the_notes_folder_and_names_what_it_cannot() {
-        let root = std::env::temp_dir().join(format!("delu-share-page-{}", uuid::Uuid::new_v4()));
+        let root = delu_doc::test_dir::test_dir("delu-share-page");
         std::fs::create_dir_all(root.join(".assets")).unwrap();
         let png = two_colours(image::ImageFormat::Png);
         std::fs::write(root.join(".assets/here.png"), &png).unwrap();
@@ -1379,7 +1381,6 @@ mod tests {
         assert_eq!(out.files, [png]);
         assert_eq!(out.unread, ["gone.png"]);
         assert_eq!(out.web, 0);
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A path in a note cannot reach outside the library: not by `..`, not by a full path or a
@@ -1387,7 +1388,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_shared_page_takes_no_picture_from_outside_the_library() {
-        let base = std::env::temp_dir().join(format!("delu-share-out-{}", uuid::Uuid::new_v4()));
+        let base = delu_doc::test_dir::test_dir("delu-share-out");
         let root = base.join("library");
         std::fs::create_dir_all(root.join(".assets")).unwrap();
         let outside = base.join("secret.png");
@@ -1420,7 +1421,6 @@ mod tests {
         )
         .unwrap();
         assert!(out.page.pictures.is_empty() && out.files.is_empty());
-        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// The reader's browser is never sent to another server for a picture.

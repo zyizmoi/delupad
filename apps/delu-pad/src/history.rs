@@ -3044,8 +3044,7 @@ mod clash_sidecar_tests {
         // Review H3: the lookup must find the sidecar under history/<id>/,
         // where the snapshot writer puts it, and return the newest pair's
         // other-side snapshot name.
-        let internal =
-            std::env::temp_dir().join(format!("delu-clash-sidecar-{}", uuid::Uuid::new_v4()));
+        let internal = delu_doc::test_dir::test_dir("delu-clash-sidecar");
         let dir = internal.join("history").join("note1");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -3058,13 +3057,11 @@ mod clash_sidecar_tests {
             Some("d.md")
         );
         assert_eq!(clash_other_snapshot(&internal, "missing"), None);
-        let _ = std::fs::remove_dir_all(&internal);
     }
 
     #[test]
     fn clash_captions_name_both_devices() {
-        let internal =
-            std::env::temp_dir().join(format!("delu-clash-captions-{}", uuid::Uuid::new_v4()));
+        let internal = delu_doc::test_dir::test_dir("delu-clash-captions");
         let dir = internal.join("history").join("note1");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -3083,6 +3080,5 @@ mod clash_sidecar_tests {
             Some("Other device \u{b7} laptop")
         );
         assert!(!captions.contains_key("c.md"));
-        let _ = std::fs::remove_dir_all(&internal);
     }
 }

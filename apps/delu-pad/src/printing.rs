@@ -871,14 +871,7 @@ mod tests {
     /// fresh pages and unrelated files.
     #[test]
     fn sweep_removes_only_stale_print_pages() {
-        let dir = delu_doc::vfs::temp_dir().join(format!(
-            "delu-print-sweep-{}-{}",
-            delu_doc::vfs::process_id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::test_dir::test_dir("delu-print-sweep");
         let stale = dir.join("delu-pad-print-1-2.html");
         let fresh = dir.join("delu-pad-print-1-3.html");
         let other = dir.join("keep.txt");
@@ -895,6 +888,5 @@ mod tests {
         assert!(!stale.exists(), "stale print page swept");
         assert!(fresh.exists(), "fresh print page kept");
         assert!(other.exists(), "unrelated file kept");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

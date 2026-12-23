@@ -157,6 +157,10 @@ pub(crate) fn outcome_sentence(
 /// press that carries on from it.
 pub(crate) const MERGE_EXPLAINED: &str = "Nothing gets deleted. Notes changed in two places keep both versions, and deleted notes may come back. If you did not restore the server, check it first.";
 
+/// The sync card's one line after a round that may have brought notes back.
+pub(crate) const CAME_BACK: &str =
+    "Some notes may have come back after a device was removed. Nothing was deleted.";
+
 /// "A", "A and B", "A, B and C". An unnamed device is "A device".
 fn name_list(names: &[&str]) -> String {
     let name = |n: &&str| if n.is_empty() { "A device" } else { n }.to_owned();

@@ -742,7 +742,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return 0;
         }
         self.one(
-            "SELECT MAX(seq) FROM changes WHERE vault_id = ? AND kind IN (2, 3)",
+            "SELECT MAX(seq) FROM changes WHERE vault_id = ? AND kind IN (2, 3, 5)",
             vec![text(&vault_id.to_string())],
         )
         .and_then(|row| row.first().and_then(as_int))
@@ -782,7 +782,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
     fn drop_unsent_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
         let vault = vault_id.to_string();
         let unsent = self.run(
-            "SELECT blob_id FROM blobs WHERE vault_id = ? AND state != 'stored' AND kind IN (2, 3)",
+            "SELECT blob_id FROM blobs WHERE vault_id = ? AND state != 'stored' AND kind IN (2, 3, 5)",
             vec![text(&vault)],
         )?;
         for row in &unsent {

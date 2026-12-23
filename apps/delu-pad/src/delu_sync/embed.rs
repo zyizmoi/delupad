@@ -446,7 +446,7 @@ mod tests {
 
     #[cfg(not(target_family = "wasm"))]
     fn temp() -> PathBuf {
-        std::env::temp_dir().join(format!("delu-model-{}", uuid::Uuid::new_v4()))
+        delu_doc::test_dir::test_dir("delu-model")
     }
 
     fn file_for(body: &[u8]) -> ModelFile {
@@ -487,7 +487,6 @@ mod tests {
         assert!(present(&dir, &[f]));
         ensure(&dir, &[f], &net).unwrap();
         assert_eq!(net.asked.borrow().len(), 1);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -506,7 +505,6 @@ mod tests {
             std::fs::read_dir(&dir).unwrap().next().is_none(),
             "no part file is left"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -522,7 +520,6 @@ mod tests {
         };
         ensure(&dir, &[f], &net).unwrap();
         assert_eq!(std::fs::read(dir.join("vocab.txt")).unwrap(), b"right");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -537,7 +534,6 @@ mod tests {
         let dir = temp();
         let e = ensure(&dir, &[file_for(b"x")], &Down).unwrap_err();
         assert!(e.contains("offline"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -616,7 +612,6 @@ mod tests {
         );
         assert_eq!(progress.snapshot(), (10, Some(10), false));
         assert_eq!(percent_of(10, Some(10)), Some(100));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn toy_weights() -> Vec<u8> {
@@ -643,7 +638,6 @@ mod tests {
         std::fs::write(dir.join("vocab.txt"), "[UNK]\na\nb\n").unwrap();
         let model = load_model(&dir).unwrap();
         assert_eq!(model.embed("b"), vec![0.0, 1.0]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -658,7 +652,6 @@ mod tests {
         assert_eq!(load_model(&dir).err().unwrap(), LOAD_FAILED_COPY);
         assert!(!dir.join("model.safetensors").exists());
         assert!(!dir.join("vocab.txt").exists());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -670,7 +663,6 @@ mod tests {
         std::fs::write(dir.join("vocab.txt"), "a\n").unwrap();
         assert_eq!(load_model(&dir).err().unwrap(), LOAD_FAILED_COPY);
         assert!(!dir.join("model.safetensors").exists());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(not(target_family = "wasm"))]

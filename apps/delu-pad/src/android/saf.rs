@@ -351,7 +351,7 @@ mod tests {
     /// of History and Trash.
     #[test]
     fn scan_local_never_lists_the_apps_own_data() {
-        let dir = std::env::temp_dir().join(format!("delu-saf-scan-{}", uuid::Uuid::new_v4()));
+        let dir = delu_doc::test_dir::test_dir("delu-saf-scan");
         for (rel, text) in [
             ("Note.md", "note"),
             ("pic.png", "pic"),
@@ -369,6 +369,5 @@ mod tests {
         let found = super::scan_local(&dir);
         let keys: Vec<&String> = found.keys().collect();
         assert_eq!(keys, vec!["Note.md", "pic.png"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
