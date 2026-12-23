@@ -12,6 +12,15 @@ Each thing is tested once, in the first of these that can catch it:
 
 **The fit check** (`apps/delu-pad/src/app/render_tests/fit.rs`) is how layout is tested: every screen, sheet, menu, dialog and toast at 320, 360, 390, 820 and 1360 px, in normal and large text, with the bundled fonts, held to rules (nothing cut off, no label or word cut, no overlap, touch targets of 44 px, buttons clear of the keyboard). A new screen or menu gets a scene in `fit/scenes.rs`; a popover or dialog without one fails a test. A fault let pass is listed with its reason in `fit/known.rs`.
 
+## What a test checks
+
+- Test the result a person gets (the whole text, the bytes on disk, what is on screen), not a flag, a count that happens to change or a duration.
+- Break the line you fixed and see the test fail. A test that cannot fail is worth nothing.
+- A commit that loosens a check says which behaviour changed.
+- No time budgets in normal tests: count the work instead. A bound in whole seconds that stops a hang is fine.
+
+`cargo xtask guard test-checks` fails on a test with no assertion and on a time budget.
+
 ## Run what a change touches
 
 ```sh

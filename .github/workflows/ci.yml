@@ -52,7 +52,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           failed=""
-          for g in brand changes network no-keychain-dev no-hotpatch no-perf-hud no-mock no-test-flush no-updater no-voice no-trial-ledger patches secrets version size temp-dirs screenshots english no-nucleo; do
+          for g in brand changes network no-keychain-dev no-hotpatch no-perf-hud no-mock no-test-flush no-updater no-voice no-trial-ledger patches secrets version size temp-dirs test-checks screenshots english no-nucleo; do
             echo "::group::guard $g"
             target/debug/xtask guard "$g" || failed="$failed $g"
             echo "::endgroup::"
