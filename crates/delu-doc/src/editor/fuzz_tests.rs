@@ -2691,7 +2691,17 @@ fn run_words(seed: u64) {
         c.reveal_caret();
         let (mut old, mut new, mut add) = (String::new(), String::new(), String::new());
         said(&before.blocks, &mut old);
-        said(&pasted, &mut add);
+        // (the title takes a first line's words and lets its links go, unless it holds a chip)
+        let mut kept = pasted.clone();
+        if id == TITLE
+            && let Some(first) = kept.first_mut()
+            && first.kind.has_text()
+            && first.text.runs.iter().all(|r| r.marks.inline.is_none())
+        {
+            let all = 0..first.text.text.len();
+            first.text.update_marks(all, |m| m.link = None);
+        }
+        said(&kept, &mut add);
         said(&c.doc.blocks, &mut new);
         old.push_str(&before.title.text);
         new.push_str(&c.doc.title.text);

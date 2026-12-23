@@ -9140,11 +9140,12 @@ impl Core {
         }
         let is_plain = |b: &Block| matches!(b.kind, BlockKind::Text) && b.children.is_empty();
         if p.block == TITLE {
-            // The title takes the first line's words when it can hold them whole, as a delete
-            // does. What it cannot, and every line under or after it, starts the body.
+            // The title takes the first line's words. A link among them is let go: a headline
+            // copied from the web is one, and what was copied still has it. A line with a date, a
+            // file or a formula, and every line under or after the first, starts the body.
             let first_id = blocks.first().map(|b| b.id)?;
             let takes = blocks.first().is_some_and(|b| {
-                b.kind.has_text() && self.joins_whole(TITLE, Pos::new(b.id, 0), &b.text)
+                b.kind.has_text() && b.text.runs.iter().all(|r| r.marks.inline.is_none())
             });
             let mut start = p;
             if takes {
@@ -12147,11 +12148,26 @@ mod tests {
         assert_eq!(xml(&c), before);
     }
 
-    /// The title takes a first line only when it can hold it whole, as a delete does.
+    /// A headline copied from the web is a link: its words are the title.
+    #[test]
+    fn a_pasted_headline_with_a_link_is_the_title() {
+        let mut c = doc("<title>old</title><p>end</p>");
+        c.sel = Selection {
+            anchor: Pos::new(TITLE, 0),
+            head: Pos::new(TITLE, 3),
+        };
+        let src = doc("<title></title><h1><a href=\"https://a.com\">The news</a></h1><p>more</p>");
+        c.paste_blocks(src.doc.blocks);
+        assert_eq!(c.doc.title.text, "The news");
+        assert_eq!(c.doc.plain_text(), "more\nend");
+    }
+
+    /// The title takes a first line only when its words are all there is to it.
     #[test]
     fn a_pasted_line_the_title_cannot_hold_goes_below_it() {
         let cannot = CARRIED
             .iter()
+            .skip(1)
             .map(|r| format!("<p>{r}<ul><li>under</li></ul></p>"))
             .chain([
                 "<img src=\"a.png\"/>".into(),
