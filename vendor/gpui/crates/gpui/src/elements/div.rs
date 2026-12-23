@@ -2323,6 +2323,8 @@ pub struct Interactivity {
     pub hovered: Option<bool>,
     pub(crate) tooltip_id: Option<TooltipId>,
     pub(crate) content_size: Size<Pixels>,
+    // delu: how far the content can scroll, from the last prepaint
+    pub(crate) scroll_max: Point<Pixels>,
     pub(crate) key_context: Option<KeyContext>,
     pub(crate) focusable: bool,
     pub(crate) tracked_focus_handle: Option<FocusHandle>,
@@ -2675,7 +2677,7 @@ impl Interactivity {
     }
 
     fn clamp_scroll_position(
-        &self,
+        &mut self,
         bounds: Bounds<Pixels>,
         style: &Style,
         window: &mut Window,
@@ -2725,6 +2727,7 @@ impl Interactivity {
             let scroll_max = Point::from(padded_content_size - bounds.size)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
+            self.scroll_max = scroll_max;
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -3614,6 +3617,7 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            let scroll_max = self.scroll_max;
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     let mut scroll_offset = scroll_offset.borrow_mut();
@@ -3670,6 +3674,16 @@ impl Interactivity {
                     scroll_offset.x += delta_x;
                     if *scroll_offset != old_scroll_offset {
                         cx.notify(current_view);
+                    }
+                    // delu: a step past either end is taken back at the next prepaint
+                    if !delta_x.is_zero() || !delta_y.is_zero() {
+                        let clamped = |offset: Point<Pixels>| {
+                            point(
+                                offset.x.clamp(-scroll_max.x, px(0.)),
+                                offset.y.clamp(-scroll_max.y, px(0.)),
+                            )
+                        };
+                        window.report_scroll(clamped(*scroll_offset) != clamped(old_scroll_offset));
                     }
                 }
             });
@@ -6210,5 +6224,79 @@ mod tests {
         assert_eq!(bounds("cell-0").origin.x, px(0.));
         assert_eq!(bounds("cell-1").origin.x, px(100.));
         assert_eq!(bounds("cell-2").origin.x, px(300.));
+    }
+
+    // delu: a list the finger can flick, with one row to tap.
+    struct FlickList {
+        height: Pixels,
+        taps: Rc<Cell<usize>>,
+    }
+
+    impl Render for FlickList {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let taps = self.taps.clone();
+            div().id("list").size_full().overflow_y_scroll().child(
+                div()
+                    .id("row")
+                    .w_full()
+                    .h(self.height)
+                    .on_click(move |_, _, _| taps.set(taps.get() + 1)),
+            )
+        }
+    }
+
+    // delu: flicks a 100px list upwards, lets a few frames run, taps, and counts the taps that landed.
+    fn taps_after_a_flick(height: Pixels, cx: &mut TestAppContext) -> usize {
+        let taps = Rc::new(Cell::new(0));
+        let window = cx.open_window(crate::size(px(100.), px(100.)), {
+            let taps = taps.clone();
+            move |_, _| FlickList { height, taps }
+        });
+        let window = AnyWindowHandle::from(window);
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        };
+        draw(cx);
+        let touch = |cx: &mut TestAppContext, phase, y: f32| {
+            cx.update_window(window, |_, window, cx| {
+                let touch = TouchEvent {
+                    id: TouchId(1),
+                    phase,
+                    position: point(px(50.), px(y)),
+                    predicted_position: None,
+                    force: None,
+                };
+                window.dispatch_event(touch.to_platform_input(), cx);
+            })
+            .unwrap();
+            // The recognizer times the finger with the real clock.
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        };
+        touch(cx, crate::TouchPhase::Started, 90.);
+        for y in [70., 45., 20.] {
+            touch(cx, crate::TouchPhase::Moved, y);
+        }
+        touch(cx, crate::TouchPhase::Ended, 10.);
+        for _ in 0..4 {
+            draw(cx);
+            cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx))
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        draw(cx);
+        touch(cx, crate::TouchPhase::Started, 50.);
+        touch(cx, crate::TouchPhase::Ended, 50.);
+        taps.get()
+    }
+
+    #[gpui::test]
+    fn a_tap_after_a_flick_that_reached_the_end_is_a_tap(cx: &mut TestAppContext) {
+        assert_eq!(taps_after_a_flick(px(120.), cx), 1);
+    }
+
+    #[gpui::test]
+    fn a_tap_while_the_list_still_moves_only_stops_it(cx: &mut TestAppContext) {
+        assert_eq!(taps_after_a_flick(px(100_000.), cx), 0);
     }
 }

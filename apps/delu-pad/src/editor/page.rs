@@ -480,9 +480,10 @@ impl PageInner {
     }
 
     /// A wheel step (`ListState::scroll`), applied from the offset the frame was laid out at.
-    fn scroll(&mut self, from: ListOffset, height: Pixels, dy: Pixels) -> bool {
+    /// Whether the page moved, or `None` for a step with no vertical part.
+    fn scroll(&mut self, from: ListOffset, height: Pixels, dy: Pixels) -> Option<bool> {
         if dy == px(0.) {
-            return false;
+            return None;
         }
         let start = self.prefix(from.item_ix).0 + from.offset_in_item;
         let (content, _) = self.total();
@@ -490,7 +491,8 @@ impl PageInner {
         let y = (start - dy).max(px(0.)).min(scroll_max);
         self.top = Some(self.at_y(y));
         self.pending = None;
-        true
+        // More than the rounding of a row's prefix sum.
+        Some((y - start).abs() > px(0.01))
     }
 
     /// One page step: the viewport height less two body lines, so the last line read stays
@@ -1011,6 +1013,8 @@ impl Element for NotePageElement {
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
                 if crate::design::paper::paged() {
+                    // A turned page never follows a fling, so a touch has nothing to catch.
+                    window.report_scroll(false);
                     if state
                         .0
                         .borrow_mut()
@@ -1021,7 +1025,8 @@ impl Element for NotePageElement {
                 } else {
                     accumulated = accumulated.coalesce(event.delta);
                     let delta = accumulated.pixel_delta(px(20.));
-                    if state.0.borrow_mut().scroll(from, height, delta.y) {
+                    if let Some(moved) = state.0.borrow_mut().scroll(from, height, delta.y) {
+                        window.report_scroll(moved);
                         cx.notify(current_view);
                     }
                 }
@@ -1102,6 +1107,21 @@ mod tests {
         // The top holds.
         state.scroll_by(px(-500.));
         assert_eq!(top(&state), (0, 0.));
+    }
+
+    #[test]
+    fn a_step_past_the_end_says_the_page_did_not_move() {
+        let state = page(&[400., 400.]);
+        let mut inner = state.0.borrow_mut();
+        let mut step = |dy: f32| {
+            let from = inner.top.unwrap_or_default();
+            inner.scroll(from, px(600.), px(dy))
+        };
+        assert_eq!(step(-50.), Some(true));
+        assert_eq!(step(-500.), Some(true), "the last step reaches the end");
+        assert_eq!(step(-10.), Some(false));
+        assert_eq!(step(0.), None, "a sideways step is not the page's");
+        assert_eq!(step(30.), Some(true));
     }
 
     #[test]

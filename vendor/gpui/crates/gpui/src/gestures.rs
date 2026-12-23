@@ -214,6 +214,22 @@ impl ScrollPhysics {
         }
     }
 
+    /// How long a fling released at `speed` is still one: the spline creeps to its stop, so
+    /// it ends once it is slower than `floor` pixels per second, the platform's minimum fling
+    /// velocity (`ViewConfiguration.getScaledMinimumFlingVelocity` on Android). The content
+    /// stands still to the eye from there on, and a touch must not be spent catching it. The
+    /// exponential model runs its whole curve.
+    fn coasting_duration(self, speed: f32, floor: f32) -> Duration {
+        let whole = self.fling_duration(speed);
+        match self {
+            Self::FrictionSpline { .. } if !whole.is_zero() => {
+                let average = self.fling_distance(speed, whole) / whole.as_secs_f32();
+                whole.mul_f32(friction_spline::last_time_as_steep_as(floor / average))
+            }
+            _ => whole,
+        }
+    }
+
     /// Distance traveled `elapsed` into a fling released at `speed` pixels
     /// per second, in pixels along the fling direction. Evaluated in closed
     /// form so the trajectory is independent of tick timing.
@@ -322,6 +338,15 @@ mod friction_spline {
         let distance_upper = SPLINE_POSITION[index + 1];
         let velocity_coefficient = (distance_upper - distance_lower) / (time_upper - time_lower);
         distance_lower + (time - time_lower) * velocity_coefficient
+    }
+
+    /// The fraction of the fling duration after which the curve stays less steep than
+    /// `slope` (distance fraction per duration fraction).
+    pub(super) fn last_time_as_steep_as(slope: f32) -> f32 {
+        SPLINE_POSITION
+            .windows(2)
+            .rposition(|pair| matches!(pair, [from, to] if (to - from) * NB_SAMPLES as f32 >= slope))
+            .map_or(0., |index| (index + 1) as f32 / NB_SAMPLES as f32)
     }
 
     #[cfg(test)]
@@ -621,6 +646,9 @@ struct ActiveTouch {
     /// reverse a pan when integer browser coordinates repeat.
     last_movement: Point<Pixels>,
     velocity_tracker: VelocityTracker,
+    /// delu: false for a touch that caught a fling: however it moves, it stopped the content
+    /// and does nothing else.
+    may_tap: bool,
 }
 
 struct CompletedTap {
@@ -719,6 +747,7 @@ impl TouchGestureRecognizer {
                         emitted_position: event.position,
                         last_movement: Point::default(),
                         velocity_tracker,
+                        may_tap: !caught_fling,
                     };
                     if caught_fling {
                         // A touch that catches a fling is a drag from the
@@ -1006,7 +1035,10 @@ impl TouchGestureRecognizer {
                     if !ended_home && speed >= self.tuning.min_fling_velocity {
                         let direction = point(velocity.x / speed, velocity.y / speed);
                         let speed = speed.min(MAX_FLING_VELOCITY);
-                        let duration = self.tuning.scroll_physics.fling_duration(speed);
+                        let duration = self
+                            .tuning
+                            .scroll_physics
+                            .coasting_duration(speed, self.tuning.min_fling_velocity);
                         if !duration.is_zero() {
                             let total_distance =
                                 self.tuning.scroll_physics.fling_distance(speed, duration);
@@ -1041,7 +1073,7 @@ impl TouchGestureRecognizer {
                         release_delta,
                         TouchPhase::Ended,
                     )));
-                    if ended_home {
+                    if ended_home && touch.may_tap {
                         let tap_count = self.next_tap_count(event.position, now);
                         recognized.push(RecognizedTouchGesture::Tap {
                             down: MouseDownEvent {
@@ -1211,6 +1243,18 @@ impl TouchGestureRecognizer {
         self.momentum.is_some()
     }
 
+    /// delu: ends momentum that has nothing left to move and closes its scroll stream, so the
+    /// next touch is a tap rather than a catch.
+    pub(crate) fn end_momentum(&mut self) -> Option<RecognizedTouchGesture> {
+        self.momentum.take().map(|momentum| {
+            RecognizedTouchGesture::Scroll(scroll_event(
+                momentum.position,
+                Point::default(),
+                TouchPhase::Ended,
+            ))
+        })
+    }
+
     /// Advances post-fling momentum by one frame, returning the scroll step
     /// to dispatch, or `None` when no momentum is in progress. The final step
     /// carries [`TouchPhase::Ended`] to close the synthetic scroll stream.
@@ -1224,7 +1268,7 @@ impl TouchGestureRecognizer {
         let distance = self
             .tuning
             .scroll_physics
-            .fling_distance(momentum.speed, elapsed);
+            .fling_distance(momentum.speed, elapsed.min(momentum.duration));
         // Prediction overshoot can start momentum ahead of its curve. Hold
         // that position until the curve catches up instead of stepping back.
         let step = (distance - momentum.emitted_distance).max(0.);
@@ -2308,6 +2352,33 @@ mod tests {
                 "faster flings must travel further: {physics:?}"
             );
         }
+    }
+
+    // delu: the spline creeps to its stop; the fling is over before that.
+    #[test]
+    fn an_android_fling_ends_once_it_moves_too_slowly_to_be_one() {
+        let physics = ScrollPhysics::android();
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning {
+            scroll_physics: physics,
+            ..GestureTuning::default()
+        });
+        let now = Instant::now();
+        let touch = TouchId(1);
+        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 500.), now);
+        for step in 1..=3 {
+            recognizer.handle_event_at(
+                &touch_event(touch, TouchPhase::Moved, 100., 500. - step as f32 * 10.),
+                now + Duration::from_millis(step * 16),
+            );
+        }
+        let released = now + Duration::from_millis(64);
+        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Ended, 100., 460.), released);
+        let speed = recognizer.momentum.as_ref().map(|momentum| momentum.speed);
+        let speed = speed.expect("a flick starts momentum");
+        let whole = physics.fling_duration(speed);
+
+        recognizer.tick_momentum_at(released + whole - Duration::from_millis(30));
+        assert!(!recognizer.has_momentum(), "still coasting at {speed}px/s");
     }
 
     #[test]

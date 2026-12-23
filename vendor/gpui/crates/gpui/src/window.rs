@@ -1704,6 +1704,9 @@ pub struct Window {
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
     touch_gestures: TouchGestureRecognizer,
+    // delu: what the scroll containers said about the momentum step being dispatched: whether
+    // any of them moved, or `None` if none of them said.
+    scroll_moved: Option<bool>,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
@@ -2916,6 +2919,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            scroll_moved: None,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -7971,10 +7975,24 @@ impl Window {
         }));
     }
 
+    /// delu: a scroll container says whether the scroll it was handed moved it. Touch momentum
+    /// that every container reports as unable to move ends at once, so the next touch is a tap;
+    /// one that moved outweighs any number that did not.
+    pub fn report_scroll(&mut self, moved: bool) {
+        self.scroll_moved = Some(moved || self.scroll_moved == Some(true));
+    }
+
     fn schedule_touch_momentum_tick(&mut self) {
         self.on_next_frame(|window, cx| {
             if let Some(gesture) = window.touch_gestures.tick_momentum() {
+                window.scroll_moved = None;
                 window.dispatch_recognized_touch_gesture(gesture, cx);
+                // delu: a fling that can move nothing further is over, not only unseen.
+                if window.scroll_moved == Some(false)
+                    && let Some(end) = window.touch_gestures.end_momentum()
+                {
+                    window.dispatch_recognized_touch_gesture(end, cx);
+                }
             }
             if window.touch_gestures.has_momentum() {
                 window.schedule_touch_momentum_tick();

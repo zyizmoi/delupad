@@ -11,9 +11,10 @@ use android_activity::{AndroidApp, MainEvent, PollEvent};
 use futures::channel::oneshot;
 use gpui::{
     Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, OperatingSystem, PlatformInfo, PlatformTarget, BackgroundExecutor, ClipboardItem, CursorStyle, DevicePixels,
-    DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
-    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, RequestFrameOptions, Size, Task, ThermalState, WindowAppearance, WindowParams,
+    DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Keymap, Menu, MenuItem, OwnedMenu,
+    PathPromptOptions, Platform, PlatformDisplay, PlatformGestures, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, RequestFrameOptions, ScrollPhysics,
+    Size, Task, ThermalState, WindowAppearance, WindowParams,
 };
 use gpui_renderer_wgpu::GpuContext;
 
@@ -285,6 +286,19 @@ impl AndroidPlatform {
                 }
             })
         {}
+    }
+}
+
+// delu: the fling curve is GPUI's one `ScrollPhysics::android()`, which the web build takes too
+// when it runs on Android; iOS keeps its own.
+struct AndroidGestures;
+
+impl PlatformGestures for AndroidGestures {
+    fn tuning(&self) -> GestureTuning {
+        GestureTuning {
+            scroll_physics: ScrollPhysics::android(),
+            ..GestureTuning::default()
+        }
     }
 }
 
@@ -637,6 +651,11 @@ impl Platform for AndroidPlatform {
         // now, so the first frame pads the header below the status bar. One query per window.
         window.update_insets(super::insets::window_insets(&app, scale_factor));
         Ok(Box::new(AndroidWindowHandle(window)))
+    }
+
+    // delu: a flick coasts and stops as in the system's own apps, with `OverScroller`'s curve
+    fn gestures(&self) -> Option<Rc<dyn PlatformGestures>> {
+        Some(Rc::new(AndroidGestures))
     }
 
     fn window_appearance(&self) -> WindowAppearance {
