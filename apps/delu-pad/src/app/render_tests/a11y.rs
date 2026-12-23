@@ -1,11 +1,12 @@
 //! What a screen reader is told: every control has a name and a role, the open note is read block
 //! by block, what a layer covers is out of reach, and no key is in the tree.
 
-use super::ai_page::press_add_key;
+use super::ai_page::{Device, press_add_key};
 use super::{
-    block_with_text, caret_point, draw, open_files, open_with_note, open_with_text, text_block,
+    block_with_text, caret_point, draw, open_files, open_with_note, open_with_text, ready_remote,
+    text_block,
 };
-use crate::app::{View, Workspace};
+use crate::app::{Confirm, View, Workspace};
 use crate::settings::Page;
 use gpui::{AccessibleAction, Entity, Role, TestAppContext, Toggled, VisualTestContext, point, px};
 
@@ -982,6 +983,91 @@ fn words_outside_any_control_are_told(cx: &mut TestAppContext) {
         .map(|node| node.role)
         .collect();
     assert_eq!(about, [Role::Button], "{tree:#?}");
+}
+
+/// `words` explain something on screen: a node of their own says them, once, and takes no press.
+#[track_caller]
+pub(super) fn assert_told(tree: &[Said], words: &str) {
+    let told: Vec<(Role, bool)> = tree
+        .iter()
+        .filter(|node| node.name == words)
+        .map(|node| (node.role, node.pressable))
+        .collect();
+    assert_eq!(told, [(Role::Label, false)], "{words:?}: {tree:#?}");
+}
+
+/// The share and sync panels have tests of their own, in `share.rs` and `dsync.rs`.
+#[gpui::test]
+fn a_panel_says_what_explains_its_choice(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, true);
+    let (ws, cx) = open_with_note(cx);
+    listen(cx, &ws, DESK);
+
+    ws.update_in(cx, |w, window, cx| w.open_share_panel(window, cx));
+    settle(cx, &ws, DESK);
+    assert_told(
+        &said(cx),
+        "Share this note with a link anyone can open. It needs your own server.",
+    );
+    ws.update(cx, |w, cx| w.close_share_panel(cx));
+
+    let (id, days) = ws.update(cx, |w, cx| {
+        let id = w.entries.iter().next().expect("the note").id.clone();
+        w.confirm = Some(Confirm::Delete {
+            ids: vec![id.clone()],
+            batch: false,
+        });
+        cx.notify();
+        (id, w.store.trash_days())
+    });
+    settle(cx, &ws, DESK);
+    assert_told(
+        &said(cx),
+        &format!("Moved to Trash, then deleted for good after {days} days."),
+    );
+    ws.update(cx, |w, cx| w.dismiss_confirm(cx));
+
+    // the move dialog asks with its title alone
+    ws.update_in(cx, |w, window, cx| w.open_move(vec![id], window, cx));
+    settle(cx, &ws, DESK);
+    let tree = said(cx);
+    assert!(
+        tree.iter()
+            .any(|node| node.role == Role::Dialog && node.name.starts_with("Move ")),
+        "{tree:#?}"
+    );
+    ws.update(cx, |w, cx| {
+        w.move_dlg = None;
+        cx.notify();
+    });
+
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Reader, cx);
+        cx.notify();
+    });
+    let tall = (1440., 2400.);
+    settle(cx, &ws, tall);
+    let tree = said(cx);
+    assert_told(&tree, "Needs an AI. Find similar notes works without one.");
+    assert_told(
+        &tree,
+        "Delu compares similar notes and says whether they agree. Needs an AI.",
+    );
+
+    // the permission sheet, on a phone: both lines on what is sent
+    ready_remote(&ws, cx);
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    settle(cx, &ws, PHONE);
+    let tree = said(cx);
+    assert_told(
+        &tree,
+        "What you are writing. The paragraphs Delu asks about, with the note\u{2019}s title.",
+    );
+    assert_told(
+        &tree,
+        "Passages from your other notes. A few short ones at a time, to see which agree and \
+         which disagree.",
+    );
 }
 
 #[gpui::test]
