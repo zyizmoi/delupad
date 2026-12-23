@@ -35,7 +35,7 @@ stored files after it: a note the flow did not name must be the same bytes, with
 | `delete-keys` | the key typed after a delete changes no file; undo brings the note back |
 | `rename-links` | `[[` link, follow it and go back, find a note in the palette, rename and see the link follow |
 | `title-rename` | a word typed into an empty title and erased renames nothing; a half-typed title moves nothing until Return, then the link follows |
-| `title-reload` | a reload while a title is half typed: the file keeps its name and the letters come back (a known fault) |
+| `title-reload` | a reload while a title is half typed: the file keeps its name and the letters come back, from the same device; storage refused: the app still starts |
 | `toggle` | a Toggle folded by a click writes nothing, stays folded after a reload, and Find opens it |
 | `move` | move a note to another folder from its menu |
 | `markdown` | headings, lists, to-dos and quotes typed as shortcuts; tick a box; reload |
@@ -61,11 +61,7 @@ Find in note is only how `toggle` reaches folded words. The app's own tests chec
 the one thing a browser could add, its own find bar taking the key, does not happen in a headless one.
 
 A test marked `test.fail` records a fault in the app, with the reason: it passes while the fault is
-there and turns red when it is fixed, which is when the mark comes off. Marked today:
-
-- `title-reload`: the letters of a half-typed title do not come back after a reload. They are kept
-  in `.delu/library/local/<device id>/titles/`, and the web build does not keep its device id, so
-  every page load makes a new one. The desktop app keeps its id.
+there and turns red when it is fixed, which is when the mark comes off. None is marked today.
 
 ## Rules
 

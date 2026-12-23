@@ -1485,13 +1485,20 @@ impl Here {
     }
 }
 
+/// The file [`device`] keeps this computer's id in. The web build, whose
+/// application data folder ends with the page, keeps its text in the browser's
+/// storage between visits.
+pub fn device_file() -> PathBuf {
+    local_base(Path::new("")).join("device.json")
+}
+
 /// This computer's id, made once and kept with its other local data; the
 /// same for every top-level folder (sync.md 3.6).
 pub fn device() -> Device {
     static DEVICE: std::sync::OnceLock<Device> = std::sync::OnceLock::new();
     let mut d = DEVICE
         .get_or_init(|| {
-            let path = local_base(Path::new("")).join("device.json");
+            let path = device_file();
             let mut d: Device = reread(&path).unwrap_or_default();
             if d.id.is_empty() {
                 d.id = uuid::Uuid::new_v4().to_string();

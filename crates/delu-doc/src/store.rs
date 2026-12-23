@@ -33,7 +33,7 @@ pub use shape::FolderShape;
 mod meta;
 #[path = "migrate.rs"]
 mod migrate;
-pub use meta::{Device, DeviceInfo, device, set_device_name};
+pub use meta::{Device, DeviceInfo, device, device_file, set_device_name};
 pub use migrate::{
     ConsentReason, DeviceHint, MigrationReport, MigrationState, RestoreReport, SyncService,
     set_ubiquity_probe, sync_of,
