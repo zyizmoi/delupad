@@ -232,16 +232,17 @@ mod tests {
             b"code 48 29 13 57".to_vec(),
         ];
         for form in forms {
+            // Every folder so far is searched, so the failure has to name this one.
+            let file = delu_doc::test_dir::test_dir("delu-leak-form").join("state");
             let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut leaks = watch(&["made-up-unused-secret"]);
                 leaks.bytes("the key", &key);
                 leaks.shown("the code", "4829 1357");
-                let dir = delu_doc::test_dir::test_dir("delu-leak-form");
-                std::fs::write(dir.join("state"), &form).expect("written");
+                std::fs::write(&file, &form).expect("written");
             }))
             .expect_err("the planted form is found");
             let said = failed.downcast_ref::<String>().cloned().unwrap_or_default();
-            assert!(said.contains("state"), "{said}");
+            assert!(said.contains(&file.display().to_string()), "{said}");
         }
     }
 

@@ -20,9 +20,12 @@ pub(super) fn serial_guard() -> std::sync::MutexGuard<'static, ()> {
 /// The server the screens name.
 const ORIGIN: &str = "https://sync.example.com";
 
+/// A window tall enough that nothing of the Settings page is below its edge.
+const TALL: f32 = 6000.;
+
 /// Every one of `words` stands on the screen, whole, on a desktop and on a phone.
 fn assert_says(cx: &mut VisualTestContext, ws: &Entity<Workspace>, words: &[&str]) {
-    for size in [(1100., 820.), (390., 844.)] {
+    for size in [(1100., TALL), (390., TALL)] {
         listen(cx, ws, size);
         let names: Vec<String> = said(cx).into_iter().map(|node| node.name).collect();
         for word in words {
@@ -159,7 +162,7 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
                 "Delete vault",
             ],
         ),
-        (16, &["Advanced", "Hide"]),
+        (16, &["Advanced", "Advanced, Hide", "Creation secret, Add"]),
     ];
     for (which, words) in sheets {
         show(&ws, cx, which);
@@ -198,13 +201,14 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
     };
     delu_prefs(false, &root);
     open_page(&ws, cx, "settings", false);
-    assert_says(cx, &ws, &["Turn on Delu Sync"]);
+    // A row's button is read as the row's title, then its own words.
+    assert_says(cx, &ws, &["Turn on Delu Sync, Turn on Delu Sync"]);
     delu_prefs(true, &root);
     redraw(&ws, cx);
-    assert_says(cx, &ws, &["Sync now"]);
+    assert_says(cx, &ws, &["Sync now, Sync now"]);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_paused = true);
     redraw(&ws, cx);
-    assert_says(cx, &ws, &["Paused here", "Resume"]);
+    assert_says(cx, &ws, &["Paused here, Resume"]);
     let _ = crate::delu_sync::prefs::update(|p| {
         p.delu_paused = false;
         p.enabled = true;
@@ -216,9 +220,8 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
         cx,
         &ws,
         &[
-            "Git sync is also on",
-            "Keep both on",
-            "Pause Delu Sync here",
+            "Git sync is also on, Keep both on",
+            "Git sync is also on, Pause Delu Sync here",
         ],
     );
     set_stop(Some(DeluFailure::Revoked), &root);
@@ -226,10 +229,7 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
     assert_says(
         cx,
         &ws,
-        &[
-            "This device was removed",
-            "Turn Delu Sync off on this device",
-        ],
+        &["This device was removed, Turn Delu Sync off on this device"],
     );
 }
 
@@ -355,7 +355,18 @@ fn a_restored_server_stop_says_why_and_what_to_press(cx: &mut TestAppContext) {
             w.sync.native.delu_returned = returned.clone();
             cx.notify();
         });
-        assert_says(cx, &ws, &[why.sentence("").as_str(), press]);
+        assert_says(cx, &ws, &[why.sentence("").as_str()]);
+        // Its button is under the text on a phone and in the row on a desktop,
+        // where it is read as the row's title first.
+        for size in [(1100., TALL), (390., TALL)] {
+            listen(cx, &ws, size);
+            let tree = said(cx);
+            assert!(
+                tree.iter()
+                    .any(|node| node.pressable && node.name.ends_with(press)),
+                "{press} at {size:?}: {tree:#?}"
+            );
+        }
         // The device the server let back in is named.
         let named = said(cx).iter().any(|node| node.name.contains("Pixel 9"));
         assert_eq!(named, !returned.is_empty(), "{why:?}");
@@ -1606,14 +1617,14 @@ mod restored_server {
         use delu_sync::engine::{NoopHistory, SyncEngine};
         use delu_sync_server::{CreationGate, Store as _, VaultState};
         use futures::executor::block_on;
-        use gpui::TestAppContext;
+        use gpui::{AccessibleAction, TestAppContext};
 
         use super::{
             App, assert_all_searched, config, create, load, pair, serial_guard, watch_keys,
             with_client,
         };
-        use crate::app::render_tests::a11y::{self, listen};
-        use crate::app::render_tests::dsync::delu_prefs;
+        use crate::app::render_tests::a11y::listen;
+        use crate::app::render_tests::dsync::{TALL, delu_prefs};
         use crate::app::render_tests::{draw, open_page};
         use crate::delu_sync::dsync::test_server::ORIGIN;
         use crate::delu_sync::dsync::{
@@ -1746,8 +1757,20 @@ mod restored_server {
 
         /// A screen reader's press, for the buttons that have no test name.
         fn say(app: &mut App<'_>, name: &str) {
-            listen(app.cx, &app.ws, (1100., 820.));
-            a11y::press(app.cx, name);
+            listen(app.cx, &app.ws, (1100., TALL));
+            app.cx.update(|window, cx| {
+                let tree = window.a11y_tree_for_test().expect("a tree was sent");
+                // A row's title can bear the same words as its button.
+                let (id, _) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| {
+                        node.label() == Some(name) && node.supports_action(AccessibleAction::Click)
+                    })
+                    .unwrap_or_else(|| panic!("nothing to press says {name:?}"));
+                window.a11y_act_for_test(*id, AccessibleAction::Click, cx);
+            });
+            app.cx.run_until_parked();
         }
 
         /// The recovery key on screen, added to what the test looks for.
@@ -1824,7 +1847,7 @@ mod restored_server {
             watch_keys(&mut leaks, "first", &load(&app.http, &app.secrets, first));
 
             // A phone joins with the code the app shows, and the person approves it.
-            say(&mut app, "Add a device");
+            say(&mut app, "Add a device, Add a device");
             let (code, pairing) = app.cx.update(|_, cx| {
                 let ui = cx.global::<SyncUi>();
                 (ui.manual_code.clone(), ui.pairing_id_text.clone())
@@ -1859,7 +1882,7 @@ mod restored_server {
 
             // Removing the phone changes the vault key.
             app.sync();
-            say(&mut app, "Remove\u{2026}");
+            say(&mut app, "Pixel 9, Remove\u{2026}");
             app.cx.run_until_parked();
             say(&mut app, "Remove device");
             app.cx.run_until_parked();
