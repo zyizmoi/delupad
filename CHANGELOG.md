@@ -12,33 +12,6 @@ Saving a note as a Markdown file works on the Mac. **The Android app was removed
 
 ### Fixed
 
-- **Link and + on the phone keyboard type nothing of their own.** They wrote "@" or "/" into
-  your note, which stayed if you closed the list without choosing. Tap outside the link list,
-  press Esc or hide the keyboard and the note is as it was. An "@" or "/" you type yourself stays.
-- **Linking chosen words no longer leaves your search behind.** What you typed to find the
-  note stayed in the text after you picked it.
-- **Headings underlined with `===` or `---` show as headings.** A Markdown title written that
-  way used to show as two paragraphs with the marks in sight. The file keeps them until you
-  edit that heading.
-- **A Markdown file opened from outside your library says where it is.** The bottom bar showed
-  your library's folder, and the bar at the top the library's name.
-- **No stray line down a narrow window.** Where the sidebar does not sit beside the note,
-  pointing at its old edge drew a line there, and dragging it changed the sidebar's width.
-- The "/" menu stays open when a phone keyboard rewrites the word you typed in it (a capital,
-  a correction), so Return takes the first row instead of leaving "/Todo" in the note.
-- The hide-keyboard key in search on a phone works; it did nothing.
-- **A choice in Connections is saved while the list is still filling.** Passages near the
-  paragraph could arrive as you pressed and push the open menu away, so the press opened another
-  note's card and the choice was lost. What you have open now stays open and in place; what
-  arrives is listed when you are done.
-- **A fading scrollbar no longer redraws the window many times over.** Each moving thumb
-  asked for a new redraw at every paint; it now waits for one, which saves processor time
-  and power while you scroll.
-- **Nothing runs off the screen in a few more places.** The dialog that removes Delupad's
-  data, the publish password's Save, find and replace on a phone, long folder paths and the
-  sample question in Getting started, and stacked choices in Settings on a tablet at large
-  text. A long title in search, and a font's sample, now end in "…", and "Quick note" no
-  longer breaks inside a word on a narrow phone.
 - **Mac: Download as Markdown works.** It said "Export failed" and saved nothing.
 - **The file you download is your note as you wrote it.** Line breaks and bullets stay, and no heading is added.
 - **Pasting Markdown adds no empty paragraphs.**
