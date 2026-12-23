@@ -1,7 +1,7 @@
 //! The 48 px keyboard accessory toolbar (design-notes 11.8).
 //!
 //! It scrolls sideways with a fixed right-hand group. Two modes: [`ToolbarMode::Full`] in the
-//! note, and [`ToolbarMode::Reduced`] (bold, italic, link, undo, redo, Done) in a reply or in your
+//! note, and [`ToolbarMode::Reduced`] (bold, italic, link, redo, then undo and Done) in a reply or in your
 //! own margin note. It is anchored to the bottom of `fully_visible_bounds()`, so it sits on the
 //! on-screen keyboard when there is one and above the home indicator when there is not.
 
@@ -18,6 +18,12 @@ use crate::delu_theme::{self as delu, Token};
 
 /// Toolbar height.
 pub(crate) const HEIGHT: f32 = 48.;
+
+/// How wide a key draws on a bar `bar` wide: narrower under 380, so that + Aa B I and Link stay
+/// whole beside the pinned keys at 360. The 48 touch floor is the same.
+pub(crate) fn key_width(bar: f32) -> f32 {
+    if bar < 380. { 40. } else { 44. }
+}
 
 /// Which keys the toolbar shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,19 +89,19 @@ pub(crate) enum Slot {
 
 /// The scrolling keys of a mode, in order. Full has no Highlight key: with a selection
 /// the selection bar is its home, and a collapsed caret keeps ⌘⇧Y where a keyboard exists.
+/// Undo is not among them: it is pinned ([`fixed`]), where it never scrolls away.
 pub(crate) fn scrolling(mode: ToolbarMode) -> Vec<Slot> {
     use ToolKey::{
-        AddBlock, Bold, Italic, MoveDown, MoveUp, Nest, Redo, Todo, TurnInto, Undo, Unnest,
-        WikiLink,
+        AddBlock, Bold, Italic, MoveDown, MoveUp, Nest, Redo, Todo, TurnInto, Unnest, WikiLink,
     };
     let keys: &[&[ToolKey]] = match mode {
         ToolbarMode::Full => &[
             &[AddBlock, TurnInto],
             &[Bold, Italic, WikiLink, Todo],
             &[Unnest, Nest, MoveUp, MoveDown],
-            &[Undo, Redo],
+            &[Redo],
         ],
-        ToolbarMode::Reduced => &[&[Bold, Italic, WikiLink], &[Undo, Redo]],
+        ToolbarMode::Reduced => &[&[Bold, Italic, WikiLink], &[Redo]],
     };
     let mut out = Vec::new();
     for (i, g) in keys.iter().enumerate() {
@@ -110,8 +116,8 @@ pub(crate) fn scrolling(mode: ToolbarMode) -> Vec<Slot> {
 /// The fixed right-hand keys of a mode.
 pub(crate) fn fixed(mode: ToolbarMode) -> Vec<ToolKey> {
     match mode {
-        ToolbarMode::Full => vec![ToolKey::CheckMe, ToolKey::HideKeyboard],
-        ToolbarMode::Reduced => vec![ToolKey::Done, ToolKey::HideKeyboard],
+        ToolbarMode::Full => vec![ToolKey::Undo, ToolKey::CheckMe, ToolKey::HideKeyboard],
+        ToolbarMode::Reduced => vec![ToolKey::Undo, ToolKey::Done, ToolKey::HideKeyboard],
     }
 }
 
@@ -161,6 +167,7 @@ fn icon_of(k: ToolKey) -> Option<&'static str> {
 
 fn key_button(
     k: ToolKey,
+    width: f32,
     dim: bool,
     press: &Rc<dyn Fn(ToolKey, &mut Window, &mut App)>,
 ) -> AnyElement {
@@ -174,7 +181,7 @@ fn key_button(
         .id(("tb", k as usize))
         .aria_label(name_of(k))
         .flex_none()
-        .w(px(44.))
+        .w(px(width))
         .h(px(HEIGHT))
         .flex()
         .items_center()
@@ -185,8 +192,11 @@ fn key_button(
         .font_weight(gpui::FontWeight::BOLD)
         .text_size(px(17.))
         .on_click(move |_, window, cx| press(k, window, cx));
-    if k == ToolKey::HideKeyboard {
-        b = b.debug_selector(|| "tb-hide".into());
+    match k {
+        ToolKey::HideKeyboard => b = b.debug_selector(|| "tb-hide".into()),
+        ToolKey::WikiLink => b = b.debug_selector(|| "tb-link".into()),
+        ToolKey::Undo => b = b.debug_selector(|| "tb-undo".into()),
+        _ => {}
     }
     b = match k {
         ToolKey::Bold => b.child("B"),
@@ -277,18 +287,20 @@ fn edge_fades(scroll: ScrollHandle) -> impl IntoElement {
     .bottom_0()
 }
 
-/// The toolbar for `mode`. `dim` lists keys that cannot act right now (redo with nothing to
-/// redo); `check` is the Check me key's state; `press` runs a key; `scroll_handle` tracks
+/// The toolbar for `mode`, on a bar `width` wide. `dim` lists keys that cannot act right now
+/// (undo with nothing to undo); `check` is the Check me key's state; `press` runs a key; `scroll_handle` tracks
 /// the scrolling part so its edges can fade where keys remain beyond them (11.8).
 pub(crate) fn toolbar(
     mode: ToolbarMode,
+    width: f32,
     dim: &[ToolKey],
     check: CheckKey,
     press: Rc<dyn Fn(ToolKey, &mut Window, &mut App)>,
     scroll_handle: ScrollHandle,
 ) -> impl IntoElement {
+    let key_w = key_width(width);
     let scroll_keys = scrolling(mode).into_iter().map(|s| match s {
-        Slot::Key(k) => key_button(k, dim.contains(&k), &press),
+        Slot::Key(k) => key_button(k, key_w, dim.contains(&k), &press),
         Slot::Sep => div()
             .flex_none()
             .w(px(1.))
@@ -328,7 +340,7 @@ pub(crate) fn toolbar(
                 .debug_selector(|| "tb-check".into())
                 .relative()
                 .flex_none()
-                .w(px(44.))
+                .w(px(key_w))
                 .h(px(HEIGHT))
                 .flex()
                 .items_center()
@@ -390,7 +402,7 @@ pub(crate) fn toolbar(
                 .child("Done")
                 .into_any_element()
         }
-        other => key_button(other, false, &press),
+        other => key_button(other, key_w, dim.contains(&other), &press),
     });
     div()
         .id("kb-toolbar")
@@ -415,6 +427,7 @@ pub(crate) fn toolbar(
                 .child(
                     div()
                         .id("kb-toolbar-scroll")
+                        .debug_selector(|| "tb-scroll".into())
                         .flex()
                         .items_center()
                         .h_full()
@@ -457,10 +470,10 @@ mod tests {
             keys(ToolbarMode::Full),
             vec![
                 AddBlock, TurnInto, Bold, Italic, WikiLink, Todo, Unnest, Nest, MoveUp, MoveDown,
-                Undo, Redo
+                Redo
             ]
         );
-        assert_eq!(fixed(ToolbarMode::Full), vec![CheckMe, HideKeyboard]);
+        assert_eq!(fixed(ToolbarMode::Full), vec![Undo, CheckMe, HideKeyboard]);
     }
 
     #[test]
@@ -468,9 +481,17 @@ mod tests {
         use ToolKey::*;
         assert_eq!(
             keys(ToolbarMode::Reduced),
-            vec![Bold, Italic, WikiLink, Undo, Redo]
+            vec![Bold, Italic, WikiLink, Redo]
         );
-        assert_eq!(fixed(ToolbarMode::Reduced), vec![Done, HideKeyboard]);
+        assert_eq!(fixed(ToolbarMode::Reduced), vec![Undo, Done, HideKeyboard]);
+    }
+
+    #[test]
+    fn keys_draw_narrower_only_under_380() {
+        assert_eq!(key_width(360.), 40.);
+        assert_eq!(key_width(379.), 40.);
+        assert_eq!(key_width(380.), 44.);
+        assert_eq!(key_width(412.), 44.);
     }
 
     #[test]

@@ -4217,12 +4217,29 @@ impl Workspace {
         let field = cx.new(|cx| {
             let mut f = TextField::new(crate::model::untitled(), cx);
             f.ends_outside = true;
+            // a finger's row has larger type, and a phone browser zooms in on a smaller field
+            if crate::delu_mobile::touch_targets() {
+                f.size = 16.;
+                f.line_height = 22.;
+            }
             f.set_text(&title, cx);
             f.select_all_text(cx);
             f
         });
+        // The row may be hidden: show it. With no sidebar beside the page the drawer is the
+        // sidebar, unless the page is the phone's library, which lists the rows itself.
+        if self.layout_seen.docked() {
+            self.sidebar_open = true;
+        } else if !self.mobile.drawer
+            && !(self.layout_seen == crate::delu_mobile::Layout::Compact
+                && self.view == View::Default)
+        {
+            self.toggle_drawer(window, cx);
+        }
         let focus = field.focus_handle(cx);
         window.focus(&focus, cx);
+        // No tap in the field: a phone keyboard has to be asked for (desktop: nothing).
+        crate::editor::view::ask_for_keyboard(window);
         let subs = vec![
             cx.subscribe_in(
                 &field,
@@ -4252,14 +4269,19 @@ impl Workspace {
             field,
             _subs: subs,
         });
-        // The row may be hidden: show it in the sidebar.
-        self.sidebar_open = true;
         self.reveal_in_tree(id);
+        self.mobile.reveal_rename = true;
         self.row_menu = None;
         cx.notify();
     }
 
-    fn finish_rename(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn finish_rename(
+        &mut self,
+        commit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.mobile.reveal_rename = false;
         let Some(r) = self.rename.take() else { return };
         let refocus = r.field.read(cx).is_focused(window);
         let title = r.field.read(cx).text.trim().to_string();
