@@ -489,23 +489,21 @@ impl Case {
         true
     }
 
+    /// Notes the late words `d`, which has not heard, now holds.
+    fn took(&mut self, d: usize) {
+        let all: String = self.files(d).values().cloned().collect();
+        for (word, taken) in &mut self.late {
+            *taken |= all.contains(word.as_str());
+        }
+    }
+
     /// A device that has not heard takes what the server shows it, and goes
     /// on.
     fn dark_device(&mut self, d: usize, reached: &mut Reached) {
         if self.w.round(d).is_err() {
             return;
         }
-        let took: Vec<String> = {
-            let all: String = self.files(d).values().cloned().collect();
-            self.late
-                .keys()
-                .filter(|word| all.contains(word.as_str()))
-                .cloned()
-                .collect()
-        };
-        for word in took {
-            self.late.insert(word, true);
-        }
+        self.took(d);
         reached.met_late += 1;
         self.log.push(format!("  dark {d} takes"));
         for _ in 0..self.pick(3) {
@@ -561,9 +559,13 @@ impl Case {
                     self.ghost.push(true);
                     self.log.push(format!("  dark {d} summarises"));
                     let _ = self.w.round(new);
+                    self.took(new);
                     let _ = self.w.round(d);
                 }
             }
+            // A later round of the same visit takes more, say through the
+            // summary of the device it added.
+            self.took(d);
         }
     }
 
