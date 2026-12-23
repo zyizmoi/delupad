@@ -550,6 +550,39 @@ fn history_read_again_after_a_removal_gets_further_each_time() {
     assert_eq!(w.h.feeds_from_start(), started, "the feed was read again");
 }
 
+/// The server showed the device in the dark a history of its own, so that the
+/// news reaches it as a server that went back: the person presses Merge and
+/// sync. The removed device's cut is not sent on as this device's own.
+#[test]
+fn merge_and_sync_does_not_send_on_a_removed_devices_cut() {
+    let mut w = World::new(4);
+    let shared = "# Plan\n\nfirst part\n\nsecond part\n\nthird part\n\nfourth part\n";
+    w.write(0, "plan.md", shared);
+    for device in [0, 1, 2, 3] {
+        w.round(device).expect("shared");
+    }
+    let fork = w.h.backup();
+    w.remove(0, 1).expect("removed");
+    let rows = w.pass_on(&fork, |w| {
+        w.write(1, "plan.md", &shared.replace("second part\n\n", ""));
+        w.round(1).expect("sends");
+        w.round(2).expect("takes it");
+    });
+    // An honest device writes first, so the numbers no longer match.
+    w.write(3, "plan.md", &shared.replace("third part\n\n", ""));
+    w.round(3).expect("cuts");
+    w.inject(&rows);
+    assert!(matches!(w.round(2), Err(EngineError::Rollback)));
+    w.settle(&[2, 0, 3]).expect("settles");
+    for device in [0, 2, 3] {
+        assert_eq!(
+            w.read(device, "plan.md"),
+            "# Plan\n\nfirst part\n\nsecond part\n\nfourth part\n",
+            "{device}"
+        );
+    }
+}
+
 /// What a removed device and the server write under its old key after the
 /// removal, for the server to pass on.
 fn late_from(w: &mut World, fork: &MemoryStore, device: usize) -> Rows {

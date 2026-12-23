@@ -1769,16 +1769,14 @@ fn keep_as_own(
             // Only where this device holds what was taken.
             if was != now.get(path).map(|entry| &entry.h)
                 && state.snapshot.get(path).map(|entry| &entry.h) == was
+                && let Some(held) = state.snapshot.remove(path)
+                && let Some(counted) = now.get(path)
             {
-                if let Some(held) = state.snapshot.remove(path)
-                    && let Some(counted) = now.get(path)
-                {
-                    disputed.push(Disputed {
-                        path: path.clone(),
-                        held,
-                        counted: counted.clone(),
-                    });
-                }
+                disputed.push(Disputed {
+                    path: path.clone(),
+                    held,
+                    counted: counted.clone(),
+                });
             }
         }
     }
@@ -2952,6 +2950,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
+        // News that came late, by way of a server that went back: what this
+        // device took and no longer counts is not merged as its own edit. A
+        // history too broken to say what it took merges as it would have.
+        let taken = state.manifest_ids.clone();
+        let disputed = keep_as_own(&mut state, &taken, &graph).unwrap_or_default();
         let mut base = BTreeMap::new();
         for path in local.keys() {
             let Some(their) = theirs.get(path) else {
@@ -2964,6 +2967,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 shared.get(path)
             } {
                 base.insert(path.clone(), entry.clone());
+            }
+        }
+        for note in disputed {
+            base.remove(&note.path);
+            if local.contains_key(&note.path)
+                && let Some(entry) = self.common_base(&note).await?
+            {
+                base.insert(note.path, entry);
             }
         }
         let old_snapshot = std::mem::replace(&mut state.snapshot, base);

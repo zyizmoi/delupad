@@ -97,7 +97,7 @@ fn note(n: usize) -> String {
 fn list() -> String {
     let mut text = String::from("# List\n");
     for i in 0..ITEMS {
-        text.push_str(&format!("\nitem{i}x\n\nbetween{i}x\n"));
+        text = format!("{text}\nitem{i}x\n\nbetween{i}x\n");
     }
     text
 }
