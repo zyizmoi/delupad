@@ -8,6 +8,14 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [Unreleased]
 
+### Added
+
+- **Delu Sync has a way out when it stops for good** (sync is still off in the builds
+  given out). Where the server holds a change or key that none of your devices made,
+  **Start over…** beside Sync now makes a new synced copy from this device's notes.
+  It says first what is deleted and what stays, deletes nothing until you have kept the
+  new recovery key, and the other devices are offered **Add this device again**.
+
 ### Changed
 
 - **Delu Sync knows which device made each change** (sync is still off in the builds
