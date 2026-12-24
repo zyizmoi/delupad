@@ -45,6 +45,7 @@ stored files after it: a note the flow did not name must be the same bytes, with
 | `drag-undo`, `drag-blocks` | a word, a block by its handle, several paragraphs; undo |
 | `drag-paragraphs` | two held paragraphs sit under the pointer and drop between paragraphs |
 | `undo-redo` | back and forth through edits |
+| `undo-when-back` | cut in one note, paste in another, go back and undo |
 | `comments` | dismiss, undo, pin and accept; reload |
 | `graph` | confirm a link in Connections |
 | `settings` | theme, text size and page width after a reload |
