@@ -15739,6 +15739,8 @@ mod tests {
         s.list();
         let id = s.ids_at("sub/theirs.md").remove(0);
         s.delete(&id, None).unwrap();
+        // A picture is not kept beside the pages.
+        assert!(!s.trash_dir().join("shared").fs_exists());
         assert!(!note.fs_exists());
         let t = s.list_trash();
         assert_eq!(t.len(), 3);

@@ -53,6 +53,10 @@ enum Act {
 }
 
 #[derive(Debug, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the model's two sides"
+)]
 struct World {
     shared: Files,
     /// `None`: there is no mirror directory.
@@ -157,10 +161,7 @@ impl World {
             Act::Save(i) => {
                 let name = self.pick(i);
                 let Some(mirror) = &self.mirror else { return };
-                let words = mirror
-                    .get(&name)
-                    .map(|f| f.words.clone())
-                    .unwrap_or_default();
+                let words = mirror.get(&name).map_or_default(|f| f.words.clone());
                 let file = self.write(words);
                 self.mirror.get_or_insert_default().insert(name, file);
             }
@@ -327,7 +328,10 @@ impl SharedFolder for World {
         if self.shared.get(rel).is_some_and(|f| Some(f.stamp) != over) {
             return Sent::Kept;
         }
-        if self.full {
+        // The phone's storage takes two cases of a name for one file: a second one does not
+        // get the name it asks for.
+        let twin = |k: &String| k != rel && k.eq_ignore_ascii_case(rel);
+        if self.full || self.shared.keys().any(twin) {
             return Sent::Failed;
         }
         let Some(words) = self
@@ -474,7 +478,7 @@ fn picked(names: &[usize]) -> World {
 }
 
 fn words(files: &Files, name: &str) -> Vec<u32> {
-    files.get(name).map(|f| f.words.clone()).unwrap_or_default()
+    files.get(name).map_or_default(|f| f.words.clone())
 }
 
 fn in_mirror(w: &World, name: &str) -> Vec<u32> {
@@ -661,6 +665,20 @@ fn a_rename_onto_a_name_the_other_app_made_keeps_the_old_one() {
 }
 
 #[test]
+fn a_change_of_case_is_carried_out_in_one_go() {
+    for by_rescan in [false, true] {
+        let mut w = picked(&[A]);
+        rename(&mut w, "a.md", "A.md");
+        if by_rescan {
+            w.rescan(None, &[]);
+        } else {
+            w.write_back(None, &[]);
+        }
+        assert_eq!(names(&w.shared), ["A.md"], "rescan {by_rescan}");
+    }
+}
+
+#[test]
 fn an_older_builds_renamed_folder_loses_nothing() {
     // An older build let the folder be renamed; its next rescan made the listed mirror anew,
     // empty, and removed everything from the shared folder. Files are put back there since.
@@ -686,7 +704,7 @@ fn an_older_builds_renamed_folder_loses_nothing() {
         assert_eq!(names(&w.shared), ["a.md", "b.md"], "{case:?}");
         assert_eq!([words(&w.shared, "a.md"), words(&w.shared, "b.md")], there);
         assert_eq!([in_mirror(&w, "a.md"), in_mirror(&w, "b.md")], there);
-        assert!(w.trash.is_empty());
+        assert_eq!(w.trash, [] as [u32; 0]);
     }
 }
 
@@ -737,7 +755,7 @@ fn a_file_too_large_to_copy_in_is_left_alone() {
     assert_eq!(in_mirror(&w, "a.md"), ours);
     assert_eq!(words(&w.shared, "a.md"), theirs);
     assert_eq!(w.mirror.as_ref().map(Files::len), Some(1));
-    assert!(w.trash.is_empty());
+    assert_eq!(w.trash, [] as [u32; 0]);
 }
 
 #[test]
@@ -752,7 +770,7 @@ fn files_past_the_count_are_left_in_the_folder() {
         w.write_back(None, &[]);
         assert_eq!(w.shared.len(), PULL_COUNT_LIMIT + 1);
         assert_eq!(w.mirror.as_ref().map(Files::len), Some(PULL_COUNT_LIMIT));
-        assert!(w.trash.is_empty());
+        assert_eq!(w.trash, [] as [u32; 0]);
     }
     // A delete here still goes through, and makes room for the one that waited.
     let gone = w.mirror.as_mut().and_then(|m| m.remove("00000.md"));
