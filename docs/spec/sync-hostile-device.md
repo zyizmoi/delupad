@@ -88,7 +88,7 @@ A key delete **takes over** an ordinary delete that is running and **keeps its d
 
 **While a delete is running** devices get `410` on everything, with the purge date and whether the key asked for it, as during an ordinary delete. The key gains nothing for a thief, so what it reaches stays open: the slot, the challenge, Recover, the key delete, and reads signed by the key itself (the device list, the key records, the changes and the pieces). The key writes nothing by those reads.
 
-With nothing kept, this device is alone, so nobody can race it. After its first round it starts a new history with a new key, as any removal does; until then it remembers which devices were kept, once the server has accepted, and gives the key to those only, so a lost reply loses nothing and a device the server hid gets nothing. A thief that was kept stays an added device and gets the new key with the others: that is the price of the choice.
+With nothing kept, this device is alone, so nobody can race it. It then changes the key, as part of Recover: who gets it, and what happens when it cannot, is [sync-recover.md](sync-recover.md). A thief that was kept stays an added device and gets the new key with the others: that is the price of the choice.
 
 Two things must not stand in front of these routes:
 
@@ -180,11 +180,12 @@ Every added device shows the date while a delete runs: with **Cancel deletion** 
 **You still have another device**
 
 1. Settings › Sync › Devices › the stolen one › **Remove**. "It can no longer sync or read anything new. It keeps what it already has."
-2. Only if that fails (the server is full, say), or this device was removed: the same place offers **Use recovery key…**. It makes a new synced copy from the notes on this device and deletes the old one with the key: **gone after 7 days**, and only the old recovery key can cancel that. "Your other devices must be added again. You get a new recovery key."
+2. Only if that fails, or this device was removed: the same place offers **Use recovery key…**, which is Recover: you choose which devices stay, and nothing is deleted.
+3. **Start over…**, a step of its own, is for a recovery key the thief may have, or a server too full to change the key. It makes a new synced copy from the notes on this device and deletes the old one with the key: **gone after 7 days**, and only the old recovery key can cancel that. "Your other devices must be added again. You get a new recovery key."
 
 If the synced copy is being deleted and the person has the key, **Use key** says so and offers **Keep the synced copy**, which signs nobody out. Choosing devices is a step of its own after it. The stopped row of a key delete has **Use recovery key…**.
 
-If the recovery key was saved on the stolen device, go straight to step 2. The Remove sheet says so and has the button.
+If the recovery key was saved on the stolen device, go straight to step 3. The Remove sheet says so and has the button.
 
 **You have no other device left**
 
