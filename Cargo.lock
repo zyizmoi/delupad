@@ -1939,6 +1939,7 @@ dependencies = [
  "futures",
  "hmac 0.12.1",
  "js-sys",
+ "proptest",
  "rusqlite",
  "serde",
  "serde_json",

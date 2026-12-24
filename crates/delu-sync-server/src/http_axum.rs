@@ -40,7 +40,7 @@ use crate::adapter_support::{
 };
 use crate::disk::DataDir;
 use crate::share::Sharing;
-use crate::{MemoryStore, Request, Response, ServerConfig, handle};
+use crate::{MemoryStore, Request, Response, SERVER_VERSION, ServerConfig, VERSION_HEADER, handle};
 
 /// How often an idle server purges deleted vaults and expired pairings.
 const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_hours(1);
@@ -343,6 +343,12 @@ async fn cors_middleware(
         return response;
     }
     let mut response = next.run(req).await;
+    // Here and not only in the core: a refusal the adapter answers itself
+    // names the version too.
+    response.headers_mut().insert(
+        axum::http::header::HeaderName::from_static(VERSION_HEADER),
+        axum::http::HeaderValue::from(SERVER_VERSION),
+    );
     if let Some(origin) = &allowed {
         apply_cors(response.headers_mut(), origin);
     }
@@ -930,7 +936,8 @@ mod tests {
                     .headers()
                     .contains_key("access-control-allow-origin")
             );
-            // An actual answer (404 unknown route) carries the headers too.
+            // An actual answer (404 unknown route, the adapter's own) carries
+            // the headers too, the version among them.
             let mut actual = axum::http::Request::builder()
                 .method("GET")
                 .uri("/nope")
@@ -947,7 +954,11 @@ mod tests {
             );
             assert_eq!(
                 response.headers()["access-control-expose-headers"],
-                "Retry-After"
+                "Retry-After, X-Delu-Sync-Version"
+            );
+            assert_eq!(
+                response.headers()[VERSION_HEADER],
+                SERVER_VERSION.to_string().as_str()
             );
         }
     }

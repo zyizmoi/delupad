@@ -57,6 +57,10 @@ pub const WRAP_KEY_LABEL: &[u8] = b"delu-sync-wrap-key-v1";
 
 const SIGNATURE_LEN: usize = 64;
 
+/// The most devices a library takes by approval. The sync server refuses the
+/// one past it, and the app says so.
+pub const MAX_DEVICES: usize = 32;
+
 /// A device that stays: the new key is wrapped to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recipient {
