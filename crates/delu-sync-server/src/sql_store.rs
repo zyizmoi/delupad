@@ -1089,6 +1089,24 @@ impl<E: SqlExec> Store for SqlStore<E> {
         self.write_pairing(&record)
     }
 
+    fn delete_pairings(&mut self, vault_id: &VaultId) {
+        if !self.schema_ready.get() {
+            return;
+        }
+        let rows = self
+            .run(
+                "SELECT pairing_id FROM pairings WHERE vault_id = ?",
+                vec![text(&vault_id.to_string())],
+            )
+            .unwrap_or_default();
+        for id in rows
+            .iter()
+            .filter_map(|row| as_text(row.first()?)?.parse().ok())
+        {
+            self.delete_pairing(vault_id, &id);
+        }
+    }
+
     fn close_open_pairings(&mut self, vault_id: &VaultId) {
         if !self.schema_ready.get() {
             return;

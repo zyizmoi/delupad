@@ -1154,9 +1154,17 @@ fn handle_inner<S: Store, R: RandomSource>(
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Read)?;
             let devices: Vec<serde_json::Value> =
                 store.devices(&vault_id).iter().map(device_json).collect();
+            // Only the recovery key reads a library being deleted.
+            let deleting = match record.state {
+                VaultState::Deleting { since_ms, by_key } => serde_json::json!({
+                    "purge_after_ms": since_ms.saturating_add(DELETE_GRACE_MS),
+                    "by_key": by_key,
+                }),
+                VaultState::Active => serde_json::Value::Null,
+            };
             Ok(Response::json(
                 200,
-                serde_json::json!({ "devices": devices }),
+                serde_json::json!({ "devices": devices, "deleting": deleting }),
             ))
         }
         ["devices"] if req.method == "POST" => {
@@ -1610,7 +1618,7 @@ fn recover<S: Store>(
             .remove_device(&vault_id, gone)
             .map_err(|_| internal())?;
     }
-    store.close_open_pairings(&vault_id);
+    store.delete_pairings(&vault_id);
     store
         .drop_unsent_manifests(&vault_id)
         .map_err(|_| internal())?;

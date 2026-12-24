@@ -409,6 +409,10 @@ pub trait Store {
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId);
     /// Deletes the pairing sessions still open: not approved, and not ended.
     fn close_open_pairings(&mut self, vault_id: &VaultId);
+    /// Deletes every pairing session of this vault, approved ones too: after
+    /// a recovery nothing made before it lets a device in or counts against
+    /// the person's sixteen.
+    fn delete_pairings(&mut self, vault_id: &VaultId);
     /// Deletes this vault's pairing sessions whose expiry has passed
     /// (`now_ms > expires_at_ms`, the same boundary the handler's
     /// live-session check uses), including their poll counters.
@@ -850,6 +854,9 @@ impl Store for MemoryStore {
 
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId) {
         self.pairings.remove(&(*vault_id, *pairing_id));
+    }
+    fn delete_pairings(&mut self, vault_id: &VaultId) {
+        self.pairings.retain(|(v, _), _| v != vault_id);
     }
     fn close_open_pairings(&mut self, vault_id: &VaultId) {
         self.pairings.retain(|(v, _), record| {
