@@ -1,6 +1,7 @@
 # A note is named by its folder and its id
 
-Status: 24 December 2026. Slices 1 and 2 are written, not compiled. Slices 3 to 7 are not built.
+Status: 25 December 2026. Slices 1 to 6 are built, and the two link rules of slice 7. Moving a note
+beside its namesake and the clean-up are not.
 
 Two folders in the sidebar can each hold a "Note 00.md". Today Delupad mixes the two up. It must
 open the one you clicked, and save what you type into that file only.
@@ -77,6 +78,8 @@ person choose one, it does; no screen is added for it. The `delu` command alread
 fits several notes.
 
 ## Moving a note beside its namesake
+
+Not built: the move stays refused until it has a design of its own.
 
 Today the move is refused: "That folder already has a page with this ID". A move a person asks for
 must not be refused:
