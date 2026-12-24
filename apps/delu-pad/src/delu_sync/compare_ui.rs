@@ -211,9 +211,24 @@ impl Workspace {
         };
         let mut body: Vec<AnyElement> = notes.into_iter().collect();
         body.push(what_is_sent().into_any_element());
+        let counted = ui.join_preview.is_some();
+        let after = ui.consent_return;
         body.extend(
             (!err.is_empty()).then(|| alert(err.to_owned().into(), None).into_any_element()),
         );
+        body.extend((!counted && !checking && !err.is_empty()).then(|| {
+            div()
+                .flex()
+                .child(
+                    Button::outline("delu-consent-again")
+                        .debug_name("delu-consent-again")
+                        .label("Try again")
+                        .on_click(
+                            cx.listener(move |w, _, _, cx| w.dsync_ask_first_sync(after, cx)),
+                        ),
+                )
+                .into_any_element()
+        }));
         SheetContent {
             step: None,
             pinned: None,
@@ -226,7 +241,7 @@ impl Workspace {
                     .debug_name("delu-consent-yes")
                     .label("Start syncing")
                     // The counts are read before they can be agreed to.
-                    .disabled(busy || checking)
+                    .disabled(busy || !counted)
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_consent_confirm(cx))),
             ),
         }
@@ -235,6 +250,14 @@ impl Workspace {
     /// "They differ", and Cancel before that: the invite ends for both, and no
     /// key is sent.
     pub(super) fn dsync_add_leave(&mut self, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<SyncUi>();
+        // After a lost answer the device may be in already: the server is asked.
+        if std::mem::take(&mut ui.approve_unsure)
+            && let Some(ctx) = ui.manual_ctx
+        {
+            self.dsync_add_leave_unsure(ctx, cx);
+            return;
+        }
         let ui = cx.global_mut::<SyncUi>();
         let ctx = ui.manual_ctx.take();
         ui.invite = None;
@@ -247,6 +270,56 @@ impl Workspace {
         self.dsync_close_sheet(cx);
     }
 
+    /// "They differ" when the answer to "Same code, add it" never came.
+    fn dsync_add_leave_unsure(&mut self, ctx: PairContext, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<SyncUi>();
+        ui.busy = true;
+        ui.delu_error = None;
+        let stamp = ui.poll_gen;
+        let told = self.dsync_tell_end(ctx, InviteEnd::Refused, cx);
+        cx.spawn(async move |this, cx| {
+            let told = told.await;
+            let _ = this.update(cx, |w, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.busy = false;
+                if ui.poll_gen != stamp {
+                    return;
+                }
+                match told {
+                    Ok(()) => {
+                        // Told already: the sheet just closes.
+                        ui.manual_ctx = None;
+                        w.dsync_add_leave(cx);
+                    }
+                    Err(ClientError::Rejected { code, .. }) if code == "invalid_state" => {
+                        w.dsync_add_was_added(cx)
+                    }
+                    // The next press closes the sheet.
+                    Err(_) => {
+                        ui.join_payload = None;
+                        ui.add_end = Some(AddEnd::MaybeAdded);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The new device turns out to be in: said, and the list read again.
+    pub(super) fn dsync_add_was_added(&mut self, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<SyncUi>();
+        ui.join_payload = None;
+        ui.manual_approver = None;
+        ui.manual_key = None;
+        ui.approve_unsure = false;
+        ui.add_end = Some(AddEnd::Added);
+        ui.delu_error = None;
+        self.dsync_refresh_devices(cx);
+        cx.notify();
+    }
+
     /// Tells the server this device's invite is over, for the other one to
     /// hear. A server from before that keeps it until it runs out.
     pub(super) fn dsync_end_invite(
@@ -255,30 +328,45 @@ impl Workspace {
         why: InviteEnd,
         cx: &mut Context<Self>,
     ) {
+        let told = self.dsync_tell_end(ctx, why, cx);
+        cx.spawn(async move |_, _| {
+            let _ = told.await;
+        })
+        .detach();
+    }
+
+    /// The same, for a caller that needs the server's answer.
+    fn dsync_tell_end(
+        &mut self,
+        ctx: PairContext,
+        why: InviteEnd,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), ClientError>> {
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |_, cx| {
             off_ui!(cx, async move {
                 let mut rng = platform_random();
-                if let Ok(mut client) = Client::try_new(
+                let mut client = Client::try_new(
                     ports.http.as_ref(),
                     secrets.as_ref(),
                     &ports.clock,
                     config,
                     &mut rng,
-                ) && let Ok(Some(session)) = client.load_session(ctx.vault_id).await
-                {
-                    let _ = if why == InviteEnd::Digits {
-                        client.end_wrong_digits(&session, ctx).await
-                    } else {
-                        client.refuse_invite(&session, ctx).await
-                    };
+                )?;
+                let session = client
+                    .load_session(ctx.vault_id)
+                    .await?
+                    .ok_or(ClientError::BadResponse)?;
+                if why == InviteEnd::Digits {
+                    client.end_wrong_digits(&session, ctx).await
+                } else {
+                    client.refuse_invite(&session, ctx).await
                 }
             })
-            .await;
+            .await
         })
-        .detach();
     }
 
     /// While the code is compared here, the new device may stop and the invite

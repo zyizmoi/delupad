@@ -795,16 +795,26 @@ pub fn creation_allowed(gate: &CreationGate, presented: Option<&str>) -> bool {
     }
 }
 
+/// The code and message of a refusal by `gate`. A server that takes no new
+/// vault from anyone says so, so that no client asks for a password that does
+/// not exist.
+pub(crate) fn creation_refusal(gate: &CreationGate) -> (&'static str, &'static str) {
+    match gate {
+        CreationGate::Secret(secret) if !secret.is_empty() => (
+            "creation_closed",
+            "Vault creation is closed on this server.",
+        ),
+        _ => ("creation_off", "This server takes no new vaults."),
+    }
+}
+
 /// The one refusal of vault creation and of the check before it.
 fn check_creation_gate(cfg: &ServerConfig, req: &Request) -> ApiResult<()> {
     if creation_allowed(&cfg.creation_gate, req.header("X-Delu-Creation-Secret")) {
         return Ok(());
     }
-    Err(ApiError::new(
-        403,
-        "creation_closed",
-        "Vault creation is closed on this server.",
-    ))
+    let (code, message) = creation_refusal(&cfg.creation_gate);
+    Err(ApiError::new(403, code, message))
 }
 
 fn create_vault_inner<S: Store>(

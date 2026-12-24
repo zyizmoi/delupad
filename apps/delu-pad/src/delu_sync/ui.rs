@@ -73,6 +73,12 @@ pub(crate) enum AddEnd {
     Digits,
     /// The new device stopped.
     Stopped,
+    /// The new device runs a version this one cannot read.
+    Newer,
+    /// The device was added after all: the server's answer was lost.
+    Added,
+    /// The server did not say whether the device was added.
+    MaybeAdded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -113,6 +119,8 @@ pub(crate) struct SyncUi {
     /// The Add a device sheet shows the IDs, for where nothing can be pasted.
     pub(crate) add_by_hand: bool,
     pub(crate) add_end: Option<AddEnd>,
+    /// "Same code, add it" was pressed and no answer came: the device may be in.
+    pub(crate) approve_unsure: bool,
     pub(crate) delu_recovery: Entity<TextField>,
     /// The box a saved recovery page is pasted into.
     pub(crate) delu_page: Entity<TextField>,
@@ -127,6 +135,8 @@ pub(crate) struct SyncUi {
     pub(crate) join_phase: JoinPhase,
     pub(crate) recover_phase: RecoverPhase,
     pub(crate) kept_recovery: bool,
+    /// "Turn on sync" was pressed for the key shown, so the server may hold the copy.
+    pub(crate) commit_tried: bool,
     /// The open recovery-key ceremony is "Start over"'s: its Finish replaces the synced copy.
     pub(crate) starting_over: bool,
     pub(crate) recovery_text: String,
@@ -361,6 +371,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         invite_wrong: false,
         add_by_hand: false,
         add_end: None,
+        approve_unsure: false,
         delu_recovery,
         delu_page,
         recover_by_hand: false,
@@ -371,6 +382,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         join_phase: JoinPhase::Form,
         recover_phase: RecoverPhase::Form,
         kept_recovery: false,
+        commit_tried: false,
         starting_over: false,
         recovery_text: String::new(),
         recovery_library: String::new(),

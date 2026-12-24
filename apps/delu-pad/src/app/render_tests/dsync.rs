@@ -204,8 +204,9 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
     // A joined device's consent sheet while it counts the notes.
     show(&ws, cx, 15);
     cx.update(|_, cx| {
-        cx.global_mut::<crate::delu_sync::ui::SyncUi>()
-            .join_checking = true
+        let ui = cx.global_mut::<crate::delu_sync::ui::SyncUi>();
+        ui.join_preview = None;
+        ui.join_checking = true;
     });
     ws.update(cx, |_, cx| cx.notify());
     assert_says(
@@ -1776,7 +1777,7 @@ mod restored_server {
         use delu_crypt::{PairContext, PairingId, RecoveryKey, VaultId, device_fingerprint};
         use delu_ports::{MemorySecretStore, SecretStore as _};
         use delu_sync::client::{ClientError, DeviceIdentity, InviteEnd, VaultSession};
-        use delu_sync_server::CreationGate;
+        use delu_sync_server::{CreationGate, VaultState};
         use futures::executor::block_on;
         use gpui::{Entity, Focusable as _, Role, TestAppContext, Toggled};
 
@@ -3036,6 +3037,331 @@ mod restored_server {
                 .join(" ");
             assert!(!library.is_empty());
             assert!(shown.contains(&fours), "{fours}: {shown:#?}");
+        }
+
+        // -- review of the set-up, add, join and compare sheets --------------------
+
+        /// What a person keeps, reads across or types is on the screen after
+        /// the real path, not only after the picture hook. The tick is pressed.
+        #[gpui::test]
+        fn review_what_a_person_keeps_or_types_is_on_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let fours = |id: &str| {
+                id.as_bytes()
+                    .chunks(4)
+                    .map(String::from_utf8_lossy)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let mut app = unset(cx);
+            let has = |app: &mut App<'_>, what: &str| {
+                let said = heard(app);
+                assert!(said.iter().any(|n| n == what), "no {what} in {said:#?}");
+            };
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            let key = key_shown(&mut app);
+            assert!(!key.is_empty());
+            has(&mut app, ORIGIN);
+            has(&mut app, &key);
+            app.press("delu-kept");
+            app.press("delu-rec-finish");
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            app.assert_synced();
+
+            let vault = prefs::get().delu_vault_id;
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            let (code, pairing) = app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                (ui.manual_code.clone(), ui.pairing_id_text.clone())
+            });
+            has(&mut app, &code);
+            app.press("delu-add-copy");
+            let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(
+                copied,
+                Some(format!("delupad-pair {ORIGIN} {vault} {pairing}"))
+            );
+            app.press("delu-add-by-hand");
+            has(&mut app, ORIGIN);
+            has(&mut app, &fours(&vault));
+            has(&mut app, &fours(&pairing));
+
+            let phone = Phone::ask(&mut app, vault.parse().expect("library id"));
+            let theirs = format_fingerprint(&device_fingerprint(&phone.identity.ed_pub()));
+            has(&mut app, &theirs);
+        }
+
+        /// The recovery step names the library the key opens.
+        #[gpui::test]
+        fn review_the_key_step_shows_the_library_id(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            let id = app.cx.update(|_, cx| {
+                let prepared = cx.global::<SyncUi>().prepared.as_ref();
+                prepared.expect("prepared").session.vault_id.as_bytes()
+            });
+            let shown = format_fingerprint(&id);
+            let said = heard(&mut app);
+            assert!(said.contains(&shown), "no {shown} in {said:#?}");
+        }
+
+        /// "New invite" with the server gone leaves the spent invite spent.
+        #[gpui::test]
+        fn review_a_new_invite_that_never_came_is_not_shown_as_live(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            let phone = Phone::ask(&mut app, session.vault_id);
+            phone.leave(&app);
+            pass(&mut app);
+            app.http.server.lock().unwrap().net.offline = true;
+            app.press("delu-add-new");
+            app.cx.run_until_parked();
+            let said = heard(&mut app);
+            assert!(
+                !said
+                    .iter()
+                    .any(|n| n == "Waiting for the new device\u{2026}"),
+                "{said:#?}"
+            );
+        }
+
+        /// One answer lost while the new device waits does not end its wait
+        /// while the other device can still add it.
+        #[gpui::test]
+        fn review_one_lost_answer_does_not_end_the_wait(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let mut invite = Invite::open(&app);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            app.http.server.lock().unwrap().net.cut_at = Some(("GET", "", false));
+            pass(&mut app);
+            app.http.server.lock().unwrap().net.offline = false;
+            // The other device was told nothing, so this still works there.
+            invite.approve(&app);
+            pass(&mut app);
+            let now = sheet(&mut app);
+            assert_eq!(now.0, DeluSheet::Consent, "{now:?}");
+        }
+
+        /// The counts are read before sync can start.
+        #[gpui::test]
+        fn review_counts_that_cannot_be_read_do_not_let_sync_start(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let mut invite = Invite::open(&app);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            invite.approve(&app);
+            app.http.server.lock().unwrap().net.cut_at = Some(("POST", "/ack", false));
+            pass(&mut app);
+            assert_eq!(sheet(&mut app).0, DeluSheet::Consent);
+            app.press("delu-consent-yes");
+            assert!(!prefs::get().delu_enabled, "sync started with no counts");
+        }
+
+        /// An invite another device has used is not one that ran out.
+        #[gpui::test]
+        fn review_a_used_invite_is_not_called_run_out(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let invite = Invite::open(&app);
+            let other = MemorySecretStore::new();
+            let identity = DeviceIdentity::generate(&mut platform_random()).expect("identity");
+            with_client(&app.http, &other, "Other", |b| {
+                block_on(b.join_manual(
+                    invite.ctx.vault_id,
+                    invite.ctx.pairing_id,
+                    CODE,
+                    &identity,
+                    "Other",
+                ))
+                .map(|_| ())
+                .expect("first")
+            });
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            assert_ne!(
+                sheet(&mut app).1.as_deref(),
+                Some("That invite has run out. Press Add on the other device again.")
+            );
+        }
+
+        /// A mistyped Library ID does not say the synced copy is gone.
+        #[gpui::test]
+        fn review_a_mistyped_library_id_is_not_called_gone(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let invite = Invite::open(&app);
+            join_open(&mut app);
+            app.press("delu-join-by-hand");
+            type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, false);
+            let wrong = VaultId::from_bytes([9; 16]).to_string();
+            type_into(&mut app, |ui| &ui.delu_vault, &wrong, false);
+            let pairing = invite.ctx.pairing_id.to_string();
+            type_into(&mut app, |ui| &ui.delu_pairing, &pairing, false);
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            let said = sheet(&mut app).1.unwrap_or_default();
+            assert!(!said.starts_with("The synced copy is gone"), "{said}");
+        }
+
+        /// A "Turn on sync" that got halfway, then "Not now", leaves nothing on
+        /// the server.
+        #[gpui::test]
+        fn review_not_now_after_a_half_done_turn_on_leaves_nothing(cx: &mut TestAppContext) {
+            use delu_sync_server::Store as _;
+
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            let id = app.cx.update(|_, cx| {
+                let prepared = cx.global::<SyncUi>().prepared.as_ref();
+                prepared.expect("prepared").session.vault_id
+            });
+            keep(&mut app);
+            app.http.server.lock().unwrap().net.cut_at = Some(("PUT", "", false));
+            app.press("delu-rec-finish");
+            app.http.server.lock().unwrap().net.offline = false;
+            app.press("delu-rec-not-now");
+            pass(&mut app);
+            // Gone, or marked for deletion: the server's own delete has a grace.
+            let server = app.http.server.lock().unwrap();
+            let left = server.store.vault(&id).map(|v| v.state);
+            assert!(
+                matches!(left, None | Some(VaultState::Deleting { .. })),
+                "a synced copy is left on the server: {left:?}"
+            );
+        }
+
+        /// A setup password typed for one server is gone once set-up is left.
+        #[gpui::test]
+        fn review_a_setup_password_is_forgotten_on_cancel(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            app.http.server.lock().unwrap().config.creation_gate =
+                CreationGate::Secret("right".to_owned());
+            ask(&mut app, ORIGIN);
+            type_into(&mut app, |ui| &ui.delu_secret, "wrong", true);
+            app.press("delu-setup-cancel");
+            turn_on(&mut app);
+            let kept = app
+                .cx
+                .update(|_, cx| cx.global::<SyncUi>().delu_secret.read(cx).text.clone());
+            assert_eq!(kept, "");
+        }
+
+        /// A server that fails the question is said in step 1, before a key.
+        #[gpui::test]
+        fn review_a_failing_server_is_said_in_step_1(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            app.http.server.lock().unwrap().net.refuse = Some((500, "internal_error"));
+            ask(&mut app, ORIGIN);
+            assert_eq!(sheet(&mut app).0, DeluSheet::Server);
+        }
+
+        /// The other device's answer to "Same code, add it" is lost, and the
+        /// person then leaves: the sheet must not end as if nothing was added.
+        #[gpui::test]
+        fn review_a_lost_approval_is_not_left_as_not_added(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            let phone = Phone::ask(&mut app, session.vault_id);
+            app.http.server.lock().unwrap().net.cut_at = Some(("POST", "/approve", true));
+            app.press("delu-approve-go");
+            app.cx.run_until_parked();
+            app.http.server.lock().unwrap().net.offline = false;
+            app.press("delu-approve-differ");
+            app.cx.run_until_parked();
+            assert!(
+                phone.told(&app).is_err() || sheet(&mut app).0 != DeluSheet::None,
+                "the device was added and the sheet closed without a word"
+            );
+        }
+
+        /// A server that takes no new copies says so: it has no setup password
+        /// to ask for.
+        #[gpui::test]
+        fn a_closed_server_asks_for_no_password(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            app.http.server.lock().unwrap().config.creation_gate = CreationGate::Closed;
+            ask(&mut app, ORIGIN);
+            let (open, why) = sheet(&mut app);
+            assert_eq!(open, DeluSheet::Server);
+            assert_eq!(
+                why.as_deref(),
+                Some("This server does not take new copies.")
+            );
+            assert!(!app.cx.update(|_, cx| cx.global::<SyncUi>().secret_wanted));
+        }
+
+        /// Nothing is being waited for while the server cannot be asked.
+        #[gpui::test]
+        fn the_waiting_line_goes_while_the_server_is_away(cx: &mut TestAppContext) {
+            const WAITING: &str = "Waiting for the new device\u{2026}";
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            app.http.server.lock().unwrap().net.offline = true;
+            pass(&mut app);
+            assert!(sheet(&mut app).1.is_some(), "nothing says why");
+            assert!(!heard(&mut app).iter().any(|n| n == WAITING));
+            app.http.server.lock().unwrap().net.offline = false;
+            pass(&mut app);
+            assert_eq!(sheet(&mut app), (DeluSheet::AddDevice, None));
+            assert!(heard(&mut app).iter().any(|n| n == WAITING));
+        }
+
+        /// A sheet left while its invite was being made does not stay busy.
+        #[gpui::test]
+        fn an_invite_nobody_waited_for_leaves_nothing_busy(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.ws.update(app.cx, |w, cx| {
+                w.dsync_add_begin(cx);
+                w.dsync_close_sheet(cx);
+            });
+            app.cx.run_until_parked();
+            assert!(!app.cx.update(|_, cx| cx.global::<SyncUi>().busy));
+            assert_eq!(sheet(&mut app).0, DeluSheet::None);
         }
     }
 

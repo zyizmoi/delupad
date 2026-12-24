@@ -1092,11 +1092,17 @@ pub(crate) async fn creation_secret_for(
 /// What a server said when asked whether it would make a new copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CreationCheck {
-    /// It would, or it cannot say (a server older than the question, or one
-    /// asking for a pause), which creating then finds out.
+    /// It would, or it is older than the question, which creating then finds
+    /// out. The only answer that lets set-up go on.
     Open,
     /// It does not take what this device has for it.
     Refused,
+    /// It makes no new copies, whoever asks.
+    Closed,
+    /// It asks for a pause.
+    Busy,
+    /// A sync server that could not answer, with the status it gave.
+    Failing(u16),
     /// No sync server answers there.
     Unreachable,
     /// The address is not one the setup password may be sent to.
@@ -1136,13 +1142,35 @@ pub(crate) async fn creation_check(
     match (response.status, server_code(&response.body).as_deref()) {
         (204, _) => CreationCheck::Open,
         (403, Some("creation_closed")) => CreationCheck::Refused,
-        // A sync server's own refusal of the question, an older one's
-        // "not found" among them.
-        (_, Some(_)) => CreationCheck::Open,
+        (403, Some("creation_off")) => CreationCheck::Closed,
+        // A server from before the question.
+        (404, Some("not_found")) => CreationCheck::Open,
+        (429, Some(_)) => CreationCheck::Busy,
+        (status, Some(_)) => CreationCheck::Failing(status),
         // A web page or a proxy's error: no sync server.
         _ => CreationCheck::Unreachable,
     }
 }
+
+impl CreationCheck {
+    /// Why set-up cannot go on, where no password would change it.
+    pub(crate) fn failure(self) -> Option<DeluFailure> {
+        match self {
+            Self::Open | Self::Refused => None,
+            Self::Closed => Some(DeluFailure::Other(CREATION_OFF.to_owned())),
+            Self::Busy => Some(DeluFailure::RateLimited {
+                retry_after_secs: None,
+            }),
+            Self::Failing(status) => Some(DeluFailure::Other(format!(
+                "The server could not answer (error {status}). Try again later, or ask whoever runs it."
+            ))),
+            Self::Unreachable => Some(DeluFailure::Unreachable),
+            Self::NotHttps => Some(DeluFailure::Other(super::setup_ui::NOT_HTTPS.to_owned())),
+        }
+    }
+}
+
+const CREATION_OFF: &str = "This server does not take new copies.";
 
 // ---------------------------------------------------------------------------
 // Failures, in the mockup's plain sentences
@@ -1383,6 +1411,7 @@ pub(crate) fn failure_of_client(
             ..
         } => match code.as_str() {
             "creation_closed" => DeluFailure::Gated,
+            "creation_off" => DeluFailure::Other(CREATION_OFF.to_owned()),
             "revoked" => DeluFailure::Revoked,
             "gone" => DeluFailure::Expired,
             "vault_not_found" => DeluFailure::VaultGone,

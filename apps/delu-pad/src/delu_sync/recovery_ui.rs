@@ -8,9 +8,9 @@ use delu_crypt::RecoveryKey;
 use delu_sync::client::Client;
 use gpui::*;
 
-use super::dsync::{failure_of_client, id_says, parse_vault_id, platform_random};
+use super::dsync::{id_says, parse_vault_id, platform_random};
 use super::dsync_ui::{dim, ink, sheet_server_box};
-use super::invite_ui::{at_start, link, paste_box, paste_button};
+use super::invite_ui::{Doing, at_start, link, paste_box, paste_button, says};
 use super::prefs;
 use super::recovery_page::{self, Fault, MISTYPED_KEY, NOT_A_PAGE, Page};
 use super::setup_ui::{alert, box_label, in_fours};
@@ -395,9 +395,8 @@ impl Workspace {
                 Err(e) => {
                     let ui = cx.global_mut::<SyncUi>();
                     ui.busy = false;
-                    let f = failure_of_client(&e, true);
                     ui.recover_phase = RecoverPhase::Failed;
-                    ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
+                    ui.delu_error = Some(says(Doing::Recovering, &e));
                     cx.notify();
                 }
             });

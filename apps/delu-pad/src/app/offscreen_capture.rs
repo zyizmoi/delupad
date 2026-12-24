@@ -998,6 +998,9 @@ fn dsync_offscreen() {
     // the damaged-state sentence over the mockup's Synced line).
     ws0.update(&mut cx, |w, _cx| {
         w.sync.native.delu_started_for = Some(lib.clone());
+        // Step 3's key is made as the app makes it, kept in memory only.
+        w.sync.native.delu_secrets =
+            Some(std::sync::Arc::new(delu_ports::MemorySecretStore::new()));
     });
     let _ = crate::delu_sync::prefs::update(|p| {
         p.delu_last_sync_secs = crate::time::now_ms() / 1000 - 180;
