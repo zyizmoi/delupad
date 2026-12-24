@@ -51,9 +51,12 @@ pub(super) fn alert(words: SharedString, bold: Option<std::ops::Range<usize>>) -
         font_weight: Some(FontWeight::BOLD),
         ..Default::default()
     };
+    // A sheet can hold two at once (a spent invite, and why there is no new
+    // one), so each is named by its words.
+    let id = SharedString::from(format!("delu-sheet-alert: {words}"));
     div().child(
         div()
-            .id("delu-sheet-alert")
+            .id(id)
             .debug_selector(|| "delu-sheet-alert".into())
             .role(Role::Alert)
             .aria_label(words.clone())
