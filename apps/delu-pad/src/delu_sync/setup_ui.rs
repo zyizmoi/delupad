@@ -127,6 +127,7 @@ pub(super) fn ask_password(ui: &mut SyncUi, why: Option<String>) {
 pub(super) fn show_key(ui: &mut SyncUi, prepared: PreparedVault) {
     ui.recovery_text = prepared.recovery_key.to_string();
     ui.kept_recovery = false;
+    ui.commit_tried = false;
     // Kept beside the key: "Turn on sync" takes the prepared copy while it runs.
     ui.recovery_library = prepared.session.vault_id.to_string();
     ui.prepared = Some(prepared);
@@ -262,6 +263,9 @@ impl Workspace {
             ui.checking = false;
             ui.delu_error = None;
             ui.poll_gen += 1;
+            // The password was typed for the address as it was.
+            let password = ui.delu_secret.clone();
+            password.update(cx, |f, cx| f.set_text("", cx));
             cx.notify();
         }
     }
@@ -316,14 +320,15 @@ impl Workspace {
                     CreationCheck::Refused => {
                         ask_password(ui, tried.then(|| WRONG_PASSWORD.to_owned()));
                     }
-                    CreationCheck::Unreachable | CreationCheck::NotHttps => {
+                    CreationCheck::Unreachable => {
                         ui.secret_wanted = false;
-                        let why = if check == CreationCheck::NotHttps {
-                            NOT_HTTPS
-                        } else {
-                            NO_SERVER
-                        };
-                        ui.delu_error = Some(why.to_owned());
+                        ui.delu_error = Some(NO_SERVER.to_owned());
+                    }
+                    other => {
+                        ui.secret_wanted = false;
+                        ui.delu_error = other
+                            .failure()
+                            .map(|why| why.sentence(&prefs::get().delu_host()));
                     }
                 }
                 cx.notify();
@@ -334,7 +339,7 @@ impl Workspace {
     }
 
     /// Step 2's Next: makes the copy ready on this device and shows its key.
-    fn dsync_setup_prepare(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn dsync_setup_prepare(&mut self, cx: &mut Context<Self>) {
         let ui = cx.global_mut::<SyncUi>();
         if ui.busy || ui.sheet != DeluSheet::Sends {
             return;
@@ -369,7 +374,7 @@ impl Workspace {
                 ui.busy = false;
                 match result {
                     Ok(prepared) if ui.poll_gen == stamp => show_key(ui, prepared),
-                    Ok(prepared) => w.dsync_discard_prepared(prepared.session.vault_id, cx),
+                    Ok(prepared) => w.dsync_discard_prepared(prepared.session.vault_id, None, cx),
                     Err(e) => {
                         let why = super::dsync::failure_of_client(&e, false);
                         ui.delu_error = Some(why.sentence(&prefs::get().delu_host()));

@@ -57,7 +57,7 @@ dark at 1280 and 390, and at 320 for overflow.
    - No box or button passes the edge at 320. A three-line sheet is not taller than its content.
 3. **Set up.** Three steps in one sheet; step 1 asks the server (`GET /v1/creation`).
    - A wrong address or a closed server is said in step 1, before a key is shown.
-   - A server without that route still works. Not now at any step leaves nothing on the server.
+   - A server without that route still works. Not now at any step leaves nothing on the server; after a "Turn on sync" that got halfway it asks the server to delete the copy, which the server does within 7 days.
    - Turn on sync is disabled until the tick is set.
 4. **Recovery page (owner question 1).** File, print and screen hold address, Library ID and key.
    - With only the saved file, a new device opens the synced copy by one paste.

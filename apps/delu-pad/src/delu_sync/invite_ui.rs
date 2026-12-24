@@ -21,6 +21,8 @@ const NOT_AN_INVITE: &str =
 /// The server has no such invite: it was ended, used or never made.
 const UNKNOWN_INVITE: &str =
     "The server does not know this invite. Press Add a device on the other one again.";
+const INVITE_USED: &str =
+    "Another device already used that invite. Press Add a device on the other one again.";
 /// Said on the new device when the adding one could not open what it sent.
 const NOT_ADDED: &str = "The other device did not add this one.";
 
@@ -31,6 +33,11 @@ impl AddEnd {
             Self::TimeUp => "Time is up.",
             Self::Digits => "The digits typed there didn\u{2019}t match.",
             Self::Stopped => "The new device stopped.",
+            Self::Newer => "The new device runs a newer Delupad. Update this one.",
+            Self::Added => "That device was already added. You can remove it under Devices.",
+            Self::MaybeAdded => {
+                "The server did not answer, so the new device may have been added. Check the list under Devices."
+            }
         }
     }
 }
@@ -44,31 +51,56 @@ fn digits(text: &str) -> Option<String> {
     (digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
 }
 
-fn refused_code(error: &ClientError) -> Option<&str> {
-    match error {
-        ClientError::Rejected { code, .. } => Some(code),
+/// What was being done when the server or the line refused: the same answer
+/// means something else to each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Doing {
+    /// The new device asks to join.
+    Asking,
+    /// The new device waits for the other one.
+    Waiting,
+    /// The adding device waits for the new one, or adds it.
+    Adding,
+    /// The recovery key opens the synced copy.
+    Recovering,
+}
+
+/// What a failed step of adding, joining or recovering says: the one place
+/// they are worded. Only an invite that is no good says so.
+pub(super) fn says(doing: Doing, error: &ClientError) -> String {
+    let code = match error {
+        ClientError::Rejected { code, .. } => Some(code.as_str()),
         _ => None,
-    }
-}
-
-/// What asking to join says when the server or the line refuses it. Only an
-/// invite that is no good says so; anything else is said as itself.
-pub(super) fn ask_says(error: &ClientError) -> String {
-    match refused_code(error) {
-        // No such invite, or one another device has already used.
-        Some("not_found" | "invalid_state") => UNKNOWN_INVITE.to_owned(),
-        _ => failure_of_client(error, false).sentence(&prefs::get().delu_host()),
-    }
-}
-
-/// What the wait for the other device says when it cannot go on.
-pub(super) fn wait_says(error: &ClientError) -> String {
+    };
     let host = prefs::get().delu_host();
+    match (doing, error, code) {
+        // No message to join with is left once another device has asked.
+        (Doing::Asking, ClientError::Pending, _) => INVITE_USED.to_owned(),
+        (Doing::Asking, _, Some("not_found" | "invalid_state")) => UNKNOWN_INVITE.to_owned(),
+        // A mistyped ID far more often than a copy that was deleted.
+        (Doing::Asking, _, Some("vault_not_found")) => {
+            "The server has no library with that ID. Check it on the other device.".to_owned()
+        }
+        (Doing::Recovering, _, Some("vault_not_found")) => {
+            "The server has no library with that ID. Check the ID you kept with your key."
+                .to_owned()
+        }
+        (Doing::Waiting, ClientError::Ended(InviteEnd::Digits), _) => {
+            DeluFailure::WrongCode.sentence(&host)
+        }
+        (Doing::Waiting, ClientError::Ended(_), _) => NOT_ADDED.to_owned(),
+        (Doing::Waiting, _, Some("not_found")) => DeluFailure::Expired.sentence(&host),
+        _ => failure_of_client(error, doing == Doing::Recovering).sentence(&host),
+    }
+}
+
+/// A failure that may be gone at the next look: the line, or a busy or failing
+/// server.
+pub(super) fn passing(error: &ClientError) -> bool {
     match error {
-        ClientError::Ended(InviteEnd::Digits) => DeluFailure::WrongCode.sentence(&host),
-        ClientError::Ended(_) => NOT_ADDED.to_owned(),
-        _ if refused_code(error) == Some("not_found") => DeluFailure::Expired.sentence(&host),
-        _ => failure_of_client(error, false).sentence(&host),
+        ClientError::Transport(_) => true,
+        ClientError::Rejected { status, .. } => *status == 429 || *status >= 500,
+        _ => false,
     }
 }
 
@@ -248,7 +280,8 @@ impl Workspace {
             numbered("2", send).into_any_element(),
             numbered("3", read).into_any_element(),
         ];
-        if end.is_none() {
+        // While the server cannot be asked, nothing is being waited for.
+        if end.is_none() && error.is_none() {
             body.push(waiting("Waiting for the new device\u{2026}"));
         }
         body.extend(error.map(|why| alert(why.into(), None).into_any_element()));

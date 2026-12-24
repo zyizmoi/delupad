@@ -1776,7 +1776,7 @@ mod restored_server {
         use delu_crypt::{PairContext, PairingId, VaultId, device_fingerprint};
         use delu_ports::{MemorySecretStore, SecretStore as _};
         use delu_sync::client::{ClientError, DeviceIdentity, InviteEnd, VaultSession};
-        use delu_sync_server::CreationGate;
+        use delu_sync_server::{CreationGate, VaultState};
         use futures::executor::block_on;
         use gpui::{Entity, Focusable as _, Role, TestAppContext, Toggled};
 
@@ -2999,8 +2999,13 @@ mod restored_server {
             app.http.server.lock().unwrap().net.offline = false;
             app.press("delu-rec-not-now");
             pass(&mut app);
-            let left = app.http.server.lock().unwrap().store.vault(&id).is_some();
-            assert!(!left, "a synced copy is left on the server");
+            // Gone, or marked for deletion: the server's own delete has a grace.
+            let server = app.http.server.lock().unwrap();
+            let left = server.store.vault(&id).map(|v| v.state);
+            assert!(
+                matches!(left, None | Some(VaultState::Deleting { .. })),
+                "a synced copy is left on the server: {left:?}"
+            );
         }
 
         /// A setup password typed for one server is gone once set-up is left.
@@ -3053,6 +3058,64 @@ mod restored_server {
                 phone.told(&app).is_err() || sheet(&mut app).0 != DeluSheet::None,
                 "the device was added and the sheet closed without a word"
             );
+        }
+
+        /// A server that takes no new copies says so: it has no setup password
+        /// to ask for.
+        #[gpui::test]
+        fn a_closed_server_asks_for_no_password(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            app.http.server.lock().unwrap().config.creation_gate = CreationGate::Closed;
+            ask(&mut app, ORIGIN);
+            let (open, why) = sheet(&mut app);
+            assert_eq!(open, DeluSheet::Server);
+            assert_eq!(
+                why.as_deref(),
+                Some("This server does not take new copies.")
+            );
+            assert!(!app.cx.update(|_, cx| cx.global::<SyncUi>().secret_wanted));
+        }
+
+        /// Nothing is being waited for while the server cannot be asked.
+        #[gpui::test]
+        fn the_waiting_line_goes_while_the_server_is_away(cx: &mut TestAppContext) {
+            const WAITING: &str = "Waiting for the new device\u{2026}";
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            app.http.server.lock().unwrap().net.offline = true;
+            pass(&mut app);
+            assert!(sheet(&mut app).1.is_some(), "nothing says why");
+            assert!(!heard(&mut app).iter().any(|n| n == WAITING));
+            app.http.server.lock().unwrap().net.offline = false;
+            pass(&mut app);
+            assert_eq!(sheet(&mut app), (DeluSheet::AddDevice, None));
+            assert!(heard(&mut app).iter().any(|n| n == WAITING));
+        }
+
+        /// A sheet left while its invite was being made does not stay busy.
+        #[gpui::test]
+        fn an_invite_nobody_waited_for_leaves_nothing_busy(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.ws.update(app.cx, |w, cx| {
+                w.dsync_add_begin(cx);
+                w.dsync_close_sheet(cx);
+            });
+            app.cx.run_until_parked();
+            assert!(!app.cx.update(|_, cx| cx.global::<SyncUi>().busy));
+            assert_eq!(sheet(&mut app).0, DeluSheet::None);
         }
     }
 
