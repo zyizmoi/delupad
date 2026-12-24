@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 59e2b685b6e0f0e271d2a9a155a575785e152bcaf96537f18b1c4d0a03114f09 # shrinks to turns = [Write { device: 0, path: "shared.md" }, Write { device: 4, path: "shared.md" }, Write { device: 1, path: "shared.md" }, Write { device: 2, path: "shared.md" }, Cut { device: 4, nth: 1 }]
+cc 99c22ad135cf929a82be4ac7450e1cd0365fc9797b50c591991de4b81bd51485 # shrinks to turns = [Write { device: 3, path: "shared.md" }, Write { device: 2, path: "shared.md" }, Write { device: 0, path: "shared.md" }, Cut { device: 2, nth: 1 }, Cut { device: 0, nth: 1 }, Round(3), Unheard(2)]
