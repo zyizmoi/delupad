@@ -259,8 +259,10 @@ impl HttpClient for FakeHttp {
                     }
                 }
             }
+            // As a server with no room: the root of a removal is still taken.
             if request.method == HttpMethod::Put
                 && server.lock().unwrap().full.load(Ordering::SeqCst)
+                && !matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == Kind::RootManifest.byte())
             {
                 return Ok(HttpResponse {
                     status: 507,
@@ -304,7 +306,7 @@ impl HttpClient for FakeHttp {
                     .collect();
                 return Ok(HttpResponse {
                     status: 200,
-                    headers: vec![],
+                    headers: vec![("X-Delu-Sync-Version".into(), "1".into())],
                     body: serde_json::json!({ "epoch": records.len() + 1, "records": rows })
                         .to_string()
                         .into_bytes(),
@@ -348,7 +350,7 @@ impl HttpClient for FakeHttp {
                 return Ok(match bytes {
                     Some(bytes) => HttpResponse {
                         status: 200,
-                        headers: vec![],
+                        headers: vec![("X-Delu-Sync-Version".into(), "1".into())],
                         body: bytes.clone(),
                     },
                     None => HttpResponse {

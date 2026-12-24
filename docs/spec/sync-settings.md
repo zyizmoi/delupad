@@ -44,6 +44,12 @@ Rows, buttons, boxes, switch, checkbox and sheet are the app's own. Rules for ev
 - **Boxes** fill the width they have. A label is 6 px from its box; 16 px part two fields. An
   error takes the place of the help line under its box, and what was typed stays.
 - **Enter** never presses "Same code, add it", Remove or Delete; focus starts on the way out.
+- **The folder that syncs is the one on the screen:** the open note's, else the one whose page
+  or empty state is shown. Every sheet that ties a folder to a synced copy names it before the
+  press.
+- **A recovery key being typed back** draws as dots until **Show**, which draws it and reads it
+  aloud. It is still kept nowhere. After a paste with a fault, the cursor is in the box with the
+  fault.
 
 ## Build slices
 

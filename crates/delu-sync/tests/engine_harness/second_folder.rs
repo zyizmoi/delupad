@@ -131,33 +131,15 @@ fn remove(vault: &MemoryVault, path: &str) {
     futures::executor::block_on(vault.remove(&VaultPath::new(path).unwrap())).unwrap();
 }
 
-/// A folder at a place on the device, beside the other folders there.
+/// A folder at a place on the device.
 struct Placed<'a> {
     inner: &'a MemoryVault,
     place: &'a str,
-    others: &'a [(&'a str, &'a MemoryVault)],
 }
 
 impl Vault for Placed<'_> {
     fn place(&self) -> Option<String> {
         Some(self.place.to_owned())
-    }
-    fn read_at<'a>(
-        &'a self,
-        place: &'a str,
-        path: &'a VaultPath,
-    ) -> PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
-        let there = self.others.iter().find(|(at, _)| *at == place);
-        Box::pin(async move {
-            match there {
-                Some((_, vault)) => match vault.read(path).await {
-                    Ok(bytes) => Ok(Some(bytes)),
-                    Err(PortError::NotFound(_)) => Ok(None),
-                    Err(error) => Err(error),
-                },
-                None => Ok(None),
-            }
-        })
     }
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         self.inner.list(prefix)
@@ -197,8 +179,8 @@ impl Vault for Placed<'_> {
     }
 }
 
-/// A copy taken after the last round holds the same mark. While the original
-/// is still there, it is not the folder.
+/// A copy taken after the last round holds the same mark. It is at another
+/// place, so it is not the folder.
 #[test]
 fn a_copy_of_the_folder_is_not_the_folder() {
     let p = paired();
@@ -206,7 +188,6 @@ fn a_copy_of_the_folder_is_not_the_folder() {
     p.laptop(&Placed {
         inner: original,
         place: "a",
-        others: &[],
     })
     .unwrap();
     p.phone();
@@ -214,48 +195,37 @@ fn a_copy_of_the_folder_is_not_the_folder() {
     let copy = copy_of(original);
     remove(&copy, &p.names[0]);
     remove(&copy, &p.names[1]);
-    let there = [("a", original)];
     p.laptop(&Placed {
         inner: &copy,
         place: "b",
-        others: &there,
     })
     .unwrap();
     p.phone();
     p.assert_the_phone_lost_nothing();
 }
 
-/// A folder moved or renamed keeps its record, under a new identity too: what
-/// was deleted in it since is still a deletion, and does not come back.
+/// A folder moved or renamed is new to the device: its first sync keeps both
+/// sides, so a note deleted while it was away comes back.
 #[test]
-fn a_moved_folder_keeps_its_record() {
+fn a_moved_folder_syncs_afresh() {
     let p = paired();
     p.laptop(&Placed {
         inner: &p.s.vault_a,
         place: "a",
-        others: &[],
     })
     .unwrap();
     p.phone();
 
     let moved = copy_of(&p.s.vault_a);
     remove(&moved, &p.names[0]);
-    // Shown again with the key: the device gets a new identity.
-    let mut rng = LcgRandom::new(33);
-    let mut client = p.h.client(&p.s.secrets_a, &mut rng, "Laptop");
-    futures::executor::block_on(
-        client.recover(p.created.session.vault_id, &p.created.recovery_key),
-    )
-    .expect("key");
     p.laptop(&Placed {
         inner: &moved,
         place: "b",
-        others: &[],
     })
     .unwrap();
     p.phone();
-    assert_eq!(read(&p.s.vault_b, &p.names[0]), None);
-    assert_eq!(read(&moved, &p.names[0]), None);
+    p.assert_the_phone_lost_nothing();
+    assert_eq!(read_text(&moved, &p.names[0]), text(&p.names[0]));
 }
 
 /// The folder put back from a backup made before its last rounds: the notes
@@ -403,4 +373,33 @@ fn a_mark_another_device_brought_is_left_alone() {
     p.phone();
     p.laptop(&p.s.vault_a).unwrap();
     assert_eq!(read(&p.s.vault_a, &p.names[0]), None, "the delete arrived");
+}
+
+/// Review 3: the original renamed away or unplugged, a copy thinned by hand
+/// afterwards is at another place. It is opened on purpose, and the other
+/// device keeps every note.
+#[test]
+fn review_a_thinned_copy_whose_original_is_away_deletes_nothing() {
+    let p = paired();
+    let original = &p.s.vault_a;
+    p.laptop(&Placed {
+        inner: original,
+        place: "a",
+    })
+    .unwrap();
+    p.phone();
+
+    let copy = copy_of(original);
+    for path in &p.names[..4] {
+        remove(&copy, path);
+    }
+    seed(&copy, &p.names[4], b"an older text\n");
+    // Nothing is at "a" any more.
+    p.laptop(&Placed {
+        inner: &copy,
+        place: "b",
+    })
+    .unwrap();
+    p.phone();
+    p.assert_the_phone_lost_nothing();
 }

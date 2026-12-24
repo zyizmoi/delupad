@@ -503,7 +503,7 @@ impl Workspace {
                 let waits = wanted && super::setup_ui::typed_password(cx).is_none();
                 Some(SheetContent {
                     step: None,
-                    pinned: None,
+                    pinned: self.dsync_folder_lines(self.sync_library_root()),
                     title: "Make a new copy?".into(),
                     description: None,
                     careful: true,
@@ -588,6 +588,12 @@ impl Workspace {
                 window.focus(&self.dialog_focus.handle, cx);
                 crate::design::focus::enter_later(&self.dialog_focus.handle, window);
             }
+        }
+        if let Some(field) = cx.global_mut::<SyncUi>().focus_box.take() {
+            let handle = field.focus_handle(cx);
+            window.focus(&handle, cx);
+            // A sheet that has just opened gives the keys to its marked control.
+            crate::design::focus::autofocus(&handle);
         }
         Some(super::sheet::frame(
             &self.dialog_focus,
@@ -1061,20 +1067,32 @@ impl Workspace {
         self.dsync_setup_open(cx);
     }
 
-    /// What a sheet that would tie the folder open now to a synced copy says
-    /// when another folder is syncing: that one stops.
-    pub(super) fn dsync_stops_line(&self) -> Option<AnyElement> {
+    /// What a sheet that ties `folder` to a synced copy says before the press:
+    /// its name, and that another folder syncing now stops.
+    pub(super) fn dsync_folder_lines(&self, folder: Option<PathBuf>) -> Option<AnyElement> {
         let p = prefs::get();
-        let here = self.sync_library_root()?;
-        if !p.delu_enabled || p.delu_vault_id.is_empty() || p.delu_root == here.to_string_lossy() {
-            return None;
-        }
-        let name = std::path::Path::new(&p.delu_root).file_name()?;
-        let says = format!(
-            "Sync works with one folder on this device. \u{201c}{}\u{201d} stops syncing; its notes stay here.",
-            name.to_string_lossy()
-        );
-        Some(ink(says).into_any_element())
+        let folder = folder?;
+        let name = folder.file_name()?.to_string_lossy();
+        let other = (p.delu_enabled
+            && !p.delu_vault_id.is_empty()
+            && p.delu_root != folder.to_string_lossy())
+        .then(|| std::path::Path::new(&p.delu_root).file_name())
+        .flatten();
+        let stops = other.map(|other| {
+            ink(format!(
+                "Sync works with one folder on this device. \u{201c}{}\u{201d} stops syncing; its notes stay here.",
+                other.to_string_lossy()
+            ))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(ink(format!("The folder \u{201c}{name}\u{201d} will sync.")))
+                .children(stops)
+                .into_any_element(),
+        )
     }
 
     /// The server field is the one place a server address comes from. Before a
@@ -1905,11 +1923,16 @@ impl Workspace {
                     return;
                 }
                 match result {
-                    Ok(_) if merging => {
-                        n.delu_returned.clear();
+                    Ok(went) if merging => {
+                        // Those the card named are expected to go.
+                        let named: Vec<String> = std::mem::take(&mut n.delu_returned)
+                            .into_iter()
+                            .map(|d| d.fingerprint)
+                            .collect();
                         n.delu_stopped = false;
                         n.delu_failures = 0;
                         w.dsync_set_stop(None, cx);
+                        w.dsync_say_signed_out(&went, &named, cx);
                         w.dsync_run(cx);
                     }
                     Ok(returned) => n.delu_returned = returned,
@@ -1927,6 +1950,23 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Says how many devices the server signed out besides the `chosen` ones.
+    fn dsync_say_signed_out(
+        &mut self,
+        went: &[RemovedDevice],
+        chosen: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let others = went
+            .iter()
+            .filter(|d| !chosen.contains(&d.fingerprint))
+            .count();
+        if let Some(sentence) = super::model::signed_out_too_sentence(others) {
+            let toast = crate::design::Toast::new(crate::ui::ToastKind::Info, sentence);
+            self.show_toast_with(toast.lingering(), cx);
+        }
     }
 
     pub(crate) fn dsync_round_done(
@@ -2808,7 +2848,7 @@ impl Workspace {
             // The "Use key" sheet: the paste box or the key alone, as this
             // device knows its server or not; 23 filled by a paste, 24 by hand.
             9 => return self.dsync_recover_open(cx),
-            23 | 25 => {
+            23 | 25 | 26 => {
                 self.dsync_recover_open(cx);
                 let p = prefs::get();
                 let server = if p.delu_vault_origin.trim().is_empty() {
@@ -2820,10 +2860,18 @@ impl Workspace {
                 let page = super::recovery_page::Page {
                     server: &server,
                     library: "7K2Q4M9X8T3A6BPDK5R92W7C9H",
-                    // 25: a key that does not read.
-                    key: if which == 25 { &key[..20] } else { &key },
+                    // 25 and 26: a key that does not read; 26 has it shown.
+                    key: if which == 23 { &key } else { &key[..20] },
                 };
-                return self.dsync_recover_pasted(&page.file(), cx);
+                self.dsync_recover_pasted(&page.file(), cx);
+                if which == 26 {
+                    let field = cx.global::<SyncUi>().delu_recovery.clone();
+                    field.update(cx, |f, cx| {
+                        f.shown = true;
+                        cx.notify();
+                    });
+                }
+                return;
             }
             24 => {
                 self.dsync_recover_open(cx);
@@ -3190,6 +3238,7 @@ impl Workspace {
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let at = super::ui::now_secs_pub();
+        let chosen = target.fingerprint.clone();
         // The device asked for, and those the sheet named with it.
         let mut gone = vec![RemovedDevice {
             fingerprint: target.fingerprint,
@@ -3229,9 +3278,10 @@ impl Workspace {
                 let ui = cx.global_mut::<SyncUi>();
                 ui.busy = false;
                 match removed {
-                    Ok(_) => {
+                    Ok(went) => {
                         ui.sheet = DeluSheet::None;
                         ui.remove_target = None;
+                        w.dsync_say_signed_out(&went, &[chosen], cx);
                         w.dsync_refresh_devices(cx);
                         // Publishes the list without it, under the new key.
                         w.dsync_run(cx);
@@ -3239,11 +3289,6 @@ impl Workspace {
                     Err(e) => {
                         let f = super::dsync::failure_of_engine(&e);
                         ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                        // Name the device that turned up before the next press.
-                        if matches!(e, delu_sync::engine::EngineError::UnnamedDevices) {
-                            ui.remove_unlisted = None;
-                            w.dsync_remove_check(cx);
-                        }
                     }
                 }
                 cx.notify();

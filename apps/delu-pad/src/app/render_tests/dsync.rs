@@ -1030,6 +1030,50 @@ mod restored_server {
         assert!(!listed, "the phone stays removed");
     }
 
+    #[gpui::test]
+    fn removing_a_device_says_who_else_was_signed_out(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let mut session = create(&app.http, &app.secrets);
+        let phone_secrets = MemorySecretStore::new();
+        let mut phone = pair(
+            &app.http,
+            &app.secrets,
+            &mut session,
+            &phone_secrets,
+            "Pixel 9",
+        );
+        let phone_id = delu_crypt::device_fingerprint_text(&phone.identity.ed_pub());
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        // Added by the phone, which sends no list after: this device cannot
+        // give it the new key, so it goes with the phone.
+        pair(
+            &app.http,
+            &phone_secrets,
+            &mut phone,
+            &MemorySecretStore::new(),
+            "Tablet",
+        );
+        // Pressed as a person would: the row's Remove, then the sheet's.
+        let row: &'static str =
+            Box::leak(format!("delu-remove-device-{phone_id}").into_boxed_str());
+        app.press(row);
+        app.press("delu-remove-confirm");
+        let toasts = app.cx.update(|_, cx| crate::design::toast::titles(cx));
+        let said = "1 other device was signed out too. Add it again if it is yours.";
+        assert!(toasts.iter().any(|t| t == said), "{toasts:?}");
+        let listed = app.ws.read_with(app.cx, |_, cx| {
+            cx.global::<SyncUi>()
+                .devices
+                .iter()
+                .filter(|d| !d.is_own)
+                .count()
+        });
+        assert_eq!(listed, 0, "both are gone from the list");
+    }
+
     /// Once the server is seen to, "Sync now" tries again: the stop after an
     /// unchecked key or copy does not wait for a restart.
     #[gpui::test]
@@ -1588,6 +1632,7 @@ mod restored_server {
                 DeluFailure::NothingReadable,
                 DeluFailure::LeftOut,
                 DeluFailure::NewSigner,
+                DeluFailure::OldServer,
             ] {
                 set_stop(Some(why.clone()), &app.root);
                 app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
@@ -3021,6 +3066,23 @@ mod restored_server {
             sheet(app)
         }
 
+        /// What a screen reader is told the key's box holds: nothing while it
+        /// draws dots.
+        fn read_key_box(app: &mut App<'_>) -> Option<String> {
+            listen(app.cx, &app.ws, (1100., TALL));
+            app.cx.update(|window, _| {
+                let tree = window.a11y_tree_for_test().expect("a tree was sent");
+                tree.nodes
+                    .iter()
+                    .filter(|(_, node)| {
+                        node.label()
+                            .is_some_and(|name| name.starts_with("Recovery key"))
+                    })
+                    .find_map(|(_, node)| node.value().map(str::to_owned))
+                    .filter(|value| !value.is_empty())
+            })
+        }
+
         fn watch_key(leaks: &mut Watch, key: &str) {
             let bytes = RecoveryKey::parse(key).expect("a recovery key");
             leaks.shown("the recovery key", key);
@@ -3116,15 +3178,23 @@ mod restored_server {
                 paste_page(&mut app, &page(&key[..20])),
                 says("That key has a typing mistake. Check it against your page.")
             );
-            // The wrong key stays in its box, to be compared with the page.
-            let boxed = app.cx.update(|_, cx| {
-                cx.global::<SyncUi>()
-                    .delu_recovery
-                    .read(cx)
-                    .text
-                    .to_string()
+            // The wrong key stays in its box, to be compared with the page,
+            // and the cursor is in that box.
+            draw(app.cx, &app.ws, (1100., TALL));
+            let (boxed, at_it) = app.cx.update(|window, cx| {
+                let field = cx.global::<SyncUi>().delu_recovery.clone();
+                let at_it = field.focus_handle(cx).is_focused(window);
+                (field.read(cx).text.to_string(), at_it)
             });
             assert_eq!(boxed, key[..20]);
+            assert!(at_it, "the cursor is not in the box with the mistake");
+            // It is dots until Show, which draws it and reads it aloud.
+            assert_eq!(read_key_box(&mut app), None);
+            app.press("delu-rec-show");
+            assert_eq!(read_key_box(&mut app).as_deref(), Some(&key[..20]));
+            app.press("delu-rec-show");
+            assert_eq!(read_key_box(&mut app), None);
+            app.press("delu-rec-show");
             app.press("delu-rec-go");
             assert_eq!(prefs::get().delu_vault_id, "", "opened with no key");
 
@@ -3141,6 +3211,23 @@ mod restored_server {
                 says("That key does not open this library. Check the Library ID too.")
             );
             assert_eq!(prefs::get().delu_vault_id, "");
+
+            // A Library ID that does not read takes the cursor itself.
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+            app.press("delu-recover-open");
+            let cut = page(&key).replace(&library.to_string(), &library.to_string()[..10]);
+            assert_eq!(
+                paste_page(&mut app, &cut),
+                says("The Library ID doesn\u{2019}t read right. Check it against your page.")
+            );
+            draw(app.cx, &app.ws, (1100., TALL));
+            let at_it = app.cx.update(|window, cx| {
+                let field = cx.global::<SyncUi>().delu_vault.clone();
+                field.focus_handle(cx).is_focused(window)
+            });
+            assert!(at_it, "the cursor is not in the Library ID box");
+            // Opened again, the key is dots again.
+            assert_eq!(read_key_box(&mut app), None);
 
             // Leaving the sheet keeps no key in its boxes.
             app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
@@ -3460,26 +3547,82 @@ mod restored_server {
             (app, session, key, files)
         }
 
-        /// A folder of its own with these notes, shown in the window.
-        fn another_folder(app: &mut App<'_>, holds: &[(String, String)]) -> std::path::PathBuf {
+        /// A second folder with these notes, added to the window the way the app does it: its
+        /// key and where it is.
+        fn add_second_folder(
+            app: &mut App<'_>,
+            holds: &[(String, String)],
+        ) -> (String, std::path::PathBuf) {
             let dir = delu_doc::test_dir::test_dir("delu-folder");
             std::fs::create_dir_all(&dir).expect("dir");
             for (name, text) in holds {
                 std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
             }
-            let first = app.ws.update(app.cx, |w, _| {
+            // By the key the add gives back: the list may spell the path another way.
+            let key = app.ws.update_in(app.cx, |w, window, cx| {
                 let key = w.store.add_folder(&dir).expect("added");
-                w.entries.set(w.store.list());
-                let note = w.entries.iter().find(|e| e.top == key);
-                note.expect("listed").id.clone()
+                w.folder_added(&key, window, cx);
+                key
             });
-            app.ws
-                .update_in(app.cx, |w, window, cx| w.open(&first, window, cx));
             app.cx.run_until_parked();
+            (key, dir)
+        }
+
+        /// Checks that `dir` is the folder the window shows, and leaves the sync page open
+        /// over it.
+        fn sync_page_over(app: &mut App<'_>, dir: &std::path::Path) -> std::path::PathBuf {
+            let shown = app.ws.read_with(app.cx, |w, _| w.sync_library_root());
+            let shown = shown.expect("a folder is shown");
+            assert_eq!(
+                std::fs::canonicalize(&shown).expect("shown"),
+                std::fs::canonicalize(dir).expect("added"),
+                "the second folder is not the one open"
+            );
             open_page(&app.ws, app.cx, "sync", false);
-            app.ws
-                .read_with(app.cx, |w, _| w.sync_library_root())
-                .expect("the folder shown")
+            shown
+        }
+
+        /// A second folder with these notes, one of them open.
+        fn another_folder(app: &mut App<'_>, holds: &[(String, String)]) -> std::path::PathBuf {
+            let (key, dir) = add_second_folder(app, holds);
+            app.ws.update_in(app.cx, |w, window, cx| {
+                // The folder's own row has its key too, and opening it shows no other note.
+                let note = w
+                    .entries
+                    .iter()
+                    .find(|e| e.top == key && e.meta.rel.ends_with(".md"))
+                    .expect("a note of the second folder is listed")
+                    .id
+                    .clone();
+                w.open(&note, window, cx);
+            });
+            app.cx.run_until_parked();
+            sync_page_over(app, &dir)
+        }
+
+        /// With a folder's page on the screen and no note open, that folder is the one that
+        /// syncs, not the first in the sidebar, and the sheet names it.
+        #[gpui::test]
+        fn use_key_with_no_note_open_ties_the_folder_on_the_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, session, key, files) = ten_synced(cx);
+            let (top, dir) = add_second_folder(&mut app, &[]);
+            app.ws.update_in(app.cx, |w, window, cx| {
+                w.open_folder(&crate::shared_store::top_row(&top), window, cx);
+            });
+            app.cx.run_until_parked();
+            assert_eq!(app.ws.read_with(app.cx, |w, _| w.current.clone()), None);
+            let folder = sync_page_over(&mut app, &dir);
+            app.press("delu-recover-open");
+            let name = folder.file_name().expect("a name").to_string_lossy();
+            let says = format!("The folder \u{201c}{name}\u{201d} will sync.");
+            let said = heard(&mut app);
+            assert!(said.contains(&says), "{said:#?}");
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+            app.cx.run_until_parked();
+            use_key(&mut app, session.vault_id, &key);
+            assert_eq!(prefs::get().delu_root, folder.to_string_lossy());
+            assert_holds_all(&folder, &files);
         }
 
         /// "Use key…" with the whole page, then "Start syncing".
@@ -3654,27 +3797,10 @@ mod restored_server {
             };
             other_round(&app);
 
-            // A second folder with six of the ten, shown in the window.
-            let dir = delu_doc::test_dir::test_dir("delu-second-folder");
-            std::fs::create_dir_all(&dir).expect("dir");
-            for (name, text) in files.iter().take(6) {
-                std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
-            }
-            std::fs::write(dir.join("Only second.md"), "new here\n").expect("note");
-            // By the key the add gives back: the list may spell the path another way.
-            let first = app.ws.update(app.cx, |w, _| {
-                let key = w.store.add_folder(&dir).expect("added");
-                w.entries.set(w.store.list());
-                let note = w.entries.iter().find(|e| e.top == key);
-                note.expect("listed").id.clone()
-            });
-            app.ws
-                .update_in(app.cx, |w, window, cx| w.open(&first, window, cx));
-            app.cx.run_until_parked();
-            let second = app.ws.read_with(app.cx, |w, _| w.sync_library_root());
-            let second = second.expect("a second library");
-            assert_ne!(second, app.root, "the folder did not change");
-            open_page(&app.ws, app.cx, "sync", false);
+            // A second folder with six of the ten and one of its own.
+            let mut holds = files[..6].to_vec();
+            holds.push(("Only second".to_owned(), "new here\n".to_owned()));
+            let second = another_folder(&mut app, &holds);
 
             app.press("delu-recover-open");
             let page = format!(
@@ -4219,7 +4345,7 @@ mod restored_server {
             let kind = delu_crypt::parse_header(&junk).expect("header").kind_byte;
             let mut server = app.http.server.lock().unwrap();
             server.store.put_blob(&session.vault_id, id, junk, kind);
-            server.store.commit_blob(&session.vault_id, &id);
+            server.store.commit_blob(&session.vault_id, &id, &[0; 16]);
         }
 
         /// A device to which nothing but junk has come from the server.

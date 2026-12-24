@@ -12,6 +12,7 @@ use gpui::*;
 use super::dsync::{format_fingerprint, platform_random};
 use super::dsync_ui::{dim, ink};
 use super::invite_ui::waiting;
+use super::prefs;
 use super::setup_ui::{alert, what_is_sent};
 use super::sheet::SheetContent;
 use super::ui::{AddEnd, DeluSheet, SyncUi};
@@ -231,7 +232,8 @@ impl Workspace {
         }));
         SheetContent {
             step: None,
-            pinned: None,
+            // Tied already: nothing is sent until the press.
+            pinned: self.dsync_folder_lines(Some(prefs::get().delu_root.into())),
             title: "Start syncing on this device?".into(),
             description: None,
             careful: false,

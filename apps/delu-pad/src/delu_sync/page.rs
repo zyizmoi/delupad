@@ -531,19 +531,20 @@ impl Workspace {
                 device.name.clone().into()
             };
             let target = device.clone();
-            let remove = crate::settings::button(
-                format!("delu-remove-device-{}", device.fingerprint),
-                "Remove\u{2026}",
-            )
-            .on_click(cx.listener(move |w, _, _, cx| {
-                let ui = cx.global_mut::<SyncUi>();
-                ui.remove_target = Some(target.clone());
-                ui.remove_unlisted = None;
-                ui.sheet = DeluSheet::RemoveDevice;
-                ui.delu_error = None;
-                w.dsync_remove_check(cx);
-                cx.notify();
-            }));
+            let name = format!("delu-remove-device-{}", device.fingerprint);
+            let button = crate::settings::button(name.clone(), "Remove\u{2026}").on_click(
+                cx.listener(move |w, _, _, cx| {
+                    let ui = cx.global_mut::<SyncUi>();
+                    ui.remove_target = Some(target.clone());
+                    ui.remove_unlisted = None;
+                    ui.sheet = DeluSheet::RemoveDevice;
+                    ui.delu_error = None;
+                    w.dsync_remove_check(cx);
+                    cx.notify();
+                }),
+            );
+            // One name a row, so a test can press the one it means.
+            let remove = div().debug_selector(move || name).child(button);
             rows.push(device_row(title, Some(device), codes, remove));
         }
         rows.push(super::ui::row_pub(

@@ -77,6 +77,9 @@ pub(super) fn steps(why: &DeluFailure) -> &'static [Step] {
         | F::RateLimited { .. }
         | F::ServerFull
         | F::DamagedState
+        | F::DailyLimit
+        | F::ServerLimit
+        | F::OldServer
         | F::Other(_) => &[Step::TryNow],
     }
 }
@@ -139,6 +142,8 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
         F::Other(_) => {
             "Something went wrong while syncing, and your notes here are unchanged.".to_owned()
         }
+        // About the server's host or its version: said the same everywhere.
+        F::DailyLimit | F::ServerLimit | F::OldServer => why.sentence(host),
         // These come from a sheet, not from a round.
         F::Gated | F::WrongRecoveryKey | F::WrongCode | F::Expired | F::AlreadyActive => {
             why.sentence(host)
@@ -167,7 +172,10 @@ mod tests {
     fn every_reason_has_a_sentence_and_the_tables_next_step() {
         use DeluFailure as F;
         use Step::*;
-        let table: [(F, &str, &[Step]); 24] = [
+        let table: [(F, &str, &[Step]); 27] = [
+            (F::DailyLimit, "Your sync server has used up", &[TryNow]),
+            (F::ServerLimit, "Your sync server ran over", &[TryNow]),
+            (F::OldServer, "Your sync server is older", &[TryNow]),
             (
                 F::Unreachable,
                 "Can\u{2019}t reach sync.example.com. Last synced yesterday.",
