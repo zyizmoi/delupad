@@ -409,6 +409,42 @@ const device2 = new Client();
   check("61st pairing poll 429", pollsOk && last.status === 429, `pollsOk=${pollsOk} last=${last.status}`);
 }
 
+// Ending a pairing: the adding device by its signature, the new one by what
+// it sent; anyone else is told what an unknown session is told.
+{
+  const open = async () => {
+    const headers = creator.signed("POST", vpath("/pairings"), Buffer.from("{}"));
+    const created = await call("POST", vpath("/pairings"), { headers, body: Buffer.from("{}") });
+    return created.json?.pairing_id;
+  };
+  const msgA = b64url(randomBytes(33));
+  const join = (id) =>
+    call("POST", vpath(`/pairings/${id}/join`), { body: Buffer.from(JSON.stringify({ pake_msg_a: msgA })) });
+  const added = await open();
+  await join(added);
+  const body = Buffer.from(JSON.stringify({ reason: "digits" }));
+  const bare = await call("POST", vpath(`/pairings/${added}/end`), { body });
+  check("unsigned end 401", bare.status === 401, `${bare.status}`);
+  const headers = creator.signed("POST", vpath(`/pairings/${added}/end`), body);
+  const ended = await call("POST", vpath(`/pairings/${added}/end`), { headers, body });
+  check("adding device ends a pairing", ended.status === 200 && ended.json?.reason === "digits", JSON.stringify(ended.json));
+  const stranger = await call("GET", vpath(`/pairings/${added}/join-status`));
+  check("ended pairing 404 to a stranger", stranger.status === 404 && code(stranger) === "not_found", `${stranger.status}`);
+  const told = await call("GET", vpath(`/pairings/${added}/join-status?proof=${msgA}`));
+  check("ended pairing told to the new device", told.json?.status === "ended" && told.json?.reason === "digits", JSON.stringify(told.json));
+
+  const left = await open();
+  await join(left);
+  const guess = await call("POST", vpath(`/pairings/${left}/join/end`), {
+    body: Buffer.from(JSON.stringify({ proof: b64url(randomBytes(33)) })),
+  });
+  check("wrong proof 404", guess.status === 404 && code(guess) === "not_found", `${guess.status}`);
+  const gone = await call("POST", vpath(`/pairings/${left}/join/end`), {
+    body: Buffer.from(JSON.stringify({ proof: msgA })),
+  });
+  check("new device ends a pairing", gone.status === 200 && gone.json?.reason === "stopped", JSON.stringify(gone.json));
+}
+
 // Recovery: a dedicated vault whose enrolment public key is a test
 // key we hold (the server only verifies the enrolment signature), so
 // the full challenge -> enrol -> replay-refused flow runs over HTTP.
