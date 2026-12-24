@@ -540,34 +540,11 @@ impl Writer<'_> {
         // In a file, an equation of several lines among words is written on one: `$$` lines of
         // its own there would split the paragraph (each of a file's lines is one), and the
         // equation read back as words.
-        let mut one_line = b.text.clone();
-        if self.opts.file && b.text.text.chars().count() > 1 {
-            let eqs: Vec<_> = b
-                .text
-                .spans()
-                .filter_map(|(r, m)| {
-                    m.inline
-                        .as_ref()
-                        .and_then(Inline::equation)
-                        .filter(|s| s.contains('\n'))
-                        .map(|s| {
-                            (
-                                r,
-                                s.split('\n')
-                                    .map(str::trim)
-                                    .filter(|l| !l.is_empty())
-                                    .collect::<Vec<_>>()
-                                    .join(" "),
-                            )
-                        })
-                })
-                .collect();
-            for (r, src) in eqs {
-                one_line.update_marks(r, |m| {
-                    m.inline = Some(crate::docxml::to_inline(InlineKind::Equation(src.clone())))
-                })
-            }
-        }
+        let one_line = if self.opts.file && b.text.text.chars().count() > 1 {
+            one_line_equations(&b.text)
+        } else {
+            std::borrow::Cow::Borrowed(&b.text)
+        };
         // A paragraph's and an item's line breaks are written as hard ones, below. (Not where the
         // note's own words hold the NUL that marks them.)
         let breaks = matches!(
@@ -1004,6 +981,8 @@ impl Writer<'_> {
     fn cell_words(&mut self, text: &mut RichText, lines: &mut Vec<String>) {
         if !text.is_empty() {
             let words = std::mem::take(text);
+            // (a cell is one line: `$$` lines of a formula's own would end the table)
+            let words = one_line_equations(&words);
             lines.push(inline(&words, "<br>", &mut |k| self.object_link(k)));
         }
     }
@@ -3640,6 +3619,27 @@ fn indent(s: &str, prefix: &str) -> String {
 /// as a blank line everywhere (Obsidian, Typora, GitHub) written this way.
 pub const BLANK: &str = "&nbsp;";
 
+/// `text` with each formula of several lines written on one.
+fn one_line_equations(text: &RichText) -> std::borrow::Cow<'_, RichText> {
+    let long: Vec<_> = text
+        .spans()
+        .filter_map(|(r, m)| {
+            let src = m.inline.as_ref().and_then(Inline::equation)?;
+            src.contains('\n').then(|| {
+                let lines = src.split('\n').map(str::trim).filter(|l| !l.is_empty());
+                (r, lines.collect::<Vec<_>>().join(" "))
+            })
+        })
+        .collect();
+    let mut text = std::borrow::Cow::Borrowed(text);
+    for (r, src) in long {
+        text.to_mut().update_marks(r, |m| {
+            m.inline = Some(crate::docxml::to_inline(InlineKind::Equation(src.clone())))
+        })
+    }
+    text
+}
+
 /// `s` with its last character as a character reference when it is a space
 /// (a no-break space, a tab): a reader drops the end of a line's spaces, and
 /// a line of only spaces is a blank one.
@@ -5477,6 +5477,19 @@ mod tests {
         assert!(
             md.contains("| a<br>![](pics/a.png)<br>b | said<br>item<br>under<br>deep |"),
             "{md}"
+        );
+    }
+
+    /// A formula of several lines is written on one in a cell too: the table stays a table.
+    #[test]
+    fn a_formula_of_two_lines_stays_in_its_cell() {
+        let doc = crate::docxml::parse(
+            "<title></title><table><tr><td><p>so <latex>a\n  b</latex></p></td><td><p>k</p></td></tr></table>",
+        )
+        .unwrap();
+        assert_eq!(
+            write_file(&doc, "", None),
+            "| so $a b$ | k |\n| --- | --- |\n"
         );
     }
 
