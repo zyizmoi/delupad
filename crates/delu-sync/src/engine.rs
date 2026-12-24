@@ -830,6 +830,9 @@ pub async fn listed_devices(
     Ok(state.roster)
 }
 
+/// The one key that is not a vault's: see `SyncEngine::mark_path`.
+const MARK_NAME_KEY: &str = "folder-mark-name";
+
 fn state_key(vault: delu_crypt::VaultId) -> String {
     format!("state/{vault}")
 }
@@ -1022,13 +1025,18 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         }
     }
 
-    /// The file in the folder that holds [`FolderMark::stamp`]. One per
-    /// device: a folder another tool copies between two devices keeps both
-    /// apart. Under `.delu/library/` it is neither synced nor in git.
-    fn mark_path(&self) -> Result<VaultPath, EngineError> {
-        let device = hex_encode(&self.session.identity.ed_pub());
-        let short = device.get(..16).unwrap_or(&device);
-        VaultPath::new(format!(".delu/library/sync-mark-{short}"))
+    /// The file in the folder that holds [`FolderMark::stamp`], named by a
+    /// random id kept beside this device's records (a new key or identity
+    /// leaves it): a folder another tool copies between two devices keeps
+    /// both marks apart. Under `.delu/library/` it is neither synced nor in
+    /// git. `None` before this device has marked a folder.
+    async fn mark_path(&self) -> Result<Option<VaultPath>, EngineError> {
+        let Some(device) = self.state_store.get(MARK_NAME_KEY).await? else {
+            return Ok(None);
+        };
+        let device = std::str::from_utf8(&device).map_err(|_| EngineError::BadState)?;
+        VaultPath::new(format!(".delu/library/sync-mark-{device}"))
+            .map(Some)
             .map_err(|_| EngineError::BadState)
     }
 
@@ -1040,7 +1048,9 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             return Ok(false);
         }
         let holds = |mark: &[u8]| mark.split(|b| *b == b'\n').any(|line| line == stamp);
-        let path = self.mark_path()?;
+        let Some(path) = self.mark_path().await? else {
+            return Ok(false);
+        };
         match self.vault.read(&path).await {
             Ok(mark) if holds(&mark) => {}
             Ok(_) | Err(PortError::NotFound(_)) => return Ok(false),
@@ -1131,9 +1141,12 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             mark.push_str(&before);
         }
         let bytes = serde_json::to_vec(&state).map_err(|_| EngineError::BadState)?;
-        self.vault
-            .write(&self.mark_path()?, mark.as_bytes())
-            .await?;
+        if self.state_store.get(MARK_NAME_KEY).await?.is_none() {
+            let name = self.token()?;
+            self.state_store.put(MARK_NAME_KEY, name.as_bytes()).await?;
+        }
+        let path = self.mark_path().await?.ok_or(EngineError::BadState)?;
+        self.vault.write(&path, mark.as_bytes()).await?;
         self.state_store
             .put(&state_key(self.session.vault_id), &bytes)
             .await?;

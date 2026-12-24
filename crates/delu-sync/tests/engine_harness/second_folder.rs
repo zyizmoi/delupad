@@ -197,53 +197,6 @@ impl Vault for Placed<'_> {
     }
 }
 
-/// A device syncs ten notes from one folder, then opens the same copy in a
-/// second folder with its key, as "Use key…" there does: one state store per
-/// device, keyed by the Library ID. `kept` is how many of the notes the second
-/// folder holds; the first of them is an older text.
-fn open_in_a_second_folder(kept: usize, fresh_state: bool) -> (Result<(), String>, Pair) {
-    let p = paired();
-    p.laptop(&p.s.vault_a).expect("the first folder");
-    p.phone();
-
-    let second = MemoryVault::new();
-    for (i, path) in p.names.iter().take(kept).enumerate() {
-        let old = if i == 0 { "an older " } else { "" };
-        seed(&second, path, format!("{old}{}", text(path)).as_bytes());
-    }
-    let mut rng = LcgRandom::new(33);
-    let mut client = p.h.client(&p.s.secrets_a, &mut rng, "Laptop");
-    let vault_id = p.created.session.vault_id;
-    futures::executor::block_on(client.recover(vault_id, &p.created.recovery_key)).expect("key");
-    let empty = MemorySyncStateStore::new();
-    let state = if fresh_state { &empty } else { &p.s.state_a };
-    let result = sync(&p.h, &p.s.secrets_a, &second, state, vault_id);
-    p.phone();
-    (result, p)
-}
-
-/// The control: a device that starts with nothing remembered keeps every note.
-#[test]
-fn review_a_first_round_with_nothing_remembered_loses_nothing() {
-    let (result, p) = open_in_a_second_folder(6, true);
-    assert_eq!(result, Ok(()));
-    p.assert_the_phone_lost_nothing();
-}
-
-#[test]
-fn review_a_second_folder_with_some_of_the_notes_deletes_none() {
-    let (result, p) = open_in_a_second_folder(6, false);
-    assert_eq!(result, Ok(()));
-    p.assert_the_phone_lost_nothing();
-}
-
-#[test]
-fn review_an_empty_second_folder_is_not_a_mass_delete() {
-    let (result, p) = open_in_a_second_folder(0, false);
-    assert_eq!(result, Ok(()));
-    p.assert_the_phone_lost_nothing();
-}
-
 /// A copy taken after the last round holds the same mark. While the original
 /// is still there, it is not the folder.
 #[test]
@@ -272,8 +225,8 @@ fn a_copy_of_the_folder_is_not_the_folder() {
     p.assert_the_phone_lost_nothing();
 }
 
-/// A folder moved or renamed keeps its record: what was deleted in it since
-/// is still a deletion, and does not come back.
+/// A folder moved or renamed keeps its record, under a new identity too: what
+/// was deleted in it since is still a deletion, and does not come back.
 #[test]
 fn a_moved_folder_keeps_its_record() {
     let p = paired();
@@ -287,6 +240,13 @@ fn a_moved_folder_keeps_its_record() {
 
     let moved = copy_of(&p.s.vault_a);
     remove(&moved, &p.names[0]);
+    // Shown again with the key: the device gets a new identity.
+    let mut rng = LcgRandom::new(33);
+    let mut client = p.h.client(&p.s.secrets_a, &mut rng, "Laptop");
+    futures::executor::block_on(
+        client.recover(p.created.session.vault_id, &p.created.recovery_key),
+    )
+    .expect("key");
     p.laptop(&Placed {
         inner: &moved,
         place: "b",

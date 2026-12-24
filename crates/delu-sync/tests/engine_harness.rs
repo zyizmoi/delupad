@@ -1920,7 +1920,9 @@ fn unknown_manifest_field_survives_next_publish() {
     delta
         .extra
         .insert("future_field".into(), serde_json::json!({"x": 1}));
-    let m_blob = BlobId::from_bytes([22; 16]);
+    // First of all heads in id order: a merge keeps the unknown fields of that
+    // parent alone.
+    let m_blob = BlobId::from_bytes([0; 16]);
     let m_sealed = delu_crypt::seal(
         &mut seal_rng,
         ea.session().vault_key.as_bytes(),
