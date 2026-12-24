@@ -26,7 +26,10 @@
 //! under the target's `.delu/library/moving/` first, out of every listing; the
 //! target's index names the entries before their files arrive (an entry
 //! without its file is dropped by the next `list`); the files arrive by one
-//! rename; only then does the source let go of them. Whatever is left in
+//! rename that replaces nothing (`vfs::rename_new`); only then does the source
+//! let go of them. From another disk that is a rename to
+//! `.delu/library/leaving/`, where only what still has the copied bytes is
+//! deleted and the rest goes back (`let_go`). Whatever is left in
 //! `.delu/library/moving/` afterwards is a copy the move no longer needs, and the
 //! next move clears it.
 
@@ -73,13 +76,32 @@ fn other_disk(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::CrossesDevices
 }
 
-/// `from` (a file or a folder) copied to `to`, which is not there yet; each file synced.
-fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+/// The SHA-256 of each file of a copy, by its path from what was copied (empty: that file itself).
+type Sums = HashMap<PathBuf, [u8; 32]>;
+
+fn sum(p: &Path) -> std::io::Result<[u8; 32]> {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+    let mut file = crate::vfs::File::open(p)?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut buf)? {
+            0 => return Ok(hasher.finalize().into()),
+            n => hasher.update(&buf[..n]),
+        }
+    }
+}
+
+/// `from` (a file or a folder) copied to `to`, which is not there yet; each file synced, and the
+/// sum of what arrived noted in `sums` under its path `rel`.
+fn copy_tree(from: &Path, to: &Path, rel: &Path, sums: &mut Sums) -> Result<()> {
     if from.fs_is_dir() {
         crate::vfs::create_dir_all(to)?;
         for e in crate::vfs::read_dir(from)? {
             let e = e?;
-            copy_tree(&e.path(), &to.join(e.file_name()))?;
+            let name = e.file_name();
+            copy_tree(&e.path(), &to.join(&name), &rel.join(&name), sums)?;
         }
     } else {
         crate::vfs::copy(from, to)?;
@@ -88,8 +110,106 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
             .write(true)
             .open(to)
             .and_then(|f| crate::store::sync_file(&f, crate::store::Flush::Full))?;
+        sums.insert(rel.to_path_buf(), sum(to)?);
     }
     Ok(())
+}
+
+/// The last step of a move to another disk: the originals leave every listing in one rename, to
+/// `out`, and only a file that still has the bytes that were copied is deleted. What changed, or
+/// was made since the copy, goes back where it was; those paths (from `from`) are returned. What
+/// cannot go back stays in `out`, which nothing clears.
+fn let_go(
+    from: &Path,
+    out: &Path,
+    sums: &Sums,
+    warnings: &mut Vec<String>,
+) -> std::io::Result<Vec<PathBuf>> {
+    if let Some(dir) = out.parent() {
+        crate::vfs::create_dir_all(dir)?;
+    }
+    crate::vfs::rename(from, out)?;
+    crate::store::step("compare");
+    let mut back = vec![];
+    sort_out(from, out, Path::new(""), sums, &mut back, warnings);
+    if let Some(dir) = out.parent() {
+        let _ = crate::vfs::remove_dir(dir);
+    }
+    Ok(back)
+}
+
+/// `let_go` for `at`, which was at `from`/`rel`.
+fn sort_out(
+    from: &Path,
+    at: &Path,
+    rel: &Path,
+    sums: &Sums,
+    back: &mut Vec<PathBuf>,
+    warnings: &mut Vec<String>,
+) {
+    let Ok(found) = at.fs_symlink_metadata() else {
+        return;
+    };
+    if found.is_dir() {
+        for e in crate::vfs::read_dir(at).into_iter().flatten().flatten() {
+            sort_out(
+                from,
+                &e.path(),
+                &rel.join(e.file_name()),
+                sums,
+                back,
+                warnings,
+            );
+        }
+        // Only when nothing stayed in it.
+        let _ = crate::vfs::remove_dir(at);
+        return;
+    }
+    // A link is never followed: what it led to was copied, the link itself holds no words.
+    let copied = if found.file_type().is_symlink() {
+        sums.keys().any(|k| k.starts_with(rel))
+    } else {
+        sums.get(rel)
+            .is_some_and(|s| sum(at).is_ok_and(|now| now == *s))
+    };
+    if copied && crate::vfs::remove_file(at).is_ok() {
+        return;
+    }
+    back.push(rel.to_path_buf());
+    let to = if rel.as_os_str().is_empty() {
+        from.to_path_buf()
+    } else {
+        from.join(rel)
+    };
+    if let Err(e) = put_back(at, &to) {
+        warnings.push(format!(
+            "Moved to the other folder, but a changed file could not be put back and is in {}: {e}",
+            at.display()
+        ));
+    }
+}
+
+/// `at` to `to`, or to a numbered name beside it when another program has made a file there since.
+fn put_back(at: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(dir) = to.parent() {
+        crate::vfs::create_dir_all(dir)?;
+    }
+    let stem = to.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = to
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    let mut dest = to.to_path_buf();
+    let mut n = 1;
+    loop {
+        n += 1;
+        match crate::vfs::rename_new(at, &dest) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => {
+                dest = to.with_file_name(format!("{}{ext}", layout::numbered(&stem, n)));
+            }
+            r => return r,
+        }
+    }
 }
 
 /// `path` written the way `href` was: escaped when it was, its `#…` / `?…` kept (`layout::rebase_link`).
@@ -986,39 +1106,26 @@ impl Store {
         // A copy first when the target is on another disk: in its `.delu/library/moving/`, listed nowhere.
         let (from, dest) = (self.abs(&m.rel), to.abs(&rel));
         let staged = to.moving_dir().join(&token).join(base_name(&rel));
-        let mut same_disk = {
-            #[cfg(test)]
-            let forced = OTHER_DISK.with(|o| o.get());
-            #[cfg(not(test))]
-            let forced = false;
-            !forced
-                && match (crate::vfs::metadata(&from), crate::vfs::metadata(&dst_top)) {
-                    #[cfg(unix)]
-                    (Ok(a), Ok(b)) => {
-                        use std::os::unix::fs::MetadataExt;
-                        a.dev() == b.dev()
-                    }
-                    _ => true,
-                }
+        let mut same_disk = early_same_disk;
+        let mut sums = Sums::new();
+        let taken = || {
+            crate::localized_format!(
+                "已存在同名文件：{}",
+                "A file with this name is already there: {}",
+                rel
+            )
         };
-        let stage = |staged: &Path| -> Result<()> {
+        let mut stage = |staged: &Path| -> Result<()> {
             if let Some(dir) = staged.parent() {
                 crate::vfs::create_dir_all(dir)?;
             }
-            copy_tree(&from, staged)
+            copy_tree(&from, staged, Path::new(""), &mut sums)
         };
         let r = (|| -> Result<()> {
             if let Some(p) = dest.parent() {
                 crate::vfs::create_dir_all(p)?;
             }
-            anyhow::ensure!(
-                dest.fs_symlink_metadata().is_err(),
-                crate::localized_format!(
-                    "已存在同名文件：{}",
-                    "A file with this name is already there: {}",
-                    rel
-                )
-            );
+            anyhow::ensure!(dest.fs_symlink_metadata().is_err(), taken());
             if !same_disk {
                 crate::store::step("copy");
                 stage(&staged)?;
@@ -1035,16 +1142,30 @@ impl Store {
         }
         // The files arrive in one step.
         crate::store::step("arrive");
-        let arrived = die_at(1).and_then(|_| match same_disk {
-            true => match crate::vfs::rename(&from, &dest) {
+        let arrive = |at: &Path| {
+            crate::vfs::rename_new(at, &dest).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => anyhow::anyhow!(taken()),
+                _ => e.into(),
+            })
+        };
+        let arrived = die_at(1).and_then(|_| {
+            if !same_disk {
+                return arrive(&staged);
+            }
+            match crate::vfs::rename_new(&from, &dest) {
                 // Told apart only now (a disk mounted inside another): copied after all.
                 Err(e) if other_disk(&e) => {
                     same_disk = false;
-                    stage(&staged).and_then(|_| Ok(crate::vfs::rename(&staged, &dest)?))
+                    journal.same_disk = false;
+                    write_journal(&src_top, &journal)?;
+                    stage(&staged)?;
+                    arrive(&staged)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    Err(anyhow::anyhow!(taken()))
                 }
                 r => r.map_err(Into::into),
-            },
-            false => crate::vfs::rename(&staged, &dest).map_err(Into::into),
+            }
         });
         if let Err(e) = arrived {
             undo(to);
@@ -1072,47 +1193,89 @@ impl Store {
                 ));
             }
         }
-        // 版本历史 goes along, by id.
-        crate::store::step("history");
-        let history: Vec<&String> = ids
-            .iter()
-            .filter(|k| copy_history(&self.history_base(), &to.history_base(), k))
-            .collect();
-
-        // The source lets go: its entries go (written as a deletion is), its pages
-        // that pointed at what moved point there now.
-        let gone: HashMap<String, Meta> = ids
-            .iter()
-            .filter_map(|k| Some((k.clone(), self.index.remove(k)?)))
-            .collect();
-        self.foreign
-            .retain(|k, _| m.folder.is_none() || !k.starts_with(&prefix));
-        self.keep_emptied(m.parent.clone());
-        for k in &ids {
-            self.parsed.remove(k);
-            self.loaded.borrow_mut().remove(k);
-        }
+        // Another disk: the originals go, but only those that still are what was copied.
+        let mut back = vec![];
         if !same_disk {
             crate::store::step("let go");
-            // The originals out of every listing first (one rename), then removed.
-            let out = self.moving_dir().join(&token);
-            let away = crate::vfs::create_dir_all(&out)
-                .and_then(|_| crate::vfs::rename(&from, out.join(base_name(&m.rel))));
-            match away {
-                Ok(()) => {
-                    let _ = crate::vfs::remove_dir_all(&out);
-                }
+            let out = self.internal().join("leaving").join(&token);
+            match let_go(&from, &out.join(base_name(&m.rel)), &sums, &mut self.warnings) {
+                Ok(went_back) => back = went_back,
                 Err(e) => self.warnings.push(format!(
                     "Moved to the other folder, but the original file could not be removed ({}): {e}",
                     m.rel
                 )),
             }
         }
+        back.sort();
+        // What went back is still this folder's: its entry and those of the folders over it keep
+        // their id and History here, and the copy in the other folder is listed there under a new one.
+        let kept: HashSet<String> = ids
+            .iter()
+            .filter(|k| {
+                let at = self.index[*k].rel.strip_prefix(&prefix).unwrap_or("");
+                back.iter().any(|b| b.starts_with(at))
+            })
+            .cloned()
+            .collect();
+        let stayed: HashSet<String> = back
+            .iter()
+            .map(|b| match b.to_string_lossy().replace('\\', "/") {
+                b if b.is_empty() => m.rel.clone(),
+                b => format!("{prefix}{b}"),
+            })
+            .chain(kept.iter().map(|k| self.index[k].rel.clone()))
+            .collect();
+        if !kept.is_empty() {
+            for k in &kept {
+                if let Some(copy) = to.index.remove(k) {
+                    to.index.insert(uuid::Uuid::new_v4().to_string(), copy);
+                }
+            }
+            derive_tree(&mut to.index);
+            if let Err(e) = to.save_index() {
+                to.warnings.push(format!(
+                    "The other folder's index could not be updated: {e}"
+                ));
+            }
+            // Comments written to what stayed are not to follow it.
+            let theirs: HashSet<&String> = transfers
+                .iter()
+                .filter(|(k, _)| kept.contains(k))
+                .map(|(_, did)| did)
+                .collect();
+            rewrite_records_without(&src_top, |r| r.token == token && theirs.contains(&r.did));
+            transfers.retain(|(k, _)| !kept.contains(k));
+        }
+        // 版本历史 goes along, by id.
+        crate::store::step("history");
+        let history: Vec<&String> = ids
+            .iter()
+            .filter(|k| {
+                !kept.contains(*k) && copy_history(&self.history_base(), &to.history_base(), k)
+            })
+            .collect();
+
+        // The source lets go: its entries go (written as a deletion is), its pages
+        // that pointed at what moved point there now.
+        let gone: HashMap<String, Meta> = ids
+            .iter()
+            .filter(|k| !kept.contains(*k))
+            .filter_map(|k| Some((k.clone(), self.index.remove(k)?)))
+            .collect();
+        self.foreign
+            .retain(|k, _| m.folder.is_none() || !k.starts_with(&prefix) || stayed.contains(k));
+        self.keep_emptied(m.parent.clone());
+        for k in &ids {
+            self.parsed.remove(k);
+        }
+        for k in gone.keys() {
+            self.loaded.borrow_mut().remove(k);
+        }
         for (k, text, mut doc) in staying {
             let dir = parent_rel(&self.index[&k].rel).to_string();
             let mut changed = doc.map_links(&mut |h| {
                 let target = layout::link_path(&dir, h)?;
-                let r = moved(&target)?;
+                let r = moved(&target).filter(|_| !stayed.contains(&target))?;
                 crate::paths::portable(&dst_top.join(r), &src_top.join(&dir))
                     .map(|p| written_like(h, p))
                     .filter(|n| n != h)
@@ -1120,7 +1283,9 @@ impl Store {
             // Pictures it kept in the moved folder (a DocxXML page names them from the top): where they are now.
             doc.map_sources(|src| {
                 let at = Path::new(src);
-                let r = crate::paths::portable_in(at, &src_top).and_then(|rel| moved(&rel))?;
+                let r = crate::paths::portable_in(at, &src_top)
+                    .filter(|rel| !stayed.contains(rel))
+                    .and_then(|rel| moved(&rel))?;
                 changed = true;
                 Some(dst_top.join(r).to_string_lossy().into_owned())
             });
@@ -1197,8 +1362,9 @@ impl Store {
         for q in [self.history_base(), to.history_base()] {
             crate::versions::fit_budget(&q, crate::time::now_ms());
         }
-        if self.file_changes.iter().any(|w| w.strong_count() > 0)
-            || to.file_changes.iter().any(|w| w.strong_count() > 0)
+        if kept.is_empty()
+            && (self.file_changes.iter().any(|w| w.strong_count() > 0)
+                || to.file_changes.iter().any(|w| w.strong_count() > 0))
         {
             // The move as one change of `id`'s place; what is inside a moved folder stays where it is in it.
             let before = gone.get(id).and_then(|g| {
@@ -1219,6 +1385,19 @@ impl Store {
                 });
                 to.record_file_change(&k, before);
             }
+        }
+        if let Some(first) = back.first() {
+            let at = if first.as_os_str().is_empty() {
+                Path::new(&m.rel)
+            } else {
+                first.as_path()
+            };
+            anyhow::bail!(crate::localized_format!(
+                "“{}”在移动时有改动，较新的版本仍在“{}”。",
+                "“{}” changed while it was moving. The newer version is still in {}.",
+                at.file_stem().unwrap_or_default().to_string_lossy(),
+                src_top.file_name().unwrap_or_default().to_string_lossy()
+            ));
         }
         Ok(())
     }
