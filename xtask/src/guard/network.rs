@@ -139,7 +139,8 @@ fn hosts_in(text: &str, url: &Regex) -> Vec<String> {
             } else {
                 u.split(':').next().unwrap_or("").to_string()
             };
-            if !host.is_empty() && !host.starts_with(['{', '$', '%']) {
+            // A sentence that ends in "https://." names no host.
+            if host.contains(|c: char| c != '.') && !host.starts_with(['{', '$', '%']) {
                 hosts.push(host.to_lowercase());
             }
         }
@@ -168,6 +169,7 @@ mod tests {
         assert_eq!(hosts(r#"bind("http://[::1]:8080/")"#), ["[::1]"]);
         assert!(hosts(r#"format!("https://{host}/x")"#).is_empty());
         assert!(hosts("// see https://docs.example.com/").is_empty());
+        assert!(hosts(r#""The address must start with https://.""#).is_empty());
     }
 
     #[test]

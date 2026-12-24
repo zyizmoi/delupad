@@ -109,9 +109,35 @@ pub struct ChangeEntry {
     pub kind: u8,
 }
 
+/// Why one of its two sides ended a pairing session. Nothing but the words a
+/// screen says hangs on it: no route gives out a key because of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PairingEnd {
+    /// The digits typed on the new device did not match.
+    Digits,
+    /// The adding device did not add the new one.
+    Refused,
+    /// The new device stopped waiting.
+    Stopped,
+}
+
+impl PairingEnd {
+    /// The word the wire carries.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            PairingEnd::Digits => "digits",
+            PairingEnd::Refused => "refused",
+            PairingEnd::Stopped => "stopped",
+        }
+    }
+}
+
 /// Pairing session state machine (§7.2): open, manual-PAKE message in,
 /// joiner sealed in, approved (wrap waiting to be collected once), then
-/// the record is deleted.
+/// the record is deleted. Before approval either side may end it; an ended
+/// session is kept until it expires, so the other side can be told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PairingState {
@@ -123,6 +149,8 @@ pub enum PairingState {
     Joined,
     /// The approver's sealed wrap is stored for one collection.
     Approved,
+    /// One side ended it; it takes no more messages.
+    Ended(PairingEnd),
 }
 
 /// A pairing session as stored server-side. The server never sees the

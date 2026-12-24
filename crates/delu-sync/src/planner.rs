@@ -137,10 +137,10 @@ fn same(a: Option<&FileState>, b: Option<&FileState>) -> bool {
     }
 }
 
-fn free_copy_name(path: &str, names: &PlannerNames<'_>, taken: &BTreeSet<&str>) -> String {
+fn free_copy_name(path: &str, names: &PlannerNames<'_>, taken: &dyn Fn(&str) -> bool) -> String {
     let mut name = conflict_copy_name(path, names.their_device, names.date);
     let mut n = 2;
-    while taken.contains(name.as_str()) {
+    while taken(&name) {
         name = conflict_copy_name(path, &format!("{} {n}", names.their_device), names.date);
         n += 1;
     }
@@ -161,6 +161,19 @@ pub fn plan_paths(
     theirs: &FileStates,
     names: &PlannerNames<'_>,
     loader: &dyn TextLoader,
+) -> Result<Vec<PathPlan>, PlannerError> {
+    plan_some_paths(base, ours, theirs, names, loader, &|_| false)
+}
+
+/// [`plan_paths`] for some of a library's paths: `taken` says whether the
+/// library has a file of that name, which no conflict copy may take.
+pub(crate) fn plan_some_paths(
+    base: &FileStates,
+    ours: &FileStates,
+    theirs: &FileStates,
+    names: &PlannerNames<'_>,
+    loader: &dyn TextLoader,
+    taken: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<PathPlan>, PlannerError> {
     let all: BTreeSet<&str> = base
         .keys()
@@ -202,11 +215,7 @@ pub fn plan_paths(
             });
             continue;
         };
-        let taken: BTreeSet<&str> = all
-            .iter()
-            .copied()
-            .chain(new_copies.iter().map(String::as_str))
-            .collect();
+        let taken = |name: &str| all.contains(name) || new_copies.contains(name) || taken(name);
         let strategy = classify(path);
         // Text is loaded only now, only for paths both sides changed.
         let ours_text = loader.text(Side::Ours, path);
@@ -300,7 +309,7 @@ fn note_plan(
     base: Option<String>,
     (ours_s, theirs_s): (&str, &str),
     names: &PlannerNames<'_>,
-    taken: &BTreeSet<&str>,
+    taken: &dyn Fn(&str) -> bool,
 ) -> PathPlan {
     if base.is_none() && (is_clashed(ours_s) || is_clashed(theirs_s)) {
         clashed_plan(path, ours_s, theirs_s, names, taken)
@@ -334,7 +343,7 @@ fn clashed_plan(
     ours_s: &str,
     theirs_s: &str,
     names: &PlannerNames<'_>,
-    taken: &BTreeSet<&str>,
+    taken: &dyn Fn(&str) -> bool,
 ) -> PathPlan {
     let (action, conflict) = if holds(theirs_s, ours_s) {
         (PlannedAction::TakeTheirs, None)

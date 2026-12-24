@@ -119,6 +119,8 @@ pub struct TextField {
     reversed: bool,
     marked: Option<Range<usize>>,
     placeholder: SharedString,
+    /// What a screen reader calls the field, where its placeholder is not its name.
+    pub name: Option<SharedString>,
     cache: SharedLayoutCache,
     id: BlockId,
     pub size: f32,
@@ -282,6 +284,7 @@ impl TextField {
             reversed: false,
             marked: None,
             placeholder: placeholder.into(),
+            name: None,
             cache: Default::default(),
             id: BlockId(NEXT_ID.fetch_add(1, Ordering::Relaxed)),
             // macOS's control text: 13pt.
@@ -1243,17 +1246,18 @@ impl Render for TextField {
                 if self.told_when_focused && !self.focus.is_focused(window) {
                     d.a11y_bare()
                 } else if self.masked {
-                    d.role(Role::PasswordInput)
-                        .aria_label(if self.text.is_empty() {
-                            self.placeholder.clone()
-                        } else {
-                            SharedString::from("Key entered")
-                        })
+                    d.role(Role::PasswordInput).aria_label(
+                        match (&self.name, self.text.is_empty()) {
+                            (Some(name), true) => name.clone(),
+                            (Some(name), false) => format!("{name}, entered").into(),
+                            (None, true) => self.placeholder.clone(),
+                            (None, false) => SharedString::from("Key entered"),
+                        },
+                    )
                 } else {
+                    let name = self.name.as_ref().unwrap_or(&self.placeholder);
                     d.role(Role::TextInput)
-                        .when(!self.placeholder.is_empty(), |d| {
-                            d.aria_label(self.placeholder.clone())
-                        })
+                        .when(!name.is_empty(), |d| d.aria_label(name.clone()))
                         .aria_value(self.text.clone())
                 }
             })

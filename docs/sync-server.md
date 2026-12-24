@@ -74,9 +74,9 @@ DELU_SYNC_ORIGIN=https://sync.example.com DELU_SYNC_TRUSTED_PROXY=127.0.0.1 \
 
 In a build where Delu Sync is on, open Settings, then Sync:
 
-1. In **Delu Sync server**, type the address the server printed.
-2. Under **Advanced**, add the **Creation secret**. Show it with `cat delu-sync-data/creation-secret`. You need it only to start a new library. The app asks the server whether it needs one as soon as you have typed the address, and again before it makes a recovery key.
-3. Press **Turn on Delu Sync**.
+1. Press **Set up…**, type the address the server printed, then press **Next**.
+2. If the server asks for its **setup password**, show it with `cat delu-sync-data/creation-secret`. You need it only to start a new library.
+3. Read what the server gets, keep the recovery key, tick the box and press **Turn on sync**.
 
 ## Remove a device
 
@@ -231,7 +231,7 @@ If a device says syncing stopped because the server sent a change that can't be 
 
 ## Start over
 
-**Start over…** deletes the synced copy on the server and makes a new one from the notes on the device you press it on. It does not need the server's owner, unless the server asks for a creation secret to make the new copy and this device has none saved: add it under **Advanced**.
+**Start over…** deletes the synced copy on the server and makes a new one from the notes on the device you press it on. It does not need the server's owner, unless the server asks for its setup password to make the new copy and this device has none saved: type it in the same sheet.
 
 - Nothing is deleted until you have kept the new recovery key and pressed **Finish**. The old recovery key stops working.
 - Your notes stay on every device. Read-only share links are kept apart and go on working.
