@@ -191,7 +191,11 @@ fn a_restored_version_stays_in_its_folder(cx: &mut TestAppContext) {
     type_at_end(&ws, cx, " kept");
     save(&ws, cx);
     ws.update(cx, |w, _| {
-        assert!(w.store.save_version_now(b.id()).expect("a version"));
+        assert!(
+            w.store
+                .save_version_now(&w.store.key(b.id()))
+                .expect("a version")
+        );
     });
     type_at_end(&ws, cx, " later");
     save(&ws, cx);

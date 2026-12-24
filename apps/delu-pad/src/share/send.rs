@@ -309,10 +309,10 @@ impl Workspace {
             return None;
         }
         let store = self.store.at(&entry.key());
-        match store.cached_note_id(&entry.id) {
+        match store.cached_note_id(&store.key(&entry.id)) {
             Some(id) => id,
             None => store
-                .file_path(&entry.id)
+                .file_path(&store.key(&entry.id))
                 .and_then(|p| delu_doc::vfs::read_to_string(p).ok())
                 .and_then(|text| delu_md::identity_note_id(&text)),
         }
@@ -341,7 +341,7 @@ impl Workspace {
     /// The list's own reading picks them out, so a send does not look at every file.
     fn share_candidates(&self, note: &str, library: &str) -> Vec<&Entry> {
         let all = self.entries.iter().filter(|e| {
-            self.store.at(&e.key()).may_carry_note_id(&e.id, note)
+            self.store.may_carry_note_id(&e.key(), note)
                 && self.share_note_of(e).as_deref() == Some(note)
         });
         if library.is_empty() {
@@ -363,17 +363,17 @@ impl Workspace {
         for entry in self.share_candidates(note, library) {
             // A folder inside another one shows the same file twice.
             let store = self.store.at(&entry.key());
-            let twice = found
-                .iter()
-                .any(|f| self.store.at(&f.key()).same_note(&f.id, &store, &entry.id));
+            let twice = found.iter().any(|f| {
+                self.store
+                    .same_note(&self.store.at(&f.key()).key(&f.id), &store.key(&entry.id))
+            });
             if !twice {
                 found.push(entry);
             }
         }
         let name = |e: &Entry| {
             self.store
-                .at(&e.key())
-                .file_path(&e.id)
+                .file_path(&e.key())
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                 .unwrap_or_else(|| e.title.clone())
         };
@@ -387,7 +387,7 @@ impl Workspace {
     }
 
     fn share_stamp(&self, key: &EntryKey) -> Option<Stamp> {
-        let path = self.store.at(key).file_path(key.id())?;
+        let path = self.store.file_path(&key)?;
         Some(stamp(path)).filter(|(_, seen)| seen.is_some())
     }
 
@@ -403,11 +403,11 @@ impl Workspace {
         let stamp = self.share_stamp(entry).ok_or(Wait::Unreadable)?;
         let store = self.store.at(entry);
         // A file still only in the cloud is not fetched for this.
-        if store.cloud_only(entry.id()).is_some() {
+        if store.cloud_only(&store.key(entry.id())).is_some() {
             return Err(Wait::Unreadable);
         }
         let (text, doc) = store
-            .load_with_text(entry.id())
+            .load_with_text(&store.key(entry.id()))
             .map_err(|_| Wait::Unreadable)?;
         // What was read says which note it is: the list's word for it goes by time and size.
         if note.is_some_and(|note| delu_md::identity_note_id(&text).as_deref() != Some(note)) {
@@ -549,7 +549,7 @@ impl Workspace {
         book.live()
             .find(|k| self.share_is_file(k, key))
             .or_else(|| {
-                let note = self.store.at(key).cached_note_id(key.id())??;
+                let note = self.store.cached_note_id(&key)??;
                 book.live()
                     .find(|k| k.shared.note == note && self.share_reaches(k, key.folder()))
             })
@@ -566,13 +566,7 @@ impl Workspace {
         });
         waiting.any(|k| {
             self.share_is_file(k, key)
-                || (self
-                    .store
-                    .at(key)
-                    .cached_note_id(key.id())
-                    .flatten()
-                    .as_ref()
-                    == Some(&k.shared.note)
+                || (self.store.cached_note_id(&key).flatten().as_ref() == Some(&k.shared.note)
                     && self.share_reaches(k, key.folder()))
         })
     }
@@ -737,7 +731,7 @@ impl Workspace {
         let dirs: Vec<PathBuf> = going
             .iter()
             .filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some()))
-            .filter_map(|k| self.store.at(k).folder_dir(Some(k.id())))
+            .filter_map(|k| self.store.folder_dir(Some(&k)))
             .collect();
         let goes = |entry: &Entry| {
             let key = entry.key();
@@ -745,9 +739,9 @@ impl Workspace {
             going.contains(&key)
                 || going
                     .iter()
-                    .any(|g| self.store.at(g).same_note(g.id(), &store, &entry.id))
+                    .any(|g| self.store.same_note(&g, &store.key(&entry.id)))
                 || store
-                    .file_path(&entry.id)
+                    .file_path(&store.key(&entry.id))
                     .is_some_and(|p| dirs.iter().any(|d| p.starts_with(d)))
         };
         links
@@ -818,7 +812,7 @@ impl Workspace {
         if self.share_note_of(found).is_some() {
             return None;
         }
-        let Some(path) = self.store.at(entry).file_path(entry.id()) else {
+        let Some(path) = self.store.file_path(&entry) else {
             return Some(NO_LINE);
         };
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
@@ -917,8 +911,7 @@ impl Workspace {
         }
         let id = crate::delu_reader::clock::UlidIds.new_id();
         self.store
-            .at(entry)
-            .with(Some(entry.id()), |s| s.set_note_id(entry.id(), Some(&id)))
+            .with(Some(&entry), |s| s.set_note_id(entry.id(), Some(&id)))
             .is_ok_and(|changed| changed)
             .then_some(id)
     }
@@ -947,7 +940,7 @@ impl Workspace {
         }
         // Said before the id line goes into the note, so that it stays as it is.
         let at = self.store.at(&entry);
-        if at.load(entry.id()).is_ok_and(|doc| is_empty(&doc)) {
+        if at.load(&at.key(entry.id())).is_ok_and(|doc| is_empty(&doc)) {
             return self.share_make_failed(&entry, EMPTY, cx);
         }
         let Some(note) = self.share_note_id(&entry) else {

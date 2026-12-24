@@ -355,7 +355,9 @@ impl Workspace {
         {
             e.meta.reading = reading;
         }
-        let _ = self.store.update_meta(&id, |m| m.reading = reading);
+        let _ = self
+            .store
+            .update_meta(&self.store.key(&id), |m| m.reading = reading);
         if let Some(ed) = &self.editor {
             ed.update(cx, |e, cx| e.set_read_only(reading, cx));
             {
@@ -387,7 +389,9 @@ impl Workspace {
         {
             e.meta.info = info;
         }
-        let _ = self.store.update_meta(&id, |m| m.info = info);
+        let _ = self
+            .store
+            .update_meta(&self.store.key(&id), |m| m.info = info);
     }
 
     /// The 快捷键 drawer to the right of the page, below the top bar: shadcn's `Sheet` (side

@@ -2122,7 +2122,9 @@ fn a_check_that_lands_after_an_edit_writes_nothing_to_another_note(cx: &mut Test
         note_id(&ws, cx, "Untitled 5.md"),
         note_id(&ws, cx, "Stop making cities build parking.md"),
     );
-    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let b_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_b)).expect("B's file")
+    });
     let b_before = std::fs::read(&b_path).expect("B's bytes");
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
@@ -2179,8 +2181,12 @@ fn a_check_that_lands_after_a_rename_writes_nothing_to_another_note(cx: &mut Tes
         note_id(&ws, cx, "Untitled 5.md"),
         note_id(&ws, cx, "Stop making cities build parking.md"),
     );
-    let a_old = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's file"));
-    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let a_old = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_a)).expect("A's file")
+    });
+    let b_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_b)).expect("B's file")
+    });
     let b_before = std::fs::read(&b_path).expect("B's bytes");
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
@@ -2204,7 +2210,11 @@ fn a_check_that_lands_after_a_rename_writes_nothing_to_another_note(cx: &mut Tes
         cx.run_until_parked();
     }
     settle_reader(&ws, cx);
-    let a_new = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's new file"));
+    let a_new = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id_a))
+            .expect("A's new file")
+    });
     assert_ne!(a_new, a_old, "the note moved to its new name");
     assert!(a_new.exists(), "the renamed note is on disk");
     assert!(!a_old.exists(), "nothing was made again under the old name");
@@ -2251,8 +2261,12 @@ fn a_check_that_lands_after_a_move_writes_nothing_to_another_note(cx: &mut TestA
             .map(|e| e.id.clone())
             .expect("the folder is listed")
     });
-    let a_old = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's file"));
-    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let a_old = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_a)).expect("A's file")
+    });
+    let b_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_b)).expect("B's file")
+    });
     let b_before = std::fs::read(&b_path).expect("B's bytes");
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
@@ -2306,8 +2320,12 @@ fn a_check_that_lands_after_a_delete_writes_nothing_to_another_note(cx: &mut Tes
         note_id(&ws, cx, "Untitled 5.md"),
         note_id(&ws, cx, "Stop making cities build parking.md"),
     );
-    let a_path = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's file"));
-    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let a_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_a)).expect("A's file")
+    });
+    let b_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_b)).expect("B's file")
+    });
     let b_before = std::fs::read(&b_path).expect("B's bytes");
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();

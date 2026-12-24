@@ -39,9 +39,13 @@ fn type_more(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str, syn
 fn versions_texts(ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str) -> Vec<String> {
     ws.read_with(cx, |w, _| {
         w.store
-            .versions(id)
+            .versions(&w.store.key(id))
             .iter()
-            .map(|v| w.store.version_text(id, &v.name).unwrap_or_default())
+            .map(|v| {
+                w.store
+                    .version_text(&w.store.key(id), &v.name)
+                    .unwrap_or_default()
+            })
             .collect()
     })
 }
@@ -59,7 +63,11 @@ fn a_refused_background_save_merges_and_undoes(cx: &mut TestAppContext) {
     let id = ws
         .read_with(cx, |w, _| w.current.clone())
         .expect("the note is open");
-    let path = ws.read_with(cx, |w, _| w.store.file_path(&id).expect("the note's file"));
+    let path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id))
+            .expect("the note's file")
+    });
     // A first save inside this session, so the library has already
     // snapshotted and written this note (`written` set) when the
     // outside change arrives.
@@ -80,7 +88,7 @@ fn a_refused_background_save_merges_and_undoes(cx: &mut TestAppContext) {
             .doc
             .clone();
         w.store
-            .with(Some(&id), |s| s.editor_text(&id, &doc))
+            .with(Some(&w.store.key(&id)), |s| s.editor_text(&id, &doc))
             .expect("editor text")
     });
     ws.update_in(cx, |w, _window, cx| w.autosave(cx));
@@ -122,7 +130,11 @@ async fn a_typing_peer_window_gets_the_merge_instead_of_overwriting_it(cx: &mut 
     let id = a
         .read_with(cx, |w, _| w.current.clone())
         .expect("the note is open");
-    let path = a.read_with(cx, |w, _| w.store.file_path(&id).expect("the note's file"));
+    let path = a.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id))
+            .expect("the note's file")
+    });
     let b = cx
         .update(|_window, app| {
             app.open_window(gpui::WindowOptions::default(), |window, app| {
@@ -186,7 +198,11 @@ fn a_save_that_cannot_merge_falls_back_to_the_save_failed_dialog(cx: &mut TestAp
     let id = ws
         .read_with(cx, |w, _| w.current.clone())
         .expect("the note is open");
-    let path = ws.read_with(cx, |w, _| w.store.file_path(&id).expect("the note's file"));
+    let path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id))
+            .expect("the note's file")
+    });
     type_more(&ws, cx, "AAA", false);
     ws.update(cx, |w, cx| assert!(w.flush(cx)));
     std::fs::remove_file(&path).expect("removed by another program");

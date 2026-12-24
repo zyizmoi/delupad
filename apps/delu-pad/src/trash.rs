@@ -1040,7 +1040,7 @@ impl Workspace {
             return;
         }
         let file_before = self.store.track_file_changes();
-        match self.store.at(row).restore(row.id()) {
+        match self.store.restore(&row) {
             Ok(moved) => {
                 let t = crate::design::Toast::new(
                     crate::ui::ToastKind::Success,
@@ -1431,7 +1431,7 @@ impl Workspace {
                     let body = if m > 0 { crate::localized_count!(m, "包括其中的 {} 篇文档。删除的内容将进入回收站，{} 天后自动彻底删除", "This includes the {} note inside. Moved to Trash, then deleted for good after {} days.", "This includes the {} notes inside. Moved to Trash, then deleted for good after {} days.", m, days) }
                     else { crate::localized_format!("删除的内容将进入回收站，{} 天后自动彻底删除", "Moved to Trash, then deleted for good after {} days.", days) };
                     // A folder that is (or holds) a top-level folder of its own (workspaces.md 2.6): it leaves the sidebar too.
-                    let dirs: Vec<std::path::PathBuf> = rows.iter().filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some())).filter_map(|k| self.store.at(k).folder_dir(Some(k.id()))).collect();
+                    let dirs: Vec<std::path::PathBuf> = rows.iter().filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some())).filter_map(|k| self.store.folder_dir(Some(&k))).collect();
                     // Said first: it is the part that Undo does not bring back.
                     let body = match links {
                         0 => body,

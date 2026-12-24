@@ -60,7 +60,7 @@ pub(super) fn step(
             let path = ws
                 .current
                 .as_ref()
-                .and_then(|id| ws.store.file_path(id))
+                .and_then(|id| ws.store.file_path(&ws.store.key(id)))
                 .unwrap();
             assert_eq!(
                 path.canonicalize().unwrap(),

@@ -493,7 +493,7 @@ impl Workspace {
                             .on_hover(set_sub(false))
                             .on_click(cx.listener(move |w, _, _, cx| {
                                 w.row_menu = None;
-                                if let Some(path) = w.store.at(&path).file_path(path.id()) {
+                                if let Some(path) = w.store.file_path(&path) {
                                     cx.reveal_path(&path);
                                 }
                                 cx.notify();

@@ -1481,7 +1481,7 @@ impl Workspace {
         (self.entries.generation(), held_generation())
     }
 
-    /// Before `store.touch(id)`: under 最近访问时间 the item keeps sorting by its visit until now.
+    /// Before `store.touch(&store.key(id))`: under 最近访问时间 the item keeps sorting by its visit until now.
     pub(crate) fn hold_visit(&self, id: &str) {
         if self.folder_page.sort != PageSort::Visited {
             return;
@@ -1685,13 +1685,13 @@ impl Workspace {
         let doc = {
             let _s = crate::devtools::span("thumb-load");
             match e.note.as_deref() {
-                Some(note) => self.store.at(&EntryKey::new(&e.top, note)).load(note),
-                None => store.load(&e.id),
+                Some(note) => self.store.load(&EntryKey::new(&e.top, note)),
+                None => store.load(&store.key(&e.id)),
             }
         };
         let loaded = doc.as_ref().map(|doc| {
             let numbers = crate::editor::equation_numbers(doc);
-            let library = store.library_of(&e.id);
+            let library = store.library_of(&store.key(&e.id));
             thumb_blocks(&library, &doc.blocks, &mut budget, 0, &numbers, &mut eqnos)
         });
         let read = loaded.is_ok();

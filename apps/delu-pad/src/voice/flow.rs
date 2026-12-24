@@ -386,7 +386,7 @@ impl Workspace {
             {
                 continue;
             }
-            let Some(path) = self.store.file_path(&e.id) else {
+            let Some(path) = self.store.file_path(&self.store.key(&e.id)) else {
                 continue;
             };
             out.push(Candidate {
@@ -638,7 +638,7 @@ impl Workspace {
         };
         let Some(path) = self
             .entry_of(key.as_str())
-            .and_then(|id| self.store.file_path(&id))
+            .and_then(|id| self.store.file_path(&self.store.key(&id)))
         else {
             return;
         };
@@ -792,7 +792,7 @@ impl Workspace {
         let Some(id) = self.entry_of(rel) else {
             return self.voice_fail("That note is no longer in the library.", cx);
         };
-        let Some(path) = self.store.file_path(&id) else {
+        let Some(path) = self.store.file_path(&self.store.key(&id)) else {
             return self.voice_fail("That note cannot be written to.", cx);
         };
         if self.current.as_deref() == Some(id.as_str()) && !self.flush(cx) {
@@ -942,7 +942,7 @@ impl Workspace {
         let Some(id) = self.entry_of(rel) else {
             return self.voice_fail("Inbox is no longer in the library.", cx);
         };
-        let Some(path) = self.store.file_path(&id) else {
+        let Some(path) = self.store.file_path(&self.store.key(&id)) else {
             return self.voice_fail("Inbox cannot be written to.", cx);
         };
         if self.current.as_deref() == Some(id.as_str()) && !self.flush(cx) {
@@ -1122,7 +1122,7 @@ impl Workspace {
         let Some(undo) = self.voice.undo.take() else {
             return;
         };
-        let Some(path) = self.store.file_path(&undo.id) else {
+        let Some(path) = self.store.file_path(&self.store.key(&undo.id)) else {
             return self.voice_trouble_toast("That note is no longer there, so I left it.", cx);
         };
         // The file is what the filing changed, so the file decides. A pending editor save is

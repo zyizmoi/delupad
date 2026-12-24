@@ -68,11 +68,11 @@ impl Workspace {
             modified: meta.modified,
             words: word_count(&text),
             chars: char_count(&text),
-            size: self.store.size_of(&id, doc),
+            size: self.store.size_of(&self.store.key(&id), doc),
             path: self
                 .store
-                .file_path(&id)
-                .or_else(|| self.store.local_path(&id)),
+                .file_path(&self.store.key(&id))
+                .or_else(|| self.store.local_path(&self.store.key(&id))),
             shown: self.shown_path(&id, crate::local_folders::paths_readable()),
             local: meta.local(),
             place: self
@@ -80,11 +80,11 @@ impl Workspace {
                 .map(|e| self.folder_name(&e.top))
                 .unwrap_or_default(),
         };
-        let props = properties(&self.store.front_matter_of(&id));
+        let props = properties(&self.store.front_matter_of(&self.store.key(&id)));
         // The same version list the history drawer shows; its line counts wait for History.
         let versions = self
             .store
-            .versions(&id)
+            .versions(&self.store.key(&id))
             .into_iter()
             .map(|v| NoteVersion {
                 name: v.name,
@@ -140,7 +140,7 @@ impl Workspace {
             .map(|(i, name)| {
                 let older = names.get(i + 1)?;
                 self.store
-                    .version_diff(&id, name, Some(older))
+                    .version_diff(&self.store.key(&id), name, Some(older))
                     .ok()
                     .map(|lines| delu_doc::diff::counts(&lines))
             })

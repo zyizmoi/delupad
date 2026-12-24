@@ -864,7 +864,7 @@ impl Workspace {
             .iter()
             .filter(|e| e.meta.folder.is_none())
             .filter_map(|e| {
-                let p = self.store.at(&e.key()).file_path(&e.id)?;
+                let p = self.store.file_path(&e.key())?;
                 let rel = p.strip_prefix(&root).ok()?;
                 let key =
                     delu_graph::NoteKey::new(rel.to_string_lossy().replace('\\', "/")).ok()?;

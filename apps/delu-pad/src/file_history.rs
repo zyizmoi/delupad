@@ -375,7 +375,7 @@ impl Workspace {
                 continue;
             };
             e.meta.pin_order = key.clone();
-            if let Err(err) = self.store.set_pin(id, Some(key.clone())) {
+            if let Err(err) = self.store.set_pin(&self.store.key(id), Some(key.clone())) {
                 result = Err(err);
             }
         }
@@ -549,7 +549,7 @@ impl Workspace {
             {
                 return Some(after.title.clone());
             }
-            match self.store.at(&row).load(&c.id) {
+            match self.store.load(&row) {
                 Ok(doc) if !note_has_writing(&doc, &after.title) => None,
                 // A page that will not read is kept too: nothing proves it is the empty one made.
                 Ok(_) | Err(_) => Some(after.title.clone()),
@@ -901,7 +901,7 @@ impl Workspace {
                     if let Some(entry) = w.entry_at(&open) {
                         if w.editor.is_some() {
                             let title = entry.title.clone();
-                            let _ = w.store.accept_file_title(&id, &title);
+                            let _ = w.store.accept_file_title(&w.store.key(&id), &title);
                             w.take_file_title(&title, cx);
                         }
                     } else {

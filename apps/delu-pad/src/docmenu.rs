@@ -230,7 +230,7 @@ impl Workspace {
         {
             e.meta.width = width;
         }
-        if self.store.set_width(&id, width).is_err() {
+        if self.store.set_width(&self.store.key(&id), width).is_err() {
             self.show_toast_kind(
                 crate::ui::ToastKind::Error,
                 crate::settings::tr("无法保存页面宽度", "Could not save the page width"),
@@ -296,7 +296,7 @@ impl Workspace {
             self.flush(cx);
             return self.editor.as_ref().map(|ed| ed.read(cx).core.doc.clone());
         }
-        self.store.at(row).load(row.id()).ok()
+        self.store.load(&row).ok()
     }
 
     /// 创建副本: "<标题> 副本", opened once it is written.
@@ -356,13 +356,13 @@ impl Workspace {
             return;
         }
         let losses = if !markdown {
-            if store.front_matter_of(id).trim().is_empty() {
+            if store.front_matter_of(&store.key(id)).trim().is_empty() {
                 vec![]
             } else {
                 vec![crate::markdown::Loss::FrontMatter]
             }
         } else {
-            match store.load(id) {
+            match store.load(&store.key(id)) {
                 Ok(doc) => crate::markdown::losses(&doc),
                 Err(e) => return self.convert_failed(&e, cx),
             }
@@ -407,7 +407,7 @@ impl Workspace {
         if open {
             self.reader_submit_editing(cx);
         }
-        if let Err(e) = self.store.at(row).convert(id, markdown) {
+        if let Err(e) = self.store.convert(&self.store.at(row).key(id), markdown) {
             return self.convert_failed(&e, cx);
         }
         if open {
@@ -647,7 +647,7 @@ impl Workspace {
         }
         let out = self
             .store
-            .with(Some(&id), |s| {
+            .with(Some(&self.store.key(&id)), |s| {
                 let Some(disk) = s.markdown_text(&id) else {
                     return Ok(None);
                 };

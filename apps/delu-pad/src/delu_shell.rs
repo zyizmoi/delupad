@@ -3700,7 +3700,7 @@ impl Workspace {
             return;
         };
         let props = Props {
-            chips: chips(&self.store.front_matter_of(&id)),
+            chips: chips(&self.store.front_matter_of(&self.store.key(&id))),
             edited: self
                 .row_at(&id)
                 .and_then(|i| self.entries.get(i))

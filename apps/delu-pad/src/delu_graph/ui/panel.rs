@@ -1863,10 +1863,9 @@ impl Workspace {
             if linker == id {
                 continue;
             }
-            let Ok(doc) = self
-                .store
-                .with(Some(&linker), |s| s.load_for_edit(&linker, true))
-            else {
+            let Ok(doc) = self.store.with(Some(&self.store.key(&linker)), |s| {
+                s.load_for_edit(&linker, true)
+            }) else {
                 continue;
             };
             let mut lines: Vec<crate::model::DocLink> = Vec::new();

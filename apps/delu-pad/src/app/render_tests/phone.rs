@@ -3531,7 +3531,7 @@ fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the first version saves"),
             "the first version is written"
         );
@@ -3544,12 +3544,12 @@ fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the second version saves"),
             "the edited text is a second version"
         );
     });
-    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)));
     assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
     let older = versions[1].name.clone();
     cx.update(|window, cx| {
@@ -3634,15 +3634,23 @@ fn a_touch_drag_on_the_track_moves_the_thumb(cx: &mut TestAppContext) {
         .expect("the note is open");
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, _| {
-        assert!(w.store.save_version_now(&id).expect("v1 saves"));
+        assert!(
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("v1 saves")
+        );
     });
     cx.simulate_input(" beta");
     cx.run_until_parked();
     ws.update(cx, |w, cx| w.flush(cx));
     ws.update(cx, |w, _| {
-        assert!(w.store.save_version_now(&id).expect("v2 saves"));
+        assert!(
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("v2 saves")
+        );
     });
-    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)));
     assert_eq!(versions.len(), 2, "two versions: {versions:?}");
     let older = versions[1].name.clone();
     cx.update(|window, cx| {

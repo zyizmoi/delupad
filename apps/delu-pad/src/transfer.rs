@@ -860,13 +860,13 @@ impl Workspace {
         // A Markdown note leaves as the text of its own file; a DocxXML page (no Markdown source)
         // goes through the converter, its title a heading.
         let note = store
-            .with(Some(&id), |s| Ok(s.markdown_text(&id)))
+            .with(Some(&store.key(&id)), |s| Ok(s.markdown_text(&id)))
             .ok()
             .flatten();
         // What leaves with the note is worked out once: for 所有内容, here, into a folder of its own
         // (the zip's), so the name, the zip and the write all follow from one answer.
         let packed = all.then(|| {
-            store.with(Some(&id), |s| {
+            store.with(Some(&store.key(&id)), |s| {
                 one_file(s, &id, note.as_deref(), &doc, &subs, &root, &stem)
             })
         });
@@ -902,14 +902,14 @@ impl Workspace {
             let picked = place.local().to_path_buf();
             let out = this
                 .update(cx, |_, _| {
-                    let _ = store.with(Some(&id), |s| {
+                    let _ = store.with(Some(&store.key(&id)), |s| {
                         s.snapshot_at(&picked);
                         Ok(())
                     });
                     match packed {
                         Some(done) => done.map(|(out, _)| out),
                         // Made here, where the file is read, once the place is chosen.
-                        None => store.with(Some(&id), |s| {
+                        None => store.with(Some(&store.key(&id)), |s| {
                             leaving(s, &id, note.as_deref(), &doc, &subs, &root, None)
                         }),
                     }
@@ -980,7 +980,7 @@ impl Workspace {
             return;
         };
         let subs = self.sub_page_titles(row);
-        let library = self.store.at(row).library_of(row.id());
+        let library = self.store.library_of(&row);
         let name = file_name(&doc);
         let place = crate::save::ask(&format!("{name}.pdf"), cx);
         let view = printing::parent_of(window);
@@ -1078,7 +1078,7 @@ impl Workspace {
             return;
         };
         let subs = self.sub_page_titles(row);
-        let library = self.store.at(row).library_of(row.id());
+        let library = self.store.library_of(&row);
         let name = file_name(&doc);
         // Built off the window thread, as PDF export (A14-01).
         let html_task = cx.background_executor().spawn(async move {
@@ -1195,7 +1195,10 @@ impl Workspace {
             return;
         }
         let then = held.take();
-        let Some((key, mut writer)) = self.store.tree_writer(parent.as_deref()) else {
+        let Some((key, mut writer)) = self
+            .store
+            .tree_writer(parent.as_deref().map(|p| self.store.key(p)).as_ref())
+        else {
             return self.show_toast_kind(
                 ToastKind::Error,
                 &crate::shared_store::no_folder().to_string(),
@@ -1793,7 +1796,10 @@ impl Workspace {
         // Scanning and writing hundreds of files takes seconds (an fsync each),
         // so it runs on its own store off the window's thread; the library
         // lock keeps it one write, as `tree_writer` does for drags.
-        let Some((key, mut writer)) = self.store.tree_writer(parent.as_deref()) else {
+        let Some((key, mut writer)) = self
+            .store
+            .tree_writer(parent.as_deref().map(|p| self.store.key(p)).as_ref())
+        else {
             return self.show_toast_kind(
                 ToastKind::Error,
                 &crate::shared_store::no_folder().to_string(),
@@ -1892,7 +1898,9 @@ impl Workspace {
             return;
         }
         let row = self.default_folder();
-        let Some((key, mut writer)) = row.as_deref().and_then(|r| self.store.tree_writer(Some(r)))
+        let Some((key, mut writer)) = row
+            .as_deref()
+            .and_then(|r| self.store.tree_writer(Some(&self.store.key(r))))
         else {
             return self.show_toast_kind(
                 ToastKind::Error,
@@ -2883,7 +2891,7 @@ mod tests {
         let text = "* one\n* two\n\n1) three\n";
         std::fs::write(&src, text).unwrap();
         let (id, _) = super::import_file(&mut store, &src, None).unwrap();
-        assert!(store.is_markdown(&id));
+        assert!(store.is_markdown(&&id));
         let made = store.file_path(&id).unwrap();
         assert!(made.extension().is_some_and(|e| e == "md"));
         assert_eq!(std::fs::read_to_string(made).unwrap(), text);

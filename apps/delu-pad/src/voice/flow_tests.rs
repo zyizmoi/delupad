@@ -77,7 +77,7 @@ fn is_new(t: &Target) -> bool {
 fn parking(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> std::path::PathBuf {
     ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("path")
+        w.store.file_path(&w.store.key(&id)).expect("path")
     })
 }
 
@@ -102,9 +102,13 @@ fn a_new_note_after_a_filing_does_not_undo_the_filing(cx: &mut TestAppContext) {
     let id = ws.read_with(cx, |w, _| w.current.clone()).expect("open");
     let kept: Vec<String> = ws.read_with(cx, |w, _| {
         w.store
-            .versions(&id)
+            .versions(&w.store.key(&id))
             .iter()
-            .map(|v| w.store.version_text(&id, &v.name).unwrap_or_default())
+            .map(|v| {
+                w.store
+                    .version_text(&w.store.key(&id), &v.name)
+                    .unwrap_or_default()
+            })
             .collect()
     });
     assert!(

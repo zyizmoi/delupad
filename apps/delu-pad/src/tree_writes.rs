@@ -568,7 +568,10 @@ impl Workspace {
         let (from, into) = self.move_folders(m);
         // The very top of no top-level folder, or a destination that is nowhere.
         if m.parent.is_none() || from.is_none() || from != into {
-            self.store.same_top(&m.id, m.parent.as_deref())?;
+            self.store.same_top(
+                &self.store.key(&m.id),
+                m.parent.as_deref().map(|p| self.store.key(p)).as_ref(),
+            )?;
         }
         Ok((
             self.store
@@ -598,7 +601,7 @@ impl Workspace {
             | TreeWrite::Move(PendingMove { top: Some(top), .. }) => {
                 self.store.tree_writer_in(top.clone())
             }
-            _ => self.store.tree_writer_at(write.id()),
+            _ => self.store.tree_writer_at(&self.store.key(write.id())),
         };
         let Some((key, n, mut writer)) = writer else {
             self.tree_writes.pending.pop_front();
@@ -904,7 +907,9 @@ impl Workspace {
                         self.confirm_tree_history(g.history, changes);
                         // The open document's file has the new title now: its next save is against that.
                         if open {
-                            let _ = self.store.accept_file_title(&r.id, &r.title);
+                            let _ = self
+                                .store
+                                .accept_file_title(&self.store.key(&r.id), &r.title);
                         }
                     }
                     (Some(g), Err(e)) => {
@@ -1024,7 +1029,7 @@ impl Workspace {
                     | TreeWrite::Move(PendingMove { top: Some(top), .. }) => {
                         self.store.with_top(top, made)
                     }
-                    _ => self.store.with(Some(write.id()), made),
+                    _ => self.store.with(Some(&self.store.key(write.id())), made),
                 }
             });
             let changes = journal.take();

@@ -60,7 +60,11 @@ impl Workspace {
             ..Default::default()
         };
         // In a folder it is written into that folder's top-level folder at once.
-        let made = self.store.create_markdown_in(&doc, "", parent.as_deref());
+        let made = self.store.create_markdown_in(
+            &doc,
+            "",
+            parent.as_deref().map(|p| self.store.key(p)).as_ref(),
+        );
         match made {
             Ok(id) => {
                 self.search_open = false;
@@ -183,7 +187,7 @@ impl Workspace {
             self.reset_folder_scroll();
         }
         // A folder page of another library brings that library to the front, as its notes do.
-        if self.store.set_active(id) {
+        if self.store.set_active(&self.store.key(id)) {
             cx.defer(crate::settings::top_switched);
         }
         // Shown again: what was opened in it sorts by its latest visit; the folder itself holds its place.
@@ -191,7 +195,7 @@ impl Workspace {
         self.hold_visit(id);
         if let Some(meta) = {
             let _s = crate::devtools::span("folder-touch");
-            self.store.touch(id)
+            self.store.touch(&self.store.key(id))
         } && let Some(entry) = self.row_at(id).and_then(|i| self.entries.edit().get_mut(i))
         {
             entry.meta = meta;
@@ -234,10 +238,10 @@ impl Workspace {
         }
         let file_before = self.store.track_file_changes();
         self.create_menu = None;
-        match self
-            .store
-            .create_folder(tr("未命名文件夹", "Untitled folder"), parent.as_deref())
-        {
+        match self.store.create_folder(
+            tr("未命名文件夹", "Untitled folder"),
+            parent.as_deref().map(|p| self.store.key(p)).as_ref(),
+        ) {
             Ok(id) => {
                 self.entries.set(self.store.list());
                 self.sort();
@@ -1044,7 +1048,7 @@ impl Workspace {
                             )
                             .when(crate::local_folders::paths_readable(), |d| {
                                 d.when_some(
-                                    self.store.at(&key).folder_dir(Some(&m.id)),
+                                    self.store.folder_dir(Some(&self.store.at(&key).key(&m.id))),
                                     |d, dir| {
                                         d.child(
                                             row(

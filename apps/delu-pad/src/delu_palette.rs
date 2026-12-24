@@ -1181,7 +1181,7 @@ impl Workspace {
             let names = match old.remove(&row) {
                 Some((k, names)) if k == key => names,
                 _ => {
-                    let front = self.store.at(&row).front_matter_of(&e.id);
+                    let front = self.store.front_matter_of(&row);
                     let text = format!("{front}{}", e.body);
                     delu_md::tags(&text).into_iter().map(|t| t.name).collect()
                 }

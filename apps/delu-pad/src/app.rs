@@ -1898,7 +1898,7 @@ impl Workspace {
                     // Several windows share one top-level folder in front: the one coming forward
                     // puts its own back (its pasted images, its look).
                     if let Some(id) = this.current.clone().or_else(|| this.folder_current.clone())
-                        && this.store.set_active(&id)
+                        && this.store.set_active(&this.store.key(&id))
                     {
                         cx.defer(crate::settings::top_switched);
                     }
@@ -2351,7 +2351,7 @@ impl Workspace {
             return;
         };
         self.hold_visit(&id);
-        let visited = self.store.touch(&id);
+        let visited = self.store.touch(&self.store.key(&id));
         let at = self.row_at(&id);
         let row = at.and_then(|i| self.entries.get(i)).map(|e| e.meta.clone());
         if let (Some(m), Some(i)) = (visited, at)
@@ -2363,7 +2363,9 @@ impl Workspace {
         if let Some(ed) = self.editor.clone() {
             let (store, note) = (self.store.clone(), id.clone());
             ed.update(cx, |e, cx| {
-                e.core.address_of = Some(std::rc::Rc::new(move |k| store.object_address(&note, k)));
+                e.core.address_of = Some(std::rc::Rc::new(move |k| {
+                    store.object_address(&store.key(&note), k)
+                }));
                 match &row {
                     Some(m) => e.apply_row(m, follower_ro, cx),
                     None => e.set_read_only(follower_ro, cx),
@@ -2674,7 +2676,7 @@ impl Workspace {
                         w.current
                             .as_ref()
                             .filter(|_| !w.store.file_task_busy() && !w.tree_writes_pending())
-                            .and_then(|id| w.store.file_path(id))
+                            .and_then(|id| w.store.file_path(&w.store.key(id)))
                     }) else {
                         break;
                     };
@@ -2916,10 +2918,10 @@ impl Workspace {
         for key in self.entries.iter().filter(|e| e.id == id).map(Entry::key) {
             let store = self.store.at(&key);
             // A folder inside another one lists a file twice.
-            if !rows
-                .iter()
-                .any(|r| self.store.at(r).same_note(id, &store, id))
-            {
+            if !rows.iter().any(|r| {
+                self.store
+                    .same_note(&self.store.at(&r).key(id), &store.key(id))
+            }) {
                 rows.push(key);
             }
         }
@@ -3027,7 +3029,7 @@ impl Workspace {
                 w.downloading = None;
                 match r {
                     // Listed by its name until now: its title and words come with it.
-                    Ok(()) if w.store.cloud_only(&target).is_none() => {
+                    Ok(()) if w.store.cloud_only(&w.store.key(&target)).is_none() => {
                         w.entries.set(w.store.list());
                         w.sort();
                         w.try_open_at(&target, launch_restore, window, cx);
@@ -3294,7 +3296,7 @@ impl Workspace {
         }
         // Still only in iCloud (#406): reading it downloads it, which can take
         // as long as the network does, so it is read off the main thread.
-        if let Some(path) = self.store.cloud_only(id) {
+        if let Some(path) = self.store.cloud_only(&self.store.key(id)) {
             if self.downloading.as_deref() != Some(id) {
                 self.download_then_open(id, path, launch_restore, window, cx);
             }
@@ -3308,7 +3310,7 @@ impl Workspace {
             .filter(|(i, _)| i == id)
             .map(|(_, r)| r);
         if preloaded.is_none()
-            && let Some(job) = self.store.markdown_load(id)
+            && let Some(job) = self.store.markdown_load(&self.store.key(id))
         {
             if self.opening.as_deref() != Some(id) {
                 self.load_then_open(id, job, launch_restore, window, cx);
@@ -3321,11 +3323,16 @@ impl Workspace {
         let shared = self.shown_elsewhere(id, window, cx)
             && self
                 .store
-                .with(Some(id), |s| Ok(s.baseline_text(id).is_some()))
+                .with(Some(&self.store.key(id)), |s| {
+                    Ok(s.baseline_text(id).is_some())
+                })
                 .unwrap_or(false);
         let loaded = match preloaded {
-            Some(r) => r.and_then(|read| self.store.finish_markdown_load(id, read, shared)),
-            None => self.store.load_for_edit(id, shared),
+            Some(r) => r.and_then(|read| {
+                self.store
+                    .finish_markdown_load(&self.store.key(id), read, shared)
+            }),
+            None => self.store.load_for_edit(&self.store.key(id), shared),
         };
         let mut doc = match loaded {
             Ok(d) => d,
@@ -3355,11 +3362,15 @@ impl Workspace {
             .iter()
             .find_map(|w| {
                 let w = w.read(cx);
-                (w.current.as_deref() == Some(id) && w.store.same_note(id, &self.store, id))
-                    .then(|| w.title_was.clone())
+                (w.current.as_deref() == Some(id)
+                    && w.store.same_note(&w.store.key(id), &self.store.key(id)))
+                .then(|| w.title_was.clone())
             })
             .unwrap_or_else(|| doc.title.text.clone());
-        if let Ok(Some(typed)) = self.store.with(Some(id), |s| Ok(s.title_draft(id))) {
+        if let Ok(Some(typed)) = self
+            .store
+            .with(Some(&self.store.key(id)), |s| Ok(s.title_draft(id)))
+        {
             doc.title = crate::model::RichText::plain(typed);
         }
         // The row's own state (width, Markdown, dates, pin, reading) reaches the editor in
@@ -3369,7 +3380,9 @@ impl Workspace {
         // Its pictures and attachments go with the note, not with the library in front.
         let (store, note) = (self.store.clone(), id.to_string());
         editor.update(cx, |e, _| {
-            e.set_library(std::rc::Rc::new(move || store.library_of(&note)));
+            e.set_library(std::rc::Rc::new(move || {
+                store.library_of(&store.key(&note))
+            }));
         });
         // Reuse the live state, including unsaved edits and undo history: another window's, else
         // the history this window kept when it left the note.
@@ -3381,7 +3394,7 @@ impl Workspace {
             editor.update(cx, |e, _| e.core.give_history(history));
         }
         // 阅读位置: back to where this document was left, on its first frame.
-        let top = self.store.scroll_top(id);
+        let top = self.store.scroll_top(&self.store.key(id));
         editor.update(cx, |e, _| e.restore_top = top);
         self.editor_sub = Some(cx.subscribe_in(
             &editor,
@@ -3535,7 +3548,7 @@ impl Workspace {
                     if let (Some(id), Some(ed)) = (this.current.clone(), this.editor.clone())
                         && this
                             .store
-                            .with(Some(&id), |s| Ok(!s.has_front_matter(&id)))
+                            .with(Some(&this.store.key(&id)), |s| Ok(!s.has_front_matter(&id)))
                             .unwrap_or(false)
                     {
                         ed.update(cx, |e, cx| e.keep_front_matter(window, cx));
@@ -3549,7 +3562,7 @@ impl Workspace {
                         {
                             e.meta.catalogue_closed = !pinned;
                         }
-                        let _ = this.store.set_catalogue(&id, *pinned);
+                        let _ = this.store.set_catalogue(&this.store.key(&id), *pinned);
                     }
                 }
             },
@@ -3612,7 +3625,7 @@ impl Workspace {
         }
         self.bind_open_note(window, cx);
         // Pasted images belong to this document's top-level folder, and it has its own look.
-        if self.store.set_active(id) {
+        if self.store.set_active(&self.store.key(id)) {
             cx.defer(crate::settings::top_switched);
         }
         // Web images pasted earlier whose download landed after it closed (#220).
@@ -3707,7 +3720,7 @@ impl Workspace {
         } else {
             self.store
                 .folder_at(
-                    top.as_deref(),
+                    top.as_deref().map(|p| self.store.key(p)).as_ref(),
                     &path.iter().map(String::as_str).collect::<Vec<_>>(),
                 )
                 .unwrap_or_else(|e| {
@@ -3751,7 +3764,9 @@ impl Workspace {
             && !self.store.file_task_busy()
             && !self.flush(cx)
             && let (Some(id), Some(ed)) = (&self.current, &self.editor)
-            && let Err(error) = self.store.recover_later_for(id, &ed.read(cx).core.doc)
+            && let Err(error) = self
+                .store
+                .recover_later_for(&self.store.key(id), &ed.read(cx).core.doc)
         {
             crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
         }
@@ -3768,7 +3783,7 @@ impl Workspace {
             && !Self::other_workspaces(cx).iter().any(|peer| {
                 let w = peer.read(cx);
                 w.current.as_ref() == Some(id)
-                    && w.store.same_note(id, &self.store, id)
+                    && w.store.same_note(&w.store.key(id), &self.store.key(id))
                     && w.preview.is_none()
                     && (w.unsaved
                         || w.editor
@@ -3860,7 +3875,7 @@ impl Workspace {
         if !doc.is_blank() {
             return;
         }
-        match self.store.delete(&id) {
+        match self.store.delete(&self.store.key(&id)) {
             Ok(()) => {
                 self.reader_submit_editing(cx);
                 self.editor = None;
@@ -3941,7 +3956,7 @@ impl Workspace {
         let dirs: Vec<std::path::PathBuf> = all
             .iter()
             .filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some()))
-            .filter_map(|k| self.store.at(k).folder_dir(Some(k.id())))
+            .filter_map(|k| self.store.folder_dir(Some(&k)))
             .collect();
         let inner: Vec<String> = self
             .store
@@ -3955,7 +3970,7 @@ impl Workspace {
                 .any(|k| ws.store.top_of(id).as_ref() == Some(k))
                 || all
                     .iter()
-                    .any(|a| ws.store.at(a).same_note(a.id(), &ws.store, id))
+                    .any(|a| ws.store.same_note(&a, &ws.store.key(id)))
         };
         for handle in cx
             .windows()
@@ -4203,7 +4218,7 @@ impl Workspace {
             e.meta.pinned = !e.meta.pinned;
             on = e.meta.pinned;
             e.meta.pin_order = on.then_some(key);
-            let _ = store.set_pin(row.id(), on.then(|| e.meta.pin_order.clone()));
+            let _ = store.set_pin(&store.key(row.id()), on.then(|| e.meta.pin_order.clone()));
         }
         self.sort();
         self.row_menu = None;
@@ -4537,7 +4552,8 @@ impl Workspace {
             .filter_map(|w| w.downcast::<Workspace>())
             .any(|w| {
                 w.update(cx, |ws, _, _| {
-                    ws.current.as_deref() == Some(id) && ws.store.same_note(id, &self.store, id)
+                    ws.current.as_deref() == Some(id)
+                        && ws.store.same_note(&ws.store.key(id), &self.store.key(id))
                 })
                 .unwrap_or(false)
             })
@@ -4609,7 +4625,7 @@ impl Workspace {
     pub(crate) fn is_open_key(&self, key: &EntryKey) -> bool {
         self.current
             .as_deref()
-            .is_some_and(|c| self.store.at(key).same_note(key.id(), &self.store, c))
+            .is_some_and(|c| self.store.same_note(&key, &self.store.key(c)))
     }
 
     /// Each of `rows` with everything under it, each within its own folder, and the topmost
@@ -4703,7 +4719,8 @@ impl Workspace {
                     ws.current
                         .as_deref()
                         .is_some_and(|c| {
-                            ws.preview.is_none() && ws.store.same_note(c, &store, key.id())
+                            ws.preview.is_none()
+                                && ws.store.same_note(&store.key(c), &store.key(key.id()))
                         })
                         .then(|| ws.editor.clone())
                         .flatten()
@@ -4727,7 +4744,7 @@ impl Workspace {
         };
         let top = editor.read(cx).scroll_top();
         self.nav_capture(cx);
-        self.store.remember_scroll(&id, top);
+        self.store.remember_scroll(&self.store.key(&id), top);
         self.schedule_view_state(cx);
     }
 
@@ -4753,7 +4770,7 @@ impl Workspace {
         if cx.try_global::<DataRemoved>().is_some() {
             return;
         }
-        self.store.forget_loaded(id);
+        self.store.forget_loaded(&self.store.key(id));
     }
 
     /// False when the save failed. After a data removal this writes nothing:
@@ -4786,7 +4803,7 @@ impl Workspace {
             return;
         }
         let core = editor.read(cx).core.clone();
-        let twins = self.store.twin_ids(&id);
+        let twins = self.store.twin_ids(&self.store.key(&id));
         let (top, store) = (self.store.top_of(&id), self.store.clone());
         let (title_was, title_typing) = (self.title_was.clone(), self.title_typing);
         for peer in peers {
@@ -4815,7 +4832,7 @@ impl Workspace {
                 // Every remaining view can save the latest state if its sibling closes.
                 if ws.current.as_ref().is_some_and(|c| {
                     (*c != id && twins.contains(c))
-                        || (*c == id && ws.store.same_note(c, &store, &id))
+                        || (*c == id && ws.store.same_note(&ws.store.key(c), &store.key(&id)))
                 }) {
                     ws.unsaved = true;
                     ws.edits += 1;
@@ -4972,7 +4989,7 @@ impl Workspace {
         };
         let stamp = self
             .store
-            .file_path(&id)
+            .file_path(&self.store.key(&id))
             .and_then(|p| delu_doc::vfs::metadata(&p).ok())
             .and_then(|m| Some((m.modified().ok()?, m.len())));
         if let Some((seen, seen_modified, seen_len)) = &self.external_stamp
@@ -5021,7 +5038,7 @@ impl Workspace {
             // over it, so the encoding is checked before the save (§4.3).
             if let Some(f) = self
                 .store
-                .with(Some(&id), |s| Ok(s.probe_not_utf8(&id)))
+                .with(Some(&self.store.key(&id)), |s| Ok(s.probe_not_utf8(&id)))
                 .ok()
                 .flatten()
             {
@@ -5047,16 +5064,19 @@ impl Workspace {
                 w.unsaved
                     && w.current
                         .as_ref()
-                        .is_some_and(|c| w.store.same_note(c, &self.store, &id))
+                        .is_some_and(|c| w.store.same_note(&w.store.key(c), &self.store.key(&id)))
             })
         {
             return true;
         }
         // A save of the note is on its way (from any window): the disk may be ahead of the library's baseline.
-        if self.store.saving(&id) {
+        if self.store.saving(&self.store.key(&id)) {
             return false;
         }
-        match self.store.with(Some(&id), |s| s.refresh_external(&id)) {
+        match self
+            .store
+            .with(Some(&self.store.key(&id)), |s| s.refresh_external(&id))
+        {
             Ok(Some(doc)) => {
                 self.adopt_external(&id, doc, cx);
                 true
@@ -5088,7 +5108,7 @@ impl Workspace {
         let id = self.current.clone().filter(|_| self.preview.is_none())?;
         let map = self
             .store
-            .with(Some(&id), |s| Ok(s.follow_relinks(&id)))
+            .with(Some(&self.store.key(&id)), |s| Ok(s.follow_relinks(&id)))
             .ok()
             .flatten()?;
         let relink = |w: &mut Self, cx: &mut Context<Self>| {
@@ -5103,7 +5123,8 @@ impl Workspace {
         relink(self, cx);
         for peer in Self::other_workspaces(cx) {
             let w = peer.read(cx);
-            if w.current.as_deref() == Some(id.as_str()) && w.store.same_note(&id, &self.store, &id)
+            if w.current.as_deref() == Some(id.as_str())
+                && w.store.same_note(&w.store.key(&id), &self.store.key(&id))
             {
                 peer.update(cx, |w, cx| relink(w, cx));
             }
@@ -5153,11 +5174,10 @@ impl Workspace {
         // Self-install only when this window shows the file (a voice filing
         // into a note open only in a peer window reaches here too, L1): the
         // peer loop below still installs in every window that does show it.
-        if self
-            .current
-            .as_deref()
-            .is_some_and(|c| self.store.same_file(c, id))
-        {
+        if self.current.as_deref().is_some_and(|c| {
+            self.store
+                .same_file(&self.store.key(c), &self.store.key(id))
+        }) {
             install(self, cx);
         }
         for peer in Self::other_workspaces(cx) {
@@ -5172,7 +5192,7 @@ impl Workspace {
                 let w = peer.read(cx);
                 w.current
                     .as_deref()
-                    .is_some_and(|c| w.store.same_note(c, &self.store, id))
+                    .is_some_and(|c| w.store.same_note(&w.store.key(c), &self.store.key(id)))
             };
             if show {
                 peer.update(cx, |w, cx| {
@@ -5180,7 +5200,7 @@ impl Workspace {
                         && let Some(ed) = w.editor.clone()
                     {
                         let doc = ed.read(cx).core.doc.clone();
-                        w.store.keep_unsaved(id, &doc);
+                        w.store.keep_unsaved(&w.store.key(id), &doc);
                     }
                     install(w, cx);
                 });
@@ -5231,10 +5251,10 @@ impl Workspace {
             e.body = body.into();
             e.reminders = reminders;
             e.links = links;
-            e.meta = self.store.as_row(id, meta.clone());
+            e.meta = self.store.as_row(&self.store.key(id), meta.clone());
         }
         // The same file through a nested top-level folder: what was written is its baseline too.
-        self.store.saved(id);
+        self.store.saved(&self.store.key(id));
         // A mirrored edit was saved by this window. A sibling must not
         // later write it a second time over a newer external edit.
         if ed.is_some() && (meta.markdown || self.store.nests()) {
@@ -5245,7 +5265,7 @@ impl Workspace {
                     && w.autosave.is_none()
                     && w.current
                         .as_ref()
-                        .is_some_and(|c| w.store.same_note(c, &self.store, id))
+                        .is_some_and(|c| w.store.same_note(&w.store.key(c), &self.store.key(id)))
                     && w.preview.is_none()
                     && w.editor.as_ref().is_some_and(|e| {
                         ed.as_ref()
@@ -5314,7 +5334,7 @@ impl Workspace {
             return false;
         };
         let mut doc = ed.read(cx).core.doc.clone();
-        let got = self.store.with(Some(id), |s| {
+        let got = self.store.with(Some(&self.store.key(id)), |s| {
             // A title half typed is no part of the text being merged: `adopt_external` keeps it.
             if s.is_markdown(id)
                 && let Ok(title) = s.file_title(id)
@@ -5332,7 +5352,7 @@ impl Workspace {
             return false;
         };
         let merged = delu_sync::merge_markdown(&base, &ours, &disk, ("Delupad", "outside")).text;
-        let landed = self.store.with(Some(id), |s| {
+        let landed = self.store.with(Some(&self.store.key(id)), |s| {
             s.keep_unsaved(id, &doc);
             s.adopt_merged(id, &merged, &disk)
                 .map(|(_, written)| written)
@@ -5340,7 +5360,9 @@ impl Workspace {
         let Ok(written) = landed else {
             return false;
         };
-        let loaded = self.store.with(Some(id), |s| s.load_for_edit(id, false));
+        let loaded = self
+            .store
+            .with(Some(&self.store.key(id)), |s| s.load_for_edit(id, false));
         let Ok(adopted) = loaded else {
             return false;
         };
@@ -5374,7 +5396,7 @@ impl Workspace {
         expected_written: String,
         cx: &mut Context<Self>,
     ) {
-        let done = self.store.with(Some(&id), |s| {
+        let done = self.store.with(Some(&self.store.key(&id)), |s| {
             let _ = s.adopt_merged(&id, &ours, &expected_written)?;
             s.load_for_edit(&id, false)
         });
@@ -5463,7 +5485,10 @@ impl Workspace {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             return;
         };
-        match self.store.recover_later_for(&id, &ed.read(cx).core.doc) {
+        match self
+            .store
+            .recover_later_for(&self.store.key(&id), &ed.read(cx).core.doc)
+        {
             Ok(path) => {
                 self.pause_copies.insert(id, (path, self.edits));
             }
@@ -5547,7 +5572,7 @@ impl Workspace {
             && let Some(id) = self.current.clone()
             && let Some(f) = self
                 .store
-                .with(Some(&id), |s| Ok(s.probe_not_utf8(&id)))
+                .with(Some(&self.store.key(&id)), |s| Ok(s.probe_not_utf8(&id)))
                 .ok()
                 .flatten()
         {
@@ -5565,7 +5590,7 @@ impl Workspace {
                 && let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone())
             {
                 let doc = ed.read(cx).core.doc.clone();
-                self.store.keep_unsaved(&id, &doc);
+                self.store.keep_unsaved(&self.store.key(&id), &doc);
                 self.unsaved = false;
                 self.dirty_since = None;
             }
@@ -5605,10 +5630,9 @@ impl Workspace {
         );
         let landed_edits = self.edits;
         let (was, typing) = (self.title_was.clone(), self.title_typing);
-        match self
-            .store
-            .with(Some(&id), |s| s.save_editor_titled(&id, doc, &was, typing))
-        {
+        match self.store.with(Some(&self.store.key(&id)), |s| {
+            s.save_editor_titled(&id, doc, &was, typing)
+        }) {
             Ok((meta, name_due)) => {
                 if !typing {
                     self.title_saved(&id, &parts.0);
@@ -5836,11 +5860,12 @@ impl Workspace {
             if self.unsaved
                 && let Some(ed) = &self.editor
             {
-                self.store.keep_unsaved(&id, &ed.read(cx).core.doc);
+                self.store
+                    .keep_unsaved(&self.store.key(&id), &ed.read(cx).core.doc);
             }
-            match self.store.load_for_edit(&id, false) {
+            match self.store.load_for_edit(&self.store.key(&id), false) {
                 Ok(doc) => {
-                    if self.store.is_markdown(&id) {
+                    if self.store.is_markdown(&self.store.key(&id)) {
                         self.adopt_external(&id, doc, cx);
                     } else {
                         if let Some(ed) = &self.editor {
@@ -5881,7 +5906,7 @@ impl Workspace {
         let from_markdown = self
             .current
             .as_ref()
-            .is_some_and(|id| self.store.is_markdown(id));
+            .is_some_and(|id| self.store.is_markdown(&self.store.key(id)));
         match self.store.create_copy(&doc, from_markdown) {
             Ok(_) => {
                 self.entries.set(self.store.list());
@@ -8036,7 +8061,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
                 });
                 if name != "C" {
                     delu_doc::vfs::write(
-                        store.file_path(&id).unwrap(),
+                        store.file_path(&store.key(&id)).unwrap(),
                         crate::docxml::serialize(&doc(&format!("disk-{name}"))),
                     )
                     .unwrap();
@@ -8052,7 +8077,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
                         })
                         .unwrap();
                 }
-                assert_eq!(store.load(&windows[2].1).unwrap().title.text, "local-C");
+                assert_eq!(store.load(&store.key(&windows[2].1)).unwrap().title.text, "local-C");
                 windows[0]
                     .0
                     .update(cx, |ws, window, cx| {
@@ -8106,7 +8131,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
                 assert!(ws.flush(cx));
                 assert_eq!(
                     ws.store
-                        .load(ws.current.as_ref().unwrap())
+                        .load(&ws.store.key(ws.current.as_ref().unwrap()))
                         .unwrap()
                         .title
                         .text,

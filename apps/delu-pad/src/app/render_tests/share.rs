@@ -227,7 +227,7 @@ fn rig<'a>(cx: &'a mut TestAppContext, files: &[(&str, &str)]) -> (Rig, &'a mut 
         let (id, file) = w
             .entries
             .iter()
-            .filter_map(|e| Some((e.id.clone(), w.store.file_path(&e.id)?)))
+            .filter_map(|e| Some((e.id.clone(), w.store.file_path(&w.store.key(&e.id))?)))
             .find(|(_, file)| file.ends_with(&first))
             .expect("listed");
         w.open(&id, window, cx);
@@ -391,7 +391,7 @@ impl Rig {
         self.ws.read_with(cx, |w, _| {
             w.entries
                 .iter()
-                .find(|e| w.store.file_path(&e.id).as_deref() == Some(path.as_path()))
+                .find(|e| w.store.file_path(&w.store.key(&e.id)).as_deref() == Some(path.as_path()))
                 .map(|e| e.id.clone())
                 .expect("listed")
         })
@@ -890,8 +890,9 @@ fn a_linked_note_trashed_by_sync_stops_though_a_copy_remains(cx: &mut TestAppCon
     rig.private_copy(cx);
     let original = rig.id_of(cx, "Parking.md");
     // As a sync round applies another device's delete: no dialog here.
-    rig.ws
-        .update(cx, |w, _| w.store.delete(&original).expect("trashed"));
+    rig.ws.update(cx, |w, _| {
+        w.store.delete(&w.store.key(&original)).expect("trashed")
+    });
     rig.changed_outside(cx);
     wait(cx, 40);
     assert_eq!(read(&url), None, "the copy went out instead");

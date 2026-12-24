@@ -115,9 +115,13 @@ fn save_a_copy_and_an_old_version_opened_as_a_copy_are_markdown(cx: &mut TestApp
     });
     act(&ws, cx, |w, window, cx| w.open(&id, window, cx));
     act(&ws, cx, |w, window, cx| {
-        assert!(w.store.save_version_now(&id).expect("a version"));
+        assert!(
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("a version")
+        );
         w.open_history(&id, window, cx);
-        let first = w.store.versions(&id)[0].name.clone();
+        let first = w.store.versions(&w.store.key(&id))[0].name.clone();
         w.history.as_mut().expect("history").selected = Some(first);
     });
     makes_markdown(&ws, cx, "an old version as a copy", |w, window, cx| {

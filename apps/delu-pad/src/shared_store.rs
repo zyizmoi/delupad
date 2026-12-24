@@ -174,6 +174,11 @@ pub fn top_of_row(id: &str) -> Option<&str> {
     id.strip_prefix(TOP_ROW)
 }
 
+/// The folder `key` names; none for one of an id that no folder has.
+fn folder_of(key: &EntryKey) -> Option<String> {
+    (!key.folder().is_empty()).then(|| key.folder().to_string())
+}
+
 /// Said when something needs a top-level folder and none is open (or can be).
 pub fn no_folder() -> anyhow::Error {
     anyhow::anyhow!(
@@ -529,8 +534,8 @@ impl SharedStore {
     }
     /// The folder of the library note `id` is in, where its pictures are kept and looked for;
     /// the one in front for an id no library holds.
-    pub fn library_of(&self, id: &str) -> PathBuf {
-        self.top_of(id)
+    pub fn library_of(&self, key: &EntryKey) -> PathBuf {
+        folder_of(key)
             .and_then(|k| self.top_path(&k))
             .unwrap_or_else(Store::active_dir)
     }
@@ -546,8 +551,8 @@ impl SharedStore {
     /// The document in front is `id`: new ones without a folder go to its
     /// top-level folder, and images, 数据库 and 画板 resolve against it.
     /// True when that is another top-level folder than before (its look should take over).
-    pub fn set_active(&self, id: &str) -> bool {
-        let key = self.top_of(id);
+    pub fn set_active(&self, key: &EntryKey) -> bool {
+        let key = folder_of(key);
         key.is_some_and(|k| self.set_active_top(&k))
     }
     /// `set_active` for top-level folder `key`; true when the top-level folder in front changed.
@@ -578,12 +583,8 @@ impl SharedStore {
     // ---- routing
 
     /// `f` on the library `id` is in.
-    fn on<R>(&self, id: &str, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
-        let r = {
-            let mut sh = self.0.borrow_mut();
-            let key = self.home(&mut sh, id);
-            key.and_then(|k| sh.tops.store(&k).map(f))
-        };
+    fn on<R>(&self, key: &EntryKey, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+        let r = self.0.borrow_mut().tops.store(key.folder()).map(f);
         self.follow();
         r
     }
@@ -617,12 +618,13 @@ impl SharedStore {
     pub fn nests(&self) -> bool {
         self.0.borrow().tops.nests()
     }
-    /// Whether the note `mine` of this window and `theirs` of `other`'s are one file.
-    pub fn same_note(&self, mine: &str, other: &SharedStore, theirs: &str) -> bool {
-        let (a, b) = (self.top_of(mine), other.top_of(theirs));
-        if mine == theirs && a == b {
+    /// Whether notes `a` and `b` are one file.
+    pub fn same_note(&self, a: &EntryKey, b: &EntryKey) -> bool {
+        if a == b {
             return true;
         }
+        let (mine, theirs) = (a.id(), b.id());
+        let (a, b) = (folder_of(a), folder_of(b));
         if top_of_row(mine).is_some() || top_of_row(theirs).is_some() || !self.nests() {
             return false;
         }
@@ -637,7 +639,8 @@ impl SharedStore {
         x.is_some() && x == at(b, theirs)
     }
     /// Whether `a` and `b` are one file: the same id, or the same file listed through two nested top-level folders.
-    pub fn same_file(&self, a: &str, b: &str) -> bool {
+    pub fn same_file(&self, a: &EntryKey, b: &EntryKey) -> bool {
+        let (a, b) = (a.id(), b.id());
         if a == b {
             return true;
         }
@@ -655,12 +658,13 @@ impl SharedStore {
         x.is_some() && x == at(b)
     }
     /// The ids of `id`'s file in the other top-level folders nested with its own (none when none nest).
-    pub fn twin_ids(&self, id: &str) -> Vec<String> {
+    pub fn twin_ids(&self, key: &EntryKey) -> Vec<String> {
+        let id = key.id();
         let mut sh = self.0.borrow_mut();
         if top_of_row(id).is_some() || !sh.tops.nests() {
             return vec![];
         }
-        let key = self.home(&mut sh, id);
+        let key = folder_of(key);
         let Some(path) = key.and_then(|k| sh.tops.store(&k)?.file_path(id)) else {
             return vec![];
         };
@@ -687,9 +691,9 @@ impl SharedStore {
         out
     }
     /// `id` was just saved: its twins' editors (`twin_ids`) show the same text, so that file is their baseline now.
-    pub fn saved(&self, id: &str) {
-        for t in self.twin_ids(id) {
-            let _ = self.on(&t, |s| s.follow_saved(&t));
+    pub fn saved(&self, key: &EntryKey) {
+        for t in self.twin_ids(key) {
+            let _ = self.on(&self.key(&t), |s| s.follow_saved(&t));
         }
     }
     /// The open top-level folders inside folders `dirs` (deleted through the one holding them),
@@ -732,8 +736,8 @@ impl SharedStore {
             .map(|r| (r.key.clone(), r.name()))
             .collect()
     }
-    fn on_res<R>(&self, id: &str, f: impl FnOnce(&mut Store) -> Result<R>) -> Result<R> {
-        self.on(id, f).unwrap_or_else(|| {
+    fn on_res<R>(&self, key: &EntryKey, f: impl FnOnce(&mut Store) -> Result<R>) -> Result<R> {
+        self.on(key, f).unwrap_or_else(|| {
             Err(anyhow::anyhow!(crate::settings::tr(
                 "文档或文件夹不存在",
                 "This page or folder is no longer here"
@@ -744,17 +748,17 @@ impl SharedStore {
     /// that library sees it (a top-level folder's own row is its top level).
     fn put<R>(
         &self,
-        parent: Option<&str>,
+        parent: Option<&EntryKey>,
         f: impl FnOnce(&mut Store, Option<&str>) -> Result<R>,
     ) -> Result<R> {
-        let (key, real) = match parent.and_then(top_of_row) {
+        let (key, real) = match parent.and_then(|p| top_of_row(p.id())) {
             Some(k) => (Some(k.to_string()), None),
             None => (
                 match parent {
-                    Some(p) => self.top_of(p),
+                    Some(p) => folder_of(p),
                     None => self.active_top(),
                 },
-                parent,
+                parent.map(EntryKey::id),
             ),
         };
         let mut sh = self.0.borrow_mut();
@@ -765,10 +769,12 @@ impl SharedStore {
     }
     /// The new entry `made` in `parent`'s folder is what this window means by its id, though
     /// another folder may hold the same one.
-    fn chosen_new(&self, parent: Option<&str>, made: Result<String>) -> Result<String> {
+    fn chosen_new(&self, parent: Option<&EntryKey>, made: Result<String>) -> Result<String> {
         let id = made?;
         let folder = match parent {
-            Some(p) => top_of_row(p).map(str::to_string).or_else(|| self.top_of(p)),
+            Some(p) => top_of_row(p.id())
+                .map(str::to_string)
+                .or_else(|| folder_of(p)),
             None => self.active_top(),
         };
         if let Some(folder) = folder {
@@ -781,9 +787,13 @@ impl SharedStore {
         self.0.borrow_mut().place_by_hand = on;
     }
     /// `f` on the library `id` is in, else (no id) the active top-level folder's.
-    pub fn with<R>(&self, id: Option<&str>, f: impl FnOnce(&mut Store) -> Result<R>) -> Result<R> {
-        match id {
-            Some(id) => self.on_res(id, f),
+    pub fn with<R>(
+        &self,
+        key: Option<&EntryKey>,
+        f: impl FnOnce(&mut Store) -> Result<R>,
+    ) -> Result<R> {
+        match key {
+            Some(key) => self.on_res(key, f),
             None => self.put(None, |s, _| f(s)),
         }
     }
@@ -949,11 +959,11 @@ impl SharedStore {
     }
     /// A `Meta` a library hands back for `id`, as the window's rows hold it
     /// (`with_top_rows`): at a top-level folder's top level, under that top-level folder's row.
-    pub fn as_row(&self, id: &str, mut m: Meta) -> Meta {
+    pub fn as_row(&self, key: &EntryKey, mut m: Meta) -> Meta {
         if m.parent.is_none()
             && !m.local()
             && self.top_rows()
-            && let Some(k) = self.top_of(id)
+            && let Some(k) = folder_of(key)
         {
             m.parent = Some(top_row(&k));
             m.order = m.top_order.unwrap_or(0);
@@ -1012,19 +1022,23 @@ impl SharedStore {
         }
         out
     }
-    pub fn load(&self, id: &str) -> Result<Document> {
-        self.on_res(id, |s| s.load(id))
+    pub fn load(&self, key: &EntryKey) -> Result<Document> {
+        let id = key.id();
+        self.on_res(key, |s| s.load(id))
     }
     /// The file of `id` while it is still only in iCloud (#406).
-    pub fn cloud_only(&self, id: &str) -> Option<std::path::PathBuf> {
-        self.on(id, |s| s.cloud_only(id)).flatten()
+    pub fn cloud_only(&self, key: &EntryKey) -> Option<std::path::PathBuf> {
+        let id = key.id();
+        self.on(key, |s| s.cloud_only(id)).flatten()
     }
-    pub fn load_for_edit(&self, id: &str, shared: bool) -> Result<Document> {
-        self.on_res(id, |s| s.load_for_edit(id, shared))
+    pub fn load_for_edit(&self, key: &EntryKey, shared: bool) -> Result<Document> {
+        let id = key.id();
+        self.on_res(key, |s| s.load_for_edit(id, shared))
     }
     /// What is typed and not saved, kept as a version of `id`, never written to its file.
-    pub fn keep_unsaved(&self, id: &str, doc: &Document) {
-        self.on(id, |s| s.keep_unsaved(id, doc));
+    pub fn keep_unsaved(&self, key: &EntryKey, doc: &Document) {
+        let id = key.id();
+        self.on(key, |s| s.keep_unsaved(id, doc));
     }
     /// `f` on the library of top-level folder `key`.
     pub fn with_top<R>(&self, key: &str, f: impl FnOnce(&mut Store) -> Result<R>) -> Result<R> {
@@ -1034,13 +1048,15 @@ impl SharedStore {
     }
     /// [`delu_doc::store::Store::load_with_text`] in `id`'s folder.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn load_with_text(&self, id: &str) -> Result<(String, Document)> {
-        self.on_res(id, |s| s.load_with_text(id))
+    pub(crate) fn load_with_text(&self, key: &EntryKey) -> Result<(String, Document)> {
+        let id = key.id();
+        self.on_res(key, |s| s.load_with_text(id))
     }
     /// [`delu_doc::store::Store::may_carry_note_id`] in `id`'s folder.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn may_carry_note_id(&self, id: &str, note: &str) -> bool {
-        self.on(id, |s| s.may_carry_note_id(id, note))
+    pub(crate) fn may_carry_note_id(&self, key: &EntryKey, note: &str) -> bool {
+        let id = key.id();
+        self.on(key, |s| s.may_carry_note_id(id, note))
             .unwrap_or(false)
     }
     /// The library id of top-level folder `key`, read once: it goes with the folder when it is
@@ -1096,19 +1112,22 @@ impl SharedStore {
             .filter(|s| library.is_empty() || s.library_id() == library)
             .any(|s| s.note_in_trash(note))
     }
-    pub fn markdown_load(&self, id: &str) -> Option<crate::store::MarkdownLoad> {
-        self.on(id, |s| s.markdown_load(id)).flatten()
+    pub fn markdown_load(&self, key: &EntryKey) -> Option<crate::store::MarkdownLoad> {
+        let id = key.id();
+        self.on(key, |s| s.markdown_load(id)).flatten()
     }
     pub fn finish_markdown_load(
         &self,
-        id: &str,
+        key: &EntryKey,
         read: crate::store::ReadMarkdown,
         shared: bool,
     ) -> Result<Document> {
-        self.on_res(id, |s| s.finish_markdown_load(id, read, shared))
+        let id = key.id();
+        self.on_res(key, |s| s.finish_markdown_load(id, read, shared))
     }
-    pub fn forget_loaded(&self, id: &str) {
-        self.on(id, |s| s.forget_loaded(id));
+    pub fn forget_loaded(&self, key: &EntryKey) {
+        let id = key.id();
+        self.on(key, |s| s.forget_loaded(id));
     }
     pub fn recover_later(&self, doc: &Document) -> Result<PathBuf> {
         self.put(None, |s, _| s.recover_later(doc))
@@ -1120,20 +1139,23 @@ impl SharedStore {
         dead_code,
         reason = "A05-06's caller in check_folders is B23's side, landing separately"
     )]
-    pub fn recover_later_for(&self, id: &str, doc: &Document) -> Result<PathBuf> {
-        self.on_res(id, |s| s.recover_later_for(id, doc))
+    pub fn recover_later_for(&self, key: &EntryKey, doc: &Document) -> Result<PathBuf> {
+        let id = key.id();
+        self.on_res(key, |s| s.recover_later_for(id, doc))
             .or_else(|_| self.recover_later(doc))
     }
-    pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> {
-        self.on_res(id, |s| s.save(id, doc))
-            .map(|m| self.as_row(id, m))
+    pub fn save(&mut self, key: &EntryKey, doc: &Document) -> Result<Meta> {
+        let id = key.id();
+        self.on_res(key, |s| s.save(id, doc))
+            .map(|m| self.as_row(key, m))
     }
     /// A copy of a note, at the top ([`delu_doc::store::Store::create_copy`]).
     pub fn create_copy(&mut self, doc: &Document, from_markdown: bool) -> Result<String> {
         self.put(None, |s, _| s.create_copy(doc, from_markdown, None))
     }
-    pub fn size_of(&self, id: &str, doc: &Document) -> u64 {
-        self.on(id, |s| s.size_of(id, doc)).unwrap_or(0)
+    pub fn size_of(&self, key: &EntryKey, doc: &Document) -> u64 {
+        let id = key.id();
+        self.on(key, |s| s.size_of(id, doc)).unwrap_or(0)
     }
     pub fn list_trash(&mut self) -> Vec<TrashEntry> {
         let mut sh = self.0.borrow_mut();
@@ -1148,14 +1170,14 @@ impl SharedStore {
         out
     }
     /// Restores `id` from the Trash that holds it: a handle `at` a row, from that row's only.
-    pub fn restore(&mut self, id: &str) -> Result<bool> {
-        let only = self.4.as_ref().filter(|k| k.id() == id);
+    pub fn restore(&mut self, key: &EntryKey) -> Result<bool> {
+        let id = key.id();
         let mut sh = self.0.borrow_mut();
         let s = sh
             .tops
             .folders
             .iter_mut()
-            .filter(|r| only.is_none_or(|k| k.folder() == r.key))
+            .filter(|r| key.folder().is_empty() || key.folder() == r.key)
             .filter_map(|r| r.store.as_mut())
             .find_map(|s| s.trashed(id).then_some(s))
             .ok_or_else(|| {
@@ -1166,14 +1188,17 @@ impl SharedStore {
             })?;
         s.restore(id)
     }
-    pub fn set_width(&mut self, id: &str, width: PageWidth) -> Result<()> {
-        self.on_res(id, |s| s.set_width(id, width))
+    pub fn set_width(&mut self, key: &EntryKey, width: PageWidth) -> Result<()> {
+        let id = key.id();
+        self.on_res(key, |s| s.set_width(id, width))
     }
-    pub fn update_meta(&mut self, id: &str, f: impl FnOnce(&mut Meta)) -> Result<()> {
-        self.on_res(id, |s| s.update_meta(id, f))
+    pub fn update_meta(&mut self, key: &EntryKey, f: impl FnOnce(&mut Meta)) -> Result<()> {
+        let id = key.id();
+        self.on_res(key, |s| s.update_meta(id, f))
     }
-    pub fn set_catalogue(&mut self, id: &str, pinned: bool) -> Result<()> {
-        self.on_res(id, |s| s.set_catalogue(id, pinned))
+    pub fn set_catalogue(&mut self, key: &EntryKey, pinned: bool) -> Result<()> {
+        let id = key.id();
+        self.on_res(key, |s| s.set_catalogue(id, pinned))
     }
     /// 应用级 settings: this computer's, the same whatever top-level folder is in front.
     pub fn settings(&self) -> Settings {
@@ -1219,8 +1244,9 @@ impl SharedStore {
         });
         out
     }
-    pub fn scroll_top(&self, id: &str) -> Option<(usize, f32)> {
-        self.on(id, |s| s.scroll_top(id)).flatten()
+    pub fn scroll_top(&self, key: &EntryKey) -> Option<(usize, f32)> {
+        let id = key.id();
+        self.on(key, |s| s.scroll_top(id)).flatten()
     }
     /// Every top-level folder's files refused as non-UTF-8, tagged with `top`, sorted by
     /// path. Read after a list or an open, never per frame.
@@ -1245,8 +1271,9 @@ impl SharedStore {
         });
         out
     }
-    pub fn remember_scroll(&self, id: &str, top: Option<(usize, f32)>) {
-        self.on(id, |s| s.remember_scroll(id, top));
+    pub fn remember_scroll(&self, key: &EntryKey, top: Option<(usize, f32)>) {
+        let id = key.id();
+        self.on(key, |s| s.remember_scroll(id, top));
     }
     pub fn flush_view_state(&self) -> Result<()> {
         let mut r = Ok(());
@@ -1257,68 +1284,91 @@ impl SharedStore {
         });
         r
     }
-    pub fn versions(&self, id: &str) -> Vec<delu_doc::versions::Version> {
-        self.on(id, |s| s.versions(id)).unwrap_or_default()
+    pub fn versions(&self, key: &EntryKey) -> Vec<delu_doc::versions::Version> {
+        let id = key.id();
+        self.on(key, |s| s.versions(id)).unwrap_or_default()
     }
     pub fn version_diff(
         &self,
-        id: &str,
+        key: &EntryKey,
         name: &str,
         baseline: Option<&str>,
     ) -> Result<Vec<delu_doc::diff::Line>> {
-        self.on_res(id, |s| s.version_diff(id, name, baseline))
+        let id = key.id();
+        self.on_res(key, |s| s.version_diff(id, name, baseline))
     }
-    pub fn version_document(&self, id: &str, name: &str) -> Result<Document> {
-        self.on_res(id, |s| s.version_document(id, name))
+    pub fn version_document(&self, key: &EntryKey, name: &str) -> Result<Document> {
+        let id = key.id();
+        self.on_res(key, |s| s.version_document(id, name))
     }
-    pub fn version_text(&self, id: &str, name: &str) -> Result<String> {
-        self.on_res(id, |s| s.version_text(id, name))
+    pub fn version_text(&self, key: &EntryKey, name: &str) -> Result<String> {
+        let id = key.id();
+        self.on_res(key, |s| s.version_text(id, name))
     }
     /// The note's current on-disk text (History pick's base and check).
-    pub fn current_text(&self, id: &str) -> Result<String> {
-        self.on_res(id, |s| s.current_text(id))
+    pub fn current_text(&self, key: &EntryKey) -> Result<String> {
+        let id = key.id();
+        self.on_res(key, |s| s.current_text(id))
     }
     /// Byte-exact replace for History pick: snapshots the current text
     /// first and refuses when it is not `expect_current`.
-    pub fn replace_text(&self, id: &str, text: &str, expect_current: &str) -> Result<Document> {
-        self.on_res(id, |s| s.replace_text(id, text, expect_current))
+    pub fn replace_text(
+        &self,
+        key: &EntryKey,
+        text: &str,
+        expect_current: &str,
+    ) -> Result<Document> {
+        let id = key.id();
+        self.on_res(key, |s| s.replace_text(id, text, expect_current))
     }
-    pub fn set_version_label(&self, id: &str, name: &str, label: Option<&str>) -> Result<()> {
-        self.on_res(id, |s| s.set_version_label(id, name, label))
+    pub fn set_version_label(&self, key: &EntryKey, name: &str, label: Option<&str>) -> Result<()> {
+        let id = key.id();
+        self.on_res(key, |s| s.set_version_label(id, name, label))
     }
-    pub fn delete_version(&self, id: &str, name: &str) -> Result<()> {
-        self.on_res(id, |s| s.delete_version(id, name))
+    pub fn delete_version(&self, key: &EntryKey, name: &str) -> Result<()> {
+        let id = key.id();
+        self.on_res(key, |s| s.delete_version(id, name))
     }
-    pub fn restore_version(&self, id: &str, name: &str) -> Result<Document> {
-        self.on_res(id, |s| s.restore_version(id, name))
+    pub fn restore_version(&self, key: &EntryKey, name: &str) -> Result<Document> {
+        let id = key.id();
+        self.on_res(key, |s| s.restore_version(id, name))
     }
-    pub fn save_version_now(&self, id: &str) -> Result<bool> {
-        self.on_res(id, |s| s.save_version_now(id))
+    pub fn save_version_now(&self, key: &EntryKey) -> Result<bool> {
+        let id = key.id();
+        self.on_res(key, |s| s.save_version_now(id))
     }
-    pub fn convert(&mut self, id: &str, markdown: bool) -> Result<()> {
-        self.on_res(id, |s| s.convert(id, markdown))
+    pub fn convert(&mut self, key: &EntryKey, markdown: bool) -> Result<()> {
+        let id = key.id();
+        self.on_res(key, |s| s.convert(id, markdown))
     }
-    pub fn touch(&mut self, id: &str) -> Option<Meta> {
-        self.on(id, |s| s.touch(id))
+    pub fn touch(&mut self, key: &EntryKey) -> Option<Meta> {
+        let id = key.id();
+        self.on(key, |s| s.touch(id))
             .flatten()
-            .map(|m| self.as_row(id, m))
+            .map(|m| self.as_row(key, m))
     }
-    pub fn create_folder(&mut self, title: &str, parent: Option<&str>) -> Result<String> {
+    pub fn create_folder(&mut self, title: &str, parent: Option<&EntryKey>) -> Result<String> {
         let made = self.put(parent, |s, parent| s.create_folder(title, parent));
         self.chosen_new(parent, made)
     }
     /// `Store::folder_at` in `parent`'s top-level folder; `parent` itself for an empty path.
-    pub fn folder_at(&mut self, parent: Option<&str>, path: &[&str]) -> Result<Option<String>> {
-        let here = parent.map(str::to_string);
+    pub fn folder_at(
+        &mut self,
+        parent: Option<&EntryKey>,
+        path: &[&str],
+    ) -> Result<Option<String>> {
+        let here = parent.map(|p| p.id().to_string());
         self.put(parent, |s, parent| s.folder_at(parent, path))
             .map(|f| f.or(here))
     }
     /// One page to the 回收站, nothing asked (an empty 快速笔记 closed).
-    pub fn delete(&self, id: &str) -> Result<()> {
-        self.on_res(id, |s| s.delete(id, None))
+    pub fn delete(&self, key: &EntryKey) -> Result<()> {
+        let id = key.id();
+        self.on_res(key, |s| s.delete(id, None))
     }
-    pub fn accept_file_title(&self, id: &str, title: &str) -> Result<()> {
-        self.on_res(id, |s| s.accept_file_title(id, title))
+    pub fn accept_file_title(&self, key: &EntryKey, title: &str) -> Result<()> {
+        let id = key.id();
+        self.on_res(key, |s| s.accept_file_title(id, title))
     }
     /// True when some top-level folder numbered something.
     pub fn initialize_manual_order(&mut self) -> Result<bool> {
@@ -1350,9 +1400,9 @@ impl SharedStore {
     /// A copy of the library `id` is in (else the active top-level folder's) and its
     /// top-level folder's key, for writes off the main thread; what it lists afterwards
     /// goes back through `merge_entries`.
-    pub fn tree_writer(&self, id: Option<&str>) -> Option<(String, Store)> {
-        let key = match id {
-            Some(id) => self.top_of(id),
+    pub fn tree_writer(&self, row: Option<&EntryKey>) -> Option<(String, Store)> {
+        let key = match row {
+            Some(row) => folder_of(row),
             None => self.active_top(),
         }?;
         let mut sh = self.0.borrow_mut();
@@ -1361,9 +1411,9 @@ impl SharedStore {
     }
     /// `tree_writer` for a write of the tree made ahead on screen (`tree_writes.rs`), with
     /// its library's `Store::writes` now, for `adopt_written`.
-    pub fn tree_writer_at(&self, id: &str) -> Option<(String, u64, Store)> {
+    pub fn tree_writer_at(&self, key: &EntryKey) -> Option<(String, u64, Store)> {
         self.follow();
-        let key = self.top_of(id)?;
+        let key = folder_of(key)?;
         self.tree_writer_in(key)
     }
     /// [`Self::tree_writer_at`] for top-level folder `key`.
@@ -1380,12 +1430,13 @@ impl SharedStore {
         target_family = "wasm",
         expect(dead_code, reason = "native-only: the browser build never reaches it")
     )]
-    pub fn save_writer(&self, id: &str) -> Option<(String, u64, Store)> {
+    pub fn save_writer(&self, key: &EntryKey) -> Option<(String, u64, Store)> {
+        let id = key.id();
         if top_of_row(id).is_some() || self.0.borrow().tops.nests() {
             return None;
         }
         self.follow();
-        let key = self.top_of(id)?;
+        let key = folder_of(key)?;
         let mut sh = self.0.borrow_mut();
         let s = sh.tops.store(&key)?;
         s.is_markdown(id)
@@ -1393,8 +1444,9 @@ impl SharedStore {
     }
     /// Whether a background save of `id` is on its way (from any window): the disk may hold text the library
     /// has not taken over yet, so it is not read for outside edits meanwhile.
-    pub fn saving(&self, id: &str) -> bool {
-        let Some(key) = self.top_of(id) else {
+    pub fn saving(&self, key: &EntryKey) -> bool {
+        let id = key.id();
+        let Some(key) = folder_of(key) else {
             return false;
         };
         self.0
@@ -1589,10 +1641,10 @@ impl SharedStore {
         self.0.borrow_mut().tops.store(key).map(|s| s.tree_writer())
     }
     /// A move in one top-level folder (`set_parent`, `move_in_tree`); between two, `move_across`.
-    pub fn same_top(&self, id: &str, parent: Option<&str>) -> Result<()> {
+    pub fn same_top(&self, key: &EntryKey, parent: Option<&EntryKey>) -> Result<()> {
         // With top-level folders as rows, the very top is no top-level folder's: nothing goes there.
         let stray = parent.is_none() && self.top_rows();
-        if stray || parent.is_some_and(|p| self.top_of(p) != self.top_of(id)) {
+        if stray || parent.is_some_and(|p| folder_of(p) != folder_of(key)) {
             anyhow::bail!(
                 "{}",
                 crate::settings::tr(
@@ -1604,33 +1656,42 @@ impl SharedStore {
         Ok(())
     }
     /// `Store::set_pin`: 置顶 at a place of its own (`delu_doc::pins`), or off.
-    pub fn set_pin(&mut self, id: &str, pin: Option<Option<String>>) -> Result<()> {
-        self.on_res(id, |s| s.set_pin(id, pin))
+    pub fn set_pin(&mut self, key: &EntryKey, pin: Option<Option<String>>) -> Result<()> {
+        let id = key.id();
+        self.on_res(key, |s| s.set_pin(id, pin))
     }
-    pub fn is_markdown(&self, id: &str) -> bool {
-        self.on(id, |s| s.is_markdown(id)).unwrap_or(false)
+    pub fn is_markdown(&self, key: &EntryKey) -> bool {
+        let id = key.id();
+        self.on(key, |s| s.is_markdown(id)).unwrap_or(false)
     }
     /// [`Store::object_address`], in the library that holds `id`.
-    pub fn object_address(&self, id: &str, object: &delu_doc::model::InlineKind) -> Option<String> {
-        self.on(id, |s| s.object_address(id, object)).flatten()
+    pub fn object_address(
+        &self,
+        key: &EntryKey,
+        object: &delu_doc::model::InlineKind,
+    ) -> Option<String> {
+        let id = key.id();
+        self.on(key, |s| s.object_address(id, object)).flatten()
     }
     pub fn create_markdown_in(
         &mut self,
         doc: &Document,
         front: &str,
-        parent: Option<&str>,
+        parent: Option<&EntryKey>,
     ) -> Result<String> {
         let made = self.put(parent, |s, parent| s.create_markdown_in(doc, front, parent));
         self.chosen_new(parent, made)
     }
     /// A child page of document `id` (#357): `id` becomes its folder's 正文, in its own top-level folder.
-    pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> {
-        let made = self.on_res(id, |s| s.create_child(id, doc, true));
-        self.chosen_new(Some(id), made)
+    pub fn create_child(&mut self, key: &EntryKey, doc: &Document) -> Result<String> {
+        let id = key.id();
+        let made = self.on_res(key, |s| s.create_child(id, doc, true));
+        self.chosen_new(Some(key), made)
     }
     /// A top-level folder's own row is a folder, never a 正文: it takes no child page this way.
-    pub fn can_have_children(&self, id: &str) -> bool {
-        top_of_row(id).is_none() && self.on(id, |s| s.can_have_children(id)).unwrap_or(false)
+    pub fn can_have_children(&self, key: &EntryKey) -> bool {
+        let id = key.id();
+        top_of_row(id).is_none() && self.on(key, |s| s.can_have_children(id)).unwrap_or(false)
     }
     /// A Markdown file opened where it is: in the top-level folder holding it, else kept
     /// with the active top-level folder's 本机文件.
@@ -1642,34 +1703,39 @@ impl SharedStore {
         let mut sh = self.0.borrow_mut();
         sh.tops.store(&key).ok_or_else(no_folder)?.open_local(path)
     }
-    pub fn local_path(&self, id: &str) -> Option<PathBuf> {
-        self.on(id, |s| s.local_path(id)).flatten()
+    pub fn local_path(&self, key: &EntryKey) -> Option<PathBuf> {
+        let id = key.id();
+        self.on(key, |s| s.local_path(id)).flatten()
     }
     /// A folder on disk; `None` the active top-level folder itself.
-    pub fn folder_dir(&self, id: Option<&str>) -> Option<PathBuf> {
-        match id {
-            Some(id) => self.on(id, |s| s.folder_dir(Some(id))).flatten(),
+    pub fn folder_dir(&self, key: Option<&EntryKey>) -> Option<PathBuf> {
+        match key {
+            Some(key) => self.on(key, |s| s.folder_dir(Some(key.id()))).flatten(),
             None => self.active_top().and_then(|k| self.top_path(&k)),
         }
     }
-    pub fn file_path(&self, id: &str) -> Option<PathBuf> {
-        self.on(id, |s| s.file_path(id)).flatten()
+    pub fn file_path(&self, key: &EntryKey) -> Option<PathBuf> {
+        let id = key.id();
+        self.on(key, |s| s.file_path(id)).flatten()
     }
     /// The note's delu-id as the parsed cache holds it: outer `None` when
     /// not parsed yet (identity unknown without a read).
-    pub fn cached_note_id(&self, id: &str) -> Option<Option<String>> {
-        self.on(id, |s| s.cached_note_id(id)).flatten()
+    pub fn cached_note_id(&self, key: &EntryKey) -> Option<Option<String>> {
+        let id = key.id();
+        self.on(key, |s| s.cached_note_id(id)).flatten()
     }
 
     /// True when the note's file still has the stamp this store last
     /// wrote for it: our own save, not an outside change.
-    pub fn written_stamp_matches(&self, id: &str) -> bool {
-        self.on(id, |s| s.written_stamp_matches(id))
+    pub fn written_stamp_matches(&self, key: &EntryKey) -> bool {
+        let id = key.id();
+        self.on(key, |s| s.written_stamp_matches(id))
             .unwrap_or(false)
     }
 
-    pub fn front_matter_of(&self, id: &str) -> String {
-        self.on(id, |s| s.front_matter_of(id)).unwrap_or_default()
+    pub fn front_matter_of(&self, key: &EntryKey) -> String {
+        let id = key.id();
+        self.on(key, |s| s.front_matter_of(id)).unwrap_or_default()
     }
     /// Every open top-level folder by key, for the folder-shape look.
     pub fn top_keys_dirs(&self) -> Vec<(String, PathBuf)> {
@@ -1731,15 +1797,17 @@ mod tests {
         let (s, dirs, keys, id) = namesakes();
         let (one, two) = (s.for_window(), s.for_window());
         one.choose(&EntryKey::new(&keys[0], &id));
-        let mut a = one.load_for_edit(&id, false).unwrap();
+        let mut a = one.load_for_edit(&one.key(&id), false).unwrap();
         two.choose(&EntryKey::new(&keys[1], &id));
-        let mut b = two.load_for_edit(&id, false).unwrap();
-        assert!(!one.same_note(&id, &two, &id));
+        let mut b = two.load_for_edit(&two.key(&id), false).unwrap();
+        assert!(!one.same_note(&one.key(&id), &two.key(&id)));
         s.moved_across();
         a.blocks.push(Block::text("typed in a"));
         b.blocks.push(Block::text("typed in b"));
-        one.with(Some(&id), |st| st.save_editor(&id, &a)).unwrap();
-        two.with(Some(&id), |st| st.save_editor(&id, &b)).unwrap();
+        one.with(Some(&one.key(&id)), |st| st.save_editor(&id, &a))
+            .unwrap();
+        two.with(Some(&two.key(&id)), |st| st.save_editor(&id, &b))
+            .unwrap();
         let (a, b) = (text(&dirs[0], "Note 00.md"), text(&dirs[1], "Note 00.md"));
         assert!(a.contains("typed in a") && !a.contains("typed in b"), "{a}");
         assert!(b.contains("typed in b") && !b.contains("typed in a"), "{b}");
@@ -1751,9 +1819,12 @@ mod tests {
         let (s, dirs, keys, id) = namesakes();
         let w = s.for_window();
         w.choose(&EntryKey::new(&keys[1], &id));
-        let note = w.load_for_edit(&id, false).unwrap();
+        let note = w.load_for_edit(&w.key(&id), false).unwrap();
         w.remove_folder(&keys[1]).unwrap();
-        assert!(w.with(Some(&id), |st| st.save_editor(&id, &note)).is_err());
+        assert!(
+            w.with(Some(&w.key(&id)), |st| st.save_editor(&id, &note))
+                .is_err()
+        );
         assert_eq!(text(&dirs[0], "Note 00.md"), "from a\n");
     }
 
@@ -1774,12 +1845,13 @@ mod tests {
         let only = list.iter().find(|e| e.meta.rel == "Only.md").unwrap();
         let id = only.id.clone();
         s.choose(&only.key());
-        let mut note = s.load_for_edit(&id, false).unwrap();
+        let mut note = s.load_for_edit(&s.key(&id), false).unwrap();
         s.move_across(&a, &b, &id, None, Place::Before(None))
             .unwrap();
         s.hand_loaded(&a, &b, &id, true);
         note.blocks.push(Block::text("typed after the move"));
-        s.with(Some(&id), |st| st.save_editor(&id, &note)).unwrap();
+        s.with(Some(&s.key(&id)), |st| st.save_editor(&id, &note))
+            .unwrap();
         let moved = text(&dirs[1], "Only.md");
         assert!(moved.contains("typed after the move"), "{moved}");
     }
@@ -1802,12 +1874,12 @@ mod tests {
             let only = list.iter().find(|e| e.meta.rel == "Only.md").unwrap();
             let id = only.id.clone();
             s.choose(&only.key());
-            let mut note = s.load_for_edit(&id, false).unwrap();
+            let mut note = s.load_for_edit(&s.key(&id), false).unwrap();
             delu_doc::vfs::remove_file(dirs[0].join("Only.md")).unwrap();
             delu_doc::vfs::write(dirs[1].join("Only.md"), there).unwrap();
             s.list();
             note.blocks.push(Block::text("typed after the move"));
-            let saved = s.with(Some(&id), |st| st.save_editor(&id, &note));
+            let saved = s.with(Some(&s.key(&id)), |st| st.save_editor(&id, &note));
             assert_eq!(saved.is_ok(), follows);
             let now = text(&dirs[1], "Only.md");
             assert_eq!(now.contains("typed after the move"), follows, "{now}");
@@ -1855,21 +1927,21 @@ mod tests {
         let (mut s, o) = nested(name, body);
         let (outer, inner) = ids(&mut s, name);
         assert!(
-            s.same_file(&outer, &inner)
-                && s.twin_ids(&outer) == [inner.clone()]
-                && s.twin_ids(&inner) == [outer.clone()]
+            s.same_file(&s.key(&outer), &s.key(&inner))
+                && s.twin_ids(&s.key(&outer)) == [inner.clone()]
+                && s.twin_ids(&s.key(&inner)) == [outer.clone()]
         );
-        let mut d = s.load_for_edit(&outer, false).unwrap();
-        s.load_for_edit(&inner, false).unwrap();
+        let mut d = s.load_for_edit(&s.key(&outer), false).unwrap();
+        s.load_for_edit(&s.key(&inner), false).unwrap();
         for i in 0..6 {
             let id = if i % 2 == 0 { &outer } else { &inner };
             d.blocks.push(Block::new(
                 BlockKind::Text,
                 RichText::plain(format!("typed{i}")),
             ));
-            s.with(Some(id), |st| st.save_editor_naming_later(id, &d))
+            s.with(Some(&s.key(id)), |st| st.save_editor_naming_later(id, &d))
                 .unwrap_or_else(|e| panic!("save {i}: {e}"));
-            s.saved(id);
+            s.saved(&s.key(id));
         }
         let text = delu_doc::vfs::read_to_string(o.join("inner").join(name)).unwrap();
         for i in 0..6 {
@@ -1892,16 +1964,19 @@ mod tests {
     fn without_following_the_save_the_other_refuses() {
         let (mut s, _) = nested("Note.xml", "<title>Note</title>\n<p>first</p>\n");
         let (outer, inner) = ids(&mut s, "Note.xml");
-        let mut d = s.load_for_edit(&outer, false).unwrap();
-        s.load_for_edit(&inner, false).unwrap();
+        let mut d = s.load_for_edit(&s.key(&outer), false).unwrap();
+        s.load_for_edit(&s.key(&inner), false).unwrap();
         d.blocks
             .push(Block::new(BlockKind::Text, RichText::plain("a")));
-        s.with(Some(&outer), |st| st.save_editor_naming_later(&outer, &d))
-            .unwrap();
+        s.with(Some(&s.key(&outer)), |st| {
+            st.save_editor_naming_later(&outer, &d)
+        })
+        .unwrap();
         d.blocks
             .push(Block::new(BlockKind::Text, RichText::plain("b")));
         assert!(
-            s.with(Some(&inner), |st| st.save_editor_naming_later(&inner, &d))
+            s.with(Some(&s.key(&inner)), |st| st
+                .save_editor_naming_later(&inner, &d))
                 .is_err()
         );
     }

@@ -426,7 +426,7 @@ impl Run {
         let id = id.to_string();
         self.ws(move |w, _, _| {
             w.store
-                .load(&id)
+                .load(&w.store.key(&id))
                 .map(|d| format!("{}\n{}", d.title.plain_text(), d.plain_text()))
                 .map_err(|e| format!("{e:#}"))
         })?
@@ -438,7 +438,7 @@ impl Run {
         // reread the index when it next lists.
         self.ws(move |w, _, _| {
             w.store.list();
-            w.store.file_path(&i)
+            w.store.file_path(&w.store.key(&i))
         })?
         .ok_or_else(|| format!("no file for {id}"))
     }

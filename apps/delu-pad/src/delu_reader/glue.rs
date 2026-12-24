@@ -311,7 +311,7 @@ impl Workspace {
         let path = reader_path(e);
         let front = self
             .store
-            .with(Some(id), |s| Ok(s.front_matter_of(id)))
+            .with(Some(&self.store.key(id)), |s| Ok(s.front_matter_of(id)))
             .unwrap_or_default();
         let md = delu_doc::markdown::write_mirror(&ed.read(cx).core.doc, &front);
         Some((path, md))
@@ -900,7 +900,7 @@ impl Workspace {
         first_in_path_order(wanted, |e| e.meta.rel.as_str(), MIRROR_NOTES)
             .into_iter()
             .filter_map(|e| {
-                let p = self.store.at(&e.key()).file_path(&e.id)?;
+                let p = self.store.file_path(&e.key())?;
                 if delu_doc::vfs::metadata(&p).ok()?.len() > MIRROR_BYTES {
                     return None;
                 }
@@ -1335,10 +1335,10 @@ impl Workspace {
             entry_of_path.insert(rp.clone(), e.key());
             paths_in_order.push(rp);
             let store = self.store.at(&e.key());
-            match store.cached_note_id(&e.id) {
+            match store.cached_note_id(&store.key(&e.id)) {
                 Some(v) => delu_ids.push(v.map(delu_annot::NoteId::new)),
                 None => match store
-                    .file_path(&e.id)
+                    .file_path(&store.key(&e.id))
                     .and_then(|p| delu_doc::vfs::read_to_string(&p).ok())
                 {
                     Some(text) => {
@@ -1357,10 +1357,10 @@ impl Workspace {
                 continue;
             };
             let store = self.store.at(entry);
-            if store.written_stamp_matches(entry.id()) {
+            if store.written_stamp_matches(&store.key(entry.id())) {
                 continue;
             }
-            let Some(file) = store.file_path(entry.id()) else {
+            let Some(file) = store.file_path(&store.key(entry.id())) else {
                 continue;
             };
             let Ok(text) = delu_doc::vfs::read_to_string(&file) else {
@@ -1392,7 +1392,7 @@ impl Workspace {
                 let Some(entry) = entry_of_path.get(path) else {
                     continue;
                 };
-                if let Some(file) = self.store.at(entry).file_path(entry.id())
+                if let Some(file) = self.store.file_path(&entry)
                     && let Ok(text) = delu_doc::vfs::read_to_string(&file)
                 {
                     let _ = b.sync_note(path, &text);
@@ -1490,7 +1490,7 @@ impl Workspace {
             if rp.starts_with(".delu/") {
                 continue;
             }
-            if let Some(p) = self.store.at(&e.key()).file_path(&e.id)
+            if let Some(p) = self.store.file_path(&e.key())
                 && let Ok(vp) = delu_ports::VaultPath::new(&rp)
             {
                 let mirror = b.text_of(&rp).map(str::to_owned);
@@ -5274,7 +5274,7 @@ impl Workspace {
                             && e.meta.kind.is_doc()
                     })
                     .filter_map(|e| {
-                        let p = self.store.at(&e.key()).file_path(&e.id)?;
+                        let p = self.store.file_path(&e.key())?;
                         if delu_doc::vfs::metadata(&p).ok()?.len() > MIRROR_BYTES {
                             return None;
                         }
@@ -5420,7 +5420,7 @@ impl Workspace {
                 continue;
             };
             let entry = key.id();
-            if let Err(e) = self.store.at(&key).with(Some(entry), |s| {
+            if let Err(e) = self.store.with(Some(&key), |s| {
                 s.set_note_id(entry, id.as_deref()).map(|_| ())
             }) {
                 crate::logging::write(&format!("Could not set the id of note {entry}: {e:#}"));

@@ -148,7 +148,7 @@ fn note_ids(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
 fn file_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str) -> String {
     let path = ws.read_with(cx, |w, _| {
         w.store
-            .file_path(id)
+            .file_path(&w.store.key(id))
             .unwrap_or_else(|| panic!("note {id} lost its file"))
     });
     String::from_utf8(std::fs::read(&path).unwrap_or_else(|e| panic!("{path:?} is gone: {e}")))

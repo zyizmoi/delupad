@@ -205,7 +205,7 @@ impl Workspace {
         self.entries
             .iter()
             .filter(|e| e.meta.markdown)
-            .filter_map(|e| self.store.at(&e.key()).file_path(&e.id))
+            .filter_map(|e| self.store.file_path(&e.key()))
             .filter_map(|p| Some(p.file_name()?.to_string_lossy().to_lowercase()))
             .collect()
     }
@@ -251,7 +251,7 @@ impl Workspace {
         let real = path.fs_canonicalize().ok()?;
         let at = |entry: &&Entry| {
             let meta = &entry.meta;
-            let file = || self.store.at(&entry.key()).file_path(&entry.id);
+            let file = || self.store.file_path(&entry.key());
             meta.markdown
                 && !meta.local()
                 && !meta.attachment()
@@ -308,7 +308,9 @@ impl Workspace {
         }
         let home = entry.folder();
         let shared = self.store.at(entry);
-        let source = shared.file_path(entry.id()).ok_or(Wait::Unreadable)?;
+        let source = shared
+            .file_path(&shared.key(entry.id()))
+            .ok_or(Wait::Unreadable)?;
         let written = addresses(doc);
         let names = self.share_names();
         beside.links = self.share_links(
@@ -327,21 +329,21 @@ impl Workspace {
             if beside.linked.iter().any(|n| n.id == *id)
                 || beside.unreadable.contains(id)
                 || *id == entry.id()
-                || store.same_note(key.id(), &shared, entry.id())
+                || store.same_note(&store.key(key.id()), &shared.key(entry.id()))
                 || self
                     .entry_at(&key)
                     .is_none_or(|e| crate::delu_graph::prefs::in_folders(&skipped, &e.meta.rel))
             {
                 continue;
             }
-            let Some(path) = store.file_path(key.id()) else {
+            let Some(path) = store.file_path(&store.key(key.id())) else {
                 continue;
             };
             beside.watched.push(stamp(path.clone()));
             let root = self.store.top_path(key.folder());
             // A file still only in the cloud is not fetched for this.
-            let loaded = (store.cloud_only(key.id()).is_none())
-                .then(|| store.load_with_text(key.id()).ok())
+            let loaded = (store.cloud_only(&store.key(key.id())).is_none())
+                .then(|| store.load_with_text(&store.key(key.id())).ok())
                 .flatten()
                 .filter(|(_, doc)| !crate::html::holds_clash(&doc.blocks));
             let (Some(root), Some((_, doc))) = (root, loaded) else {

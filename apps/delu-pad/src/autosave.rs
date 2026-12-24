@@ -87,7 +87,7 @@ impl Workspace {
             return false;
         }
         self.follow_moved_links(cx);
-        let Some((key, n, mut writer)) = self.store.save_writer(&id) else {
+        let Some((key, n, mut writer)) = self.store.save_writer(&self.store.key(&id)) else {
             return false;
         };
         let doc = ed.read(cx).core.doc.clone();

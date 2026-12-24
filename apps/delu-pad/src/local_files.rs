@@ -268,7 +268,7 @@ impl Workspace {
         let Some(source) = self
             .current
             .as_deref()
-            .and_then(|id| self.store.file_path(id))
+            .and_then(|id| self.store.file_path(&self.store.key(id)))
         else {
             return;
         };
@@ -324,8 +324,7 @@ impl Workspace {
                         e.meta.folder.is_some()
                             && self
                                 .store
-                                .at(&e.key())
-                                .folder_dir(Some(&e.id))
+                                .folder_dir(Some(&e.key()))
                                 .and_then(|d| d.fs_canonicalize().ok())
                                 .is_some_and(|d| d == path)
                     })
@@ -341,7 +340,7 @@ impl Workspace {
             .entries
             .iter()
             .find(|e| {
-                self.store.at(&e.key()).file_path(&e.id).is_some_and(|p| {
+                self.store.file_path(&e.key()).is_some_and(|p| {
                     p.file_name() == path.file_name()
                         && p.fs_canonicalize().is_ok_and(|p| p == path)
                 })

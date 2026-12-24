@@ -244,7 +244,7 @@ fn undoing_a_filing_into_the_open_note_restores_the_bytes(cx: &mut TestAppContex
     ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
     let (path, before) = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        let p = w.store.file_path(&id).expect("path");
+        let p = w.store.file_path(&w.store.key(&id)).expect("path");
         let b = std::fs::read(&p).expect("read");
         (p, b)
     });
@@ -338,7 +338,7 @@ fn undo_after_editing_the_filed_paragraph_leaves_it_and_says_so(cx: &mut TestApp
     ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
     let path = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("path")
+        w.store.file_path(&w.store.key(&id)).expect("path")
     });
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| {
@@ -1257,7 +1257,7 @@ fn picking_a_version_in_the_note_sheet_previews_it_and_closes_the_sheet(cx: &mut
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the first version saves"),
             "the first version is written"
         );
@@ -1270,12 +1270,12 @@ fn picking_a_version_in_the_note_sheet_previews_it_and_closes_the_sheet(cx: &mut
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the second version saves"),
             "the edited text is a second version"
         );
     });
-    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)));
     assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
     let older = versions[1].name.clone();
     cx.update(|window, cx| ws.update(cx, |w, cx| w.open_note_sheet(window, cx)));
@@ -1334,7 +1334,7 @@ fn restore_this_version_is_reachable_at_phone_width(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the first version saves"),
             "the first version is written"
         );
@@ -1347,12 +1347,12 @@ fn restore_this_version_is_reachable_at_phone_width(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the second version saves"),
             "the edited text is a second version"
         );
     });
-    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)));
     assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
     let older = versions[1].name.clone();
     cx.update(|window, cx| {
@@ -1400,11 +1400,15 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
     let id = ws
         .read_with(cx, |w, _| w.current.clone())
         .expect("the note is open");
-    let path = ws.read_with(cx, |w, _| w.store.file_path(&id).expect("the note's file"));
+    let path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id))
+            .expect("the note's file")
+    });
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the first version saves"),
             "the first version is written"
         );
@@ -1418,7 +1422,7 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the saved version saves"),
             "the first-tail text is a version"
         );
@@ -1452,9 +1456,9 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
             shown.contains("firsttail") && !shown.contains("unsavedtail"),
             "the restored version is live: {shown:?}"
         );
-        let kept = w.store.versions(&id).iter().any(|v| {
+        let kept = w.store.versions(&w.store.key(&id)).iter().any(|v| {
             w.store
-                .version_document(&id, &v.name)
+                .version_document(&w.store.key(&id), &v.name)
                 .is_ok_and(|d| d.plain_text().contains("unsavedtail"))
         });
         assert!(kept, "the unsaved tail is in version history");
@@ -1473,7 +1477,12 @@ fn restore_oldest(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
     ws.update_in(cx, |w, window, cx| {
         w.open_history(&id, window, cx);
-        let oldest = w.store.versions(&id).pop().expect("a version").name;
+        let oldest = w
+            .store
+            .versions(&w.store.key(&id))
+            .pop()
+            .expect("a version")
+            .name;
         w.preview_version(&oldest, window, cx);
         w.restore_selected(window, cx);
     });
@@ -1485,7 +1494,11 @@ fn note_with_a_version(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visu
     let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst.\n");
     ws.update(cx, |w, _| {
         let id = w.current.clone().expect("the note is open");
-        assert!(w.store.save_version_now(&id).expect("a version"));
+        assert!(
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("a version")
+        );
     });
     cx.simulate_input(" More.");
     cx.run_until_parked();
@@ -1596,7 +1609,10 @@ fn removing_a_folder_from_the_sidebar_keeps_its_files(cx: &mut TestAppContext) {
             .map(|(k, _, _, _)| k)
             .expect("one top-level folder");
         let id = w.current.clone().expect("a note is open");
-        let file = w.store.file_path(&id).expect("the open note's file");
+        let file = w
+            .store
+            .file_path(&w.store.key(&id))
+            .expect("the open note's file");
         (key, file)
     });
     let before = std::fs::read(&file).expect("the note on disk");

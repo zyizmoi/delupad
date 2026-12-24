@@ -1801,11 +1801,13 @@ mod restored_server {
             .ws
             .read_with(app.cx, |w, _| w.current.clone().expect("a note is open"));
         app.ws.update(app.cx, |w, _| {
-            w.store.save_version_now(&id).expect("a version");
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("a version");
         });
         app.cx.update(|window, cx| {
             app.ws.update(cx, |w, cx| {
-                let version = w.store.versions(&id)[0].name.clone();
+                let version = w.store.versions(&w.store.key(&id))[0].name.clone();
                 w.open_history(&id, window, cx);
                 w.preview_version(&version, window, cx);
             })

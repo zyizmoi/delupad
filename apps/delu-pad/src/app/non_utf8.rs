@@ -163,7 +163,7 @@ impl Workspace {
     pub(crate) fn refused_open_failed(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let Some(f) = self
             .store
-            .with(Some(id), |s| Ok(s.mark_not_utf8(id)))
+            .with(Some(&self.store.key(id)), |s| Ok(s.mark_not_utf8(id)))
             .ok()
             .flatten()
         else {
@@ -182,7 +182,7 @@ impl Workspace {
     pub(crate) fn open_note_refused(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(f) = self
             .store
-            .with(Some(id), |s| Ok(s.mark_not_utf8(id)))
+            .with(Some(&self.store.key(id)), |s| Ok(s.mark_not_utf8(id)))
             .ok()
             .flatten()
         else {
@@ -203,7 +203,7 @@ impl Workspace {
             && let Some(ed) = &self.editor
         {
             let doc = ed.read(cx).core.doc.clone();
-            self.store.keep_unsaved(id, &doc);
+            self.store.keep_unsaved(&self.store.key(id), &doc);
             self.unsaved = false;
             self.dirty_since = None;
             self.save_task = None;

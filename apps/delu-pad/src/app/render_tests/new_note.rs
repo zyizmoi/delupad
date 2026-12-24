@@ -1226,7 +1226,7 @@ fn a_new_note_from_a_list_page_starts_empty_and_saves_only_what_was_typed(cx: &m
                 for _ in 0..100 {
                     cx.run_until_parked();
                     draw(cx, &ws, (1440., 900.));
-                    let named = ws.read_with(cx, |w, _| w.store.file_path(&id));
+                    let named = ws.read_with(cx, |w, _| w.store.file_path(&w.store.key(&id)));
                     if let Some(path) = named
                         && path
                             .file_name()

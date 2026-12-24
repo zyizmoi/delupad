@@ -322,7 +322,7 @@ impl Workspace {
                 !e.meta.local()
                     && e.meta.kind.is_doc()
                     && !e.meta.markdown
-                    && self.store.at(row).can_have_children(row.id())
+                    && self.store.can_have_children(&row)
             }
         })
     }
@@ -464,8 +464,7 @@ impl Workspace {
         let file_before = self.store.track_file_changes();
         let made = self
             .store
-            .at(parent)
-            .create_child(parent.id(), &crate::model::Document::default());
+            .create_child(&parent, &crate::model::Document::default());
         match made {
             Ok(id) => {
                 let made = EntryKey::new(parent.folder(), &id);
@@ -562,7 +561,11 @@ impl Workspace {
         };
         match store.create_folder(
             crate::settings::tr("未命名文件夹", "Untitled folder"),
-            parent.as_ref().map(EntryKey::id),
+            parent
+                .as_ref()
+                .map(EntryKey::id)
+                .map(|p| store.key(p))
+                .as_ref(),
         ) {
             Ok(id) => {
                 let folder = parent.as_ref().map_or_else(
