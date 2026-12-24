@@ -108,6 +108,8 @@ async function hideKeyboard() {
   phone.back();
   await phone.keyboard(false);
 }
+/** Waits out Android's clipboard preview, which covers the buttons at the bottom left. */
+const previewGone = () => check('preview-gone', async () => !phone.previewShowing() || 'the clipboard preview stays', 20000);
 /** To the home screen, which is when the phone's app writes what it holds. */
 async function leave() {
   lastScreen = phone.capture();
@@ -271,6 +273,7 @@ const FLOWS = {
     await phone.type('\n');
     const text = await line('maple stone');
     await phone.setClipboard('From another app.');
+    await previewGone();
     // The empty line under the words.
     phone.hold(300, text.y2 + 70);
     await phone.wait('Paste');
@@ -286,6 +289,7 @@ const FLOWS = {
     phone.hold(first.x1 + 80, first.y);
     await phone.wait('Copy all');
     if (broken !== 'copied') await phone.press('Copy all');
+    await previewGone();
     // What was copied is read by pasting it: the clipboard cannot be read from outside without harm.
     const second = newTitle();
     if (await phone.find('Hide keyboard')) await hideKeyboard();

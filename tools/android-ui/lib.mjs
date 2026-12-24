@@ -38,18 +38,40 @@ const adb = (command) => run(['shell', command], { encoding: 'utf8' });
 // ---- The guard ----
 
 // In the phone's shell, so that nothing can come to the front between the look and the tap. `g` passes only
-// with the app's window in focus and neither the notification shade nor a banner over it.
+// with the app's window in focus and neither the notification shade nor a banner over it. Given a point, the
+// frontmost window that takes touches there, as the input system lists them, must be the app's or the
+// keyboard's: a system window that takes no focus, such as the clipboard preview, can cover a button.
+const UNDER = 'awk -v x="$1" -v y="$2" \'BEGIN {ma=1; md=1} '
+  // The windows are listed as on an upright phone: turn the point back through the display's transform.
+  + '!w && /logicalSize=/ {L=1; next} L==1 && /transform/ {L = /IDENTITY/ ? 0 : 2; next} '
+  + 'L==2 {ma=$1; mb=$2; tx=$3; L=3; next} L==3 {mc=$1; md=$2; ty=$3; L=0; next} '
+  + '/^ +Windows:$/ && !seen {w=1; seen=1; match($0, /^ */); d=RLENGTH; '
+  + 'px = ma*(x-tx) + mc*(y-ty); py = mb*(x-tx) + md*(y-ty); next} '
+  + 'w && /[^ ]/ { match($0, /^ */); if (RLENGTH <= d) exit } '
+  + 'w && /^ +[0-9]+: name=/ { c=$0; sub(/.*inputConfig=/, "", c); sub(/, alpha=.*/, "", c); '
+  + 'if (c ~ /NOT_VISIBLE|NO_INPUT_CHANNEL|NOT_TOUCHABLE|SPY/) next; '
+  + 'r=$0; sub(/.*touchableRegion=/, "", r); sub(/, ownerPid=.*/, "", r); n=split(r, q, "|"); '
+  + 'for (i=1; i<=n; i++) { gsub(/[^0-9-]+/, " ", q[i]); split(q[i], p, " "); '
+  + 'if (px>=p[1]+0 && px<p[3]+0 && py>=p[2]+0 && py<p[4]+0) { sub(/.*: name=/, ""); sub(/, id=.*/, ""); print; exit } } }\'';
 const GUARD = 'g() { d=$(dumpsys window); case "$(echo "$d" | grep mCurrentFocus)" in *" ' + app + '/"*) ;; '
   + '*) return 1;; esac; echo "$d" | awk \'/Window #[0-9]+ Window.* NotificationShade}:/{f=1;next} '
-  + '/Window #[0-9]+ Window/{f=0} f && /isVisible=true/{bad=1} END{exit bad}\'; }; ';
+  + '/Window #[0-9]+ Window/{f=0} f && /isVisible=true/{bad=1} END{exit bad}\' || return 1; '
+  + '[ -z "$1" ] && return 0; u=$(dumpsys input | ' + UNDER + '); '
+  + 'case "$u" in *" ' + app + '/"*|*InputMethod*) ;; *) echo "UNDER $u"; return 1;; esac; }; ';
 
 export const front = () => adb('dumpsys window | grep mCurrentFocus | grep -v null || true').trim();
 export const inFront = () => front().includes(' ' + app + '/');
 
 /** `input` commands (tap, swipe, keyevent), each sent only if the guard passes right before it. */
 export function input(...commands) {
-  const script = GUARD + commands.map((c) => 'g || { echo REFUSED; exit 0; }; input ' + c).join('; ');
-  if (adb(script).includes('REFUSED')) throw new Stop('the app is not alone in front: ' + front());
+  // The point a tap or a swipe starts at; a key event has none.
+  const at = (c) => /^(?:tap|swipe) (\d+) (\d+)/.exec(c)?.slice(1).join(' ') ?? '';
+  const script = GUARD + commands.map((c) => 'g ' + at(c) + ' || { echo REFUSED; exit 0; }; input ' + c).join('; ');
+  const said = adb(script);
+  if (said.includes('REFUSED')) {
+    const under = /UNDER (.*)/.exec(said)?.[1];
+    throw new Stop('the app is not alone in front: ' + (under === undefined ? front() : 'under the finger: ' + under));
+  }
 }
 
 // ---- The app ----
@@ -72,6 +94,9 @@ export function forceStop() {
   adb('am force-stop ' + app);
 }
 export const atHome = () => front().includes(' ' + launcher + '/');
+
+/** Android's preview of what was just copied, over the bottom left of the screen for a few seconds. */
+export const previewShowing = () => adb('dumpsys window windows').includes(' ClipboardOverlay}');
 
 // ---- Notes, as files ----
 
