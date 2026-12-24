@@ -90,6 +90,10 @@ pub enum ClientError {
     /// One side ended the invite. Only its two sides are told.
     #[error("the invite was ended")]
     Ended(InviteEnd),
+    /// No round has ended on this device yet, so it has no head to sign into
+    /// the wrap of a device it adds.
+    #[error("no round has ended on this device yet")]
+    NotSyncedYet,
     /// The session is not in the state this step needs.
     #[error("unexpected session state: {0}")]
     WrongState(&'static str),

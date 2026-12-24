@@ -1454,6 +1454,7 @@ pub(crate) fn failure_of_client(
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
         ClientError::UnfamiliarSigner => DeluFailure::NewSigner,
         ClientError::OldServer => DeluFailure::OldServer,
+        ClientError::NotSyncedYet => DeluFailure::Other("Sync once, then add a device.".to_owned()),
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -2117,9 +2118,14 @@ pub(crate) async fn replace_synced_copy(
 }
 
 /// The head manifest id an approver signs into a pairing wrap: the session's
-/// pinned head, or the creation snapshot when nothing has synced yet.
-pub(crate) fn approver_head(session: &VaultSession) -> Option<BlobId> {
-    session.head_manifest_id
+/// pinned head, or the creation snapshot when nothing has synced yet. A device
+/// back by the recovery key has none until its first round ends.
+pub(crate) fn approver_head(
+    session: &VaultSession,
+) -> Result<BlobId, delu_sync::client::ClientError> {
+    session
+        .head_manifest_id
+        .ok_or(delu_sync::client::ClientError::NotSyncedYet)
 }
 
 /// An ID as it was typed, without the spaces and hyphens it is read in.
@@ -2947,6 +2953,10 @@ mod tests {
             super::DeluFailure::RateLimited {
                 retry_after_secs: Some(7)
             }
+        );
+        assert_eq!(
+            super::failure_of_client(&delu_sync::client::ClientError::NotSyncedYet, false),
+            super::DeluFailure::Other("Sync once, then add a device.".into())
         );
         let gone = delu_sync::client::ClientError::Rejected {
             status: 404,
