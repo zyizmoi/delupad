@@ -18,7 +18,7 @@ Every flow that leaves the app can also break `left`.
 ## What it does to the phone
 
 - It types into the notes of one library (`QA library`) and checks that library is the chosen one before it types. Notes are titled `trial …`. A run that passes removes its own; a failed run's stay.
-- Before every tap, swipe or key it looks, in the same shell command on the phone, that the app's window has the focus and that neither the notification shade nor a banner covers it. If not, the run stops with `STOP` and nothing more is touched.
+- Before every tap, swipe or key it looks, in the same shell command on the phone, that the app's window has the focus and that neither the notification shade nor a banner covers it. For a tap or a swipe, the frontmost window that takes touches at that point must also be the app's or the keyboard's: system windows that take no focus, such as Android's clipboard preview, can cover a button. If not, the run stops with `STOP` and nothing more is touched.
 - The driver installs three helper apps: `io.appium.settings`, `io.appium.uiautomator2.server` and `io.appium.uiautomator2.server.test`. To take them off, `adb uninstall` each.
 - The first session, which installs them, also grants them permissions, adds them to the battery optimisation exceptions and lets `io.appium.settings` mock the location. Once they are on the phone the tests skip that set-up (`skipDeviceInitialization`, `skipServerInstallation`, an empty `mockLocationApp`). Take the helpers off after upgrading the driver, so that it installs the new ones.
 - Every session sets the phone's `hidden_api_policy` settings and deletes them at its end. No capability turns this off (`ignoreHiddenApiPolicyError` only ignores a failure to set them). A run that is cut leaves them at 1: see below.
@@ -66,6 +66,7 @@ The capabilities are `noReset` (the driver would otherwise clear the app's data)
 
 - Find controls by name (`press`, `wait`). A control a test cannot name is a fault in the app.
 - Wait for something you can name, never for a time. `still` waits until a node stops moving: a tap on a drawer that is still sliding in lands on something else.
+- After the app copies, or the clipboard is set, wait with `previewGone()` before touching the bottom of the screen.
 - Read a note's file after `leave()`. The phone's app writes it when it goes off screen, not while it is in front.
 - `input` from adb does the touching, so that the guard and the tap are one command. Appium reads the tree and the clipboard.
 - The selection handles have no name; `selection` finds the end one by what changed on screen.
