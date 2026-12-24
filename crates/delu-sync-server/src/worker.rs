@@ -455,7 +455,7 @@ async fn creation_check(
     if creation_allowed(gate, presented.as_deref()) {
         return Ok(Response::empty()?.with_status(204));
     }
-    let (code, message) = creation_refusal(&config.creation_gate);
+    let (code, message) = creation_refusal(gate);
     Ok(json_response(403, code, message))
 }
 
