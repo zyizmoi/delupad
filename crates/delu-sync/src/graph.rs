@@ -696,7 +696,7 @@ pub(crate) fn add_listed(listed: &mut Vec<RosterEntry>, roster: Vec<RosterEntry>
         {
             // A copy without the device's signature does not take its place.
             Some(held) if signed_its_wrap_key(held) && !signed_its_wrap_key(&entry) => {}
-            Some(held) => *held = entry,
+            Some(held) => held.replace_with(entry),
             None => listed.push(entry),
         }
     }
