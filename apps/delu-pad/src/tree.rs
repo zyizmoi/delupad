@@ -322,7 +322,7 @@ impl Workspace {
                 !e.meta.local()
                     && e.meta.kind.is_doc()
                     && !e.meta.markdown
-                    && self.store.can_have_children(&row)
+                    && self.store.can_have_children(row)
             }
         })
     }
@@ -464,7 +464,7 @@ impl Workspace {
         let file_before = self.store.track_file_changes();
         let made = self
             .store
-            .create_child(&parent, &crate::model::Document::default());
+            .create_child(parent, &crate::model::Document::default());
         match made {
             Ok(id) => {
                 let made = EntryKey::new(parent.folder(), &id);

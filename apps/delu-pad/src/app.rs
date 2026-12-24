@@ -2920,7 +2920,7 @@ impl Workspace {
             // A folder inside another one lists a file twice.
             if !rows.iter().any(|r| {
                 self.store
-                    .same_note(&self.store.at(&r).key(id), &store.key(id))
+                    .same_note(&self.store.at(r).key(id), &store.key(id))
             }) {
                 rows.push(key);
             }
@@ -3959,7 +3959,7 @@ impl Workspace {
         let dirs: Vec<std::path::PathBuf> = all
             .iter()
             .filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some()))
-            .filter_map(|k| self.store.folder_dir(Some(&k)))
+            .filter_map(|k| self.store.folder_dir(Some(k)))
             .collect();
         let inner: Vec<String> = self
             .store
@@ -3971,9 +3971,7 @@ impl Workspace {
             inner
                 .iter()
                 .any(|k| ws.store.top_of(id).as_ref() == Some(k))
-                || all
-                    .iter()
-                    .any(|a| ws.store.same_note(&a, &ws.store.key(id)))
+                || all.iter().any(|a| ws.store.same_note(a, &ws.store.key(id)))
         };
         for handle in cx
             .windows()
@@ -4589,7 +4587,7 @@ impl Workspace {
     pub(crate) fn is_open_key(&self, key: &EntryKey) -> bool {
         self.current
             .as_deref()
-            .is_some_and(|c| self.store.same_note(&key, &self.store.key(c)))
+            .is_some_and(|c| self.store.same_note(key, &self.store.key(c)))
     }
 
     /// Each of `rows` with everything under it, each within its own folder, and the topmost

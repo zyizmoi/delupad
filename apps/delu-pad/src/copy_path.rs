@@ -35,7 +35,7 @@ impl Workspace {
         let doc = self.note_key(row);
         self.store
             .file_path(&doc)
-            .or_else(|| self.store.folder_dir(Some(&row)))
+            .or_else(|| self.store.folder_dir(Some(row)))
     }
 
     /// `row`'s path from its top-level folder (`None` for the top-level folder itself).

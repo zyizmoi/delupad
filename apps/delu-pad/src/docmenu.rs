@@ -296,7 +296,7 @@ impl Workspace {
             self.flush(cx);
             return self.editor.as_ref().map(|ed| ed.read(cx).core.doc.clone());
         }
-        self.store.load(&row).ok()
+        self.store.load(row).ok()
     }
 
     /// 创建副本: "<标题> 副本", opened once it is written.

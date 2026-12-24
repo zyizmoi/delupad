@@ -1393,7 +1393,7 @@ impl Workspace {
                 let Some(entry) = entry_of_path.get(path) else {
                     continue;
                 };
-                if let Some(file) = self.store.file_path(&entry)
+                if let Some(file) = self.store.file_path(entry)
                     && let Ok(text) = delu_doc::vfs::read_to_string(&file)
                 {
                     let _ = b.sync_note(path, &text);

@@ -980,7 +980,7 @@ impl Workspace {
             return;
         };
         let subs = self.sub_page_titles(row);
-        let library = self.store.library_of(&row);
+        let library = self.store.library_of(row);
         let name = file_name(&doc);
         let place = crate::save::ask(&format!("{name}.pdf"), cx);
         let view = printing::parent_of(window);
@@ -1078,7 +1078,7 @@ impl Workspace {
             return;
         };
         let subs = self.sub_page_titles(row);
-        let library = self.store.library_of(&row);
+        let library = self.store.library_of(row);
         let name = file_name(&doc);
         // Built off the window thread, as PDF export (A14-01).
         let html_task = cx.background_executor().spawn(async move {
@@ -2904,7 +2904,7 @@ mod tests {
         let text = "* one\n* two\n\n1) three\n";
         std::fs::write(&src, text).unwrap();
         let (id, _) = super::import_file(&mut store, &src, None).unwrap();
-        assert!(store.is_markdown(&&id));
+        assert!(store.is_markdown(&id));
         let made = store.file_path(&id).unwrap();
         assert!(made.extension().is_some_and(|e| e == "md"));
         assert_eq!(std::fs::read_to_string(made).unwrap(), text);

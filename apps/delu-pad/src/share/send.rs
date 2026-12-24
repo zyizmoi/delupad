@@ -387,7 +387,7 @@ impl Workspace {
     }
 
     fn share_stamp(&self, key: &EntryKey) -> Option<Stamp> {
-        let path = self.store.file_path(&key)?;
+        let path = self.store.file_path(key)?;
         Some(stamp(path)).filter(|(_, seen)| seen.is_some())
     }
 
@@ -549,7 +549,7 @@ impl Workspace {
         book.live()
             .find(|k| self.share_is_file(k, key))
             .or_else(|| {
-                let note = self.store.cached_note_id(&key)??;
+                let note = self.store.cached_note_id(key)??;
                 book.live()
                     .find(|k| k.shared.note == note && self.share_reaches(k, key.folder()))
             })
@@ -566,7 +566,7 @@ impl Workspace {
         });
         waiting.any(|k| {
             self.share_is_file(k, key)
-                || (self.store.cached_note_id(&key).flatten().as_ref() == Some(&k.shared.note)
+                || (self.store.cached_note_id(key).flatten().as_ref() == Some(&k.shared.note)
                     && self.share_reaches(k, key.folder()))
         })
     }
@@ -731,7 +731,7 @@ impl Workspace {
         let dirs: Vec<PathBuf> = going
             .iter()
             .filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some()))
-            .filter_map(|k| self.store.folder_dir(Some(&k)))
+            .filter_map(|k| self.store.folder_dir(Some(k)))
             .collect();
         let goes = |entry: &Entry| {
             let key = entry.key();
@@ -739,7 +739,7 @@ impl Workspace {
             going.contains(&key)
                 || going
                     .iter()
-                    .any(|g| self.store.same_note(&g, &store.key(&entry.id)))
+                    .any(|g| self.store.same_note(g, &store.key(&entry.id)))
                 || store
                     .file_path(&store.key(&entry.id))
                     .is_some_and(|p| dirs.iter().any(|d| p.starts_with(d)))
@@ -812,7 +812,7 @@ impl Workspace {
         if self.share_note_of(found).is_some() {
             return None;
         }
-        let Some(path) = self.store.file_path(&entry) else {
+        let Some(path) = self.store.file_path(entry) else {
             return Some(NO_LINE);
         };
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
@@ -911,7 +911,7 @@ impl Workspace {
         }
         let id = crate::delu_reader::clock::UlidIds.new_id();
         self.store
-            .with(Some(&entry), |s| s.set_note_id(entry.id(), Some(&id)))
+            .with(Some(entry), |s| s.set_note_id(entry.id(), Some(&id)))
             .is_ok_and(|changed| changed)
             .then_some(id)
     }
