@@ -152,6 +152,7 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .chk input:checked{background:var(--ink);border-color:var(--ink)}
 .chk input:checked::after{content:"";width:8px;height:4px;border:solid var(--paper);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
+.stack{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 .wait{display:flex;align-items:center;gap:8px;color:var(--ink-3);font-size:12.5px}
 [hidden]{display:none!important}
 
@@ -272,9 +273,9 @@ const S=[
 ['remove','Remove a device','What stops, what stays, and the one case where removing is not enough. The device’s code is here for telling two alike apart.',pOn(0),
  {t:'Remove Pixel 9?',b:'<p>It stops syncing and cannot read anything you save from now on. It keeps the notes it already has.</p><p>If removing fails (a full server, say), use your recovery key.</p><div class="btns">'+btn('Use recovery key…')+'</div><p>If your recovery key is saved on that device, start over instead.</p><div class="btns">'+btn('Start over…')+'</div>'+kv({'Added':'yesterday','Safety code':CODE.join(' ')}),ft:btn('Cancel')+btn('Remove device','del')}],
 ['removed','Removed by another device','The way back comes first and deletes nothing. Start over is its own step.',
- grp('',[row(i('alert')+'This device was removed','It can no longer sync with '+HOST+'. The notes on it are unchanged. Add it again from another device, or use your recovery key.<div class="btns">'+btn('Use recovery key…')+btn('Start over…')+btn('Turn Delu Sync off on this device')+'</div>','','stop')])+server(0)+git],
+ grp('',[row(i('alert')+'This device was removed','It can no longer sync with '+HOST+'. The notes on it are unchanged. Add it again from another device, or use your recovery key.','<div class="stack">'+btn('Use recovery key…')+btn('Start over…')+btn('Turn Delu Sync off on this device')+'</div>','stop')])+server(0)+git],
 ['waiting','Recovered, the key not changed yet','The other devices are signed out, but the change of key has not gone through. Nothing is sent and nothing says it is done. Start over is offered once the notes here have been read.',
- grp('',[row(i('alert')+'Not syncing','Your other devices are signed out, but the synced copy still has its old key. Until that changes, this device only reads.<div class="btns">'+btn('Try again')+btn('Start over…')+'</div>',sw(1),'stop')])+devices(0)+server()+git],
+ grp('',[row(i('alert')+'Not syncing','Your other devices are signed out, but the synced copy still has its old key. Until that changes, this device only reads.','<div class="stack">'+btn('Try again')+btn('Start over…')+'</div>','stop')])+devices(0)+server()+git],
 ['old-copy','A new copy made, the old one left','The row stands beside Sync now. Its sheet asks for the old key and only deletes.',
  grp('',[row('Start over did not finish. The old synced copy is still on the server.','',btn('Delete the old copy…')),row('Sync now','Synced 3 min ago to '+HOST+'.',btn('Sync now'))])+devices(0)+server()+git,
  {t:'Delete the old copy',b:'<p>Type the old recovery key.</p>'+f('Recovery key',fld('','','','password')),ft:btn('Cancel')+btn('Delete…','del','disabled')}],
@@ -322,7 +323,8 @@ const errs=[
 ['Use key','Mistyped','That key has a typing mistake. Check it against your page.'],
 ['Use key','Wrong key','That key does not open this library. Check the Library ID too.'],
 ['Add or remove a device','A recovery on another device is not finished','Finish using your recovery key on the other device first, or use it here.'],
-['Delete the old copy','Wrong key','That is not the old recovery key.']];
+['Delete the old copy','Wrong key','That is not the old recovery key.'],
+['Delete the old copy','Another page pasted','That page is not for the old copy.']];
 const parts=[['Default',btn('Next')+' ',fld('','https://sync.example.com')],['Hover',btn('Next','is-hover'),fld('https://'+HOST)],['Focus',btn('Next','is-focus'),fld('https://'+HOST,'','is-focus')],['Pressed',btn('Next','is-active is-hover'),fld('https://'+HOST,'','is-focus')],['Disabled',btn('Next','','disabled'),'<div class="fld dis"><input disabled value="https://'+HOST+'" aria-label="Disabled"></div>'],['Working',btn('<span class="spin"></span>Checking…','','aria-busy="true"'),fld('https://'+HOST)],['Error',btn('Next'),f('',fld('http://'+HOST),'The address must start with https://.',1).replace('<label></label>','')],['Done',btn(i('check')+'Copied'),'<div class="fld"><span class="ok">'+i('check')+HOST+'</span></div>']];
 const q=new URLSearchParams(location.search), root=document.documentElement;
 if(q.get('theme')) root.dataset.theme=q.get('theme');

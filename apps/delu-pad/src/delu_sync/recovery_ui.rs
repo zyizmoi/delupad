@@ -234,6 +234,11 @@ impl Workspace {
             .ok()
             .filter(|id| known && expected != Some(*id));
         let refused = match (other_server, other_library) {
+            (server, library)
+                if ui_old_copy.is_some() && (server.is_some() || library.is_some()) =>
+            {
+                Some("That page is not for the old copy.".to_owned())
+            }
             (Some(name), _) => Some(format!(
                 "That page is for {name}, and this device syncs with {}. Open it on a device that has not synced before.",
                 p.delu_host()

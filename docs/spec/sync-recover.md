@@ -1,6 +1,6 @@
 # Who stays after the recovery key was used
 
-Status: design, 25 December 2026, not built. It replaces how the key changes after Recover. The rule is also in [sync-protocol.md](sync-protocol.md) §7.2; what a thief can do is in [sync-hostile-device.md](sync-hostile-device.md).
+Status: built, 25 December 2026. It replaces how the key changes after Recover. The rule is also in [sync-protocol.md](sync-protocol.md) §7.2; what a thief can do is in [sync-hostile-device.md](sync-hostile-device.md).
 
 **Thief**: whoever holds a device that was added, without the recovery key. **Ticked**: chosen under Keep these devices. **The change**: the new library key that follows a Recover.
 

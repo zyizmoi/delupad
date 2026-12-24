@@ -1856,6 +1856,7 @@ mod restored_server {
         use crate::app::render_tests::draw;
         use crate::app::render_tests::dsync::assert_says;
         use crate::delu_sync::dsync::DeluFailure;
+        use crate::delu_sync::dsync::test_server::ORIGIN;
         use crate::delu_sync::model::{GRACE_MS, Status, day_of, key_start_over_sentence};
         use crate::delu_sync::prefs;
         use crate::delu_sync::ui::{DeluSheet, RecoverPhase, SyncUi};
@@ -2162,6 +2163,17 @@ mod restored_server {
             );
             assert!(app.cx.debug_bounds("delu-rec-go").is_none());
             tick(&app);
+            // The new copy's page, pasted by mistake, changes no box.
+            let page = format!(
+                "Server address: {ORIGIN}\nLibrary ID: {}\nRecovery key: {key}\n",
+                new.vault_id
+            );
+            typed(&mut app, |ui| &ui.delu_recovery, &page);
+            assert_says(app.cx, &app.ws, &["That page is not for the old copy."]);
+            let named = app
+                .cx
+                .update(|_, cx| cx.global::<SyncUi>().delu_vault.read(cx).text.clone());
+            assert_eq!(named, old.vault_id.to_string());
             typed(&mut app, |ui| &ui.delu_recovery, &key);
             // Enter goes on to the delete, and ties the library to nothing.
             app.ws.update(app.cx, |w, cx| w.dsync_recover_submit(cx));
