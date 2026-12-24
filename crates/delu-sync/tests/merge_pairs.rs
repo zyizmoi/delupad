@@ -813,28 +813,49 @@ fn a_pasted_copy_of_a_moved_block_stays() {
     assert_eq!(out.text.matches("| one | two |").count(), 2, "{}", out.text);
 }
 
-/// Both devices took the same merge before, by different ways: what it brought
-/// is in both additions, in the middle of one.
+/// Both sides took the same merge before, by different ways. The whole of what
+/// one added stands in what the other added: it is written once.
 #[test]
-fn what_both_sides_added_stands_once_wherever_it_is() {
-    let base = paragraphs(&["one"]);
-    let longer = paragraphs(&["one", "two", "three", "four"]);
-    let out = merge_markdown(&base, &paragraphs(&["one", "three"]), &longer, NAMES);
+fn an_addition_that_stands_whole_in_the_other_is_written_once() {
+    let base = paragraphs(&["The plan."]);
+    let (call, paint, rent) = ("Call the bank.", "Buy white paint.", "Pay the rent.");
+    let longer = paragraphs(&["The plan.", call, paint, rent]);
+    let shorter = paragraphs(&["The plan.", paint]);
+    for (ours, theirs) in [(&shorter, &longer), (&longer, &shorter)] {
+        assert_eq!(merge_markdown(&base, ours, theirs, NAMES).text, longer);
+    }
+    let longer = "- The plan\n- Call the bank\n- Buy white paint\n- Pay the rent\n";
+    let shorter = "- The plan\n- Buy white paint\n";
+    let out = merge_markdown("- The plan\n", shorter, longer, NAMES);
     assert_eq!(out.text, longer);
-    let mine = paragraphs(&["one", "three", "mine"]);
-    let out = merge_markdown(&base, &mine, &longer, NAMES);
-    assert_eq!(
-        out.text,
-        paragraphs(&["one", "two", "three", "mine", "four"])
-    );
+}
 
+/// Each side added something of its own beside what both have: neither text is
+/// taken apart, and what both have stands twice.
+#[test]
+fn two_additions_that_only_share_a_part_are_both_kept_whole() {
+    let (call, paint, rent) = ("Call the bank.", "Buy white paint.", "Pay the rent.");
     let out = merge_markdown(
-        "- one\n",
-        "- one\n- milk\n- eggs\n",
-        "- one\n- bread\n- milk\n",
+        &paragraphs(&["The plan."]),
+        &paragraphs(&["The plan.", paint, "Ask Sam first."]),
+        &paragraphs(&["The plan.", call, paint, rent]),
         NAMES,
     );
-    assert_eq!(out.text, "- one\n- bread\n- milk\n- eggs\n");
+    assert_eq!(
+        out.text,
+        paragraphs(&["The plan.", paint, "Ask Sam first.", call, paint, rent])
+    );
+    // A rule says nothing about where it came from.
+    let out = merge_markdown(
+        &paragraphs(&["The plan."]),
+        &paragraphs(&["The plan.", "---"]),
+        &paragraphs(&["The plan.", call, "---", rent]),
+        NAMES,
+    );
+    assert_eq!(
+        out.text,
+        paragraphs(&["The plan.", "---", call, "---", rent])
+    );
 }
 
 /// A heading or a rule in both is no sign that they are one text.
@@ -880,6 +901,38 @@ fn a_paragraph_added_where_a_pair_that_holds_it_came_goes_into_a_version() {
         out.text,
         format!("one\n\n{}\n", block("three", "two\n\nthree\n\nfour"))
     );
+}
+
+/// A short line far from a new pair is not that pair's, though one is in it.
+#[test]
+fn a_line_far_from_a_pair_that_holds_one_like_it_does_not_stretch_it() {
+    let pair = block("two\n\nYes.", "four");
+    let out = merge_markdown(
+        &paragraphs(&["two", "The middle.", "The end."]),
+        &paragraphs(&["two", "The middle.", "The end.", "Yes."]),
+        &paragraphs(&[&pair, "The middle.", "The end."]),
+        NAMES,
+    );
+    assert_eq!(
+        out.text,
+        paragraphs(&[&pair, "The middle.", "The end.", "Yes."])
+    );
+}
+
+/// Headings, rules and code belong to what stands around them: each version of
+/// an old pair keeps its own.
+#[test]
+fn an_old_pairs_versions_keep_their_own_headings_rules_and_code() {
+    for own in ["## Plan", "---", "```\nrun\n```"] {
+        let versions = [format!("{own}\n\ngo left"), format!("{own}\n\ngo right")];
+        let out = merge_markdown(
+            "one\n\ntwo\n",
+            &format!("{}\n", block("one\n\ntwo", "three")),
+            &format!("{}\n", block(&versions[0], &versions[1])),
+            NAMES,
+        );
+        assert!(out.text.contains(&versions.join("\n\n")), "{}", out.text);
+    }
 }
 
 /// The two versions of an old pair both have the first paragraphs.
@@ -1059,7 +1112,7 @@ fn text_between_two_rules_in_an_old_pair_is_not_dropped() {
     assert!(out.contains("keys under the mat"), "{out}");
 }
 
-/// What one side holds twice and the other once stays twice.
+/// What one side holds twice and the other once is not made one.
 #[test]
 fn a_line_added_twice_on_one_side_and_once_on_the_other_stays_twice() {
     let out = merge_markdown(
@@ -1068,13 +1121,17 @@ fn a_line_added_twice_on_one_side_and_once_on_the_other_stays_twice() {
         &paragraphs(&["one", "yours", "milk", "also"]),
         NAMES,
     );
-    assert_eq!(out.text.matches("milk").count(), 2, "{}", out.text);
+    assert_eq!(
+        out.text,
+        paragraphs(&[
+            "one", "mine", "milk", "and", "milk", "yours", "milk", "also"
+        ])
+    );
 }
 
 /// Each person writes a section of their own that shares one plain line with
-/// the other's. Written once, that line leaves the two sections interleaved.
+/// the other's. Written once, that line would leave the two sections mixed.
 #[test]
-#[ignore = "a choice to settle: the spec writes a shared paragraph once wherever it stands"]
 fn two_new_sections_that_share_a_line_stay_whole() {
     let out = merge_markdown(
         "one\n",
@@ -1147,6 +1204,36 @@ proptest! {
                 prop_assert!(
                     merged.contains(line),
                     "lost {:?}\n--- ours\n{}\n--- theirs\n{}\n--- merged\n{}",
+                    line, ours, theirs, out
+                );
+            }
+        }
+    }
+
+    /// Without pairs, a line stands in the merge at least as often as on the
+    /// side that has it most: what a person typed twice is not made one.
+    #[test]
+    fn a_line_stands_as_often_as_a_side_typed_it(
+        base in prop::collection::vec(prop::sample::select(&SAID[..]), 0..4),
+        ours in prop::collection::vec((0..8_usize, prop::sample::select(&SAID[..])), 1..5),
+        theirs in prop::collection::vec((0..8_usize, prop::sample::select(&SAID[..])), 1..5),
+    ) {
+        let owned = |added: &[(usize, &str)]| -> Vec<(usize, String)> {
+            added.iter().map(|(at, text)| (*at, (*text).to_string())).collect()
+        };
+        let base: Vec<String> = base.iter().map(ToString::to_string).collect();
+        let (before, ours, theirs) = (
+            with_added(&base, &[]),
+            with_added(&base, &owned(&ours)),
+            with_added(&base, &owned(&theirs)),
+        );
+        let out = merge_markdown(&before, &ours, &theirs, NAMES).text;
+        let times = |text: &str, line: &str| text.lines().filter(|l| *l == line).count();
+        for side in [&ours, &theirs] {
+            for line in side.lines().filter(|l| !l.is_empty()) {
+                prop_assert!(
+                    times(&out, line) >= times(side, line),
+                    "{:?} stands less often\n--- ours\n{}\n--- theirs\n{}\n--- merged\n{}",
                     line, ours, theirs, out
                 );
             }

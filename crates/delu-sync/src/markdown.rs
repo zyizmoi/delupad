@@ -1,6 +1,6 @@
 //! Block-aware three-way merge of a note.
 
-use crate::diff3::{anchor_pairs, merge_words};
+use crate::diff3::merge_words;
 use crate::frontmatter::{self, Fm, KeyConflict};
 use crate::resolve::{
     CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, blocks_of, check_clash_pairs, find_clashes, mark_sequence,
@@ -190,7 +190,7 @@ fn leading_ws(s: &str) -> &str {
 /// pair, and with any code fence it leaves open closed, which would hide the
 /// marks after it.
 fn version(text: &str) -> String {
-    let mut out = without_marks(text)
+    let mut out = without_marks(text, true)
         .trim_end_matches(['\r', '\n'])
         .to_string();
     if let Some(fence) = open_fence(&out) {
@@ -1266,6 +1266,14 @@ impl Level {
     }
 }
 
+/// Whether all of `part` stands in `whole` as one unbroken stretch. A part
+/// with no letter or digit (a rule, an empty checkbox) says nothing about where
+/// it came from.
+fn stands_in(part: &[&str], whole: &[&str]) -> bool {
+    part.iter().any(|unit| unit.contains(char::is_alphanumeric))
+        && whole.windows(part.len()).any(|stretch| stretch == part)
+}
+
 /// The merged text being written, unit by unit.
 struct Out {
     text: String,
@@ -1334,7 +1342,7 @@ struct Merge<'a, 'b> {
     out: Out,
 }
 
-impl<'a> Merge<'a, '_> {
+impl Merge<'_, '_> {
     /// Writes one side's units at `r`, after `gap`.
     fn take(&mut self, side: &Units<'_>, gap: &str, r: &Range<usize>) {
         if !r.is_empty() {
@@ -1403,10 +1411,12 @@ impl<'a> Merge<'a, '_> {
     /// Both versions, each whole, in one pair.
     fn pair(&mut self, gap: &str, was: &str, first: &str, second: &str) {
         // A text file is not Markdown: nothing is added to its versions.
-        let whole = if self.out.level == Level::Line {
-            without_marks
-        } else {
-            version
+        let whole = |text: &str| {
+            if self.out.level == Level::Line {
+                without_marks(text, false)
+            } else {
+                version(text)
+            }
         };
         let (first, second) = (whole(first), whole(second));
         let text = clash_block(&first, &second, self.out.eol.as_str());
@@ -1497,28 +1507,11 @@ impl<'a> Merge<'a, '_> {
         }
     }
 
-    /// The units both sides added at one place, in the order both have them:
-    /// a merge one side already took brought them there. Headings, rules and
-    /// lines of code are no sign of that: two new sections often share those.
-    fn both_added(&self, o: &Range<usize>, t: &Range<usize>) -> Vec<(usize, usize)> {
-        if self.out.level == Level::Line {
-            return Vec::new();
-        }
-        let says = |side: &Units<'a>, r: &Range<usize>| -> (Vec<usize>, Vec<&'a str>) {
-            r.clone()
-                .filter_map(|n| Some((n, *side.keys.get(n)?)))
-                .filter(|(_, key)| !key.starts_with('#') && key.contains(char::is_alphanumeric))
-                .unzip()
-        };
-        let ((at_o, ours), (at_t, theirs)) = (says(self.ours, o), says(self.theirs, t));
-        anchor_pairs(&ours, &theirs)
-            .into_iter()
-            .filter_map(|(j, k)| Some((*at_o.get(j)?, *at_t.get(k)?)))
-            .collect()
-    }
-
-    /// What both sides added at one place: shared units once, then both, ours
-    /// first. Blocks added where there was no base text pair instead (§5).
+    /// What both sides added at one place. Where the whole of one addition
+    /// stands unbroken in the other, a merge brought it there and the other is
+    /// taken. Else both are kept whole, ours first, with the units they start
+    /// or end with alike once: two sections that share a line are not run
+    /// together. Blocks added where there was no base text pair instead (§5).
     /// Text is shared only if it came from one place: what one side moved here
     /// and the other copied or wrote are two texts, and both stay.
     fn added(&mut self, b: &Range<usize>, o: Range<usize>, t: Range<usize>) {
@@ -1526,6 +1519,17 @@ impl<'a> Merge<'a, '_> {
         let moved = |side, r| !self.moved_in(side, b, r).is_empty();
         // What only one side added has nothing to be shared with.
         let one_place = o.is_empty() || t.is_empty() || moved(ours, &o) == moved(theirs, &t);
+        if one_place && self.out.level != Level::Line && !self.base.bodies.is_empty() {
+            let (ok, tk) = (&ours.keys[o.clone()], &theirs.keys[t.clone()]);
+            if stands_in(tk, ok) {
+                self.take(ours, ours.gap(o.start), &o);
+                return;
+            }
+            if stands_in(ok, tk) {
+                self.take(theirs, theirs.gap(t.start), &t);
+                return;
+            }
+        }
         let both = || {
             ours.keys[o.clone()]
                 .iter()
@@ -1549,25 +1553,9 @@ impl<'a> Merge<'a, '_> {
             crate::diff3::tokens(theirs.span(&tm)),
         );
         let unlike = !om.is_empty() && !tm.is_empty();
-        if unlike && one_place && !self.base.bodies.is_empty() {
-            let both = self.both_added(&om, &tm);
-            if !both.is_empty() {
-                let mut from = (om.start, tm.start);
-                for (at_o, at_t) in both {
-                    self.added(b, from.0..at_o, from.1..at_t);
-                    self.out.room = self.out.level.breaks();
-                    self.take(ours, ours.gap(at_o), &(at_o..at_o + 1));
-                    self.out.room = self.out.level.breaks();
-                    from = (at_o + 1, at_t + 1);
-                }
-                self.added(b, from.0..om.end, from.1..tm.end);
-                self.take(ours, ours.gap(om.end), &(om.end..o.end));
-                return;
-            }
-        }
         let in_a_pair = unlike
-            && (self.adds_one_of(ours, &om, &self.in_new_pairs(theirs, &tm))
-                || self.adds_one_of(theirs, &tm, &self.in_new_pairs(ours, &om)));
+            && (self.in_new_pair(ours, &om, theirs, &tm)
+                || self.in_new_pair(theirs, &tm, ours, &om));
         if unlike && self.out.level == Level::Block && self.base.bodies.is_empty() || in_a_pair {
             self.pair(ours.gap(om.start), "", ours.span(&om), theirs.span(&tm));
         } else if one_place && !om.is_empty() && !ot.is_empty() && tt.starts_with(&ot) {
@@ -1717,81 +1705,51 @@ impl<'a> Merge<'a, '_> {
         }
     }
 
-    /// What the pairs that `side` wrote among its units at `r` hold, version by
-    /// version. A pair the base has too says nothing new.
-    fn in_new_pairs(&self, side: &Units<'_>, r: &Range<usize>) -> HashSet<String> {
-        let mut held = HashSet::new();
-        for body in side.bodies.get(r.clone()).unwrap_or_default() {
-            if !body.contains(CLASH_OPEN) || self.base.bodies.contains(body) {
-                continue;
-            }
-            for pair in find_clashes(body) {
-                for version in [&pair.first, &pair.second] {
-                    let blocks = if self.out.level == Level::Line {
-                        version.lines().filter(|l| !l.trim().is_empty()).collect()
-                    } else {
-                        blocks_of(version)
-                    };
-                    held.extend(blocks.into_iter().map(str::to_string));
-                }
-            }
+    /// Whether all that `side` added at `r` stands unbroken in one version of a
+    /// pair the `other` side wrote at `at`. A pair the base has too says
+    /// nothing new, and a text file's versions are not read as blocks.
+    fn in_new_pair(
+        &self,
+        side: &Units<'_>,
+        r: &Range<usize>,
+        other: &Units<'_>,
+        at: &Range<usize>,
+    ) -> bool {
+        let added = side.bodies.get(r.clone()).unwrap_or_default();
+        if added.is_empty() || self.out.level == Level::Line {
+            return false;
         }
-        held
-    }
-
-    /// Whether `side` added a unit at `r` that is in `held`.
-    fn adds_one_of(&self, side: &Units<'_>, r: &Range<usize>, held: &HashSet<String>) -> bool {
-        !held.is_empty()
-            && side
-                .bodies
-                .get(r.clone())
-                .unwrap_or_default()
-                .iter()
-                .any(|body| held.contains(*body) && !self.base.bodies.contains(body))
-    }
-
-    /// Where one side added a unit that a pair the other side wrote holds too
-    /// (both had merged the same change before), all from the one to the other
-    /// is one stretch: the unit would stand in the pair and beside it.
-    fn taken_in(&self, regions: Vec<Region>) -> Vec<Region> {
-        let held: Vec<_> = regions
+        other
+            .bodies
+            .get(at.clone())
+            .unwrap_or_default()
             .iter()
-            .map(|(_, o, t)| {
-                (
-                    self.in_new_pairs(self.ours, o),
-                    self.in_new_pairs(self.theirs, t),
-                )
+            .filter(|body| body.contains(CLASH_OPEN) && !self.base.bodies.contains(*body))
+            .flat_map(|body| find_clashes(body))
+            .any(|pair| {
+                stands_in(added, &blocks_of(&pair.first))
+                    || stands_in(added, &blocks_of(&pair.second))
             })
-            .collect();
-        if held.iter().all(|(o, t)| o.is_empty() && t.is_empty()) {
-            return regions;
-        }
-        // The last region each one is run together with.
-        let mut last: Vec<usize> = (0..regions.len()).collect();
-        for (at, (b, o, t)) in regions.iter().enumerate() {
-            if !b.is_empty() {
-                continue;
-            }
-            for (pair, (in_ours, in_theirs)) in held.iter().enumerate() {
-                if self.adds_one_of(self.ours, o, in_theirs)
-                    || self.adds_one_of(self.theirs, t, in_ours)
-                {
-                    let first = at.min(pair);
-                    last[first] = last[first].max(at.max(pair));
-                }
-            }
-        }
+    }
+
+    /// What one side added right beside a stretch where the other side wrote a
+    /// pair that holds it too (both had merged the same change before) is one
+    /// stretch with it: it would stand in the pair and beside it.
+    fn taken_in(&self, regions: Vec<Region>) -> Vec<Region> {
+        let beside = |(b, o, t): &Region, (_, po, pt): &Region| {
+            b.is_empty()
+                && (self.in_new_pair(self.ours, o, self.theirs, pt)
+                    || self.in_new_pair(self.theirs, t, self.ours, po))
+        };
         let mut out: Vec<Region> = Vec::with_capacity(regions.len());
-        let mut to = 0;
-        for (n, region) in regions.into_iter().enumerate() {
+        for region in regions {
             match out.last_mut() {
-                Some(open) if n > 0 && n <= to => {
-                    (open.0.end, open.1.end, open.2.end) =
+                Some(last) if beside(&region, last) || beside(last, &region) => {
+                    (last.0.end, last.1.end, last.2.end) =
                         (region.0.end, region.1.end, region.2.end);
                 }
                 _ => out.push(region),
             }
-            to = to.max(last[n]);
         }
         out
     }

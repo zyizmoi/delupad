@@ -177,7 +177,7 @@ pub(crate) fn word_overlap(base: &str, side: &str) -> bool {
 /// Anchor pairs for patience-style narrowing: occurrence-rank matches (the
 /// k-th occurrence of a unit in the base with the k-th in the side — unique
 /// units are rank 0), joined by a longest increasing run over side positions.
-pub(crate) fn anchor_pairs(base: &[&str], side: &[&str]) -> Vec<(usize, usize)> {
+fn anchor_pairs(base: &[&str], side: &[&str]) -> Vec<(usize, usize)> {
     use std::collections::HashMap;
     let mut side_pos: HashMap<&str, Vec<usize>> = HashMap::new();
     for (j, x) in side.iter().enumerate() {
