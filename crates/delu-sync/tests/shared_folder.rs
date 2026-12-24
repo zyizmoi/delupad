@@ -15,7 +15,7 @@ use delu_sync::shared::{
 use proptest::prelude::*;
 
 /// A file is the words written into it, in order.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct File {
     words: Vec<u32>,
     stamp: Stamp,
@@ -240,6 +240,8 @@ impl World {
             }
             Act::Full => self.full = !self.full,
             Act::FolderGone => {
+                // The record is in the mirror and goes with it.
+                self.record.clear();
                 for f in self.mirror.take().into_iter().flatten().map(|(_, f)| f) {
                     self.aside.extend(f.words);
                 }
@@ -311,10 +313,10 @@ impl World {
             .iter()
             .map(|(k, f)| (k.clone(), f.stamp))
             .collect();
-        let local = self.scan();
+        let local = self.scan().unwrap_or_default();
         let mut manifest = Manifest::parse(&self.record);
         self.start(kill, meanwhile);
-        let done = rescan(self, &remote, local.as_ref(), &mut manifest, "2026-12-24");
+        let done = rescan(self, &remote, &local, &mut manifest, "2026-12-24");
         if done.is_ok() && self.step() {
             self.mirror.get_or_insert_default();
         }
@@ -375,6 +377,7 @@ impl SharedFolder for World {
 
     fn keep(&mut self, manifest: &Manifest) -> bool {
         self.step() && {
+            self.mirror.get_or_insert_default();
             self.record = manifest.to_string();
             true
         }
@@ -679,33 +682,41 @@ fn a_change_of_case_is_carried_out_in_one_go() {
 }
 
 #[test]
-fn an_older_builds_renamed_folder_loses_nothing() {
-    // An older build let the folder be renamed; its next rescan made the listed mirror anew,
-    // empty, and removed everything from the shared folder. Files are put back there since.
-    for (record_emptied, older_build_pulled) in [(true, false), (true, true), (false, false)] {
-        let mut w = picked(&[A, B]);
-        w.act(Act::FolderGone);
-        w.mirror = Some(Files::new());
-        w.shared.clear();
-        if record_emptied {
-            w.record.clear();
-        }
-        w.act(Act::Theirs(A));
-        w.act(Act::Theirs(B));
-        let there = [words(&w.shared, "a.md"), words(&w.shared, "b.md")];
-        if older_build_pulled {
-            w.rescan(None, &[]);
-        }
-        for _ in 0..2 {
-            w.write_back(None, &[]);
-            w.rescan(None, &[]);
-        }
-        let case = (record_emptied, older_build_pulled);
-        assert_eq!(names(&w.shared), ["a.md", "b.md"], "{case:?}");
-        assert_eq!([words(&w.shared, "a.md"), words(&w.shared, "b.md")], there);
-        assert_eq!([in_mirror(&w, "a.md"), in_mirror(&w, "b.md")], there);
-        assert_eq!(w.trash, [] as [u32; 0]);
+fn a_mirror_made_again_removes_nothing() {
+    // An older build let a folder be renamed, then made the listed one anew and was stopped
+    // while removing from the shared folder, its own record still listing every file.
+    let mut w = picked(&[A, B]);
+    let there = w.shared.clone();
+    w.act(Act::FolderGone);
+    w.mirror = Some(Files::new());
+    w.write_back(None, &[]);
+    w.rescan(None, &[]);
+    assert_eq!(w.shared, there, "emptied");
+    assert_eq!(
+        names(w.mirror.as_ref().expect("a mirror")),
+        ["a.md", "b.md"]
+    );
+
+    // The same folder holding what that build pulled since: a copy for what differs.
+    let mut w = picked(&[A, B]);
+    let there = w.shared.clone();
+    w.act(Act::FolderGone);
+    let same = w.stamped(words(&there, "a.md"));
+    let other = w.stamped(vec![900]);
+    w.mirror = Some(Files::from([
+        ("a.md".to_owned(), same),
+        ("b.md".to_owned(), other),
+    ]));
+    for _ in 0..2 {
+        w.write_back(None, &[]);
+        w.rescan(None, &[]);
     }
+    assert_eq!(words(&w.shared, "a.md"), words(&there, "a.md"));
+    assert_eq!(words(&w.shared, "b.md"), words(&there, "b.md"));
+    assert_eq!(in_mirror(&w, "b.md"), [900]);
+    let mirror = w.mirror.as_ref().expect("a mirror");
+    assert_eq!(mirror.len(), 3, "{:?}", names(mirror));
+    assert_eq!(w.trash, [] as [u32; 0]);
 }
 
 #[test]

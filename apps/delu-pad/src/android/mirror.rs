@@ -2,7 +2,8 @@
 //! so the host test run checks them (delu_sync/mod.rs includes this file under `cfg(test)`).
 //!
 //! * Each picked tree gets a mirror of its own, keyed by a hash of the tree URI, so two folders
-//!   with the same display name never share a mirror or a manifest.
+//!   with the same display name never share a mirror. The record of the last sync is in the
+//!   mirror itself (`record_path`).
 //! * A relative path from the provider is used only when it is a [`VaultPath`]: no empty, `.`
 //!   or `..` segment, no leading `/`, no backslash, so nothing lands outside the mirror.
 //! * The manifest and the tree list are replaced whole (temp file, then rename).
@@ -21,12 +22,11 @@ use std::path::{Path, PathBuf};
 use delu_ports::VaultPath;
 use delu_sync::shared::Stamp;
 
-/// One remembered shared folder: its tree URI, its mirror folder and its manifest file.
+/// One remembered shared folder: its tree URI and its mirror folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub tree: String,
     pub mirror: PathBuf,
-    pub manifest: PathBuf,
 }
 
 /// One file the provider listed.
@@ -62,15 +62,20 @@ fn safe_name(name: &str) -> String {
     }
 }
 
-/// The mirror folder and manifest for a tree, under the app's files directory. The mirror sits in
-/// a folder named after the tree's hash, so it keeps the display name the library shows.
-pub(crate) fn mirror_paths(files: &Path, tree: &str, name: &str) -> (PathBuf, PathBuf) {
+/// The mirror folder for a tree, under the app's files directory. The mirror sits in a folder
+/// named after the tree's hash, so it keeps the display name the library shows.
+pub(crate) fn mirror_path(files: &Path, tree: &str, name: &str) -> PathBuf {
     let tag = tree_tag(tree);
-    let base = files.join("shared");
-    (
-        base.join(format!("{tag:016x}")).join(safe_name(name)),
-        base.join(format!(".{tag:016x}.manifest")),
-    )
+    files
+        .join("shared")
+        .join(format!("{tag:016x}"))
+        .join(safe_name(name))
+}
+
+/// The record of the last sync, in the mirror's own app data: neither listed nor sent (`.delu/`
+/// is left out of both), and gone with the folder, so a mirror made again is one never synced.
+pub(crate) fn record_path(mirror: &Path) -> PathBuf {
+    mirror.join(".delu").join("shared-record")
 }
 
 /// True when a provider's relative path stays inside the mirror.
@@ -112,10 +117,10 @@ pub(crate) fn parse_listing(text: &str) -> (BTreeMap<String, Listed>, usize) {
     (out, refused)
 }
 
-/// The tree list file: `tree<TAB>mirror<TAB>manifest` per line. A line from before manifests were
-/// keyed per tree (`tree<TAB>mirror`) keeps its mirror and `mirror.manifest` when it is the only
-/// tree on that mirror; every later tree that shared it moves to a mirror of its own. The bool
-/// says the list changed and should be saved again.
+/// The tree list file: `tree<TAB>mirror` per line. A tree whose mirror an earlier one has (lists
+/// from before mirrors were keyed per tree) moves to a mirror of its own; a third field, where an
+/// older build kept its record, is not read. The bool says the list changed and should be saved
+/// again.
 pub(crate) fn parse_trees(text: &str, files: &Path) -> (Vec<Entry>, bool) {
     let mut out: Vec<Entry> = Vec::new();
     let mut migrated = false;
@@ -128,36 +133,20 @@ pub(crate) fn parse_trees(text: &str, files: &Path) -> (Vec<Entry>, bool) {
             migrated = true;
             continue;
         }
-        let mirror = PathBuf::from(mirror);
-        let entry = match it.next().filter(|m| !m.is_empty()) {
-            Some(manifest) => Entry {
-                tree: tree.to_owned(),
-                mirror,
-                manifest: PathBuf::from(manifest),
-            },
-            None => {
-                migrated = true;
-                if out.iter().any(|e| e.mirror == mirror) {
-                    let name = mirror
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let (mirror, manifest) = mirror_paths(files, tree, &name);
-                    Entry {
-                        tree: tree.to_owned(),
-                        mirror,
-                        manifest,
-                    }
-                } else {
-                    Entry {
-                        tree: tree.to_owned(),
-                        manifest: mirror.with_extension("manifest"),
-                        mirror,
-                    }
-                }
-            }
-        };
-        out.push(entry);
+        let mut mirror = PathBuf::from(mirror);
+        if out.iter().any(|e| e.mirror == mirror) {
+            let name = mirror
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            mirror = mirror_path(files, tree, &name);
+            migrated = true;
+        }
+        migrated |= it.next().is_some();
+        out.push(Entry {
+            tree: tree.to_owned(),
+            mirror,
+        });
     }
     (out, migrated)
 }
@@ -166,14 +155,7 @@ pub(crate) fn parse_trees(text: &str, files: &Path) -> (Vec<Entry>, bool) {
 pub(crate) fn format_trees(entries: &[Entry]) -> String {
     entries
         .iter()
-        .map(|e| {
-            format!(
-                "{}\t{}\t{}\n",
-                e.tree,
-                e.mirror.display(),
-                e.manifest.display()
-            )
-        })
+        .map(|e| format!("{}\t{}\n", e.tree, e.mirror.display()))
         .collect()
 }
 
@@ -210,23 +192,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_trees_with_one_name_get_their_own_mirror_and_manifest() {
+    fn two_trees_with_one_name_get_their_own_mirror() {
         let files = Path::new("/data/files");
-        let a = mirror_paths(files, "content://drive/tree/A", "Notes");
-        let b = mirror_paths(files, "content://phone/tree/B", "Notes");
-        assert_ne!(a.0, b.0);
-        assert_ne!(a.1, b.1);
+        let a = mirror_path(files, "content://drive/tree/A", "Notes");
+        let b = mirror_path(files, "content://phone/tree/B", "Notes");
+        assert_ne!(a, b);
         // The library still shows the folder's own name.
-        assert_eq!(a.0.file_name().and_then(|n| n.to_str()), Some("Notes"));
-        // The manifest never sits inside a mirror, where it would sync as a note.
-        assert!(!a.1.starts_with(&a.0) && !a.1.starts_with(&b.0));
+        assert_eq!(a.file_name().and_then(|n| n.to_str()), Some("Notes"));
         assert_eq!(
-            mirror_paths(files, "t", "")
-                .0
+            mirror_path(files, "t", "")
                 .file_name()
                 .and_then(|n| n.to_str()),
             Some("Shared folder")
         );
+    }
+
+    #[test]
+    fn the_record_is_in_the_mirror_and_is_never_sent() {
+        let mirror = delu_doc::test_dir::test_dir("delu-mirror-record");
+        let record = record_path(&mirror);
+        write_atomic(&record, b"a record").unwrap();
+        assert!(record.starts_with(&mirror));
+        let listed = delu_doc::shared_mirror::files(&mirror, |_| false).unwrap();
+        assert_eq!(listed, Some(BTreeMap::new()));
     }
 
     #[test]
@@ -253,18 +241,13 @@ mod tests {
     #[test]
     fn old_tree_lists_move_a_shared_mirror_apart() {
         let files = Path::new("/f");
-        let old = "content://A\t/f/shared/Notes\ncontent://B\t/f/shared/Notes\ncontent://C\t/f/shared/Other\n";
+        let old = "content://A\t/f/shared/Notes\ncontent://B\t/f/shared/Notes\ncontent://C\t/f/shared/Other\t/f/shared/Other.manifest\n";
         let (e, migrated) = parse_trees(old, files);
         assert!(migrated);
         assert_eq!(e.len(), 3);
-        // The first keeps its mirror and the name-keyed manifest it was using.
         assert_eq!(e[0].mirror, PathBuf::from("/f/shared/Notes"));
-        assert_eq!(e[0].manifest, PathBuf::from("/f/shared/Notes.manifest"));
         // The second moves to a mirror of its own.
-        assert_eq!(
-            (e[1].mirror.clone(), e[1].manifest.clone()),
-            mirror_paths(files, "content://B", "Notes")
-        );
+        assert_eq!(e[1].mirror, mirror_path(files, "content://B", "Notes"));
         assert_eq!(e[2].mirror, PathBuf::from("/f/shared/Other"));
         // The new format reads back as written.
         let (again, migrated) = parse_trees(&format_trees(&e), files);

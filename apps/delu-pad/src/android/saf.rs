@@ -188,11 +188,10 @@ fn jstamp(stamp: Option<Stamp>) -> (i64, i64) {
     stamp.map_or((0, -1), |s| (long(s.mtime_ms), long(s.size)))
 }
 
-/// One picked folder, its mirror and the record of the last sync.
+/// One picked folder and its mirror.
 struct Tree<'a> {
     tree: &'a str,
     mirror: &'a Path,
-    record: &'a Path,
     /// The provider's id of each file the last listing named.
     docs: BTreeMap<String, String>,
     /// The mirror as a library, opened for the first file that goes to the Trash or History.
@@ -200,11 +199,10 @@ struct Tree<'a> {
 }
 
 impl<'a> Tree<'a> {
-    fn new(tree: &'a str, mirror: &'a Path, record: &'a Path) -> Self {
+    fn new(tree: &'a str, mirror: &'a Path) -> Self {
         Self {
             tree,
             mirror,
-            record,
             docs: BTreeMap::new(),
             library: None,
         }
@@ -298,9 +296,12 @@ impl SharedFolder for Tree<'_> {
     }
 
     fn keep(&mut self, manifest: &Manifest) -> bool {
-        mirror::write_atomic(self.record, manifest.to_string().as_bytes())
-            .inspect_err(|e| log::warn!("android: cannot keep the shared folder's record: {e}"))
-            .is_ok()
+        mirror::write_atomic(
+            &mirror::record_path(self.mirror),
+            manifest.to_string().as_bytes(),
+        )
+        .inspect_err(|e| log::warn!("android: cannot keep the shared folder's record: {e}"))
+        .is_ok()
     }
 }
 
@@ -372,23 +373,23 @@ fn scan_local(root: &Path) -> Result<Option<BTreeMap<String, Stamp>>> {
     }))
 }
 
-fn read_manifest(file: &Path) -> Manifest {
-    std::fs::read_to_string(file)
+fn read_manifest(mirror: &Path) -> Manifest {
+    std::fs::read_to_string(mirror::record_path(mirror))
         .map(|t| Manifest::parse(&t))
         .unwrap_or_default()
 }
 
 /// Copies what changed in the mirror out to the shared folder (`shared::write_back`). The folder is
 /// not listed, and with nothing changed it is not asked anything and nothing is written.
-pub(crate) fn write_back(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<Report> {
+pub(crate) fn write_back(tree: &str, mirror: &Path) -> Result<Report> {
     // A mirror that is not there says nothing about what the user deleted.
     let Some(local) = scan_local(mirror)? else {
         return Ok(Report::default());
     };
     let done = shared::write_back(
-        &mut Tree::new(tree, mirror, manifest_file),
+        &mut Tree::new(tree, mirror),
         &local,
-        &mut read_manifest(manifest_file),
+        &mut read_manifest(mirror),
     );
     Ok(Report {
         pushed: done.sent,
@@ -400,18 +401,19 @@ pub(crate) fn write_back(tree: &str, mirror: &Path, manifest_file: &Path) -> Res
 }
 
 /// Brings the mirror and the shared folder together. Safe to run again: a settled folder does nothing.
-pub(crate) fn rescan(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<Report> {
+pub(crate) fn rescan(tree: &str, mirror: &Path) -> Result<Report> {
     let listed = list(tree)?;
     let remote: BTreeMap<String, Stamp> =
         listed.iter().map(|(k, v)| (k.clone(), v.stamp)).collect();
-    let mut folder = Tree::new(tree, mirror, manifest_file);
+    let mut folder = Tree::new(tree, mirror);
     folder.docs = listed.into_iter().map(|(k, v)| (k, v.doc_id)).collect();
-    let local = scan_local(mirror)?;
+    // A mirror that is not there has no record either: a first sync.
+    let local = scan_local(mirror)?.unwrap_or_default();
     let done = shared::rescan(
         &mut folder,
         &remote,
-        local.as_ref(),
-        &mut read_manifest(manifest_file),
+        &local,
+        &mut read_manifest(mirror),
         &mirror::today(),
     )?;
     // An empty folder has its mirror too: the app opens it.

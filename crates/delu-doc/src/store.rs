@@ -1939,6 +1939,20 @@ fn safe_entry_id(id: &str) -> bool {
         || (!id.is_empty() && !id.contains('.') && layout::file_name_for(id) == id)
 }
 
+/// The note id of 回收站 key `key`: the key itself, but for one `Store::set_aside` made.
+fn own_id(key: &str) -> &str {
+    match key.rsplit_once('~') {
+        Some((id, n))
+            if !n.is_empty()
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && uuid::Uuid::try_parse(id).is_ok() =>
+        {
+            id
+        }
+        _ => key,
+    }
+}
+
 /// The 回收站 records whose ids are `safe_entry_id`.
 fn checked_trash(mut entries: HashMap<String, Trashed>) -> HashMap<String, Trashed> {
     entries.retain(|id, _| safe_entry_id(id));
@@ -5955,17 +5969,9 @@ impl Store {
             } else {
                 crate::vfs::file_times(&self.abs(key)).map_or(t, |(made, _)| made)
             };
-            // Found by every device alike: the same id on each (sync.md 3.3). One that a page in
-            // the 回收站 has (deleted, and the file made again) is passed over: the 回收站 cannot
-            // hold two pages of one id, so the newer one could never be deleted.
+            // Found by every device alike: the same id on each (sync.md 3.3).
             let id = if self.v5 {
-                let mut id = meta::path_id(key);
-                let mut n = 2;
-                while self.trash.contains_key(&id) {
-                    id = meta::path_id(&format!("{key}\n{n}"));
-                    n += 1;
-                }
-                id
+                meta::path_id(key)
             } else {
                 String::new()
             };
@@ -7920,11 +7926,11 @@ impl Store {
                 );
             }
             group.push((id.clone(), root.clone()));
-            // A name already taken in the 回收站 keeps this page (and only it) out.
-            match group
-                .iter()
-                .find(|(k, _)| self.trash_path(k).fs_try_exists().unwrap_or(true))
-            {
+            // A name taken in the 回收站 by no record of ours keeps this page (and only it)
+            // out; a page it has a record of moves aside (`set_aside`).
+            match group.iter().find(|(k, _)| {
+                !self.trash.contains_key(k) && self.trash_path(k).fs_try_exists().unwrap_or(true)
+            }) {
                 Some((k, _)) => self.warnings.push(format!(
                     "A note with this ID already exists in Trash and was not overwritten: {k}"
                 )),
@@ -8020,10 +8026,13 @@ impl Store {
     /// once before anything moves and the library's once after, so a big
     /// folder costs two index writes, not two per document.
     fn trash_many(&mut self, items: &[(String, Option<String>)], record: bool) -> Result<()> {
+        for (id, _) in items {
+            anyhow::ensure!(safe_entry_id(id), BAD_ID);
+            self.set_aside(id)?;
+        }
         let mut trash = self.trash.clone();
         let mut targets = vec![];
         for (id, root) in items {
-            anyhow::ensure!(safe_entry_id(id), BAD_ID);
             let target = self.trash_path(id);
             anyhow::ensure!(
                 !target.fs_try_exists()? && !targets.contains(&target),
@@ -8090,6 +8099,45 @@ impl Store {
             None => Ok(()),
         }
     }
+    /// Moves what the 回收站 holds under `id` to a key of its own, `<id>~<time>`, so that a page
+    /// of that id can go in beside it. A file found on disk has the id its path gives it, so one
+    /// deleted, made again and deleted again has it both times. The newest keeps the id, which is
+    /// what 撤销 and links mean by it.
+    fn set_aside(&mut self, id: &str) -> Result<()> {
+        if !self.index.contains_key(id) {
+            return Ok(());
+        }
+        let Some(older) = self.trash.get(id).cloned() else {
+            return Ok(());
+        };
+        let mut n = meta::now_ms();
+        while self.trash.contains_key(&format!("{id}~{n}")) {
+            n += 1;
+        }
+        let key = format!("{id}~{n}");
+        let from = self.trash_path(id);
+        let mut trash = self.trash.clone();
+        for t in trash.values_mut() {
+            if t.root.as_deref() == Some(id) {
+                t.root = Some(key.clone());
+            }
+        }
+        trash.insert(key.clone(), older);
+        // Both records before the file moves: a move cut off leaves a spare record, never a
+        // file without one.
+        self.write_trash(&trash)?;
+        self.trash = trash;
+        match crate::vfs::rename(&from, self.trash_path(&key)) {
+            Ok(()) => {}
+            // Its file has not arrived here.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        crate::versions::rekey_trash(&self.history_base(), id, &key);
+        self.trash.remove(id);
+        Ok(())
+    }
+
     /// The shared post-sync pass (
     /// after a sync round has landed, classify the hinted
     /// notes (the paths the round's hooks recorded as removed)
@@ -8591,18 +8639,27 @@ impl Store {
         anyhow::ensure!(self.trash.contains_key(id), "This note is not in Trash");
         let mut group = self.trash_group(id);
         // Folders before what is in them.
+        let up: HashMap<String, Option<String>> = group
+            .iter()
+            .map(|k| {
+                let parent = self.trash.get(k).and_then(|t| t.meta.parent.clone());
+                (own_id(k).to_string(), parent)
+            })
+            .collect();
         let depth = |k: &String| {
             let mut n = 0;
-            let mut p = self.trash.get(k).and_then(|t| t.meta.parent.clone());
+            let mut p = up.get(own_id(k)).cloned().flatten();
             while let Some(q) = p.filter(|_| n < 64) {
                 n += 1;
-                p = self.trash.get(&q).and_then(|t| t.meta.parent.clone());
+                p = up.get(&q).cloned().flatten();
             }
             n
         };
         group.sort_by_key(|k| (depth(k), k.clone()));
         let parent = self.trash.get(id).and_then(|t| t.meta.parent.clone());
         let moved = parent.as_ref().is_some_and(|p| !self.index_has(p));
+        // The id each came back under, for what was inside it.
+        let mut landed: HashMap<String, String> = HashMap::new();
         for k in &group {
             let Some(t) = self.trash.get(k) else { continue };
             let parent = if k == id && moved {
@@ -8611,11 +8668,13 @@ impl Store {
                 t.meta
                     .parent
                     .clone()
+                    .map(|p| landed.get(&p).cloned().unwrap_or(p))
                     .filter(|p| self.index.get(p).is_some_and(|m| m.folder.is_some()))
             };
-            self.untrash(k, parent, None).with_context(|| {
+            let now_under = self.untrash(k, parent, None).with_context(|| {
                 format!("Could not restore note {k}. Notes already restored remain in Documents.")
             })?;
+            landed.insert(own_id(k).to_string(), now_under);
         }
         if let Err(e) = self.save_trash() {
             self.warnings.push(format!(
@@ -8627,20 +8686,23 @@ impl Store {
 
     /// Bring one entry back from the 回收站 into folder `parent`, under its
     /// old name (numbered when taken); `place` overrides its position.
-    /// Its links are rewritten for where it lands.
+    /// Its links are rewritten for where it lands. Returns the id it has now: its own, or a
+    /// new one when another page or file has that.
     fn untrash(
         &mut self,
-        id: &str,
+        key: &str,
         parent: Option<String>,
         place: Option<(u64, Option<u64>)>,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let t = self
             .trash
-            .get(id)
+            .get(key)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("The item to restore is no longer in Trash"))?;
-        anyhow::ensure!(safe_entry_id(id), BAD_ID);
-        let src = self.trash_path(id);
+        anyhow::ensure!(safe_entry_id(key), BAD_ID);
+        let src = self.trash_path(key);
+        let own = own_id(key);
+        let fresh = || uuid::Uuid::new_v4().to_string();
         let root = self.top_dir.fs_canonicalize()?;
         anyhow::ensure!(
             src.parent()
@@ -8664,6 +8726,11 @@ impl Store {
                 meta.top_order = top_order;
             }
             let folder = meta.folder.is_some();
+            let id = if self.index.contains_key(own) {
+                fresh()
+            } else {
+                own.to_string()
+            };
             if !folder {
                 let docs = self.top_dir.join("docs");
                 anyhow::ensure!(docs.fs_canonicalize()?.starts_with(&root), OUTSIDE);
@@ -8675,17 +8742,18 @@ impl Store {
                 );
                 crate::vfs::rename_new(&src, &to)?;
             }
-            self.index.insert(id.to_string(), meta);
-            self.trash.remove(id);
+            self.index.insert(id.clone(), meta);
+            self.trash.remove(key);
             if !folder {
-                crate::versions::restore_from_trash(&self.history_base(), id);
+                crate::versions::rekey_trash(&self.history_base(), key, &id);
+                crate::versions::restore_from_trash(&self.history_base(), &id);
             }
             self.save_index()?;
-            self.record_file_change(id, None);
+            self.record_file_change(&id, None);
             if outside {
                 self.warnings.push(FROM_OUTSIDE.into());
             }
-            return Ok(());
+            return Ok(id);
         }
         let dir = parent
             .as_ref()
@@ -8755,35 +8823,46 @@ impl Store {
             crate::vfs::rename_new(&src, &self.abs(&rel))?;
             rel
         };
+        // Its own id is taken when a page has it, or when a file is where the id comes from.
+        let home = match &t.meta.folder {
+            Some(_) => format!("{}/", t.meta.rel.trim_end_matches('/')),
+            None => t.meta.rel.clone(),
+        };
+        let taken = self.index.contains_key(own)
+            || (own == meta::path_id(&home)
+                && rel != t.meta.rel
+                && self.abs(&t.meta.rel).fs_exists());
+        let id = if taken { fresh() } else { own.to_string() };
         meta.rel = rel;
         meta.parent = parent;
         if let Some((order, top_order)) = place {
             meta.order = order;
             meta.top_order = top_order;
         }
-        self.index.insert(id.to_string(), meta);
+        self.index.insert(id.clone(), meta);
         derive_tree(&mut self.index);
-        self.trash.remove(id);
-        crate::versions::restore_from_trash(&self.history_base(), id);
+        self.trash.remove(key);
+        crate::versions::rekey_trash(&self.history_base(), key, &id);
+        crate::versions::restore_from_trash(&self.history_base(), &id);
         if let Some(doc) = doc {
-            let out = self.serialize_doc(id, &doc, None);
+            let out = self.serialize_doc(&id, &doc, None);
             if text.as_deref() != Some(out.as_str()) {
                 // Its links rewritten for where it is now: the page as it went to the 回收站 stays a version (#488).
                 if let Some(t) = &text {
-                    self.keep_version(id, t, true, true);
+                    self.keep_version(&id, t, true, true);
                 }
-                if let Err(e) = write_atomic(&self.path(id), out.as_bytes()) {
+                if let Err(e) = write_atomic(&self.path(&id), out.as_bytes()) {
                     self.warnings
                         .push(format!("Could not update links in the restored note: {e}"));
                 }
             }
         }
         self.save_index()?;
-        self.record_file_change(id, None);
+        self.record_file_change(&id, None);
         if outside {
             self.warnings.push(FROM_OUTSIDE.into());
         }
-        Ok(())
+        Ok(id)
     }
 
     fn index_has(&self, id: &str) -> bool {
@@ -15747,6 +15826,79 @@ mod tests {
         assert!(!s.restore(&id).unwrap());
         assert_eq!(crate::vfs::read_to_string(&note).unwrap(), "a third time\n");
         assert!(s.trash_file("../out.md").is_err());
+    }
+
+    /// A file found on disk has the id its path gives it: made again after it was deleted, it
+    /// is deleted again beside the older one, and each comes back under an id of its own.
+    #[test]
+    fn a_file_deleted_again_and_again_is_kept_each_time() {
+        let lib = Lib::new("trash-again");
+        let mut s = lib.open();
+        let note = lib.0.join("a.md");
+        let make = |s: &mut Store, text: &str| {
+            crate::vfs::write(&note, text).unwrap();
+            s.list();
+            s.ids_at("a.md").remove(0)
+        };
+        let first = make(&mut s, "one\n");
+        s.delete(&first, None).unwrap();
+        // Made again, the older one brought back beside it, and both deleted, twice over.
+        assert_eq!(make(&mut s, "two\n"), first);
+        s.restore(&first).unwrap();
+        assert_eq!(
+            s.ids_at("a.md"),
+            std::slice::from_ref(&first),
+            "it keeps its id"
+        );
+        for round in 0..2 {
+            let ids: BTreeSet<String> = s.list().into_iter().map(|e| e.id).collect();
+            assert_eq!(ids.len(), 2, "round {round}: {ids:?}");
+            for id in &ids {
+                s.delete(id, None).unwrap();
+            }
+            let trash = s.list_trash();
+            assert_eq!(trash.len(), 2, "round {round}");
+            for t in trash {
+                s.restore(&t.id).unwrap();
+            }
+            assert!(s.list_trash().is_empty(), "round {round}");
+        }
+        let mut texts: Vec<String> = s
+            .list()
+            .iter()
+            .map(|e| crate::vfs::read_to_string(lib.0.join(&e.meta.rel)).unwrap())
+            .collect();
+        texts.sort();
+        assert_eq!(texts, ["one\n", "two\n"]);
+
+        // Also when the new file has not been listed yet.
+        let lib = Lib::new("trash-unlisted");
+        let mut s = lib.open();
+        let note = lib.0.join("a.md");
+        crate::vfs::write(&note, "one\n").unwrap();
+        s.list();
+        s.delete(&first, None).unwrap();
+        crate::vfs::write(&note, "two\n").unwrap();
+        s.restore(&first).unwrap();
+        s.list();
+        assert_eq!(s.ids_at("a.md"), std::slice::from_ref(&first));
+        assert_eq!(s.list().len(), 2);
+    }
+
+    /// The id of a found file comes from its path alone, whatever the 回收站 holds.
+    #[test]
+    fn the_trash_does_not_change_the_id_of_a_found_file() {
+        let (used, fresh) = (Lib::new("trash-used"), Lib::new("trash-fresh"));
+        let (mut a, mut b) = (used.open(), fresh.open());
+        crate::vfs::write(used.0.join("a.md"), "old\n").unwrap();
+        a.list();
+        let old = a.ids_at("a.md").remove(0);
+        a.delete(&old, None).unwrap();
+        for (lib, s) in [(&used, &mut a), (&fresh, &mut b)] {
+            crate::vfs::write(lib.0.join("a.md"), "new\n").unwrap();
+            s.list();
+        }
+        assert_eq!(a.ids_at("a.md"), b.ids_at("a.md"));
     }
 
     /// A page another app's text is about to replace is in History first.

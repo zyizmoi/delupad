@@ -272,8 +272,9 @@ pub enum RescanError {
 
 /// Brings the mirror and the shared folder together by carrying out [`plan`]. `remote` is the
 /// whole folder as just listed (what a listing leaves out reads as deleted), `local` the mirror
-/// as just scanned (`None`: there is no mirror, and the folder is read again from nothing),
-/// `date` names conflict copies.
+/// as just scanned, `date` names conflict copies. The record lives in the mirror, so a mirror
+/// that is not there, or was made again, comes with an empty one: a first sync, which removes
+/// nothing.
 ///
 /// # Errors
 ///
@@ -283,21 +284,10 @@ pub enum RescanError {
 pub fn rescan(
     phone: &mut impl Phone,
     remote: &BTreeMap<String, Stamp>,
-    local: Option<&BTreeMap<String, Stamp>>,
+    local: &BTreeMap<String, Stamp>,
     manifest: &mut Manifest,
     date: &str,
 ) -> Result<Report, RescanError> {
-    // With no mirror, nothing the record holds says what the person deleted. It is forgotten
-    // on disk before the first file arrives: a kill halfway would otherwise leave a mirror
-    // that seems to have deleted the rest.
-    if local.is_none() && !manifest.is_empty() {
-        *manifest = Manifest::default();
-        if !phone.keep(manifest) {
-            return Err(RescanError::Record);
-        }
-    }
-    let nothing = BTreeMap::new();
-    let local = local.unwrap_or(&nothing);
     // A file gone from both sides is nothing agreed on.
     manifest.retain(|rel| remote.contains_key(rel) || local.contains_key(rel));
     let mut actions = plan(remote, local, manifest);
