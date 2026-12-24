@@ -478,7 +478,7 @@ impl Workspace {
         let ready = self.dsync_join_typed(cx).is_some();
         SheetContent {
             step: None,
-            pinned: None,
+            pinned: self.dsync_stops_line(),
             title: "Join from another device".into(),
             description: None,
             careful: false,

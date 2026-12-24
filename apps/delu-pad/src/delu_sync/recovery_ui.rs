@@ -326,7 +326,7 @@ impl Workspace {
         let busy = cx.global::<SyncUi>().busy;
         SheetContent {
             step: None,
-            pinned: None,
+            pinned: self.dsync_stops_line(),
             title: TITLE.into(),
             description: None,
             careful: false,

@@ -3249,6 +3249,40 @@ mod restored_server {
             assert_eq!(sheet(&mut app), (DeluSheet::Recover, Some(why.to_owned())));
         }
 
+        /// With another folder syncing, the three sheets that would take its
+        /// place say so before their button; in the synced folder they do not.
+        #[gpui::test]
+        fn review_a_second_folder_is_told_the_first_stops(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            let says = "Sync works with one folder on this device. Work stops syncing; its notes stay here.";
+            type Open = fn(&mut Workspace, &mut gpui::Context<Workspace>);
+            let sheets: [Open; 3] = [
+                Workspace::dsync_join_open,
+                |w, cx| w.dsync_show_for_test(cx, 9),
+                |w, cx| w.dsync_show_for_test(cx, 1),
+            ];
+            for (i, open) in sheets.into_iter().enumerate() {
+                for (root, told) in [
+                    (app.root.clone(), false),
+                    (std::path::PathBuf::from("/made-up/Work"), true),
+                ] {
+                    let _ = prefs::update(|p| {
+                        p.delu_enabled = true;
+                        p.delu_root = root.to_string_lossy().into_owned();
+                    });
+                    app.ws.update(app.cx, open);
+                    app.cx.run_until_parked();
+                    let said = heard(&mut app);
+                    let found = said.iter().any(|n| n == says);
+                    assert_eq!(found, told, "sheet {i}: {said:#?}");
+                    app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+                }
+            }
+        }
+
         /// Slice 3: step 3 shows the Library ID of the copy the key opens, in fours.
         /// "Turn on sync" does nothing until the tick is set.
         #[gpui::test]

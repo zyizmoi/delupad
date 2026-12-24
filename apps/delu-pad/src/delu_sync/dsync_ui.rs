@@ -1588,6 +1588,22 @@ impl Workspace {
         self.dsync_setup_open(cx);
     }
 
+    /// What a sheet that would tie the folder open now to a synced copy says
+    /// when another folder is syncing: that one stops.
+    pub(super) fn dsync_stops_line(&self) -> Option<AnyElement> {
+        let p = prefs::get();
+        let here = self.sync_library_root()?;
+        if !p.delu_enabled || p.delu_vault_id.is_empty() || p.delu_root == here.to_string_lossy() {
+            return None;
+        }
+        let name = std::path::Path::new(&p.delu_root).file_name()?;
+        let says = format!(
+            "Sync works with one folder on this device. {} stops syncing; its notes stay here.",
+            name.to_string_lossy()
+        );
+        Some(ink(says).into_any_element())
+    }
+
     /// The server field is the one place a server address comes from. Before a
     /// vault is bound, the press that needs the address saves what the field
     /// holds (typing alone saves nothing, M3). With no address the press stops

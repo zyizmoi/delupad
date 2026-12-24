@@ -559,7 +559,15 @@ impl Workspace {
         body.extend(error.map(|why| alert(why.into(), None).into_any_element()));
         SheetContent {
             step: (!replacing).then_some("3 of 3"),
-            pinned: Some(tick.into_any_element()),
+            pinned: Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(self.dsync_stops_line())
+                    .child(tick)
+                    .into_any_element(),
+            ),
             title: "Keep your recovery key".into(),
             description: None,
             // Start over's Finish deletes the old copy.
