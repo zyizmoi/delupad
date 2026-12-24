@@ -8,13 +8,13 @@ use futures::future::ready;
 
 use crate::{Clock, IdGen, Meta, PathError, PortError, PortFuture, Vault, VaultPath};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct File {
     bytes: Vec<u8>,
     modified_ms: i64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct State {
     files: BTreeMap<VaultPath, File>,
     /// Logical clock: every change gets the next value as its modification time.
@@ -48,6 +48,30 @@ impl MemoryVault {
         self.state
             .lock()
             .map_err(|_| PortError::Io("memory vault lock poisoned".into()))
+    }
+
+    /// A copy that shares nothing with this vault (a clone shares the files): the same bytes and
+    /// modification times, and the same clock, so later writes are stamped as they would be here.
+    ///
+    /// ```
+    /// use delu_ports::MemoryVault;
+    /// let vault = MemoryVault::new();
+    /// vault.put("a.md", "one")?;
+    /// let copy = vault.fork();
+    /// copy.put("a.md", "two")?;
+    /// assert_eq!(vault.get_string("a.md").as_deref(), Some("one"));
+    /// # Ok::<(), delu_ports::PathError>(())
+    /// ```
+    #[must_use]
+    pub fn fork(&self) -> Self {
+        // A poisoned lock only means another test thread panicked; keep the data.
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self {
+            state: Arc::new(Mutex::new(state.clone())),
+        }
     }
 
     /// Creates or replaces a file synchronously (test setup).
@@ -353,6 +377,29 @@ impl MemorySyncStateStore {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A copy that shares nothing with this store.
+    ///
+    /// ```
+    /// use delu_ports::{MemorySyncStateStore, SyncStateStore};
+    /// use futures::executor::block_on;
+    /// let store = MemorySyncStateStore::new();
+    /// block_on(store.put("state/a", b"one"))?;
+    /// let copy = store.fork();
+    /// block_on(copy.put("state/a", b"two"))?;
+    /// assert_eq!(block_on(store.get("state/a"))?, Some(b"one".to_vec()));
+    /// # Ok::<(), delu_ports::PortError>(())
+    /// ```
+    #[must_use]
+    pub fn fork(&self) -> Self {
+        let blobs = self
+            .blobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self {
+            blobs: Arc::new(Mutex::new(blobs.clone())),
+        }
     }
 }
 
