@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use delu_crypt::{BlobId, RecoveryKey, VaultId, b64_encode};
+use delu_crypt::{BlobId, VaultId, b64_encode};
 #[cfg(not(target_family = "wasm"))]
 use delu_native::{FsVault, OsRandomSource, SystemClock};
 use delu_ports::{
@@ -296,6 +296,10 @@ impl EditorLockedVault {
 
 #[cfg(not(target_family = "wasm"))]
 impl Vault for EditorLockedVault {
+    fn place(&self) -> Option<String> {
+        self.inner.place()
+    }
+
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         self.inner.list(prefix)
     }
@@ -448,6 +452,10 @@ impl VfsVault {
 
 #[cfg(any(target_family = "wasm", test))]
 impl Vault for VfsVault {
+    fn place(&self) -> Option<String> {
+        self.root.to_str().map(str::to_owned)
+    }
+
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         Box::pin(ready(self.list_now(prefix)))
     }
@@ -1300,7 +1308,7 @@ impl DeluFailure {
                 "{host} asks for a setup password."
             ),
             Self::WrongRecoveryKey => {
-                "That recovery key doesn't open this copy. Check the key belongs to this vault, then try again. Nothing was changed.".to_owned()
+                "That key does not open this library. Check the Library ID too.".to_owned()
             }
             Self::WrongCode => {
                 "Those digits don\u{2019}t match. Check them on the other device.".to_owned()
@@ -2132,6 +2140,12 @@ pub(crate) fn approver_head(
 fn bare_id(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_whitespace() && *c != '-')
+        // Read off paper, as Crockford has it and the recovery key is read.
+        .map(|c| match c {
+            'O' | 'o' => '0',
+            'I' | 'i' | 'L' | 'l' => '1',
+            c => c,
+        })
         .collect()
 }
 
@@ -2204,15 +2218,6 @@ pub(crate) fn parse_pairing_text(text: &str) -> Option<(String, VaultId, delu_cr
     let vault = words.next()?.parse().ok()?;
     let pairing = words.next()?.parse().ok()?;
     Some((server.to_owned(), vault, pairing))
-}
-
-/// Parses a typed recovery key.
-pub(crate) fn parse_recovery_key(text: &str) -> Result<RecoveryKey, DeluFailure> {
-    RecoveryKey::parse(text).map_err(|_| {
-        DeluFailure::Other(
-            "That recovery key doesn't look complete. Paste the whole key, then try again.".into(),
-        )
-    })
 }
 
 /// A device fingerprint for display: six groups of four Crockford characters
@@ -2416,9 +2421,15 @@ mod tests {
             Some("1 character too many. It has 26.")
         );
         assert_eq!(
-            id_says("7K2O", true).as_deref(),
+            id_says("7K2U", true).as_deref(),
             Some("IDs never have I, L, O or U.")
         );
+        // O for 0, and I or L for 1, as copied by hand.
+        let paper = whole.replace('0', "O").replace('1', "l");
+        assert_eq!(id_says(&paper, false), None);
+        let zeros = delu_crypt::VaultId::from_bytes([0; 16]);
+        let typed = "Oo".repeat(13);
+        assert_eq!(super::parse_vault_id(&typed).ok(), Some(zeros));
     }
 
     #[test]
@@ -4777,6 +4788,71 @@ mod flow_tests {
         );
         assert_eq!(status, 404);
         assert_eq!(refused(status, &body), super::DeluFailure::VaultGone);
+    }
+
+    /// The web build's folder goes through the same check: a copy of it is
+    /// not read against the first folder's record.
+    #[test]
+    fn a_copy_of_the_web_folder_deletes_nothing() {
+        let h = Harness::new(CreationGate::Open);
+        let a = Device::new();
+        let mut rng = XorShift(7);
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng, None, "web");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng, None, "web");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        let round = |folder: &std::path::Path, rng: &mut XorShift| {
+            let session =
+                futures::executor::block_on(a.client(&h, rng, None, "web").load_session(vault_id))
+                    .expect("load")
+                    .expect("session");
+            let vault = super::VfsVault::new(folder.to_path_buf());
+            let mut engine = SyncEngine::new(
+                &h.http,
+                &a.secrets,
+                &vault,
+                &a.state,
+                &h.clock,
+                rng,
+                NoopHistory,
+                ClientConfig {
+                    server_origin: ORIGIN.into(),
+                    device_name: "web".into(),
+                    creation_secret: None,
+                },
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round()).expect("round");
+        };
+        let names: Vec<String> = (0..10).map(|i| format!("Note {i:02}.md")).collect();
+        let first = delu_doc::test_dir::test_dir("delu-web-first");
+        std::fs::create_dir_all(&first).expect("dir");
+        for name in &names {
+            std::fs::write(first.join(name), name).expect("note");
+        }
+        round(&first, &mut rng);
+
+        // A copy with two notes fewer, the hidden mark copied too.
+        let copy = delu_doc::test_dir::test_dir("delu-web-copy");
+        std::fs::create_dir_all(copy.join(".delu/library")).expect("dir");
+        for name in &names[2..] {
+            std::fs::write(copy.join(name), name).expect("note");
+        }
+        for entry in std::fs::read_dir(first.join(".delu/library")).expect("mark") {
+            let entry = entry.expect("entry");
+            let to = copy.join(".delu/library").join(entry.file_name());
+            std::fs::copy(entry.path(), to).expect("copy");
+        }
+        round(&copy, &mut rng);
+        for name in &names {
+            assert!(copy.join(name).exists(), "{name} taken for deleted");
+        }
     }
 
     /// Rate-limit advice: a 300-note first sync converges under a synthetic

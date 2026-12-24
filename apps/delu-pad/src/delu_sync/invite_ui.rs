@@ -8,7 +8,7 @@ use gpui::*;
 use super::dsync::{DeluFailure, failure_of_client, id_says};
 use super::dsync_ui::{dim, ink, sheet_server_box};
 use super::prefs;
-use super::setup_ui::{alert, box_label, compact, in_fours, pair};
+use super::setup_ui::{alert, box_alert, box_label, compact, in_fours, pair};
 use super::sheet::{SheetContent, labelled, sheet_box};
 use super::ui::{AddEnd, DeluSheet, JoinPhase, SyncUi};
 use crate::app::Workspace;
@@ -82,8 +82,7 @@ pub(super) fn says(doing: Doing, error: &ClientError) -> String {
             "The server has no library with that ID. Check it on the other device.".to_owned()
         }
         (Doing::Recovering, _, Some("vault_not_found")) => {
-            "The server has no library with that ID. Check the ID you kept with your key."
-                .to_owned()
+            "The server has no library with that ID. Check it against your page.".to_owned()
         }
         (Doing::Waiting, ClientError::Ended(InviteEnd::Digits), _) => {
             DeluFailure::WrongCode.sentence(&host)
@@ -105,7 +104,7 @@ pub(super) fn passing(error: &ClientError) -> bool {
 }
 
 /// The text of a link in a sheet: it changes what the sheet shows, no more.
-fn link(id: &'static str, label: &'static str) -> Button {
+pub(super) fn link(id: &'static str, label: &'static str) -> Button {
     Button::link(id)
         .debug_name(id)
         .sized(if compact() {
@@ -117,8 +116,83 @@ fn link(id: &'static str, label: &'static str) -> Button {
 }
 
 /// A button at the start of its line, not stretched across it.
-fn at_start(button: Button) -> Div {
+pub(super) fn at_start(button: Button) -> Div {
     div().flex().child(button)
+}
+
+/// "Paste": hands `then` the text on the clipboard.
+pub(super) fn paste_button(
+    id: &'static str,
+    then: fn(&mut Workspace, &str, &mut Context<Workspace>),
+    cx: &mut Context<Workspace>,
+) -> Button {
+    crate::settings::button(id, "Paste")
+        .debug_name(id)
+        .on_click(cx.listener(move |w, _, window, cx| {
+            crate::clipboard::read_then(w, window, cx, move |w, item, _, cx| {
+                if let Some(text) = item.and_then(|item| item.text()) {
+                    then(w, &text, cx);
+                }
+            });
+        }))
+}
+
+/// A box for a text that is pasted: empty with its Paste button, or the server
+/// the text names, so a person sees which one it is before going on.
+pub(super) fn paste_box(
+    id: &'static str,
+    field: &Entity<TextField>,
+    host: Option<String>,
+    paste: Button,
+    clear: Button,
+) -> AnyElement {
+    let Some(host) = host else {
+        return button_box(id, field, paste);
+    };
+    in_sheet(
+        tall_field(id)
+            .child(crate::design::icon("check", 14., delu::color(Token::Ink)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(12.5))
+                    .child(host),
+            )
+            .child(clear),
+    )
+}
+
+/// A box with a button at its end.
+pub(super) fn button_box(
+    id: &'static str,
+    field: &Entity<TextField>,
+    button: Button,
+) -> AnyElement {
+    in_sheet(
+        tall_field(id)
+            .child(div().flex_1().min_w_0().child(field.clone()))
+            .child(button),
+    )
+}
+
+/// A box that holds a button, so it is as tall as one.
+fn tall_field(id: &'static str) -> Field {
+    let size = if compact() {
+        FieldSize::Touch
+    } else {
+        FieldSize::Default
+    };
+    Field::new(id).sized(size).w_full()
+}
+
+fn in_sheet(boxed: Field) -> AnyElement {
+    div()
+        .w_full()
+        .debug_selector(|| "sync-sheet-box".into())
+        .child(boxed)
+        .into_any_element()
 }
 
 /// One of the numbered things to do, in the order they happen.
@@ -296,51 +370,20 @@ impl Workspace {
         }
     }
 
-    /// The invite box: empty with its Paste button, or the server the pasted
-    /// invite names, so a person sees which one it is before joining.
+    /// The invite box, filled by the "Paste" press or a pasted invite.
     fn dsync_invite_box(&self, cx: &mut Context<Self>) -> AnyElement {
+        let paste = paste_button("delu-invite-paste", Workspace::dsync_invite_pasted, cx);
+        let clear = crate::settings::button("delu-invite-clear", "Clear")
+            .debug_name("delu-invite-clear")
+            .on_click(cx.listener(|w, _, _, cx| w.dsync_invite_clear(cx)));
         let ui = cx.global::<SyncUi>();
-        let size = if compact() {
-            FieldSize::Touch
-        } else {
-            FieldSize::Default
-        };
-        let field = Field::new("delu-join-invite").sized(size).w_full();
-        let field = match ui.join_host.clone() {
-            Some(host) => field
-                .child(crate::design::icon("check", 14., delu::color(Token::Ink)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(crate::theme::MONO_FONT)
-                        .text_size(px(12.5))
-                        .child(host),
-                )
-                .child(
-                    crate::settings::button("delu-invite-clear", "Clear")
-                        .debug_name("delu-invite-clear")
-                        .on_click(cx.listener(|w, _, _, cx| w.dsync_invite_clear(cx))),
-                ),
-            None => field
-                .child(div().flex_1().min_w_0().child(ui.delu_invite.clone()))
-                .child(
-                    crate::settings::button("delu-invite-paste", "Paste")
-                        .debug_name("delu-invite-paste")
-                        .on_click(cx.listener(|w, _, window, cx| {
-                            crate::clipboard::read_then(w, window, cx, |w, item, _, cx| {
-                                if let Some(text) = item.and_then(|item| item.text()) {
-                                    w.dsync_invite_pasted(&text, cx);
-                                }
-                            });
-                        })),
-                ),
-        };
-        div()
-            .w_full()
-            .debug_selector(|| "sync-sheet-box".into())
-            .child(field)
-            .into_any_element()
+        paste_box(
+            "delu-join-invite",
+            &ui.delu_invite,
+            ui.join_host.clone(),
+            paste,
+            clear,
+        )
     }
 
     /// The new device's form: the invite, or the three things by hand, and the
@@ -357,11 +400,12 @@ impl Workspace {
         let under_invite = ui.invite_wrong && !by_hand;
         let mut body = Vec::new();
         if by_hand {
-            let id_help = |field: &Entity<TextField>| {
+            let id_help = |under: &'static str, field: &Entity<TextField>| {
                 let typing = field.focus_handle(cx).is_focused(window);
-                id_says(&field.read(cx).text, typing).map(|why| alert(why.into(), None))
+                id_says(&field.read(cx).text, typing).map(|why| box_alert(under, why))
             };
-            let (library_help, invite_help) = (id_help(&ui.delu_vault), id_help(&ui.delu_pairing));
+            let library_help = id_help("delu-join-library-says", &ui.delu_vault);
+            let invite_help = id_help("delu-join-invite-says", &ui.delu_pairing);
             body.push(labelled(
                 box_label("Server address"),
                 sheet_server_box(ui, "delu-join-server"),
@@ -454,7 +498,7 @@ impl Workspace {
         let ready = self.dsync_join_typed(cx).is_some();
         SheetContent {
             step: None,
-            pinned: None,
+            pinned: self.dsync_folder_lines(self.sync_library_root()),
             title: "Join from another device".into(),
             description: None,
             careful: false,

@@ -495,22 +495,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (q, o) = (self.search_query(cx), self.search_options());
-        let Some((id, body_hit)) = self
-            .entries
-            .get(i)
-            .map(|e| (e.id.clone(), body_hit(e, &q, o)))
+        let Some((key, body_hit)) = self.entries.get(i).map(|e| (e.key(), body_hit(e, &q, o)))
         else {
             return;
         };
         // The editor finds its first hit without regard to case.
         let q = q.to_lowercase();
-        self.seed_title(&id, &id, window);
+        let id = key.id();
+        self.seed_title(id, id, window);
         self.close_search(window, cx);
-        self.open(&id, window, cx);
+        self.open_entry(&key, window, cx);
         if let Some(ed) = &self.editor {
             // Found in the body: open at that hit, selected (#64). A title hit
             // opens where the document was left, as before.
-            if body_hit && self.current.as_deref() == Some(id.as_str()) {
+            if body_hit && self.current.as_deref() == Some(id) {
                 ed.update(cx, |e, cx| e.reveal_body_hit(&q, window, cx));
             }
             {
