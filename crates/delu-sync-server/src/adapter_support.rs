@@ -119,7 +119,7 @@ pub fn signed_route(method: &str, path: &str) -> bool {
     match rest {
         ["devices" | "epochs"] => method == "GET" || method == "POST",
         ["cancel-delete" | "pairings" | "blobs:get"]
-        | ["pairings", _, "approve"]
+        | ["pairings", _, "approve" | "end"]
         | ["pairings", _, "join-status", "ack"] => method == "POST",
         ["pairings", _] | ["changes"] => method == "GET",
         [] => method == "DELETE",
@@ -252,7 +252,9 @@ pub fn unauth_class(method: &str, path: &str) -> Option<SourceClass> {
         ["devices", "recovery"] if method == "POST" => Some(SourceClass::SlotChallenge),
         // The join-status ack is signed by the joining device (C02-04
         // review), so it is a signed route below, not a Pairing-class one.
-        ["pairings", _, "join"] if method == "POST" => Some(SourceClass::Pairing),
+        ["pairings", _, "join"] | ["pairings", _, "join", "end"] if method == "POST" => {
+            Some(SourceClass::Pairing)
+        }
         ["pairings", _, "join-status"] if method == "GET" => Some(SourceClass::Pairing),
         ["pairings", _, "hello"] if method == "POST" || method == "GET" => {
             Some(SourceClass::Pairing)
@@ -394,6 +396,10 @@ mod tests {
             unauth_class("GET", &format!("/v1/vaults/{v}/pairings/p1/hello")),
             Some(SourceClass::Pairing)
         );
+        assert_eq!(
+            unauth_class("POST", &format!("/v1/vaults/{v}/pairings/p1/join/end")),
+            Some(SourceClass::Pairing)
+        );
         // The ack is signed by the joining device now (C02-04 review):
         // no unauthenticated class, the core's signed buckets apply.
         assert_eq!(
@@ -478,6 +484,7 @@ mod tests {
             ("POST", "pairings"),
             ("GET", "pairings/p"),
             ("POST", "pairings/p/approve"),
+            ("POST", "pairings/p/end"),
             ("POST", "pairings/p/join-status/ack"),
         ] {
             assert!(
