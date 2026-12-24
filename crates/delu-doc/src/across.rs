@@ -758,6 +758,7 @@ impl Store {
                 })
                 .collect(),
         };
+        crate::store::step("journal");
         write_journal(&src_top, &journal)?;
         // The carry is a union: idempotent, harmless if a later step fails
         // (the source log stays put either way; nothing is rolled back).
@@ -771,6 +772,7 @@ impl Store {
             }
             Ok(())
         };
+        crate::store::step("comments");
         if let Err(e) = carry() {
             remove_journal(&src_top);
             return Err(e).context(crate::model::tr(
@@ -815,6 +817,7 @@ impl Store {
                 at: rec_at,
             });
         }
+        crate::store::step("records");
         if !records.is_empty()
             && let Err(e) = append_move_records(&src_top, &records)
         {
@@ -1017,8 +1020,10 @@ impl Store {
                 )
             );
             if !same_disk {
+                crate::store::step("copy");
                 stage(&staged)?;
             }
+            crate::store::step("index");
             to.save_index()
         })();
         if let Err(e) = r {
@@ -1029,6 +1034,7 @@ impl Store {
             return Err(e);
         }
         // The files arrive in one step.
+        crate::store::step("arrive");
         let arrived = die_at(1).and_then(|_| match same_disk {
             true => match crate::vfs::rename(&from, &dest) {
                 // Told apart only now (a disk mounted inside another): copied after all.
@@ -1058,6 +1064,7 @@ impl Store {
             let _ = crate::store::sync_file(&f, crate::store::Flush::Full);
         }
         for (k, out) in &written {
+            crate::store::step("links");
             if let Err(e) = write_atomic(&to.path(k), out.as_bytes()) {
                 to.warnings.push(format!(
                     "Could not update the links in a note ({}): {e}",
@@ -1066,6 +1073,7 @@ impl Store {
             }
         }
         // 版本历史 goes along, by id.
+        crate::store::step("history");
         let history: Vec<&String> = ids
             .iter()
             .filter(|k| copy_history(&self.history_base(), &to.history_base(), k))
@@ -1085,6 +1093,7 @@ impl Store {
             self.loaded.borrow_mut().remove(k);
         }
         if !same_disk {
+            crate::store::step("let go");
             // The originals out of every listing first (one rename), then removed.
             let out = self.moving_dir().join(&token);
             let away = crate::vfs::create_dir_all(&out)
@@ -1132,6 +1141,7 @@ impl Store {
                 continue;
             }
             self.keep_version(&k, &text, true, false);
+            crate::store::step("links");
             match write_atomic(&self.path(&k), out.as_bytes()) {
                 Ok(()) => {
                     let mut loaded = self.loaded.borrow_mut();
@@ -1146,6 +1156,7 @@ impl Store {
                 )),
             }
         }
+        crate::store::step("leave");
         // The page is in the target already: an index not written here only lists it until the next `list` finds its file gone.
         if let Err(e) = self.save_index() {
             self.warnings
@@ -1154,6 +1165,7 @@ impl Store {
         journal.step = "leaving".to_string();
         let _ = write_journal(&src_top, &journal);
         let _ = die_at(3);
+        crate::store::step("done");
         // Only what went over whole: a copy that failed leaves the versions where they were.
         for k in history {
             remove_history(&self.history_base(), k);
@@ -1999,6 +2011,211 @@ mod tests {
 
     fn note_with_id(title: &str, body: &str) -> String {
         format!("---\ndelu-id: {CARRY_ID}\n---\n{title}\n\n{body}\n")
+    }
+
+    /// Another program at work in the middle of a move (`store::step`): `act` is told each step
+    /// as the move reaches it, however fast or slow the machine is. Ends with the guard.
+    struct Meanwhile;
+
+    impl Meanwhile {
+        fn new(act: impl FnMut(&str) + 'static) -> Self {
+            crate::store::STEP.with(|h| *h.borrow_mut() = Some(Box::new(act)));
+            Self
+        }
+
+        /// `act` once, the first time the move reaches `at`.
+        fn at(at: &'static str, act: impl FnOnce() + 'static) -> Self {
+            let mut act = Some(act);
+            Self::new(move |step| {
+                if step == at
+                    && let Some(f) = act.take()
+                {
+                    f();
+                }
+            })
+        }
+    }
+
+    impl Drop for Meanwhile {
+        fn drop(&mut self) {
+            crate::store::STEP.with(|h| h.borrow_mut().take());
+        }
+    }
+
+    /// Another program adds `text` to the file at `p`, when there is one.
+    fn append(p: &Path, text: &str) -> bool {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(p)
+            .and_then(|mut f| f.write_all(text.as_bytes()))
+            .is_ok()
+    }
+
+    /// Another program makes a file at `p`, when nothing is there and its folder is.
+    fn make(p: &Path, text: &str) -> bool {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(p)
+            .and_then(|mut f| f.write_all(text.as_bytes()))
+            .is_ok()
+    }
+
+    /// Some file a person can see in `dir` (not a move's holding folders) says `text`.
+    fn says(dir: &Path, text: &str) -> bool {
+        crate::vfs::read_dir(dir).is_ok_and(|list| {
+            list.flatten().any(|e| {
+                let p = e.path();
+                if p.fs_is_dir() {
+                    !matches!(e.file_name().to_str(), Some("moving" | "leaving")) && says(&p, text)
+                } else {
+                    crate::vfs::read_to_string(&p).is_ok_and(|t| t.contains(text))
+                }
+            })
+        })
+    }
+
+    /// Moves `id` of `a` to the top of `b`, between disks as `other` says.
+    fn over(a: &mut Store, b: &mut Store, id: &str, other: bool) -> Result<()> {
+        OTHER_DISK.with(|o| o.set(other));
+        let moved = a.move_across(b, id, None, Place::Before(None));
+        OTHER_DISK.with(|o| o.set(false));
+        moved
+    }
+
+    /// Another program makes the file at the name the move picked, after the move looked and
+    /// before the files arrive: its file is not written over, and nothing moves.
+    #[test]
+    fn a_file_made_at_the_target_during_a_move_is_not_written_over() {
+        for other in [false, true] {
+            let (la, lb) = (Lib::new("made-a"), Lib::new("made-b"));
+            put_file(&la, "甲.md", "from a\n");
+            let (mut a, mut b) = (la.open(), lb.open());
+            let was = entry_at(&mut a, "甲.md");
+            let _ = b.list();
+            let target = lb.0.join("甲.md");
+            let _meanwhile = Meanwhile::at("arrive", move || assert!(make(&target, "theirs\n")));
+            let why = over(&mut a, &mut b, &was, other).unwrap_err().to_string();
+            assert!(
+                why.contains("A file with this name is already there"),
+                "{why}"
+            );
+            assert_eq!(lb.read("甲.md"), "theirs\n");
+            assert_eq!(la.read("甲.md"), "from a\n");
+            assert_eq!(entry_at(&mut a, "甲.md"), was);
+        }
+    }
+
+    /// Another program writes into the note after it was copied to another disk: the note stays
+    /// where it was with its words and id, the other folder has the copy, and the move says so.
+    #[test]
+    fn an_edit_made_while_a_move_copies_is_not_lost() {
+        let (la, lb) = (Lib::new("edited-a"), Lib::new("edited-b"));
+        put_file(&la, "甲.md", "from a\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "甲.md");
+        let _ = b.list();
+        let source = la.0.join("甲.md");
+        let _meanwhile = Meanwhile::at("arrive", move || {
+            assert!(append(&source, "typed elsewhere\n"));
+        });
+        let why = over(&mut a, &mut b, &was, true).unwrap_err().to_string();
+        assert!(
+            why.contains("甲") && why.contains("changed while it was moving"),
+            "{why}"
+        );
+        assert_eq!(la.read("甲.md"), "from a\ntyped elsewhere\n");
+        assert_eq!(entry_at(&mut a, "甲.md"), was);
+        assert_eq!(lb.read("甲.md"), "from a\n");
+        assert_ne!(entry_at(&mut b, "甲.md"), was);
+        assert_eq!(moving_left(&la) + moving_left(&lb), 0);
+    }
+
+    /// A file another program makes at the old place while the originals are compared stays
+    /// there, and the newer version goes back beside it.
+    #[test]
+    fn a_newer_version_goes_back_beside_a_file_made_at_the_old_place() {
+        let (la, lb) = (Lib::new("back-a"), Lib::new("back-b"));
+        put_file(&la, "甲.md", "from a\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "甲.md");
+        let _ = b.list();
+        let source = la.0.join("甲.md");
+        let _meanwhile = Meanwhile::new(move |step| match step {
+            "arrive" => assert!(append(&source, "typed elsewhere\n")),
+            "compare" => assert!(make(&source, "made after\n")),
+            _ => {}
+        });
+        assert!(over(&mut a, &mut b, &was, true).is_err());
+        assert_eq!(la.read("甲.md"), "made after\n");
+        assert_eq!(la.read("甲 (2).md"), "from a\ntyped elsewhere\n");
+    }
+
+    /// Another program adds a file to a folder after it was copied to another disk: the file and
+    /// its folder stay where they were; what was copied whole has moved.
+    #[test]
+    fn a_file_added_to_a_folder_while_it_is_copied_is_not_lost() {
+        let (la, lb) = (Lib::new("added-a"), Lib::new("added-b"));
+        put_file(&la, "日/00.md", "x\n");
+        put_file(&la, "日/内/01.md", "y\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let folder = entry_at(&mut a, "日");
+        let late = la.0.join("日/late.md");
+        let _meanwhile = Meanwhile::at("arrive", move || {
+            assert!(make(&late, "made meanwhile\n"));
+        });
+        let why = over(&mut a, &mut b, &folder, true).unwrap_err().to_string();
+        assert!(why.contains("late"), "{why}");
+        assert_eq!(la.read("日/late.md"), "made meanwhile\n");
+        assert_eq!(entry_at(&mut a, "日"), folder);
+        assert!(!la.0.join("日/00.md").exists() && !la.0.join("日/内").exists());
+        assert_eq!(lb.read("日/00.md"), "x\n");
+        assert_eq!(lb.read("日/内/01.md"), "y\n");
+        assert_ne!(entry_at(&mut b, "日"), folder);
+    }
+
+    /// At every step of a move, another program adds to the note and to its folder: the words are
+    /// in one of the two folders afterwards.
+    #[test]
+    fn another_program_at_any_step_of_a_move_across_loses_no_words() {
+        for (other, folder) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut n = 0;
+            loop {
+                let (la, lb) = (Lib::new("steps-a"), Lib::new("steps-b"));
+                let rel = if folder { "日/甲.md" } else { "甲.md" };
+                put_file(&la, rel, "from a\n");
+                let (mut a, mut b) = (la.open(), lb.open());
+                let was = entry_at(&mut a, if folder { "日" } else { rel });
+                let _ = b.list();
+                let (source, late) = (la.0.join(rel), la.0.join("日/late.md"));
+                let wrote = std::rc::Rc::new(std::cell::Cell::new(None));
+                let seen = wrote.clone();
+                let mut at = 0;
+                let _meanwhile = Meanwhile::new(move |_| {
+                    if at == n {
+                        let edited = append(&source, "typed elsewhere\n");
+                        let added = folder && make(&late, "made meanwhile\n");
+                        seen.set(Some((edited, added)));
+                    }
+                    at += 1;
+                });
+                let moved = over(&mut a, &mut b, &was, other);
+                let Some((edited, added)) = wrote.get() else {
+                    break;
+                };
+                for (wrote, text) in [(edited, "typed elsewhere"), (added, "made meanwhile")] {
+                    assert!(
+                        !wrote || says(&la.0, text) || says(&lb.0, text),
+                        "other disk {other}, folder {folder}, step {n}: {text}; {moved:?}"
+                    );
+                }
+                assert!(says(&la.0, "from a") || says(&lb.0, "from a"));
+                n += 1;
+            }
+            assert!(n >= 6, "the hook stopped at {n} steps");
+        }
     }
 
     /// The folder a page moved out of to another top-level folder, left empty, still shows.
