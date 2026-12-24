@@ -144,10 +144,10 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         (
             9,
             &[
-                "Recover on this device",
+                "Open the synced copy with your key",
                 "Recovery key",
                 "Cancel",
-                "Recover",
+                "Open",
             ],
         ),
         (10, &["Opening the synced copy\u{2026}", "Cancel"]),
@@ -1819,7 +1819,7 @@ mod restored_server {
     mod setting_up {
         use std::sync::Arc;
 
-        use delu_crypt::{PairContext, PairingId, VaultId, device_fingerprint};
+        use delu_crypt::{PairContext, PairingId, RecoveryKey, VaultId, device_fingerprint};
         use delu_ports::{MemorySecretStore, SecretStore as _};
         use delu_sync::client::{ClientError, DeviceIdentity, InviteEnd, VaultSession};
         use delu_sync_server::{CreationGate, VaultState};
@@ -1827,6 +1827,7 @@ mod restored_server {
         use gpui::{Entity, Focusable as _, Role, TestAppContext, Toggled};
 
         use super::{App, create, pair, serial_guard, with_client};
+        use crate::app::Workspace;
         use crate::app::render_tests::a11y::{listen, said};
         use crate::app::render_tests::dsync::{TALL, delu_prefs};
         use crate::app::render_tests::{draw, open_page};
@@ -1835,6 +1836,7 @@ mod restored_server {
         use crate::delu_sync::prefs;
         use crate::delu_sync::ui::{DeluSheet, JoinPhase, SyncUi};
         use crate::input::{TextField, TextFieldEvent};
+        use crate::leak_check::{Watch, watch};
 
         /// A window on Settings whose library is not on Delu Sync.
         fn unset(cx: &mut TestAppContext) -> App<'_> {
@@ -2081,7 +2083,9 @@ mod restored_server {
             focus(&mut app, |ui| &ui.delu_server_own);
             focus(&mut app, |ui| &ui.device);
             app.cx.update(|_, cx| {
-                cx.global_mut::<SyncUi>().sheet = DeluSheet::Recover;
+                let ui = cx.global_mut::<SyncUi>();
+                ui.sheet = DeluSheet::Recover;
+                ui.recover_by_hand = true;
             });
             focus(&mut app, |ui| &ui.delu_server_own);
         }
@@ -2296,6 +2300,20 @@ mod restored_server {
                 "{:?}",
                 sheet(&mut app)
             );
+        }
+
+        /// Two boxes with the same fault are two alerts, each a node of its own.
+        #[gpui::test]
+        fn review_the_same_fault_in_both_id_boxes_is_said_twice(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            join_open(&mut app);
+            app.press("delu-join-by-hand");
+            type_into(&mut app, |ui| &ui.delu_vault, "UUUU", false);
+            type_into(&mut app, |ui| &ui.delu_pairing, "UUUU", false);
+            let said = heard(&mut app);
+            let why = "IDs never have I, L, O or U.";
+            assert_eq!(said.iter().filter(|n| *n == why).count(), 2, "{said:#?}");
         }
 
         /// Slice 5: a wrong invite, wrong digits and an invite out of time each
@@ -2812,6 +2830,964 @@ mod restored_server {
             assert_only_asked(&app);
         }
 
+        /// As on a device that has never synced: no keys, no library, no server,
+        /// and nothing left in a box.
+        fn new_device(app: &mut App<'_>) {
+            app.ws.update(app.cx, |w, cx| {
+                w.sync.native.delu_secrets = Some(Arc::new(MemorySecretStore::new()));
+                let field = cx.global::<SyncUi>().delu_server_own.clone();
+                field.update(cx, |f, cx| f.set_text("", cx));
+            });
+            let _ = prefs::update(|p| {
+                p.delu_enabled = false;
+                p.delu_consent_pending = 0;
+                p.delu_vault_id = String::new();
+                p.delu_vault_origin = String::new();
+                p.delu_server_own = String::new();
+            });
+            open_page(&app.ws, app.cx, "sync", false);
+            draw(app.cx, &app.ws, (1100., 820.));
+        }
+
+        /// A library made on another device: its ID and its recovery key.
+        fn made_elsewhere(app: &App<'_>) -> (VaultId, String) {
+            let laptop = MemorySecretStore::new();
+            with_client(&app.http, &laptop, "Laptop", |c| {
+                let mut prepared = block_on(c.prepare_vault()).expect("prepare");
+                block_on(c.commit_create(&mut prepared)).expect("commit");
+                (prepared.session.vault_id, prepared.recovery_key.to_string())
+            })
+        }
+
+        /// The file the app saved before the page held all three.
+        fn older_file(key: &str) -> String {
+            format!(
+                "Delu Sync recovery key\n\n{key}\n\nKeep this key somewhere safe. If you lose every device and this key, the synced copy can't be opened again.\n"
+            )
+        }
+
+        fn paste_page(app: &mut App<'_>, text: &str) -> (DeluSheet, Option<String>) {
+            copy(app, text);
+            app.press("delu-rec-paste");
+            sheet(app)
+        }
+
+        /// What a screen reader is told the key's box holds: nothing while it
+        /// draws dots.
+        fn read_key_box(app: &mut App<'_>) -> Option<String> {
+            listen(app.cx, &app.ws, (1100., TALL));
+            app.cx.update(|window, _| {
+                let tree = window.a11y_tree_for_test().expect("a tree was sent");
+                tree.nodes
+                    .iter()
+                    .filter(|(_, node)| {
+                        node.label()
+                            .is_some_and(|name| name.starts_with("Recovery key"))
+                    })
+                    .find_map(|(_, node)| node.value().map(str::to_owned))
+                    .filter(|value| !value.is_empty())
+            })
+        }
+
+        fn watch_key(leaks: &mut Watch, key: &str) {
+            let bytes = RecoveryKey::parse(key).expect("a recovery key");
+            leaks.shown("the recovery key", key);
+            leaks.bytes("the recovery key's bytes", bytes.as_bytes());
+        }
+
+        /// Slice 4: with only the saved file, a new device opens the synced
+        /// copy by one paste, and the key is nowhere the app writes.
+        #[gpui::test]
+        fn the_saved_file_alone_opens_the_synced_copy_by_one_paste(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut leaks = watch(&["made-up-unused-secret"]);
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            let key = key_shown(&mut app);
+            watch_key(&mut leaks, &key);
+            // Print is offered only where the app can print.
+            draw(app.cx, &app.ws, (1100., 820.));
+            assert_eq!(
+                app.cx.debug_bounds("delu-key-print").is_some(),
+                crate::printing::SUPPORTED
+            );
+
+            let file = delu_doc::test_dir::test_dir("delu-recovery-page").join("page.txt");
+            app.press("delu-key-save");
+            app.cx.simulate_new_path_selection(|_| Some(file.clone()));
+            app.cx.run_until_parked();
+            let saved = std::fs::read_to_string(&file).expect("saved");
+            // It is meant to hold the key; what else the app wrote is searched.
+            std::fs::remove_file(&file).expect("removed");
+            keep(&mut app);
+            app.press("delu-rec-finish");
+            app.assert_synced();
+            let library = prefs::get().delu_vault_id;
+
+            new_device(&mut app);
+            app.press("delu-recover-open");
+            assert_eq!(paste_page(&mut app, &saved), (DeluSheet::Recover, None));
+            let said = heard(&mut app);
+            assert!(said.iter().any(|n| n == "sync.example.com"), "{said:#?}");
+            assert!(!said.iter().any(|n| n == "Library ID"), "{said:#?}");
+            let found = "Server address, Library ID and key found.";
+            assert!(said.iter().any(|n| n == found), "{said:#?}");
+            app.press("delu-rec-go");
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            assert_eq!(prefs::get().delu_vault_id, library);
+        }
+
+        /// Slice 4: the older file, with the key alone, still works when the
+        /// address and the Library ID are typed.
+        #[gpui::test]
+        fn an_older_file_still_works_with_the_address_and_id_typed(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            app.press("delu-recover-open");
+            assert_eq!(
+                paste_page(&mut app, &older_file(&key)),
+                (
+                    DeluSheet::Recover,
+                    Some(
+                        "The paste has no server address and no Library ID. Type them below."
+                            .to_owned()
+                    )
+                )
+            );
+            type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, false);
+            let typed = library.to_string().to_lowercase();
+            type_into(&mut app, |ui| &ui.delu_vault, &typed, false);
+            app.press("delu-rec-go");
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            assert_eq!(prefs::get().delu_vault_id, library.to_string());
+        }
+
+        /// Slice 4: what is wrong with a paste or a key is said, without the
+        /// key, and a wrong one opens nothing.
+        #[gpui::test]
+        fn a_wrong_page_or_key_says_which_part(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            let page = |key: &str| {
+                format!("Server address: {ORIGIN}\nLibrary ID: {library}\nRecovery key: {key}\n")
+            };
+            app.press("delu-recover-open");
+            let says = |why: &str| (DeluSheet::Recover, Some(why.to_owned()));
+            assert_eq!(
+                paste_page(&mut app, "shopping list"),
+                says("That is not a recovery page. Paste the whole text of your recovery file.")
+            );
+            assert_eq!(
+                paste_page(&mut app, &page(&key[..20])),
+                says("That key has a typing mistake. Check it against your page.")
+            );
+            // The wrong key stays in its box, to be compared with the page,
+            // and the cursor is in that box.
+            draw(app.cx, &app.ws, (1100., TALL));
+            let (boxed, at_it) = app.cx.update(|window, cx| {
+                let field = cx.global::<SyncUi>().delu_recovery.clone();
+                let at_it = field.focus_handle(cx).is_focused(window);
+                (field.read(cx).text.to_string(), at_it)
+            });
+            assert_eq!(boxed, key[..20]);
+            assert!(at_it, "the cursor is not in the box with the mistake");
+            // It is dots until Show, which draws it and reads it aloud.
+            assert_eq!(read_key_box(&mut app), None);
+            app.press("delu-rec-show");
+            assert_eq!(read_key_box(&mut app).as_deref(), Some(&key[..20]));
+            app.press("delu-rec-show");
+            assert_eq!(read_key_box(&mut app), None);
+            app.press("delu-rec-show");
+            app.press("delu-rec-go");
+            assert_eq!(prefs::get().delu_vault_id, "", "opened with no key");
+
+            // A key that reads, of another library.
+            let (_, other) = made_elsewhere(&app);
+            app.press("delu-rec-by-paste");
+            assert_eq!(
+                paste_page(&mut app, &page(&other)),
+                (DeluSheet::Recover, None)
+            );
+            app.press("delu-rec-go");
+            assert_eq!(
+                sheet(&mut app),
+                says("That key does not open this library. Check the Library ID too.")
+            );
+            assert_eq!(prefs::get().delu_vault_id, "");
+
+            // A Library ID that does not read takes the cursor itself.
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+            app.press("delu-recover-open");
+            let cut = page(&key).replace(&library.to_string(), &library.to_string()[..10]);
+            assert_eq!(
+                paste_page(&mut app, &cut),
+                says("The Library ID doesn\u{2019}t read right. Check it against your page.")
+            );
+            draw(app.cx, &app.ws, (1100., TALL));
+            let at_it = app.cx.update(|window, cx| {
+                let field = cx.global::<SyncUi>().delu_vault.clone();
+                field.focus_handle(cx).is_focused(window)
+            });
+            assert!(at_it, "the cursor is not in the Library ID box");
+            // Opened again, the key is dots again.
+            assert_eq!(read_key_box(&mut app), None);
+
+            // Leaving the sheet keeps no key in its boxes.
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+            app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                for field in [&ui.delu_recovery, &ui.delu_page] {
+                    assert!(field.read(cx).text.is_empty());
+                }
+            });
+        }
+
+        /// Slice 4: a device that still knows its server and library asks for
+        /// the key only, and takes no page made for another server.
+        #[gpui::test]
+        fn a_device_that_knows_its_library_asks_for_the_key_only(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let (library, key) = made_elsewhere(&app);
+            app.bind(library);
+            app.sync();
+            app.press("delu-lost-recover");
+            let said = heard(&mut app);
+            assert!(said.iter().any(|n| n == "Recovery key"), "{said:#?}");
+            assert!(!said.iter().any(|n| n == "Library ID"), "{said:#?}");
+            assert!(!said.iter().any(|n| n == "Server address"), "{said:#?}");
+
+            // A whole page pasted into the key's box, naming another server or
+            // another library: neither changes where it cannot be seen.
+            let another = VaultId::from_bytes([5; 16]);
+            for (server, id, says) in [
+                (
+                    "https://other.example.com",
+                    library,
+                    "That page is for other.example.com, and this device syncs with sync.example.com. Open it on a device that has not synced before."
+                        .to_owned(),
+                ),
+                (
+                    ORIGIN,
+                    another,
+                    format!(
+                        "That page is for library {}. Make a new library here and use the page in it.",
+                        format_fingerprint(&[5; 16])
+                    ),
+                ),
+            ] {
+                let page = format!("Server address: {server} Library ID: {id} Recovery key: {key}");
+                app.ws.update(app.cx, |_, cx| {
+                    let field = cx.global::<SyncUi>().delu_recovery.clone();
+                    field.update(cx, |f, cx| {
+                        f.set_text(&page, cx);
+                        cx.emit(TextFieldEvent::Changed);
+                    });
+                });
+                app.cx.run_until_parked();
+                assert_eq!(sheet(&mut app).1.as_ref(), Some(&says));
+                assert!(!says.contains(&key), "{says}");
+                app.press("delu-rec-go");
+                assert_eq!(sheet(&mut app).0, DeluSheet::Recover, "{says}");
+            }
+
+            type_into(&mut app, |ui| &ui.delu_recovery, &key, true);
+            app.cx.run_until_parked();
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+        }
+
+        /// Slice 4: what the refusal says to do works. In a new library the
+        /// sheet asks for the whole page, and opens the library it is for.
+        #[gpui::test]
+        fn a_new_library_opens_the_page_of_another_one(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let (first, _) = made_elsewhere(&app);
+            let (library, key) = made_elsewhere(&app);
+            app.bind(first);
+            // The library open now is not the one this device syncs.
+            let _ = prefs::update(|p| {
+                p.delu_enabled = false;
+                p.delu_root = "/made-up/another-library".to_owned();
+            });
+            open_page(&app.ws, app.cx, "sync", false);
+            app.press("delu-recover-open");
+            // This device has its server: the page's line for it is not needed.
+            let page = format!("Library ID: {library}\nRecovery key: {key}\n");
+            assert_eq!(paste_page(&mut app, &page), (DeluSheet::Recover, None));
+            app.press("delu-rec-go");
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            let p = prefs::get();
+            assert_eq!(p.delu_vault_id, library.to_string());
+            assert_eq!(p.delu_root, app.root.to_string_lossy());
+        }
+
+        /// Another library with one note, listed and not yet shown: its note's id.
+        fn another_library(app: &mut App<'_>) -> String {
+            let dir = delu_doc::test_dir::test_dir("delu-other-library");
+            std::fs::create_dir_all(&dir).expect("dir");
+            std::fs::write(dir.join("Other.md"), "text\n").expect("note");
+            app.ws.update(app.cx, |w, _| {
+                w.store.add_folder(&dir).expect("added");
+                w.entries.set(w.store.list());
+                let other = w.entries.iter().find(|e| e.meta.rel == "Other.md");
+                other.expect("listed").id.clone()
+            })
+        }
+
+        /// Makes `press` and then shows the other library's note before any
+        /// answer can land, as ⌘] does under an open sheet.
+        fn press_then_leave_the_folder(
+            app: &mut App<'_>,
+            press: fn(&mut Workspace, &mut gpui::Context<Workspace>),
+        ) {
+            let other = another_library(app);
+            app.ws.update_in(app.cx, |w, window, cx| {
+                press(w, cx);
+                w.open(&other, window, cx);
+            });
+            app.cx.run_until_parked();
+            let shown = app.ws.read_with(app.cx, |w, _| w.sync_library_root());
+            assert_ne!(shown, Some(app.root.clone()), "the folder did not change");
+        }
+
+        /// Review of slice 4: Cancel while the copy is being opened cancels. No
+        /// answer, good or bad, ties the folder to the server or says anything.
+        #[gpui::test]
+        fn review_cancel_while_opening_binds_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            let (_, other) = made_elsewhere(&app);
+            for key in [other, key] {
+                app.press("delu-recover-open");
+                let page = format!(
+                    "Server address: {ORIGIN}\nLibrary ID: {library}\nRecovery key: {key}\n"
+                );
+                assert_eq!(paste_page(&mut app, &page), (DeluSheet::Recover, None));
+                app.ws.update(app.cx, |w, cx| {
+                    w.dsync_recover_submit(cx);
+                    w.dsync_dismiss(cx);
+                });
+                app.cx.run_until_parked();
+                assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+                let p = prefs::get();
+                assert!(p.delu_vault_id.is_empty(), "{}", p.delu_vault_id);
+                assert!(p.delu_vault_origin.is_empty(), "{}", p.delu_vault_origin);
+                assert!(!app.cx.update(|_, cx| cx.global::<SyncUi>().busy));
+            }
+        }
+
+        /// Review of slice 4: the copy is tied to the folder it was asked for,
+        /// not to the one shown when the answer lands.
+        #[gpui::test]
+        fn review_the_opened_copy_is_tied_to_the_folder_it_was_asked_for(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            app.press("delu-recover-open");
+            let page =
+                format!("Server address: {ORIGIN}\nLibrary ID: {library}\nRecovery key: {key}\n");
+            assert_eq!(paste_page(&mut app, &page), (DeluSheet::Recover, None));
+            press_then_leave_the_folder(&mut app, Workspace::dsync_recover_submit);
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            assert_eq!(prefs::get().delu_root, app.root.to_string_lossy());
+        }
+
+        /// The same for "Turn on sync".
+        #[gpui::test]
+        fn review_the_new_copy_is_tied_to_the_folder_it_was_made_for(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            keep(&mut app);
+            press_then_leave_the_folder(&mut app, Workspace::dsync_recovery_finish);
+            assert!(!prefs::get().delu_vault_id.is_empty());
+            assert_eq!(prefs::get().delu_root, app.root.to_string_lossy());
+        }
+
+        /// The same for a join: the key arrives long after "Join".
+        #[gpui::test]
+        fn review_a_joined_copy_is_tied_to_the_folder_it_was_asked_for(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let mut invite = Invite::open(&app);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, "4829 1357", false);
+            app.press("delu-join-go");
+            assert!(matches!(phase(&mut app), JoinPhase::Waiting(_)));
+            let other = another_library(&mut app);
+            app.ws.update_in(app.cx, |w, window, cx| {
+                w.open(&other, window, cx);
+            });
+            invite.approve(&app);
+            pass(&mut app);
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            assert_eq!(prefs::get().delu_root, app.root.to_string_lossy());
+        }
+
+        /// A round's end, and what it found, belong to the copy it ran for.
+        #[gpui::test]
+        fn review_a_late_round_leaves_the_next_copy_alone(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            let next = VaultId::from_bytes([5; 16]).to_string();
+            app.http.server.lock().unwrap().net.refuse = Some((404, "vault_not_found"));
+            app.ws.update(app.cx, |w, cx| {
+                w.dsync_run(cx);
+                let _ = prefs::update(|p| {
+                    p.delu_vault_id = next.clone();
+                    p.delu_enabled = false;
+                });
+            });
+            app.cx.run_until_parked();
+            assert_eq!(prefs::get().delu_vault_id, next);
+        }
+
+        #[gpui::test]
+        fn review_a_late_device_list_is_not_the_next_copys(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.ws.update(app.cx, |w, cx| {
+                cx.global_mut::<SyncUi>().devices.clear();
+                w.dsync_refresh_devices(cx);
+                let _ =
+                    prefs::update(|p| p.delu_vault_id = VaultId::from_bytes([5; 16]).to_string());
+            });
+            app.cx.run_until_parked();
+            assert!(
+                app.cx
+                    .update(|_, cx| cx.global::<SyncUi>().devices.is_empty())
+            );
+        }
+
+        /// "Cancel deletion" and "Turn on" after a deletion answer for the copy
+        /// being deleted, not for one that has taken its place.
+        #[gpui::test]
+        fn review_a_late_answer_about_a_deleted_copy_leaves_the_next_one(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let next = VaultId::from_bytes([5; 16]).to_string();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            let calls: [fn(&mut Workspace, &mut gpui::Context<Workspace>); 2] = [
+                Workspace::dsync_cancel_delete,
+                Workspace::dsync_turn_on_begin,
+            ];
+            for (i, call) in calls.into_iter().enumerate() {
+                app.bind(session.vault_id);
+                let _ = prefs::update(|p| {
+                    p.delu_enabled = false;
+                    p.delu_deleting = true;
+                });
+                app.http.server.lock().unwrap().net.refuse = Some((404, "vault_not_found"));
+                app.ws.update(app.cx, |w, cx| {
+                    call(w, cx);
+                    let _ = prefs::update(|p| {
+                        p.delu_vault_id = next.clone();
+                        p.delu_deleting = false;
+                    });
+                });
+                app.cx.run_until_parked();
+                assert_eq!(prefs::get().delu_vault_id, next, "call {i}");
+            }
+        }
+
+        /// Review: Enter in the server box of the join sheet saves what it holds.
+        #[gpui::test]
+        fn review_enter_in_the_join_server_box_saves_no_page(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            let page =
+                format!("Server address: {ORIGIN} Library ID: {library} Recovery key: {key}");
+            join_open(&mut app);
+            type_into(&mut app, |ui| &ui.delu_server_own, &page, true);
+            let saved = prefs::get().delu_server_own;
+            assert!(!saved.contains(&key), "the key was saved");
+        }
+
+        /// Review: a recovery page pasted into "This device's name" holds the key.
+        #[gpui::test]
+        fn review_a_page_in_the_device_name_box_is_not_saved(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            let page =
+                format!("Server address: {ORIGIN} Library ID: {library} Recovery key: {key}");
+            join_open(&mut app);
+            // As typing or pasting in the box does.
+            app.ws.update(app.cx, |_, cx| {
+                let field = cx.global::<SyncUi>().device.clone();
+                field.update(cx, |f, cx| {
+                    f.set_text(&page, cx);
+                    cx.emit(TextFieldEvent::Changed);
+                });
+            });
+            app.cx.run_until_parked();
+            let saved = prefs::get().device;
+            assert!(!saved.contains(&key), "the key was saved");
+        }
+
+        /// Ten notes synced from the open folder: the copy, its key, the notes.
+        fn ten_synced<'a>(
+            cx: &'a mut TestAppContext,
+        ) -> (App<'a>, VaultSession, String, Vec<(String, String)>) {
+            let files: Vec<(String, String)> = (0..10)
+                .map(|i| (format!("Note {i:02}"), format!("the note {i}\n")))
+                .collect();
+            let mut app = App::open_with(cx, &files);
+            let (session, key) = with_client(&app.http, &app.secrets, "Laptop", |c| {
+                let mut prepared = block_on(c.prepare_vault()).expect("prepare");
+                block_on(c.commit_create(&mut prepared)).expect("commit");
+                (prepared.session, prepared.recovery_key.to_string())
+            });
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            (app, session, key, files)
+        }
+
+        /// A second folder with these notes, added to the window the way the app does it: its
+        /// key and where it is.
+        fn add_second_folder(
+            app: &mut App<'_>,
+            holds: &[(String, String)],
+        ) -> (String, std::path::PathBuf) {
+            let dir = folder_of(holds);
+            (add_folder(app, &dir), dir)
+        }
+
+        /// A folder on disk with these notes, not yet added.
+        fn folder_of(holds: &[(String, String)]) -> std::path::PathBuf {
+            let dir = delu_doc::test_dir::test_dir("delu-folder");
+            std::fs::create_dir_all(&dir).expect("dir");
+            for (name, text) in holds {
+                std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
+            }
+            dir
+        }
+
+        /// Adds `dir` to the window and gives its key: the list may spell the path another way.
+        fn add_folder(app: &mut App<'_>, dir: &std::path::Path) -> String {
+            let key = app.ws.update_in(app.cx, |w, window, cx| {
+                let key = w.store.add_folder(dir).expect("added");
+                w.folder_added(&key, window, cx);
+                key
+            });
+            app.cx.run_until_parked();
+            key
+        }
+
+        /// Checks that `dir` is the folder the window shows, and leaves the sync page open
+        /// over it.
+        fn sync_page_over(app: &mut App<'_>, dir: &std::path::Path) -> std::path::PathBuf {
+            let shown = app.ws.read_with(app.cx, |w, _| w.sync_library_root());
+            let shown = shown.expect("a folder is shown");
+            assert_eq!(
+                std::fs::canonicalize(&shown).expect("shown"),
+                std::fs::canonicalize(dir).expect("added"),
+                "the second folder is not the one open"
+            );
+            open_page(&app.ws, app.cx, "sync", false);
+            shown
+        }
+
+        /// A second folder with these notes and one of its own, which is open. A name that
+        /// two folders hold is one id, so opening such a note can show the other folder's.
+        fn another_folder(app: &mut App<'_>, holds: &[(String, String)]) -> std::path::PathBuf {
+            let own = format!("Own {}", uuid::Uuid::new_v4().simple());
+            let mut holds = holds.to_vec();
+            holds.push((own.clone(), "only here\n".to_owned()));
+            let (key, dir) = add_second_folder(app, &holds);
+            let own = format!("{own}.md");
+            app.ws.update_in(app.cx, |w, window, cx| {
+                // The folder's own row has its key too, and opening it shows no other note.
+                let note = w
+                    .entries
+                    .iter()
+                    .find(|e| e.top == key && e.meta.rel == own)
+                    .expect("a note of the second folder is listed")
+                    .id
+                    .clone();
+                w.open(&note, window, cx);
+            });
+            app.cx.run_until_parked();
+            sync_page_over(app, &dir)
+        }
+
+        /// Two folders that hold one name give it one id. The folder that syncs is the one
+        /// whose row was clicked, so whose note is on the screen.
+        #[gpui::test]
+        fn the_same_name_in_two_folders_syncs_the_note_on_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, _, _, files) = ten_synced(cx);
+            let theirs: Vec<(String, String)> = files
+                .iter()
+                .map(|(name, text)| (name.clone(), format!("elsewhere, {text}")))
+                .collect();
+            let (key, _) = add_second_folder(&mut app, &theirs);
+            // The open note's row in each folder.
+            let rows = app.ws.read_with(app.cx, |w, _| {
+                let shared = w.current.clone().expect("a note is open");
+                [false, true].map(|second| {
+                    let row = w
+                        .entries
+                        .iter()
+                        .find(|e| e.id == shared && (e.top == key) == second)
+                        .expect("a row in each folder");
+                    (row.key(), row.meta.rel.clone())
+                })
+            });
+            let mut seen = Vec::new();
+            for (row, name) in rows {
+                app.ws
+                    .update_in(app.cx, |w, window, cx| w.open_entry(&row, window, cx));
+                app.cx.run_until_parked();
+                let (shown, root) = app.ws.read_with(app.cx, |w, cx| {
+                    let editor = w.editor.as_ref().expect("an editor").read(cx);
+                    (
+                        editor.core.doc.plain_text(),
+                        w.sync_library_root().expect("a folder is shown"),
+                    )
+                });
+                let held = std::fs::read_to_string(root.join(&name)).expect("the note there");
+                assert!(!shown.trim().is_empty());
+                assert!(
+                    held.contains(shown.trim()),
+                    "on screen: {shown:?}; in the folder that syncs: {held:?}"
+                );
+                seen.push(shown);
+            }
+            assert_ne!(
+                seen[0], seen[1],
+                "one folder's note was on screen both times"
+            );
+        }
+
+        /// With a folder's page on the screen and no note open, that folder is the one that
+        /// syncs, not the first in the sidebar, and the sheet names it.
+        #[gpui::test]
+        fn use_key_with_no_note_open_ties_the_folder_on_the_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, session, key, files) = ten_synced(cx);
+            let (top, dir) = add_second_folder(&mut app, &[]);
+            app.ws.update_in(app.cx, |w, window, cx| {
+                w.open_folder(&crate::shared_store::top_row(&top), window, cx);
+            });
+            app.cx.run_until_parked();
+            assert_eq!(app.ws.read_with(app.cx, |w, _| w.current.clone()), None);
+            let folder = sync_page_over(&mut app, &dir);
+            app.press("delu-recover-open");
+            let name = folder.file_name().expect("a name").to_string_lossy();
+            let says = format!("The folder \u{201c}{name}\u{201d} will sync.");
+            let said = heard(&mut app);
+            assert!(said.contains(&says), "{said:#?}");
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+            app.cx.run_until_parked();
+            use_key(&mut app, session.vault_id, &key);
+            assert_eq!(prefs::get().delu_root, folder.to_string_lossy());
+            assert_holds_all(&folder, &files);
+        }
+
+        /// "Use key…" with the whole page, then "Start syncing".
+        fn use_key(app: &mut App<'_>, vault: VaultId, key: &str) {
+            app.press("delu-recover-open");
+            let page =
+                format!("Server address: {ORIGIN}\nLibrary ID: {vault}\nRecovery key: {key}\n");
+            assert_eq!(paste_page(app, &page), (DeluSheet::Recover, None));
+            app.press("delu-rec-go");
+            app.press("delu-consent-yes");
+            app.cx.run_until_parked();
+        }
+
+        /// A note the folder lacked has come to it, so it was not taken for
+        /// deleted.
+        fn assert_holds_all(folder: &std::path::Path, files: &[(String, String)]) {
+            let gone: Vec<&str> = files
+                .iter()
+                .filter(|(name, _)| !folder.join(format!("{name}.md")).exists())
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert!(gone.is_empty(), "taken for deleted: {gone:?}");
+        }
+
+        /// The mark the sync left in `root`: its file name and what it holds.
+        fn mark(root: &std::path::Path) -> (std::ffi::OsString, Vec<u8>) {
+            let dir = root.join(".delu/library");
+            let name = std::fs::read_dir(&dir)
+                .expect("the library's own folder")
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name())
+                .find(|name| name.to_string_lossy().starts_with("sync-mark-"))
+                .expect("a mark");
+            let held = std::fs::read(dir.join(&name)).expect("mark");
+            (name, held)
+        }
+
+        /// "Join…" in a second folder: the notes it lacks come to it, and are
+        /// not deleted from the other device.
+        #[gpui::test]
+        fn joining_in_a_second_folder_deletes_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, mut session, _, files) = ten_synced(cx);
+            let other = MemorySecretStore::new();
+            let theirs = pair(&app.http, &app.secrets, &mut session, &other, "Other");
+            let mut invite = Invite {
+                secrets: other,
+                ctx: PairContext {
+                    vault_id: theirs.vault_id,
+                    pairing_id: PairingId::from_bytes([0; 16]),
+                },
+                session: theirs,
+                approver: None,
+            };
+            invite.again(&app);
+            let folder = another_folder(&mut app, &files[..6]);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, "4829 1357", false);
+            app.press("delu-join-go");
+            invite.approve(&app);
+            pass(&mut app);
+            app.press("delu-consent-yes");
+            app.cx.run_until_parked();
+            assert_eq!(prefs::get().delu_root, folder.to_string_lossy());
+            assert_holds_all(&folder, &files);
+        }
+
+        /// "Turn on sync" in a second folder makes a new copy. The first copy,
+        /// opened again in a third, is not read against the first folder's
+        /// record.
+        #[gpui::test]
+        fn the_first_copy_opened_again_elsewhere_deletes_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, session, key, files) = ten_synced(cx);
+            another_folder(&mut app, &[("Own".to_owned(), "its own\n".to_owned())]);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            keep(&mut app);
+            app.press("delu-rec-finish");
+            assert_ne!(
+                prefs::get().delu_vault_id,
+                session.vault_id.to_string(),
+                "no new copy"
+            );
+
+            let folder = another_folder(&mut app, &files[..6]);
+            use_key(&mut app, session.vault_id, &key);
+            assert_eq!(prefs::get().delu_vault_id, session.vault_id.to_string());
+            assert_holds_all(&folder, &files);
+        }
+
+        /// The folder put back from a backup made before its last round: what
+        /// was added since is not deleted.
+        #[gpui::test]
+        fn a_folder_put_back_from_a_backup_deletes_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, _, _, mut files) = ten_synced(cx);
+            let (name, then) = mark(&app.root);
+            app.write("Added.md", "added since\n");
+            app.sync();
+            app.assert_synced();
+            std::fs::remove_file(app.root.join("Added.md")).expect("restore");
+            std::fs::write(app.root.join(".delu/library").join(name), then).expect("restore");
+            app.sync();
+            files.push(("Added".to_owned(), String::new()));
+            assert_holds_all(&app.root.clone(), &files);
+        }
+
+        /// A copy of the folder, its hidden files too, opened while the
+        /// original is still there.
+        #[gpui::test]
+        fn a_copy_of_the_folder_opened_beside_it_deletes_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, session, key, files) = ten_synced(cx);
+            let folder = another_folder(&mut app, &files[2..]);
+            let (name, held) = mark(&app.root);
+            std::fs::create_dir_all(folder.join(".delu/library")).expect("dir");
+            std::fs::write(folder.join(".delu/library").join(name), held).expect("copy");
+            use_key(&mut app, session.vault_id, &key);
+            assert_holds_all(&folder, &files);
+        }
+
+        /// Review: "Use key" in a second folder that holds some of the notes. The
+        /// other device keeps all of them.
+        #[gpui::test]
+        fn review_use_key_in_a_second_folder_deletes_nothing(cx: &mut TestAppContext) {
+            use super::{config, load};
+            use crate::delu_sync::dsync::PlatformClock;
+            use delu_ports::{MemorySyncStateStore, MemoryVault, Vault as _, VaultPath};
+            use delu_sync::engine::{NoopHistory, SyncEngine};
+
+            let _serial = serial_guard();
+            let note = |i: usize| (format!("Note {i:02}"), format!("the note {i}\n"));
+            let files: Vec<(String, String)> = (0..10).map(note).collect();
+            let mut app = App::open_with(cx, &files);
+            let (mut session, key) = with_client(&app.http, &app.secrets, "Laptop", |c| {
+                let mut prepared = block_on(c.prepare_vault()).expect("prepare");
+                block_on(c.commit_create(&mut prepared)).expect("commit");
+                (prepared.session, prepared.recovery_key.to_string())
+            });
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            let other_secrets = MemorySecretStore::new();
+            pair(
+                &app.http,
+                &app.secrets,
+                &mut session,
+                &other_secrets,
+                "Other",
+            );
+            let (other_notes, other_state) = (MemoryVault::new(), MemorySyncStateStore::new());
+            let other_round = |app: &App<'_>| {
+                let session = load(&app.http, &other_secrets, session.vault_id);
+                let clock = PlatformClock::default();
+                let mut rng = platform_random();
+                let mut engine = SyncEngine::new(
+                    &app.http,
+                    &other_secrets,
+                    &other_notes,
+                    &other_state,
+                    &clock,
+                    &mut rng,
+                    NoopHistory,
+                    config("Other"),
+                    session,
+                    false,
+                );
+                block_on(engine.sync_round()).expect("other round");
+            };
+            other_round(&app);
+
+            // A second folder with six of the ten and one of its own.
+            let mut holds = files[..6].to_vec();
+            holds.push(("Only second".to_owned(), "new here\n".to_owned()));
+            let second = another_folder(&mut app, &holds);
+
+            app.press("delu-recover-open");
+            let page = format!(
+                "Server address: {ORIGIN}\nLibrary ID: {}\nRecovery key: {key}\n",
+                session.vault_id
+            );
+            app.cx
+                .write_to_clipboard(gpui::ClipboardItem::new_string(page));
+            app.press("delu-rec-paste");
+            app.press("delu-rec-go");
+            app.press("delu-consent-yes");
+            app.cx.run_until_parked();
+            assert_eq!(
+                crate::delu_sync::prefs::get().delu_root,
+                second.to_string_lossy(),
+                "sync did not move to the second folder"
+            );
+
+            other_round(&app);
+            // The second folder's round did reach the server.
+            let new = VaultPath::new("Only second.md").expect("path");
+            assert!(
+                block_on(other_notes.read(&new)).is_ok(),
+                "nothing was sent from the second folder"
+            );
+            let gone: Vec<&str> = files
+                .iter()
+                .filter(|(name, _)| {
+                    let path = VaultPath::new(format!("{name}.md")).expect("path");
+                    block_on(other_notes.read(&path)).is_err()
+                })
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert!(gone.is_empty(), "removed on the other device: {gone:?}");
+        }
+
+        /// A recovery page pasted into the server box holds the key: it is not
+        /// saved, and leaving takes it out of the box.
+        #[gpui::test]
+        fn review_a_page_in_the_server_box_is_not_saved(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            let page =
+                format!("Server address: {ORIGIN} Library ID: {library} Recovery key: {key}");
+            ask(&mut app, &page);
+            let why = "The server address doesn\u{2019}t read right. It starts with https://.";
+            assert_eq!(sheet(&mut app), (DeluSheet::Server, Some(why.to_owned())));
+            let saved = prefs::get().delu_server_own;
+            assert!(!saved.contains(&key), "the key was saved");
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+            app.cx.update(|_, cx| {
+                let server = &cx.global::<SyncUi>().delu_server_own;
+                assert!(!server.read(cx).text.contains(&key));
+            });
+        }
+
+        /// "Use key" with an address that has no https:// says so.
+        #[gpui::test]
+        fn review_use_key_says_the_address_needs_https(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            app.press("delu-recover-open");
+            paste_page(&mut app, &older_file(&key));
+            type_into(
+                &mut app,
+                |ui| &ui.delu_server_own,
+                "sync.example.com",
+                false,
+            );
+            let library = library.to_string();
+            type_into(&mut app, |ui| &ui.delu_vault, &library, false);
+            app.press("delu-rec-go");
+            let why = "The address must start with https://.";
+            assert_eq!(sheet(&mut app), (DeluSheet::Recover, Some(why.to_owned())));
+        }
+
+        /// With another folder syncing, the three sheets that would take its
+        /// place say so before their button; in the synced folder they do not.
+        #[gpui::test]
+        fn review_a_second_folder_is_told_the_first_stops(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            let says = "Sync works with one folder on this device. \u{201c}Work\u{201d} stops syncing; its notes stay here.";
+            type Open = fn(&mut Workspace, &mut gpui::Context<Workspace>);
+            let sheets: [Open; 3] = [
+                Workspace::dsync_join_open,
+                |w, cx| w.dsync_show_for_test(cx, 9),
+                |w, cx| w.dsync_show_for_test(cx, 1),
+            ];
+            for (i, open) in sheets.into_iter().enumerate() {
+                for (root, told) in [
+                    (app.root.clone(), false),
+                    (std::path::PathBuf::from("/made-up/Work"), true),
+                ] {
+                    let _ = prefs::update(|p| {
+                        p.delu_enabled = true;
+                        p.delu_root = root.to_string_lossy().into_owned();
+                    });
+                    app.ws.update(app.cx, open);
+                    app.cx.run_until_parked();
+                    let said = heard(&mut app);
+                    let found = said.iter().any(|n| n == says);
+                    assert_eq!(found, told, "sheet {i}: {said:#?}");
+                    app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+                }
+            }
+        }
+
         /// Slice 3: step 3 shows the Library ID of the copy the key opens, in fours.
         /// "Turn on sync" does nothing until the tick is set.
         #[gpui::test]
@@ -3105,6 +4081,40 @@ mod restored_server {
                 phone.told(&app).is_err() || sheet(&mut app).0 != DeluSheet::None,
                 "the device was added and the sheet closed without a word"
             );
+        }
+
+        /// The answer to "Same code, add it" was lost and the new device has
+        /// taken its key since: either button then says it was added.
+        fn pressed_after_the_key_was_taken(cx: &mut TestAppContext, button: &'static str) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            let phone = Phone::ask(&mut app, session.vault_id);
+            app.http.server.lock().unwrap().net.cut_at = Some(("POST", "/approve", true));
+            app.press("delu-approve-go");
+            app.cx.run_until_parked();
+            app.http.server.lock().unwrap().net.offline = false;
+            phone.told(&app).expect("the key");
+            app.press(button);
+            app.cx.run_until_parked();
+            let added = "That device was already added. You can remove it under Devices.";
+            let said = heard(&mut app);
+            assert!(said.iter().any(|n| n == added), "{said:#?}");
+        }
+
+        #[gpui::test]
+        fn a_second_press_does_not_call_an_added_device_stopped(cx: &mut TestAppContext) {
+            pressed_after_the_key_was_taken(cx, "delu-approve-go");
+        }
+
+        #[gpui::test]
+        fn they_differ_after_the_key_was_taken_says_it_was_added(cx: &mut TestAppContext) {
+            pressed_after_the_key_was_taken(cx, "delu-approve-differ");
         }
 
         /// Nothing is being waited for while the server cannot be asked.
@@ -3899,8 +4909,8 @@ mod restored_server {
 }
 
 /// Every sheet, by the number `dsync_show_for_test` knows it by.
-const SHEETS: [u8; 18] = [
-    0, 1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21,
+const SHEETS: [u8; 20] = [
+    0, 1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21, 23, 24,
 ];
 
 /// A window on Settings, Sync, with Delu Sync on, its server and its secrets in memory.

@@ -8,7 +8,7 @@ use crate::editor::view::{Editor, EditorEvent};
 use crate::input::{TextField, TextFieldEvent};
 use crate::settings::display_title;
 use crate::shared_store::SharedStore;
-use crate::store::Entry;
+use crate::store::{Entry, EntryKey};
 use crate::theme::{self, Theme};
 use crate::ui::ToastKind;
 use crate::window_frame::RoundWindow as _;
@@ -1181,6 +1181,8 @@ pub struct Workspace {
     /// Changed only through `set` / `edit` / `take`, which move its `generation` (entries.rs).
     pub entries: crate::entries::Entries,
     pub current: Option<String>,
+    /// The row last clicked to open a note (`open_entry`): which folder's note its id means.
+    picked: Option<EntryKey>,
     pub editor: Option<Entity<Editor>>,
     /// The undo histories of the notes left last (`undo_kept.rs`).
     pub(crate) closed_undo: delu_doc::editor::closed::ClosedHistories,
@@ -1760,7 +1762,7 @@ impl Workspace {
         if !cx.has_global::<SharedStore>() {
             cx.set_global(SharedStore::open());
         }
-        let mut store = cx.global::<SharedStore>().clone();
+        let mut store = cx.global::<SharedStore>().for_window();
         // A big library's first listing goes on in the background (`loading`).
         let listed = crate::loading::begin(&mut store, cx);
         let start_later = listed.is_none();
@@ -2082,6 +2084,7 @@ impl Workspace {
             search_focus_pending: Default::default(),
             downloading: None,
             opening: None,
+            picked: None,
             preloaded: None,
             status: SaveStatus::Idle,
             row_menu: None,
@@ -2339,13 +2342,10 @@ impl Workspace {
         };
         self.hold_visit(&id);
         let visited = self.store.touch(&id);
-        let row = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.meta.clone());
-        if let (Some(m), true) = (visited, row.is_some())
-            && let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id)
+        let at = self.row_at(&id);
+        let row = at.and_then(|i| self.entries.get(i)).map(|e| e.meta.clone());
+        if let (Some(m), Some(i)) = (visited, at)
+            && let Some(e) = self.entries.edit().get_mut(i)
         {
             e.meta.opened = m.opened;
         }
@@ -2937,6 +2937,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.downloading = Some(id.to_string());
+        let from = self.store.top_of(id);
         self.show_toast(
             crate::settings::tr("正在从 iCloud 下载…", "Downloading from iCloud…"),
             cx,
@@ -2946,7 +2947,9 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let r = read.await;
             let _ = this.update_in(cx, |w, window, cx| {
-                if w.downloading.as_deref() != Some(target.as_str()) {
+                if w.downloading.as_deref() != Some(target.as_str())
+                    || w.store.top_of(&target) != from
+                {
                     return;
                 }
                 w.downloading = None;
@@ -3026,12 +3029,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.opening = Some(id.to_string());
+        let from = self.store.top_of(id);
         let target = id.to_string();
         let read = cx.background_spawn(async move { job.run() });
         cx.spawn_in(window, async move |this, cx| {
             let r = read.await;
             let _ = this.update_in(cx, |w, window, cx| {
-                if w.opening.as_deref() != Some(target.as_str()) {
+                if w.opening.as_deref() != Some(target.as_str()) || w.store.top_of(&target) != from
+                {
                     return;
                 }
                 if w.view != View::Doc {
@@ -3051,7 +3056,35 @@ impl Workspace {
     /// Show `id`; false when it could not be opened (or the open document
     /// could not be saved first, see [`Self::save_before`]).
     pub fn try_open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.picked = None;
         self.try_open_at(id, false, window, cx)
+    }
+
+    /// Opens the note of the row that was clicked: `key` says which folder's, which its id alone
+    /// does not.
+    pub fn open_entry(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.gx.zoom_landed = None;
+        self.picked = Some(key.clone());
+        self.try_open_at(key.id(), false, window, cx);
+    }
+
+    /// The open note goes before another folder's note takes its id: its history and its opened
+    /// text are kept or dropped while the id still names it.
+    fn leave_for_namesake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(previous) = self.current.clone() else {
+            return;
+        };
+        if self.document_peers(&previous, window, cx).is_empty() {
+            if let Some(left) = self.editor.clone() {
+                self.keep_undo(&previous, &left, cx);
+            }
+            if !self.shown_elsewhere(&previous, window, cx) {
+                self.forget_loaded(&previous, cx);
+            }
+        }
+        self.current = None;
+        self.editor = None;
+        self.editor_sub = None;
     }
 
     fn try_open_at(
@@ -3088,7 +3121,16 @@ impl Workspace {
         // 阅读位置: remember where the document being left was, before the
         // editor is swapped out.
         self.remember_scroll(cx);
-        if self.current.as_deref() != Some(id) && self.finish_title(cx) {
+        // The folder of the row that was clicked, else the one this window has the id from.
+        let top = self
+            .picked
+            .as_ref()
+            .filter(|k| k.id() == id)
+            .map(|k| k.folder().to_string())
+            .or_else(|| self.store.top_of(id));
+        // Another folder's note under the id of the one on screen.
+        let namesake = self.current.as_deref() == Some(id) && self.store.top_of(id) != top;
+        if (self.current.as_deref() != Some(id) || namesake) && self.finish_title(cx) {
             self.autosave(cx);
         }
         // A folder with a 正文 opens as that document (#357).
@@ -3098,6 +3140,11 @@ impl Workspace {
             .find(|e| e.id == id)
             .and_then(|e| e.note.clone())
         {
+            if self.picked.is_some()
+                && let Some(top) = &top
+            {
+                self.picked = Some(EntryKey::new(top, &note));
+            }
             return self.try_open_at(&note, launch_restore, window, cx);
         }
         if self
@@ -3112,7 +3159,7 @@ impl Workspace {
         let refused = self
             .refused
             .iter()
-            .find(|f| f.id == id && Some(&f.top) == self.store.top_of(id).as_ref())
+            .find(|f| f.id == id && Some(&f.top) == top.as_ref())
             .map(|f| f.path.clone());
         if let Some(path) = refused {
             self.open_refused(&path, cx);
@@ -3120,7 +3167,8 @@ impl Workspace {
         }
         if self.view != View::Doc {
             // Back from Settings reopens the note here (the list's Set up, §5.3).
-            let back = self.view == View::Settings && self.current.as_deref() == Some(id);
+            let back =
+                self.view == View::Settings && self.current.as_deref() == Some(id) && !namesake;
             self.nav_capture(cx);
             self.view = View::Doc;
             if back {
@@ -3128,7 +3176,7 @@ impl Workspace {
             }
             cx.notify();
         }
-        if self.current.as_deref() == Some(id) {
+        if self.current.as_deref() == Some(id) && !namesake {
             self.nav_here(cx);
             return true;
         }
@@ -3147,6 +3195,20 @@ impl Workspace {
             w.try_open_at(&target, launch_restore, window, cx);
         }) {
             return false;
+        }
+        // From here on the id is that folder's note: whatever was on its way for the other one is
+        // dropped, and the one on screen is left first.
+        if let Some(top) = &top {
+            if self.store.top_of(id).as_ref() != Some(top) {
+                if namesake {
+                    self.leave_for_namesake(window, cx);
+                }
+                self.opening = None;
+                self.downloading = None;
+                self.preloaded = None;
+                self.words_memo.borrow_mut().0.clear();
+            }
+            self.store.choose(&EntryKey::new(top, id));
         }
         // Still only in iCloud (#406): reading it downloads it, which can take
         // as long as the network does, so it is read off the main thread.
@@ -3173,15 +3235,12 @@ impl Workspace {
         }
         self.opening = None;
         // The baseline is the library's, by id: a twin through a nested top-level folder (another library) sets its own.
-        let shared = cx
-            .windows()
-            .into_iter()
-            .filter(|w| w.window_id() != window.window_handle().window_id())
-            .filter_map(|w| w.downcast::<Workspace>())
-            .any(|w| {
-                w.update(cx, |ws, _, _| ws.current.as_deref() == Some(id))
-                    .unwrap_or(false)
-            });
+        // Another window's is taken as it is; where this library holds none, this window's read makes one.
+        let shared = self.shown_elsewhere(id, window, cx)
+            && self
+                .store
+                .with(Some(id), |s| Ok(s.baseline_text(id).is_some()))
+                .unwrap_or(false);
         let loaded = match preloaded {
             Some(r) => r.and_then(|read| self.store.finish_markdown_load(id, read, shared)),
             None => self.store.load_for_edit(id, shared),
@@ -3214,7 +3273,8 @@ impl Workspace {
             .iter()
             .find_map(|w| {
                 let w = w.read(cx);
-                (w.current.as_deref() == Some(id)).then(|| w.title_was.clone())
+                (w.current.as_deref() == Some(id) && w.store.same_note(id, &self.store, id))
+                    .then(|| w.title_was.clone())
             })
             .unwrap_or_else(|| doc.title.text.clone());
         if let Ok(Some(typed)) = self.store.with(Some(id), |s| Ok(s.title_draft(id))) {
@@ -3439,7 +3499,10 @@ impl Workspace {
             if let Some(left) = self.editor.clone() {
                 self.keep_undo(&previous, &left, cx);
             }
-            self.forget_loaded(&previous, cx);
+            // A window in History's preview of it still saves against what was opened.
+            if !self.shown_elsewhere(&previous, window, cx) {
+                self.forget_loaded(&previous, cx);
+            }
         }
         self.drop_restore_undo(cx);
         self.title_was = title_was;
@@ -3614,6 +3677,19 @@ impl Workspace {
         // What was written last stays a version, as when the page is left (#488).
         if !self.unsaved
             && let Some(id) = &self.current
+            // Another window on it with something still to save needs the opened text to save
+            // it (a DocxXML window is not made clean by a sibling's save); that window's turn
+            // comes, and it lets go of it.
+            && !Self::other_workspaces(cx).iter().any(|peer| {
+                let w = peer.read(cx);
+                w.current.as_ref() == Some(id)
+                    && w.store.same_note(id, &self.store, id)
+                    && w.preview.is_none()
+                    && (w.unsaved
+                        || w.editor
+                            .as_ref()
+                            .is_some_and(|e| e.read(cx).core.doc.title.text != w.title_was))
+            })
         {
             self.forget_loaded(id, cx);
         }
@@ -4355,6 +4431,41 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether another window is on this window's note `id`, its History preview counted.
+    pub(crate) fn shown_elsewhere(
+        &self,
+        id: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        cx.windows()
+            .into_iter()
+            .filter(|w| w.window_id() != window.window_handle().window_id())
+            .filter_map(|w| w.downcast::<Workspace>())
+            .any(|w| {
+                w.update(cx, |ws, _, _| {
+                    ws.current.as_deref() == Some(id) && ws.store.same_note(id, &self.store, id)
+                })
+                .unwrap_or(false)
+            })
+    }
+
+    /// Whether a sidebar row under the open note's id is the open one.
+    pub(crate) fn is_open_row(&self, row: &crate::sidebar_model::TreeRow) -> bool {
+        self.store.top_of(&row.id).as_deref() == Some(row.top.as_str())
+    }
+
+    /// The listed row of note `id` as this window has it: of two folders' notes under one id, the
+    /// one it opened.
+    pub(crate) fn row_at(&self, id: &str) -> Option<usize> {
+        let top = self.store.top_of(id);
+        let named = |e: &Entry| e.id == id;
+        self.entries
+            .iter()
+            .position(|e| named(e) && top.as_deref() == Some(e.top.as_str()))
+            .or_else(|| self.entries.iter().position(named))
+    }
+
     pub(crate) fn document_peers(
         &self,
         id: &str,
@@ -4370,7 +4481,9 @@ impl Workspace {
                     // The same file listed through two nested top-level folders is one document (workspaces.md 2.6).
                     ws.current
                         .as_deref()
-                        .is_some_and(|c| ws.preview.is_none() && ws.store.same_file(c, id))
+                        .is_some_and(|c| {
+                            ws.preview.is_none() && ws.store.same_note(c, &self.store, id)
+                        })
                         .then(|| ws.editor.clone())
                         .flatten()
                 })
@@ -4453,6 +4566,7 @@ impl Workspace {
         }
         let core = editor.read(cx).core.clone();
         let twins = self.store.twin_ids(&id);
+        let (top, store) = (self.store.top_of(&id), self.store.clone());
         let (title_was, title_typing) = (self.title_was.clone(), self.title_typing);
         for peer in peers {
             peer.update(cx, |e, cx| e.receive_document(&core, cx));
@@ -4468,17 +4582,20 @@ impl Workspace {
                     .entries
                     .edit()
                     .iter_mut()
-                    .filter(|e| e.id == id || twins.contains(&e.id))
+                    // Another folder's note under the same id is not this one.
+                    .filter(|e| {
+                        (e.id == id && top.as_ref().is_none_or(|t| *t == e.top))
+                            || (e.id != id && twins.contains(&e.id))
+                    })
                 {
                     entry.title = core.doc.title.text.clone();
                     entry.icon = core.doc.icon.clone();
                 }
                 // Every remaining view can save the latest state if its sibling closes.
-                if ws
-                    .current
-                    .as_ref()
-                    .is_some_and(|c| *c == id || twins.contains(c))
-                {
+                if ws.current.as_ref().is_some_and(|c| {
+                    (*c != id && twins.contains(c))
+                        || (*c == id && ws.store.same_note(c, &store, &id))
+                }) {
                     ws.unsaved = true;
                     ws.edits += 1;
                     // A sibling's save waits for the title too.
@@ -4514,13 +4631,11 @@ impl Workspace {
             // Only a changed title touches the entries: `edit()` bumps their generation, which drops every
             // cache keyed on it (the status bar's word count of the whole body, the sidebar's rows).
             let title = &ed.read(cx).core.doc.title.text;
-            if self
-                .entries
-                .iter()
-                .any(|e| &e.id == id && e.title != *title)
+            if let Some(row) = self.row_at(id)
+                && self.entries.get(row).is_some_and(|e| e.title != *title)
             {
                 let title = title.clone();
-                if let Some(e) = self.entries.edit().iter_mut().find(|e| &e.id == id) {
+                if let Some(e) = self.entries.edit().get_mut(row) {
                     e.title = title;
                 }
                 shown = true;
@@ -4711,7 +4826,7 @@ impl Workspace {
                 w.unsaved
                     && w.current
                         .as_ref()
-                        .is_some_and(|c| self.store.same_file(c, &id))
+                        .is_some_and(|c| w.store.same_note(c, &self.store, &id))
             })
         {
             return true;
@@ -4766,7 +4881,9 @@ impl Workspace {
         };
         relink(self, cx);
         for peer in Self::other_workspaces(cx) {
-            if peer.read(cx).current.as_deref() == Some(id.as_str()) {
+            let w = peer.read(cx);
+            if w.current.as_deref() == Some(id.as_str()) && w.store.same_note(&id, &self.store, &id)
+            {
                 peer.update(cx, |w, cx| relink(w, cx));
             }
         }
@@ -4802,7 +4919,9 @@ impl Workspace {
             w.unsaved = false;
             w.dirty_since = None;
             w.status = SaveStatus::Saved;
-            if let Some(entry) = w.entries.edit().iter_mut().find(|e| e.id == id) {
+            if let Some(row) = w.row_at(id)
+                && let Some(entry) = w.entries.edit().get_mut(row)
+            {
                 entry.title = core.doc.title.text.clone();
                 entry.body = core.doc.plain_text().into();
                 entry.reminders = core.doc.reminders();
@@ -4832,7 +4951,7 @@ impl Workspace {
                 let w = peer.read(cx);
                 w.current
                     .as_deref()
-                    .is_some_and(|c| self.store.same_file(c, id))
+                    .is_some_and(|c| w.store.same_note(c, &self.store, id))
             };
             if show {
                 peer.update(cx, |w, cx| {
@@ -4840,10 +4959,7 @@ impl Workspace {
                         && let Some(ed) = w.editor.clone()
                     {
                         let doc = ed.read(cx).core.doc.clone();
-                        let _ = w.store.with(Some(id), |s| {
-                            s.keep_unsaved(id, &doc);
-                            Ok(())
-                        });
+                        w.store.keep_unsaved(id, &doc);
                     }
                     install(w, cx);
                 });
@@ -4875,17 +4991,20 @@ impl Workspace {
             self.graph.update(cx, |g, cx| g.ensure_fresh(cx));
         }
         // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
-        if name_due {
+        if name_due && let Some(top) = self.store.top_of(id) {
             self.queue_tree_write(
                 crate::tree_writes::TreeWrite::Rename(crate::tree_writes::PendingRename {
                     id: id.clone(),
                     title: title.trim().to_string(),
                     gesture: None,
+                    top: Some(top),
                 }),
                 cx,
             );
         }
-        if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == *id) {
+        if let Some(row) = self.row_at(id)
+            && let Some(e) = self.entries.edit().get_mut(row)
+        {
             e.title = title;
             e.icon = icon;
             e.body = body.into();
@@ -4905,7 +5024,7 @@ impl Workspace {
                     && w.autosave.is_none()
                     && w.current
                         .as_ref()
-                        .is_some_and(|c| self.store.same_file(c, id))
+                        .is_some_and(|c| w.store.same_note(c, &self.store, id))
                     && w.preview.is_none()
                     && w.editor.as_ref().is_some_and(|e| {
                         ed.as_ref()
@@ -5099,32 +5218,37 @@ impl Workspace {
             // In the background the app may be ended without a word: a title being typed is done.
             self.finish_title(cx);
             if !self.store.file_task_busy() && !self.tree_writes_pending() {
-                self.flush(cx);
-            } else if self.unsaved {
-                // One copy per note, replaced at each busy pause and tracked
-                // by the edit count it holds: a later normal save holding at
-                // least that text discards it (see `discard_pause_copies`),
-                // so returning and typing, or pausing busy twice, never
-                // leaves an older copy to resurrect as a second note.
-                if let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) {
-                    let doc = &ed.read(cx).core.doc;
-                    match self.store.recover_later_for(&id, doc) {
-                        Ok(path) => {
-                            self.pause_copies.insert(id, (path, self.edits));
-                        }
-                        Err(error) => {
-                            crate::logging::write(&format!(
-                                "Could not preserve unsaved note: {error:#}"
-                            ));
-                        }
-                    }
+                // A refused save leaves the words in memory only, and this may be the last
+                // chance to put them on disk.
+                if !self.flush(cx) && self.unsaved {
+                    self.keep_pause_copy(cx);
                 }
+            } else if self.unsaved {
+                self.keep_pause_copy(cx);
                 self.spawn_landed_flush(window, cx);
             }
             // A shared note's waiting change goes now rather than after its pause.
             self.share_flush(cx);
             #[cfg(not(target_family = "wasm"))]
             self.dsync_background_flush(cx);
+        }
+    }
+
+    /// The unsaved open note as a recovery copy: one per note, replaced at each pause and
+    /// tracked by the edit count it holds. A later normal save holding at least that text
+    /// discards it (see `discard_pause_copies`), so returning and typing, or pausing twice,
+    /// never leaves an older copy to resurrect as a second note.
+    fn keep_pause_copy(&mut self, cx: &App) {
+        let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
+            return;
+        };
+        match self.store.recover_later_for(&id, &ed.read(cx).core.doc) {
+            Ok(path) => {
+                self.pause_copies.insert(id, (path, self.edits));
+            }
+            Err(error) => {
+                crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
+            }
         }
     }
 
@@ -5220,10 +5344,7 @@ impl Workspace {
                 && let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone())
             {
                 let doc = ed.read(cx).core.doc.clone();
-                let _ = self.store.with(Some(&id), |s| {
-                    s.keep_unsaved(&id, &doc);
-                    Ok(())
-                });
+                self.store.keep_unsaved(&id, &doc);
                 self.unsaved = false;
                 self.dirty_since = None;
             }
@@ -5382,6 +5503,15 @@ impl Workspace {
         false
     }
 
+    /// Whether what is given up in the open note is kept in History: not for a file outside
+    /// the library's tree (本机文件).
+    pub(crate) fn current_has_history(&self) -> bool {
+        !self
+            .entries
+            .iter()
+            .any(|e| Some(e.id.as_str()) == self.current.as_deref() && e.meta.local())
+    }
+
     /// Which save-failed dialog a failed flush gets: the comment's own
     /// when a comment is the blocker, the note's otherwise.
     pub(crate) fn save_failed_confirm(&self) -> Confirm {
@@ -5485,10 +5615,7 @@ impl Workspace {
             if self.unsaved
                 && let Some(ed) = &self.editor
             {
-                let _ = self.store.with(Some(&id), |s| {
-                    s.keep_unsaved(&id, &ed.read(cx).core.doc);
-                    Ok(())
-                });
+                self.store.keep_unsaved(&id, &ed.read(cx).core.doc);
             }
             match self.store.load_for_edit(&id, false) {
                 Ok(doc) => {

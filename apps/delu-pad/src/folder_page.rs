@@ -14,7 +14,7 @@ use crate::editor::image::picture;
 use crate::model::BlockKind;
 use crate::search::doc_icon;
 use crate::settings::display_title;
-use crate::store::Entry;
+use crate::store::{Entry, EntryKey};
 use crate::theme::Theme;
 use crate::trash::{list_header_text, row_hover, row_line};
 use crate::ui::{ROW_RADIUS, icon, ui_text};
@@ -1384,6 +1384,19 @@ fn entry_icon(e: &Entry) -> AnyElement {
 
 impl Workspace {
     /// In 批量管理 a click checks or unchecks; otherwise it opens.
+    /// A press on a note's card: `key` says which folder's note it shows.
+    pub(crate) fn card_click_entry(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.batch.is_none() {
+            return self.open_entry(key, window, cx);
+        }
+        self.card_click(key.id(), window, cx);
+    }
+
     pub(crate) fn card_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.batch.is_none() {
             return self.open(id, window, cx);
@@ -1946,7 +1959,7 @@ impl Workspace {
                     range
                         .map(|i| {
                             let e = &entries[i];
-                            let (id, id2, arm) = (e.id.clone(), e.id.clone(), e.id.clone());
+                            let (id2, arm) = (e.id.clone(), e.id.clone());
                             let menu_on = ws.row_menu.as_ref().is_some_and(|m| m.id == e.id);
                             let check = ws.card_check(e);
                             let key = SharedString::from(format!("page-row-{}", e.id));
@@ -2007,8 +2020,9 @@ impl Workspace {
                                 .when(menu_on, |d| {
                                     d.bg(Theme::fill_hover()).rounded(px(ROW_RADIUS))
                                 })
-                                .on_click(cx.listener(move |w, _, window, cx| {
-                                    w.card_click(&id, window, cx)
+                                .on_click(cx.listener({
+                                    let key = e.key();
+                                    move |w, _, window, cx| w.card_click_entry(&key, window, cx)
                                 }))
                                 .when(check.is_none(), |d| {
                                     d.on_mouse_down(
@@ -2285,7 +2299,6 @@ impl Workspace {
 
     fn render_doc_card(&self, e: &Entry, card_h: f32, cx: &mut Context<Self>) -> AnyElement {
         const RING: f32 = 3.;
-        let id = e.id.clone();
         let id2 = e.id.clone();
         let thumb = self.thumb(e);
         let radius = 32.;
@@ -2347,7 +2360,10 @@ impl Workspace {
                     .rounded(px(radius * 0.6))
                     .shadow(crate::design::shadow::sheet()),
             )
-            .on_click(cx.listener(move |w, _, window, cx| w.card_click(&id, window, cx)))
+            .on_click(cx.listener({
+                let key = e.key();
+                move |w, _, window, cx| w.card_click_entry(&key, window, cx)
+            }))
             .when(check.is_none(), |d| {
                 d.on_mouse_down(
                     MouseButton::Right,

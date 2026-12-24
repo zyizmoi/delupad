@@ -883,9 +883,10 @@ fn note_page_offscreen() {
 /// library), server,
 /// server-password, sends, recovery (the three steps of set-up),
 /// add, add-by-hand, add-wrong-digits, approve, join, join-pasted, join-by-hand, join-waiting, consent-join (the last step), recover,
-/// recover-working, consent-recover, remove, delete, start-over; general and
+/// recover-pasted, recover-pasted-wrong (its key does not read), recover-by-hand, recover-known (the key alone), recover-working, consent-recover, remove, delete, start-over; general and
 /// delu-ai, the page's neighbours; a `gated-` before a page draws it as a release does, with
-/// sync off),
+/// sync off; `-second-folder` after `join`, `recover-pasted` or `recovery` draws the sheet
+/// while another folder syncs),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
 #[test]
 #[ignore = "a picture tool, not a check: run it with cargo xtask shot dsync"]
@@ -898,6 +899,10 @@ fn dsync_offscreen() {
         let _ = std::fs::create_dir_all(parent);
     }
     let screen = std::env::var("DSYNC_SCREEN").unwrap_or_else(|_| "on".into());
+    let (screen, second_folder) = match screen.strip_suffix("-second-folder") {
+        Some(sheet) => (sheet.to_owned(), true),
+        None => (screen, false),
+    };
     let screen = match screen.strip_prefix("gated-") {
         Some(page) => {
             crate::delu_sync::gate::set_for_test(Some(true));
@@ -988,6 +993,11 @@ fn dsync_offscreen() {
                 | "join-waiting"
                 | "consent-join"
                 | "consent-recover"
+                | "recover"
+                | "recover-pasted"
+                | "recover-pasted-wrong"
+                | "recover-pasted-shown"
+                | "recover-by-hand"
         );
     let on = !unbound && screen != "vault-gone";
     // What waits for the person, as a round would have saved it.
@@ -1135,7 +1145,11 @@ fn dsync_offscreen() {
         "join-by-hand" => Some(6),
         "join-waiting" => Some(7),
         "consent-join" => Some(14),
-        "recover" => Some(9),
+        "recover" | "recover-known" => Some(9),
+        "recover-pasted" => Some(23),
+        "recover-pasted-wrong" => Some(25),
+        "recover-pasted-shown" => Some(26),
+        "recover-by-hand" => Some(24),
         "recover-working" => Some(10),
         "consent-recover" => Some(15),
         "remove" => Some(12),
@@ -1145,6 +1159,15 @@ fn dsync_offscreen() {
     });
     if let Some(which) = which {
         ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, which));
+    }
+    if second_folder {
+        let _ = crate::delu_sync::prefs::update(|p| {
+            p.delu_enabled = true;
+            p.delu_vault_id = "7K2Q4M9X8T3A6BPDK5R92W7C9H".into();
+            p.delu_vault_origin = "https://sync.example.com".into();
+            p.delu_root = "/made-up/Work".into();
+        });
+        ws.update(&mut cx, |_, cx| cx.notify());
     }
     if screen == "went-back-removed" {
         ws.update(&mut cx, |w, cx| {

@@ -264,6 +264,10 @@ fn exists(abs: &Path, shown: &str) -> Result<bool, PortError> {
 }
 
 impl Vault for FsVault {
+    fn place(&self) -> Option<String> {
+        self.root.to_str().map(str::to_owned)
+    }
+
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         Box::pin(ready(self.list_now(prefix)))
     }
