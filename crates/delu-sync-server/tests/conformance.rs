@@ -1847,6 +1847,21 @@ fn a_later_recover_takes_over_the_wait_impl<S: TestServer>() {
     assert_eq!(remove(&mut h, &mut second, &change).0, 201);
 }
 
+/// A Recover after which no key can be made holds nobody back.
+fn a_recover_that_owes_no_change_holds_nobody_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let new = Client::new(3);
+    let mut request = recover_request(&mut h, &new, &[&b]);
+    let mut body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    body["owes_change"] = false.into();
+    request.body = body.to_string().into_bytes();
+    assert_eq!(h.call(&request).status, 201);
+    assert_eq!(invite_status(&mut h, &mut b).0, 201);
+}
+
 /// Deleting and keeping the copy stand beside the wait, for a device and for
 /// the recovery key.
 fn a_delete_is_not_held_by_a_waiting_recover_impl<S: TestServer>() {
@@ -3552,6 +3567,7 @@ conformance! {
     no_device_is_added_or_removed_while_a_recover_waits: no_device_is_added_or_removed_while_a_recover_waits_impl,
     a_later_recover_takes_over_the_wait: a_later_recover_takes_over_the_wait_impl,
     a_delete_is_not_held_by_a_waiting_recover: a_delete_is_not_held_by_a_waiting_recover_impl,
+    a_recover_that_owes_no_change_holds_nobody: a_recover_that_owes_no_change_holds_nobody_impl,
     a_key_change_that_removes_nobody_is_taken: a_key_change_that_removes_nobody_is_taken_impl,
     create_vault_gate_and_duplicate: create_vault_gate_and_duplicate_impl,
     create_vault_bad_signature_writes_nothing: create_vault_bad_signature_writes_nothing_impl,

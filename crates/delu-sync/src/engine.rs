@@ -121,6 +121,9 @@ pub struct JoinPreview {
     pub only_here: usize,
     /// Notes in the synced copy and not in this folder.
     pub only_there: usize,
+    /// Devices signed out by the key change a Recover owed, which this count
+    /// made first.
+    pub signed_out: usize,
 }
 
 /// Why a sync round failed.
@@ -3787,6 +3790,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let (root, after) = self
             .send_root(state, seen, &passed_over, roster, &key, Removal::Merge)
             .await?;
+        // A kept device removed while the person chose is signed out already:
+        // it is said with the others.
+        let listed = self.server_devices().await?;
+        let gone_before: Vec<String> = choice
+            .stays
+            .iter()
+            .map(|entry| entry.fingerprint.clone())
+            .filter(|fingerprint| !listed.contains(fingerprint))
+            .collect();
         let mut client = Client::try_new(
             self.http,
             self.secrets,
@@ -3798,7 +3810,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .post_key_record(&self.session, key, root, &recipients, &remove, after)
             .await?;
         client.adopt_keys(&mut self.session, keys).await?;
-        Ok(signed_out)
+        Ok(signed_out.into_iter().chain(gone_before).collect())
     }
 
     /// The fingerprints of the devices the server lets in.
@@ -3882,7 +3894,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     ) -> Result<Vec<String>, EngineError> {
         // A removal's key goes to every device the server lists: what a
         // Recover owes is made first, for those the person kept.
-        self.change_key_after_recover().await?;
+        let mut signed_out = self.change_key_after_recover().await?;
         let state = self.load_state().await?;
         let own = device_fingerprint_text(&self.session.identity.ed_pub());
         if !state.roster.iter().any(|r| r.fingerprint == own) {
@@ -3961,10 +3973,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     // Under the names the person saw, before the record's
                     // own are noted.
                     client.note_removed(&mut self.session, gone).await?;
-                    let mut signed_out = Vec::new();
                     if let Some((keys, went)) = removed {
                         client.adopt_keys(&mut self.session, keys).await?;
-                        signed_out = went;
+                        signed_out.extend(went);
                     }
                     return Ok(signed_out);
                 }
@@ -4307,14 +4318,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     pub async fn join_preview(&mut self) -> Result<JoinPreview, EngineError> {
         // A Recover's key change comes first. One that cannot be made leaves
         // this device reading only, which is all that counting does.
-        self.change_key_after_recover().await.ok();
-        match self.count_shared().await {
+        let signed_out = self
+            .change_key_after_recover()
+            .await
+            .map_or(0, |went| went.len());
+        let mut preview = match self.count_shared().await {
             Err(EngineError::Rollback) => {
                 self.merge(false).await?;
                 self.count_shared().await
             }
             other => other,
-        }
+        }?;
+        preview.signed_out = signed_out;
+        Ok(preview)
     }
 
     async fn count_shared(&mut self) -> Result<JoinPreview, EngineError> {

@@ -27,7 +27,9 @@ A second request is needed because signing out must work on a full server and wi
    4. on `changes_arrived`, build again, at most three times.
 5. **Then** ask about the first sync, as today.
 
-While `recover` is there, every first-sync check and every round starts with step 4. If it fails, the round only reads, as when newer changes are missing. In that time this device takes a next key only from a ticked device.
+While `recover` is there, every first-sync check and every round starts with step 4. If it fails, the round only reads, as when newer changes are missing. In that time this device takes a next key only from a ticked device, and only one that goes to ticked devices and this one alone. Any other is read as a second Recover: a ticked device that was told nothing can be led to give the key to a thief.
+
+The result of the change says who was signed out, a ticked device removed while the person was choosing included, whether a round, the first-sync check or a removal made it.
 
 ## The questions
 
@@ -38,7 +40,7 @@ While `recover` is there, every first-sync check and every round starts with ste
 | A second Recover while the first waits | The later one wins. The first is refused, never signs the second out, and says to use the recovery key there |
 | The server hides a device and shows it later | It is not in `stays`, so it gets no key |
 | The server, or a full library, never lets the key change | This device reads and sends no notes. The Sync page says why, with **Try again** and **Start over…** |
-| A key record that does not open | The key cannot change. As today, this device reads up to the last good record and offers Start over; no `recover` is saved |
+| A key record that does not open | The key cannot change. As today, this device reads up to the last good record and offers Start over; no `recover` is saved, and the server is told not to shut the door (`owes_change: false`) |
 | The person never presses yes | The key has changed already. The yes is only about merging notes on this device |
 | The app is killed | The table below |
 
@@ -106,7 +108,7 @@ New words:
 | "Delete the old copy…" stays for good once that copy is gone | A `vault_not_found` answer counts as deleted and clears `delu_old_copy`, as does `clear_dead_vault_binding`. The row stands beside Sync now, not in its place |
 | Cancel after Finish can delete the new copy too | Once the server made the new copy, Cancel only closes the sheet |
 | The old-copy sheet does not ask for the old key, and can bind to the old copy | It says "Type the old recovery key" and has only Delete |
-| A quit before the new copy is marked made leaves an unused one | Run `finish_pending` on the saved ID before beginning again |
+| A quit before the new copy is marked made leaves an unused one | Run `finish_pending` on the saved ID before beginning again. A copy without its first snapshot counts as not made: this device's records pin it |
 | Start over dates the delete by this device's clock | Use `recovery_delete_date`, as the delete sheet does |
 
 ## What goes away

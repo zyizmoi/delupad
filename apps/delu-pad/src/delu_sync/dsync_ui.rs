@@ -1998,7 +1998,12 @@ impl Workspace {
                     .await
             })
             .await;
-            let _ = this.update(cx, |_w, cx| {
+            let _ = this.update(cx, |w, cx| {
+                // A Recover's key change made by the count is done whatever
+                // became of the sheet, so it is said first.
+                if let Ok(preview) = &preview {
+                    w.dsync_say_others_signed_out(preview.signed_out, cx);
+                }
                 let ui = cx.global_mut::<SyncUi>();
                 if ui.poll_gen != stamp {
                     return;
@@ -2153,7 +2158,7 @@ impl Workspace {
         let (starting_over, by_key) = (ui.starting_over, ui.start_over_by_key);
         if starting_over && made {
             // "Finish" was pressed, so the server may hold the new copy.
-            self.dsync_leave_start_over(session.vault_id, by_key, cx);
+            self.dsync_leave_start_over(session.vault_id, session.identity, by_key, cx);
         } else {
             // "Turn on" may have got halfway: the server is asked to delete what it has.
             self.dsync_discard_prepared(session.vault_id, made.then_some(session.identity), cx);
@@ -2175,9 +2180,15 @@ impl Workspace {
     }
 
     /// "Not now" after "Finish" of "Start over": a new copy the server made is
-    /// kept, with what is saved to carry on from. One it never made is
-    /// forgotten.
-    fn dsync_leave_start_over(&mut self, new_id: VaultId, by_key: bool, cx: &mut Context<Self>) {
+    /// kept, with what is saved to carry on from. One it never made, or made
+    /// without its first snapshot, is forgotten.
+    fn dsync_leave_start_over(
+        &mut self,
+        new_id: VaultId,
+        identity: DeviceIdentity,
+        by_key: bool,
+        cx: &mut Context<Self>,
+    ) {
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
@@ -2196,12 +2207,14 @@ impl Workspace {
                 )
             })
             .await;
-            let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |w, cx| {
                 // No answer: it may be there, so everything stays.
-                if matches!(made, Ok(false))
-                    && by_key
-                    && prefs::get().delu_starting_over == new_id.to_string()
-                {
+                if !matches!(made, Ok(false)) {
+                    return;
+                }
+                // What the server has of it, if anything, is empty.
+                w.dsync_discard_prepared(new_id, Some(identity), cx);
+                if by_key && prefs::get().delu_starting_over == new_id.to_string() {
                     let _ = prefs::update(|q| {
                         q.delu_starting_over.clear();
                         q.delu_old_copy.clear();
@@ -2844,6 +2857,10 @@ impl Workspace {
             .iter()
             .filter(|d| !chosen.contains(&d.fingerprint))
             .count();
+        self.dsync_say_others_signed_out(others, cx);
+    }
+
+    fn dsync_say_others_signed_out(&mut self, others: usize, cx: &mut Context<Self>) {
         if let Some(sentence) = super::model::signed_out_too_sentence(others) {
             let toast = crate::design::Toast::new(crate::ui::ToastKind::Info, sentence);
             self.show_toast_with(toast.lingering(), cx);

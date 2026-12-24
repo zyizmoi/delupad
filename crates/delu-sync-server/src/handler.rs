@@ -1524,6 +1524,10 @@ struct RecoveryBody {
     expires_at_ms: i64,
     /// The devices that stay, besides this one.
     keep: Vec<String>,
+    /// `false` when no key change can follow: nothing to hold the others for.
+    /// Not signed, as the hold is a courtesy and nothing depends on it.
+    #[serde(default)]
+    owes_change: Option<bool>,
     #[serde(default)]
     scope: Option<String>,
 }
@@ -1660,8 +1664,9 @@ fn recover<S: Store>(
     if store.device(&vault_id, &recovered).is_none() {
         store.add_device(&vault_id, device).map_err(enrol_error)?;
     }
+    let holds = parsed.owes_change != Some(false);
     store
-        .set_recovering(&vault_id, Some(&recovered))
+        .set_recovering(&vault_id, holds.then_some(&recovered))
         .map_err(|_| internal())?;
     Ok(Response::json(
         201,

@@ -87,6 +87,8 @@ fn keep_row(device: &RecoverableDevice, kept: bool, cx: &Context<Workspace>) -> 
         return row.into_any_element();
     }
     let fingerprint = device.fingerprint.clone();
+    // Read out as what it is, ticked or not.
+    let row = row.role(Role::CheckBox).aria_toggled(kept.into());
     crate::design::focus::focusable(row.cursor_pointer(), 6.)
         .on_click(cx.listener(move |_, _, _, cx| {
             let ui = cx.global_mut::<SyncUi>();

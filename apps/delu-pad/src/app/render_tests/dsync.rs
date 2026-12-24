@@ -153,13 +153,7 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         ),
         (
             27,
-            &[
-                "Keep these devices",
-                "Pixel 9",
-                "Unknown device",
-                "Cancel",
-                "Recover",
-            ],
+            &["Keep these devices", "Unknown device", "Cancel", "Recover"],
         ),
         (
             28,
@@ -219,6 +213,17 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         assert_says(cx, &ws, words);
         close(&ws, cx);
     }
+    // A device that can be ticked is read out with what tells it apart, as a
+    // box that is not ticked yet.
+    show(&ws, cx, 27);
+    listen(cx, &ws, (1100., TALL));
+    let row = said(cx)
+        .into_iter()
+        .find(|node| node.name.starts_with("Pixel 9, Added "))
+        .expect("the device's row");
+    assert_eq!(row.role, gpui::Role::CheckBox);
+    assert_eq!(row.toggled, Some(gpui::Toggled::False));
+    close(&ws, cx);
     // A joined device's consent sheet while it counts the notes.
     show(&ws, cx, 15);
     cx.update(|_, cx| {
@@ -1857,7 +1862,7 @@ mod restored_server {
         use crate::app::render_tests::dsync::assert_says;
         use crate::delu_sync::dsync::DeluFailure;
         use crate::delu_sync::dsync::test_server::ORIGIN;
-        use crate::delu_sync::model::{GRACE_MS, Status, day_of, key_start_over_sentence};
+        use crate::delu_sync::model::{Status, day_of, key_start_over_sentence};
         use crate::delu_sync::prefs;
         use crate::delu_sync::ui::{DeluSheet, RecoverPhase, SyncUi};
         use crate::input::{TextField, TextFieldEvent};
@@ -1980,7 +1985,7 @@ mod restored_server {
             });
             assert_eq!(open, (DeluSheet::StartOver, true));
             draw(app.cx, &app.ws, (1100., 820.));
-            assert!(app.cx.debug_bounds("delu-start-over-key").is_some());
+            assert!(app.cx.debug_bounds("sync-sheet-box").is_some());
             assert!(app.cx.debug_bounds("delu-rec-keep").is_none());
         }
 
@@ -2078,17 +2083,27 @@ mod restored_server {
             let secrets = app.secrets.clone();
             let (session, key) = create_with_key(&app, &secrets);
             app.bind(session.vault_id);
-            // A month ahead of this device.
-            let server_now = {
-                let server = app.http.server.lock().unwrap();
-                let mut now = server.now.lock().unwrap();
-                *now += 30 * 86_400_000;
-                *now
-            };
+            // A delete the key asked for four days ago, which only the server
+            // knows about: three days are left, not this device's seven.
+            let day = 86_400_000;
+            let now = *app.http.server.lock().unwrap().now.lock().unwrap();
+            app.http
+                .server
+                .lock()
+                .unwrap()
+                .store
+                .set_vault_state(
+                    &session.vault_id,
+                    VaultState::Deleting {
+                        since_ms: now - 4 * day,
+                        by_key: true,
+                    },
+                )
+                .expect("deleting");
             app.ws
                 .update(app.cx, |w, cx| w.dsync_key_start_over_open(cx));
             typed(&mut app, |ui| &ui.delu_recovery, &key);
-            let date = day_of(server_now + GRACE_MS, crate::time::local_offset());
+            let date = day_of(now + 3 * day, crate::time::local_offset());
             assert_says(app.cx, &app.ws, &[&key_start_over_sentence(Some(&date))]);
         }
 
@@ -2114,7 +2129,7 @@ mod restored_server {
             let _serial = serial_guard();
             let mut app = App::open(cx);
             let old = starting_over(&mut app);
-            lose_the_answer_to(&app, "POST", "/v1/vaults");
+            lose_the_answer_to(&app, "PUT", "");
             app.press("delu-rec-finish");
             let (new, _) = starting_and_old();
             // The quit: the sheet and what it held are gone.
@@ -2131,6 +2146,26 @@ mod restored_server {
             assert_eq!(prefs::get().delu_vault_id, new.to_string());
             assert_eq!(state(&app, new), Some(VaultState::Active));
             assert_eq!(prefs::get().delu_old_copy, old.vault_id.to_string());
+        }
+
+        /// "Not now" once the new copy's slot is made and its first snapshot
+        /// never arrived: nothing could sync to it, so it is not kept.
+        #[gpui::test]
+        fn not_now_drops_a_half_made_new_copy(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let old = starting_over(&mut app);
+            app.http.server.lock().unwrap().net.cut_at = Some(("PUT", "", false));
+            app.press("delu-rec-finish");
+            let (new, _) = starting_and_old();
+            back_online(&app);
+            tick(&app);
+            app.press("delu-rec-not-now");
+            app.cx.run_until_parked();
+            assert!(!matches!(state(&app, new), Some(VaultState::Active)));
+            assert_eq!(prefs::get().delu_starting_over, "");
+            assert_eq!(prefs::get().delu_old_copy, "");
+            assert_eq!(state(&app, old.vault_id), Some(VaultState::Active));
         }
 
         /// The library on its new copy, with the old one still on the server.
@@ -4162,6 +4197,11 @@ mod restored_server {
                 .write_to_clipboard(gpui::ClipboardItem::new_string(page));
             app.press("delu-rec-paste");
             app.press("delu-rec-go");
+            // The other device is the person's own: unticked, it is signed out.
+            let other = load(&app.http, &other_secrets, session.vault_id);
+            let other = delu_crypt::device_fingerprint_text(&other.identity.ed_pub());
+            app.cx
+                .update(|_, cx| cx.global_mut::<SyncUi>().keep.insert(other));
             app.press("delu-rec-keep");
             app.press("delu-consent-yes");
             app.cx.run_until_parked();

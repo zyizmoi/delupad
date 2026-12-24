@@ -1282,9 +1282,10 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
     }
 
     /// Finishes or discards a pending vault after restart (N1): asks the
-    /// server once — the slot exists only if creation committed, in which
-    /// case the stored session loads; otherwise the prepared records are
-    /// discarded and no session is returned.
+    /// server whether the vault and its first snapshot are there. With both,
+    /// the stored session loads; otherwise the prepared records are discarded
+    /// and no session is returned. A vault without the snapshot counts as not
+    /// made: this device's records pin it, so nothing could ever sync there.
     ///
     /// # Errors
     /// [`ClientError`] on transport failure or a malformed stored record.
@@ -1305,17 +1306,35 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             .call_json(HttpMethod::Get, &slot_path, b"", None, false)
             .await
         {
-            Ok(_) => {
+            Ok(_) if self.holds_first_snapshot(vault_id).await? => {
                 self.secrets
                     .delete(&secret_key(vault_id, "pending"))
                     .await?;
                 self.load_session(vault_id).await
             }
-            Err(ClientError::Rejected { status: 404, .. }) => {
+            Ok(_) | Err(ClientError::Rejected { status: 404, .. }) => {
                 self.discard_prepared(vault_id).await?;
                 Ok(None)
             }
             Err(e) => Err(e),
+        }
+    }
+
+    /// Whether the server holds the first snapshot of a vault this device
+    /// prepared, which its saved head names.
+    async fn holds_first_snapshot(&mut self, vault_id: VaultId) -> Result<bool, ClientError> {
+        let Some(head) = self.secrets.get(&secret_key(vault_id, "head")).await? else {
+            return Ok(false);
+        };
+        let identity = DeviceIdentity::load_or_create(self.secrets, self.rng, vault_id).await?;
+        let path = format!("/v1/vaults/{vault_id}/blobs/{}", head.expose());
+        match self
+            .call(HttpMethod::Get, &path, b"", Some(&identity), false)
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(ClientError::Rejected { status: 404, .. }) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 
@@ -1588,6 +1607,19 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             )),
             None => None,
         };
+        // So is the spare one of a try that stopped before it was saved.
+        let spare = match self
+            .secrets
+            .get(&secret_key(vault_id, "recovering"))
+            .await?
+        {
+            Some(_) => Some(device_fingerprint_text(
+                &DeviceIdentity::load_or_create_at(self.secrets, self.rng, vault_id, "recovering")
+                    .await?
+                    .ed_pub(),
+            )),
+            None => None,
+        };
         let session = VaultSession {
             vault_id,
             epoch,
@@ -1618,7 +1650,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             let fingerprint = row["fingerprint"]
                 .as_str()
                 .ok_or(ClientError::BadResponse)?;
-            if own.as_deref() == Some(fingerprint) {
+            if own.as_deref() == Some(fingerprint) || spare.as_deref() == Some(fingerprint) {
                 continue;
             }
             let entries = || {
@@ -1738,8 +1770,17 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         let kept_text: Vec<String> = kept.iter().map(|fp| b64_encode(fp)).collect();
         let out = left_out_of(&rows, &keys.listed, &kept_text, &identity)?;
 
-        self.ask_to_recover(vault_id, &wrapping, &identity, &kept_text, &kept, part)
-            .await?;
+        // A library that opens only in part cannot have its key changed: the
+        // server is told not to hold the others for a change.
+        let owes_change = !keys.newer_missing;
+        self.ask_to_recover(
+            vault_id,
+            &wrapping,
+            &identity,
+            (&kept_text, &kept, owes_change),
+            part,
+        )
+        .await?;
 
         session.roster = vec![self.new_own_entry(&identity)];
         session.identity = identity;
@@ -1776,8 +1817,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         vault_id: VaultId,
         wrapping: &RecoveryWrappingKey,
         identity: &DeviceIdentity,
-        keep: &[String],
-        kept: &[[u8; 16]],
+        (keep, kept, owes_change): (&[String], &[[u8; 16]], bool),
         part: &str,
     ) -> Result<(), ClientError> {
         let path = format!("/v1/vaults/{vault_id}/devices/recovery");
@@ -1799,6 +1839,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
                 "ed_pub": b64_encode(&identity.ed_pub()),
                 "x25519_pub": b64_encode(&identity.x_pub()),
                 "keep": keep,
+                "owes_change": owes_change,
                 "signature": b64_encode(&signature),
                 "expires_at_ms": expires_at_ms,
                 "scope": "admin",

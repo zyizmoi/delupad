@@ -583,6 +583,20 @@ fn assert_choice_kept(w: &mut World, device: usize, before: &str, steps: usize) 
     );
 }
 
+/// The list to choose from holds no try of this device's own that stopped
+/// halfway.
+fn assert_no_row_for_itself(w: &mut World, device: usize, originals: &[String], steps: usize) {
+    let mut rng = w.rng();
+    let mut client = w.h.client(&w.devices[device].secrets, &mut rng, "Device");
+    let found = block_on(client.look(w.vault_id, &w.recovery)).expect("looks");
+    for row in found.devices.into_iter().flatten() {
+        assert!(
+            originals.contains(&row.fingerprint),
+            "a row for itself, killed after {steps}"
+        );
+    }
+}
+
 /// Recover and the key change on a device that was added, or on a new one,
 /// which dies after `steps` writes and requests and starts again. The person
 /// uses the key again where the device no longer opens. Says whether it died.
@@ -598,6 +612,7 @@ fn recover_killed(enrolled: bool, steps: usize) -> bool {
         w.devices.len() - 1
     };
     let ticked = w.fingerprint(1);
+    let originals = [w.fingerprint(0), ticked.clone()];
     let before = if enrolled {
         w.fingerprint(0)
     } else {
@@ -655,6 +670,7 @@ fn recover_killed(enrolled: bool, steps: usize) -> bool {
 
     w.h.wait_a_minute();
     assert_choice_kept(&mut w, device, &before, steps);
+    assert_no_row_for_itself(&mut w, device, &originals, steps);
     // As the person would: a round where this device opens, and the key again
     // where it does not, or where nothing changed.
     let opens = {
@@ -779,4 +795,84 @@ fn a_removal_with_no_round_before_it_makes_the_change_first() {
         let record = KeyRecord::parse(&bytes).expect("record");
         assert!(record.members().all(|member| member != key));
     }
+}
+
+/// A device let in during the wait is signed out by the change, and whatever
+/// makes the change says so: the first-sync check, or a removal.
+#[test]
+fn the_change_says_who_it_signed_out() {
+    for removal in [false, true] {
+        let mut w = World::new(2);
+        let new = w.recover_staying(&[1]).expect("recovered");
+        w.h.server.lock().unwrap().refuse_removals = true;
+        w.round(new).expect("reads only");
+        {
+            let mut server = w.h.server.lock().unwrap();
+            server.refuse_removals = false;
+            server
+                .store
+                .set_recovering(&w.vault_id, None)
+                .expect("opens");
+        }
+        let added = w.add(1);
+        let fingerprint = w.fingerprint(added);
+        if removal {
+            let kept = w.removed(1);
+            let went = w
+                .with(new, |e| block_on(e.remove_devices(&[kept])))
+                .expect("removes");
+            assert!(went.contains(&fingerprint), "{went:?}");
+        } else {
+            let preview = w.with(new, |e| block_on(e.join_preview())).expect("counts");
+            assert_eq!(preview.signed_out, 1);
+        }
+    }
+}
+
+/// A kept device removed while the person was still choosing is said with
+/// those the change signed out.
+#[test]
+fn a_kept_device_removed_while_the_person_chose_is_said() {
+    let mut w = World::new(3);
+    let ticked = w.fingerprint(1);
+    let kept = Kept::new();
+    let stays: Vec<_> = {
+        let mut rng = w.rng();
+        let mut client = w.h.client(&kept.secrets, &mut rng, "Recovered");
+        block_on(client.look(w.vault_id, &w.recovery))
+            .expect("looks")
+            .devices
+            .into_iter()
+            .flatten()
+            .filter(|device| device.fingerprint == ticked)
+            .filter_map(|device| device.entry)
+            .collect()
+    };
+    w.remove(0, 1).expect("removed");
+    {
+        let mut rng = w.rng();
+        let mut client = w.h.client(&kept.secrets, &mut rng, "Recovered");
+        block_on(client.recover(w.vault_id, &w.recovery, &stays)).expect("recovers");
+    }
+    w.devices.push(kept);
+    let new = w.devices.len() - 1;
+    let went = w
+        .with(new, |e| block_on(e.change_key_after_recover()))
+        .expect("changes the key");
+    assert!(went.contains(&ticked), "{went:?}");
+}
+
+/// A record the recovery key cannot open leaves no key change to wait for, so
+/// the server holds nobody back.
+#[test]
+fn a_library_opened_in_part_holds_nobody() {
+    let mut w = World::new(2);
+    let server_key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    let mut rng = w.rng();
+    let guess = VaultKey::generate(&mut rng).expect("key");
+    w.forge(&server_key, &guess, 2);
+    let new = w.recover_staying(&[1]).expect("recovered");
+    assert!(w.session(new).newer_missing);
+    let server = w.h.server.lock().unwrap();
+    assert_eq!(server.store.recovering(&w.vault_id), None);
 }

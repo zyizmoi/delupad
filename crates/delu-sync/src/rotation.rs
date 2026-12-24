@@ -351,8 +351,21 @@ impl<R: RandomSource + Send> Client<'_, R> {
                             .map(|(_, ed)| ed),
                     );
                     // While the change a Recover owes is not made, only a
-                    // kept device or this one hands out the next key (§7.2).
+                    // kept device or this one hands out the next key, and only
+                    // to those: a kept one that was told nothing can be led to
+                    // wrap it to a thief (§7.2).
                     if let Some(choice) = &session.recover {
+                        let own = delu_crypt::device_fingerprint(&session.identity.ed_pub());
+                        let allowed: Vec<[u8; 16]> = choice
+                            .stays
+                            .iter()
+                            .filter_map(entry_fingerprint)
+                            .map(|(fingerprint, _)| fingerprint)
+                            .chain([own])
+                            .collect();
+                        if !record.members().all(|member| allowed.contains(&member)) {
+                            return Err(ClientError::RecoveredElsewhere);
+                        }
                         trusted = choice
                             .stays
                             .iter()

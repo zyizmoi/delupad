@@ -69,6 +69,8 @@ struct FakeServer {
     config: ServerConfig,
     now: Arc<Mutex<i64>>,
     rng: SequenceRandomSource,
+    /// No upload arrives.
+    drop_puts: bool,
 }
 
 struct FakeHttp {
@@ -101,7 +103,15 @@ impl HttpClient for FakeHttp {
                 config,
                 now,
                 rng,
+                drop_puts,
             } = &mut *guard;
+            if *drop_puts && method == "PUT" {
+                return Ok(HttpResponse {
+                    status: 503,
+                    headers: vec![],
+                    body: vec![],
+                });
+            }
             let now = *now.lock().unwrap();
             let response = handle(
                 store,
@@ -135,6 +145,7 @@ impl Harness {
         let now = Arc::new(Mutex::new(NOW));
         let server = Arc::new(Mutex::new(FakeServer {
             store: MemoryStore::new(),
+            drop_puts: false,
             config: ServerConfig {
                 origin: ORIGIN.into(),
                 creation_gate: CreationGate::Open,
@@ -942,5 +953,28 @@ fn pending_vault_never_loads_and_finish_pending_resolves() {
     assert_eq!(
         finished.vault_key.as_bytes(),
         prepared2.session.vault_key.as_bytes()
+    );
+}
+
+/// A quit between making the vault and sending its first snapshot: this
+/// device's records pin a head the server never got, so it is not made.
+#[test]
+fn finish_pending_drops_a_vault_without_its_first_snapshot() {
+    let (h, secrets_a, _secrets_b, mut rng_a, mut _rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
+    let vault_id = prepared.session.vault_id;
+    h.server.lock().unwrap().drop_puts = true;
+    futures::executor::block_on(a.commit_create(&mut prepared)).expect_err("no snapshot");
+    h.server.lock().unwrap().drop_puts = false;
+    assert!(
+        futures::executor::block_on(a.finish_pending(vault_id))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        futures::executor::block_on(a.load_session(vault_id))
+            .unwrap()
+            .is_none()
     );
 }

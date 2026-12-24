@@ -2847,6 +2847,7 @@ fn joining_with_notes_keeps_both_inside_and_damages_nothing() {
             differ: 1,
             only_here: 1,
             only_there: 0,
+            signed_out: 0,
         },
         "notes only"
     );
