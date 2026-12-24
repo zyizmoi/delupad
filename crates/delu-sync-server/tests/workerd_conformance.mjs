@@ -332,6 +332,15 @@ if (PHASE === "changed") {
   check("slot fetch 200", resp.status === 200 && typeof resp.json?.slot === "string", JSON.stringify(resp));
 }
 
+// Ending a pairing is a signed route. Refused at the entry, so no session is
+// needed, and asked before the flood below spends this source's allowance.
+{
+  const bare = await call("POST", vpath("/pairings/none/end"), {
+    body: Buffer.from(JSON.stringify({ reason: "digits" })),
+  });
+  check("unsigned end 401", bare.status === 401, `${bare.status}`);
+}
+
 // Unsigned call on a signed route: refused at the entry (401), no object.
 {
   const resp = await call("GET", vpath("/changes?since=0"));
@@ -619,8 +628,6 @@ const device2 = new Client();
   const added = await open();
   await join(added);
   const body = Buffer.from(JSON.stringify({ reason: "digits" }));
-  const bare = await call("POST", vpath(`/pairings/${added}/end`), { body });
-  check("unsigned end 401", bare.status === 401, `${bare.status}`);
   const headers = creator.signed("POST", vpath(`/pairings/${added}/end`), body);
   const ended = await call("POST", vpath(`/pairings/${added}/end`), { headers, body });
   check("adding device ends a pairing", ended.status === 200 && ended.json?.reason === "digits", JSON.stringify(ended.json));
