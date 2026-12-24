@@ -9,6 +9,8 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use proptest::prelude::*;
+
 use delu_sync::{
     CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, ClashAction, apply_clash_action, check_clash_pairs,
     find_clashes, is_property_pair, merge_markdown,
@@ -1025,4 +1027,129 @@ fn a_paragraph_deleted_beside_a_new_sentence_is_not_part_of_it() {
         &["Buy the paint."],
         &["Get white. Buy the paint."],
     );
+}
+
+/// The merge of an old pair on each side: both go into versions of a new one.
+/// `second` is a version of the other device's old pair, whose first version
+/// is `go left`.
+fn pair_into_a_version(second: &str) -> String {
+    check_clash_pairs(&block("go left", second)).expect("a whole pair");
+    merge_markdown(
+        "one\n\ntwo\n",
+        &format!("{}\n", block("one\n\ntwo", "three")),
+        &format!("{}\n", block("go left", second)),
+        NAMES,
+    )
+    .text
+}
+
+/// A Markdown reader makes no block of a link definition; it is still text a
+/// person typed.
+#[test]
+fn a_link_definition_in_an_old_pair_is_not_dropped() {
+    let out = pair_into_a_version("[maps]: https://example.com/maps\n\ngo left");
+    assert!(out.contains("https://example.com/maps"), "{out}");
+}
+
+/// A version that opens with a rule and has a second one reads as frontmatter
+/// when it is parsed by itself.
+#[test]
+fn text_between_two_rules_in_an_old_pair_is_not_dropped() {
+    let out = pair_into_a_version("---\n\nkeys under the mat\n\n---\n\ngo left");
+    assert!(out.contains("keys under the mat"), "{out}");
+}
+
+/// What one side holds twice and the other once stays twice.
+#[test]
+fn a_line_added_twice_on_one_side_and_once_on_the_other_stays_twice() {
+    let out = merge_markdown(
+        "one\n",
+        &paragraphs(&["one", "mine", "milk", "and", "milk"]),
+        &paragraphs(&["one", "yours", "milk", "also"]),
+        NAMES,
+    );
+    assert_eq!(out.text.matches("milk").count(), 2, "{}", out.text);
+}
+
+/// Each person writes a section of their own that shares one plain line with
+/// the other's. Written once, that line leaves the two sections interleaved.
+#[test]
+#[ignore = "a choice to settle: the spec writes a shared paragraph once wherever it stands"]
+fn two_new_sections_that_share_a_line_stay_whole() {
+    let out = merge_markdown(
+        "one\n",
+        &paragraphs(&["one", "Monday.", "Notes:", "It went well."]),
+        &paragraphs(&["one", "Friday.", "Notes:", "It went badly."]),
+        NAMES,
+    );
+    for section in [
+        "Monday.\n\nNotes:\n\nIt went well.",
+        "Friday.\n\nNotes:\n\nIt went badly.",
+    ] {
+        assert!(out.text.contains(section), "{}", out.text);
+    }
+}
+
+/// Text that repeats, as people's does, and text a Markdown reader makes no
+/// block of.
+const SAID: [&str; 8] = [
+    "milk",
+    "Notes:",
+    "- [ ]",
+    "---",
+    "## Monday",
+    "go left",
+    "[maps]: https://example.com/maps",
+    "```\nmilk\n```",
+];
+
+/// A paragraph from [`SAID`], or a pair an earlier merge wrote of some.
+fn added_block() -> impl Strategy<Value = String> {
+    let version = || {
+        prop::collection::vec(prop::sample::select(&SAID[..]), 1..4)
+            .prop_map(|parts| parts.join("\n\n"))
+    };
+    prop_oneof![
+        3 => prop::sample::select(&SAID[..]).prop_map(str::to_string),
+        1 => (version(), version()).prop_map(|(a, b)| block(&a, &b)),
+    ]
+}
+
+/// The note with each of `added` put in somewhere after its first paragraph.
+fn with_added(base: &[String], added: &[(usize, String)]) -> String {
+    let mut note = vec!["start".to_string()];
+    note.extend_from_slice(base);
+    for (at, block) in added {
+        note.insert(1 + at % note.len(), block.clone());
+    }
+    note.join("\n\n") + "\n"
+}
+
+proptest! {
+    /// Where both sides only add, every line of either is still in the merge,
+    /// however often the same text is typed.
+    #[test]
+    fn every_line_either_side_typed_is_still_there(
+        base in prop::collection::vec(added_block(), 0..3),
+        ours in prop::collection::vec((0..8_usize, added_block()), 1..4),
+        theirs in prop::collection::vec((0..8_usize, added_block()), 1..4),
+    ) {
+        let (before, ours, theirs) = (
+            with_added(&base, &[]),
+            with_added(&base, &ours),
+            with_added(&base, &theirs),
+        );
+        let out = merge_markdown(&before, &ours, &theirs, NAMES).text;
+        prop_assert_eq!(check_clash_pairs(&out), Ok(()), "{}", out);
+        let merged: BTreeSet<&str> = out.lines().collect();
+        for line in ours.lines().chain(theirs.lines()) {
+            if !line.is_empty() && !line.contains("delu-clash") {
+                prop_assert!(
+                    merged.contains(line),
+                    "lost {:?}\n--- ours\n{}\n--- theirs\n{}\n--- merged\n{}",
+                    line, ours, theirs, out
+                );
+            }
+        }
+    }
 }
