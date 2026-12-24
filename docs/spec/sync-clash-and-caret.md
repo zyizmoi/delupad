@@ -1,0 +1,328 @@
+# A note that changes while you are in it, and a clash in it
+
+Status: design, 24 December 2026. Nothing here is built. Pictures: [the mockup](../../design/mockup-sync-clash.html), frames 1 to 10. The file format and the merge are in [the sync protocol](sync-protocol.md), section 3, and do not change.
+
+Two ideas carry all of it:
+
+1. **A clash is one thing.** The editor holds it as one block, as it holds a picture, instead of as text with three markers in it. A key cannot take half of it because there is no half to reach.
+2. **An arrival is a list of edits.** The note is not swapped for a new one. The difference is worked out once, and the caret, the selection, the scroll position and the undo history all move through that same list.
+
+## 1. What is wrong today
+
+| What a person meets | Cause |
+|---|---|
+| One Backspace beside a clash removes both versions, on both devices | `backspace` and `delete_forward` in `editor/core.rs` treat the pair as one deletable unit |
+| Backspace in *another sentence* of the paragraph does the same, and so does Backspace on a new empty line under a clash | For a pair inside a paragraph, the check is "is this block part of a pair", so the whole paragraph counts |
+| Raw markers show when the caret is in the paragraph | `clash_sentence_el` in `editor/render.rs` gives up and draws the text as it is in the file |
+| The closing marker shows | `second_range` in `editor/view.rs` includes the close token |
+| "Review" does nothing on the device that pulled the merge | `open_clash_pick` in `history.rs` wants local snapshots that only the merging device writes |
+| "From another device" over your own words | Only the merging device records whose version is whose |
+| The caret keeps its number and lands in other words | `receive_markdown` finds the block by equal text, else by index, and reuses the offset. Scroll is kept as a row number |
+| Undo is gone after a change arrives | `receive_document` replaces the whole editor core, history included |
+
+## 2. What a person can rely on
+
+1. No key removes a version unless that version is selected, or chosen away by name. What is removed comes back with one Undo.
+2. A marker never shows. Not with the caret there, not when the file is damaged.
+3. A clash can be settled from where the caret is, with the keyboard alone.
+4. When a change arrives, you are still at the same words, at the same height on the screen.
+5. Undo takes back what you did. It never takes back what the other device did.
+
+### 2.1 Where the caret may stand
+
+The caret stands **on** a clash, never in it. It is drawn as the keyboard focus ring round the whole clash (frame 2), and there is no text caret while it is there. Arrow keys step onto it and off again, one press each. ⇧ with an arrow selects it whole.
+
+Neither version can be typed in. Settle first: ↵, then ↵ again keeps yours, and the caret is at the end of the kept words. Reasons:
+
+- The decision of 13 December already says the pair is not edited in place.
+- Checked with the merge as it is: when one device types inside a version while the other settles the clash, the next merge writes a clash inside a clash. The protocol rules that out for notes with no base; with a base it still happens.
+
+When only one sentence differs, the merge puts the pair inside the paragraph. The **whole paragraph** is then the one thing: your paragraph reads through without a break, and under it stands only the sentence that differs (frame 3). Its other sentences cannot be typed in until the clash is settled. This is choice 1 for the owner.
+
+### 2.2 Every key at every place
+
+"Ring" means the caret goes onto the clash and nothing is removed. "Choices" is the menu, or the sheet on a phone.
+
+| Key | In the line after, at its start | In the line before, at its end | Empty line beside it | On the clash (ring) | Selection that covers it |
+|---|---|---|---|---|---|
+| Backspace | Ring | Deletes a letter of that line | After it: the empty line goes, ring. Before it: the empty line goes, caret to the line above | Choices | Removes what is selected, one undo step, message with Undo |
+| Delete (forward) | Deletes a letter of that line | Ring | Before it: the empty line goes, ring. After it: the empty line goes, caret to the line below | Choices | As above |
+| ⌥Backspace, ⌘Backspace, and forward | Ring. Never reaches past the line's own start | Same, forwards | As Backspace | Choices | As above |
+| The key held down | Stops at the ring | Stops at the ring | Stops at the ring | A repeat does nothing. Only a new press opens the choices | Once |
+| A letter, or paste | Ordinary | Ordinary | Ordinary | A new paragraph under the clash, as on a picture | Replaces what is selected, one undo step |
+| ↵ | Ordinary | Ordinary | Ordinary | Choices | Ordinary replace |
+| Tab | Ordinary | Ordinary | Ordinary | Choices, first row | Ordinary |
+| Esc | Ordinary | Ordinary | Ordinary | Choices open: closes them, ring stays. Closed: selects the block | Ordinary |
+| Cut | Nothing selected, nothing cut | Same | Same | Nothing. A caret is not a selection | Cuts. The clipboard has both versions, without markers |
+| Copy | Same | Same | Same | Both versions, without markers | Both versions, without markers |
+| Arrow | Up or left: ring | Down or right: ring | Ring | Off it, to the next line | Ordinary |
+
+In the open choices, Backspace and Delete do nothing. So Backspace held or pressed any number of times never removes a version.
+
+**Selections.** A selection cannot end inside a clash. Dragged or extended into it, it takes the whole clash and tints the whole clash. What is tinted is what goes, and nothing else. When a clash was in it, the message says "Both versions deleted · Undo", because they go on the other device too.
+
+**The phone's keyboard.** The field offered to the keyboard is the caret's own line and ends at the clash. A "delete the 20 letters before" from the keyboard is cut off at the line's start; if there were none to delete, it is one Backspace. On the ring the field is empty. A tap on the clash opens the sheet and puts the keyboard away.
+
+**Other ways in.**
+
+| Way | What happens |
+|---|---|
+| Merge with the paragraph above, when that is a clash | Ring. Words are never merged into a version |
+| Drag text onto a clash | The drop goes before or after it, never in it |
+| Drag the clash by its handle, or move it with the line commands | It moves whole |
+| Turn into, colour, align, indent as a heading or list | Not offered with the ring. In a larger selection, the other blocks change and the clash stays |
+| Duplicate | Not offered. Two of one clash would each need settling |
+| Several carets | A caret beside a clash does what the table says. One on a clash is dropped once another types |
+| Find and Replace | Skips it, as today |
+| Vim: `x`, `dd`, `dw`, `J` | On the ring: choices. `dw` stops at it, `J` does nothing. Visual line mode selects it whole |
+| Pasted or typed marker text | Made harmless with a zero-width space, as today |
+| Export and sharing | As today: export keeps the markers, a note with a clash is not shared |
+
+### 2.3 The choices
+
+| | Whose words are known | Not known | One version is empty |
+|---|---|---|---|
+| First | Keep mine | Keep the first | Leave it out |
+| Second | Use this one | Keep the second | Use this one |
+| Third | Keep both | Keep both | |
+| Last | Review… | Review… | |
+
+- When it was the *other* device that deleted the paragraph, "Use this one" would read oddly. The rows are then "Keep mine" and "Delete it", and the line under your words says "Deleted on Pixel".
+- "Keep both" writes the versions in the order of the file, not the order on the screen. Two devices that both keep both then write the same bytes.
+- After any choice the caret is at the end of the kept words. Settling is one undo step, and the message has Undo (frame 6).
+- The word count is worked out again after a choice. Today it is not.
+
+**Review works everywhere.** It needs two texts to pick from, and the clash itself holds both. Snapshots stay for History; Review stops asking for them. With one version empty there is nothing to review and it is not offered.
+
+### 2.4 Whose version is whose
+
+Nothing is added to the note or to the encrypted record.
+
+A device that pulls a merge still has the bytes it is about to replace. For each new clash it looks for the two versions in those bytes:
+
+| Found in this device's own earlier text | What it means | Label |
+|---|---|---|
+| Exactly one of the two | That one is yours | Yours has no label. The other: "Also from Pixel · 2 min ago" |
+| Both, or neither | Not known | "Two versions", with no device and no "yours" |
+
+- The name comes from the manifest that brought the merge. It already holds the writer's device name, encrypted. With two devices that is always the author of the other version.
+- With three or more, a device that wrote neither version finds neither and says "Two versions".
+- A device that wrote one version, where the merge was made by a third, would name the merging device wrongly. So the name is shown only when the library has two devices; otherwise the label is "Also from another device".
+- What was found is kept in the local clash list (`clash-pairs.jsonl`), which only the merging device writes today. It is still never synced.
+- A person's own edit after the last sync is in those bytes too, so a dirty note works the same way.
+- The Git path does the same with the text it had before the merge.
+- "Version A" and "Version B" go, everywhere.
+
+On the screen yours comes first, whatever the order in the file. If not known, the order is that of the file.
+
+*Considered and not taken:* the merging device could write both fingerprints for each clash into the manifest's spare fields. That would name both versions on a third device. It adds a record every device must read before the next compaction drops it, for a case that settles just as well without names.
+
+### 2.5 When a change arrives
+
+| What arrived | Caret and selection |
+|---|---|
+| Words earlier in your line | Stay at the same words |
+| A paragraph above | Stay in the same paragraph |
+| Both at once | Both of the above |
+| Words exactly at the caret | The caret stays before them, so what you type next joins what you typed last |
+| Words exactly at the edge of a selection | Stay outside it |
+| The words around the caret are removed | The caret goes to where they were |
+| Your whole paragraph is removed | The end of the paragraph before, or the start of the next if there is none |
+| Your paragraph becomes a clash | Ring on the clash, choices closed |
+| The clash you are on is settled by the other device | The end of the kept words. Open choices close |
+| The title | The same rules |
+
+**Scroll.** The line with the caret keeps its height on the screen. If the caret is out of view, the first line in view keeps its height instead. Nothing glides.
+
+**When it waits.** A change to the paragraph you are in waits while a word is being composed, or for one second after your last key, and for ten seconds at most (a composition is never cut). A change to other paragraphs does not wait. Your typing in that time is not lost or sent wrongly: a save meets the changed file, is refused, and is merged, as today. The wait covers that merge too.
+
+**Phone keyboards** compose nearly every word, so on a phone the wait usually ends at the space after a word.
+
+### 2.6 Undo
+
+- Undo steps through your own edits, before and after the arrival, and leaves the other device's words alone. So does redo.
+- Where your edit and the other device's touched the same words, the other device's stay, and that step does nothing. Steps that do nothing are removed, so Undo never seems dead.
+- Undo does not unmake a clash. Undo after settling one does bring it back.
+- "Merged changes made outside Delupad · Undo" keeps its own Undo. There the person asks for exactly that.
+
+**The last five notes left.** `editor/closed.rs` gives undo back only if the file is the one that was left. That stays. While you are in a note you see the change land; a note that changed while you were away would undo into text you have not read yet. Dropping costs only the steps, and each version is in History.
+
+## 3. How others do it
+
+| | What they do | What we take |
+|---|---|---|
+| Zed | A file changed on disk is compared with the buffer and applied as edits; parts that touch newer typing are left out ([`Buffer::reload` and `apply_diff`](https://github.com/zed-industries/zed/blob/main/crates/language/src/buffer.rs)). In shared editing "you expect to undo text that you yourself typed", so each person has their own undo ([blog](https://zed.dev/blog/crdts)) | The arrival as edits; undo of your own only |
+| CodeMirror 6 | A change is a value; [positions and selections are mapped](https://codemirror.net/docs/ref/#state.SelectionRange.map) through it with a side to stick to. Changes kept out of history are [mapped into it](https://github.com/codemirror/commands/blob/main/src/history.ts) | One list for caret, selection and history; the side rule |
+| ProseMirror | [Mapping with a bias, and rebasing](https://prosemirror.net/docs/guide/) of steps over someone else's | The same. We rebase snapshots, not steps, because our history is snapshots |
+| Bear | [Shows every version](https://bear.app/faq/how-bear-pro-handles-conflicted-notes/) for the person to pick, so as not to throw anything out by accident | No version goes unless picked |
+| Obsidian | [Merges by itself](https://obsidian.md/help/sync/troubleshoot) by default, or writes a second file if set to; says a merge "may sometimes create duplicate text or formatting problems" | Not this: the clash stays in the note, in one place |
+| Apple Notes | Apple does not document how it merges, so nothing is claimed here | |
+
+No CRDT: the merge works on files, and other tools write those files too.
+
+## 4. The code
+
+### 4.1 One block for a clash
+
+In `crates/delu-doc/src/model.rs`:
+
+```rust
+BlockKind::Clash(Box<Clash>)
+
+pub struct Clash {
+    raw: Box<str>,      // the bytes in the file; written back as they are
+    parts: Vec<Part>,   // ranges into raw, in order; one Pair or more
+    property: bool,     // a frontmatter pair, drawn in the properties area
+}
+
+enum Part {
+    Shared(Range<usize>),                              // the rest of the paragraph
+    Pair { first: Range<usize>, second: Range<usize> },
+}
+```
+
+- The Markdown reader makes it. It looks for whole pairs in the source, in order, outside code, and widens each to whole blocks at one level. An inline pair, a block pair, and an open marker stuck to the end of a paragraph all come out as one block. Two pairs in one paragraph are one block with two `Pair` parts: each other version has its own label, and ↵ on the ring opens the first one left.
+- The writer puts `raw` back byte for byte.
+- It has no text of its own, so every rule for pictures applies: it is never split, joined or typed in.
+- `raw` is the only copy of the text. The versions are read into blocks when drawn, and kept with the drawn row as other rows are.
+- A lone marker with no partner becomes a block with nothing drawn. Backspace beside it removes the marker, which takes no words. A clash inside a clash is one block; its choices act on the outer pair, and the kept text is read again.
+
+**Deleted:** in `core.rs` the token scan and its cache (`clash_cache`, `clash_maybe`), `in_clash_pair_block`, `inline_pair_ranges`, `clash_expand_range`, `clash_clamp_pos_dir`, `expand_over_inline_tokens` and their calls in about 20 edit paths; in `view.rs` the pair maps and `SentenceSeg`; in `render.rs` `clash_sentence_el` and `clash_token_plain_div`; the per-pair lists in `ClashInfo` that are looked up by position in the note.
+
+**Kept:** making pasted and typed markers harmless, copy without markers, Find skipping a clash.
+
+**Added:** the clash arm in `backspace`, `delete_forward` and Enter (ring, or tell the view to open the choices); one drawing function for all forms, used by the page, the phone and Review.
+
+### 4.2 One change, mapped through
+
+New module `crates/delu-doc/src/editor/arrive.rs`, no UI and no clock:
+
+```rust
+pub struct Arrival { ops: Vec<Op> }   // in document order
+
+enum Op {
+    Text   { block: BlockId, edits: Vec<Splice> },   // old range, new rich text
+    Set    { block: BlockId, new: Block },           // kind or marks changed, or now a clash
+    Insert { after: Place, blocks: Vec<Block> },
+    Remove { block: BlockId, to: Pos },              // where a caret in it goes
+}
+
+impl Arrival {
+    pub fn between(live: &Document, new: Document) -> Arrival;
+    pub fn map(&self, pos: Pos, side: Side) -> Pos;
+}
+
+impl Core {
+    pub fn arrive(&mut self, a: &Arrival);
+}
+```
+
+`between`:
+
+1. Pairs the blocks of each level: equal ones from both ends, then equal ones in the middle by hash, then the rest in order when they are the same kind and share words. Goes into children and table cells.
+2. In a pair whose text differs, compares by words.
+3. A block that is paired keeps its id. Untouched blocks are not replaced, so their layout stays.
+
+`arrive` applies the list to the document, maps the selection, extra carets and block selection, and rebases the history. The view maps the composed range and the scroll anchor, a block id and the distance from the top of the view, instead of a row number.
+
+**Several windows.** `Arrival` is worked out once and given to each window that shows the note, new block ids included. A window that has drifted has its own worked out, after a version is kept, as today.
+
+**Replaces** the matching in `receive_markdown`. `receive_document` stays for showing a version from History.
+
+### 4.3 The history
+
+History is a list of whole-note snapshots that share block ids with the live note. `arrive` writes the change into each, as `relink` and `receive_file_title` already do for links and titles:
+
+| In the snapshot | Do |
+|---|---|
+| The block is as it was live | Take the new block |
+| The block differs from the live one | Map the splices over that difference. Where both touch, the other device's words stay |
+| The block is not there: you added it later | Nothing |
+| The block is only there: you deleted it since | Nothing. Undo still brings it back |
+| Inserted by the arrival | After the nearest earlier neighbour the snapshot has |
+| Removed by the arrival | Removed |
+
+Then each snapshot's selection is mapped, equal neighbours are dropped, and sizes are counted again for the 32 MiB limit.
+
+### 4.4 The app
+
+- `app.rs`: `adopt_external` calls `arrive`. One gate, `can_arrive(block)`, holds the wait of 2.5 for `refresh_external` and `merge_refused_save` alike, with one timer that exists only while something waits.
+- `history.rs`: `open_clash_pick` takes its two sides from the clash.
+- `delu_sync/dsync.rs` and `delu_sync/engine.rs`: on a pull that brings a clash, compare with the old bytes and add the line to the local list.
+- `editor/overlays.rs`: the rows of 2.3.
+
+### 4.5 Found on the way, not part of this
+
+The merge can write a badly formed pair. With two paragraphs changed on one device and one on the other, it glued the open marker to the end of a paragraph and wrote the divider and close as blocks, with one version's words outside the pair. The reader above copes and shows no markers, but which words belong to which version is then wrong. That is a fault in `align_merge` in `crates/delu-sync/src/markdown.rs` and needs its own task, **before slice 1 ships**. Frame 9 shows what a well-formed pair gives.
+
+## 5. What it costs
+
+| | Cost |
+|---|---|
+| Per key | Nothing added. The clash checks that run in edit paths today go |
+| Memory at rest | None in a note without a clash. With one, its bytes once, instead of three marker blocks and the versions' blocks |
+| When a change arrives | One comparison over the note, then one pass over the snapshots, at most 500 and 32 MiB. Only changed blocks are copied. To be measured in slice 3: under 4 ms for a 10,000-word note with 100 steps; if a full history goes over one frame, the oldest steps are dropped, not the frame |
+| Battery | One timer, only while a change waits |
+| Network, tokens | None |
+
+The numbers are targets. None has been measured.
+
+## 6. Slices
+
+Each is one branch that can ship alone. In each, the tests are written first and must fail on main.
+
+### Slice 1: no key loses a version, no marker shows
+
+4.1, 2.1 and 2.2. It is the data loss, so it goes first.
+
+Tests that must fail first, in `crates/delu-doc/tests/clash_block.rs`:
+- `backspace_after_a_clash_keeps_both_versions`, also 50 times in a row, and for Delete before it
+- `backspace_on_an_empty_line_under_a_clash_removes_only_the_line`
+- `word_and_line_delete_stop_at_a_clash`
+- `backspace_in_another_sentence_never_removes_the_clash`
+- `no_key_leaves_half_a_clash`: random keys from the table at random places; after each, both versions are whole or both are gone, and gone only if a selection covered them
+- `a_clash_is_written_back_byte_for_byte`: paragraph, sentence, list item, heading, quote, table, property, empty version, two in one paragraph, marker stuck to a paragraph, CRLF
+- `no_marker_is_ever_drawn` in the app's render tests: caret before, on and after, each form, a lone marker
+
+Tests that change, because they pin the deletion: in `clash_token_protection.rs`, `backspace_at_other_start_deletes_the_whole_pair`, `delete_forward_at_mine_end_deletes_the_whole_pair`, `backspace_right_after_an_open_token_deletes_the_whole_pair`, `multi_caret_backspace_deletes_the_whole_pair` and the stale-cache tests. `hot_path_alloc.rs` must not go up.
+
+Accept: the table of 2.2 by hand in the web build at 1352 wide, light and dark, and on a phone with its own keyboard; frames 1, 2, 3, 4, 7 and 9 match.
+
+### Slice 2: settle it anywhere
+
+2.3 and 2.4.
+
+Tests that must fail first:
+- `review_opens_from_the_pair_alone`: no snapshots in the library
+- `the_pulling_device_knows_its_own_words`: two devices on a loopback server, in both name orders
+- `a_third_device_names_nobody` and `with_three_devices_no_name_is_guessed`
+- `both_devices_keep_both_and_the_files_match`
+- `settling_puts_the_caret_after_the_kept_words` and `the_word_count_follows_a_choice`
+
+Accept: on both devices of a two-device run, yours is first and unlabelled, the other is named, and Review opens; frames 5, 6 and 8, and "not known" in frame 7.
+
+### Slice 3: the caret stays with its words
+
+4.2 without the history, and 2.5.
+
+Tests that must fail first, in `crates/delu-doc/tests/arrive.rs`:
+- one for each row of the first table in 2.5
+- `arriving_gives_the_same_note`: for random pairs of notes, applying `between(a, b)` to `a` writes the same bytes as `b`
+- `untouched_blocks_keep_their_ids`
+- in the app: `the_caret_line_keeps_its_height`, `a_composition_is_not_cut`, `a_change_waits_for_a_pause`, `two_windows_get_the_same_block_ids`
+- a benchmark for the target in section 5
+
+Accept: type on one device while the other adds a paragraph above and a word in the same line. No letter lands in the wrong place and the line does not jump. The same on a phone, in the middle of a word.
+
+### Slice 4: undo is yours
+
+4.3 and 2.6. Needs slice 3.
+
+Tests that must fail first:
+- `undo_after_an_arrival_takes_back_only_mine`, and redo
+- `undo_all_then_redo_all_keeps_the_other_devices_words`: random edits and arrivals
+- `a_step_that_does_nothing_is_dropped`
+- `undo_does_not_unmake_a_clash` and `undo_after_settling_brings_it_back`
+- `history_stays_within_its_limit_after_an_arrival`
+
+Accept: frame 10 by hand, on two devices.
