@@ -79,6 +79,12 @@ pub(super) fn alert(words: SharedString, bold: Option<std::ops::Range<usize>>) -
     )
 }
 
+/// An [`alert`] under the box `id`: two boxes can have the same fault, so the
+/// box names it too.
+pub(super) fn box_alert(id: &'static str, words: String) -> Div {
+    div().child(div().id(id).child(alert(words.into(), None)))
+}
+
 /// The setup password's box, drawn once a server has refused without it, with
 /// what is wrong under it.
 pub(super) fn password_box(ui: &SyncUi) -> AnyElement {
@@ -281,7 +287,9 @@ impl Workspace {
             return;
         }
         let wanted = ui.secret_wanted;
-        self.dsync_commit_server(cx);
+        if !self.dsync_commit_server(cx) {
+            return;
+        }
         let origin = prefs::get().delu_server_origin();
         let typed = typed_password(cx);
         if origin.is_empty() || (wanted && typed.is_none()) {

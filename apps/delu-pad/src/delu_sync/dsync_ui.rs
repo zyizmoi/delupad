@@ -170,6 +170,12 @@ fn device_detail(device: &ServerDevice) -> String {
     }
 }
 
+/// An answer about a synced copy counts only while this device is still tied to it: another may
+/// have taken its place while the server was asked.
+fn still_tied(vault_id: VaultId) -> bool {
+    prefs::get().delu_vault_id == vault_id.to_string()
+}
+
 /// Whether Delu Sync is on for `root` (before pause rules).
 fn enabled_for_root(p: &prefs::SyncPrefs, root: &std::path::Path) -> bool {
     p.delu_enabled && !p.delu_deleting && p.delu_root == root.to_string_lossy()
@@ -408,6 +414,7 @@ impl Workspace {
         ui.add_end = None;
         ui.approve_unsure = false;
         ui.poll_gen += 1;
+        let server = ui.delu_server_own.clone();
         // A password, or a recovery key typed or pasted, goes with its sheet.
         for field in [
             ui.delu_secret.clone(),
@@ -415,6 +422,11 @@ impl Workspace {
             ui.delu_page.clone(),
         ] {
             field.update(cx, |f, cx| f.set_text("", cx));
+        }
+        // A page pasted into the server box goes too.
+        if server.read(cx).text.trim().contains(char::is_whitespace) {
+            let saved = prefs::get().delu_server_own;
+            server.update(cx, |f, cx| f.set_text(&saved, cx));
         }
         cx.notify();
     }
@@ -1581,28 +1593,44 @@ impl Workspace {
     /// holds (typing alone saves nothing, M3). With no address the press stops
     /// and says so: Delu has no server to fall back on.
     pub(super) fn dsync_server_ready(&mut self, cx: &mut Context<Self>) -> bool {
-        self.dsync_commit_server(cx);
-        if prefs::get().delu_has_server() {
-            return true;
+        if !self.dsync_commit_server(cx) {
+            return false;
         }
-        cx.global_mut::<SyncUi>().delu_error =
-            Some("Type your server's https address first.".to_owned());
+        let p = prefs::get();
+        let why = if !p.delu_has_server() {
+            "Type your server's https address first."
+        } else if delu_sync::qr::validate_server_origin(&p.delu_server_origin()).is_err() {
+            super::setup_ui::NOT_HTTPS
+        } else {
+            return true;
+        };
+        cx.global_mut::<SyncUi>().delu_error = Some(why.to_owned());
         cx.notify();
         false
     }
 
-    /// Before a vault is bound, saves what the server field holds.
-    pub(super) fn dsync_commit_server(&mut self, cx: &mut Context<Self>) {
-        if prefs::get().delu_vault_origin.trim().is_empty() {
-            let typed = cx
-                .global::<SyncUi>()
-                .delu_server_own
-                .read(cx)
-                .text
-                .trim()
-                .to_owned();
-            let _ = prefs::update(|p| p.delu_server_own = typed);
+    /// Before a vault is bound, saves what the server field holds. False, and
+    /// said, when that is more than an address: a recovery page pasted there
+    /// holds the key.
+    pub(super) fn dsync_commit_server(&mut self, cx: &mut Context<Self>) -> bool {
+        if !prefs::get().delu_vault_origin.trim().is_empty() {
+            return true;
         }
+        let typed = cx
+            .global::<SyncUi>()
+            .delu_server_own
+            .read(cx)
+            .text
+            .trim()
+            .to_owned();
+        if typed.contains(char::is_whitespace) {
+            cx.global_mut::<SyncUi>().delu_error =
+                Some(super::recovery_page::WRONG_SERVER.to_owned());
+            cx.notify();
+            return false;
+        }
+        let _ = prefs::update(|p| p.delu_server_own = typed);
+        true
     }
 
     /// Turn on while a vault deletion is in its grace: cancel the deletion
@@ -1664,6 +1692,10 @@ impl Workspace {
             .await;
             let _ = this.update(cx, |w, cx| {
                 cx.global_mut::<SyncUi>().busy = false;
+                if !still_tied(vault_id) {
+                    cx.notify();
+                    return;
+                }
                 match outcome {
                     AfterDelete::Resumed => {
                         let _ = prefs::update(|q| {
@@ -1729,9 +1761,8 @@ impl Workspace {
         ui.join_checking = false;
         cx.notify();
         let p = prefs::get();
-        let (Some(root), Ok(vault_id)) =
-            (self.sync_library_root(), p.delu_vault_id.parse::<VaultId>())
-        else {
+        let root = (!p.delu_root.is_empty()).then(|| PathBuf::from(&p.delu_root));
+        let (Some(root), Ok(vault_id)) = (root, p.delu_vault_id.parse::<VaultId>()) else {
             return;
         };
         let ui = cx.global_mut::<SyncUi>();
@@ -1799,7 +1830,7 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn dsync_recovery_finish(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dsync_recovery_finish(&mut self, cx: &mut Context<Self>) {
         if cx.global::<SyncUi>().busy || !cx.global::<SyncUi>().kept_recovery {
             return;
         }
@@ -1821,6 +1852,7 @@ impl Workspace {
             device_name: p.device_name(),
             creation_secret: None,
         };
+        let root = self.sync_library_root();
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
                 let created_secret =
@@ -1856,7 +1888,7 @@ impl Workspace {
                         ui.recovery_text.clear();
                         ui.kept_recovery = false;
                         ui.sheet = DeluSheet::None;
-                        w.dsync_bind_new(vault_id, cx);
+                        w.dsync_bind_new(vault_id, root, cx);
                     }
                     Err((e, prepared)) => {
                         let f = super::dsync::failure_of_client(&e, false);
@@ -1944,8 +1976,7 @@ impl Workspace {
     }
 
     /// Uses a synced copy this device has just made.
-    fn dsync_bind_new(&mut self, vault_id: VaultId, cx: &mut Context<Self>) {
-        let root = self.sync_library_root();
+    fn dsync_bind_new(&mut self, vault_id: VaultId, root: Option<PathBuf>, cx: &mut Context<Self>) {
         let origin = prefs::get().delu_server_origin();
         let _ = prefs::update(|q| {
             q.delu_enabled = true;
@@ -1998,6 +2029,7 @@ impl Workspace {
         ui.delu_error = None;
         let stamp = ui.poll_gen;
         let stale = ui.prepared.take().map(|p| p.session.vault_id);
+        let root = self.sync_library_root();
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
@@ -2077,7 +2109,7 @@ impl Workspace {
                 match found {
                     Ok(StartOver::Made(new)) => {
                         ui.sheet = DeluSheet::None;
-                        w.dsync_bind_new(new, cx);
+                        w.dsync_bind_new(new, root, cx);
                         Self::dsync_forget_state(old_id, cx);
                     }
                     Ok(StartOver::Ready(prepared, intact)) => {
@@ -2131,6 +2163,7 @@ impl Workspace {
         ui.busy = true;
         ui.commit_tried = true;
         ui.delu_error = None;
+        let root = self.sync_library_root();
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
@@ -2187,7 +2220,7 @@ impl Workspace {
                         ui.kept_recovery = false;
                         ui.starting_over = false;
                         ui.sheet = DeluSheet::None;
-                        w.dsync_bind_new(new_id, cx);
+                        w.dsync_bind_new(new_id, root, cx);
                         Self::dsync_forget_state(old_id, cx);
                     }
                     Replaced::Overtaken => {
@@ -2276,7 +2309,17 @@ impl Workspace {
                     .await
             })
             .await;
-            let _ = this.update(cx, |w, cx| w.dsync_round_done(result, at, cx));
+            let _ = this.update(cx, |w, cx| {
+                if still_tied(vault_id) {
+                    w.dsync_round_done(result, at, cx);
+                    return;
+                }
+                // The copy now here has its own round to run.
+                w.sync.native.delu_running = false;
+                w.sync.status = Status::Off;
+                w.dsync_run(cx);
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -2653,7 +2696,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn dsync_refresh_devices(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dsync_refresh_devices(&mut self, cx: &mut Context<Self>) {
         let p = prefs::get();
         let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
             return;
@@ -2696,7 +2739,7 @@ impl Workspace {
                 // Settings may never have been opened this run (the round that
                 // triggered this refresh runs on app start): no SyncUi global
                 // exists yet, and the group creates it on first draw.
-                if !devices.is_empty() && cx.has_global::<SyncUi>() {
+                if !devices.is_empty() && still_tied(vault_id) && cx.has_global::<SyncUi>() {
                     cx.global_mut::<SyncUi>().devices = devices;
                 }
                 cx.notify();
@@ -3352,10 +3395,12 @@ impl Workspace {
         let Some((vault_id, pairing_id, code)) = self.dsync_join_typed(cx) else {
             return;
         };
-        self.dsync_commit_server(cx);
+        cx.global_mut::<SyncUi>().invite_wrong = false;
+        if !self.dsync_commit_server(cx) {
+            return;
+        }
         let origin = prefs::get().delu_server_origin();
         let ui = cx.global_mut::<SyncUi>();
-        ui.invite_wrong = false;
         if delu_sync::qr::validate_server_origin(origin.trim_end_matches('/')).is_err() {
             ui.delu_error = Some(super::setup_ui::NOT_HTTPS.to_owned());
             cx.notify();
@@ -3365,6 +3410,7 @@ impl Workspace {
         ui.delu_error = None;
         cx.global_mut::<SyncUi>().poll_gen += 1;
         let stamp = cx.global::<SyncUi>().poll_gen;
+        let root = self.sync_library_root();
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
@@ -3399,7 +3445,7 @@ impl Workspace {
                         cx.notify();
                         // Left while asking: the loop's first look says so to
                         // the other device.
-                        w.dsync_join_collect(identity, progress, stamp, cx);
+                        w.dsync_join_collect(identity, progress, stamp, root, cx);
                     });
                 }
                 Err(e) => {
@@ -3423,6 +3469,7 @@ impl Workspace {
         identity: DeviceIdentity,
         progress: delu_sync::client::ManualJoinProgress,
         stamp: u64,
+        root: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
         let ports = self.dsync_ports();
@@ -3493,7 +3540,6 @@ impl Workspace {
                             // M5: bind the vault, then consent on this device
                             // before anything uploads (the first round waits
                             // for acceptance in dsync_consent_confirm).
-                            let root = w.sync_library_root();
                             let origin = prefs::get().delu_server_origin();
                             let _ = prefs::update(|q| {
                                 if let Some(r) = &root {
@@ -3766,7 +3812,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn dsync_cancel_delete(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dsync_cancel_delete(&mut self, cx: &mut Context<Self>) {
         let p = prefs::get();
         if p.delu_vault_id.trim().is_empty() {
             self.dsync_clear_dead_vault();
@@ -3799,6 +3845,7 @@ impl Workspace {
                 })
                 .await;
             let _ = this.update(cx, |w, cx| match result {
+                _ if !still_tied(vault_id) => {}
                 Ok(()) => {
                     let _ = prefs::update(|q| q.delu_deleting = false);
                     cx.notify();

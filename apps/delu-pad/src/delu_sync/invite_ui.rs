@@ -8,7 +8,7 @@ use gpui::*;
 use super::dsync::{DeluFailure, failure_of_client, id_says};
 use super::dsync_ui::{dim, ink, sheet_server_box};
 use super::prefs;
-use super::setup_ui::{alert, box_label, compact, in_fours, pair};
+use super::setup_ui::{alert, box_alert, box_label, compact, in_fours, pair};
 use super::sheet::{SheetContent, labelled, sheet_box};
 use super::ui::{AddEnd, DeluSheet, JoinPhase, SyncUi};
 use crate::app::Workspace;
@@ -380,11 +380,12 @@ impl Workspace {
         let under_invite = ui.invite_wrong && !by_hand;
         let mut body = Vec::new();
         if by_hand {
-            let id_help = |field: &Entity<TextField>| {
+            let id_help = |under: &'static str, field: &Entity<TextField>| {
                 let typing = field.focus_handle(cx).is_focused(window);
-                id_says(&field.read(cx).text, typing).map(|why| alert(why.into(), None))
+                id_says(&field.read(cx).text, typing).map(|why| box_alert(under, why))
             };
-            let (library_help, invite_help) = (id_help(&ui.delu_vault), id_help(&ui.delu_pairing));
+            let library_help = id_help("delu-join-library-says", &ui.delu_vault);
+            let invite_help = id_help("delu-join-invite-says", &ui.delu_pairing);
             body.push(labelled(
                 box_label("Server address"),
                 sheet_server_box(ui, "delu-join-server"),

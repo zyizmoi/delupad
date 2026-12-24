@@ -2153,6 +2153,12 @@ pub(crate) fn approver_head(session: &VaultSession) -> Option<BlobId> {
 fn bare_id(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_whitespace() && *c != '-')
+        // Read off paper, as Crockford has it and the recovery key is read.
+        .map(|c| match c {
+            'O' | 'o' => '0',
+            'I' | 'i' | 'L' | 'l' => '1',
+            c => c,
+        })
         .collect()
 }
 
@@ -2330,9 +2336,15 @@ mod tests {
             Some("1 character too many. It has 26.")
         );
         assert_eq!(
-            id_says("7K2O", true).as_deref(),
+            id_says("7K2U", true).as_deref(),
             Some("IDs never have I, L, O or U.")
         );
+        // O for 0, and I or L for 1, as copied by hand.
+        let paper = whole.replace('0', "O").replace('1', "l");
+        assert_eq!(id_says(&paper, false), None);
+        let zeros = delu_crypt::VaultId::from_bytes([0; 16]);
+        let typed = "Oo".repeat(13);
+        assert_eq!(super::parse_vault_id(&typed).ok(), Some(zeros));
     }
 
     #[test]

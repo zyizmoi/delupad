@@ -169,8 +169,13 @@ fn words_up_to(value: &str, length: usize) -> String {
 /// Reads a paste of the page, or of an older file that held the key alone.
 /// `None` when it holds none of the three.
 pub(super) fn read(text: &str) -> Option<Pasted> {
+    // A paste cut inside the address line leaves a shorter address that still
+    // reads: it is taken only where the paste goes on past it.
+    let goes_on = text
+        .split_once(SERVER)
+        .is_some_and(|(_, rest)| rest.trim_start().contains(char::is_whitespace));
     let server = match after(text, SERVER).map(|v| v.split_whitespace().next()) {
-        Some(Some(word)) => delu_sync::qr::validate_server_origin(word)
+        Some(Some(word)) if goes_on => delu_sync::qr::validate_server_origin(word)
             .map(|()| word.to_owned())
             .map_err(|_| Fault::Wrong),
         _ => Err(Fault::Missing),
@@ -311,6 +316,18 @@ mod tests {
             said(good.replace(&key(), "")),
             "The paste has no recovery key. Type it below."
         );
+    }
+
+    #[test]
+    fn an_address_cut_short_is_not_taken() {
+        let file = page(
+            "https://sync.example.com",
+            VaultId::from_bytes([1; 16]),
+            &key(),
+        );
+        let cut = file.find(".com").expect("the address");
+        let pasted = read(&file[..cut]).expect("a page");
+        assert_eq!(pasted.server, Err(Fault::Missing));
     }
 
     #[test]

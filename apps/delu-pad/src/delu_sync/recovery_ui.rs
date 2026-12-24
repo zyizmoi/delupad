@@ -13,7 +13,7 @@ use super::dsync_ui::{dim, ink, sheet_server_box};
 use super::invite_ui::{Doing, at_start, link, paste_box, paste_button, says};
 use super::prefs;
 use super::recovery_page::{self, Fault, MISTYPED_KEY, NOT_A_PAGE, Page};
-use super::setup_ui::{alert, box_label, in_fours};
+use super::setup_ui::{alert, box_alert, box_label, in_fours};
 use super::sheet::{SheetContent, labelled, sheet_box};
 use super::ui::{DeluSheet, RecoverPhase, SyncUi};
 use crate::app::Workspace;
@@ -263,7 +263,7 @@ impl Workspace {
             if !known {
                 let typing = ui.delu_vault.focus_handle(cx).is_focused(window);
                 let library_help = id_says(&ui.delu_vault.read(cx).text, typing)
-                    .map(|why| alert(why.into(), None));
+                    .map(|why| box_alert("delu-rec-library-says", why));
                 body.push(labelled(
                     box_label("Server address"),
                     sheet_server_box(ui, "delu-rec-server"),
@@ -341,7 +341,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn dsync_recover_submit(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dsync_recover_submit(&mut self, cx: &mut Context<Self>) {
         if cx.global::<SyncUi>().busy
             || !self.dsync_recover_ready(cx)
             || !self.dsync_server_ready(cx)
@@ -359,10 +359,13 @@ impl Workspace {
             cx.notify();
             return;
         };
+        let root = self.sync_library_root();
         let ui = cx.global_mut::<SyncUi>();
         ui.busy = true;
         ui.recover_phase = RecoverPhase::Working;
         ui.delu_error = None;
+        ui.poll_gen += 1;
+        let stamp = ui.poll_gen;
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
@@ -379,36 +382,38 @@ impl Workspace {
                 client.recover(vault_id, &recovery_key).await
             })
             .await;
-            let _ = this.update(cx, |w, cx| match result {
-                Ok(session) => {
-                    // M5: bind the vault, then consent before the first round.
-                    let recovery_f = {
-                        let ui = cx.global_mut::<SyncUi>();
-                        ui.busy = false;
-                        ui.recover_host = None;
-                        ui.delu_recovery.clone()
-                    };
-                    recovery_f.update(cx, |f, cx| f.set_text("", cx));
-                    let root = w.sync_library_root();
-                    let origin = prefs::get().delu_server_origin();
-                    let _ = prefs::update(|q| {
-                        if let Some(r) = &root {
-                            q.delu_root = r.to_string_lossy().into_owned();
-                        }
-                        q.delu_vault_id = session.vault_id.to_string();
-                        q.delu_vault_origin = origin;
-                        q.delu_enabled = false;
-                        q.delu_consent_pending = 2;
-                        q.delu_starting_over.clear();
-                    });
-                    w.dsync_ask_first_sync(2, cx);
-                }
-                Err(e) => {
-                    let ui = cx.global_mut::<SyncUi>();
-                    ui.busy = false;
-                    ui.recover_phase = RecoverPhase::Failed;
-                    ui.delu_error = Some(says(Doing::Recovering, &e));
+            let _ = this.update(cx, |w, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.busy = false;
+                // Left with Cancel: neither the copy nor its error is taken.
+                if ui.poll_gen != stamp {
                     cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(session) => {
+                        // M5: bind the vault, then consent before the first round.
+                        ui.recover_host = None;
+                        let recovery_f = ui.delu_recovery.clone();
+                        recovery_f.update(cx, |f, cx| f.set_text("", cx));
+                        let origin = prefs::get().delu_server_origin();
+                        let _ = prefs::update(|q| {
+                            if let Some(r) = &root {
+                                q.delu_root = r.to_string_lossy().into_owned();
+                            }
+                            q.delu_vault_id = session.vault_id.to_string();
+                            q.delu_vault_origin = origin;
+                            q.delu_enabled = false;
+                            q.delu_consent_pending = 2;
+                            q.delu_starting_over.clear();
+                        });
+                        w.dsync_ask_first_sync(2, cx);
+                    }
+                    Err(e) => {
+                        ui.recover_phase = RecoverPhase::Failed;
+                        ui.delu_error = Some(says(Doing::Recovering, &e));
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -458,7 +463,7 @@ impl Workspace {
             };
             let written = off_ui!(cx, async move {
                 let path = place.local().to_path_buf();
-                std::fs::write(&path, text)?;
+                delu_doc::vfs::write(&path, text)?;
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt as _;
