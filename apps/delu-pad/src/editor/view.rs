@@ -4085,11 +4085,18 @@ impl Editor {
         }
         let xml = crate::clipboard::recall(text, cx)?;
         let blocks = without_gone_pictures(docxml::parse(&xml).ok()?.blocks);
-        Some(if self.markdown {
-            crate::markdown::keepable(blocks)
-        } else {
+        Some(self.keepable_at(head, blocks))
+    }
+
+    /// What of `blocks` this note can keep, pasted at `head`.
+    fn keepable_at(&self, head: BlockId, blocks: Vec<Block>) -> Vec<Block> {
+        if !self.markdown {
             blocks
-        })
+        } else if self.core.cell_of(head).is_some() {
+            crate::markdown::keepable_in_cell(blocks)
+        } else {
+            crate::markdown::keepable(blocks)
+        }
     }
 
     /// Pastes `given`, the item the platform handed over, or else what the clipboard holds.
@@ -4157,11 +4164,9 @@ impl Editor {
         let head = self.core.sel.head.block;
         let rich_target = head != TITLE && !self.core.is_code(head);
         // Into a Markdown file only what it can keep (no 高亮块, 分栏, attachments, 提醒 ...).
-        let md = self.markdown;
-        let keep = |b: Vec<Block>| if md { crate::markdown::keepable(b) } else { b };
         let internal = meta
             .and_then(|xml| docxml::parse(&xml).ok())
-            .map(|d| keep(d.blocks))
+            .map(|d| self.keepable_at(head, d.blocks))
             .filter(|b| !b.is_empty())
             // (empty: the copy was one picture, gone since)
             .or_else(|| text.as_deref().and_then(|t| self.remembered(t, cx)));
@@ -4177,7 +4182,7 @@ impl Editor {
             .filter(|_| !plain && rich_target)
             .and_then(|h| crate::paste::formatted_blocks(&h, text.as_deref()))
             .map(|b| {
-                let mut b = keep(b);
+                let mut b = self.keepable_at(head, b);
                 super::image::localize_pasted_images(&mut b);
                 b
             });

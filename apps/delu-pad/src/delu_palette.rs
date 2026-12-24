@@ -2617,9 +2617,9 @@ mod tests {
         assert_eq!(
             gone,
             [
+                &"Turn block into to-do",
                 &"Link to a note",
-                &"Link to a website",
-                &"Turn block into to-do"
+                &"Link to a website"
             ]
         );
         assert!(
