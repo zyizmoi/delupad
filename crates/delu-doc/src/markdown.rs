@@ -3027,14 +3027,15 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
                 1,
             );
         }
-        if was_first.starts_with("~~~") && !out.contains("~~~") && next.ends_with("```") {
-            let ticks = first.len() - label.len();
-            next = format!(
-                "{}{}{}",
-                "~".repeat(ticks),
-                &next[ticks..next.len() - ticks],
-                "~".repeat(ticks)
-            );
+        // (the same fence at both ends, or it is left as it is: a language with ``` in it has
+        // no fence of the length counted here, and a cut by length can split a letter)
+        let fence = &first[..first.len() - label.len()];
+        if was_first.starts_with("~~~")
+            && !out.contains("~~~")
+            && let Some(inside) = next.strip_prefix(fence).and_then(|n| n.strip_suffix(fence))
+        {
+            let tildes = "~".repeat(fence.len());
+            next = format!("{tildes}{inside}{tildes}");
         }
         try_it(&mut out, next);
     }
@@ -5819,6 +5820,21 @@ mod tests {
                 RichText::plain("y")),
             "```js\ny\n```\n"
         );
+    }
+
+    /// A `~~~~` fence whose language starts with backticks: the two ends the writer gives such a
+    /// block differ in length, and cutting both by one length split a letter (a panic).
+    #[test]
+    fn an_edit_behind_a_tilde_fence_with_backticks_in_its_name_does_not_panic() {
+        let src = "~~~~```x\nw 👧\n";
+        let mut doc = parse_file(src, "t", None);
+        doc.blocks[0].text = RichText::plain("z 👧");
+        let opts = Options {
+            original: Some(src),
+            ..Default::default()
+        };
+        let out = write_file_with(&doc, "", &opts).text;
+        assert!(out.contains("z 👧"), "{out:?}");
     }
 
     /// An edited block keeps how the file wrote its kind of block: item
