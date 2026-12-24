@@ -726,6 +726,8 @@ fn ls(vault: &MemoryVault) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|p| p.as_str().to_string())
+        // Each device's own mark, which is not synced.
+        .filter(|p| !p.starts_with(".delu/library/sync-mark-"))
         .collect()
 }
 

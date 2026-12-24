@@ -299,6 +299,18 @@ impl EditorLockedVault {
 
 #[cfg(not(target_family = "wasm"))]
 impl Vault for EditorLockedVault {
+    fn place(&self) -> Option<String> {
+        self.inner.place()
+    }
+
+    fn read_at<'a>(
+        &'a self,
+        place: &'a str,
+        path: &'a VaultPath,
+    ) -> PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
+        self.inner.read_at(place, path)
+    }
+
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         self.inner.list(prefix)
     }
@@ -451,6 +463,23 @@ impl VfsVault {
 
 #[cfg(any(target_family = "wasm", test))]
 impl Vault for VfsVault {
+    fn place(&self) -> Option<String> {
+        self.root.to_str().map(str::to_owned)
+    }
+
+    fn read_at<'a>(
+        &'a self,
+        place: &'a str,
+        path: &'a VaultPath,
+    ) -> PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
+        let read = match delu_doc::vfs::read(Path::new(place).join(path.as_str())) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Self::port_error(path.as_str(), &e)),
+        };
+        Box::pin(ready(read))
+    }
+
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         Box::pin(ready(self.list_now(prefix)))
     }

@@ -104,6 +104,22 @@ pub trait Vault {
             self.write(path, bytes).await
         })
     }
+    /// Where this folder is on this device, so that a copy of it can be told
+    /// from the folder itself moved; `None` where a folder cannot be copied.
+    fn place(&self) -> Option<String> {
+        None
+    }
+
+    /// The bytes of `path` in the folder now at `place`, one
+    /// [`Vault::place`] gave earlier; `None` when no such file is there.
+    fn read_at<'a>(
+        &'a self,
+        _place: &'a str,
+        _path: &'a VaultPath,
+    ) -> PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
     /// Deletes a file only if its current content still hashes to
     /// `expected_hash` (hex SHA-256). A missing file is already deleted
     /// and answers Ok. The sync engine's delete counterpart to

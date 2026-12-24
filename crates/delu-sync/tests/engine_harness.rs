@@ -29,6 +29,8 @@ mod real_server;
 mod removal_views;
 #[path = "engine_harness/rotation.rs"]
 mod rotation;
+#[path = "engine_harness/second_folder.rs"]
+mod second_folder;
 #[path = "engine_harness/server_restore.rs"]
 mod server_restore;
 
@@ -693,16 +695,16 @@ fn round<V: Vault + Sync, R: RandomSource + Send>(
     futures::executor::block_on(engine.sync_round()).expect("round")
 }
 #[allow(clippy::too_many_arguments)]
-fn engine<'a, R: RandomSource + Send>(
+fn engine<'a, V: Vault + Sync, R: RandomSource + Send>(
     h: &'a Harness,
     secrets: &'a MemorySecretStore,
-    vault: &'a MemoryVault,
-    state: &'a MemorySyncStateStore,
+    vault: &'a V,
+    state: &'a (dyn SyncStateStore + Send + Sync),
     rng: &'a mut R,
     history: RecordingHistory,
     name: &str,
     session: VaultSession,
-) -> SyncEngine<'a, MemoryVault, R, RecordingHistory> {
+) -> SyncEngine<'a, V, R, RecordingHistory> {
     SyncEngine::new(
         &h.http,
         secrets,
@@ -1814,10 +1816,12 @@ fn unknown_manifest_version_stops_push_and_rollback_is_refused() {
     assert!(report.published.is_none());
     assert_eq!(read_text(&vault_b, "mine.md"), "mine\n", "local edit kept");
     // Rollback: pin a head the presented history does not contain.
-    let bad = delu_sync::engine::SyncState {
-        head: Some(BlobId::from_bytes([77; 16]).to_string()),
-        ..Default::default()
-    };
+    let key = format!("state/{vault_id}");
+    let stored = futures::executor::block_on(state_b.get(&key))
+        .unwrap()
+        .unwrap();
+    let mut bad: delu_sync::engine::SyncState = serde_json::from_slice(&stored).unwrap();
+    bad.head = Some(BlobId::from_bytes([77; 16]).to_string());
     let bytes = serde_json::to_vec(&bad).unwrap();
     futures::executor::block_on(state_b.put(&format!("state/{vault_id}"), &bytes)).unwrap();
     drop(eb);
@@ -2742,6 +2746,8 @@ fn files_in(vault: &MemoryVault) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|p| p.as_str().to_owned())
+        // Each device's own mark, which is not synced.
+        .filter(|p| !p.starts_with(".delu/library/sync-mark-"))
         .collect()
 }
 
