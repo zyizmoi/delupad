@@ -776,20 +776,23 @@ impl Workspace {
                         .into_any_element()
                 } else {
                     let target = dev.clone();
-                    crate::settings::button(
-                        format!("delu-remove-device-{}", dev.fingerprint),
-                        "Remove\u{2026}",
-                    )
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        let ui2 = cx.global_mut::<SyncUi>();
-                        ui2.remove_target = Some(target.clone());
-                        ui2.remove_unlisted = None;
-                        ui2.sheet = DeluSheet::RemoveDevice;
-                        ui2.delu_error = None;
-                        w.dsync_remove_check(cx);
-                        cx.notify();
-                    }))
-                    .into_any_element()
+                    let name = format!("delu-remove-device-{}", dev.fingerprint);
+                    let button = crate::settings::button(name.clone(), "Remove\u{2026}").on_click(
+                        cx.listener(move |w, _, _, cx| {
+                            let ui2 = cx.global_mut::<SyncUi>();
+                            ui2.remove_target = Some(target.clone());
+                            ui2.remove_unlisted = None;
+                            ui2.sheet = DeluSheet::RemoveDevice;
+                            ui2.delu_error = None;
+                            w.dsync_remove_check(cx);
+                            cx.notify();
+                        }),
+                    );
+                    // One name a row, so a test can press the one it means.
+                    div()
+                        .debug_selector(move || name)
+                        .child(button)
+                        .into_any_element()
                 };
                 rows.push(super::ui::row_pub(label, device_detail(&dev), control));
             }

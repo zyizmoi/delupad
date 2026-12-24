@@ -1492,6 +1492,18 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         EngineError::Rollback => DeluFailure::ServerWentBack,
         EngineError::NotListed => DeluFailure::Other("Sync once, then remove the device.".into()),
         EngineError::RecoveryKeyDiffers { .. } => DeluFailure::Other(error.to_string()),
+        EngineError::MassDeletePaused { deletes, .. } => DeluFailure::MassDeletePaused(*deletes),
+        EngineError::RootRefused => DeluFailure::RootRefused,
+        EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))
+        | EngineError::Manifest(delu_sync::manifest::ManifestError::UnknownVersion(_)) => {
+            DeluFailure::UpdateNeeded
+        }
+        EngineError::Manifest(_)
+        | EngineError::Crypto(_)
+        | EngineError::Graph(_)
+        | EngineError::Planner(_)
+        | EngineError::MissingContent { .. }
+        | EngineError::BlobHashMismatch { .. } => DeluFailure::Other(UNREADABLE.to_owned()),
         other => DeluFailure::Other(other.to_string()),
     }
 }
@@ -2226,6 +2238,104 @@ pub(crate) fn format_fingerprint(bytes: &[u8; 16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a person sees for every error a round or a removal can end with.
+    /// `EngineError` is non-exhaustive, so the compiler cannot ask for an arm
+    /// in `failure_of_engine`: an arm that is lost fails here.
+    #[test]
+    fn every_engine_error_says_what_the_person_sees() {
+        use delu_sync::client::ClientError;
+        use delu_sync::engine::EngineError;
+        use delu_sync::graph::GraphError;
+        use delu_sync::manifest::ManifestError;
+        use delu_sync::planner::PlannerError;
+
+        let refused = |status, code: &str| {
+            EngineError::Client(ClientError::Rejected {
+                status,
+                code: code.into(),
+                retry_after_secs: None,
+            })
+        };
+        let other = |sentence: &str| DeluFailure::Other(sentence.to_owned());
+        let unreadable = || other(UNREADABLE);
+        let cases = [
+            (refused(507, "storage_full"), DeluFailure::ServerFull),
+            (refused(401, "bad_signature"), DeluFailure::UnknownDevice),
+            (
+                EngineError::Client(ClientError::OldServer),
+                DeluFailure::OldServer,
+            ),
+            (
+                EngineError::Port(PortError::Io("down".into())),
+                DeluFailure::Unreachable,
+            ),
+            (
+                EngineError::Manifest(ManifestError::UnknownVersion(9)),
+                DeluFailure::UpdateNeeded,
+            ),
+            (EngineError::Manifest(ManifestError::Json), unreadable()),
+            (
+                EngineError::Crypto(delu_crypt::Error::UnknownVersion(9)),
+                DeluFailure::UpdateNeeded,
+            ),
+            (
+                EngineError::Crypto(delu_crypt::Error::Authentication),
+                unreadable(),
+            ),
+            (EngineError::Graph(GraphError::Cycle), unreadable()),
+            (
+                EngineError::Planner(PlannerError::Annotation(delu_sync::Error::InvalidPiece(
+                    "piece".into(),
+                ))),
+                unreadable(),
+            ),
+            (EngineError::Rollback, DeluFailure::ServerWentBack),
+            (
+                EngineError::NotListed,
+                other("Sync once, then remove the device."),
+            ),
+            (
+                EngineError::RecoveryKeyDiffers {
+                    added_by: "Pixel".into(),
+                },
+                other(
+                    &EngineError::RecoveryKeyDiffers {
+                        added_by: "Pixel".into(),
+                    }
+                    .to_string(),
+                ),
+            ),
+            (
+                EngineError::UpdateNeeded,
+                other("Update Delupad, then remove the device."),
+            ),
+            (EngineError::RootRefused, DeluFailure::RootRefused),
+            (
+                EngineError::MissingContent {
+                    path: "a.md".into(),
+                },
+                unreadable(),
+            ),
+            (
+                EngineError::BlobHashMismatch {
+                    path: "a.md".into(),
+                },
+                unreadable(),
+            ),
+            (EngineError::BadState, DeluFailure::DamagedState),
+            (
+                EngineError::MassDeletePaused {
+                    deletes: 3,
+                    base: 4,
+                },
+                DeluFailure::MassDeletePaused(3),
+            ),
+        ];
+        for (error, seen) in cases {
+            assert_eq!(failure_of_engine(&error), seen, "{error:?}");
+        }
+    }
 
     proptest::proptest! {
         /// The line another device copies reads back as it was written, with
