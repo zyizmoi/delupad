@@ -1,0 +1,600 @@
+//! The shared folder (Android) against a model of the phone: the real `write_back`, `rescan` and
+//! `plan`, a folder another app writes, the app's mirror and its Trash, and kills at any step.
+//!
+//! The rule under test: every word a person wrote is in the shared file, the mirror (a conflict
+//! copy is a mirror file) or the Trash. The other app only adds to what it holds; one that saves
+//! an old buffer over a newer file, or puts unrelated text under a name, is not modelled.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use delu_sync::shared::{Manifest, Phone, Sent, SharedFolder, Stamp, is_temp, rescan, write_back};
+use proptest::prelude::*;
+
+/// A file is the words written into it, in order.
+#[derive(Debug, Clone)]
+struct File {
+    words: Vec<u32>,
+    stamp: Stamp,
+}
+
+type Files = BTreeMap<String, File>;
+
+/// What a person or another app does.
+#[derive(Debug, Clone, Copy)]
+enum Act {
+    /// The person types into a note, or makes it.
+    Save(usize),
+    /// The person deletes a note.
+    Delete(usize),
+    /// The person renames a note.
+    Rename(usize),
+    /// The other app adds to a file, or makes it.
+    Theirs(usize),
+    /// The other app deletes a file.
+    TheyDelete(usize),
+    /// The other app renames a file.
+    TheyRename(usize),
+    /// The mirror is no longer where the list says (an older build let the folder be renamed).
+    FolderGone,
+}
+
+#[derive(Debug, Default)]
+struct World {
+    shared: Files,
+    /// `None`: there is no mirror directory.
+    mirror: Option<Files>,
+    trash: Vec<u32>,
+    /// Mirrors moved aside whole.
+    aside: Vec<u32>,
+    /// Words the other app destroyed itself.
+    gone_by_them: BTreeSet<u32>,
+    /// What the other app deleted or renamed, so that making the name again brings its text back.
+    their_bin: BTreeMap<String, Vec<u32>>,
+    /// The record of the last sync, as on disk.
+    record: String,
+    words: u32,
+    clock: u64,
+    /// The provider renames; without it a file is written over in place.
+    renames: bool,
+    /// Steps left before the process is killed.
+    fuel: Option<u8>,
+    /// Calls the app has made on the phone, and what happens between them.
+    calls: u8,
+    meanwhile: Vec<(u8, Act)>,
+}
+
+const NAMES: [&str; 3] = ["a.md", "b.md", "d/c.md"];
+
+impl World {
+    fn new() -> Self {
+        Self {
+            mirror: Some(Files::new()),
+            renames: true,
+            ..Self::default()
+        }
+    }
+
+    fn stamped(&mut self, words: Vec<u32>) -> File {
+        self.clock += 1;
+        let stamp = Stamp::new(self.clock, words.len() as u64);
+        File { words, stamp }
+    }
+
+    /// One of the names in play; the first three are always [`NAMES`].
+    fn pick(&self, i: usize) -> String {
+        let mut others: BTreeSet<&str> = self.shared.keys().map(String::as_str).collect();
+        others.extend(self.mirror.iter().flatten().map(|(k, _)| k.as_str()));
+        others.retain(|n| !NAMES.contains(n) && !is_temp(n));
+        let names: Vec<&str> = NAMES.into_iter().chain(others).collect();
+        names[i % names.len()].to_owned()
+    }
+
+    fn present(&self) -> BTreeSet<u32> {
+        // A half-arrived copy is hidden: its words are not counted as kept.
+        let mirror = self.mirror.iter().flatten().filter(|(k, _)| !is_temp(k));
+        self.shared
+            .values()
+            .chain(mirror.map(|(_, f)| f))
+            .flat_map(|f| f.words.iter())
+            .chain(&self.trash)
+            .chain(&self.aside)
+            .copied()
+            .collect()
+    }
+
+    fn lost(&self) -> Vec<u32> {
+        let present = self.present();
+        (0..self.words)
+            .filter(|w| !present.contains(w) && !self.gone_by_them.contains(w))
+            .collect()
+    }
+
+    fn write(&mut self, mut words: Vec<u32>) -> File {
+        words.push(self.words);
+        self.words += 1;
+        self.stamped(words)
+    }
+
+    fn act(&mut self, act: Act) {
+        match act {
+            Act::Save(i) => {
+                let name = self.pick(i);
+                let Some(mirror) = &self.mirror else { return };
+                let words = mirror
+                    .get(&name)
+                    .map(|f| f.words.clone())
+                    .unwrap_or_default();
+                let file = self.write(words);
+                self.mirror.get_or_insert_default().insert(name, file);
+            }
+            Act::Delete(i) => {
+                let name = self.pick(i);
+                if let Some(f) = self.mirror.as_mut().and_then(|m| m.remove(&name)) {
+                    self.trash.extend(f.words);
+                }
+            }
+            Act::Rename(i) => {
+                let (from, to) = (self.pick(i), self.pick(i / 7));
+                let Some(mirror) = &mut self.mirror else {
+                    return;
+                };
+                if !mirror.contains_key(&to)
+                    && let Some(f) = mirror.remove(&from)
+                {
+                    mirror.insert(to, f);
+                }
+            }
+            Act::Theirs(i) => {
+                let name = self.pick(i);
+                let words = match self.shared.get(&name) {
+                    Some(f) => f.words.clone(),
+                    None => self.their_bin.get(&name).cloned().unwrap_or_default(),
+                };
+                let file = self.write(words);
+                self.shared.insert(name, file);
+            }
+            Act::TheyDelete(i) => {
+                let name = self.pick(i);
+                let Some(f) = self.shared.remove(&name) else {
+                    return;
+                };
+                let present = self.present();
+                let gone = f.words.iter().filter(|w| !present.contains(w));
+                self.gone_by_them.extend(gone);
+                self.their_bin.insert(name, f.words);
+            }
+            Act::TheyRename(i) => {
+                let name = self.pick(i);
+                if let Some(f) = self.shared.remove(&name) {
+                    self.their_bin.insert(name, f.words.clone());
+                    self.clock += 1;
+                    self.shared.insert(format!("m{}.md", self.clock), f);
+                }
+            }
+            Act::FolderGone => {
+                for f in self.mirror.take().into_iter().flatten().map(|(_, f)| f) {
+                    self.aside.extend(f.words);
+                }
+            }
+        }
+    }
+
+    /// A call from the app: what happens meanwhile happens first.
+    fn call(&mut self) {
+        self.calls = self.calls.wrapping_add(1);
+        let due: Vec<Act> = self
+            .meanwhile
+            .iter()
+            .filter(|(at, _)| *at == self.calls)
+            .map(|(_, a)| *a)
+            .collect();
+        for act in due {
+            self.act(act);
+        }
+    }
+
+    /// One change to the disk. False once the process is dead.
+    fn step(&mut self) -> bool {
+        match &mut self.fuel {
+            Some(0) => false,
+            Some(n) => {
+                *n -= 1;
+                true
+            }
+            None => true,
+        }
+    }
+
+    fn scan(&self) -> Option<BTreeMap<String, Stamp>> {
+        let mirror = self.mirror.as_ref()?;
+        Some(
+            mirror
+                .iter()
+                .filter(|(k, _)| !is_temp(k))
+                .map(|(k, f)| (k.clone(), f.stamp))
+                .collect(),
+        )
+    }
+
+    fn start(&mut self, kill: Option<u8>, meanwhile: &[(u8, Act)]) {
+        self.fuel = kill;
+        self.calls = 0;
+        self.meanwhile = meanwhile.to_vec();
+    }
+
+    fn end(&mut self) {
+        self.fuel = None;
+        self.meanwhile.clear();
+    }
+
+    /// `saf::write_back`.
+    fn write_back(&mut self, kill: Option<u8>, meanwhile: &[(u8, Act)]) {
+        let Some(local) = self.scan() else { return };
+        let mut manifest = Manifest::parse(&self.record);
+        self.start(kill, meanwhile);
+        write_back(self, &local, &mut manifest);
+        self.end();
+    }
+
+    /// `saf::rescan`.
+    fn rescan(&mut self, kill: Option<u8>, meanwhile: &[(u8, Act)]) {
+        let remote = self
+            .shared
+            .iter()
+            .map(|(k, f)| (k.clone(), f.stamp))
+            .collect();
+        let local = self.scan();
+        let mut manifest = Manifest::parse(&self.record);
+        self.start(kill, meanwhile);
+        let done = rescan(self, &remote, local.as_ref(), &mut manifest, "2026-12-24");
+        if done.is_ok() && self.step() {
+            self.mirror.get_or_insert_default();
+        }
+        self.end();
+    }
+}
+
+impl SharedFolder for World {
+    fn send(&mut self, rel: &str, over: Option<Stamp>) -> Sent {
+        self.call();
+        if self.shared.get(rel).is_some_and(|f| Some(f.stamp) != over) {
+            return Sent::Kept;
+        }
+        let Some(words) = self
+            .mirror
+            .as_ref()
+            .and_then(|m| m.get(rel))
+            .map(|f| f.words.clone())
+        else {
+            return Sent::Failed;
+        };
+        // The temporary document; then the old one goes and it takes the name.
+        if !self.step() || !self.step() {
+            return Sent::Failed;
+        }
+        if self.renames {
+            self.shared.remove(rel);
+        } else {
+            let cut = self.stamped(Vec::new());
+            self.shared.insert(rel.to_owned(), cut);
+        }
+        if !self.step() {
+            return Sent::Failed;
+        }
+        let file = self.stamped(words);
+        let stamp = file.stamp;
+        self.shared.insert(rel.to_owned(), file);
+        Sent::Landed(stamp)
+    }
+
+    fn remove(&mut self, rel: &str, over: Stamp) -> bool {
+        self.call();
+        if self.shared.get(rel).is_some_and(|f| f.stamp != over) {
+            return false;
+        }
+        if !self.step() {
+            return false;
+        }
+        self.shared.remove(rel);
+        true
+    }
+
+    fn keep(&mut self, manifest: &Manifest) -> bool {
+        self.step() && {
+            self.record = manifest.to_string();
+            true
+        }
+    }
+}
+
+impl Phone for World {
+    fn stamp(&mut self, rel: &str) -> Option<Stamp> {
+        self.call();
+        self.mirror.as_ref()?.get(rel).map(|f| f.stamp)
+    }
+
+    fn fetch(&mut self, rel: &str, to: &str) -> Option<Stamp> {
+        self.call();
+        let words = self.shared.get(rel)?.words.clone();
+        if !self.step() {
+            return None;
+        }
+        let file = self.stamped(words);
+        let stamp = file.stamp;
+        self.mirror
+            .get_or_insert_default()
+            .insert(to.to_owned(), file);
+        Some(stamp)
+    }
+
+    fn place(&mut self, from: &str, to: &str, over: Option<Stamp>) -> bool {
+        self.call();
+        let now = self
+            .mirror
+            .as_ref()
+            .and_then(|m| m.get(to))
+            .map(|f| f.stamp);
+        if now != over || !self.step() {
+            return false;
+        }
+        let Some(mirror) = &mut self.mirror else {
+            return false;
+        };
+        let Some(f) = mirror.remove(from) else {
+            return false;
+        };
+        mirror.insert(to.to_owned(), f);
+        true
+    }
+
+    fn same(&mut self, a: &str, b: &str) -> bool {
+        self.call();
+        let words = |rel| self.mirror.as_ref()?.get(rel).map(|f| &f.words);
+        words(a).is_some() && words(a) == words(b)
+    }
+
+    fn discard(&mut self, rel: &str) {
+        self.call();
+        if self.step()
+            && let Some(mirror) = &mut self.mirror
+        {
+            mirror.remove(rel);
+        }
+    }
+
+    fn trash(&mut self, rel: &str) -> bool {
+        self.call();
+        if !self.step() {
+            return false;
+        }
+        let Some(f) = self.mirror.as_mut().and_then(|m| m.remove(rel)) else {
+            return false;
+        };
+        self.trash.extend(f.words);
+        true
+    }
+}
+
+// `NAMES` by number.
+const A: usize = 0;
+const B: usize = 1;
+
+/// A folder with these files, picked and read once.
+fn picked(names: &[usize]) -> World {
+    let mut w = World::new();
+    for &n in names {
+        w.act(Act::Theirs(n));
+    }
+    w.rescan(None, &[]);
+    w
+}
+
+fn words(files: &Files, name: &str) -> Vec<u32> {
+    files.get(name).map(|f| f.words.clone()).unwrap_or_default()
+}
+
+fn in_mirror(w: &World, name: &str) -> Vec<u32> {
+    words(w.mirror.as_ref().expect("a mirror"), name)
+}
+
+#[test]
+fn a_missing_mirror_pulls_again_and_deletes_nothing() {
+    for kill in [None, Some(0), Some(1), Some(2), Some(3)] {
+        let mut w = picked(&[A, B]);
+        w.act(Act::FolderGone);
+        w.write_back(None, &[]);
+        w.rescan(kill, &[]);
+        w.rescan(None, &[]);
+        assert_eq!(w.shared.len(), 2, "killed after {kill:?}");
+        assert_eq!(w.mirror.as_ref().map(Files::len), Some(2), "{kill:?}");
+    }
+}
+
+#[test]
+fn a_conflict_is_remembered_until_ours_is_sent() {
+    let mut w = picked(&[A]);
+    w.act(Act::Theirs(A));
+    w.act(Act::Save(A));
+    let ours = in_mirror(&w, "a.md");
+    w.rescan(None, &[]);
+    // Nothing of ours is sent at the conflict: the shared name keeps theirs.
+    let theirs = words(&w.shared, "a.md");
+    w.write_back(None, &[]);
+    assert_eq!(words(&w.shared, "a.md"), theirs);
+    // The other app writes again, with nothing typed here.
+    w.act(Act::Theirs(A));
+    w.rescan(None, &[]);
+    assert_eq!(in_mirror(&w, "a.md"), ours);
+    assert_eq!(w.lost(), [0u32; 0]);
+    // It deletes the file: ours goes back, since it was never there.
+    let mut w2 = picked(&[A]);
+    w2.act(Act::Theirs(A));
+    w2.act(Act::Save(A));
+    let ours = in_mirror(&w2, "a.md");
+    w2.rescan(None, &[]);
+    w2.shared.remove("a.md");
+    w2.rescan(None, &[]);
+    assert_eq!(words(&w2.shared, "a.md"), ours);
+    assert_eq!(in_mirror(&w2, "a.md"), ours);
+}
+
+#[test]
+fn a_copy_never_takes_a_name_that_exists() {
+    let mut w = picked(&[A]);
+    for _ in 0..3 {
+        w.act(Act::Theirs(A));
+        w.act(Act::Save(A));
+        w.rescan(None, &[]);
+        w.act(Act::Save(A));
+        w.write_back(None, &[]);
+        assert_eq!(w.lost(), [0u32; 0]);
+    }
+}
+
+#[test]
+fn a_save_during_a_rescan_is_not_pulled_over() {
+    // The save lands before each call the rescan makes in turn.
+    for at in 1..6 {
+        let mut w = picked(&[A]);
+        w.act(Act::Theirs(A));
+        w.rescan(None, &[(at, Act::Save(A))]);
+        w.write_back(None, &[]);
+        w.rescan(None, &[]);
+        assert_eq!(w.lost(), [0u32; 0], "a save before call {at}");
+    }
+}
+
+#[test]
+fn a_file_deleted_elsewhere_goes_to_the_trash() {
+    let mut w = picked(&[A, B]);
+    let was = in_mirror(&w, "a.md");
+    w.shared.remove("a.md");
+    w.rescan(None, &[]);
+    assert!(!w.mirror.as_ref().unwrap().contains_key("a.md"));
+    assert_eq!(w.trash, was);
+}
+
+#[test]
+fn a_note_cut_off_between_delete_and_rename_is_put_back() {
+    let mut w = picked(&[A]);
+    w.act(Act::Save(A));
+    // The record is marked, the temporary document made, the old one removed, and the
+    // process dies.
+    w.write_back(Some(3), &[]);
+    assert!(w.shared.is_empty());
+    w.rescan(None, &[]);
+    assert_eq!(words(&w.shared, "a.md"), in_mirror(&w, "a.md"));
+}
+
+#[test]
+fn a_kill_after_the_folder_changed_leaves_nothing_agreed_on() {
+    let rename = |w: &mut World, from: &str, to: &str| {
+        let mirror = w.mirror.as_mut().unwrap();
+        let f = mirror.remove(from).unwrap();
+        mirror.insert(to.to_owned(), f);
+    };
+    for kill in 1..8 {
+        for by_rescan in [false, true] {
+            let mut w = picked(&[A]);
+            rename(&mut w, "a.md", "b.md");
+            if by_rescan {
+                w.rescan(Some(kill), &[]);
+            } else {
+                w.write_back(Some(kill), &[]);
+            }
+            // The person renames back (a file with the stamp the record held), the other app
+            // drops what was sent and writes the old name anew.
+            rename(&mut w, "b.md", "a.md");
+            w.shared.remove("b.md");
+            w.shared.remove("a.md");
+            w.act(Act::Theirs(A));
+            w.rescan(None, &[]);
+            assert_eq!(
+                w.lost(),
+                [0u32; 0],
+                "killed after {kill}, rescan {by_rescan}"
+            );
+        }
+    }
+}
+
+#[test]
+fn what_the_person_deletes_is_still_deleted() {
+    let mut w = picked(&[A, B]);
+    w.act(Act::Delete(A));
+    w.write_back(None, &[]);
+    assert_eq!(w.shared.keys().collect::<Vec<_>>(), ["b.md"]);
+    // And the last one, at the next rescan.
+    let mut w = picked(&[A]);
+    w.act(Act::Delete(A));
+    w.rescan(None, &[]);
+    assert!(w.shared.is_empty());
+}
+
+#[derive(Debug, Clone)]
+enum Op {
+    Act(Act),
+    WriteBack(Option<u8>, Vec<(u8, Act)>),
+    Rescan(Option<u8>, Vec<(u8, Act)>),
+}
+
+fn act() -> impl Strategy<Value = Act> {
+    let i = 0usize..64;
+    prop_oneof![
+        4 => i.clone().prop_map(Act::Save),
+        1 => i.clone().prop_map(Act::Delete),
+        1 => i.clone().prop_map(Act::Rename),
+        4 => i.clone().prop_map(Act::Theirs),
+        1 => i.clone().prop_map(Act::TheyDelete),
+        1 => i.prop_map(Act::TheyRename),
+        1 => Just(Act::FolderGone),
+    ]
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    let kill = || proptest::option::weighted(0.25, 0u8..8);
+    let meanwhile = || {
+        prop_oneof![
+            3 => Just(Vec::new()),
+            1 => proptest::collection::vec((1u8..10, act()), 1..3),
+        ]
+    };
+    prop_oneof![
+        6 => act().prop_map(Op::Act),
+        2 => (kill(), meanwhile()).prop_map(|(k, m)| Op::WriteBack(k, m)),
+        2 => (kill(), meanwhile()).prop_map(|(k, m)| Op::Rescan(k, m)),
+    ]
+}
+
+/// 2,000 orders in the suite; `PROPTEST_CASES` asks for more.
+fn config() -> ProptestConfig {
+    let mut config = ProptestConfig::default();
+    if std::env::var_os("PROPTEST_CASES").is_none() {
+        config.cases = 2000;
+    }
+    config
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// Any order of saves, outside edits, renames, deletes, rescans and kills loses no words.
+    #[test]
+    fn no_word_is_lost(renames: bool, ops in proptest::collection::vec(op(), 1..40)) {
+        let mut w = World::new();
+        w.renames = renames;
+        for (n, op) in ops.iter().enumerate() {
+            match op {
+                Op::Act(a) => w.act(*a),
+                Op::WriteBack(kill, meanwhile) => w.write_back(*kill, meanwhile),
+                Op::Rescan(kill, meanwhile) => w.rescan(*kill, meanwhile),
+            }
+            prop_assert_eq!(w.lost(), Vec::<u32>::new(), "after step {} {:?}", n, op);
+        }
+        for _ in 0..2 {
+            w.rescan(None, &[]);
+            w.write_back(None, &[]);
+        }
+        prop_assert_eq!(w.lost(), Vec::<u32>::new(), "once settled");
+    }
+}

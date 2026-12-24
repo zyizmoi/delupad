@@ -3,8 +3,12 @@
 //! The Storage Access Framework cannot be watched and its files are not paths, so the app keeps a
 //! mirror of the folder in its own storage and, whenever the app opens, compares three views:
 //! the shared folder (`remote`), the mirror (`local`) and what both looked like at the last sync
-//! (the [`Manifest`]). [`plan`] turns them into [`Action`]s. It does no I/O: callers do the
-//! copying, so it builds for `wasm32-unknown-unknown` and is tested on the host.
+//! (the [`Manifest`]). [`plan`] turns them into [`Action`]s, [`rescan`] carries them out and
+//! [`write_back`] sends what the app saved. It does no I/O: callers give it the phone
+//! ([`SharedFolder`], [`Phone`]), so it builds for `wasm32-unknown-unknown` and is tested on the host.
+//!
+//! One rule holds it together: nothing is recorded as agreed on that was not, and a file that is
+//! missing for any reason but a delete is never taken for one.
 //!
 //! ```
 //! use delu_sync::shared::{Action, Manifest, Stamp, plan};
@@ -18,6 +22,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+
+use crate::strategy::free_copy_name;
 
 /// What one file looked like: its modified time in milliseconds and its size in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -64,6 +70,8 @@ pub trait SharedFolder {
     fn send(&mut self, rel: &str, over: Option<Stamp>) -> Sent;
     /// Removes `rel` while it looks like `over`. True when the folder no longer holds it.
     fn remove(&mut self, rel: &str, over: Stamp) -> bool;
+    /// Keeps the record of the last sync on disk. False when it could not be kept.
+    fn keep(&mut self, manifest: &Manifest) -> bool;
 }
 
 /// What became of one file sent to the shared folder.
@@ -95,7 +103,8 @@ pub struct WrittenBack {
 ///
 /// Nothing that changed in the folder is replaced or removed; such files, and everything that only
 /// changed there, wait for the next full rescan ([`plan`]). A mirror that holds what the last sync
-/// left never asks the folder anything.
+/// left never asks the folder anything and writes nothing. The record is kept twice: before the
+/// folder is touched, without calling what is about to change agreed on, and after.
 pub fn write_back(
     folder: &mut impl SharedFolder,
     local: &BTreeMap<String, Stamp>,
@@ -119,6 +128,19 @@ pub fn write_back(
             .any(|(new, _)| new.to_lowercase() == old.to_lowercase())
     });
     let mut done = WrittenBack::default();
+    let mut touched = false;
+    for rel in send
+        .iter()
+        .map(|(rel, _)| *rel)
+        .chain(first.iter().chain(&last).map(|(rel, _)| rel))
+    {
+        touched |= manifest.doubt(rel);
+    }
+    if touched && !folder.keep(manifest) {
+        done.failed = send.len() + first.len() + last.len();
+        return done;
+    }
+    let was = manifest.clone();
     let remove = |folder: &mut dyn SharedFolder,
                   manifest: &mut Manifest,
                   done: &mut WrittenBack,
@@ -158,7 +180,217 @@ pub fn write_back(
             remove(folder, manifest, &mut done, old);
         }
     }
+    // A record that cannot be written is as the one before the changes: nothing agreed on.
+    if *manifest != was {
+        folder.keep(manifest);
+    }
     done
+}
+
+/// The phone as [`rescan`] reaches it: the shared folder, its mirror and the record of the last
+/// sync. Mirror paths are relative, as in the shared folder. A file another writer may have
+/// changed is replaced only while it looks as last seen.
+pub trait Phone: SharedFolder {
+    /// What the mirror's `rel` looks like now; `None` when there is no such file.
+    fn stamp(&mut self, rel: &str) -> Option<Stamp>;
+    /// Copies the shared file `rel` to the mirror's `to`, whole or not at all, and says what the
+    /// copy looks like.
+    fn fetch(&mut self, rel: &str, to: &str) -> Option<Stamp>;
+    /// Renames the mirror's `from` to `to`, only while `to` looks like `over`, or with no `over`
+    /// while there is no such file.
+    fn place(&mut self, from: &str, to: &str, over: Option<Stamp>) -> bool;
+    /// Whether two mirror files hold the same bytes.
+    fn same(&mut self, a: &str, b: &str) -> bool;
+    /// Removes a mirror file for good: only for a copy [`fetch`](Self::fetch) made.
+    fn discard(&mut self, rel: &str);
+    /// Moves the mirror's `rel` to the app's Trash.
+    fn trash(&mut self, rel: &str) -> bool;
+}
+
+/// What a [`rescan`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Report {
+    /// Files copied into the mirror.
+    pub pulled: usize,
+    /// Files put in the shared folder.
+    pub pushed: usize,
+    /// Files removed from either side.
+    pub removed: usize,
+    /// Conflict copies made.
+    pub conflicts: usize,
+    /// Files left alone because they changed while this ran.
+    pub kept: usize,
+    /// Changes that did not go through.
+    pub failed: usize,
+}
+
+/// Why a [`rescan`] did nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RescanError {
+    /// The folder listed no files at all while some are synced.
+    #[error("the shared folder listed no files while {0} are synced; nothing changed")]
+    Emptied(usize),
+    /// The record of the last sync could not be written.
+    #[error("cannot keep the record of the last sync")]
+    Record,
+}
+
+/// Brings the mirror and the shared folder together by carrying out [`plan`]. `remote` is the
+/// folder as just listed, `local` the mirror as just scanned (`None`: there is no mirror, and
+/// the folder is read again from nothing), `date` names conflict copies.
+///
+/// # Errors
+///
+/// [`RescanError`] when nothing was done to either side.
+pub fn rescan(
+    phone: &mut impl Phone,
+    remote: &BTreeMap<String, Stamp>,
+    local: Option<&BTreeMap<String, Stamp>>,
+    manifest: &mut Manifest,
+    date: &str,
+) -> Result<Report, RescanError> {
+    // With no mirror, nothing the record holds says what the person deleted. It is forgotten
+    // on disk before the first file arrives: a kill halfway would otherwise leave a mirror
+    // that seems to have deleted the rest.
+    if local.is_none() && !manifest.is_empty() {
+        *manifest = Manifest::default();
+        if !phone.keep(manifest) {
+            return Err(RescanError::Record);
+        }
+    }
+    let nothing = BTreeMap::new();
+    let local = local.unwrap_or(&nothing);
+    // A file gone from both sides is nothing agreed on.
+    manifest.retain(|rel| remote.contains_key(rel) || local.contains_key(rel));
+    let actions = plan(remote, local, manifest);
+    // A listing with no files at all is as likely a provider that is not there (an unmounted
+    // card, a cloud folder offline) as a folder somebody emptied: nothing is deleted on its
+    // word. Sending a file to it harms nothing.
+    if remote.is_empty() && actions.iter().any(|a| matches!(a, Action::DeleteLocal(_))) {
+        return Err(RescanError::Emptied(manifest.len()));
+    }
+    // The record stops calling a file agreed on before the folder's copy of it is touched.
+    let mut touched = false;
+    for action in &actions {
+        if let Action::Push(rel) | Action::DeleteRemote(rel) = action {
+            touched |= manifest.doubt(rel);
+        }
+    }
+    if touched && !phone.keep(manifest) {
+        return Err(RescanError::Record);
+    }
+    let mut rep = Report::default();
+    for action in actions {
+        match action {
+            Action::Pull(rel) => {
+                let copy = incoming(&rel);
+                let (Some(shared), Some(landed)) = (remote.get(&rel), phone.fetch(&rel, &copy))
+                else {
+                    rep.failed += 1;
+                    continue;
+                };
+                // Saved here since the scan: that text is not replaced, and the next rescan
+                // sees both sides changed.
+                if phone.place(&copy, &rel, local.get(&rel).copied()) {
+                    rep.pulled += 1;
+                    manifest.set(rel, *shared, landed);
+                } else {
+                    phone.discard(&copy);
+                    rep.kept += 1;
+                }
+            }
+            // The mirror as it was scanned is what is recorded: a save that lands while the
+            // file is being sent is still a change.
+            Action::Push(rel) => match local.get(&rel) {
+                Some(before) => match phone.send(&rel, remote.get(&rel).copied()) {
+                    Sent::Landed(shared) => {
+                        rep.pushed += 1;
+                        manifest.set(rel.as_str(), shared, *before);
+                    }
+                    Sent::Kept => rep.kept += 1,
+                    Sent::Failed => rep.failed += 1,
+                },
+                None => rep.failed += 1,
+            },
+            Action::DeleteLocal(rel) => {
+                if phone.stamp(&rel) != local.get(&rel).copied() {
+                    rep.kept += 1;
+                } else if phone.trash(&rel) {
+                    rep.removed += 1;
+                    manifest.remove(&rel);
+                } else {
+                    rep.failed += 1;
+                }
+            }
+            Action::DeleteRemote(rel) => {
+                if remote.get(&rel).is_some_and(|r| phone.remove(&rel, *r)) {
+                    rep.removed += 1;
+                    manifest.remove(&rel);
+                } else {
+                    rep.failed += 1;
+                }
+            }
+            Action::Conflict(rel) => {
+                let theirs = incoming(&rel);
+                let (Some(shared), Some(mine), Some(_)) = (
+                    remote.get(&rel),
+                    local.get(&rel),
+                    phone.fetch(&rel, &theirs),
+                ) else {
+                    rep.failed += 1;
+                    continue;
+                };
+                // Both sides hold the same bytes (a lost manifest, or the same edit made twice):
+                // nothing to choose between, so no copy.
+                if phone.same(&theirs, &rel) {
+                    phone.discard(&theirs);
+                    manifest.set(rel, *shared, *mine);
+                    continue;
+                }
+                let copy = unused_copy(phone, remote, local, &rel, date);
+                if phone.place(&theirs, &copy, None) {
+                    // Both versions are now local; the shared note is left as it is until
+                    // the user keeps one.
+                    rep.conflicts += 1;
+                    manifest.set_unsent(rel, *shared, *mine);
+                } else {
+                    phone.discard(&theirs);
+                    rep.failed += 1;
+                }
+            }
+        }
+    }
+    if phone.keep(manifest) {
+        Ok(rep)
+    } else {
+        Err(RescanError::Record)
+    }
+}
+
+/// Where the shared file `rel` arrives before it takes a name: a file [`is_temp`] knows, so it
+/// is never taken for a note or sent back.
+fn incoming(rel: &str) -> String {
+    format!("{rel}.incoming.delu-part")
+}
+
+/// A conflict copy's name for `rel` that neither side holds, in any case: the folder's storage
+/// takes two cases of a name for one file.
+fn unused_copy(
+    phone: &mut impl Phone,
+    remote: &BTreeMap<String, Stamp>,
+    local: &BTreeMap<String, Stamp>,
+    rel: &str,
+    date: &str,
+) -> String {
+    let taken: BTreeSet<String> = remote
+        .keys()
+        .chain(local.keys())
+        .map(|k| k.to_lowercase())
+        .collect();
+    free_copy_name(rel, "shared folder", date, |name| {
+        taken.contains(&name.to_lowercase()) || phone.stamp(name).is_some()
+    })
 }
 
 /// What to do with one relative path.
@@ -181,17 +413,44 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Manifest {
     entries: BTreeMap<String, (Stamp, Stamp)>,
+    /// Files whose two sides may not hold the same text: ours was never sent (a conflict), or
+    /// the folder's copy was being changed and nothing says it was.
+    unsent: BTreeSet<String>,
 }
 
 impl Manifest {
-    /// Records that `rel` looked like `remote` in the shared folder and `local` in the mirror.
+    /// Records that `rel` looked like `remote` in the shared folder and `local` in the mirror,
+    /// holding the same text.
     pub fn set(&mut self, rel: impl Into<String>, remote: Stamp, local: Stamp) {
-        self.entries.insert(rel.into(), (remote, local));
+        let rel = rel.into();
+        self.unsent.remove(&rel);
+        self.entries.insert(rel, (remote, local));
+    }
+
+    /// Records a conflict: `rel` looked like `remote` in the shared folder, whose text is kept
+    /// in a copy, and like `local` in the mirror, whose text was not sent. It is sent with the
+    /// next save; until then another change there is a conflict again.
+    pub fn set_unsent(&mut self, rel: impl Into<String>, remote: Stamp, local: Stamp) {
+        let rel = rel.into();
+        self.unsent.insert(rel.clone());
+        self.entries.insert(rel, (remote, local));
     }
 
     /// Forgets `rel`.
     pub fn remove(&mut self, rel: &str) {
+        self.unsent.remove(rel);
         self.entries.remove(rel);
+    }
+
+    /// Stops calling `rel` agreed on, as [`set_unsent`](Self::set_unsent) does. True when that
+    /// changed the record.
+    fn doubt(&mut self, rel: &str) -> bool {
+        self.entries.contains_key(rel) && self.unsent.insert(rel.to_owned())
+    }
+
+    fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.entries.retain(|rel, _| keep(rel));
+        self.unsent.retain(|rel| keep(rel));
     }
 
     /// The stamps recorded for `rel`: `(remote, local)`.
@@ -220,19 +479,30 @@ impl Manifest {
             let (Some(rel), [rm, rs, lm, ls]) = (it.next(), nums.as_slice()) else {
                 continue;
             };
-            m.set(rel, Stamp::new(*rm, *rs), Stamp::new(*lm, *ls));
+            let (remote, local) = (Stamp::new(*rm, *rs), Stamp::new(*lm, *ls));
+            if it.next() == Some("unsent") {
+                m.set_unsent(rel, remote, local);
+            } else {
+                m.set(rel, remote, local);
+            }
         }
         m
     }
 }
 
 impl fmt::Display for Manifest {
-    /// One file per line: four numbers (remote mtime and size, local mtime and size), a tab, the path.
+    /// One file per line: four numbers (remote mtime and size, local mtime and size), the path,
+    /// and `unsent` after a conflict, tab by tab.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (rel, (r, l)) in &self.entries {
+            let unsent = if self.unsent.contains(rel) {
+                "\tunsent"
+            } else {
+                ""
+            };
             writeln!(
                 f,
-                "{}\t{}\t{}\t{}\t{rel}",
+                "{}\t{}\t{}\t{}\t{rel}{unsent}",
                 r.mtime_ms, r.size, l.mtime_ms, l.size
             )?;
         }
@@ -259,7 +529,9 @@ pub fn plan(
     for rel in paths {
         let (r, l, m) = (remote.get(rel), local.get(rel), manifest.entries.get(rel));
         let r_changed = m.is_none_or(|m| r != Some(&m.0));
-        let l_changed = m.is_none_or(|m| l != Some(&m.1));
+        // Text never sent counts as changed once the folder's changes under it.
+        let l_changed = m.is_none_or(|m| l != Some(&m.1))
+            || (r_changed && manifest.unsent.contains(rel.as_str()));
         let rel = rel.clone();
         match (r, l) {
             (Some(_), None) if m.is_none() || r_changed => out.push(Action::Pull(rel)),
@@ -417,6 +689,10 @@ mod tests {
             self.files.remove(rel);
             true
         }
+
+        fn keep(&mut self, _: &Manifest) -> bool {
+            true
+        }
     }
 
     #[test]
@@ -460,8 +736,10 @@ mod tests {
             folder.files,
             map(&[("deleted.md", 2), ("edited.md", 2), ("theirs.md", 2)])
         );
-        // Nothing is recorded, so the rescan still sees both sides changed.
-        assert_eq!(m, was);
+        // Nothing new is recorded, so the rescan still sees both sides changed.
+        for rel in ["edited.md", "deleted.md", "theirs.md"] {
+            assert_eq!(m.get(rel), was.get(rel), "{rel}");
+        }
     }
 
     #[test]
@@ -566,6 +844,9 @@ mod tests {
         let m = synced(&[("dir/a b.md", 5, 7)]);
         let text = m.to_string();
         assert_eq!(Manifest::parse(&text), m);
+        let mut unsent = m.clone();
+        unsent.set_unsent("b.md", s(1), s(2));
+        assert_eq!(Manifest::parse(&unsent.to_string()), unsent);
         assert!(Manifest::parse("garbage\n1\t2\n").is_empty());
     }
 }

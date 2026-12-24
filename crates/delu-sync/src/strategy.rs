@@ -116,6 +116,23 @@ pub fn conflict_copy_name(path: &str, device: &str, date: &str) -> String {
     format!("{dir}{stem} (conflict {tag}){ext}")
 }
 
+/// [`conflict_copy_name`] for a copy that must replace nothing: the device is numbered from 2
+/// until `taken` lets the name go.
+pub(crate) fn free_copy_name(
+    path: &str,
+    device: &str,
+    date: &str,
+    mut taken: impl FnMut(&str) -> bool,
+) -> String {
+    let mut name = conflict_copy_name(path, device, date);
+    let mut n = 2;
+    while taken(&name) {
+        name = conflict_copy_name(path, &format!("{device} {n}"), date);
+        n += 1;
+    }
+    name
+}
+
 /// The `.gitattributes` text the app writes into a git vault.
 ///
 /// It makes git union annotation logs instead of reporting a conflict.

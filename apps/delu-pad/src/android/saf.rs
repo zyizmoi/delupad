@@ -3,14 +3,17 @@
 //! folder is read when the app opens and when it comes and goes (`rescan`); the mirror can be, so
 //! what changes in it is copied out as it changes (`write_back`). Java does the content-resolver work
 //! (platforms/android/.../Saf.java, called through MainActivity); `delu_sync::shared` decides what
-//! to copy; this file walks the mirror and carries it out. Nothing is overwritten when both sides
-//! changed: the shared version lands beside the note as a conflict copy.
+//! to copy and carries it out; this file is the phone it does that on. Nothing is overwritten
+//! when both sides changed: the shared version lands beside the note as a conflict copy, and what
+//! another app deleted goes to Delupad's Trash.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
-use delu_sync::shared::{self, Action, Manifest, Sent, SharedFolder, Stamp, is_temp, plan};
+use delu_doc::shared_mirror;
+use delu_doc::store::Store;
+use delu_sync::shared::{self, Manifest, Phone, Sent, SharedFolder, Stamp, is_temp};
 
 use super::mirror::{self, Listed, confined};
 use crate::picked::Staged;
@@ -20,17 +23,8 @@ use jni::{
     objects::{JObject, JValue},
 };
 
-/// What a rescan did, for the log and the toast.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct Report {
-    pub pulled: usize,
-    pub pushed: usize,
-    pub removed: usize,
-    pub conflicts: usize,
-    /// Shared files left alone because they changed while this ran.
-    pub kept: usize,
-    pub failed: usize,
-}
+/// What a rescan or a write-back did, for the log.
+pub(crate) use delu_sync::shared::Report;
 
 fn call<R>(f: impl for<'l> FnOnce(&mut Env<'l>, &JObject<'l>) -> Result<R>) -> Result<R> {
     let app = android_app().context("no Android app")?;
@@ -194,10 +188,27 @@ fn jstamp(stamp: Option<Stamp>) -> (i64, i64) {
     stamp.map_or((0, -1), |s| (long(s.mtime_ms), long(s.size)))
 }
 
-/// One picked folder and its mirror: what changes in the folder goes through here.
+/// One picked folder, its mirror and the record of the last sync.
 struct Tree<'a> {
     tree: &'a str,
     mirror: &'a Path,
+    record: &'a Path,
+    /// The provider's id of each file the last listing named.
+    docs: BTreeMap<String, String>,
+    /// The mirror as a library, opened for the first file that goes to the Trash.
+    library: Option<Store>,
+}
+
+impl<'a> Tree<'a> {
+    fn new(tree: &'a str, mirror: &'a Path, record: &'a Path) -> Self {
+        Self {
+            tree,
+            mirror,
+            record,
+            docs: BTreeMap::new(),
+            library: None,
+        }
+    }
 }
 
 impl SharedFolder for Tree<'_> {
@@ -275,43 +286,76 @@ impl SharedFolder for Tree<'_> {
             false
         })
     }
+
+    fn keep(&mut self, manifest: &Manifest) -> bool {
+        mirror::write_atomic(self.record, manifest.to_string().as_bytes())
+            .inspect_err(|e| log::warn!("android: cannot keep the shared folder's record: {e}"))
+            .is_ok()
+    }
 }
 
-/// Every file under `root` that belongs to the shared folder, by relative path.
-fn scan_local(root: &Path) -> BTreeMap<String, Stamp> {
-    fn walk(dir: &Path, rel: &str, out: &mut BTreeMap<String, Stamp>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
+impl Phone for Tree<'_> {
+    fn stamp(&mut self, rel: &str) -> Option<Stamp> {
+        stamp_of(&confined(self.mirror, rel)?)
+    }
+
+    fn fetch(&mut self, rel: &str, to: &str) -> Option<Stamp> {
+        let at = confined(self.mirror, to)?;
+        let doc = self.docs.get(rel)?;
+        pull(self.tree, doc, &at.to_string_lossy())
+            .then(|| stamp_of(&at))
+            .flatten()
+    }
+
+    fn place(&mut self, from: &str, to: &str, over: Option<Stamp>) -> bool {
+        let (Some(from), Some(at)) = (confined(self.mirror, from), confined(self.mirror, to))
+        else {
+            return false;
         };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            // The app's own data (`.delu/`: index, History, Trash, per-device state), git's
-            // data and files still being written stay out of the shared folder (M2): the name is
-            // one path component, so it is compared as such, never as a joined path.
-            if matches!(name.as_str(), ".delu" | ".git") || is_temp(&name) {
-                continue;
-            }
-            let Ok(meta) = e.metadata() else { continue };
-            let path = format!("{rel}{name}");
-            if meta.is_dir() {
-                walk(&e.path(), &format!("{path}/"), out);
-            } else if meta.is_file() {
-                out.insert(path, stamp(&meta));
-            }
+        // Looked at right before the rename: a save may have landed since the scan.
+        stamp_of(&at) == over && std::fs::rename(from, at).is_ok()
+    }
+
+    fn same(&mut self, a: &str, b: &str) -> bool {
+        let read = |rel| std::fs::read(confined(self.mirror, rel)?).ok();
+        read(a).is_some_and(|a| Some(a) == read(b))
+    }
+
+    fn discard(&mut self, rel: &str) {
+        if let Some(at) = confined(self.mirror, rel) {
+            let _ = std::fs::remove_file(at);
         }
     }
-    let mut out = BTreeMap::new();
-    walk(root, "", &mut out);
-    out
+
+    fn trash(&mut self, rel: &str) -> bool {
+        if self.library.is_none() {
+            self.library = Store::open_top_folder(self.mirror)
+                .inspect_err(|e| log::warn!("android: cannot open a mirror's library: {e:#}"))
+                .ok();
+        }
+        self.library.as_mut().is_some_and(|library| {
+            library
+                .trash_file(rel)
+                .inspect_err(|e| log::warn!("android: cannot move a file to Trash: {e:#}"))
+                .is_ok()
+        })
+    }
 }
 
-fn stamp(meta: &std::fs::Metadata) -> Stamp {
-    let ms = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
-    Stamp::new(ms, meta.len())
+fn stamp_of(path: &Path) -> Option<Stamp> {
+    shared_mirror::stamp(path).map(|(ms, size)| Stamp::new(ms, size))
+}
+
+/// The mirror's files by relative path; `None` when there is no mirror. An error when any part
+/// of it cannot be read, so that nothing is taken for deleted.
+fn scan_local(root: &Path) -> Result<Option<BTreeMap<String, Stamp>>> {
+    let files = shared_mirror::files(root, is_temp).context("cannot read the mirror")?;
+    Ok(files.map(|files| {
+        files
+            .into_iter()
+            .map(|(rel, (ms, size))| (rel, Stamp::new(ms, size)))
+            .collect()
+    }))
 }
 
 fn read_manifest(file: &Path) -> Manifest {
@@ -320,27 +364,18 @@ fn read_manifest(file: &Path) -> Manifest {
         .unwrap_or_default()
 }
 
-fn write_manifest(file: &Path, manifest: &Manifest) -> Result<()> {
-    mirror::write_atomic(file, manifest.to_string().as_bytes()).context("write manifest")
-}
-
 /// Copies what changed in the mirror out to the shared folder (`shared::write_back`). The folder is
 /// not listed, and with nothing changed it is not asked anything and nothing is written.
 pub(crate) fn write_back(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<Report> {
     // A mirror that is not there says nothing about what the user deleted.
-    if !mirror.is_dir() {
+    let Some(local) = scan_local(mirror)? else {
         return Ok(Report::default());
-    }
-    let mut manifest = read_manifest(manifest_file);
-    let was = manifest.clone();
+    };
     let done = shared::write_back(
-        &mut Tree { tree, mirror },
-        &scan_local(mirror),
-        &mut manifest,
+        &mut Tree::new(tree, mirror, manifest_file),
+        &local,
+        &mut read_manifest(manifest_file),
     );
-    if manifest != was {
-        write_manifest(manifest_file, &manifest)?;
-    }
     Ok(Report {
         pushed: done.sent,
         removed: done.removed,
@@ -352,143 +387,20 @@ pub(crate) fn write_back(tree: &str, mirror: &Path, manifest_file: &Path) -> Res
 
 /// Brings the mirror and the shared folder together. Safe to run again: a settled folder does nothing.
 pub(crate) fn rescan(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<Report> {
-    let remote = list(tree)?;
-    let mut manifest = read_manifest(manifest_file);
-    if !mirror::listing_trusted(remote.len(), manifest.len()) {
-        bail!(
-            "the shared folder listed no files while {} are synced; nothing changed",
-            manifest.len()
-        );
-    }
+    let listed = list(tree)?;
+    let remote: BTreeMap<String, Stamp> =
+        listed.iter().map(|(k, v)| (k.clone(), v.stamp)).collect();
+    let mut folder = Tree::new(tree, mirror, manifest_file);
+    folder.docs = listed.into_iter().map(|(k, v)| (k, v.doc_id)).collect();
+    let local = scan_local(mirror)?;
+    let done = shared::rescan(
+        &mut folder,
+        &remote,
+        local.as_ref(),
+        &mut read_manifest(manifest_file),
+        &mirror::today(),
+    )?;
+    // An empty folder has its mirror too: the app opens it.
     std::fs::create_dir_all(mirror).context("create mirror")?;
-    let local = scan_local(mirror);
-    let remote_stamps: BTreeMap<String, Stamp> =
-        remote.iter().map(|(k, v)| (k.clone(), v.stamp)).collect();
-    let actions = plan(&remote_stamps, &local, &manifest);
-    let mut folder = Tree { tree, mirror };
-    let mut rep = Report::default();
-    let record = |manifest: &mut Manifest, rel: &str, at: &Path| {
-        let l = std::fs::metadata(at).map(|m| stamp(&m));
-        if let (Some(r), Ok(l)) = (remote_stamps.get(rel), l) {
-            manifest.set(rel, *r, l);
-        }
-    };
-    for action in actions {
-        let rel = match &action {
-            Action::Pull(r)
-            | Action::Push(r)
-            | Action::DeleteLocal(r)
-            | Action::DeleteRemote(r)
-            | Action::Conflict(r) => r.clone(),
-            other => {
-                log::warn!("android: unknown shared action {other:?}");
-                continue;
-            }
-        };
-        // Every path the plan names comes from the provider or the manifest: use it only inside the mirror.
-        let Some(at) = confined(mirror, &rel) else {
-            rep.failed += 1;
-            continue;
-        };
-        match action {
-            Action::Pull(_) => {
-                let Some(r) = remote.get(&rel) else { continue };
-                if pull(tree, &r.doc_id, &at.to_string_lossy()) {
-                    rep.pulled += 1;
-                    record(&mut manifest, &rel, &at);
-                } else {
-                    rep.failed += 1;
-                }
-            }
-            // The mirror as it was scanned is what is recorded: a save that lands while the
-            // file is being sent is still a change.
-            Action::Push(_) => match local.get(&rel) {
-                Some(before) => match folder.send(&rel, remote_stamps.get(&rel).copied()) {
-                    Sent::Landed(shared) => {
-                        rep.pushed += 1;
-                        manifest.set(rel.as_str(), shared, *before);
-                    }
-                    Sent::Kept => rep.kept += 1,
-                    Sent::Failed => rep.failed += 1,
-                },
-                None => rep.failed += 1,
-            },
-            Action::DeleteLocal(_) => {
-                if std::fs::remove_file(&at).is_ok() {
-                    rep.removed += 1;
-                    manifest.remove(&rel);
-                } else {
-                    rep.failed += 1;
-                }
-            }
-            Action::DeleteRemote(_) => {
-                if let Some(r) = remote.get(&rel) {
-                    if folder.remove(&rel, r.stamp) {
-                        rep.removed += 1;
-                        manifest.remove(&rel);
-                    } else {
-                        rep.failed += 1;
-                    }
-                }
-            }
-            Action::Conflict(_) => {
-                let Some(r) = remote.get(&rel) else { continue };
-                let copy_rel =
-                    delu_sync::conflict_copy_name(&rel, "shared folder", &mirror::today());
-                let Some(copy) = confined(mirror, &copy_rel) else {
-                    rep.failed += 1;
-                    continue;
-                };
-                if !pull(tree, &r.doc_id, &copy.to_string_lossy()) {
-                    rep.failed += 1;
-                    continue;
-                }
-                // Both sides hold the same bytes (a lost manifest, or the same edit made twice):
-                // nothing to choose between, so no copy.
-                let same = matches!(
-                    (std::fs::read(&copy), std::fs::read(&at)),
-                    (Ok(a), Ok(b)) if a == b
-                );
-                if same {
-                    let _ = std::fs::remove_file(&copy);
-                } else {
-                    // Both versions are now local; the shared note is left as it is until the user keeps one.
-                    rep.conflicts += 1;
-                }
-                record(&mut manifest, &rel, &at);
-            }
-            _ => {}
-        }
-    }
-    write_manifest(manifest_file, &manifest)?;
-    Ok(rep)
-}
-
-#[cfg(test)]
-mod tests {
-    /// M2: the mirror scan never lists the app's own `.delu/` tree (or git
-    /// data, or push temps), so none of it is ever pushed to the shared
-    /// folder where tidying it there would read back as local deletions
-    /// of History and Trash.
-    #[test]
-    fn scan_local_never_lists_the_apps_own_data() {
-        let dir = delu_doc::test_dir::test_dir("delu-saf-scan");
-        for (rel, text) in [
-            ("Note.md", "note"),
-            ("pic.png", "pic"),
-            (".delu/library/history/x.md", "history"),
-            (".delu/library/trash/y.md", "trash"),
-            (".delu/library/index.json", "{}"),
-            ("sub/.delu/z.md", "nested"),
-            (".git/config", "git"),
-            ("draft.md.delu-part", "part"),
-        ] {
-            let path = dir.join(rel);
-            std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
-            std::fs::write(&path, text).expect("file");
-        }
-        let found = super::scan_local(&dir);
-        let keys: Vec<&String> = found.keys().collect();
-        assert_eq!(keys, vec!["Note.md", "pic.png"]);
-    }
+    Ok(done)
 }

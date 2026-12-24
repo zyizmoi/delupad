@@ -112,13 +112,6 @@ pub(crate) fn parse_listing(text: &str) -> (BTreeMap<String, Listed>, usize) {
     (out, refused)
 }
 
-/// A listing with no files at all while the manifest remembers some is a provider that is not
-/// there (an unmounted card, a cloud folder offline), not a folder the user emptied: acting on it
-/// would remove every synced note from the mirror.
-pub(crate) fn listing_trusted(listed: usize, synced: usize) -> bool {
-    listed > 0 || synced == 0
-}
-
 /// The tree list file: `tree<TAB>mirror<TAB>manifest` per line. A line from before manifests were
 /// keyed per tree (`tree<TAB>mirror`) keeps its mirror and `mirror.manifest` when it is the only
 /// tree on that mirror; every later tree that shared it moves to a mirror of its own. The bool
@@ -255,13 +248,6 @@ mod tests {
         for bad in ["../x", "/x", "a/../../x", "", "a/"] {
             assert_eq!(confined(m, bad), None, "{bad}");
         }
-    }
-
-    #[test]
-    fn an_empty_listing_with_synced_notes_is_not_trusted() {
-        assert!(!listing_trusted(0, 3));
-        assert!(listing_trusted(0, 0));
-        assert!(listing_trusted(2, 3));
     }
 
     #[test]

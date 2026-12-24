@@ -111,6 +111,8 @@ fn set_environment(files: &Path, cache: &Path, library: &Path) {
         // The folders the user opens (a shared folder's mirror) are remembered in this list, the
         // app's own library first.
         std::env::set_var("DELU_FOLDERS", files.join("config").join("folders.json"));
+        // A picked folder's mirror lives under here and keeps its name.
+        std::env::set_var("DELU_SHARED_MIRRORS", files.join("shared"));
         std::env::set_var("DELU_LOG_DIR", files.join("logs"));
     }
 }
@@ -190,15 +192,25 @@ fn trees_file() -> Option<PathBuf> {
 }
 
 /// The remembered shared folders. A list from before mirrors were keyed per tree is moved apart
-/// and saved again (`mirror::parse_trees`).
+/// and saved again (`mirror::parse_trees`). A mirror an older build renamed is followed to where
+/// it is.
 fn saved_trees() -> Vec<mirror::Entry> {
     let Some(file) = trees_file() else {
         return Vec::new();
     };
     let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let (trees, migrated) = mirror::parse_trees(&text, &files_dir());
+    let (mut trees, migrated) = mirror::parse_trees(&text, &files_dir());
     if migrated {
         save_trees(&trees);
+    }
+    for e in &mut trees {
+        // Only a mirror in a folder of its tree's own can be told from its neighbours.
+        let (own, _) = mirror::mirror_paths(&files_dir(), &e.tree, "");
+        if e.mirror.parent() == own.parent()
+            && let Some(moved) = delu_doc::shared_mirror::moved_to(&e.mirror)
+        {
+            e.mirror = moved;
+        }
     }
     trees
 }
