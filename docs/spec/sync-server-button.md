@@ -1,0 +1,89 @@
+# Your own sync server on Cloudflare
+
+Status: design, 24 December 2026. Nothing here is built or deployed. Cloudflare's side is from its documentation, ours from the code and one local run.
+
+**In short.** Cloudflare's own Deploy button is the wrong one for most people: it also needs a GitHub or GitLab account, and it leaves a copy that does not update. Since June 2026 an app can do the same after [one Cloudflare sign-in](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/). So the button belongs in Delupad: **Set up with Cloudflare**. The server still runs in the person's own account.
+
+## Cloudflare's button
+
+- It [copies a public repository](https://developers.cloudflare.com/workers/platform/deploy-buttons/) into the person's GitHub or GitLab account, builds it and deploys it. A subfolder must be complete by itself; ours needs its sibling crates, so the button would need its own small repository.
+- It creates Durable Objects and R2 buckets, and asks for names and secrets. Rate limits are not on its list (not tried).
+- The [build image](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/) lists no Rust, so every build would install it first, within [20 minutes on 2 processors](https://developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/). Not tried there; on an M-series Mac our build took 26 seconds.
+
+**So ship a finished server, whichever button we choose.** It is 1.1 MB, far below the 64 MB limit. Each release builds it from this repository and packs it in the app, so the two match. The release lists its SHA-256, and anyone can build the same tag and compare.
+
+## What a person sees
+
+**In Delupad:** press Set up with Cloudflare. In the browser, sign in, or sign up with an email and a password. Press Allow. Back in Delupad, address and setup password are filled in.
+
+**With Cloudflare's button:** the same sign-in; sign in to GitHub or GitLab and let Cloudflare in; choose names; paste a password; deploy; wait; copy the address; type both in Delupad.
+
+| Way | Git account | Tools | Updates |
+|---|---|---|---|
+| In Delupad | no | none | one button |
+| Cloudflare's button | **yes** | none | [by hand, in the copy](https://github.com/MHibriziF/zimail/issues/125) |
+| `npx wrangler deploy` | no | Node, a terminal | the command again |
+| Terraform | no | Terraform, an API token | apply again |
+| Dashboard | - | - | its [guide](https://developers.cloudflare.com/workers/get-started/dashboard/) shows no upload of a finished server |
+| Download for your own computer | no | none | download again |
+
+The download asks for no account at all, but the app needs https from other devices: a computer that stays awake, a public name and a certificate. It stays as the way for people who run servers.
+
+## Card, limits, cost
+
+**R2 brings in the card question.** It needs a [checkout](https://developers.cloudflare.com/r2/get-started/) even for free use; Cloudflare's [product page](https://www.cloudflare.com/developer-platform/products/r2/) says no card, so this is open. If a payment fails, [data may be deleted after 30 days](https://developers.cloudflare.com/billing/understand/billing-policy/). Keep the encrypted files in the Durable Object's database instead: no R2, no checkout.
+
+1,000 small notes on three devices, our side estimated from the code:
+
+| | Free plan | First day | Normal day |
+|---|---|---|---|
+| [Requests](https://developers.cloudflare.com/workers/platform/limits/) | 100,000 a day | 3,000 | under 1,000 |
+| [Rows written](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 100,000 a day | 5,000 | a few hundred |
+| [Storage](https://developers.cloudflare.com/durable-objects/platform/limits/) | 1 GB a library, 5 GB in all | 16 MB | 1 to 2 MB more |
+
+The first upload takes about 8 minutes (our limit: 120 files a minute). Old versions are never cleared, so 1 GB is roughly two years of text, less with pictures. (Cloudflare's page names both 1 GB and 10 GB for one object; this plans for 1.)
+
+**At a limit** nothing is charged and notes stay on the devices. Past the daily limit Cloudflare refuses requests until midnight UTC. A full database still reads but does not save. The app has no clear sentence for either yet (slice 2). The way out is a new synced copy or Workers Paid, from $5 a month.
+
+## The setup password
+
+Delupad makes it (128 random bits), sends it to Cloudflare as a secret and keeps it in the keychain. Nobody types it. [Cloudflare never shows a secret again](https://developers.cloudflare.com/workers/configuration/secrets/); **New setup password** replaces a lost one. It is only needed to start another library, not to add a device. The Worker's second secret, `DELU_SYNC_CHALLENGE_SECRET`, is derived from it.
+
+## Updates
+
+When the server is older than the one in the app, Settings › Sync shows **Update server**: sign in, Allow, done. Notes and password stay. Nothing updates by itself, and Delupad gives the sign-in back after each use. Today neither side knows the other's version, so every answer gets a version number. A server supports the app release before it; an app that needs more says so and keeps the notes on the device.
+
+## Never run for real
+
+The Worker was never deployed. All 48 local checks passed on 24 December in Cloudflare's runtime. Still open:
+
+- a real account: speed, 10 ms of processor time a request, rate limits, the daily limit;
+- the app against the Worker (the two-device trial used the self-hosted server);
+- waking after sleep, and the timer that deletes a library after 7 days;
+- whether old files really go after a removal or a delete;
+- a large batch, a 16 MB change list, a full database;
+- that no log holds a library ID (logging stays off until then).
+
+**First try, in the owner's account.** It creates one Worker with its storage, its secrets and four rate limits, and a private sign-in client only that account can use. Free plan: no cost. Run the checks and two devices with made-up notes, fill a library, delete it. To remove: delete the Worker, see in the dashboard that its storage is gone, delete the client.
+
+## Build slices
+
+1. **One strong secret.** A missing or weak one is refused on every route; recovery still works after a change.
+2. **Files in the database, R2 removed.** A 16 MB list comes back whole; a failed upload, a removal and a delete leave no piece. "Full" and "daily limit" each have a sentence in the app.
+3. **The finished file**, by one script. Two builds in different folders are identical; the build-paths guard passes (today's file holds 47 paths of the build machine).
+4. **Version number.** Tests for an older, equal and newer server.
+5. **First real try** (question 3). Its report settles every open point above.
+6. **Sign in and set up**, no screen, against a fake Cloudflare. Tests: refused, no `workers.dev` name yet, name taken, cut off half-way, pressed twice. The sign-in is always given back. [network.md](../architecture/network.md) lists the new host.
+7. **The screen**, drawn first. Closing the browser leaves it usable. Desktop first; phones join by invite.
+8. **Update server, New setup password, Remove server.** An update keeps every file; Remove needs the typed word.
+9. **The guide.** [sync-server.md](../sync-server.md) starts with this way: limits, cost, removal.
+
+If the sign-in fails in slice 5, slices 1 to 4 stand and the fallback is Cloudflare's button on a small repository.
+
+**Each needs the owner's OK:** the deploy; the sign-in client; making it public, which is permanent and needs a DNS record on Delupad's domain; any template repository.
+
+## Owner questions
+
+1. **Which button?** Recommended: ours, in Delupad. The cost: the permission is expected to cover every Worker in the account, and the sign-in client belongs to the owner's Cloudflare account.
+2. **1 GB without R2, or 10 GB with its checkout?** Recommended: 1 GB. The cost: many pictures fill it sooner.
+3. **May the first try run in your account?** Recommended: yes, after slices 1 to 4. It is free and removed afterwards.
