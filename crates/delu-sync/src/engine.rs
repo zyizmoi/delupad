@@ -3188,9 +3188,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// chosen so that it can neither delete nor replace newer text.
     ///
     /// A path on both sides starts from what this device last synced when
-    /// the server still holds exactly that, else from the newest state both
-    /// have held, else from nothing, as when joining (both versions are
-    /// kept). A path on one side only is copied to the other.
+    /// the server still holds exactly that, or got it again from another
+    /// device since the newest state both have held, else from that state,
+    /// else from nothing, as when joining (both versions are kept). A path on
+    /// one side only is copied to the other.
     ///
     /// Stopping it at any point is safe: until the last write the device
     /// still reports the older server, and running it again gives the same
@@ -3319,6 +3320,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         self.forget_copies(&behind).await?;
         let shared = crate::graph::entry_merge_snapshot(&graph, &common)?;
+        // What was written on the server after that state. Without one, a
+        // version there may be older than what this device had synced.
+        let held_before = reachable_from(&graph, &common);
+        let since: Vec<&DeltaManifest> = reachable_from(&graph, &heads)
+            .difference(&held_before)
+            .filter(|_| !common.is_empty())
+            .filter_map(|id| graph.get(id)?.delta.as_ref())
+            .collect();
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
@@ -3327,12 +3336,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let Some(their) = theirs.get(path) else {
                 continue;
             };
-            let synced = state.snapshot.get(path).is_some_and(|e| e.h == their.h);
-            if let Some(entry) = if synced {
-                Some(their)
-            } else {
-                shared.get(path)
-            } {
+            // What this device last synced, where the server has it now or got
+            // it again from another device: theirs was made from it.
+            let synced = state.snapshot.get(path).and_then(|mine| {
+                std::iter::once(their)
+                    .chain(since.iter().filter_map(|delta| delta.upserts.get(path)))
+                    .find(|entry| entry.h == mine.h)
+            });
+            if let Some(entry) = synced.or_else(|| shared.get(path)) {
                 base.insert(path.clone(), entry.clone());
             }
         }

@@ -28,6 +28,8 @@ mod deletions;
 mod history;
 #[path = "left_out.rs"]
 mod left_out;
+#[path = "restored_twice.rs"]
+mod restored;
 #[path = "review4.rs"]
 mod review4;
 #[path = "review5.rs"]
