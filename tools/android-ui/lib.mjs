@@ -218,6 +218,61 @@ export const home = () => input('keyevent HOME');
 /** The phone's Back gesture: a swipe in from the left edge. */
 export const back = () => swipe(2, 1200, 600, 1200, 150);
 
+// ---- Where a flow starts ----
+
+/** The drawer, from whatever screen the app is on. Nothing is tapped unless its button is on screen. */
+async function drawer() {
+  const end = Date.now() + 15000;
+  for (;;) {
+    const nodes = await tree();
+    if (named(nodes, 'Search or do anything')) return;
+    if (named(nodes, 'Show sidebar')) break;
+    if (Date.now() > end) throw new Error('no way to the library from this screen: nothing was tapped');
+    await sleep(150);
+  }
+  await press('Show sidebar');
+  await wait('Search or do anything');
+}
+
+/** Chooses library `name` with the button at the top of the drawer. */
+export async function chooseLibrary(name) {
+  await drawer();
+  const current = await still('a library button', (nodes) =>
+    named(nodes, settings.library) ?? named(nodes, settings.other));
+  if (current.name === name) return;
+  tap(current.x, current.y);
+  await press(name, 'MenuItem');
+  await wait(name);
+}
+
+/** The library's own row in the drawer: its name, then how many files it holds. */
+const libraryRow = (nodes) => nodes.find((n) => n.type === 'Button'
+  && n.name.startsWith(settings.library + ' ') && /^[\d,]+$/.test(n.name.slice(settings.library.length + 1)));
+
+/**
+ * The library's own screen, from wherever the app opens (it opens the last note), by what a person taps.
+ * Ends with the drawer open over it: a New note tapped there is written at the library's top level.
+ */
+export async function toLibrary() {
+  await chooseLibrary(settings.library);
+  // The drawer can open scrolled down to the note that was open.
+  for (let n = 0; !libraryRow(await tree()); n++) {
+    if (n === 8) throw new Error('the drawer shows no row of ' + settings.library);
+    swipe(400, 800, 400, 1800);
+    await sleep(300);
+  }
+  const row = await still('the row of ' + settings.library, libraryRow);
+  tap(row.x, row.y);
+  const end = Date.now() + 8000;
+  for (;;) {
+    const nodes = await tree();
+    if (!named(nodes, 'Search or do anything') && !named(nodes, 'Note', 'EditText')) break;
+    if (Date.now() > end) throw new Error('the page of ' + settings.library + ' did not open');
+    await sleep(150);
+  }
+  await drawer();
+}
+
 // ---- The phone's own keyboard ----
 
 const KEYBOARD = 'com.google.android.inputmethod.latin';
