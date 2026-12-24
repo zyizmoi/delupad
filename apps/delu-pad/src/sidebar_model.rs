@@ -59,7 +59,8 @@ pub(crate) struct SidebarModel {
     stats: Option<StatsKey>,
     rows_key: Option<RowsKey>,
     /// Notes in the library (the footer's count).
-    pub files: usize,
+    /// Notes per library (`Entry::top`).
+    files: HashMap<String, usize>,
     /// Documents under each folder, by folder id.
     pub counts: Rc<HashMap<String, usize>>,
     /// Today, Inbox and Pinned: their notes as indexes into the workspace's entries, in the page's
@@ -79,7 +80,7 @@ impl Default for SidebarModel {
         Self {
             stats: None,
             rows_key: None,
-            files: 0,
+            files: HashMap::new(),
             counts: Rc::default(),
             quick: Default::default(),
             rows: Rc::new(vec![]),
@@ -183,11 +184,16 @@ impl Workspace {
         if self.sidebar_model.stats == Some(stats) {
             return false;
         }
-        self.sidebar_model.files = self
-            .entries
-            .iter()
-            .filter(|e| self.shell_is_note(e))
-            .count();
+        let mut files: HashMap<String, usize> = HashMap::new();
+        for e in self.entries.iter().filter(|e| self.shell_is_note(e)) {
+            match files.get_mut(&e.top) {
+                Some(n) => *n += 1,
+                None => {
+                    files.insert(e.top.clone(), 1);
+                }
+            }
+        }
+        self.sidebar_model.files = files;
         // one pass over the entries: an id to its place, for the three lists' ids
         let at: std::collections::HashMap<&str, usize> = self
             .entries
@@ -213,6 +219,17 @@ impl Workspace {
         self.sidebar_model.counts = Rc::new(self.shell_counts());
         self.sidebar_model.stats = Some(stats);
         true
+    }
+
+    /// The footer's count: the notes of the library in front, which the name above speaks of.
+    pub(crate) fn front_files(&self) -> usize {
+        let files = &self.sidebar_model.files;
+        if self.store.shown_tops().len() > 1 {
+            let front = self.store.active_top();
+            front.and_then(|k| files.get(&k).copied()).unwrap_or(0)
+        } else {
+            files.values().sum()
+        }
     }
 
     /// Brings the sidebar's lists up to date: each part is rebuilt only when its key moved.

@@ -2272,6 +2272,11 @@ impl Workspace {
     /// when that is set; the site's live demo always starts there, so
     /// visitors see the whole notebook first.
     fn open_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A remembered library further down the list: show its row.
+        let first = self.store.shown_tops().first().map(|t| t.0.clone());
+        if first != self.store.active_top() {
+            self.reveal_library();
+        }
         if crate::settings::prefs().start_folder || cfg!(target_family = "wasm") {
             self.view = View::Default;
             self.focus_empty_default(window, cx);
@@ -2280,13 +2285,14 @@ impl Workspace {
         // Nothing read yet (a first launch, the guides all at `opened == 0`): the default folder's
         // first document in the sidebar's order — the 欢迎使用 guide — opened and picked out in
         // the tree; else the document read last.
+        let start = self.start_filter();
         let id = self
             .entries
             .iter()
             // Notes only: folders carry opened stamps too (visited), and a
             // folder winning here lands first launch on the folder page
             // (shell_home then never fires: it needs the Default view).
-            .filter(|e| e.meta.opened > 0 && e.meta.folder.is_none())
+            .filter(|e| start(e) && e.meta.opened > 0 && e.meta.folder.is_none())
             .max_by_key(|e| e.meta.opened)
             .map(|e| e.id.clone())
             .or_else(|| {
@@ -2300,7 +2306,7 @@ impl Workspace {
             .or_else(|| {
                 self.entries
                     .iter()
-                    .find(|e| e.meta.folder.is_none())
+                    .find(|e| start(e) && e.meta.folder.is_none())
                     .map(|e| e.id.clone())
             });
         match id {

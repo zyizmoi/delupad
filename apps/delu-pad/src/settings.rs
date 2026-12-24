@@ -514,6 +514,10 @@ pub struct Preferences {
     /// folders as they are now).
     #[serde(default)]
     pub open_folders: Vec<(String, Vec<String>)>,
+    /// The library last in front on this device, by key: the start shows it again
+    /// ([`restore_front`]). Empty until one has been chosen or opened.
+    #[serde(default)]
+    pub front_library: String,
     /// 查找 › `.*`: the find box takes regular expressions.
     pub find_regex: bool,
     /// 退格键回到标题: Backspace at the start of the body merges the first
@@ -601,6 +605,7 @@ impl Default for Preferences {
         Preferences {
             prefs_schema: PREFS_SCHEMA,
             open_folders: Vec::new(),
+            front_library: String::new(),
             theme: String::new(),
             feishu: true,
             remote_images: false,
@@ -901,10 +906,58 @@ pub(crate) fn set_has_folders(on: bool) {
     }
 }
 
-/// Another top-level folder came to the front: its own look (theme, document font,
-/// themes folder) takes over in every window. Changing look between top-level folders is
-/// meant (W21).
+/// Another top-level folder came to the front: its look follows, and it is the one the next
+/// start shows.
 pub(crate) fn top_switched(cx: &mut App) {
+    follow_look(cx);
+    remember_front(cx);
+}
+
+/// The library in front at the start: the one last chosen or opened something in. With none
+/// remembered (a first launch), the Documents folder's; a remembered one that is gone leaves
+/// the first shown. Nothing is remembered by this, so a disk attached later is shown again.
+pub(crate) fn restore_front(cx: &mut App) {
+    let last = prefs().front_library;
+    if let Some(store) = cx.try_global::<crate::shared_store::SharedStore>() {
+        let tops = store.shown_tops();
+        let docs = crate::store::Store::legacy_dir();
+        let pick = if last.is_empty() {
+            tops.iter().find(|t| t.2 == docs).map(|t| t.0.as_str())
+        } else {
+            Some(last.as_str())
+        };
+        // A key that is gone changes nothing: the first shown is in front already.
+        if let Some(key) = pick {
+            store.set_active_top(key);
+        }
+    }
+    follow_look(cx);
+}
+
+fn remember_front(cx: &App) {
+    // Nothing is written back after "Remove Delupad's data".
+    if cx.try_global::<crate::app::DataRemoved>().is_some() {
+        return;
+    }
+    let Some(key) = cx
+        .try_global::<crate::shared_store::SharedStore>()
+        .and_then(|s| s.active_top())
+    else {
+        return;
+    };
+    let mut p = prefs();
+    if p.front_library != key {
+        p.front_library = key;
+        match write_prefs(&p) {
+            Ok(()) => apply(p),
+            Err(e) => crate::logging::write(&format!("Could not remember the library: {e:#}")),
+        }
+    }
+}
+
+/// The library in front's own look (theme, document font, themes folder) takes over in every
+/// window. Changing look between top-level folders is meant (W21).
+fn follow_look(cx: &mut App) {
     let before = prefs();
     load();
     let now = prefs();

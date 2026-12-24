@@ -369,8 +369,8 @@ fn start(
     // No top-level folder is fatal: one that can't be opened shows as such in the sidebar.
     let tops = opening();
     cx.set_global(shared_store::SharedStore::with_top_folders(tops));
-    // The top-level folder in front brings its own look (W21).
-    settings::top_switched(cx);
+    // The library last used is in front again, and brings its own look (W21).
+    settings::restore_front(cx);
     // The web build has no global shortcut to register; a scripted run takes ⌘⇧N but registers none.
     if !cfg!(target_family = "wasm") {
         quick_note::install(cx, !scripted);

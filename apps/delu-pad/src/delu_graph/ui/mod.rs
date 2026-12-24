@@ -693,8 +693,9 @@ impl Workspace {
         self.gx.picked = false;
         self.gx.fit_next = false;
         self.gx.card = 0;
-        // a window that landed here with no note open has not given the graph its library yet
-        if self.graph.read(cx).library().is_none() {
+        // with no note open the Graph is the library in front's; a window that landed here has
+        // given it none yet
+        if self.current.is_none() || self.graph.read(cx).library().is_none() {
             self.graph_open(cx);
         }
         // the reader's contradictions may be newer than the graph's copy; a no-op when nothing changed
