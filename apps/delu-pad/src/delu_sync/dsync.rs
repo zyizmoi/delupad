@@ -1382,9 +1382,10 @@ pub(crate) fn failure_of_client(
             "vault_not_found" => DeluFailure::VaultGone,
             "vault_deleting" => DeluFailure::VaultDeleting,
             "invalid_state" => DeluFailure::AlreadyActive,
-            "too_many_devices" => DeluFailure::Other(
-                "This library has as many devices as it takes. Remove one first.".to_owned(),
-            ),
+            "too_many_devices" => DeluFailure::Other(format!(
+                "This library already has {} devices, the most it can have. Remove one to add another.",
+                delu_crypt::MAX_DEVICES
+            )),
             "clock_skew" => DeluFailure::ClockSkew,
             "rate_limited" => DeluFailure::RateLimited {
                 retry_after_secs: *retry_after_secs,
@@ -2683,7 +2684,8 @@ mod tests {
         assert_eq!(
             refused(409, "too_many_devices"),
             super::DeluFailure::Other(
-                "This library has as many devices as it takes. Remove one first.".into()
+                "This library already has 32 devices, the most it can have. Remove one to add another."
+                    .into()
             )
         );
         let rejected = delu_sync::client::ClientError::Rejected {

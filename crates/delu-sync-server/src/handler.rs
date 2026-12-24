@@ -30,9 +30,10 @@
 //!   endpoints) answer `404 not_found` in v1.
 
 use delu_crypt::{
-    BlobId, Kind, PairContext, PairingId, VaultId, b64_decode as crypt_b64_decode, b64_encode,
-    canonical_request, device_fingerprint, device_fingerprint_text, parse_fingerprint_text,
-    parse_nonce_text, verify_enrolment, verify_request, verify_wrap_signature,
+    BlobId, Kind, MAX_DEVICES, PairContext, PairingId, VaultId, b64_decode as crypt_b64_decode,
+    b64_encode, canonical_request, device_fingerprint, device_fingerprint_text,
+    parse_fingerprint_text, parse_nonce_text, verify_enrolment, verify_request,
+    verify_wrap_signature,
 };
 use delu_ports::RandomSource;
 use hmac::{Hmac, Mac};
@@ -330,8 +331,6 @@ pub const STORAGE_CEILING: u64 = 900_000_000;
 /// taken up to here: room for the largest roots past the ceiling. The 20 MB
 /// left are for getting out: delete, cancel and recovery.
 pub const ROOT_CEILING: u64 = STORAGE_CEILING + 80_000_000;
-/// The most devices a library takes by approval. Recovery is not refused.
-pub const MAX_DEVICES: usize = 32;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApiError {
@@ -1673,7 +1672,7 @@ fn place_for<S: Store>(store: &S, vault_id: VaultId, fingerprint: &[u8; 16]) -> 
         return Err(ApiError::new(
             409,
             "too_many_devices",
-            "This library has as many devices as it takes. Remove one first.",
+            "This library already has the most devices it can have. Remove one to add another.",
         ));
     }
     Ok(())
