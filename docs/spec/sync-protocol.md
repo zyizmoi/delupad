@@ -24,7 +24,7 @@ Sources of truth in code: merge rules in [`crates/delu-sync`](../../crates/delu-
 | `.assets/thumbs/` | Generated thumbnails | Never |
 | `.gitattributes` | Written by the app in a git vault (section 5) | Yes |
 | Other files (images, PDFs, any attachments) | Not interpreted by Delu | Yes, kept as they are |
-| `.delu-tmp-*`, `*.delu-part` | Half-written files from an interrupted save or copy | Never. `.delu-tmp-*` is ignored by the file walk, the watcher and git sync |
+| `.delu-tmp-*`, `*.delu-part` | Half-written files from an interrupted save or copy | Never. `.delu-tmp-*` is ignored by the file walk, the watcher and git sync. The walk removes a `.delu-tmp-<pid>-<n>` file, the name the native atomic write gives, once it is 5 minutes old: a quit while downloading would otherwise leave a note's text there |
 | `.git/` (any `.git` path segment, at any depth) | The repository | Never listed as vault content |
 
 A note is tied to its annotations by an `id:` line (a ULID) in the note's frontmatter. The id is added the first time the note gets an annotation; notes without annotations are never touched. Renaming or moving a note keeps its id, so its log follows it. Other tools may rename files freely.
