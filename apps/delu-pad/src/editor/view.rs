@@ -99,6 +99,10 @@ pub enum ClashChoice {
 }
 
 impl ClashChoice {
+    /// The rows of a pair one version of which is deleted: nothing to keep both of, or review.
+    pub(crate) const ONE_DELETED: [ClashChoice; 2] =
+        [ClashChoice::KeepMine, ClashChoice::UseThisOne];
+
     /// The menu rows in drawn order.
     pub(crate) const ALL: [ClashChoice; 4] = [
         ClashChoice::KeepMine,
@@ -114,6 +118,15 @@ impl ClashChoice {
         ClashChoice::KeepBoth,
         ClashChoice::Review,
     ];
+}
+
+/// Where the deleted version of a pair was deleted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Deleted {
+    /// On this device: the other version is the one with words.
+    Here,
+    /// On the other device: this device's version is the one with words.
+    There,
 }
 
 /// Which version's label is being drawn (round-2 review R2-B1): the other
@@ -380,6 +393,8 @@ pub struct ClashInfo {
     /// Per-pair canonical device names (A = first-named, B = second) for
     /// neutral labels when no entry proves orientation.
     pub neutral_devices: Vec<(String, String)>,
+    /// Per pair, where a version was deleted; known only for a proven pair.
+    pub deleted: Vec<Option<Deleted>>,
     /// Each pair's shown (other) version text, in document order.
     pub other_texts: Vec<String>,
     /// The frontmatter property pair, if any: its other value draws in the
@@ -400,6 +415,8 @@ pub struct ClashProperty {
     pub key: String,
     /// The other entry line as written (`mood: bright`).
     pub value: String,
+    /// This device's entry line, the file's own where that is not known.
+    pub own: String,
 }
 
 impl ClashInfo {
@@ -441,6 +458,22 @@ impl ClashInfo {
     /// Whether pair `ordinal`'s orientation was proven by a sidecar entry.
     pub fn is_proven(&self, ordinal: usize) -> bool {
         self.proven.get(ordinal).copied().unwrap_or(false)
+    }
+
+    /// Where a version of pair `ordinal` was deleted, if one was.
+    pub fn deleted_at(&self, ordinal: usize) -> Option<Deleted> {
+        self.deleted.get(ordinal).copied().flatten()
+    }
+
+    /// The choices pair `ordinal` offers, in drawn order.
+    pub(crate) fn choices(&self, ordinal: usize) -> &'static [ClashChoice] {
+        if !self.is_proven(ordinal) {
+            &ClashChoice::NEUTRAL
+        } else if self.deleted_at(ordinal).is_some() {
+            &ClashChoice::ONE_DELETED
+        } else {
+            &ClashChoice::ALL
+        }
     }
 
     /// Neutral-mode device name for one version ("another device" fallback).
@@ -2133,8 +2166,8 @@ impl Editor {
             first,
         }) = self.menu
         {
-            let proven = self.clash_info.is_proven(ordinal);
-            let count: usize = if proven { 4 } else { 3 };
+            let choices = self.clash_info.choices(ordinal);
+            let count = choices.len();
             return match key {
                 ListKey::Up => {
                     self.menu = Some(Menu::Clash {
@@ -2155,12 +2188,7 @@ impl Editor {
                     true
                 }
                 ListKey::Enter => {
-                    let choice = if proven {
-                        ClashChoice::ALL[selected % 4]
-                    } else {
-                        ClashChoice::NEUTRAL[selected % 3]
-                    };
-                    self.clash_menu_choose(ordinal, choice, cx);
+                    self.clash_menu_choose(ordinal, choices[selected % count], cx);
                     true
                 }
                 ListKey::Close | ListKey::CloseAndPass => {

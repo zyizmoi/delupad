@@ -2207,7 +2207,6 @@ fn clash_offscreen() {
         cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, w < 600.));
         for (picture, of, on_it, choices) in screens {
             for dark in [false, true] {
-                dress(&mut cx, dark);
                 // A window each: nothing of the last screen's menu or ring stays.
                 let handle = cx
                     .open_window(gpui::size(gpui::px(w), gpui::px(h)), |window, cx| {
@@ -2215,6 +2214,8 @@ fn clash_offscreen() {
                     })
                     .expect("a window");
                 cx.run_until_parked();
+                // After the window: opening one loads the preferences again, look and all.
+                dress(&mut cx, dark);
                 let ws = handle.root(&mut cx).expect("the workspace root");
                 let any: AnyWindowHandle = handle.into();
                 let id = cx
@@ -2250,6 +2251,9 @@ fn clash_offscreen() {
                                 vec!["Also from Pixel, 2 min ago. Choose what to keep.".into()];
                             info.mine_first = vec![true];
                             info.proven = vec![proven];
+                            info.deleted = vec![
+                                (of == "deleted").then_some(crate::editor::view::Deleted::Here),
+                            ];
                             info.neutral_devices = vec![("Mac".into(), "Pixel".into())];
                             info.other_texts = vec![String::new()];
                             info.property =
@@ -2257,6 +2261,7 @@ fn clash_offscreen() {
                                     ordinal: 0,
                                     key: "mood".into(),
                                     value: "mood: bright".into(),
+                                    own: "mood: calm".into(),
                                 });
                             e.invalidate_clashes();
                             let units = e.core.units();

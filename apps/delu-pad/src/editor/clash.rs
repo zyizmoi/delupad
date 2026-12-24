@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 /// How far outside the clash its ring stands (the mockup's `outline-offset: 8px`), with the
 /// ring's own 2 px.
-const RING_OUT: f32 = 10.;
+pub(super) const RING_OUT: f32 = 10.;
 
 /// The note's clash blocks and what each draws.
 #[derive(Default)]

@@ -3046,7 +3046,14 @@ impl Editor {
             .pr(px(self.layout.mr))
             .child(content)
             .when(veiled > 0., |d| {
-                d.child(veil(veiled, clear, self.cache.clone()))
+                let fog = veil(veiled, clear, self.cache.clone());
+                // A ring round the clash above reaches into this row: the fog starts under it.
+                d.child(if self.under_ring(ix) {
+                    fog.top(px(super::clash::RING_OUT))
+                        .debug_selector(|| "paragraph-fog-under-ring".into())
+                } else {
+                    fog
+                })
             });
         padded.into_any_element()
     }
@@ -3168,6 +3175,16 @@ impl Editor {
         };
         let (a, b) = (self.item_of(a)?, self.item_of(b)?);
         Some((a.min(b), a.max(b)))
+    }
+
+    /// Whether the row above row `ix` is a clash wearing its ring.
+    fn under_ring(&self, ix: usize) -> bool {
+        let Some(Item::Block { path, .. }) = ix.checked_sub(1).and_then(|i| self.items.get(i))
+        else {
+            return false;
+        };
+        block_at_path(&self.core.doc, path)
+            .is_some_and(|id| self.core.is_clash(id) && self.clash_ringed(id))
     }
 
     /// The paper fog over row `ix` (W3): 0 for the caret's paragraph, up to

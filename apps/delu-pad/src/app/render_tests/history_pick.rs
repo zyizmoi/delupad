@@ -807,6 +807,15 @@ fn arrows_step_onto_a_clash_and_off(cx: &mut TestAppContext) {
     assert_eq!(caret_block(&ws, cx), clash);
     assert!(cx.debug_bounds("clash-ring").is_some(), "the ring");
     assert!(cx.debug_bounds("clash-keep-mine").is_none(), "no menu");
+    // Paragraph fog on the row below starts under the ring, which reaches into it.
+    let ring = cx.debug_bounds("clash-ring").expect("the ring");
+    let fog = cx
+        .debug_bounds("paragraph-fog-under-ring")
+        .expect("the row below is fogged");
+    assert!(
+        fog.top() >= ring.bottom() - gpui::px(0.5),
+        "{fog:?} {ring:?}"
+    );
     keys(&ws, cx, "right");
     assert_eq!(caret_block(&ws, cx), after);
     assert!(cx.debug_bounds("clash-ring").is_none(), "the ring left");
@@ -1120,6 +1129,34 @@ fn clash_pair_spacing_matches_the_paragraph_rhythm(cx: &mut TestAppContext) {
     set_test_level(None);
 }
 
+/// A paragraph the other device deleted offers two choices: keep the words, or delete them.
+#[gpui::test]
+fn a_paragraph_deleted_elsewhere_offers_to_keep_or_delete_it(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let mine = "# Title\n\nMine words for the middle paragraph.\n\nTail paragraph stays.\n";
+    let live = "# Title\n\n<!-- delu-clash -->\nMine words for the middle paragraph.\n<!-- delu-clash-also -->\n<!-- /delu-clash -->\n\nTail paragraph stays.\n";
+    let other = "# Title\n\nTail paragraph stays.\n";
+    let (ws, cx, id, _v1) = clash_fixture_with(cx, mine, live, other, "phone", "laptop");
+    leave_fixture_preview(&ws, cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    open_clash_menu(&ws, cx);
+    assert!(cx.debug_bounds("clash-keep-mine").is_some(), "keep");
+    assert!(cx.debug_bounds("clash-use-this-one").is_some(), "delete");
+    assert!(cx.debug_bounds("clash-keep-both").is_none(), "one version");
+    assert!(
+        cx.debug_bounds("clash-review").is_none(),
+        "nothing to review"
+    );
+    // The arrows go round the two rows: down three times is the second.
+    keys(&ws, cx, "down down down enter");
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    assert!(!text.contains("Mine words"), "{text:?}");
+    assert!(!text.contains("delu-clash"), "{text:?}");
+    assert!(text.contains("Tail paragraph stays."), "{text:?}");
+    set_test_level(None);
+}
+
 /// Round-1 review M4: a property pair's other value draws in the header
 /// (properties area), not as a body block.
 #[gpui::test]
@@ -1150,6 +1187,15 @@ fn clash_property_other_value_is_not_a_body_block(cx: &mut TestAppContext) {
         cx.debug_bounds("clash-label-0").is_some(),
         "its label draws in the properties area"
     );
+    assert!(
+        cx.debug_bounds("clash-property-own").is_some(),
+        "the file's own value stands beside it"
+    );
+    let own = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        ed.clash_info.property.as_ref().map(|p| p.own.clone())
+    });
+    assert_eq!(own.as_deref(), Some("mood: calm"));
     set_test_level(None);
 }
 

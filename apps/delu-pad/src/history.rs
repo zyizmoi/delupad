@@ -1668,6 +1668,17 @@ impl Workspace {
             info.spokents.push(spoken);
             info.mine_first.push(mine_first);
             info.proven.push(proven);
+            let (mine, theirs) = if mine_first {
+                (&first_seg, &second_seg)
+            } else {
+                (&second_seg, &first_seg)
+            };
+            info.deleted
+                .push(match (proven, mine.trim(), theirs.trim()) {
+                    (true, "", _) => Some(crate::editor::view::Deleted::Here),
+                    (true, _, "") => Some(crate::editor::view::Deleted::There),
+                    _ => None,
+                });
             info.neutral_devices.push(neutral_pair);
             info.other_texts.push(if mine_first {
                 second_seg.clone()
@@ -1680,10 +1691,16 @@ impl Workspace {
                 } else {
                     head_line.clone().unwrap_or_default()
                 };
+                let own_entry = if mine_first {
+                    head_line.clone().unwrap_or_default()
+                } else {
+                    pair.first.clone()
+                };
                 info.property = Some(crate::editor::view::ClashProperty {
                     ordinal: i,
                     key: key.clone(),
                     value: other_entry,
+                    own: own_entry,
                 });
             }
         }
@@ -1732,14 +1749,14 @@ impl Workspace {
         if self.tab_refuses(cx) {
             return;
         }
-        use crate::editor::view::ClashChoice;
+        use crate::editor::view::{ClashChoice, Deleted};
         if matches!(choice, ClashChoice::Review) {
             return self.open_clash_review(ordinal, window, cx);
         }
-        let mine_first = self
-            .editor
-            .as_ref()
-            .is_none_or(|e| e.read(cx).clash_info.mine_first_at(ordinal));
+        let (mine_first, deleted) = self.editor.as_ref().map_or((true, None), |e| {
+            let info = &e.read(cx).clash_info;
+            (info.mine_first_at(ordinal), info.deleted_at(ordinal))
+        });
         if !self.flush(cx) {
             return;
         }
@@ -1757,12 +1774,20 @@ impl Workspace {
         let (action, toast_msg, mine_first) = match choice {
             ClashChoice::KeepMine => (
                 delu_sync::ClashAction::KeepMine,
-                "Kept yours · the other is in History",
+                if deleted == Some(Deleted::Here) {
+                    "Left it out · the other is in History"
+                } else {
+                    "Kept yours · the other is in History"
+                },
                 mine_first,
             ),
             ClashChoice::UseThisOne => (
                 delu_sync::ClashAction::UseOther,
-                "Used that one · yours is in History",
+                match deleted {
+                    Some(Deleted::Here) => "Brought it back",
+                    Some(Deleted::There) => "Deleted · yours is in History",
+                    None => "Used that one · yours is in History",
+                },
                 mine_first,
             ),
             ClashChoice::KeepBoth => (
