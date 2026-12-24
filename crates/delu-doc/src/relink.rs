@@ -83,6 +83,23 @@ impl Moves {
     pub(crate) fn of<'a>(&'a self, rel: &'a str) -> &'a str {
         self.to.get(rel).map_or(rel, String::as_str)
     }
+
+    /// These moves, and then `later`.
+    fn then(&mut self, later: &Moves) {
+        let mut to = std::mem::take(&mut self.to);
+        let mut again = HashSet::new();
+        for new in to.values_mut() {
+            if let Some(further) = later.to.get(new) {
+                again.insert(std::mem::replace(new, further.clone()));
+            }
+        }
+        for (old, new) in &later.to {
+            if !again.contains(old) {
+                to.entry(old.clone()).or_insert_with(|| new.clone());
+            }
+        }
+        *self = Moves::new(to);
+    }
 }
 
 /// The library's files by lower-case file name: what a `[[name]]` can mean.
@@ -734,11 +751,6 @@ impl Sequence {
 #[derive(Debug)]
 pub(crate) struct Cand {
     id: String,
-    /// It moves itself: its links from the file are written from somewhere else afterwards.
-    here: bool,
-    /// Where it was, and its folder.
-    was: String,
-    was_dir: String,
     /// What the link index says it has to rewrite: links to files and pictures, mentions, `[[…]]`.
     files: bool,
     mentions: bool,
@@ -750,16 +762,11 @@ pub(crate) struct Cand {
 impl Cand {
     pub(crate) fn new(
         id: &str,
-        here: bool,
-        (was, was_dir): (&str, &str),
         (files, mentions, wikis): (bool, bool, bool),
         vault: String,
     ) -> Self {
         Self {
             id: id.to_string(),
-            here,
-            was: was.to_string(),
-            was_dir: was_dir.to_string(),
             files,
             mentions,
             wikis,
@@ -772,8 +779,27 @@ impl Cand {
     }
 }
 
+/// Where one move took the files and folders, by path.
+#[derive(Debug)]
+pub(crate) struct Shift {
+    pub(crate) files: HashMap<String, String>,
+    /// Each moved folder (its path and a `/`), and where it went.
+    pub(crate) dirs: Vec<(String, String)>,
+}
+
+impl Shift {
+    fn moved(&self, p: &str) -> Option<String> {
+        self.files.get(p).cloned().or_else(|| {
+            self.dirs
+                .iter()
+                .find_map(|(d, to)| p.strip_prefix(d.as_str()).map(|r| format!("{to}/{r}")))
+        })
+    }
+}
+
 /// What a move leaves to do once its files are in their new places: the links of the files that mention
-/// them follow (`Store::relink_files`), a file at a time.
+/// them follow (`Store::relink_files`), a file at a time. The moves of one gesture come to one of these
+/// (`then`), so each file is read once they are all made, as it was before the first.
 #[derive(Debug, Default)]
 pub(crate) struct Rewrite {
     pub(crate) cands: Vec<Cand>,
@@ -782,19 +808,14 @@ pub(crate) struct Rewrite {
     pub(crate) moves: Moves,
     /// The lower-case stems of the files that move.
     pub(crate) stems: HashSet<String>,
-    /// Where each moved file (by its path before) and what is in a moved folder goes.
-    pub(crate) old_rel: HashMap<String, String>,
-    pub(crate) dirs: Vec<(String, String)>,
+    /// Where each moved file (by its path before) and what is in a moved folder goes, move after move.
+    pub(crate) shifts: Vec<Shift>,
     /// Where each moved entry was, by id.
     pub(crate) was_at: HashMap<String, String>,
     /// (id, path before, path after) of what moved.
     pub(crate) gesture: Vec<(String, String, String)>,
     /// What an earlier rewrite changed in each file, when this move undoes it.
     pub(crate) ledgered: HashMap<String, LineEdits>,
-    /// The files that move themselves and the pages that are not Markdown, read as they were before the
-    /// move (a link or picture is a path from where its file was, a mention is the page it was): they
-    /// follow at once, under the lock of whoever moved the files.
-    pub(crate) pre: Vec<(Cand, String, Document)>,
     /// What the rewrites have done so far.
     pub(crate) prog: Progress,
 }
@@ -807,11 +828,40 @@ impl Rewrite {
 
     /// Where the path `p` goes, if it moves: itself, or inside a folder that does.
     pub(crate) fn moved(&self, p: &str) -> Option<String> {
-        self.old_rel.get(p).cloned().or_else(|| {
-            self.dirs
-                .iter()
-                .find_map(|(d, to)| p.strip_prefix(d.as_str()).map(|r| format!("{to}/{r}")))
+        self.shifts.iter().fold(None, |at, shift| {
+            shift.moved(at.as_deref().unwrap_or(p)).or(at)
         })
+    }
+
+    /// `later`, a move of the same gesture made after this one: the two as one, from where
+    /// everything was before this one.
+    pub(crate) fn then(&mut self, later: Rewrite) {
+        for c in later.cands {
+            match self.cands.iter_mut().find(|have| have.id == c.id) {
+                Some(have) => {
+                    have.files |= c.files;
+                    have.mentions |= c.mentions;
+                    if c.wikis && !have.wikis {
+                        (have.wikis, have.vault) = (true, c.vault);
+                    }
+                }
+                None => self.cands.push(c),
+            }
+        }
+        self.names = self.names.take().or(later.names);
+        self.moves.then(&later.moves);
+        self.stems.extend(later.stems);
+        self.shifts.extend(later.shifts);
+        for (id, was) in later.was_at {
+            self.was_at.entry(id).or_insert(was);
+        }
+        for (id, from, to) in later.gesture {
+            match self.gesture.iter_mut().find(|g| g.0 == id) {
+                Some(g) => g.2 = to,
+                None => self.gesture.push((id, from, to)),
+            }
+        }
+        self.gesture.retain(|(_, from, to)| from != to);
     }
 
     /// Whether a `[[…]]` naming `t` may mean a file that moves, or goes from one that does: cheap, by the
@@ -840,6 +890,9 @@ struct Planned {
     links: bool,
 }
 
+/// How often a file another program keeps writing is read again before it is left as it is.
+const REWRITE_TRIES: usize = 3;
+
 /// What a rewrite of the files has done so far.
 #[derive(Debug, Default)]
 pub(crate) struct Progress {
@@ -852,28 +905,23 @@ impl Store {
     /// The file `c` as it reads once the move is done, from its `text`: None when nothing in it changes.
     /// `[[…]]` links are edited in the text itself, name by name (`retarget_text`); links to files, pictures
     /// and mentions are read as the file's document and written again (what a move has always done to them).
-    fn relinked_text(
-        &mut self,
-        job: &Rewrite,
-        c: &Cand,
-        text: &str,
-        pre: Option<Document>,
-    ) -> Option<Planned> {
+    /// The text is read as written before the move (`parse_doc_before`), though the files have moved.
+    fn relinked_text(&mut self, job: &Rewrite, c: &Cand, text: &str) -> Option<Planned> {
         let k = c.id.as_str();
         let m = self.index.get(k)?;
         let markdown = self.is_markdown(k);
-        let dir = parent_rel(&m.rel);
+        let dir = parent_rel(&m.rel).to_string();
+        let here = job.was_at.contains_key(k);
+        let was = job.was_at.get(k).unwrap_or(&m.rel).clone();
+        let was_dir = parent_rel(&was);
         let mut out = text.to_string();
         let mut relinks = Relinks::default();
         let mut links = false;
         if c.files || (c.mentions && text.contains("type=\"doc\"")) {
-            let mut doc = match pre {
-                Some(doc) => doc,
-                None => self.parse_doc(k, text).ok()?,
-            };
+            let mut doc = self.parse_doc_before(k, text, Some(job)).ok()?;
             let was_links = markdown.then(|| doc.links());
             let relinked =
-                doc.map_links(&mut |h| layout::rebase_link(&c.was_dir, dir, h, &|p| job.moved(p)));
+                doc.map_links(&mut |h| layout::rebase_link(was_dir, &dir, h, &|p| job.moved(p)));
             if relinked && let Some(was) = was_links {
                 for (x, y) in was.iter().zip(doc.links()) {
                     if *x != y && !x.starts_with("delu-wiki:") {
@@ -884,7 +932,7 @@ impl Store {
             links |= relinked;
             // Pictures and attachments were read as paths on disk: what moved is elsewhere
             // now. A Markdown file writes them relative to itself, a DocxXML page to the library.
-            let (from, to, mut resourced) = (self.abs(&c.was_dir), self.abs(dir), false);
+            let (from, to, mut resourced) = (self.abs(was_dir), self.abs(&dir), false);
             doc.map_sources(|src| {
                 let at = Path::new(src);
                 if !at.fs_is_absolute() {
@@ -904,8 +952,8 @@ impl Store {
             let mentioned = !markdown
                 && doc.doc_links().iter().any(|l| {
                     self.index.get(&l.target).is_some_and(|t| {
-                        layout::relative(&c.was_dir, job.was_at.get(&l.target).unwrap_or(&t.rel))
-                            != layout::relative(dir, &t.rel)
+                        layout::relative(was_dir, job.was_at.get(&l.target).unwrap_or(&t.rel))
+                            != layout::relative(&dir, &t.rel)
                     })
                 });
             if relinked || resourced || mentioned {
@@ -916,10 +964,7 @@ impl Store {
                     self.serialize_doc_checked(k, &doc, markdown.then_some(text));
                 match refusal {
                     Some(why) => {
-                        self.warnings.push(format!(
-                            "Could not update the links in a note ({}): {why}",
-                            c.was
-                        ));
+                        self.warn_links(k, &why);
                         return None;
                     }
                     None => out = text_out,
@@ -931,8 +976,8 @@ impl Store {
             && markdown
             && let Some(names) = &job.names
             && let Some((edited, renamed)) = retarget_text(&out, &mut |t| {
-                job.hit(t, c.here)
-                    .then(|| retarget(names, &job.moves, t, &c.was, &c.vault))
+                job.hit(t, here)
+                    .then(|| retarget(names, &job.moves, t, &was, &c.vault))
                     .flatten()
             })
         {
@@ -958,20 +1003,22 @@ impl Store {
     /// The links of the files `job` names follow what moved, a file at a time. `locked`: the caller holds
     /// the library's write lock for it all (a batch, or a write that goes on). Otherwise each file is
     /// written under a lock of its own, taken after the file's turn in its save queue, so a save of another
-    /// note (⌘S, a switch, quitting) waits for one file's write and never for all of them. The files read
-    /// before the move (`pre`: non-Markdown pages, pictures and mentions) take that same path: their plan
-    /// was made from the old text, but the write is a file of its own, not part of the move.
+    /// note (⌘S, a switch, quitting) waits for one file's write and never for all of them.
     ///
     /// The old text of a file is kept as a version before its write, outside the lock: it is what makes a
     /// rename undoable after a restart, or past what the app remembers of it (`Ledger`), so it is not skipped,
     /// and it need not be under the lock. The library's history is put back under its budget once at the end.
     pub(crate) fn relink_files(&mut self, mut job: Rewrite, locked: bool) {
-        let cands = std::mem::take(&mut job.cands);
-        for c in &cands {
-            self.relink_one(&mut job, c, locked, None);
-        }
-        for (c, text, doc) in std::mem::take(&mut job.pre) {
-            self.relink_one(&mut job, &c, locked, Some((text, doc)));
+        // The move that undoes a rewrite finds the files it changed in the ledger: they are given back
+        // as they were, so a link's own letter case comes back and nothing is guessed.
+        job.ledgered = self
+            .ledger
+            .undone_by(&job.gesture)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        for c in std::mem::take(&mut job.cands) {
+            self.relink_one(&mut job, &c, locked);
         }
         let prog = std::mem::take(&mut job.prog);
         #[cfg(unix)]
@@ -992,13 +1039,16 @@ impl Store {
         self.ledger.record(job.gesture, prog.rewrote);
     }
 
-    fn relink_one(
-        &mut self,
-        job: &mut Rewrite,
-        c: &Cand,
-        locked: bool,
-        pre: Option<(String, Document)>,
-    ) {
+    /// Says that the links in page `id` could not be updated, and `why`.
+    fn warn_links(&mut self, id: &str, why: &dyn std::fmt::Display) {
+        let rel = self.index.get(id).map_or("", |m| m.rel.as_str());
+        let said = format!("Could not update the links in a note ({rel}): {why}");
+        self.warnings.push(said);
+    }
+
+    /// Rewrites the links of one file, read now and written only over what was read: what another
+    /// window or program wrote in between is read again, its links worked out again.
+    fn relink_one(&mut self, job: &mut Rewrite, c: &Cand, locked: bool) {
         crate::store::step("relink");
         let k = c.id.as_str();
         if !self.index.contains_key(k) {
@@ -1010,83 +1060,70 @@ impl Store {
         let gate = self.gates.of(k);
         let ticket = gate.issue();
         let _turn = (!locked).then(|| gate.turn());
-        let (mut text, doc) = match pre {
-            Some((text, doc)) => (text, Some(doc)),
-            None => match crate::vfs::read_to_string(self.path(k)) {
-                Ok(text) => (text, None),
-                Err(_) => return,
-            },
-        };
-        let Some(mut plan) = self.relinked_text(job, c, &text, doc) else {
-            return;
-        };
-        self.keep_version(k, &text, true, false);
-        job.prog.kept = true;
-        let _lock = if locked {
-            None
-        } else {
-            match self.begin_write() {
-                Ok(lock) => Some(lock),
-                Err(e) => {
-                    self.warnings.push(format!(
-                        "Could not update the links in a note ({}): {e}",
-                        c.was
-                    ));
-                    return;
+        for _ in 0..REWRITE_TRIES {
+            let path = self.path(k);
+            let Ok(text) = crate::vfs::read_to_string(&path) else {
+                return;
+            };
+            let Some(plan) = self.relinked_text(job, c, &text) else {
+                return;
+            };
+            self.keep_version(k, &text, true, false);
+            job.prog.kept = true;
+            let _lock = if locked {
+                None
+            } else {
+                match self.begin_write() {
+                    Ok(lock) => Some(lock),
+                    Err(e) => return self.warn_links(k, &e),
                 }
-            }
-        };
-        if !locked {
-            // A save made while this waited for the lock: the file is read again.
-            match crate::vfs::read_to_string(self.path(k)) {
-                Ok(now) if now == text => {}
-                Ok(now) => {
-                    let Some(again) = self.relinked_text(job, c, &now, None) else {
-                        return;
-                    };
-                    self.keep_version(k, &now, true, false);
-                    (text, plan) = (now, again);
+            };
+            crate::store::step("rewrite");
+            let written = super::write_atomic_checked_then(
+                &path,
+                plan.out.as_bytes(),
+                Some(text.as_bytes()),
+                false,
+            );
+            match written {
+                Ok(()) => {
+                    gate.wrote(ticket);
+                    return self.rewrote(job, k, &path, &text, plan);
                 }
-                Err(_) => return,
+                Err(e) if e.is::<super::ChangedOnDisk>() => {}
+                Err(e) => return self.warn_links(k, &e),
             }
         }
-        let path = self.path(k);
-        crate::store::step("rewrite");
-        let written = super::write_atomic_then(&path, plan.out.as_bytes(), false);
-        match written {
-            Ok(()) => {
-                gate.wrote(ticket);
-                job.ledgered.remove(k);
-                if self.is_markdown(k)
-                    && let Some(e) = LineEdits::between(&text, &plan.out)
-                {
-                    job.prog.rewrote.push((k.to_string(), e));
-                }
-                if let Some(dir) = path.parent()
-                    && !job.prog.synced.iter().any(|d| d == dir)
-                {
-                    job.prog.synced.push(dir.to_path_buf());
-                }
-                // An open editor still holds the links as they were: it follows them before its next save
-                // (`follow_relinks`).
-                let holds = {
-                    let mut loaded = self.loaded.borrow_mut();
-                    if !plan.links && loaded.get(k).is_some_and(|l| *l == text) {
-                        loaded.insert(k.to_string(), plan.out.clone());
-                    }
-                    loaded.is_empty() || loaded.contains_key(k)
-                };
-                if holds && !plan.relinks.is_empty() && self.is_markdown(k) {
-                    self.relinked.add(k, plan.relinks);
-                }
-                // Its links as read are stale now; `list` reads it again.
-                self.parsed.remove(k);
-            }
-            Err(e) => self.warnings.push(format!(
-                "Could not update the links in a note ({}): {e}",
-                c.was
-            )),
+        self.warn_links(k, &"it kept changing");
+    }
+
+    /// What the store and the job note of a file `relink_one` wrote.
+    fn rewrote(&mut self, job: &mut Rewrite, k: &str, path: &Path, text: &str, plan: Planned) {
+        job.ledgered.remove(k);
+        if self.is_markdown(k)
+            && let Some(e) = LineEdits::between(text, &plan.out)
+        {
+            job.prog.rewrote.push((k.to_string(), e));
         }
+        if let Some(dir) = path.parent()
+            && !job.prog.synced.iter().any(|d| d == dir)
+        {
+            job.prog.synced.push(dir.to_path_buf());
+        }
+        // An open editor still holds the links as they were: it follows them before its next save
+        // (`follow_relinks`).
+        let holds = {
+            let mut loaded = self.loaded.borrow_mut();
+            if !plan.links && loaded.get(k).is_some_and(|l| l == text) {
+                loaded.insert(k.to_string(), plan.out);
+            }
+            loaded.is_empty() || loaded.contains_key(k)
+        };
+        if holds && !plan.relinks.is_empty() && self.is_markdown(k) {
+            self.relinked.add(k, plan.relinks);
+        }
+        // Its links as read are stale now; `list` reads it again.
+        self.parsed.remove(k);
     }
 }
 
