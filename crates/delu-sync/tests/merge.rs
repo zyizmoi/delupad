@@ -2331,3 +2331,27 @@ fn merge_one_line_1mb_within_budget() {
         "1 MB one-line merge: {best:?} over 500 ms"
     );
 }
+
+/// A pair under the front matter stays there byte for byte: no side's new first line lands above
+/// it, whichever device's name sorts first. A side that settled it takes it out.
+#[test]
+fn a_later_merge_keeps_a_propertys_pair_under_the_front_matter() {
+    let head = "---\nmood: calm\n---\n";
+    let pair = "<!-- delu-clash -->\nmood: bright\n<!-- /delu-clash -->\n";
+    let note = |mood: &str, top: &str| format!("---\nmood: {mood}\n---\n\n{top}End.\n");
+    let clashed = format!("{head}{pair}\nEnd.\n");
+    let typed = note("bright", "New top.\n\n");
+    for names in [("Air", "laptop"), ("phone", "laptop")] {
+        let out = merge_markdown(&note("bright", ""), &typed, &clashed, names).text;
+        assert_eq!(
+            out,
+            format!("{head}{pair}\nNew top.\n\nEnd.\n"),
+            "{names:?}"
+        );
+    }
+    // Settled on one device while the other wrote above the body.
+    let typed = format!("{head}{pair}\nNew top.\n\nEnd.\n");
+    let settled = note("calm", "");
+    let out = merge_markdown(&clashed, &typed, &settled, ("Air", "laptop")).text;
+    assert_eq!(out, note("calm", "New top.\n\n"));
+}

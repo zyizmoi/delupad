@@ -886,6 +886,51 @@ fn deleting_over_a_clash_says_both_versions_went(cx: &mut TestAppContext) {
     set_test_level(None);
 }
 
+/// Selects the whole body of a note whose one clash holds `first` and `second`, deletes it and
+/// expects to be told. An empty version is that side's deletion.
+fn deleting_the_body_says_both_versions_went(cx: &mut TestAppContext, first: &str, second: &str) {
+    set_test_level(Some(Level::Playful));
+    let line = |words: &str| match words {
+        "" => String::new(),
+        words => format!("{words}\n"),
+    };
+    let note = |middle: &str| format!("# Title\n\n{middle}Tail paragraph stays.\n");
+    let pair = format!(
+        "<!-- delu-clash -->\n{}<!-- delu-clash-also -->\n{}<!-- /delu-clash -->\n\n",
+        line(first),
+        line(second)
+    );
+    let (local, live, other) = (
+        note(&format!("{}\n", line(first))),
+        note(&pair),
+        note(&format!("{}\n", line(second))),
+    );
+    let (ws, cx, id, _v1) = clash_fixture_with(cx, &local, &live, &other, "phone", "laptop");
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    let tail = block_saying(&ws, cx, "Tail");
+    put_caret(&ws, cx, tail, 0);
+    keys(&ws, cx, "secondary-a secondary-a backspace");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    let text = stored(&ws, cx, &id);
+    assert!(!text.contains("delu-clash"), "{text:?}");
+    assert!(
+        titles.iter().any(|t| t == "Both versions deleted"),
+        "{titles:?}"
+    );
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn deleting_a_clash_of_numbers_is_said(cx: &mut TestAppContext) {
+    deleting_the_body_says_both_versions_went(cx, "12", "15");
+}
+
+#[gpui::test]
+fn deleting_a_clash_of_a_deletion_and_an_edit_is_said(cx: &mut TestAppContext) {
+    deleting_the_body_says_both_versions_went(cx, "", "The old words, rewritten at length.");
+}
+
 /// Find reads both versions: a match is the whole clash, ringed.
 #[gpui::test]
 fn find_looks_inside_both_versions_of_a_clash(cx: &mut TestAppContext) {

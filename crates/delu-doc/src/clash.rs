@@ -126,39 +126,6 @@ impl Clash {
         self.pairs
     }
 
-    /// Whether it had two versions and neither stands in `note`, a note's Markdown, any more: both
-    /// were deleted, rather than one of them kept. False where one version is that there is
-    /// nothing.
-    ///
-    /// ```
-    /// use delu_doc::clash::Clash;
-    ///
-    /// let raw = "<!-- delu-clash -->Ours.<!-- delu-clash-also -->Theirs.<!-- /delu-clash -->";
-    /// let clash = Clash::read(raw, false).unwrap();
-    /// assert!(!clash.gone_from("Above.\n\nTheirs."));
-    /// assert!(clash.gone_from("Above."));
-    /// ```
-    pub fn gone_from(&self, note: &str) -> bool {
-        [false, true].into_iter().all(|second| {
-            // As the note's writer would write it, and without the marks a list renumbers.
-            let version = Document {
-                blocks: read_blocks(&self.side(second)),
-                ..Default::default()
-            };
-            let side = crate::markdown::export(&version, &Default::default()).text;
-            let mut lines = side
-                .lines()
-                .map(|line| {
-                    line.trim_start_matches(|c: char| {
-                        c.is_ascii_digit() || " \t.)-*+>#".contains(c)
-                    })
-                })
-                .filter(|line| !line.is_empty())
-                .peekable();
-            lines.peek().is_some() && !lines.all(|line| note.contains(line))
-        })
-    }
-
     /// Each outer pair's two versions, in the order of the file.
     pub fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
         let words = |r: &Range<usize>| self.raw.get(r.clone()).unwrap_or_default();

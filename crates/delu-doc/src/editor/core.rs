@@ -772,6 +772,7 @@ pub struct Core {
     undo: std::collections::VecDeque<std::sync::Arc<Snapshot>>,
     redo: Vec<std::sync::Arc<Snapshot>>,
     last_edit: Option<(EditKind, Instant, BlockId)>,
+    from_history: bool,
     pub dirty: bool,
     /// Bumped by every change to the document, including folding.
     pub generation: u64,
@@ -1037,6 +1038,7 @@ impl Core {
             undo: Default::default(),
             redo: vec![],
             last_edit: None,
+            from_history: false,
             dirty: false,
             generation: 0,
             paths: Default::default(),
@@ -1783,6 +1785,11 @@ impl Core {
         (self.caret_on_atomic() && self.is_clash(id)).then_some(id)
     }
 
+    /// Whether the last step that changed the document was an Undo or a Redo.
+    pub fn from_history(&self) -> bool {
+        self.from_history
+    }
+
     /// How many clashes the note holds: a delete that leaves fewer is said out loud.
     pub fn clash_count(&self) -> usize {
         let mut n = 0;
@@ -2031,6 +2038,7 @@ impl Core {
     /// one within 700 ms (the window slides).
     pub fn checkpoint(&mut self, kind: EditKind) {
         self.generation += 1;
+        self.from_history = false;
         let now = Instant::now();
         let block = self.sel.head.block;
         let coalesce = matches!(
@@ -2264,6 +2272,7 @@ impl Core {
             self.group.0 = Some(false);
         }
         self.generation += 1;
+        self.from_history = true;
         let mut doc = s.doc.clone();
         keep_outside_history(&self.doc, &mut doc);
         self.redo.push(std::sync::Arc::new(Snapshot::new(
@@ -2331,6 +2340,7 @@ impl Core {
             self.group.0 = Some(false);
         }
         self.generation += 1;
+        self.from_history = true;
         let mut doc = s.doc.clone();
         keep_outside_history(&self.doc, &mut doc);
         let back = Snapshot::new(

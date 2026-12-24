@@ -25,8 +25,6 @@ pub(crate) struct Clashes {
     at: Option<u64>,
     /// Each clash block's first pair among the note's: what the labels and the choices count by.
     places: HashMap<BlockId, usize>,
-    /// The clashes counted, to tell which an edit took and what was in them.
-    held: Vec<Clash>,
     drawn: RefCell<HashMap<BlockId, Rc<Drawn>>>,
 }
 
@@ -91,12 +89,9 @@ impl Editor {
         self.clashes.drawn.get_mut().clear();
         let places = &mut self.clashes.places;
         places.clear();
-        let held = &mut self.clashes.held;
-        held.clear();
         let mut next = 0;
         self.core.doc.for_each_block(|b| {
             if let BlockKind::Clash(clash) = &b.kind {
-                held.push(Clash::clone(clash));
                 places.insert(b.id, next);
                 next += clash.pair_count();
             }
@@ -173,33 +168,15 @@ impl Editor {
         true
     }
 
-    /// Says so when the last edit took both versions of a clash out of the note: they go on the
-    /// other devices too. A choice, its Redo and Undo leave one of them, and say nothing.
+    /// Says so when an edit took a clash out of the note: it goes on the other devices too. An
+    /// Undo or a Redo is no new act, and a choice replaces the note, which counts it afresh.
     pub(super) fn say_clash_deleted(&mut self, cx: &mut Context<Self>) {
-        let held = self.clashes.held.len();
+        let held = self.clashes.places.len();
         if held == 0 || self.core.clash_count() >= held {
             return;
         }
-        let mut here = Vec::new();
-        self.core.doc.for_each_block(|b| {
-            if let BlockKind::Clash(clash) = &b.kind {
-                here.push(clash.raw().to_string());
-            }
-        });
-        let mut note = None;
-        let lost = self.clashes.held.iter().any(|clash| {
-            match here.iter().position(|raw| *raw == clash.raw()) {
-                Some(at) => {
-                    here.swap_remove(at);
-                    false
-                }
-                None => clash.gone_from(note.get_or_insert_with(|| {
-                    delu_doc::markdown::export(&self.core.doc, &Default::default()).text
-                })),
-            }
-        });
         self.refresh_clashes();
-        if lost {
+        if !self.core.from_history() {
             self.undo_toast(
                 crate::settings::tr("两个版本都已删除", "Both versions deleted"),
                 cx,

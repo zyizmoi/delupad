@@ -1,3 +1,3 @@
 Fixed 0.2.0-beta.5
 
-**Writing under the title no longer breaks a property that two devices changed.** Both values stay as properties, instead of turning into words with markers round them.
+**A property that two devices changed stays that way.** Writing under the title, or taking in a change made outside Delupad, no longer turns its second value into words with markers round them.

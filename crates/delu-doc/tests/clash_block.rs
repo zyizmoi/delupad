@@ -568,35 +568,6 @@ fn a_later_merge_puts_no_line_above_a_propertys_clash() {
     );
 }
 
-/// What the app asks before it says "Both versions deleted": numbers, a word that stands
-/// elsewhere in the note, and one version that is a deletion.
-#[test]
-fn a_clash_taken_out_is_gone_whatever_its_words_are() {
-    for src in [
-        merged(
-            "Intro.\n\n10\n\nEnd.\n",
-            "Intro.\n\n12\n\nEnd.\n",
-            "Intro.\n\n15\n\nEnd.\n",
-        ),
-        merged(
-            "Yes it is.\n\nmaybe\n",
-            "Yes it is.\n\nYes\n",
-            "Yes it is.\n\nNo\n",
-        ),
-        around("The old words.", "", "The old words, rewritten at length."),
-    ] {
-        let mut core = Core::new(parse_file(&src, "Note", None));
-        let id = clash_id(&core);
-        let held = core.doc.blocks.iter().find(|b| b.id == id).cloned();
-        let Some(BlockKind::Clash(clash)) = held.map(|b| b.kind) else {
-            panic!("no clash at the top level: {src:?}");
-        };
-        core.delete_block(id);
-        let left = delu_doc::markdown::export(&core.doc, &Default::default()).text;
-        assert!(clash.gone_from(&left), "{src:?} left {left:?}");
-    }
-}
-
 #[test]
 fn copy_carries_both_versions_and_no_mark() {
     let doc = parse_file(&sentence(), "", None);

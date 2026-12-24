@@ -1947,18 +1947,28 @@ fn submerge_block(
 fn property_clashes(
     text: &mut String,
     head_open: &mut bool,
+    kept: &[&str],
     key_conflicts: Vec<KeyConflict>,
     layout: &NoteLayout<'_>,
-    body_breaks: usize,
+    body: &str,
 ) -> Vec<ConflictRegion> {
     let mut conflicts = Vec::new();
-    if key_conflicts.is_empty() {
+    if kept.is_empty() && key_conflicts.is_empty() {
         return conflicts;
     }
     let eol = head_eol(layout);
     text.push_str(eol.as_str());
     *head_open = false;
-    let total = key_conflicts.len();
+    // The pairs the sides came with stand first. A blank line separates property pairs from
+    // each other (B10 C03-07).
+    for (idx, pair) in kept.iter().enumerate() {
+        if idx > 0 {
+            text.push_str(eol.as_str());
+            text.push_str(eol.as_str());
+        }
+        text.push_str(pair);
+    }
+    let new = key_conflicts.len();
     for (
         idx,
         KeyConflict {
@@ -1969,6 +1979,10 @@ fn property_clashes(
         },
     ) in key_conflicts.into_iter().enumerate()
     {
+        if idx > 0 || !kept.is_empty() {
+            text.push_str(eol.as_str());
+            text.push_str(eol.as_str());
+        }
         let start = text.len();
         text.push_str(&clash_property(&theirs, eol.as_str()));
         conflicts.push(ConflictRegion {
@@ -1978,24 +1992,69 @@ fn property_clashes(
             theirs,
             range: start..text.len(),
         });
-        if idx + 1 < total {
-            // A blank line separates property pairs from each other (B10 C03-07).
-            text.push_str(eol.as_str());
-            text.push_str(eol.as_str());
-        } else {
-            // One blank line before the body: top up the body's own leading
-            // breaks instead of stacking more on them (L4).
-            for _ in 0..2usize.saturating_sub(body_breaks.min(2)) {
-                text.push_str(eol.as_str());
-            }
-        }
+    }
+    // One blank line before the body: top up the body's own leading breaks instead of stacking
+    // more on them (L4). With no words under them and no new pair, the last line only ends.
+    let wanted = if body.trim().is_empty() && new == 0 {
+        1
+    } else {
+        2
+    };
+    for _ in leading_ws(body).matches('\n').count().min(wanted)..wanted {
+        text.push_str(eol.as_str());
     }
     conflicts
 }
 
+/// The pairs standing under the front matter, each a property two devices changed (§3.6), are
+/// no lines of the body: no other side's lines may land above one. Takes them off the start of
+/// `parts`, which leaves the line break after the last where the front matter's was.
+fn take_property_pairs<'a>(parts: &mut Parts<'a>) -> Vec<&'a str> {
+    let src = parts.layout.bytes;
+    let text = src.get(parts.bom.len()..).unwrap_or_default();
+    let found: Vec<_> = find_clashes(text)
+        .into_iter()
+        .filter(|pair| crate::resolve::is_property_pair(text, pair))
+        .collect();
+    let Some(last) = found.last() else {
+        return Vec::new();
+    };
+    let mut taken = (parts.bom.len() + last.range.end).saturating_sub(parts.layout.body_start.0.0);
+    parts.segments.retain_mut(|segment| {
+        let cut = taken.min(segment.len());
+        taken -= cut;
+        let whole = *segment;
+        *segment = whole.get(cut..).unwrap_or_default();
+        !segment.is_empty()
+    });
+    found
+        .iter()
+        .filter_map(|pair| text.get(pair.range.clone()))
+        .collect()
+}
+
+/// The property pairs the merged note keeps: a side that settled one has taken it out, and one
+/// either side has that the base did not is new.
+fn kept_pairs<'a>(base: &[&str], ours: &[&'a str], theirs: &[&'a str]) -> Vec<&'a str> {
+    ours.iter()
+        .filter(|pair| theirs.contains(pair) || !base.contains(pair))
+        .chain(
+            theirs
+                .iter()
+                .filter(|pair| !ours.contains(pair) && !base.contains(pair)),
+        )
+        .copied()
+        .collect()
+}
+
 fn merge_same_eol(base: &str, ours: &str, theirs: &str, names: (&str, &str)) -> MergeOutcome {
     let (lb, lo, lt) = (locate(base), locate(ours), locate(theirs));
-    let (pb, po, pt) = (split(&lb), split(&lo), split(&lt));
+    let (mut pb, mut po, mut pt) = (split(&lb), split(&lo), split(&lt));
+    let kept = kept_pairs(
+        &take_property_pairs(&mut pb),
+        &take_property_pairs(&mut po),
+        &take_property_pairs(&mut pt),
+    );
     let (head, key_conflicts) =
         frontmatter::merge(pb.fm, pb.layout, po.fm, po.layout, pt.fm, pt.layout);
     // The BOM is not part of the frontmatter range or the rebuilt head; follow ours.
@@ -2033,13 +2092,13 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str, names: (&str, &str)) -> 
         body_eol,
         &|b, o, t| submerge_block(b, o, t, names, body_eol),
     );
-    let body_breaks = leading_ws(&body).matches('\n').count();
     let mut conflicts = property_clashes(
         &mut text,
         &mut head_open,
+        &kept,
         key_conflicts,
         po.layout,
-        body_breaks,
+        &body,
     );
     if head_open && !body.is_empty() && !body.starts_with(['\n', '\r']) {
         text.push_str(after_head_eol);
