@@ -2,6 +2,7 @@
 //   node flows.mjs [flow|all] [runs] [check-to-break]     flow: newnote menu resize drag firstrun disk
 //   outside clipboard trash
 import { Session, sleep, changed, decode } from './lib.mjs';
+import { check, summary } from './shared.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync, existsSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -41,16 +42,6 @@ let home; // this run's copy of the library
 
 const read = (name) => (existsSync(home + '/' + name) ? readFileSync(home + '/' + name, 'utf8') : null);
 
-/** Polls until `probe` returns true. The failure names the check and what was seen instead. */
-async function check(name, probe, ms = 6000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const seen = await probe();
-    if (seen === true) return;
-    if (Date.now() > end) throw new Error('check ' + name + ': saw ' + JSON.stringify(seen));
-    await sleep(150);
-  }
-}
 const saved = (name, want) => () => read(name) === want || read(name);
 
 async function launch() {
@@ -393,9 +384,7 @@ for (const flow of which === 'all' ? Object.keys(FLOWS) : [which]) {
     if (error) misses.push('run ' + n + ': ' + error.replaceAll('\n', ' '));
   }
   // One line per flow; every run is in results.jsonl.
-  const median = times.sort((a, b) => a - b)[Math.floor(times.length / 2)];
-  console.log([misses.length ? 'FAIL' : 'ok  ', flow.padEnd(9), times.length - misses.length + '/' + times.length,
-    Math.round(median) + ' s', ...misses].join('  '));
+  console.log(summary(flow, times, misses));
   failed += misses.length;
 }
 await s.end();
