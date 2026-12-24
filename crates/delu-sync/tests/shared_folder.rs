@@ -461,10 +461,12 @@ fn a_conflict_is_remembered_until_ours_is_sent() {
 #[test]
 fn a_copy_never_takes_a_name_that_exists() {
     let mut w = picked(&[A]);
-    for _ in 0..3 {
+    for round in 0..3 {
         w.act(Act::Theirs(A));
         w.act(Act::Save(A));
         w.rescan(None, &[]);
+        // Each conflict of the day has a copy of its own.
+        assert_eq!(w.mirror.as_ref().map(Files::len), Some(round + 2));
         w.act(Act::Save(A));
         w.write_back(None, &[]);
         assert_eq!(w.lost(), [0u32; 0]);
