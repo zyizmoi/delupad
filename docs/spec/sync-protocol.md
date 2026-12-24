@@ -106,6 +106,8 @@ The merge reports where each pair is (byte range in the merged text), the base a
 
 An addition that stands whole in a version of a new pair right beside it goes into a version of that pair. Two whole notes with no base share their start and end up to the first difference, a title too. Text files that are not notes share lines at the start and end only. Two people who write the very same paragraph at one place get it once: the texts cannot be told apart, and no word is lost.
 
+**A line the note repeats.** Text is compared by what it says, so repeats of a line cannot be told apart. Where the note already holds a line and both sides change the text around its repeats (an empty "- [ ]", a "---", or the same short line typed again), the merge may tie them differently on each side and write one repeat fewer than the side that has most. At least one always stands, so no word is gone, and a line the note did not have stands as often as the side that typed it most. Telling repeats apart would need an id on every line, which a plain Markdown file does not have.
+
 **The one double a restore may leave.** The server goes back to a backup, a device had synced text that the backup does not have, and it has since typed text of its own that no other device has yet. If another device merges first, it sends only its merge, so the version both had is not on the server as a base, and the lost text can stand twice in the note. Nothing is lost, and the person can delete the second one. No other text may stand twice after a restore.
 
 **Old callouts.** Earlier versions marked a clash with a `> [!conflict]` callout and kept a conflict copy beside the note. Delupad still reads and clears those callouts, and new merges never write one.

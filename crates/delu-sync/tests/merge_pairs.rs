@@ -1399,10 +1399,13 @@ proptest! {
         }
     }
 
-    /// Without pairs, a line stands in the merge at least as often as on the
-    /// side that has it most: what a person typed twice is not made one.
+    /// Without pairs, a line the note did not have stands in the merge at least
+    /// as often as on the side that has it most: what a person typed twice is
+    /// not made one. Of a line the note had already, one repeat can be missing
+    /// (§3 "A line the note repeats"), but never all of them: see the test
+    /// above.
     #[test]
-    fn a_line_stands_as_often_as_a_side_typed_it(
+    fn a_new_line_stands_as_often_as_a_side_typed_it(
         base in prop::collection::vec(prop::sample::select(&SAID[..]), 0..4),
         ours in prop::collection::vec((0..8_usize, prop::sample::select(&SAID[..])), 1..5),
         theirs in prop::collection::vec((0..8_usize, prop::sample::select(&SAID[..])), 1..5),
@@ -1419,7 +1422,7 @@ proptest! {
         let out = merge_markdown(&before, &ours, &theirs, NAMES).text;
         let times = |text: &str, line: &str| text.lines().filter(|l| *l == line).count();
         for side in [&ours, &theirs] {
-            for line in side.lines().filter(|l| !l.is_empty()) {
+            for line in side.lines().filter(|l| !l.is_empty() && times(&before, l) == 0) {
                 prop_assert!(
                     times(&out, line) >= times(side, line),
                     "{:?} stands less often\n--- ours\n{}\n--- theirs\n{}\n--- merged\n{}",
