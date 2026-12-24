@@ -458,15 +458,15 @@ fn clash_fixture_with<'a>(
 }
 
 /// Leaves the History preview the two-version fixtures end in: live
-/// document restored, drawer closed, editor uncovered.
+/// document restored, drawer closed, editor uncovered. Through the app's own close, which also
+/// tells the editor that Esc is no longer the drawer's.
 fn leave_fixture_preview(
     ws: &gpui::Entity<crate::app::Workspace>,
     cx: &mut gpui::VisualTestContext,
 ) {
     cx.update(|_, cx| {
         ws.update(cx, |w, cx| {
-            w.exit_preview(cx);
-            w.history = None;
+            w.close_history(cx);
         });
     });
 }
