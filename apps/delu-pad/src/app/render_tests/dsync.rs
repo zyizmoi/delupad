@@ -3299,20 +3299,20 @@ mod restored_server {
             for (name, text) in files.iter().take(6) {
                 std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
             }
+            std::fs::write(dir.join("Only second.md"), "new here\n").expect("note");
+            // By the key the add gives back: the list may spell the path another way.
             let first = app.ws.update(app.cx, |w, _| {
-                w.store.add_folder(&dir).expect("added");
+                let key = w.store.add_folder(&dir).expect("added");
                 w.entries.set(w.store.list());
-                let top = w.store.top_folders();
-                let top = top
-                    .iter()
-                    .find(|t| w.store.top_path(&t.0).as_deref() == Some(dir.as_path()));
-                let top = top.expect("folder").0.clone();
-                let note = w.entries.iter().find(|e| e.top == top);
+                let note = w.entries.iter().find(|e| e.top == key);
                 note.expect("listed").id.clone()
             });
             app.ws
                 .update_in(app.cx, |w, window, cx| w.open(&first, window, cx));
             app.cx.run_until_parked();
+            let second = app.ws.read_with(app.cx, |w, _| w.sync_library_root());
+            let second = second.expect("a second library");
+            assert_ne!(second, app.root, "the folder did not change");
             open_page(&app.ws, app.cx, "sync", false);
 
             app.press("delu-recover-open");
@@ -3328,11 +3328,17 @@ mod restored_server {
             app.cx.run_until_parked();
             assert_eq!(
                 crate::delu_sync::prefs::get().delu_root,
-                dir.to_string_lossy(),
+                second.to_string_lossy(),
                 "sync did not move to the second folder"
             );
 
             other_round(&app);
+            // The second folder's round did reach the server.
+            let new = VaultPath::new("Only second.md").expect("path");
+            assert!(
+                block_on(other_notes.read(&new)).is_ok(),
+                "nothing was sent from the second folder"
+            );
             let gone: Vec<&str> = files
                 .iter()
                 .filter(|(name, _)| {
