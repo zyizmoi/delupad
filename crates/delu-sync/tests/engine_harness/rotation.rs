@@ -1187,8 +1187,9 @@ proptest! {
             for (path, text) in w.library(d) {
                 let once: Vec<&str> =
                     text.lines().filter(|line| !may_double.contains(*line)).collect();
+                let once = once.join("\n");
                 prop_assert_eq!(
-                    doubled(&once.join("\n")), None,
+                    doubled(&once), None,
                     "{}: {} holds a line twice: {}", d, path, text
                 );
             }
