@@ -722,6 +722,23 @@ fn a_copy_of_the_folder_never_reaches_the_link(cx: &mut TestAppContext) {
     );
 }
 
+/// A note that was never shared shows no link, though a note of the same id in another folder
+/// has one.
+#[gpui::test]
+fn a_namesake_never_shows_the_other_notes_link(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    rig.make(cx);
+    let (_, [_, namesake]) = rig.second_folder(cx, "Other words.\n");
+    rig.ws
+        .update_in(cx, |w, window, cx| w.open_entry(&namesake, window, cx));
+    cx.run_until_parked();
+    assert!(
+        !rig.ws.update(cx, |w, cx| w.share_marked(namesake.id(), cx)),
+        "the other folder's link shows on this note"
+    );
+}
+
 #[gpui::test]
 fn deleting_a_copy_of_a_linked_note_keeps_its_link(cx: &mut TestAppContext) {
     let _leaks = crate::leak_check::watch(&["the-publish-password"]);
