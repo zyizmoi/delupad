@@ -1060,6 +1060,10 @@ impl Store {
         match written {
             Ok(()) => {
                 gate.wrote(ticket);
+                // A rewrite of our own newest text is ours too.
+                if gate.last_written_is(&text) {
+                    gate.note_written(plan.out.clone());
+                }
                 job.ledgered.remove(k);
                 if self.is_markdown(k)
                     && let Some(e) = LineEdits::between(&text, &plan.out)

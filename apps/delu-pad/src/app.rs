@@ -3436,6 +3436,7 @@ impl Workspace {
                 EditorEvent::MarginSelect(None) => this.reader_select(None, window, cx),
                 EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
                 EditorEvent::Info(info) => this.set_info_row(*info, cx),
+                EditorEvent::Owed => this.schedule_save(window, cx),
                 EditorEvent::Composed => {
                     this.retry_arrival(Some(window.window_handle().window_id()), cx)
                 }

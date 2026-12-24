@@ -151,6 +151,9 @@ pub enum EditorEvent {
     Save,
     /// A composition may have just ended: a change waiting for it can land.
     Composed,
+    /// A change from elsewhere left the note holding words of the writer's that its file does
+    /// not: they are to be saved.
+    Owed,
     /// A `---` typed in a Markdown note became a divider: it may close front matter.
     DividerTyped,
     /// Toolbar 更多 → 文档库内搜索: the search dialog with this query.

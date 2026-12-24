@@ -3429,6 +3429,41 @@ mod restored_server {
             assert_eq!(prefs::get().delu_root, app.root.to_string_lossy());
         }
 
+        /// A round begins by saving what is typed. Where the file has changed meanwhile and a word
+        /// is being composed, that save waits as every other does.
+        #[gpui::test]
+        fn a_round_does_not_cut_a_composition(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.ws.update_in(app.cx, |w, window, cx| {
+                let note = w.entries.iter().find(|e| e.meta.rel == "Plan.md");
+                let id = note.expect("listed").id.clone();
+                w.open(&id, window, cx);
+                let editor = w.editor.clone().expect("open");
+                editor.update(cx, |e, cx| {
+                    let last = e.core.doc.blocks.last().expect("a line").id;
+                    e.core.caret_to_end_of(last);
+                    gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                        e, None, " ni", None, window, cx,
+                    );
+                });
+            });
+            app.cx.run_until_parked();
+            let theirs = "# Plan\n\nOther words.\n";
+            app.write("Plan.md", theirs);
+            app.sync();
+            let held = std::fs::read_to_string(app.root.join("Plan.md")).expect("read");
+            assert_eq!(held, theirs, "nothing is written while it waits");
+            app.ws.read_with(app.cx, |w, cx| {
+                let e = w.editor.as_ref().expect("open").read(cx);
+                let shown = e.core.doc.plain_text();
+                assert!(shown.contains("Words. ni"), "{shown}");
+                assert!(!shown.contains("Other words."), "{shown}");
+            });
+        }
+
         /// A round's end, and what it found, belong to the copy it ran for.
         #[gpui::test]
         fn review_a_late_round_leaves_the_next_copy_alone(cx: &mut TestAppContext) {

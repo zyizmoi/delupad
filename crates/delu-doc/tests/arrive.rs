@@ -450,6 +450,128 @@ fn a_change_left_waiting_is_never_written_over() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A library of the notes `files`, the first of them open in an editor.
+fn open_first(name: &str, files: &[(&str, &str)]) -> (std::path::PathBuf, Store, String, Document) {
+    let dir = delu_doc::test_dir::test_dir(name);
+    for (file, body) in files {
+        std::fs::write(dir.join(file), body).expect("note");
+    }
+    let mut store = Store::open_at(dir.clone()).expect("library");
+    let id = store
+        .list()
+        .into_iter()
+        .find(|e| e.meta.rel == files[0].0)
+        .expect("listed")
+        .id;
+    let doc = store.load_for_edit(&id, false).expect("opened");
+    (dir, store, id, doc)
+}
+
+/// Renaming a linked note rewrites the link in the open one. A change that waits is in that file
+/// too: the next save still finds it.
+#[test]
+fn a_waiting_change_survives_a_link_rewritten_by_a_rename() {
+    let files = [
+        ("Note.md", "See [the plan](Plan.md).\n"),
+        ("Plan.md", "Plan.\n"),
+    ];
+    let (dir, mut store, id, mine) = open_first("delu-arrive-relink", &files);
+    std::fs::write(
+        dir.join("Note.md"),
+        "See [the plan](Plan.md).\n\nFrom the phone.\n",
+    )
+    .expect("another device");
+    assert!(
+        store
+            .refresh_external_if(&id, |_| false)
+            .expect("read")
+            .is_none()
+    );
+    let plan = store
+        .list()
+        .into_iter()
+        .find(|e| e.meta.rel == "Plan.md")
+        .expect("listed")
+        .id;
+    store.rename(&plan, "Route").expect("renamed");
+    let held = std::fs::read_to_string(dir.join("Note.md")).expect("read");
+    assert!(held.contains("Route.md"), "the link is rewritten: {held:?}");
+
+    let saved = store.save_editor(&id, &mine);
+    let held = std::fs::read_to_string(dir.join("Note.md")).expect("read");
+    assert!(held.contains("From the phone."), "{saved:?}: {held:?}");
+    assert!(saved.is_err(), "the merge takes it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A merge whose write fails leaves the baseline where it was, so the next save does not write
+/// over the change the merge was for.
+#[cfg(unix)]
+#[test]
+fn a_merge_that_cannot_be_written_leaves_the_change_to_be_found() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (dir, mut store, id, mine) = open_first("delu-arrive-merge", &[("Note.md", "Mine.\n")]);
+    let path = dir.join("Note.md");
+    let disk = "Mine.\n\nFrom the phone.\n";
+    std::fs::write(&path, disk).expect("another device");
+    let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m));
+    mode(0o555).expect("read only");
+    let merged = store.adopt_merged(&id, "Mine, merged.\n\nFrom the phone.\n", disk);
+    mode(0o755).expect("writable");
+    assert!(merged.is_err(), "nothing can be written there");
+
+    let saved = store.save_editor(&id, &mine);
+    assert!(saved.is_err(), "{saved:?}");
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), disk);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two changes one after the other: the caret is at its words after both.
+#[test]
+fn two_changes_in_a_row_keep_you_at_your_words() {
+    let mut core = Core::new(note("We took the ferry.\n"));
+    core.sel = Selection::caret(at(&core, "We took |the ferry."));
+    for body in [
+        "Zero.\n\nWe took the ferry.\n",
+        "Zero.\n\nThen we took the old ferry.\n",
+    ] {
+        core.arrive(&Arrival::between(&core.doc, note(body)));
+    }
+    core.insert_text("§");
+    assert!(
+        bytes(&core.doc).contains("Then we took §the old ferry."),
+        "{:?}",
+        bytes(&core.doc)
+    );
+}
+
+/// The empty line made with Enter is not in the file, so no reading of the file has it. It stays
+/// with the caret in it, whatever arrives around it, and stays once however often.
+#[test]
+fn an_empty_line_at_the_end_stays_after_the_line_it_followed() {
+    let mut core = Core::new(note("One.\n\nHello.\n"));
+    core.sel = Selection::caret(at(&core, "Hello.|"));
+    core.enter();
+    let new_line = core.sel.head.block;
+    // The last is what another program makes of the file once the line is saved in it.
+    for (body, owed) in [
+        ("Zero.\n\nOne.\n\nHello.\n", false),
+        ("Zero.\n\nOne.\n\nHello.\n", false),
+        ("Zero.\n\nOne.\n\nHello there.\n\nFrom the phone.\n", true),
+        ("Hello there.\n\n&nbsp;\n\nFrom the phone.\n", false),
+    ] {
+        let arrival = Arrival::between(&core.doc, note(body));
+        assert_eq!(arrival.owes_save(), owed, "{body:?}");
+        core.arrive(&arrival);
+        assert_eq!(core.sel.head.block, new_line, "{body:?}");
+    }
+    core.insert_text("Next");
+    assert_eq!(
+        bytes(&core.doc),
+        "Hello there.\n\nNext\n\nFrom the phone.\n"
+    );
+}
+
 const WORDS: [&str; 12] = [
     "the", "a", "maps", "ferry", "we", "took", "old", "I", "cat.", "and,", "東京", "é",
 ];

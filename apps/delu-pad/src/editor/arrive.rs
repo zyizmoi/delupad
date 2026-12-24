@@ -11,7 +11,7 @@ use gpui::*;
 use super::core::TITLE;
 use super::emoji_picker::EmojiTarget;
 use super::render::Reveal;
-use super::view::{Editor, Menu};
+use super::view::{Editor, EditorEvent, Menu};
 use crate::model::*;
 
 /// A change to the paragraph being written waits until the last key is this old.
@@ -166,7 +166,7 @@ impl Editor {
             && let Some(field) = self.caption_field(id)
             && let Some((_, text)) = self.core.block(id).and_then(super::caption::caption_text)
         {
-            field.update(cx, |f, cx| f.take_text(&text, cx));
+            field.update(cx, |f, cx| f.follow_text(&text, cx));
         }
         self.cat_generation = None;
         self.struct_key = None;
@@ -180,6 +180,11 @@ impl Editor {
         self.keep_rows = rows;
         self.reveal = line.map(|y| (Reveal::Stay(f32::from(y)), 0));
         self.autoscroll = false;
+        // Not `Changed`: every window showing the note takes the arrival itself, so none is copied
+        // over another.
+        if arrival.owes_save() {
+            cx.emit(EditorEvent::Owed);
+        }
         cx.notify();
     }
 

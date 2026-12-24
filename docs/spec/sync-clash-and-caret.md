@@ -150,6 +150,8 @@ On the screen yours comes first, whatever the order in the file. If not known, t
 
 ### 2.6 Undo
 
+Until slice 4 is built, a change that arrives empties Undo and Redo: nothing can take the other side's words out, and your own earlier typing cannot be undone either. A picture's caption being typed in keeps its own steps. From slice 4:
+
 - Undo steps through your own edits, before and after the arrival, and leaves the other device's words alone. So does redo.
 - Where your edit and the other device's touched the same words, the other device's stay, and that step does nothing. Steps that do nothing are removed, so Undo never seems dead.
 - Undo does not unmake a clash. Undo after settling one does bring it back.
@@ -225,6 +227,10 @@ impl Core {
     pub fn arrive(&mut self, a: &Arrival);
 }
 ```
+
+Empty lines at the end of a note are not in its file, so no reading of the file has them. They are the writer's and stay after the line they followed.
+
+A write Delupad makes beside an open note (the `delu-id` line, links after a rename, a save through a nested folder) moves the save baseline only over a text the open note holds, so a change that waits is still found by the next save.
 
 The editor takes the arrived document whole, with the live ids on the blocks that are the same ones. It does not rebuild it from a list of operations: what it then holds is what arrived whatever the comparison makes of it, and the comparison only decides ids and places.
 

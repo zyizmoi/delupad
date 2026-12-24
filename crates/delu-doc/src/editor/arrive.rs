@@ -17,7 +17,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::model::{Block, BlockId, BlockKind, Document, Table};
+use crate::model::{Block, BlockId, BlockKind, Document, RichText, Table};
 
 use super::core::{Pos, TITLE};
 
@@ -50,6 +50,7 @@ pub struct Arrival {
     doc: Document,
     /// The blocks that are not as they were: changed or gone.
     moved: HashMap<BlockId, Moved>,
+    owes_save: bool,
 }
 
 /// Where the positions of one changed block go.
@@ -84,10 +85,20 @@ impl Span {
 }
 
 impl Arrival {
-    /// The change from `live` to `new`. What the file does not keep (which blocks are folded)
-    /// stays as `live` has it.
+    /// The change from `live` to `new`. What the file does not keep (which blocks are folded,
+    /// the empty lines at the end) stays as `live` has it.
     pub fn between(live: &Document, mut new: Document) -> Arrival {
-        let old = leaves(live);
+        let mut old = leaves(live);
+        // Empty lines at the end are not in the file, so no reading of it has them. They are the
+        // writer's (Enter, and then a change from elsewhere): they are not compared, and stay
+        // after the line they followed.
+        let (ours, theirs) = (empty_end(&live.blocks), empty_end(&new.blocks));
+        let kept_end = (ours > theirs && ours < live.blocks.len()).then(|| {
+            let (body, end) = live.blocks.split_at(live.blocks.len() - ours);
+            old.truncate(old.len() - end.iter().map(leaf_count).sum::<usize>());
+            new.blocks.truncate(new.blocks.len() - theirs);
+            (body, end)
+        });
         let pairing = Pairing::of(&old, &leaves(&new));
         let moved = {
             let next = leaves(&new);
@@ -101,7 +112,31 @@ impl Arrival {
         // The title is the first leaf and has no block.
         let mut at = 1;
         give_ids(&mut new.blocks, &keep, &mut at);
-        Arrival { doc: new, moved }
+        let mut owes_save = false;
+        if let Some((body, end)) = kept_end {
+            // The top-level block that now holds the line they followed.
+            let followed = body.last().and_then(|line| {
+                let ids = new.blocks.iter();
+                ids.enumerate()
+                    .find(|(_, b)| b.id == line.id)
+                    .map(|(i, _)| i + 1)
+            });
+            let at = followed.unwrap_or(new.blocks.len());
+            owes_save = at < new.blocks.len();
+            new.blocks.splice(at..at, end.iter().cloned());
+        }
+        Arrival {
+            doc: new,
+            moved,
+            owes_save,
+        }
+    }
+
+    /// Whether the note as it is to stand holds more than was read, and more than the file keeps
+    /// by leaving it alone: empty lines of the writer's that now have words after them. They are to
+    /// be saved, or the next reading takes them for removed.
+    pub fn owes_save(&self) -> bool {
+        self.owes_save
     }
 
     /// The note as it is to stand.
@@ -160,6 +195,41 @@ impl Arrival {
     }
 }
 
+/// Where a place in `old`, a text on its own (a picture's caption being typed), is in `new`: the
+/// same way a place in a paragraph goes with its words.
+///
+/// ```
+/// use delu_doc::editor::arrive::{Side, map_in_text};
+///
+/// let at = map_in_text("a dog", "a small dog", "a ".len(), Side::Right);
+/// assert_eq!(at, "a small ".len());
+/// ```
+pub fn map_in_text(old: &str, new: &str, offset: usize, side: Side) -> usize {
+    let note = |text: &str| Document {
+        blocks: vec![Block::new(BlockKind::Text, RichText::plain(text))],
+        ..Document::default()
+    };
+    let live = note(old);
+    let id = live.blocks[0].id;
+    let to = Arrival::between(&live, note(new)).map(Pos::new(id, offset), side);
+    if to.block == id {
+        to.offset
+    } else {
+        offset.min(new.len())
+    }
+}
+
+/// An empty paragraph with nothing in or under it: at the end of a note, the file does not keep
+/// it ([`write_file_with`](crate::markdown::write_file_with)).
+fn empty_line(b: &Block) -> bool {
+    matches!(b.kind, BlockKind::Text) && b.text.text.is_empty() && b.children.iter().all(empty_line)
+}
+
+/// How many empty lines `blocks` ends with.
+fn empty_end(blocks: &[Block]) -> usize {
+    blocks.iter().rev().take_while(|b| empty_line(b)).count()
+}
+
 /// A block, or the title, as the comparison sees it.
 struct Leaf<'a> {
     id: BlockId,
@@ -207,6 +277,21 @@ fn leaves(doc: &Document) -> Vec<Leaf<'_>> {
     }];
     walk(&doc.blocks, &mut out);
     out
+}
+
+/// How many leaves `b` is in [`leaves`].
+fn leaf_count(b: &Block) -> usize {
+    let cells = match &b.kind {
+        BlockKind::Table(t) => t
+            .rows
+            .iter()
+            .flatten()
+            .flat_map(|c| &c.blocks)
+            .map(leaf_count)
+            .sum(),
+        _ => 0,
+    };
+    1 + b.children.iter().map(leaf_count).sum::<usize>() + cells
 }
 
 /// Gives the blocks of `blocks`, walked as [`leaves`] walks them, the ids they had.
@@ -322,7 +407,7 @@ impl Pairing {
             .filter_map(|l| l.block)
             .map(&mut number)
             .collect();
-        let ops = capture_diff_slices(Algorithm::Patience, &a, &b);
+        let ops = equal_runs(&a, &b, seen.len());
         for op in &ops {
             if let DiffOp::Equal {
                 old_index,
@@ -411,6 +496,8 @@ impl Pairing {
             }
         }
         // As many blocks left on each side, sharing no word: written over where they stand.
+        let with_words: (HashSet<usize>, HashSet<usize>) =
+            pieces.iter().map(|p| (p.old, p.new)).unzip();
         for atomic in [false, true] {
             let left: Vec<usize> = olds
                 .iter()
@@ -418,7 +505,7 @@ impl Pairing {
                 .filter(|&i| {
                     old[i].atomic == atomic
                         && self.old_new[i].is_none()
-                        && !pieces.iter().any(|p| p.old == i)
+                        && !with_words.0.contains(&i)
                 })
                 .collect();
             let right: Vec<usize> = news
@@ -427,7 +514,7 @@ impl Pairing {
                 .filter(|&j| {
                     new[j].atomic == atomic
                         && self.new_old[j].is_none()
-                        && !pieces.iter().any(|p| p.new == j)
+                        && !with_words.1.contains(&j)
                 })
                 .collect();
             if left.len() == right.len() {
@@ -442,11 +529,13 @@ impl Pairing {
     /// A block that moved and changed at once is in no stretch with what it became: the ones
     /// still unmatched are paired where most of the words are the same.
     fn moved_and_changed(&mut self, old: &[Leaf<'_>], new: &[Leaf<'_>]) {
+        let with_words: (HashSet<usize>, HashSet<usize>) =
+            self.pieces.iter().map(|p| (p.old, p.new)).unzip();
         let olds: Vec<usize> = (1..old.len())
-            .filter(|&i| self.old_new[i].is_none() && !self.pieces.iter().any(|p| p.old == i))
+            .filter(|&i| self.old_new[i].is_none() && !with_words.0.contains(&i))
             .collect();
         let news: Vec<usize> = (1..new.len())
-            .filter(|&j| self.new_old[j].is_none() && !self.pieces.iter().any(|p| p.new == j))
+            .filter(|&j| self.new_old[j].is_none() && !with_words.1.contains(&j))
             .collect();
         if olds.len().saturating_mul(news.len()) > MOVED_AND_CHANGED {
             return;
@@ -718,6 +807,39 @@ fn common_end(a: &str, b: &str) -> usize {
         .take_while(|(a, b)| a == b)
         .map(|(a, _)| a.len())
         .sum()
+}
+
+/// The items of `a` and `b` (numbers below `kinds`) that are the same, in order. An item with no
+/// equal on the other side is left out of the comparison first, as GNU diff does: a comparison
+/// costs the square of what differs, which is the whole note when another program rewrote it.
+fn equal_runs(a: &[usize], b: &[usize], kinds: usize) -> Vec<DiffOp> {
+    let mut sides = vec![0u8; kinds];
+    a.iter().for_each(|&n| sides[n] |= 1);
+    b.iter().for_each(|&n| sides[n] |= 2);
+    let common = |v: &[usize]| -> (Vec<usize>, Vec<usize>) {
+        v.iter()
+            .copied()
+            .enumerate()
+            .filter(|&(_, n)| sides[n] == 3)
+            .unzip()
+    };
+    let ((a_at, a), (b_at, b)) = (common(a), common(b));
+    let mut out = Vec::new();
+    for op in capture_diff_slices(Algorithm::Patience, &a, &b) {
+        if let DiffOp::Equal {
+            old_index,
+            new_index,
+            len,
+        } = op
+        {
+            out.extend((0..len).map(|k| DiffOp::Equal {
+                old_index: a_at[old_index + k],
+                new_index: b_at[new_index + k],
+                len: 1,
+            }));
+        }
+    }
+    out
 }
 
 /// What differs between two lists, as (old, new) ranges: what lies between the runs `ops` calls

@@ -313,3 +313,108 @@ async fn two_windows_get_the_same_block_ids(cx: &mut TestAppContext) {
     assert!(one.contains(&kept), "the caret's paragraph keeps its id");
     assert_eq!(here(&a, cx), "Second |line.");
 }
+
+/// A second change while the first waits: both are there once the writer pauses.
+#[gpui::test]
+fn two_changes_in_a_row_land_together(cx: &mut TestAppContext) {
+    let (ws, cx, _, path) = open(cx, "Intro.\n\nWe took the ferry.\n");
+    caret(&ws, cx, "We took the ferry", ".");
+    type_in(&ws, cx, " home");
+    ws.update(cx, |w, cx| assert!(w.flush(cx)));
+    outside(&path, "We took", "Then we took");
+    look(&ws, cx);
+    outside(&path, "Intro.", "A new intro.");
+    look(&ws, cx);
+    pass(cx, 1500);
+    assert_eq!(here(&ws, cx), "Then we took the ferry home|.");
+    assert!(words(&ws, cx).contains("A new intro."));
+    // And one more, with nothing typed since.
+    outside(&path, "Then we took", "At last we took");
+    look(&ws, cx);
+    assert_eq!(here(&ws, cx), "At last we took the ferry home|.");
+}
+
+/// The file changes while a save of this note is still being written off the window's thread:
+/// neither side's words are lost.
+#[gpui::test]
+fn a_change_during_a_save_still_being_written_loses_nothing(cx: &mut TestAppContext) {
+    let (ws, cx, _, path) = open(cx, "Intro.\n\nWe took the ferry.\n");
+    caret(&ws, cx, "We took the ferry", ".");
+    type_in(&ws, cx, " home");
+    ws.update(cx, |w, cx| {
+        w.autosave(cx);
+        assert!(w.autosave.is_some(), "the save is on its way");
+    });
+    outside(&path, "Intro.", "A new intro.");
+    ws.update_in(cx, |w, window, cx| {
+        let on = window.window_handle().window_id();
+        w.refresh_external(Some(on), cx);
+    });
+    cx.run_until_parked();
+    type_in(&ws, cx, " late");
+    for _ in 0..5 {
+        pass(cx, 1000);
+    }
+    look(&ws, cx);
+    ws.update(cx, |w, cx| assert!(w.flush(cx)));
+    let landed = read(&path);
+    let shown = words(&ws, cx);
+    for part in ["A new intro.", "We took the ferry home late."] {
+        assert!(landed.contains(part), "{part:?} in the file: {landed}");
+        assert!(shown.contains(part), "{part:?} on screen: {shown}");
+    }
+}
+
+/// Words another program puts after an empty line made with Enter leave that line in the middle
+/// of the note: it is saved, so the next change finds it.
+#[gpui::test]
+fn an_empty_line_with_new_words_after_it_is_still_there_after_the_next_change(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx, _, path) = open(cx, "Hello.\n");
+    caret(&ws, cx, "Hello.", "");
+    type_in(&ws, cx, "\n");
+    ws.update(cx, |w, cx| assert!(w.flush(cx)));
+    outside(&path, "Hello.", "Hello.\n\nFrom the phone.");
+    look(&ws, cx);
+    pass(cx, 1500);
+    for _ in 0..5 {
+        pass(cx, 1000);
+    }
+    outside(&path, "From the phone.", "Still from the phone.");
+    look(&ws, cx);
+    pass(cx, 1500);
+    type_in(&ws, cx, "Next");
+    assert_eq!(here(&ws, cx), "Next|");
+    assert!(words(&ws, cx).contains("Still from the phone."));
+}
+
+/// Undo in a caption takes out what was typed in it, never the words that arrived.
+#[gpui::test]
+fn undo_in_a_caption_keeps_the_words_that_arrived(cx: &mut TestAppContext) {
+    let (ws, cx, _, path) = open(cx, "![a dog on the beach](a.png)\n");
+    let image: BlockId = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("editor").read(cx);
+        e.core.doc.blocks[0].id
+    });
+    let editor = ws.read_with(cx, |w, _| w.editor.clone().expect("open"));
+    editor.update_in(cx, |e, window, cx| {
+        e.test_focus_caption(image, window, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_input("!");
+    ws.update(cx, |w, cx| assert!(w.flush(cx)));
+    outside(&path, "a dog", "a small dog");
+    look(&ws, cx);
+    pass(cx, 1500);
+    draw(cx, &ws, (1360., 900.));
+    cx.dispatch_action(crate::input::Undo);
+    let caption = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("editor").read(cx);
+        e.core.block(image).and_then(|b| match &b.kind {
+            delu_doc::model::BlockKind::Image { caption, .. } => caption.clone(),
+            _ => None,
+        })
+    });
+    assert_eq!(caption.as_deref(), Some("a small dog on the beach"));
+}

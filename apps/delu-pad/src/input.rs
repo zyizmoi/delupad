@@ -5,6 +5,7 @@ use crate::editor::core::{next_word, prev_word, word_holding};
 use crate::editor::text::{RichTextElement, SharedLayoutCache, TextSpec};
 use crate::model::{Align, BlockId, RichText};
 use crate::theme::Theme;
+use delu_doc::editor::arrive::{Side, map_in_text};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::ops::Range;
@@ -268,6 +269,66 @@ impl History {
         self.typing_at = None;
         Some(to)
     }
+
+    /// The text was `was` and is `now`, changed elsewhere: the same change is made in every step,
+    /// so going back through them takes out only what was typed here. A step whose own change
+    /// meets that one goes, with those behind it.
+    fn rebase(&mut self, was: &str, now: &str) {
+        let theirs = replaced(was, now);
+        for steps in [&mut self.undo, &mut self.redo] {
+            // The next one to be taken is last.
+            let mut from = steps.len();
+            for step in steps.iter_mut().rev() {
+                let Some(text) = both(was, replaced(was, &step.text), theirs.clone()) else {
+                    break;
+                };
+                let at = |i| map_in_text(&step.text, &text, i, Side::Left);
+                step.sel = at(step.sel.start)..at(step.sel.end);
+                step.text = text;
+                from -= 1;
+            }
+            steps.drain(..from);
+        }
+        self.typing_at = None;
+    }
+}
+
+/// The one stretch of `a` that was replaced to make `b`, and with what.
+fn replaced<'a>(a: &str, b: &'a str) -> (Range<usize>, &'a str) {
+    let same = |x: char, y: char| (x == y).then(|| x.len_utf8());
+    let start: usize = a
+        .chars()
+        .zip(b.chars())
+        .map_while(|(x, y)| same(x, y))
+        .sum();
+    let end: usize = a[start..]
+        .chars()
+        .rev()
+        .zip(b[start..].chars().rev())
+        .map_while(|(x, y)| same(x, y))
+        .sum();
+    (start..a.len() - end, &b[start..b.len() - end])
+}
+
+/// `was` with both replacements made in it, `None` where they meet.
+fn both(was: &str, one: (Range<usize>, &str), other: (Range<usize>, &str)) -> Option<String> {
+    let (first, second) = if one.0.end <= other.0.start {
+        (one, other)
+    } else if other.0.end <= one.0.start {
+        (other, one)
+    } else {
+        return None;
+    };
+    Some(
+        [
+            &was[..first.0.start],
+            first.1,
+            &was[first.0.end..second.0.start],
+            second.1,
+            &was[second.0.end..],
+        ]
+        .concat(),
+    )
 }
 
 impl EventEmitter<TextFieldEvent> for TextField {}
@@ -359,6 +420,30 @@ impl TextField {
         if keep {
             (self.sel, self.reversed) = (sel, reversed);
         }
+    }
+
+    /// The field's words as they were changed elsewhere while being typed in: the caret, the
+    /// selection and a composition go with their words, and what was typed here can still be
+    /// undone.
+    pub(crate) fn follow_text(&mut self, s: &str, cx: &mut Context<Self>) {
+        if s == self.text {
+            return;
+        }
+        let was = std::mem::replace(&mut self.text, s.to_string());
+        let to = |at, side| map_in_text(&was, s, at, side);
+        let range = |r: &Range<usize>| {
+            let start = to(r.start, Side::Right);
+            start..to(r.end, Side::Left).max(start)
+        };
+        self.sel = if self.sel.is_empty() {
+            let at = to(self.sel.start, Side::Left);
+            at..at
+        } else {
+            range(&self.sel)
+        };
+        self.marked = self.marked.take().map(|r| range(&r));
+        self.history.rebase(&was, s);
+        cx.notify();
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -1450,6 +1535,25 @@ mod tests {
 mod undo_tests {
     use super::{TextField, bind_keys};
     use gpui::{ClipboardItem, EntityInputHandler, TextInputAction, point, px};
+
+    /// The words change elsewhere while they are typed in: the caret goes with them, undo takes
+    /// out only what was typed here, and a step the change met is gone with those behind it.
+    #[gpui::test]
+    fn words_changed_elsewhere_keep_the_caret_and_the_own_steps(cx: &mut gpui::TestAppContext) {
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+        field.update_in(cx, |f, window, cx| {
+            f.set_text("a dog ran", cx);
+            f.replace_text_in_range(None, "!", window, cx);
+            f.follow_text("a small dog ran!", cx);
+            assert_eq!(f.sel, 16..16);
+            assert_eq!(
+                f.history.undo.last().map(|s| s.text.as_str()),
+                Some("a small dog ran")
+            );
+            f.follow_text("another", cx);
+            assert!(f.history.undo.is_empty());
+        });
+    }
 
     #[gpui::test]
     fn a_double_click_in_a_field_takes_the_chinese_word_under_it(cx: &mut gpui::TestAppContext) {

@@ -2237,7 +2237,8 @@ mod tests {
             RichText::plain("one"),
         ));
         tops.store(&ko).unwrap().save_editor(&po, &d).unwrap();
-        tops.store(&ki).unwrap().follow_saved(&pi);
+        let saved = tops.store(&ko).unwrap().baseline_text(&po).unwrap();
+        tops.store(&ki).unwrap().follow_saved(&pi, &saved);
         d.blocks.push(crate::model::Block::new(
             crate::model::BlockKind::Text,
             RichText::plain("two"),
