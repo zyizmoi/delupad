@@ -47,7 +47,10 @@ use crate::adapter_support::{
     source_key, unauth_class, vault_segment,
 };
 use crate::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue};
-use crate::{CreationGate, Limits, ServerConfig, Store, VaultState, creation_allowed};
+use crate::{
+    CreationGate, Limits, SERVER_VERSION, ServerConfig, Store, VERSION_HEADER, VaultState,
+    creation_allowed,
+};
 
 /// Durable Object namespace binding name (wrangler config).
 const VAULTS_OBJECT: &str = "VAULTS";
@@ -260,42 +263,40 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             .is_ok_and(|value| value.is_some());
     if is_preflight {
         let response = Response::empty()?.with_status(204);
-        return Ok(match &allowed {
-            Some(origin) => apply_cors(response, origin),
-            None => response,
-        });
+        return Ok(stamp(response, allowed.as_deref()));
     }
     let response = match fetch_inner(req, &env).await {
         Ok(response) => response,
         Err(_) => json_response(500, "internal_error", "Something went wrong on the server."),
     };
-    Ok(match &allowed {
-        Some(origin) => apply_cors(response, origin),
-        None => response,
-    })
+    Ok(stamp(response, allowed.as_deref()))
 }
 
-/// Stamps the CORS headers onto a response by rebuilding it with fresh
+/// Stamps what every answer carries, the server's version, and the CORS
+/// headers for a listed origin, onto a response by rebuilding it with fresh
 /// `Headers` (review H1): a response that came back from a Durable Object
 /// stub fetch has immutable headers in workerd, so stamping it in place
 /// throws and loses the answer. The body is carried over untouched; on
 /// any rebuild failure the caller gets a plain 500 rather than losing
-/// the CORS headers silently. Never fails the request on CORS itself.
-fn apply_cors(response: Response, origin: &str) -> Response {
+/// the headers silently. Never fails the request on CORS itself.
+fn stamp(response: Response, origin: Option<&str>) -> Response {
     let status = response.status_code();
     let headers = Headers::new();
     for (name, value) in response.headers().entries() {
         let _ = headers.set(&name, &value);
     }
-    for (name, value) in [
-        ("access-control-allow-origin", origin),
-        ("access-control-allow-methods", CORS_ALLOW_METHODS),
-        ("access-control-allow-headers", CORS_ALLOW_HEADERS),
-        ("access-control-expose-headers", CORS_EXPOSE_HEADERS),
-        ("access-control-max-age", "600"),
-        ("vary", "Origin"),
-    ] {
-        let _ = headers.set(name, value);
+    let _ = headers.set(VERSION_HEADER, &SERVER_VERSION.to_string());
+    if let Some(origin) = origin {
+        for (name, value) in [
+            ("access-control-allow-origin", origin),
+            ("access-control-allow-methods", CORS_ALLOW_METHODS),
+            ("access-control-allow-headers", CORS_ALLOW_HEADERS),
+            ("access-control-expose-headers", CORS_EXPOSE_HEADERS),
+            ("access-control-max-age", "600"),
+            ("vary", "Origin"),
+        ] {
+            let _ = headers.set(name, value);
+        }
     }
     let (_, body) = response.into_parts();
     Response::from_body(body).map_or_else(

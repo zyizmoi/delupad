@@ -418,7 +418,7 @@ pub const CORS_ALLOW_METHODS: &str = "GET, POST, PUT, PATCH, DELETE";
 /// Request headers the protocol sends (see `cors_allowed_origin`).
 pub const CORS_ALLOW_HEADERS: &str = "X-Delu-Device, X-Delu-Timestamp, X-Delu-Nonce, X-Delu-Signature, X-Delu-Creation-Secret, Content-Type";
 /// Response headers the protocol reads across origins.
-pub const CORS_EXPOSE_HEADERS: &str = "Retry-After";
+pub const CORS_EXPOSE_HEADERS: &str = "Retry-After, X-Delu-Sync-Version";
 
 #[cfg(test)]
 mod tests {

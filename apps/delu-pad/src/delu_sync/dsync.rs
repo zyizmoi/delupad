@@ -1173,6 +1173,9 @@ pub(crate) enum DeluFailure {
     DailyLimit,
     /// The server's host stopped a request that ran over one of its limits.
     ServerLimit,
+    /// The server is from before this app (§7.5). The notes wait on this
+    /// device until the server is updated.
+    OldServer,
     /// The server sent a key that no device this one trusts signed. Syncing
     /// stays stopped until the person has seen to the server.
     UncheckedKey,
@@ -1217,6 +1220,7 @@ impl DeluFailure {
             | Self::VaultDeleting
             | Self::MassDeletePaused(_)
             | Self::ServerFull
+            | Self::OldServer
             | Self::ClockSkew
             | Self::DamagedState
             | Self::KeyLost
@@ -1302,6 +1306,7 @@ impl DeluFailure {
                 "Your sync server ran over a Cloudflare limit. Your changes are saved on this device, and Delupad will try again."
                     .to_owned()
             }
+            Self::OldServer => delu_sync::client::ClientError::OldServer.to_string(),
             Self::UncheckedKey => {
                 "This server sent a key that Delupad could not check, so syncing stopped. Your notes are unchanged. Check the server address, or ask whoever runs the server."
                     .to_owned()
@@ -1395,6 +1400,7 @@ pub(crate) fn failure_of_client(
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
         ClientError::UnfamiliarSigner => DeluFailure::NewSigner,
+        ClientError::OldServer => DeluFailure::OldServer,
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -3568,6 +3574,12 @@ mod flow_tests {
                 .0
                 .is_some()
         );
+        // A server from before this app stays until somebody updates it, and
+        // the rounds go on trying, so an update is found.
+        let old = super::failure_of_client(&delu_sync::client::ClientError::OldServer, false);
+        assert_eq!(old, DeluFailure::OldServer);
+        assert!(old.needs_you());
+        assert!(super::retry_edit_at(&old, 0, now, true).0.is_some());
         let crypto = |error| {
             failure_of_engine(&delu_sync::engine::EngineError::Client(
                 delu_sync::client::ClientError::Crypto(error),

@@ -65,6 +65,14 @@ fn challenge_mac(
     Ok(out)
 }
 
+/// The version of this server, on every answer (`sync-protocol.md` §7.5). Raise
+/// it with a change an app can tell apart. A server keeps serving the app
+/// release before it.
+pub const SERVER_VERSION: u32 = 1;
+
+/// The response header that carries [`SERVER_VERSION`].
+pub const VERSION_HEADER: &str = "x-delu-sync-version";
+
 /// One parsed HTTP-shaped request. Adapters fill this from their native
 /// request and pass the full path **including the query string**, because
 /// the signature binds it (§7.5).
@@ -873,10 +881,14 @@ pub fn handle<S: Store, R: RandomSource>(
     now_ms: i64,
     rng: &mut R,
 ) -> Response {
-    match handle_inner(store, cfg, &mut req, now_ms, rng) {
+    let mut response = match handle_inner(store, cfg, &mut req, now_ms, rng) {
         Ok(response) => response,
         Err(error) => error.into_response(),
-    }
+    };
+    response
+        .headers
+        .push((VERSION_HEADER.to_owned(), SERVER_VERSION.to_string()));
+    response
 }
 
 // Reason: one routing function over the whole v1 route table; splitting it

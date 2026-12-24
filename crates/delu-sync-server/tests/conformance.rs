@@ -2589,6 +2589,21 @@ fn lower_case_vault_id_in_path_is_refused_impl<S: TestServer>() {
 // (the original suite) and SqlStore over SQLite (m5). The SqlStore
 // run folds in the Worker's flush+commit step via TestServer.
 /// Each scenario against each server.
+/// A client tells an old server from a current one by this (§7.5), so a
+/// success and a refusal alike carry it.
+fn every_answer_names_the_server_version_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let version = delu_sync_server::SERVER_VERSION.to_string();
+    let header = delu_sync_server::VERSION_HEADER;
+    let created = h.create(&mut a);
+    assert_eq!(created.status, 201);
+    assert_eq!(created.header(header), Some(version.as_str()));
+    let refused = h.call(&Client::unsigned("GET", "/v1/nothing", b""));
+    assert_eq!(refused.status, 404);
+    assert_eq!(refused.header(header), Some(version.as_str()));
+}
+
 macro_rules! conformance {
     ($($scenario:ident: $run:ident,)*) => {$(
         mod $scenario {
@@ -2641,6 +2656,7 @@ conformance! {
     reads_are_limited_by_their_bytes_too: reads_are_limited_by_their_bytes_too_impl,
     a_long_feed_is_read_at_once: a_long_feed_is_read_at_once_impl,
     several_blobs_come_in_one_reply: several_blobs_come_in_one_reply_impl,
+    every_answer_names_the_server_version: every_answer_names_the_server_version_impl,
     a_batched_reply_is_cut_at_its_cap: a_batched_reply_is_cut_at_its_cap_impl,
     a_batched_read_counts_each_blob_and_byte: a_batched_read_counts_each_blob_and_byte_impl,
     a_malformed_batched_read_is_refused: a_malformed_batched_read_is_refused_impl,

@@ -1451,6 +1451,7 @@ mod restored_server {
                 DeluFailure::NothingReadable,
                 DeluFailure::LeftOut,
                 DeluFailure::NewSigner,
+                DeluFailure::OldServer,
             ] {
                 set_stop(Some(why.clone()), &app.root);
                 app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));

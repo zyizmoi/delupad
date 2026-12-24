@@ -96,6 +96,18 @@ function check(name, condition, detail = "") {
   }
 }
 
+// Every answer names the server's version (sync-protocol.md §7.5): the
+// entry's own refusals and the object's answers alike.
+const unversioned = [];
+const plainFetch = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  const response = await plainFetch(url, options);
+  if (response.headers.get("x-delu-sync-version") !== "1") {
+    unversioned.push(`${response.status} ${url}`);
+  }
+  return response;
+};
+
 async function call(method, path, { headers = {}, body = null } = {}) {
   const response = await fetch(BASE + path, { method, headers, body });
   const text = await response.text();
@@ -117,6 +129,7 @@ function code(resp) {
 }
 
 function finish() {
+  check("every answer names the server's version", unversioned.length === 0, unversioned.join(", "));
   console.log(`\nworkerd conformance (${PHASE}): ${passed} passed, ${failed} failed`);
   process.exit(failed === 0 ? 0 : 1);
 }

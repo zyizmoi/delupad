@@ -148,7 +148,12 @@ case "$slot_headers" in
   *"access-control-allow-origin: http://localhost:8840"*) ;;
   *) echo "CORS header missing on DO response (review H1):" >&2; echo "$slot_headers" >&2; exit 1 ;;
 esac
-echo "workerd CORS: preflight + DO response carry allow-origin"
+# A browser reads a header of another origin only when it is exposed.
+case "$slot_headers" in
+  *"access-control-expose-headers: retry-after, x-delu-sync-version"*) ;;
+  *) echo "the version header is not exposed to a page:" >&2; echo "$slot_headers" >&2; exit 1 ;;
+esac
+echo "workerd CORS: preflight + DO response carry allow-origin and expose the version"
 
 # The conformance client runs under Bun (the `bun -e` readiness probe
 # above and `bun run` here), so its fetch is Bun's fetch, not Node's
