@@ -61,12 +61,16 @@ final class Saf {
      * One line per file: relative path, tab, document id, tab, modified ms, tab, size. Null when
      * the provider could not list every folder (no cursor, or a listing still loading): a partial
      * or failed listing must never read as files deleted from the shared folder.
+     *
+     * <p>{@code folders} is "*" for every folder, or the ones to go into besides the root, one a
+     * line, each ending in "/": writing back after a save lists only where the changed files are.
      */
-    static String list(Context c, String treeUri) {
+    static String list(Context c, String treeUri, String folders) {
         try {
             Uri tree = Uri.parse(treeUri);
             StringBuilder out = new StringBuilder();
-            walk(c.getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), "", out, new int[] {0});
+            Set<String> only = "*".equals(folders) ? null : new HashSet<>(Arrays.asList(folders.split("\n")));
+            walk(c.getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), "", only, out, new int[] {0});
             return out.toString();
         } catch (Exception e) {
             return null;
@@ -80,7 +84,7 @@ final class Saf {
             && name.indexOf('\t') < 0 && name.indexOf('\n') < 0;
     }
 
-    private static void walk(ContentResolver r, Uri tree, String parentId, String prefix, StringBuilder out, int[] count) {
+    private static void walk(ContentResolver r, Uri tree, String parentId, String prefix, Set<String> only, StringBuilder out, int[] count) {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
         List<String[]> dirs = new ArrayList<>();
         try (Cursor q = r.query(children, COLS, null, null, null)) {
@@ -93,7 +97,7 @@ final class Saf {
                 String id = q.getString(0), name = q.getString(1), mime = q.getString(2);
                 if (!plainName(name) || SKIP.contains(name) || name.endsWith(".delu-part")) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    dirs.add(new String[] {id, name});
+                    if (only == null || only.contains(prefix + name + "/")) dirs.add(new String[] {id, name});
                 } else {
                     long size = q.isNull(4) ? 0 : q.getLong(4);
                     if (size > MAX_BYTES) continue;
@@ -103,7 +107,7 @@ final class Saf {
                 }
             }
         }
-        for (String[] d : dirs) walk(r, tree, d[0], prefix + d[1] + "/", out, count);
+        for (String[] d : dirs) walk(r, tree, d[0], prefix + d[1] + "/", only, out, count);
     }
 
     /**
@@ -231,9 +235,10 @@ final class Saf {
      * only replaced once that copy is whole (target deleted, temp renamed onto its name where
      * the provider supports renameDocument), so a crash or provider failure mid-push never
      * leaves the shared copy cut short. A failed copy removes the temp; a failure after it
-     * leaves it for the next push to overwrite (listings skip ".delu-part" either way).
+     * leaves it for the next push to overwrite (listings skip ".delu-part" either way). Returns
+     * how many bytes the file holds now, or -1 when the push failed.
      */
-    static boolean push(Context c, String treeUri, String rel, String src) {
+    static long push(Context c, String treeUri, String rel, String src) {
         try {
             ContentResolver r = c.getContentResolver();
             Uri tree = Uri.parse(treeUri);
@@ -244,7 +249,7 @@ final class Saf {
                 if (id == null) {
                     Uri made = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, parent),
                         DocumentsContract.Document.MIME_TYPE_DIR, parts[i]);
-                    if (made == null) return false;
+                    if (made == null) return -1;
                     id = DocumentsContract.getDocumentId(made);
                 }
                 parent = id;
@@ -257,7 +262,7 @@ final class Saf {
                 // octet-stream: providers keep the name as given instead of appending an extension.
                 tmp = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, parent),
                     "application/octet-stream", tmpName);
-                if (tmp == null) return false;
+                if (tmp == null) return -1;
             } else {
                 tmp = DocumentsContract.buildDocumentUriUsingTree(tree, tmpId);
             }
@@ -265,17 +270,17 @@ final class Saf {
             try (InputStream in = new FileInputStream(src); OutputStream o = r.openOutputStream(tmp, "wt")) {
                 if (o == null) {
                     deleteBestEffort(r, tmp);
-                    return false;
+                    return -1;
                 }
                 copy(in, o);
             } catch (Exception e) {
                 deleteBestEffort(r, tmp);
-                return false;
+                return -1;
             }
             long got = docSize(r, tmp);
             if (got >= 0 && got != want) {
                 deleteBestEffort(r, tmp);
-                return false;
+                return -1;
             }
             String id = child(r, tree, parent, name);
             // Replace whole where the provider allows it (M1 review): only
@@ -300,7 +305,7 @@ final class Saf {
                         renamed = DocumentsContract.renameDocument(r, tmp, name);
                     } catch (Exception ignored) {
                     }
-                    if (renamed != null) return true;
+                    if (renamed != null) return want;
                     id = null;
                 }
             }
@@ -308,19 +313,19 @@ final class Saf {
             if (id == null) {
                 doc = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, parent),
                     "application/octet-stream", name);
-                if (doc == null) return false;
+                if (doc == null) return -1;
             } else {
                 doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
             }
             try (InputStream in = r.openInputStream(tmp); OutputStream o = r.openOutputStream(doc, "wt")) {
-                if (in == null || o == null) return false;
+                if (in == null || o == null) return -1;
                 copy(in, o);
             }
             long landed = docSize(r, doc);
             deleteBestEffort(r, tmp);
-            return landed < 0 || landed == want;
+            return landed < 0 || landed == want ? want : -1;
         } catch (Exception e) {
-            return false;
+            return -1;
         }
     }
 

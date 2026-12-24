@@ -35,6 +35,61 @@ impl Stamp {
     }
 }
 
+/// Whether `name` is a file the app is still writing: a temporary file beside its target, which is
+/// about to be renamed over it. Such a file is never copied between the mirror and the folder.
+pub fn is_temp(name: &str) -> bool {
+    // `<target>.<uuid>.tmp` is what the note store writes; the other two are the vault's and the
+    // mirror's own.
+    let uuid = |s: &str| {
+        s.len() == 36
+            && s.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => b.is_ascii_hexdigit(),
+            })
+    };
+    name.ends_with(".delu-part")
+        || name.starts_with(".delu-tmp-")
+        || name
+            .strip_suffix(".tmp")
+            .and_then(|rest| rest.rsplit_once('.'))
+            .is_some_and(|(_, id)| uuid(id))
+}
+
+/// The paths whose mirror file is not what the last sync left: new, edited or removed.
+pub fn changed_here(local: &BTreeMap<String, Stamp>, manifest: &Manifest) -> BTreeSet<String> {
+    local
+        .keys()
+        .chain(manifest.entries.keys())
+        .filter(|rel| local.get(*rel) != manifest.entries.get(*rel).map(|m| &m.1))
+        .cloned()
+        .collect()
+}
+
+/// Every folder that holds one of `paths`, and the folders above it, each ending in `/`. The root
+/// is not named.
+pub fn folders_of<'a>(paths: impl IntoIterator<Item = &'a String>) -> BTreeSet<String> {
+    paths
+        .into_iter()
+        .flat_map(|p| p.match_indices('/').map(|(at, _)| p[..=at].to_owned()))
+        .collect()
+}
+
+/// What to copy outward as soon as the mirror changes (a save, a rename, a delete): the pushes and
+/// remote deletions of [`plan`], which never replace or remove a shared file that changed since the
+/// last sync. Pulls, local removals and conflicts change what the app has open, so they wait for the
+/// next full rescan.
+///
+/// `remote` needs to hold only the folders of [`changed_here`].
+pub fn plan_write_back(
+    remote: &BTreeMap<String, Stamp>,
+    local: &BTreeMap<String, Stamp>,
+    manifest: &Manifest,
+) -> Vec<Action> {
+    let mut out = plan(remote, local, manifest);
+    out.retain(|a| matches!(a, Action::Push(_) | Action::DeleteRemote(_)));
+    out
+}
+
 /// What to do with one relative path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -61,6 +116,20 @@ impl Manifest {
     /// Records that `rel` looked like `remote` in the shared folder and `local` in the mirror.
     pub fn set(&mut self, rel: impl Into<String>, remote: Stamp, local: Stamp) {
         self.entries.insert(rel.into(), (remote, local));
+    }
+
+    /// Records a push of `rel`: `sent` bytes of the mirror file as it looked (`local`) before the
+    /// copy, which the shared folder now lists as `remote`. False, and nothing recorded, when the
+    /// shared copy does not hold them all.
+    ///
+    /// `local` is from before the copy: a save that lands while the file is being sent then still
+    /// counts as a change, and is sent next.
+    pub fn pushed(&mut self, rel: &str, remote: Stamp, sent: u64, local: Stamp) -> bool {
+        let whole = remote.size == sent;
+        if whole {
+            self.set(rel, remote, local);
+        }
+        whole
     }
 
     /// Forgets `rel`.
@@ -246,6 +315,122 @@ mod tests {
             &Manifest::default(),
         );
         assert_eq!(differing, vec![Action::Conflict("a.md".into())]);
+    }
+
+    #[test]
+    fn a_save_reaches_the_folder_and_an_unchanged_mirror_needs_nothing() {
+        let m = synced(&[("a.md", 1, 1), ("b.md", 1, 1)]);
+        let settled = map(&[("a.md", 1), ("b.md", 1)]);
+        assert!(changed_here(&settled, &m).is_empty());
+        assert_eq!(plan_write_back(&settled, &settled, &m), []);
+        // a edited, b deleted and c new in the app.
+        let local = map(&[("a.md", 2), ("c.md", 3)]);
+        assert_eq!(
+            changed_here(&local, &m).into_iter().collect::<Vec<_>>(),
+            ["a.md", "b.md", "c.md"]
+        );
+        assert_eq!(
+            plan_write_back(&settled, &local, &m),
+            [
+                Action::Push("a.md".into()),
+                Action::DeleteRemote("b.md".into()),
+                Action::Push("c.md".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn writing_back_leaves_pulls_and_conflicts_to_the_rescan() {
+        let m = synced(&[("both.md", 1, 1), ("gone.md", 1, 1), ("theirs.md", 1, 1)]);
+        let remote = map(&[("both.md", 2), ("new.md", 4), ("theirs.md", 2)]);
+        let local = map(&[("both.md", 3), ("gone.md", 1), ("theirs.md", 1)]);
+        assert_eq!(plan_write_back(&remote, &local, &m), []);
+    }
+
+    #[test]
+    fn a_save_during_a_push_is_sent_next_and_is_no_conflict() {
+        let mut m = synced(&[("a.md", 1, 1)]);
+        let sent = map(&[("a.md", 5)]);
+        // The push of 5 bytes is listed back as 5 bytes; meanwhile the app saved again.
+        assert!(m.pushed("a.md", Stamp::new(9, 5), 5, sent["a.md"]));
+        let saved_meanwhile = map(&[("a.md", 6)]);
+        let remote = BTreeMap::from([("a.md".to_owned(), Stamp::new(9, 5))]);
+        assert_eq!(
+            plan_write_back(&remote, &saved_meanwhile, &m),
+            [Action::Push("a.md".into())]
+        );
+        // A copy that fell short is not recorded.
+        assert!(!m.pushed("a.md", Stamp::new(10, 3), 6, saved_meanwhile["a.md"]));
+    }
+
+    #[test]
+    fn only_the_folders_of_changed_files_are_named() {
+        let changed = ["top.md", "a/b/c.md", "e/f.md"].map(str::to_owned);
+        assert_eq!(
+            folders_of(&changed).into_iter().collect::<Vec<_>>(),
+            ["a/", "a/b/", "e/"]
+        );
+    }
+
+    #[test]
+    fn files_the_app_is_still_writing_are_told_apart() {
+        for temp in [
+            "Note.md.0b6f3a1e-9c2d-4e5f-8a7b-1c2d3e4f5a6b.tmp",
+            ".delu-tmp-812-3",
+            "pic.png.delu-part",
+        ] {
+            assert!(is_temp(temp), "{temp}");
+        }
+        for kept in [
+            "Note.md",
+            "draft.tmp",
+            "v1.2.tmp",
+            "Note.md.0b6f3a1e-9c2d-4e5f-8a7b-1c2d3e4f5a6b",
+            "Note.md.0b6f3a1e99c2d-4e5f-8a7b-1c2d3e4f5a6b.tmp",
+        ] {
+            assert!(!is_temp(kept), "{kept}");
+        }
+    }
+
+    proptest::proptest! {
+        /// Writing back never replaces or removes a shared file that changed since the last sync,
+        /// and only ever touches files that changed in the mirror.
+        #[test]
+        fn writing_back_never_touches_what_changed_elsewhere(
+            files in proptest::collection::vec(
+                (
+                    proptest::option::of(1u64..4),
+                    proptest::option::of(1u64..4),
+                    proptest::option::of((1u64..4, 1u64..4)),
+                ),
+                0..8,
+            )
+        ) {
+            let (mut remote, mut local, mut m) = (BTreeMap::new(), BTreeMap::new(), Manifest::default());
+            for (i, (r, l, was)) in files.into_iter().enumerate() {
+                let rel = format!("{i}.md");
+                if let Some(r) = r {
+                    remote.insert(rel.clone(), s(r));
+                }
+                if let Some(l) = l {
+                    local.insert(rel.clone(), s(l));
+                }
+                if let Some((r, l)) = was {
+                    m.set(rel, s(r), s(l));
+                }
+            }
+            let changed = changed_here(&local, &m);
+            for action in plan_write_back(&remote, &local, &m) {
+                let rel = match &action {
+                    Action::Push(rel) | Action::DeleteRemote(rel) => rel,
+                    other => return Err(proptest::test_runner::TestCaseError::fail(format!("{other:?}"))),
+                };
+                proptest::prop_assert!(changed.contains(rel));
+                if let Some(shared) = remote.get(rel) {
+                    proptest::prop_assert_eq!(Some(*shared), m.get(rel).map(|w| w.0));
+                }
+            }
+        }
     }
 
     #[test]

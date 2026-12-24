@@ -139,17 +139,26 @@ const FLOWS = {
   async newnote() {
     const title = newTitle();
     await newNote(title, 'maple stone', broken === 'typed' ? 'green rive' : 'green river');
+    let typedAt = Date.now();
     await check('typed', holds(title, 'maple stone', 'green river'));
+    // The file, with the app still in front: there within 2 seconds of the last key.
+    const inFront = (name, want) => check(name, saved(title, want), typedAt + 2000 - Date.now());
+    if (broken === 'new-file') await phone.type('\b');
+    await inFront('new-file', 'maple stone\n\ngreen river');
+    // And a change to a note that already has a file.
+    if (broken !== 'changed-file') await phone.type(' oak');
+    typedAt = Date.now();
+    await inFront('changed-file', 'maple stone\n\ngreen river oak');
     if (broken === 'saved') await phone.type('\b');
     await leave();
-    const want = 'maple stone\n\ngreen river';
+    const want = 'maple stone\n\ngreen river oak';
     await check('saved', saved(title, want));
     phone.forceStop();
     if (broken === 'reopen') phone.removeNote(title);
     phone.start();
-    await check('reopen', holds(title, 'maple stone', 'green river'), 15000);
+    await check('reopen', holds(title, 'maple stone', 'green river oak'), 15000);
     if (broken === 'kept') {
-      await tapAfter('green river');
+      await tapAfter('green river oak');
       await phone.type('x');
       await leave();
     }

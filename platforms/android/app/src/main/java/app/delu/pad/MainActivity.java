@@ -215,9 +215,9 @@ public class MainActivity extends ImeActivity {
 
     // The shared-folder bridge: Rust (src/android/saf.rs) calls these on the activity.
     public String safName(String tree) { return Saf.rootName(this, tree); }
-    public String safList(String tree) { return Saf.list(this, tree); }
+    public String safList(String tree, String folders) { return Saf.list(this, tree, folders); }
     public boolean safPull(String tree, String docId, String dest) { return Saf.pull(this, tree, docId, dest); }
-    public boolean safPush(String tree, String rel, String src) { return Saf.push(this, tree, rel, src); }
+    public long safPush(String tree, String rel, String src) { return Saf.push(this, tree, rel, src); }
     public boolean safRemove(String tree, String docId) { return Saf.remove(this, tree, docId); }
     // The save screen's document, filled from a file (Rust: src/android/saf.rs `save`).
     public String safSave(String docUri, String src) { return Saf.save(this, docUri, src); }
