@@ -1515,6 +1515,73 @@ fn clash_page_frames_stay_cheap(cx: &mut TestAppContext) {
     );
 }
 
+/// A note whose front matter property changed on two devices.
+fn property_clash_note(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<crate::app::Workspace>,
+    &mut gpui::VisualTestContext,
+    String,
+) {
+    let live = "---\nmood: calm\n---\n<!-- delu-clash -->\nmood: bright\n<!-- /delu-clash -->\n\nBody text.\n";
+    let (ws, cx, id, _v1, _v2) = two_versions(cx, "---\nmood: calm\n---\n\nBody text.\n", live);
+    leave_fixture_preview(&ws, cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    (ws, cx, id)
+}
+
+#[gpui::test]
+fn redoing_a_choice_does_not_say_both_versions_went(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id) = drawn_clash_fixture(cx);
+    open_clash_menu(&ws, cx);
+    click_selector(cx, "clash-keep-mine");
+    draw(cx, &ws, (1280., 800.));
+    let tail = block_saying(&ws, cx, "Tail");
+    put_caret(&ws, cx, tail, 0);
+    keys(&ws, cx, "secondary-z");
+    let pairs = |text: &str| delu_sync::find_clashes(text).len();
+    keys(&ws, cx, "secondary-shift-z");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert_eq!(pairs(&stored(&ws, cx, &id)), 0, "the choice is made again");
+    assert!(
+        !titles.iter().any(|t| t == "Both versions deleted"),
+        "one version was kept: {titles:?}"
+    );
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn deleting_the_body_does_not_say_both_values_of_a_property_went(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id) = property_clash_note(cx);
+    let body = block_saying(&ws, cx, "Body");
+    put_caret(&ws, cx, body, 0);
+    keys(&ws, cx, "secondary-a secondary-a backspace");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    let text = stored(&ws, cx, &id);
+    assert!(text.contains("mood: calm"), "{text:?}");
+    assert!(
+        !titles.iter().any(|t| t == "Both versions deleted"),
+        "one value is still in the note: {titles:?}"
+    );
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn a_screen_reader_hears_the_other_value_of_a_property(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id) = property_clash_note(cx);
+    super::a11y::listen(cx, &ws, (1280., 800.));
+    let tree = super::a11y::said(cx);
+    assert!(
+        tree.iter().any(|node| node.name.contains("bright")),
+        "{tree:#?}"
+    );
+    set_test_level(None);
+}
+
 /// Two and three presses on a clash select nothing inside it: there is nothing to select.
 #[gpui::test]
 fn a_double_click_on_a_clash_only_rings_it(cx: &mut TestAppContext) {

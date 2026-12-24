@@ -2,8 +2,9 @@
 //! a version, no half of a clash can be reached, and the file keeps its bytes.
 //!
 //! The clash notes are what the merge writes, so a change of its forms shows here.
-use delu_doc::editor::core::{Core, Pos, Selection};
+use delu_doc::editor::core::{Core, DropPlace, Pos, Selection, TITLE};
 use delu_doc::markdown::{parse_file, write_file};
+use delu_doc::model::BlockKind;
 use delu_doc::store::Store;
 use proptest::prelude::*;
 
@@ -352,6 +353,101 @@ fn a_pair_without_a_divider_is_ordinary_words() {
         id_of(c, "Other.");
     });
     assert_eq!(out, src);
+}
+
+/// The note as it is on disk has as many pairs as the page shows: a mark the page reads as words
+/// is one the person can half delete.
+fn page_and_file_agree(out: &str) -> (usize, usize) {
+    let mut drawn = 0;
+    parse_file(out, "Note", None).for_each_block(|b| {
+        if let BlockKind::Clash(c) = &b.kind {
+            drawn += c.pair_count();
+        }
+    });
+    (drawn, delu_sync::find_clashes(out).len())
+}
+
+type Edit = fn(&mut Core);
+
+#[test]
+fn nothing_goes_between_the_front_matter_and_a_propertys_clash() {
+    let (_, src, _) = forms().into_iter().find(|f| f.0 == "property").unwrap();
+    // The front matter and the pair under it, which only a choice may change.
+    let head = &src[..src.find(pair_bytes(&src)).unwrap() + pair_bytes(&src).len()];
+    let edits: [(&str, Edit); 5] = [
+        ("Enter at the end of the title", |c| {
+            c.sel = Selection::caret(Pos::new(TITLE, c.doc.title.text.len()));
+            c.enter();
+        }),
+        ("a line opened under the title", |c| {
+            c.open_line_under_title()
+        }),
+        ("lines pasted at the title", |c| {
+            c.sel = Selection::caret(Pos::new(TITLE, c.doc.title.text.len()));
+            c.paste_markdown("one\n\ntwo");
+        }),
+        ("a line moved up", |c| {
+            c.sel = Selection::caret(Pos::new(id_of(c, "End."), 0));
+            c.move_lines(false);
+        }),
+        ("a block dragged above", |c| {
+            let (first, end) = (c.doc.blocks[0].id, id_of(c, "End."));
+            c.move_blocks(&[end], first, DropPlace::Before);
+        }),
+    ];
+    let broken: Vec<_> = edits
+        .into_iter()
+        .filter_map(|(what, edit)| {
+            let out = edited(&src, &edit);
+            (!out.starts_with(head) || page_and_file_agree(&out) != (1, 1)).then_some((what, out))
+        })
+        .collect();
+    assert!(broken.is_empty(), "{broken:#?}");
+}
+
+#[test]
+fn a_clash_moved_at_a_table_cell_is_not_lost() {
+    let src = format!("{}\n| h |\n| --- |\n| cell |\n", paragraph());
+    for place in [DropPlace::Before, DropPlace::After, DropPlace::FirstChild] {
+        let out = edited(&src, &|c| {
+            let clash = clash_id(c);
+            let cell = c
+                .doc
+                .blocks
+                .iter()
+                .find_map(|b| match &b.kind {
+                    BlockKind::Table(t) => Some(t.rows[1][0].blocks[0].id),
+                    _ => None,
+                })
+                .expect("a table");
+            c.move_blocks(&[clash], cell, place);
+        });
+        assert!(out.contains(pair_bytes(&src)), "{place:?}: {out:?}");
+    }
+}
+
+#[test]
+fn a_clashs_place_is_its_place_among_the_files_pairs() {
+    // A hand edit took one pair's divider out: it reads as words above a whole one.
+    let src = format!(
+        "<!-- delu-clash -->\nLeft alone.\n<!-- /delu-clash -->\n\n{}",
+        paragraph()
+    );
+    let core = Core::new(parse_file(&src, "Note", None));
+    // The choices act on the file's pair at the number of pairs drawn before the clash.
+    let mut place = 0;
+    let mut found = None;
+    core.doc.for_each_block(|b| {
+        if let BlockKind::Clash(c) = &b.kind {
+            found.get_or_insert((place, c.pairs().next().map(|p| p.0.to_string())));
+            place += c.pair_count();
+        }
+    });
+    let (place, first) = found.expect("the whole pair is a clash");
+    assert_eq!(
+        Some(delu_sync::find_clashes(&src)[place].first.clone()),
+        first.map(|f| f.trim_matches(['\r', '\n']).to_string())
+    );
 }
 
 #[test]
