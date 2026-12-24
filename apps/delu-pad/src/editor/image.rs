@@ -18,7 +18,7 @@ use crate::editor_theme::{self as theme, Theme, craft};
 use crate::editor_ui::{ROW_RADIUS, TipExt, ToastKind, icon};
 use crate::model::*;
 use crate::store::Store;
-use crate::store::image_path;
+use crate::store::image_path_in;
 use crate::window_frame::RoundWindow as _;
 use delu_doc::vfs::PathExt as _;
 use futures::StreamExt as _;
@@ -207,13 +207,19 @@ pub struct ImageUi {
     /// The window its toasts go to (`design::toast`).
     window: AnyWindowHandle,
     remote: RefCell<HashMap<String, Remote>>,
-    remote_dir: PathBuf,
+    /// The library the open note is in ([`Editor::set_library`]).
+    pub(super) library: LibraryOf,
+    /// Where downloaded web pictures go, with the library that was worked out for.
+    remote_dir: RefCell<(PathBuf, PathBuf)>,
     /// Bumped when remote images arrive or are retried (every row re-measures).
     pub(super) generation: u64,
     retried: HashMap<String, Instant>,
     /// Where dragged-in files would land, and the drop line.
     pub(super) file_drop: Option<(BlockId, DropPlace, Bounds<Pixels>)>,
 }
+
+/// Asked for a note's library folder each time, so a note moved to another library is followed.
+pub(crate) type LibraryOf = Rc<dyn Fn() -> PathBuf>;
 
 type Decoded = Result<Arc<RenderImage>, ImageCacheError>;
 
@@ -1076,7 +1082,8 @@ impl ImageUi {
             chrome_task: None,
             window,
             remote: RefCell::default(),
-            remote_dir: Store::assets_dir().join("remote"),
+            library: Rc::new(Store::active_dir),
+            remote_dir: RefCell::default(),
             generation: 0,
             retried: HashMap::new(),
             file_drop: None,
@@ -1084,7 +1091,13 @@ impl ImageUi {
     }
 
     fn remote_path(&self, url: &str) -> PathBuf {
-        self.remote_dir.join(remote_name(url))
+        let library = (self.library)();
+        let mut at = self.remote_dir.borrow_mut();
+        if at.0 != library {
+            let dir = Store::assets_in(&library).join("remote");
+            *at = (library, dir);
+        }
+        at.1.join(remote_name(url))
     }
 
     fn resolve(&self, src: &str) -> Src {
@@ -1112,7 +1125,7 @@ impl ImageUi {
                 .or_insert(Remote::Queued);
             return Src::Pending;
         }
-        match image_path(src) {
+        match image_path_in(&(self.library)(), src) {
             Some(p) if self.dims.borrow().contains_key(&p) || p.fs_exists() => Src::Local(p),
             // The web demo fetches pictures on first use.
             Some(p) if delu_doc::vfs::pending(&p) => Src::Pending,
@@ -1835,7 +1848,7 @@ impl Editor {
         let p = if src.starts_with("http://") || src.starts_with("https://") {
             Some(self.img.remote_path(src))
         } else {
-            image_path(src)
+            image_path_in(&self.library(), src)
         };
         if let Some(p) = p {
             self.img.dims.borrow_mut().remove(&p);
@@ -3242,7 +3255,7 @@ impl Editor {
         // Each picture is read, checked and copied off the UI thread (up to
         // 20 MB apiece); the blocks go in when all are done (A03-11).
         let pics: Vec<PathBuf> = pics.into_iter().cloned().collect();
-        let assets = Store::assets_dir();
+        let assets = self.assets();
         let task = cx.background_executor().spawn(async move {
             let mut blocks = vec![];
             let mut err = None;
@@ -3431,17 +3444,19 @@ impl Editor {
                 srcs.insert(src.clone());
             }
         });
+        let assets = self.assets();
         let mut changed = false;
         pasted.retain_mut(|(url, copy)| {
             if !srcs.contains(url.as_str()) {
                 return true;
             }
             if copy.is_none() {
-                let Some(cached) = cached_remote(url) else {
+                let cached = self.img.remote_path(url);
+                if !cached.fs_is_file() {
                     return true;
-                };
+                }
                 // Not an image we can keep (too big, odd format): it stays a link.
-                let Some(p) = adopt_file(&cached) else {
+                let Some(p) = adopt_file(&assets, &cached) else {
                     return false;
                 };
                 *copy = Some(p);
@@ -3487,7 +3502,7 @@ fn remote_srcs(blocks: &[Block], out: &mut Vec<String>) {
 }
 
 /// A downloaded remote image (no extension in the cache) as a new asset.
-fn adopt_file(cached: &Path) -> Option<PathBuf> {
+fn adopt_file(assets: &Path, cached: &Path) -> Option<PathBuf> {
     let bytes = delu_doc::vfs::read(cached).ok()?;
     let ext = match image::guess_format(&bytes).ok()? {
         image::ImageFormat::Png => "png",
@@ -3497,7 +3512,7 @@ fn adopt_file(cached: &Path) -> Option<PathBuf> {
         image::ImageFormat::Bmp => "bmp",
         _ => return None,
     };
-    store_image(&bytes, ext).ok()
+    store_image_in(assets, &bytes, ext, None).ok()
 }
 
 /// Some image hosts refuse requests that don't look like a browser — 知乎's
@@ -3981,10 +3996,14 @@ fn decode_rotated(path: &Path, crop: [f32; 4], rot: u8) -> Option<Arc<RenderImag
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
-/// A new image block for pasted or picked bytes, stored in the assets
-/// folder (format, size and pixel checks on upload).
-pub(super) fn image_block_from(bytes: &[u8], ext: &str) -> Result<Block, &'static str> {
-    image_block_named(&Store::assets_dir(), bytes, ext, None)
+/// A new image block for pasted or picked bytes, stored in `assets`
+/// (format, size and pixel checks on upload).
+pub(super) fn image_block_from(
+    assets: &Path,
+    bytes: &[u8],
+    ext: &str,
+) -> Result<Block, &'static str> {
+    image_block_named(assets, bytes, ext, None)
 }
 
 /// macOS screenshots may only offer TIFF. Store those as lossless PNG;
@@ -4042,23 +4061,10 @@ fn image_block_named(
     Ok(b)
 }
 
-/// Checks picked or pasted image bytes and copies them into the assets folder.
-pub(crate) fn store_image(bytes: &[u8], ext: &str) -> Result<PathBuf, &'static str> {
-    store_image_named(bytes, ext, None)
-}
-
-/// `store_image`; an image with a `name` (a picked or dropped file) is kept
-/// as `<8 hex>-<name>.<ext>`, so its name survives in the library and in the
-/// copy beside a Markdown file. A pasted one is just `<uuid>.<ext>`.
-pub(crate) fn store_image_named(
-    bytes: &[u8],
-    ext: &str,
-    name: Option<&str>,
-) -> Result<PathBuf, &'static str> {
-    store_image_in(&Store::assets_dir(), bytes, ext, name)
-}
-
-/// `store_image_named` into `assets`: an import names the library it writes to, never the one in front.
+/// Checks picked or pasted image bytes and copies them into `assets`, the images folder of the
+/// library being written to, never the one in front. An image with a `name` (a picked or dropped
+/// file) is kept as `<8 hex>-<name>.<ext>`, so its name survives in the library and in the copy
+/// beside a Markdown file. A pasted one is just `<uuid>.<ext>`.
 fn store_image_in(
     assets: &Path,
     bytes: &[u8],
@@ -4103,11 +4109,7 @@ fn store_image_in(
     Ok(path)
 }
 
-pub(crate) fn image_block_from_file(p: &Path) -> Result<Block, &'static str> {
-    image_block_from_file_in(&Store::assets_dir(), p)
-}
-
-/// `image_block_from_file`, copied into `assets`.
+/// An image block for the picture file at `p`, copied into `assets`.
 pub(crate) fn image_block_from_file_in(assets: &Path, p: &Path) -> Result<Block, &'static str> {
     let ext = p
         .extension()
@@ -4179,20 +4181,19 @@ fn remote_name(url: &str) -> String {
     format!("{:016x}", h.finish())
 }
 
-/// The downloaded copy of a remote image, if it has been fetched.
-pub fn cached_remote(url: &str) -> Option<PathBuf> {
-    Some(Store::assets_dir().join("remote").join(remote_name(url))).filter(|p| p.fs_is_file())
+/// The downloaded copy of a remote image in `library`, if it has been fetched.
+pub fn cached_remote(library: &Path, url: &str) -> Option<PathBuf> {
+    Some(
+        Store::assets_in(library)
+            .join("remote")
+            .join(remote_name(url)),
+    )
+    .filter(|p| p.fs_is_file())
 }
 
-/// Pasted HTML images: `data:` URIs and local files become owned assets;
-/// unreadable ones are dropped. Remote images stay remote. A paste is the
-/// user's own action, so the files it names are copied wherever they are.
-pub(crate) fn localize_pasted_images(blocks: &mut Vec<Block>) {
-    localize_images_in(&Store::assets_dir(), blocks, None);
-}
-
-/// `localize_pasted_images` into `assets` (an import's library's). `root`: the
-/// folder the user imported; a note linking a picture outside it (`../…`, a
+/// Pasted or imported pictures: `data:` URIs and local files become owned assets in `assets`;
+/// unreadable ones are dropped. Remote images stay remote. A paste is the user's own action, so
+/// the files it names are copied wherever they are. `root`: the folder the user imported; a note linking a picture outside it (`../…`, a
 /// `file://` URL, a vault found above the picked folder) has that picture
 /// skipped rather than copied out of a folder the user did not import. `None`
 /// copies every local picture (a paste). Returns how many were skipped or could

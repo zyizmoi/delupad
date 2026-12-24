@@ -10,6 +10,8 @@ use std::cell::RefCell;
 use std::fmt::Write;
 
 pub struct Options<'a> {
+    /// The folder of the library the document is in: where its pictures are.
+    pub library: &'a std::path::Path,
     /// Titles of the document's child pages (what 子页面列表 shows).
     pub sub_pages: &'a [String],
 }
@@ -204,7 +206,10 @@ pub(crate) fn share_page(
         root: root.to_path_buf(),
         ..Shared::default()
     });
-    let opts = Options { sub_pages: &[] };
+    let opts = Options {
+        library: root,
+        sub_pages: &[],
+    };
     let html = crate::theme::light(|| page(doc, &opts, Some(&shared), beside));
     let Shared {
         root: _,
@@ -385,10 +390,10 @@ impl Writer<'_> {
     /// bytes going beside the page.
     fn picture(&self, src: &str, crop: Option<[f32; 4]>) -> Option<String> {
         let Some(shared) = self.shared else {
-            return data_uri(src, crop, &self.budget);
+            return data_uri(src, self.opts.library, crop, &self.budget);
         };
         let mut shared = shared.borrow_mut();
-        let source = picture_source(src, Some(&shared.root));
+        let source = picture_source(src, &shared.root);
         let cleaned = match &source {
             Source::Bytes(bytes) => crate::page_picture::for_page(bytes, crop),
             Source::Web | Source::Gone => None,
@@ -851,8 +856,8 @@ fn picture_name(src: &str) -> String {
         .to_owned()
 }
 
-/// `root`: the folder a path in the note starts from; `None`, the folder in front.
-fn picture_source(src: &str, root: Option<&std::path::Path>) -> Source {
+/// `library`: the folder a path in the note starts from, the note's own library.
+fn picture_source(src: &str, library: &std::path::Path) -> Source {
     use base64::Engine;
     if src.starts_with("data:") {
         let decoded = [
@@ -875,11 +880,9 @@ fn picture_source(src: &str, root: Option<&std::path::Path>) -> Source {
     }
     let remote = on_the_web(src);
     let path = if remote {
-        crate::editor::image::cached_remote(src)
-    } else if let Some(root) = root {
-        crate::store::export_path_in(root, src)
+        crate::editor::image::cached_remote(library, src)
     } else {
-        crate::store::export_path(src)
+        crate::store::export_path_in(library, src)
     };
     match path.and_then(|p| crate::store::read_bounded(&p, 20 * 1024 * 1024).ok()) {
         Some(bytes) => Source::Bytes(bytes),
@@ -892,8 +895,13 @@ fn picture_source(src: &str, root: Option<&std::path::Path>) -> Source {
 /// A web image not downloaded stays a link (escaped for the CSS/attribute contexts it lands
 /// in) unless cropped, since a link cannot be cut. `budget` is the page's remaining inlined
 /// bytes: past it, `None` (the caller shows the placeholder).
-fn data_uri(src: &str, crop: Option<[f32; 4]>, budget: &std::cell::Cell<usize>) -> Option<String> {
-    match picture_source(src, None) {
+fn data_uri(
+    src: &str,
+    library: &std::path::Path,
+    crop: Option<[f32; 4]>,
+    budget: &std::cell::Cell<usize>,
+) -> Option<String> {
+    match picture_source(src, library) {
         Source::Bytes(bytes) => inline_picture(&bytes, crop, budget),
         Source::Web => crate::editor::image::valid_crop(crop)
             .is_none()
@@ -1067,7 +1075,8 @@ mod tests {
     #[test]
     fn exports_reject_active_data_and_unsafe_links() {
         let budget = || std::cell::Cell::new(IMAGE_BUDGET);
-        let uri = |src: &str| data_uri(src, None, &budget());
+        let none = std::path::Path::new("");
+        let uri = |src: &str| data_uri(src, none, None, &budget());
         assert!(uri("data:text/html;base64,PHNjcmlwdD4=").is_none());
         assert!(uri("data:image/svg+xml;base64,PHN2Zz4=").is_none());
         assert!(uri("data:image/png;base64,\" onerror=\"alert(1)").is_none());
@@ -1076,7 +1085,7 @@ mod tests {
         let png = data_uri_of("image/png", &two_colours(image::ImageFormat::Png));
         assert!(uri(&png).is_some());
         // A exhausted page budget leaves the image out (A14-01).
-        assert!(data_uri(&png, None, &std::cell::Cell::new(4)).is_none());
+        assert!(data_uri(&png, none, None, &std::cell::Cell::new(4)).is_none());
         let mut text = RichText::default();
         text.push(
             "click",
@@ -1101,7 +1110,13 @@ mod tests {
             }),
             ..Default::default()
         };
-        let h = to_html(&doc, &Options { sub_pages: &[] });
+        let h = to_html(
+            &doc,
+            &Options {
+                library: std::path::Path::new(""),
+                sub_pages: &[],
+            },
+        );
         assert!(
             h.contains("url('https://e.x/a%27%29;background:url%28https://evil.x/b.png')"),
             "{h}"
@@ -1135,7 +1150,13 @@ mod tests {
             blocks: vec![Block::new(BlockKind::Table(table), RichText::default())],
             ..Default::default()
         };
-        let h = to_html(&doc, &Options { sub_pages: &[] });
+        let h = to_html(
+            &doc,
+            &Options {
+                library: std::path::Path::new(""),
+                sub_pages: &[],
+            },
+        );
         assert!(h.contains(
             "content=\"default-src 'none'; img-src data: https:; style-src 'unsafe-inline'\""
         ));
@@ -1181,7 +1202,13 @@ mod tests {
             blocks: vec![block],
             ..Default::default()
         };
-        to_html(&doc, &Options { sub_pages: &[] })
+        to_html(
+            &doc,
+            &Options {
+                library: std::path::Path::new(""),
+                sub_pages: &[],
+            },
+        )
     }
 
     /// The bytes of the one picture a page holds.
@@ -1277,7 +1304,10 @@ mod tests {
                 title: RichText::plain("T"),
                 ..Document::default()
             },
-            &Options { sub_pages: &[] },
+            &Options {
+                library: std::path::Path::new(""),
+                sub_pages: &[],
+            },
         );
         assert!(!printed.contains(scrolls));
     }
@@ -1692,6 +1722,7 @@ mod tests {
         let h = to_html(
             &doc,
             &Options {
+                library: std::path::Path::new(""),
                 sub_pages: &["子页".into()],
             },
         );
