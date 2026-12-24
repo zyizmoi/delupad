@@ -1,6 +1,6 @@
 # A stolen device and the synced library
 
-Status: design, 24 December 2026. Nothing here is built. The protocol is [sync-protocol.md](sync-protocol.md) §7; the code read is `crates/delu-sync-server` at `4d4b7ff8d`.
+Status: design, 24 December 2026. Slices 3, 4 and 5 are built; 1, 2, 6 and 7 are not. The protocol is [sync-protocol.md](sync-protocol.md) §7; the code read is `crates/delu-sync-server` at `4d4b7ff8d`, so sections 1 and 2 describe it before those slices.
 
 **Thief** below means whoever holds one device that is still added, without the recovery key. "Read" marks what was found by reading the code and not run.
 
@@ -215,13 +215,14 @@ One worker each, in this order. In each, the named tests are written first and s
    - `a_refused_removal_writes_no_row`: H1a, 3,178 times, same size.
    - `removals_of_nobody_do_not_stop_the_delete`, and in the SQL store `removals_of_nobody_until_refused_leave_the_delete`: H1b, then the person's delete: 200.
    - `what_a_leaving_device_sent_last_is_never_deleted_elsewhere` (engine harness).
-4. **One scale, limits per device, 32 devices** (server).
+4. **One scale, limits per device, 32 devices** (server). Built.
    - `a_thief_cannot_use_the_last_slice` **w**: H1b in full with devices the thief adds, then the person's delete: 200.
    - `a_thief_spends_only_its_own_limit`: 120 small files in a minute, then the person's root: 201.
    - `the_33rd_device_is_refused_and_recover_is_not`
    - `a_page_of_records_reads_a_page`; `old_bad_signature_rows_go`.
-   - Property test: any sequence of device calls leaves the database at or under 980 MB plus the last slice's own rows.
-5. **Who may cancel** (server). No change to the rule: one test, `any_added_device_cancels`. Slice 1 adds `delete_now_cannot_be_cancelled` with its route.
+   - Property test `only_getting_out_writes_past_the_ceiling`: any sequence of device calls leaves the database at or under 980 MB plus the last slice's own rows.
+   - The last-slice tests run on the SQL store, the one that ships, and in workerd: the memory store counts only file bytes, so it has no 980 MB to fill.
+5. **Who may cancel** (server). No change to the rule: one test, `any_added_device_cancels`, built. Slice 1 adds `delete_now_cannot_be_cancelled` with its route.
 6. **The client** (`delu-sync`). Calls for Delete now and Recover (with the devices to keep), the new history after Recover, Recover opening what it can.
    - `recover_opens_the_library_up_to_the_last_good_record`: a false record, and more than 32 MiB of them.
    - `recover_then_starts_a_new_key`; `start_over_with_the_key_makes_the_new_copy_first`.
