@@ -218,6 +218,8 @@ fn qr_pair_converges() {
         created.snapshot_blob_id
     );
     let vault_id = created.session.vault_id;
+    let made_at = *h.clock.now.lock().unwrap();
+    *h.clock.now.lock().unwrap() += 60_000;
 
     let invite =
         futures::executor::block_on(a.open_pairing(&created.session)).expect("open pairing");
@@ -263,6 +265,21 @@ fn qr_pair_converges() {
     assert_eq!(created.session.roster.len(), 2);
     assert!(created.session.roster.iter().any(|r| r.name == "Phone"));
     assert!(created.session.roster.iter().any(|r| r.name == "Laptop"));
+    // Each device's entry says when it was added.
+    let joined_at = *h.clock.now.lock().unwrap();
+    let added = |roster: &[delu_sync::manifest::RosterEntry]| {
+        let mut added: Vec<(String, Option<u64>)> = roster
+            .iter()
+            .map(|r| (r.name.clone(), r.added_ms()))
+            .collect();
+        added.sort();
+        added
+    };
+    let both = [
+        ("Laptop".to_owned(), u64::try_from(made_at).ok()),
+        ("Phone".to_owned(), u64::try_from(joined_at).ok()),
+    ];
+    assert_eq!(added(&created.session.roster), both);
     let vault_key = created.session.vault_key.as_bytes().to_vec();
     let key32: &[u8; 32] = vault_key.as_slice().try_into().unwrap();
     let vault_a = MemoryVault::new();
@@ -319,6 +336,8 @@ fn qr_pair_converges() {
     assert_eq!(roster.len(), 2, "roster={roster:?}");
     assert!(roster.iter().any(|r| r.name == "Phone"));
     assert!(roster.iter().any(|r| r.name == "Laptop"));
+    // Publishing its own entry again did not lose when the laptop was added.
+    assert_eq!(added(&roster), both);
     // B's first engine round pulls the full map and publishes nothing:
     // no partial snapshot can delete note.md.
     let vault_b = MemoryVault::new();
@@ -361,6 +380,10 @@ fn qr_pair_converges() {
         Some(head),
         "joiner anchor persisted at enrolment (RC8)"
     );
+    // The joiner reads the names and times from its saved state.
+    let listed = futures::executor::block_on(delu_sync::engine::listed_devices(&state_b, vault_id))
+        .expect("listed");
+    assert_eq!(added(&listed), both);
 }
 
 #[test]
@@ -410,6 +433,19 @@ fn recover_from_empty_converges_and_wrong_key_fails() {
         futures::executor::block_on(c.recover(vault_id, &parsed)).expect("recover again");
     assert_ne!(session3.identity.ed_pub(), session2.identity.ed_pub());
     assert_eq!(h.device_count(&vault_id), 3);
+    // Its saved list is this device alone, added now.
+    let saved = futures::executor::block_on(c.load_session(vault_id))
+        .expect("load")
+        .expect("saved");
+    let now = u64::try_from(*h.clock.now.lock().unwrap()).ok();
+    assert_eq!(
+        saved
+            .roster
+            .iter()
+            .map(delu_sync::manifest::RosterEntry::added_ms)
+            .collect::<Vec<_>>(),
+        [now]
+    );
 }
 
 #[test]
