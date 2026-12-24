@@ -536,6 +536,12 @@ fn start_over_with_the_key_makes_the_new_copy_first() {
     block_on(b.start_over_with_key(&mut prepared, old_id, &wrong)).expect_err("wrong key");
     assert!(h.server.lock().unwrap().store.vault(&new_id).is_none());
 
+    // A server that refuses the new copy leaves the old one as it was.
+    h.server.lock().unwrap().config.creation_gate = CreationGate::Secret("not given".into());
+    block_on(b.start_over_with_key(&mut prepared, old_id, &old.recovery_key)).expect_err("refused");
+    block_on(a.list_devices(&old.session.identity, old_id)).expect("untouched");
+    h.server.lock().unwrap().config.creation_gate = CreationGate::Open;
+
     let purge = block_on(b.start_over_with_key(&mut prepared, old_id, &old.recovery_key))
         .expect("starts over");
     assert_eq!(purge, *h.clock.now.lock().unwrap() + WEEK_MS);

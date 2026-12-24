@@ -2475,7 +2475,7 @@ mod tests {
             device_name: "Laptop".into(),
             creation_secret: None,
         };
-        let list = r#"{"devices":[{"fingerprint":"abc","name":"Phone"}]}"#;
+        let list = r#"{"devices":[{"fingerprint":"abc","name":"Phone"}],"purge_after_ms":1}"#;
         for (page, used) in [
             (Page(200, list, None), false),
             (Page(200, "<html></html>", None), false),
