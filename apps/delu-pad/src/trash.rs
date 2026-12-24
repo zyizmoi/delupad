@@ -1169,7 +1169,8 @@ impl Workspace {
     /// What the unused-asset sweep (#237) reads besides the library: the
     /// sources every open editor holds — this window's and the others',
     /// quick notes included — that the disk does not (unsaved text, the
-    /// snapshots Undo can still bring back), and the files opened on their own,
+    /// snapshots Undo can still bring back, those kept for notes left too),
+    /// and the files opened on their own,
     /// whose pasted pictures are copied into the library's assets too.
     pub(crate) fn sweep_inputs(
         &self,
@@ -1181,6 +1182,7 @@ impl Workspace {
             .as_ref()
             .map(|e| e.read(cx).core.asset_refs())
             .unwrap_or_default();
+        live.extend(self.closed_undo.asset_refs());
         // This window is being updated: reading it again would panic.
         let me = window.window_handle().window_id();
         for w in cx
@@ -1190,7 +1192,9 @@ impl Workspace {
             .filter_map(|w| w.downcast::<Workspace>())
         {
             let Ok(ws) = w.entity(cx) else { continue };
-            if let Some(e) = &ws.read(cx).editor {
+            let ws = ws.read(cx);
+            live.extend(ws.closed_undo.asset_refs());
+            if let Some(e) = &ws.editor {
                 live.extend(e.read(cx).core.asset_refs());
             }
         }

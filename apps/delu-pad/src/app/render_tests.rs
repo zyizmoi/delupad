@@ -129,6 +129,7 @@ mod surfaces;
 mod title_bar;
 mod title_file;
 mod title_travel;
+mod undo_kept;
 mod whats_new;
 mod window_controls;
 mod window_frame;

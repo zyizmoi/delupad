@@ -218,6 +218,7 @@ mod trash;
 mod tree;
 mod tree_writes;
 mod ui;
+mod undo_kept;
 mod update;
 mod voice;
 #[cfg(target_family = "wasm")]
