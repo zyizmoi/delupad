@@ -5299,9 +5299,9 @@ impl Workspace {
                 row(tr("未使用资源", "Unused assets"), Some(tr("没有任何文档引用的图片（回收站和历史版本也算）。确认前不移出任何东西。", "Images no note mentions, Trash and history included. Nothing moves until you confirm.").into()),
                     button("sweep-assets", tr("检查", "Check")).on_click(cx.listener(|w, _, window, cx| {
                         let root = crate::store::Store::active_dir();
-                        let (live, outside) = w.sweep_inputs(window, cx);
+                        let (live, outside, others) = w.sweep_inputs(window, cx);
                         cx.spawn(async move |this, cx| {
-                            let sweep = cx.background_executor().spawn(async move { crate::store::Store::unused_assets_at(root, live, outside) }).await;
+                            let sweep = cx.background_executor().spawn(async move { crate::store::Store::unused_assets_at(root, live, outside, others) }).await;
                             let _ = this.update(cx, |w, cx| match sweep {
                                 Ok(files) if files.is_empty() => w.show_toast_kind(ui::ToastKind::Info, crate::settings::text("资源都在使用中"), cx),
                                 Ok(files) => { w.confirm = Some(crate::app::Confirm::RemoveUnused(files)); cx.notify(); }

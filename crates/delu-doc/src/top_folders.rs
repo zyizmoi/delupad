@@ -1823,8 +1823,9 @@ mod tests {
         tops.store(&ko).unwrap().delete(&via_o, None).unwrap();
         tops.store(&ki).unwrap().delete(&via_i, None).unwrap();
         tops.list();
-        let unused =
-            |root: &Path| Store::unused_assets_at(root.to_path_buf(), vec![], vec![]).unwrap();
+        let unused = |root: &Path| {
+            Store::unused_assets_at(root.to_path_buf(), vec![], vec![], vec![]).unwrap()
+        };
         assert!(
             unused(&o.join("inner")).is_empty(),
             "named by a page in O's 回收站"

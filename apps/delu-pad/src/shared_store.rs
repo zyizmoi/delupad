@@ -370,6 +370,13 @@ impl SharedStore {
         }
         self.0.borrow_mut().tops.owner(id)
     }
+    /// The folder of the library note `id` is in, where its pictures are kept and looked for;
+    /// the one in front for an id no library holds.
+    pub fn library_of(&self, id: &str) -> PathBuf {
+        self.top_of(id)
+            .and_then(|k| self.top_path(&k))
+            .unwrap_or_else(Store::active_dir)
+    }
     /// The top-level folder holding `path`, if one is open.
     pub fn folder_of_path(&self, path: &Path) -> Option<String> {
         self.0

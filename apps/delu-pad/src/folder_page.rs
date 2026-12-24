@@ -79,6 +79,7 @@ fn has_subpage_list(blocks: &[crate::model::Block]) -> bool {
 }
 
 fn thumb_blocks(
+    library: &std::path::Path,
     blocks: &[crate::model::Block],
     budget: &mut usize,
     depth: usize,
@@ -117,6 +118,7 @@ fn thumb_blocks(
                             .enumerate()
                             .map(|(c, cell)| crate::model::TableCell {
                                 blocks: thumb_blocks(
+                                    library,
                                     &cell.blocks,
                                     budget,
                                     depth + 1,
@@ -145,7 +147,7 @@ fn thumb_blocks(
                 let mut kind = b.kind.clone();
                 // The file and missing dimensions found once per cached thumbnail, not each frame:
                 // finding the file asks the disk (`moved_asset`), which a frame must not wait on.
-                let path = crate::store::image_path(src);
+                let path = crate::store::image_path_in(library, src);
                 let dimensions = path.as_deref().and_then(crate::editor::image::shown_dims);
                 let (iw, ih) = dimensions
                     .map(|(w, h)| (w.max(1) as f32, h.max(1) as f32))
@@ -233,7 +235,7 @@ fn thumb_blocks(
         }
         copy.bg = b.bg.clone();
         copy.align = b.align;
-        copy.children = thumb_blocks(&b.children, budget, depth + 1, numbers, eqnos);
+        copy.children = thumb_blocks(library, &b.children, budget, depth + 1, numbers, eqnos);
         out.push(copy);
     }
     out
@@ -1669,7 +1671,8 @@ impl Workspace {
         };
         let loaded = doc.as_ref().map(|doc| {
             let numbers = crate::editor::equation_numbers(doc);
-            thumb_blocks(&doc.blocks, &mut budget, 0, &numbers, &mut eqnos)
+            let library = self.store.library_of(&e.id);
+            thumb_blocks(&library, &doc.blocks, &mut budget, 0, &numbers, &mut eqnos)
         });
         let read = loaded.is_ok();
         let mut blocks = loaded.unwrap_or_default();

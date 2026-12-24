@@ -2013,11 +2013,22 @@ impl Session {
     pub(crate) fn unused_assets(&mut self) -> R<Vec<(String, String, u64)>> {
         let mut out = vec![];
         for (top, live) in self.live_assets()? {
-            let list = Store::unused_assets_at(self.top_dir(&top), live, vec![])
+            let others = self.other_tops(&top);
+            let list = Store::unused_assets_at(self.top_dir(&top), live, vec![], others)
                 .map_err(|e| fail("io", format!("{}: {e:#}", self.top_name(&top))))?;
             out.extend(list.into_iter().map(|(n, size)| (top.clone(), n, size)));
         }
         Ok(out)
+    }
+
+    /// Every top-level folder but `top`: their documents may point into its assets.
+    fn other_tops(&self, top: &str) -> Vec<PathBuf> {
+        self.tops
+            .folders
+            .iter()
+            .filter(|r| r.store.is_some() && r.key != top)
+            .map(|r| r.path.clone())
+            .collect()
     }
 
     /// What each top-level folder's documents use of its assets.
@@ -2081,7 +2092,7 @@ impl Session {
             .collect();
         for top in tops {
             let assets = self.full_path(&top, delu_doc::store::ASSETS);
-            match Store::unused_assets_at(self.top_dir(&top), live.remove(&top).unwrap_or_default(), vec![]) {
+            match Store::unused_assets_at(self.top_dir(&top), live.remove(&top).unwrap_or_default(), vec![], self.other_tops(&top)) {
                 Ok(list) => for (name, size) in list { issues.push(json!({ "path": format!("{assets}/{name}"), "code": "unused_asset", "message": format!("not used by any document ({size} bytes)") })); },
                 Err(e) => issues.push(json!({ "path": assets, "code": "assets_unchecked", "message": format!("{e:#}") })),
             }
@@ -2446,7 +2457,8 @@ impl Session {
                         .find(|(k, _)| *k == top)
                         .map(|(_, l)| l)
                         .unwrap_or_default();
-                    let still = Store::unused_assets_at(self.top_dir(&top), live, vec![])
+                    let others = self.other_tops(&top);
+                    let still = Store::unused_assets_at(self.top_dir(&top), live, vec![], others)
                         .map_err(|e| fail("io", format!("{e:#}")))?;
                     let names: Vec<String> = names
                         .into_iter()

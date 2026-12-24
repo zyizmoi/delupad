@@ -973,6 +973,7 @@ impl Workspace {
             return;
         };
         let subs = self.sub_page_titles(id);
+        let library = self.store.library_of(id);
         let name = file_name(&doc);
         let place = crate::save::ask(&format!("{name}.pdf"), cx);
         let view = printing::parent_of(window);
@@ -1016,7 +1017,11 @@ impl Workspace {
             let html = cx
                 .background_executor()
                 .spawn(async move {
-                    crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs })
+                    let opts = crate::html::Options {
+                        library: &library,
+                        sub_pages: &subs,
+                    };
+                    crate::html::to_html(&doc, &opts)
                 })
                 .await;
             let path = place.local().to_path_buf();
@@ -1061,10 +1066,15 @@ impl Workspace {
             return;
         };
         let subs = self.sub_page_titles(id);
+        let library = self.store.library_of(id);
         let name = file_name(&doc);
         // Built off the window thread, as PDF export (A14-01).
         let html_task = cx.background_executor().spawn(async move {
-            crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs })
+            let opts = crate::html::Options {
+                library: &library,
+                sub_pages: &subs,
+            };
+            crate::html::to_html(&doc, &opts)
         });
         let view = printing::parent_of(window);
         self.show_toast_kind(ToastKind::Info, crate::settings::text("文档打印中"), cx);
@@ -2270,7 +2280,11 @@ impl Workspace {
                 .any(|b| matches!(b.kind, BlockKind::Image { .. }))
         );
         doc.blocks.extend(image.blocks);
-        let html = crate::html::to_html(&doc, &crate::html::Options { sub_pages: &[] });
+        let opts = crate::html::Options {
+            library: &root,
+            sub_pages: &[],
+        };
+        let html = crate::html::to_html(&doc, &opts);
         assert!(!html.contains("PRIVATE-MUST-NOT-EXPORT"));
         assert!(!html.contains("UFJJVkFURS1NVVNULU5PVC1FWFBPUlQ="));
         assert!(!html.contains(&*outside.to_string_lossy()));
