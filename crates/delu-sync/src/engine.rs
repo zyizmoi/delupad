@@ -59,6 +59,24 @@ fn is_moved(error: &EngineError) -> bool {
     matches!(error, EngineError::Client(ClientError::Rejected { code, .. }) if MOVED.contains(&code.as_str()))
 }
 
+/// What a server with no room left answers to a new file.
+const STORAGE_FULL: &str = "storage_full";
+
+/// Who asked for a removal, which says what it may stop on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Removal {
+    /// The person. A round joins changes sent at once before the root is made.
+    Asked,
+    /// The person, on a server with no room for what that round would send.
+    AskedNoRoom,
+    /// Merge and sync.
+    Merge,
+}
+
+fn is_no_room(error: &EngineError) -> bool {
+    matches!(error, EngineError::Client(ClientError::Rejected { code, .. }) if code == STORAGE_FULL)
+}
+
 fn is_stale_epoch(error: &EngineError) -> bool {
     matches!(error, EngineError::Client(ClientError::Rejected { code, .. }) if code == STALE_EPOCH)
 }
@@ -3392,7 +3410,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             &gone,
             &listed,
             &keys.removed,
-            false,
+            Removal::Merge,
             SyncState::default(),
             None,
         )
@@ -3562,6 +3580,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         let mut tries = 0;
+        let mut removal = Removal::Asked;
         loop {
             tries += 1;
             self.catch_up(&state.cursor, &state.roster).await?;
@@ -3576,7 +3595,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let from = self.load_state().await?;
             let seen = self.load_seen().await?;
             match self
-                .rotate(&gone, &state.roster, &recorded, true, from, seen)
+                .rotate(&gone, &state.roster, &recorded, removal, from, seen)
                 .await
             {
                 // A round takes in what arrived, and merges changes two
@@ -3585,7 +3604,20 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(error) if is_moved(&error) && tries < 3 => {
                     // Nobody reads this round's report: what it would say
                     // is kept for the next one.
-                    if let Ok(report) = self.sync_round().await
+                    let round = self.sync_round().await;
+                    // A full server takes no joined version from a round, and
+                    // still takes the removal: it does not wait for one then.
+                    let no_room = match &round {
+                        Ok(report) => report
+                            .refusal
+                            .as_ref()
+                            .is_some_and(|refusal| refusal.code == STORAGE_FULL),
+                        Err(error) => is_no_room(error),
+                    };
+                    if no_room {
+                        removal = Removal::AskedNoRoom;
+                    }
+                    if let Ok(report) = round
                         && (report.came_back || report.unread || !report.missing.is_empty())
                     {
                         let mut state = self.load_state().await?;
@@ -3623,8 +3655,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// went back, or one hiding a device, does not list one that still holds
     /// the key. The new key is wrapped to every other device that both the
     /// server and a list here name. `None` when nothing is left to remove.
-    /// With `all_named`, a device that would be left without the key stops
-    /// the removal.
+    /// Unless `removal` is Merge and sync's, a device that would be left
+    /// without the key stops it.
     ///
     /// The record goes with the root of the history it starts: the library as
     /// the server holds it, read on from `from` and checked against `seen`.
@@ -3633,7 +3665,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         gone: &[RemovedDevice],
         listed: &[RosterEntry],
         recorded: &[String],
-        all_named: bool,
+        removal: Removal,
         from: SyncState,
         seen: Option<LastSeen>,
     ) -> Result<Option<Keys>, EngineError> {
@@ -3653,7 +3685,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let known = self.list_to_publish(listed).await?;
         let gone: Vec<&str> = gone.into_iter().collect();
         let (recipients, left) = Self::split_recipients(&server, &known, &gone);
-        if all_named && !left.is_empty() {
+        if removal != Removal::Merge && !left.is_empty() {
             return Err(EngineError::UnnamedDevices);
         }
         self.confirm_recovery_copy(&known).await?;
@@ -3663,10 +3695,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .into_iter()
             .filter(|entry| !gone.contains(&entry.fingerprint.as_str()))
             .collect();
-        // Only a removal the person asked for can run a round and try again:
-        // Merge and sync's rounds stop on the server that went back.
         let (root, after) = self
-            .send_root(from, seen, &removing, staying, &key, all_named)
+            .send_root(from, seen, &removing, staying, &key, removal)
             .await?;
         let mut client = Client::try_new(
             self.http,
@@ -3688,9 +3718,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// and never sent twice: the server takes a root only for the key to come.
     /// Returns it with the feed number it was built up to.
     ///
-    /// Two versions not yet joined are left to a round where `can_wait`.
-    /// Else they are joined entry by entry, and the root names only those it
-    /// holds whole, so that a device with another keeps both texts.
+    /// Two versions not yet joined are left to a round where the person asked
+    /// and the server has room for one. Else they are joined entry by entry,
+    /// and the root names only those it holds whole, so that a device with
+    /// another keeps both texts.
     // Reason: one root from one read of the feed.
     #[allow(clippy::too_many_lines)]
     async fn send_root(
@@ -3700,7 +3731,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         removing: &BTreeSet<[u8; 16]>,
         roster: Vec<RosterEntry>,
         key: &VaultKey,
-        can_wait: bool,
+        removal: Removal,
     ) -> Result<(HistoryRoot, u64), EngineError> {
         let cursor = from.cursor.clone();
         // A newer version's change from a device being removed is passed
@@ -3729,8 +3760,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             match merged {
                 Ok((folded, files, whole, heads)) => {
                     // Two changes sent at once and not merged yet: a round
-                    // does that, and the removal is tried again.
-                    if can_wait
+                    // does that, and the removal is tried again. Only one the
+                    // person asked for can: Merge and sync's rounds stop on
+                    // the server that went back.
+                    if removal == Removal::Asked
                         && !heads
                             .iter()
                             .all(|head| crate::graph::entries_content_equal(head, &files))
@@ -3772,7 +3805,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .snapshot
                 .get(path)
                 .is_some_and(|base| base.h == entry.h);
-            if found.get(path) == Some(&entry.h) || (can_wait && !applied) {
+            if found.get(path) == Some(&entry.h) || (removal != Removal::Merge && !applied) {
                 unsure.push((path.clone(), entry.clone()));
             }
         }

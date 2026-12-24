@@ -58,6 +58,25 @@ pub trait SqlExec {
     /// # Errors
     /// [`SqlExecError`] on any SQL failure.
     fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError>;
+
+    /// The bytes the database has in use, freed pages aside, which is what
+    /// Cloudflare's `sql.databaseSize` counts.
+    ///
+    /// # Errors
+    /// [`SqlExecError`] if the database cannot say.
+    fn database_size(&self) -> Result<u64, SqlExecError> {
+        let rows = self.exec(
+            "SELECT (page_count - freelist_count) * page_size \
+             FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
+            &[],
+        )?;
+        match rows.first().and_then(|row| row.first()) {
+            Some(SqlValue::Integer(size)) => u64::try_from(*size).map_err(|_| SqlExecError),
+            // No database yet.
+            None => Ok(0),
+            Some(_) => Err(SqlExecError),
+        }
+    }
 }
 
 type Row = Vec<SqlValue>;
@@ -903,6 +922,13 @@ impl<E: SqlExec> Store for SqlStore<E> {
             // answers 500 — never a 409 for a storage fault (M1).
             Err(_) => PutOutcome::Conflict,
         }
+    }
+
+    fn database_size(&self) -> u64 {
+        self.exec.database_size().unwrap_or_else(|SqlExecError| {
+            self.error.set(true);
+            u64::MAX
+        })
     }
 
     fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState> {

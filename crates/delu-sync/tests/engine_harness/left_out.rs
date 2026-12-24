@@ -58,6 +58,38 @@ fn clash(w: &mut World, path: &str) {
     w.h.server.lock().unwrap().hidden_rows.clear();
 }
 
+/// A round joins two versions before a removal. A full server refuses what
+/// that round would send, and the removal does not wait for it.
+#[test]
+fn a_device_is_removed_from_a_full_server_with_two_versions_waiting() {
+    let mut w = World::new(3);
+    w.write(0, "a.md", "start\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    clash(&mut w, "a.md");
+    w.h.set_full(true);
+    let gone = w.removed(2);
+    w.with(0, |e| {
+        futures::executor::block_on(e.remove_devices(&[gone]))
+    })
+    .expect("removed");
+    assert_eq!(w.server_epoch(), 2);
+
+    // Both texts are still there once the server has room.
+    w.h.set_full(false);
+    for device in [0, 1, 0, 1] {
+        w.round(device).expect("settles");
+    }
+    for device in [0, 1] {
+        let all = w.all_of(device);
+        assert!(
+            all.contains("from the laptop") && all.contains("from the phone"),
+            "{all:?}"
+        );
+    }
+}
+
 /// The third device merges two heads while the file is being typed in, so it
 /// writes neither side. What it publishes must not lose one of them.
 #[test]

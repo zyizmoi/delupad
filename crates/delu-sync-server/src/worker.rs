@@ -147,7 +147,7 @@ fn config_error() -> Response {
     json_response(
         500,
         "internal_error",
-        "The server's setup password is missing or too weak.",
+        "The server's setup password has to be 32 or more of 0-9 and a-f, as openssl rand -hex 32 prints.",
     )
 }
 
@@ -529,6 +529,11 @@ impl WorkerdExec {
 }
 
 impl SqlExec for WorkerdExec {
+    // Asked of the runtime itself (developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#databasesize).
+    fn database_size(&self) -> std::result::Result<u64, SqlExecError> {
+        Ok(u64::try_from(self.sql.database_size()).unwrap_or(u64::MAX))
+    }
+
     fn exec(
         &self,
         query: &str,
@@ -614,8 +619,10 @@ impl VaultObject {
     /// the synchronous stretch atomically and rolls everything back if
     /// the callback throws — which it does when the store recorded an
     /// SQL error or `fail` says the result is a failure (C1, M1).
-    /// Returns `None` on rollback (the caller answers 500, or the storage's
-    /// own refusal).
+    /// Returns `None` when the storage failed (the caller answers 500, or the
+    /// storage's own refusal). A result only `fail` turned down is rolled
+    /// back and still returned, as the self-hosted server does: the protocol's
+    /// 507 reaches the device.
     fn run_tx<R, F, P>(&self, store: &SharedStore, f: F, fail: P) -> Option<R>
     where
         F: FnOnce(&mut SqlStore<WorkerdExec>) -> R + 'static,
@@ -625,13 +632,16 @@ impl VaultObject {
         let out: Rc<RefCell<Option<R>>> = Rc::new(RefCell::new(None));
         let out_clone = out.clone();
         let store_clone = store.clone();
+        let declined = Rc::new(Cell::new(false));
+        let declined_clone = declined.clone();
         let inner: Box<dyn FnOnce() -> std::result::Result<(), wasm_bindgen::JsValue>> =
             Box::new(move || {
                 let mut store = store_clone.borrow_mut();
                 let result = f(&mut store);
-                let bad = store.has_error() || fail(&result, &store);
+                let errored = store.has_error();
+                declined_clone.set(!errored && fail(&result, &store));
                 *out_clone.borrow_mut() = Some(result);
-                if bad {
+                if errored || declined_clone.get() {
                     Err(wasm_bindgen::JsValue::from_str("delu: rollback"))
                 } else {
                     Ok(())
@@ -654,7 +664,9 @@ impl VaultObject {
         {
             self.refused.set(Some(refusal));
         }
-        result.ok()?;
+        if !declined.get() {
+            result.ok()?;
+        }
         out.borrow_mut().take()
     }
 

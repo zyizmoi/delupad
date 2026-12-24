@@ -281,6 +281,62 @@ if (PHASE === "changed") {
   finish();
 }
 
+// A library filled to the ceiling: workerd's own databaseSize stops the files,
+// and everything that cleans a full library up still works above it.
+if (PHASE === "full") {
+  const signedCall = (by, method, path, body = Buffer.alloc(0), extra = {}) =>
+    call(method, path, { headers: by.signed(method, path, body, extra), body: method === "GET" ? null : body });
+  const created = await signedCall(creator, "POST", "/v1/vaults", createBody, {
+    "X-Delu-Creation-Secret": b64url(Buffer.from(CREATION_SECRET)),
+  });
+  check("full: create 201", created.status === 201, JSON.stringify(created.json));
+  const enrol = Buffer.from(JSON.stringify({ ed_pub: b64url(device.edPub), x25519_pub: b64url(device.xPub) }));
+  const enrolled = await signedCall(creator, "POST", vpath("/devices"), enrol);
+  check("full: second device 201", enrolled.status === 201, JSON.stringify(enrolled.json));
+  // The largest file there is: a manifest of 16 MiB.
+  const largest = (kind, epoch) => {
+    const bytes = Buffer.alloc(16 * 1024 * 1024, 7);
+    bytes.set([1, kind, 0, epoch]);
+    return bytes;
+  };
+  const manifest = largest(2, 1);
+  const put = (by, bytes) => signedCall(by, "PUT", vpath(`/blobs/${encode128(randomBytes(16))}`), bytes);
+  let taken = 0;
+  let last = await put(device, manifest);
+  while (last.status === 201 && taken < 70) {
+    taken += 1;
+    last = await put(device, manifest);
+  }
+  check("full: 507 storage_full", last.status === 507 && code(last) === "storage_full", `${last.status} ${code(last)}`);
+  check("full: 53 of the largest files fit", taken === 53, `taken=${taken}`);
+  const paired = await signedCall(creator, "POST", vpath("/pairings"), Buffer.from("{}"));
+  check("full: new invite 201", paired.status === 201, JSON.stringify(paired.json));
+  const read = await signedCall(creator, "GET", vpath("/changes?since=0"));
+  check("full: the feed reads", read.status === 200, `${read.status}`);
+  const deleted = await signedCall(creator, "DELETE", vpath(""));
+  check("full: delete 200", deleted.status === 200, JSON.stringify(deleted.json));
+  const cancelled = await signedCall(creator, "POST", vpath("/cancel-delete"));
+  check("full: cancel delete 200", cancelled.status === 200, JSON.stringify(cancelled.json));
+  const rootId = encode128(randomBytes(16));
+  const root = await signedCall(creator, "PUT", vpath(`/blobs/${rootId}`), largest(5, 2));
+  check("full: the root of a removal is taken", root.status === 201, `${root.status} ${code(root)}`);
+  const body = Buffer.from(
+    JSON.stringify({
+      epoch: 2,
+      remove: [device.fingerprint],
+      keep: [creator.fingerprint],
+      after: Number.MAX_SAFE_INTEGER,
+      record: b64url(randomBytes(160 * 1024)),
+      root: rootId,
+    }),
+  );
+  const removed = await signedCall(creator, "POST", vpath("/epochs"), body);
+  check("full: the device is removed", removed.status === 201, JSON.stringify(removed.json));
+  const last2 = await signedCall(creator, "DELETE", vpath(""));
+  check("full: delete after the removal 200", last2.status === 200, JSON.stringify(last2.json));
+  finish();
+}
+
 // Unknown route is answered by the entry, no object involved.
 {
   const resp = await call("GET", "/nope");

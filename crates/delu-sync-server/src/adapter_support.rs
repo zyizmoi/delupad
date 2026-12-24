@@ -293,19 +293,27 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
-/// The shortest secret the Worker takes: 128 random bits in URL-safe base64.
-const SETUP_SECRET_MIN_CHARS: usize = 22;
-/// The fewest different characters it holds. Random text of that length has
-/// more; a filler like `aaaa…` or `121212…` has fewer.
+/// The shortest secret the Worker takes: 128 random bits in hex.
+const SETUP_SECRET_MIN_CHARS: usize = 32;
+/// The fewest different characters it holds. Random hex of that length has
+/// more; a filler like `0000…` or `121212…` has fewer.
 const SETUP_SECRET_MIN_DISTINCT: usize = 8;
 
 /// The Worker has one secret, the setup password. This is the key it signs
 /// recovery challenges with: HMAC-SHA256 of a fixed label under that secret.
-/// `None` for a secret too weak to serve with.
+/// `None` for a secret the Worker will not serve with.
+///
+/// It takes only what a generator makes: 0-9 and a-f, as `openssl rand -hex 32`
+/// prints. Anyone with a vault id can test guesses at a phrase a person thought
+/// up, away from the server, against a recovery challenge, and a phrase is not
+/// written in those letters.
 #[must_use]
 pub fn challenge_secret_from_setup(setup: &str) -> Option<[u8; 32]> {
     let distinct: std::collections::BTreeSet<char> = setup.chars().collect();
-    if setup.len() < SETUP_SECRET_MIN_CHARS || distinct.len() < SETUP_SECRET_MIN_DISTINCT {
+    if setup.len() < SETUP_SECRET_MIN_CHARS
+        || distinct.len() < SETUP_SECRET_MIN_DISTINCT
+        || !setup.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
         return None;
     }
     let mut mac = Hmac::<Sha256>::new_from_slice(setup.as_bytes()).ok()?;
@@ -480,6 +488,12 @@ mod tests {
             "hunter2",
             "slice5-test-secret",
             "abcdefghij0123456789x",
+            // Long enough, and made up by a person.
+            "mydelusyncserverpassword",
+            "correct horse battery staple, 42 times",
+            "Tr0ub4dor&3Tr0ub4dor&3Tr0ub4dor&3",
+            // Hex, and too short for 128 bits.
+            "0123456789abcdef0123456789abcde",
             &"a".repeat(64),
             &"0".repeat(32),
             &"12".repeat(20),
@@ -490,12 +504,12 @@ mod tests {
 
     #[test]
     fn the_challenge_key_follows_the_setup_secret() {
-        let first = challenge_secret_from_setup("0123456789abcdefABCDEF").expect("strong");
-        assert_eq!(
-            challenge_secret_from_setup("0123456789abcdefABCDEF"),
-            Some(first)
-        );
-        let other = challenge_secret_from_setup("0123456789abcdefABCDEG").expect("strong");
+        // `openssl rand -hex 32`, and 128 bits in capitals.
+        let made = "9f2c4e1ab07d5836c1e9f4a2d08b7365a4c10e9d3f6b8257d1a0c4e8b9f23716";
+        let first = challenge_secret_from_setup(made).expect("strong");
+        assert_eq!(challenge_secret_from_setup(made), Some(first));
+        let other =
+            challenge_secret_from_setup("9F2C4E1AB07D5836C1E9F4A2D08B7365").expect("strong");
         assert_ne!(first, other);
         assert_ne!(first, [0u8; 32]);
     }

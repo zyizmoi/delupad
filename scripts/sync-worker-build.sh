@@ -5,6 +5,8 @@
 # The same commit gives the same files from any folder: the toolchain (rust-toolchain.toml), the crates
 # (Cargo.lock) and worker-build's own tools are pinned, build-machine paths are remapped, and the guard
 # refuses a file that still holds one.
+# Not pinned: worker-build fetches wasm-bindgen, wasm-opt and esbuild by version alone, with no checksum,
+# and uses a cached copy as it finds it.
 #
 # Needs: worker-build of the version below (cargo install worker-build --version <it> --locked). It fetches
 # the matching wasm-bindgen, wasm-opt and esbuild itself.

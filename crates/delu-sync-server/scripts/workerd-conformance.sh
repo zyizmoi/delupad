@@ -117,11 +117,20 @@ client() {
     bun run tests/workerd_conformance.mjs
 }
 
-SECRET="workerd-setup-secret-7Kq2mZx9"
-NEW_SECRET="workerd-setup-secret-Tn4bVc6w"
+# Made as the guide says to make one, fresh each run.
+SECRET="$(openssl rand -hex 32)"
+NEW_SECRET="$(openssl rand -hex 32)"
 
-# No secret, then a weak one: nothing is served.
-for weak in "" "slice5-test-secret"; do
+# A library filled to the ceiling, about 1 GB: first, on storage of its own,
+# removed at once.
+serve "$SECRET"
+client full "$SECRET"
+stop
+rm -rf "$PERSIST_DIR"
+PERSIST_DIR="$(mktemp -d -t delu-sync-workerd-state.XXXXXX)"
+
+# No secret, then a short one and a long one a person made up: nothing is served.
+for weak in "" "slice5-test-secret" "workerd-setup-secret-7Kq2mZx9"; do
   serve "$weak"
   client refused "$weak"
   stop

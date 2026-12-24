@@ -100,6 +100,23 @@ pub enum ClientError {
 /// only with a change an older server cannot serve.
 const MIN_SERVER_VERSION: u32 = 1;
 
+/// Whether a success that names no version may come from a sync server at all:
+/// one from before versions answers with nothing or a JSON object. Anything
+/// else is a page from something in between, such as a hotel's sign-in page.
+fn could_be_a_server(body: &[u8]) -> bool {
+    body.is_empty()
+        || serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(body).is_ok()
+}
+
+/// One device in a server's list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedDevice {
+    /// Fingerprint text, as the roster carries it.
+    pub fingerprint: String,
+    /// Display name, empty where the server knows none.
+    pub name: String,
+}
+
 /// Client configuration: where the server is and who this device is.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ClientConfig {
@@ -620,8 +637,9 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             // Only an answer that would be used: a refusal says why by itself,
             // and Cloudflare's own pages carry no version.
             let version = response.header("X-Delu-Sync-Version");
-            return match version.and_then(|version| version.parse::<u32>().ok()) {
-                Some(version) if version >= MIN_SERVER_VERSION => Ok(response),
+            return match version.map(str::parse::<u32>) {
+                Some(Ok(version)) if version >= MIN_SERVER_VERSION => Ok(response),
+                None if !could_be_a_server(&response.body) => Err(ClientError::BadResponse),
                 _ => Err(ClientError::OldServer),
             };
         }
@@ -636,6 +654,64 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             code,
             retry_after_secs,
         })
+    }
+
+    /// The vault's devices as the server lists them.
+    ///
+    /// # Errors
+    /// [`ClientError`] as for any signed call.
+    pub async fn list_devices(
+        &mut self,
+        identity: &DeviceIdentity,
+        vault_id: VaultId,
+    ) -> Result<Vec<ListedDevice>, ClientError> {
+        let path = format!("/v1/vaults/{vault_id}/devices");
+        let reply = self
+            .call_json(HttpMethod::Get, &path, b"", Some(identity), false)
+            .await?;
+        let rows = reply["devices"]
+            .as_array()
+            .ok_or(ClientError::BadResponse)?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| {
+                let fingerprint = row["fingerprint"].as_str().filter(|f| !f.is_empty())?;
+                Some(ListedDevice {
+                    fingerprint: fingerprint.to_owned(),
+                    name: row["name"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect())
+    }
+
+    /// Deletes the vault on the server, which purges it after the grace (§7.5).
+    ///
+    /// # Errors
+    /// [`ClientError`] as for any signed call.
+    pub async fn delete_vault(
+        &mut self,
+        identity: &DeviceIdentity,
+        vault_id: VaultId,
+    ) -> Result<(), ClientError> {
+        let path = format!("/v1/vaults/{vault_id}");
+        self.call(HttpMethod::Delete, &path, b"", Some(identity), false)
+            .await
+            .map(drop)
+    }
+
+    /// Takes back a delete still within its grace.
+    ///
+    /// # Errors
+    /// [`ClientError`] as for any signed call.
+    pub async fn cancel_delete(
+        &mut self,
+        identity: &DeviceIdentity,
+        vault_id: VaultId,
+    ) -> Result<(), ClientError> {
+        let path = format!("/v1/vaults/{vault_id}/cancel-delete");
+        self.call(HttpMethod::Post, &path, b"{}", Some(identity), false)
+            .await
+            .map(drop)
     }
 
     /// Signed-call entry point for the sync engine (same crate).
@@ -1955,6 +2031,59 @@ mod tests {
         // A refusal stays what it says, from a server of any age.
         let refused = asked(Page(429, "error code: 1027", None));
         assert!(matches!(refused, Err(ClientError::Rejected { .. })));
+    }
+
+    /// A page from the network answers 200 too, and is no older server.
+    #[test]
+    fn a_page_from_the_network_is_not_an_older_server() {
+        for page in ["<html>Sign in to Hotel Wi-Fi</html>", "OK", "[1]", "  "] {
+            let told = asked(Page(200, page, None));
+            assert!(matches!(told, Err(ClientError::BadResponse)), "{page:?}");
+        }
+        for older in ["", r#"{"seq":3}"#] {
+            let told = asked(Page(200, older, None));
+            assert!(matches!(told, Err(ClientError::OldServer)), "{older:?}");
+        }
+    }
+
+    #[test]
+    fn delete_list_and_cancel_take_only_an_answer_that_names_the_version() {
+        let secrets = delu_ports::MemorySecretStore::new();
+        let mut rng = delu_ports::SequenceRandomSource::repeated(1);
+        let identity = DeviceIdentity::generate(&mut rng).expect("identity");
+        let vault = VaultId::from_bytes([1; 16]);
+        let config = ClientConfig {
+            server_origin: "https://sync.example".into(),
+            device_name: "Laptop".into(),
+            creation_secret: None,
+        };
+        let list = r#"{"devices":[{"fingerprint":"abc","name":"Phone"}]}"#;
+        for (page, used) in [
+            (Page(200, list, None), false),
+            (Page(200, "<html></html>", None), false),
+            (Page(200, list, Some("1")), true),
+        ] {
+            let mut client = Client::try_new(&page, &secrets, &Still, config.clone(), &mut rng)
+                .expect("valid origin");
+            let listed = futures::executor::block_on(client.list_devices(&identity, vault));
+            let deleted = futures::executor::block_on(client.delete_vault(&identity, vault));
+            let cancelled = futures::executor::block_on(client.cancel_delete(&identity, vault));
+            assert_eq!(
+                (listed.is_ok(), deleted.is_ok(), cancelled.is_ok()),
+                (used, used, used),
+                "{}",
+                page.1
+            );
+            if let Ok(devices) = listed {
+                assert_eq!(
+                    devices,
+                    [ListedDevice {
+                        fingerprint: "abc".into(),
+                        name: "Phone".into(),
+                    }]
+                );
+            }
+        }
     }
 
     proptest! {

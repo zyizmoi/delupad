@@ -312,6 +312,16 @@ const MAX_CHANGES_PAGE: usize = 500;
 /// creation past this answers `429` until sessions expire or complete.
 /// Expired rows are pruned before the count, so the cap bounds live rows.
 const MAX_OPEN_PAIRINGS: usize = 16;
+/// The most a vault's database holds and still takes files. Cloudflare's Free
+/// plan stops a Durable Object's database at 1 GB, 10^9 bytes, and a full one
+/// refuses every INSERT and UPDATE
+/// (<https://developers.cloudflare.com/durable-objects/platform/limits/>): the
+/// rows of a delete too, and of a removal. The 100 MB left is for those, so a
+/// full vault can always be cleaned up.
+pub const STORAGE_CEILING: u64 = 900_000_000;
+/// The root of a removal is a file itself, and is taken up to here: room for
+/// the largest ones past the ceiling, with 20 MB kept for rows alone.
+pub const ROOT_CEILING: u64 = STORAGE_CEILING + 80_000_000;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApiError {
@@ -372,6 +382,9 @@ fn vault_deleting() -> ApiError {
 }
 fn internal() -> ApiError {
     ApiError::new(500, "internal_error", "Something went wrong on the server.")
+}
+fn storage_full() -> ApiError {
+    ApiError::new(507, "storage_full", "The server has no room left.")
 }
 fn rate_limited(retry_after_secs: i64) -> Response {
     ApiError::new(429, "rate_limited", "Too many requests. Try again later.")
@@ -869,6 +882,25 @@ struct ChangeJson {
     kind: u8,
 }
 
+/// Whether a new file of `len` bytes may be kept, the one rule for a full
+/// vault. Every other write is a few small rows, and is never weighed.
+fn room_for<S: Store>(store: &mut S, vault_id: VaultId, len: usize, root: bool) -> ApiResult<()> {
+    let len = u64::try_from(len).unwrap_or(u64::MAX);
+    let mut most = STORAGE_CEILING;
+    if root && store.database_size().saturating_add(len) > most {
+        // Past the ceiling there is room for the removal under way, not for a
+        // root every device holds back: those go first.
+        store
+            .drop_unsent_manifests(&vault_id)
+            .map_err(|_| internal())?;
+        most = ROOT_CEILING;
+    }
+    if store.database_size().saturating_add(len) > most {
+        return Err(storage_full());
+    }
+    Ok(())
+}
+
 /// Handles one request end to end. `now_ms` is the server clock (injected so
 /// the core reads no clock itself) and `rng` supplies challenge and pairing
 /// randomness; time and entropy are inputs, per the workspace rule.
@@ -1191,6 +1223,10 @@ fn handle_inner<S: Store, R: RandomSource>(
                 )
             {
                 return Err(stale_epoch());
+            }
+            // Bytes the server has already keep answering on a full vault.
+            if store.blob_state(&vault_id, &blob_id).is_none() {
+                room_for(store, vault_id, req.body.len(), root)?;
             }
             let (status, seq) = match store.put_blob(
                 &vault_id,

@@ -363,6 +363,9 @@ pub trait Store {
         bytes: Vec<u8>,
         kind_byte: u8,
     ) -> PutOutcome;
+    /// The bytes the vault's database has in use: what a new file is weighed
+    /// against.
+    fn database_size(&self) -> u64;
     /// Stored envelope bytes, if present.
     fn get_blob(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>>;
     /// One page of the change feed after `since`, plus whether more follow.
@@ -744,6 +747,13 @@ impl Store for MemoryStore {
             },
         );
         PutOutcome::CreatedPending
+    }
+
+    fn database_size(&self) -> u64 {
+        self.blobs
+            .values()
+            .map(|record| u64::try_from(record.bytes.len()).unwrap_or(u64::MAX))
+            .fold(0, u64::saturating_add)
     }
 
     fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState> {

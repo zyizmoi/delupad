@@ -7,6 +7,9 @@
 #[path = "common/mod.rs"]
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use base64::Engine as _;
 use common::RusqliteExec;
 use delu_crypt::{
@@ -17,8 +20,8 @@ use delu_crypt::{
 use delu_ports::SequenceRandomSource;
 use delu_sync_server::sql_store::{BLOB_PART_BYTES, SqlExec, SqlExecError, SqlStore, SqlValue};
 use delu_sync_server::{
-    CreationGate, Limits, PutOutcome, RateClass, Request, Response, ServerConfig, Store,
-    VaultRecord, VaultState, handle, purge_if_due,
+    CreationGate, Limits, PutOutcome, ROOT_CEILING, RateClass, Request, Response, STORAGE_CEILING,
+    ServerConfig, Store, VaultRecord, VaultState, handle, purge_if_due,
 };
 use ed25519_dalek::SigningKey;
 use x25519_dalek::StaticSecret;
@@ -124,9 +127,9 @@ fn long_envelope(kind: u8, len: usize) -> Vec<u8> {
     bytes
 }
 
-struct Harness {
+struct Harness<E: SqlExec = RusqliteExec> {
     exec: RusqliteExec,
-    store: SqlStore<RusqliteExec>,
+    store: SqlStore<E>,
     config: ServerConfig,
     rng: SequenceRandomSource,
     vault_id: VaultId,
@@ -134,9 +137,16 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::over(|db| db)
+    }
+}
+
+impl<E: SqlExec> Harness<E> {
+    /// A store that reaches the database through `through`.
+    fn over(through: impl FnOnce(RusqliteExec) -> E) -> Self {
         let exec = RusqliteExec::new();
         Self {
-            store: SqlStore::new(exec.clone()),
+            store: SqlStore::new(through(exec.clone())),
             exec,
             config: ServerConfig {
                 origin: ORIGIN.into(),
@@ -544,4 +554,199 @@ fn a_dropped_root_and_a_purged_vault_leave_no_piece() {
 
     h.store.purge_vault(&h.vault_id);
     assert_eq!(parts(&h.exec), (0, 0));
+}
+
+/// Cloudflare's free plan stops a Durable Object's database at 10^9 bytes.
+const PLAN_LIMIT: u64 = 1_000_000_000;
+const MIB: usize = 1024 * 1024;
+
+/// A Durable Object's database by Cloudflare's documented rule: once full,
+/// INSERT and UPDATE fail, and reads and DELETE go on
+/// (<https://developers.cloudflare.com/durable-objects/platform/limits/>).
+/// The first write there is no room for makes it full. `filled` stands for
+/// what is in it already.
+#[derive(Clone)]
+struct FreePlan {
+    db: RusqliteExec,
+    filled: u64,
+    full: Arc<AtomicBool>,
+}
+
+impl SqlExec for FreePlan {
+    fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError> {
+        if query.starts_with("INSERT") || query.starts_with("UPDATE") {
+            let adding: usize = params
+                .iter()
+                .map(|param| match param {
+                    SqlValue::Blob(bytes) => bytes.len(),
+                    SqlValue::Text(text) => text.len(),
+                    SqlValue::Null | SqlValue::Integer(_) => 8,
+                })
+                .sum();
+            if self.database_size()? + adding as u64 > PLAN_LIMIT {
+                self.full.store(true, Ordering::SeqCst);
+            }
+            if self.full.load(Ordering::SeqCst) {
+                return Err(SqlExecError);
+            }
+        }
+        self.db.exec(query, params)
+    }
+
+    fn database_size(&self) -> Result<u64, SqlExecError> {
+        Ok(self.db.database_size()? + self.filled)
+    }
+}
+
+/// The largest root there is, sealed for key epoch 2.
+fn largest_root() -> Vec<u8> {
+    let mut bytes = root_envelope(1);
+    bytes.resize(16 * MIB, 1);
+    bytes
+}
+
+/// One enrolled device fills the database. Past the ceiling these still work:
+/// the root and the record of a removal, the removal itself, a delete, a
+/// cancelled delete, a new invite, another enrolment, and every read with the
+/// counter it keeps. A new file does not.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one full library, asked in turn")]
+fn a_full_library_can_still_be_cleaned_up() {
+    let filled = STORAGE_CEILING - 40 * MIB as u64;
+    let full_up = Arc::new(AtomicBool::new(false));
+    let plan = |db| FreePlan {
+        db,
+        filled,
+        full: full_up.clone(),
+    };
+    let mut h = Harness::over(plan);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    h.create_open(&mut a);
+    let enrol = serde_json::json!({ "ed_pub": b64(&b.ed_pub), "x25519_pub": b64(&b.x_pub) })
+        .to_string()
+        .into_bytes();
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol, NOW);
+    assert_eq!(h.call(&req).status, 201);
+
+    // The second device uploads until even a small file is refused.
+    let mut next = 100u8;
+    let mut last = None;
+    for (kind, len) in [(2, 16 * MIB), (1, 2 * MIB), (1, 64 * 1024), (1, 1024)] {
+        let file = long_envelope(kind, len);
+        loop {
+            next += 1;
+            let blob = BlobId::from_bytes([next; 16]);
+            let path = h.vpath(&format!("/blobs/{blob}"));
+            let req = b.signed_at("PUT", &path, &file, NOW);
+            let resp = handle(&mut h.store, &h.config, req, NOW, &mut h.rng);
+            if resp.status != 201 {
+                last = Some(resp);
+                break;
+            }
+        }
+    }
+    // A request on the Worker starts with a store of its own.
+    h.store = SqlStore::new(plan(h.exec.clone()));
+    let size = |h: &Harness<FreePlan>| h.exec.database_size().unwrap() + filled;
+    let at_refusal = size(&h);
+
+    // Delete and cancel.
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+    let req = a.signed_at("POST", &h.vpath("/cancel-delete"), b"{}", NOW);
+    assert_eq!(h.call(&req).status, 200);
+
+    // The upload was counted: the database stops at the ceiling.
+    let last = last.expect("refused");
+    assert_eq!(
+        (last.status, error_code(&last).as_str()),
+        (507, "storage_full")
+    );
+    assert!(at_refusal < STORAGE_CEILING + MIB as u64, "{at_refusal}");
+
+    // A new invite, joined, polled and ended.
+    let req = a.signed_at("POST", &h.vpath("/pairings"), b"{}", NOW);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 201);
+    let pairing = json(&resp)["pairing_id"].as_str().unwrap().to_owned();
+    let join = serde_json::json!({ "pake_msg_a": b64(&[4; 33]) })
+        .to_string()
+        .into_bytes();
+    let resp = h.call(&Request {
+        method: "POST".into(),
+        path: h.vpath(&format!("/pairings/{pairing}/join")),
+        headers: Vec::new(),
+        body: join,
+    });
+    assert_eq!(resp.status, 200);
+    let resp = h.call(&Request {
+        method: "GET".into(),
+        path: h.vpath(&format!("/pairings/{pairing}/join-status")),
+        headers: Vec::new(),
+        body: Vec::new(),
+    });
+    assert_eq!(resp.status, 200);
+    let req = a.signed_at(
+        "POST",
+        &h.vpath(&format!("/pairings/{pairing}/end")),
+        br#"{"reason":"refused"}"#,
+        NOW,
+    );
+    assert_eq!(h.call(&req).status, 200);
+
+    // Reads, past the quarter of a limit where a counter is written.
+    for _ in 0..200 {
+        let req = a.signed_at("GET", &h.vpath("/changes?since=0"), b"", NOW);
+        assert_eq!(h.call(&req).status, 200);
+    }
+    let req = a.signed_at("GET", &h.vpath("/devices"), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+    let stored = BlobId::from_bytes([101; 16]);
+    assert_eq!(h.get_blob(&mut a, stored).status, 200);
+    let resp = h.call(&Request {
+        method: "GET".into(),
+        path: h.vpath("/recovery-challenge"),
+        headers: Vec::new(),
+        body: Vec::new(),
+    });
+    assert_eq!(resp.status, 200);
+
+    // Bytes the server has keep answering; new ones do not get in.
+    assert_eq!(
+        h.put(&mut a, stored, &long_envelope(2, 16 * MIB)).status,
+        200
+    );
+    let refused = h.put(
+        &mut a,
+        BlobId::from_bytes([40; 16]),
+        &long_envelope(1, 2048),
+    );
+    assert_eq!(refused.status, 507);
+
+    // The removal. The device going out holds roots back first: however many,
+    // only the last is kept, and it goes for the root of the removal.
+    for n in 41..45 {
+        let held = h.put(&mut b, BlobId::from_bytes([n; 16]), &largest_root());
+        assert_eq!(held.status, 201);
+    }
+    let root = BlobId::from_bytes([50; 16]);
+    assert_eq!(h.put(&mut a, root, &largest_root()).status, 201);
+    // One root past the ceiling, not five, and short of the plan's limit.
+    assert!(size(&h) < STORAGE_CEILING + 18 * MIB as u64, "{}", size(&h));
+    const { assert!(ROOT_CEILING < PLAN_LIMIT) };
+    let body = serde_json::json!({
+        "epoch": 2,
+        "remove": [device_fingerprint_text(&b.ed_pub)],
+        "keep": [device_fingerprint_text(&a.ed_pub)],
+        "after": u64::from(u32::MAX),
+        "record": b64(&vec![9; 160 * 1024]),
+        "root": root.to_string(),
+    })
+    .to_string()
+    .into_bytes();
+    let req = a.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+    assert_eq!(h.call(&req).status, 201);
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
 }
