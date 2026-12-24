@@ -5,13 +5,14 @@
 
 use std::time::Duration;
 
-use delu_crypt::{JoinPayload, PairContext, device_fingerprint};
+use delu_crypt::{JoinPayload, PairContext, VaultId, device_fingerprint};
 use delu_sync::client::{Client, ClientError, InviteEnd};
 use gpui::*;
 
 use super::dsync::{format_fingerprint, platform_random};
 use super::dsync_ui::{dim, ink};
 use super::invite_ui::waiting;
+use super::prefs;
 use super::setup_ui::{alert, what_is_sent};
 use super::sheet::SheetContent;
 use super::ui::{AddEnd, DeluSheet, SyncUi};
@@ -231,7 +232,8 @@ impl Workspace {
         }));
         SheetContent {
             step: None,
-            pinned: None,
+            // Tied already: nothing is sent until the press.
+            pinned: self.dsync_folder_lines(Some(prefs::get().delu_root.into())),
             title: "Start syncing on this device?".into(),
             description: None,
             careful: false,
@@ -276,26 +278,39 @@ impl Workspace {
         ui.busy = true;
         ui.delu_error = None;
         let stamp = ui.poll_gen;
+        let joiner = ui.join_payload.as_ref().map(|p| p.ed_public);
         let told = self.dsync_tell_end(ctx, InviteEnd::Refused, cx);
         cx.spawn(async move |this, cx| {
-            let told = told.await;
+            // Whether the device is in, where the server can say.
+            let added = match told.await {
+                Ok(()) => Some(false),
+                Err(ClientError::Rejected { code, .. }) if code == "invalid_state" => Some(true),
+                // The invite is gone, taken with the key or run out.
+                Err(ClientError::Rejected { code, .. })
+                    if code == "not_found" || code == "gone" =>
+                {
+                    match this.update(cx, |w, cx| joiner.map(|j| w.dsync_listed(j, cx))) {
+                        Ok(Some(listed)) => listed.await,
+                        _ => None,
+                    }
+                }
+                Err(_) => None,
+            };
             let _ = this.update(cx, |w, cx| {
                 let ui = cx.global_mut::<SyncUi>();
                 ui.busy = false;
                 if ui.poll_gen != stamp {
                     return;
                 }
-                match told {
-                    Ok(()) => {
+                match added {
+                    Some(false) => {
                         // Told already: the sheet just closes.
                         ui.manual_ctx = None;
                         w.dsync_add_leave(cx);
                     }
-                    Err(ClientError::Rejected { code, .. }) if code == "invalid_state" => {
-                        w.dsync_add_was_added(cx)
-                    }
+                    Some(true) => w.dsync_add_was_added(cx),
                     // The next press closes the sheet.
-                    Err(_) => {
+                    None => {
                         ui.join_payload = None;
                         ui.add_end = Some(AddEnd::MaybeAdded);
                         cx.notify();
@@ -305,6 +320,69 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// The invite is over or gone. The device list says whether the new device
+    /// got in first; `otherwise` is what happened where it did not.
+    pub(super) fn dsync_add_ended(&mut self, otherwise: AddEnd, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<SyncUi>();
+        let Some(joiner) = ui.join_payload.as_ref().map(|p| p.ed_public) else {
+            return;
+        };
+        ui.busy = true;
+        let stamp = ui.poll_gen;
+        let listed = self.dsync_listed(joiner, cx);
+        cx.spawn(async move |this, cx| {
+            let listed = listed.await;
+            let _ = this.update(cx, |w, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.busy = false;
+                if ui.poll_gen != stamp {
+                    return;
+                }
+                if listed == Some(true) {
+                    w.dsync_add_was_added(cx);
+                    return;
+                }
+                ui.join_payload = None;
+                ui.add_end = Some(listed.map_or(AddEnd::MaybeAdded, |_| otherwise));
+                ui.delu_error = None;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Whether the server lists the device with `ed_public`; `None` where it
+    /// cannot be asked.
+    fn dsync_listed(&mut self, ed_public: [u8; 32], cx: &mut Context<Self>) -> Task<Option<bool>> {
+        let vault_id = super::prefs::get().delu_vault_id.parse::<VaultId>().ok();
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let config = self.dsync_config(None);
+        cx.spawn(async move |_, cx| {
+            off_ui!(cx, async move {
+                let vault_id = vault_id?;
+                let mut rng = platform_random();
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config.clone(),
+                    &mut rng,
+                )
+                .ok()?;
+                let session = client.load_session(vault_id).await.ok()??;
+                let devices =
+                    super::dsync::list_devices(&ports, &session.identity, &config, vault_id)
+                        .await
+                        .ok()?;
+                let wanted = delu_crypt::device_fingerprint_text(&ed_public);
+                Some(devices.iter().any(|d| d.fingerprint == wanted))
+            })
+            .await
+        })
     }
 
     /// The new device turns out to be in: said, and the list read again.
@@ -427,9 +505,14 @@ impl Workspace {
                     .await
                 };
                 if let Some(end) = end {
-                    let _ = this.update(cx, |_, cx| {
+                    let _ = this.update(cx, |w, cx| {
                         let ui = cx.global_mut::<SyncUi>();
                         if ui.poll_gen == stamp && !ui.busy {
+                            // After a lost answer it may be in all the same.
+                            if ui.approve_unsure {
+                                w.dsync_add_ended(end, cx);
+                                return;
+                            }
                             ui.join_payload = None;
                             ui.add_end = Some(end);
                             ui.delu_error = None;

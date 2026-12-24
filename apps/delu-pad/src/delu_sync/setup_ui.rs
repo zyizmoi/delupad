@@ -79,6 +79,12 @@ pub(super) fn alert(words: SharedString, bold: Option<std::ops::Range<usize>>) -
     )
 }
 
+/// An [`alert`] under the box `id`: two boxes can have the same fault, so the
+/// box names it too.
+pub(super) fn box_alert(id: &'static str, words: String) -> Div {
+    div().child(div().id(id).child(alert(words.into(), None)))
+}
+
 /// The setup password's box, drawn once a server has refused without it, with
 /// what is wrong under it.
 pub(super) fn password_box(ui: &SyncUi) -> AnyElement {
@@ -99,11 +105,13 @@ pub(super) fn password_box(ui: &SyncUi) -> AnyElement {
     )
 }
 
-/// The setup password as typed, when the box is up and holds one.
+/// The setup password as typed, when the box is up and holds one. A recovery
+/// key put there is neither sent nor saved.
 pub(super) fn typed_password(cx: &App) -> Option<String> {
     let ui = cx.global::<SyncUi>();
     let text = ui.delu_secret.read(cx).text.trim().to_owned();
-    (ui.secret_wanted && !text.is_empty()).then_some(text)
+    (ui.secret_wanted && !text.is_empty() && !super::recovery_page::holds_a_key(&text))
+        .then_some(text)
 }
 
 /// Saves a setup password the server has taken, for that server alone.
@@ -281,7 +289,9 @@ impl Workspace {
             return;
         }
         let wanted = ui.secret_wanted;
-        self.dsync_commit_server(cx);
+        if !self.dsync_commit_server(cx) {
+            return;
+        }
         let origin = prefs::get().delu_server_origin();
         let typed = typed_password(cx);
         if origin.is_empty() || (wanted && typed.is_none()) {
@@ -551,7 +561,15 @@ impl Workspace {
         body.extend(error.map(|why| alert(why.into(), None).into_any_element()));
         SheetContent {
             step: (!replacing).then_some("3 of 3"),
-            pinned: Some(tick.into_any_element()),
+            pinned: Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(self.dsync_folder_lines(self.sync_library_root()))
+                    .child(tick)
+                    .into_any_element(),
+            ),
             title: "Keep your recovery key".into(),
             description: None,
             // Start over's Finish deletes the old copy.

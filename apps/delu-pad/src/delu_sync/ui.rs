@@ -122,6 +122,14 @@ pub(crate) struct SyncUi {
     /// "Same code, add it" was pressed and no answer came: the device may be in.
     pub(crate) approve_unsure: bool,
     pub(crate) delu_recovery: Entity<TextField>,
+    /// The box a saved recovery page is pasted into.
+    pub(crate) delu_page: Entity<TextField>,
+    /// The "Use key" sheet shows the three boxes instead of the paste.
+    pub(crate) recover_by_hand: bool,
+    /// The server named by the page that filled the "Use key" sheet.
+    pub(crate) recover_host: Option<String>,
+    /// The box that takes the cursor when the sheet is next drawn.
+    pub(crate) focus_box: Option<Entity<TextField>>,
     pub(crate) delu_delete: Entity<TextField>,
     pub(crate) sheet: DeluSheet,
     /// The way out of the sheet last drawn, to see it change under the keyboard.
@@ -231,13 +239,11 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         };
         f.line_height = f.size + 8.;
     });
-    let delu_recovery = make(
-        "Paste or type it with or without dashes",
-        "",
-        true,
-        true,
-        cx,
-    );
+    let delu_recovery = make("", "", true, true, cx);
+    delu_recovery.update(cx, |f, _| f.name = Some("Recovery key".into()));
+    // A page holds the key: it draws as dots too.
+    let delu_page = make("", "", true, true, cx);
+    delu_page.update(cx, |f, _| f.name = Some("What you saved".into()));
     let delu_delete = make("Type DELETE to begin", "", true, false, cx);
     let mut subs = Vec::new();
     subs.push(cx.subscribe(&remote, |w, f, ev: &TextFieldEvent, cx| {
@@ -290,9 +296,14 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             if matches!(ev, TextFieldEvent::Changed) {
                 w.dsync_server_typed(cx);
                 w.dsync_paste_pairing(&f, cx);
+                w.dsync_recover_typed(&f, cx);
             } else if matches!(ev, TextFieldEvent::Submit) {
                 if cx.global::<SyncUi>().sheet == DeluSheet::Server {
                     w.dsync_setup_next(cx);
+                    return;
+                }
+                if cx.global::<SyncUi>().sheet == DeluSheet::Recover {
+                    w.dsync_recover_submit(cx);
                     return;
                 }
                 let t = f.read(cx).text.trim().to_owned();
@@ -316,10 +327,22 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         subs.push(cx.subscribe(field, |w, f, ev: &TextFieldEvent, cx| {
             if matches!(ev, TextFieldEvent::Changed) {
                 w.dsync_paste_pairing(&f, cx);
-            } else if matches!(ev, TextFieldEvent::Submit)
-                && cx.global::<SyncUi>().sheet == DeluSheet::Join
-            {
-                w.dsync_join_submit(cx);
+                w.dsync_recover_typed(&f, cx);
+            } else if matches!(ev, TextFieldEvent::Submit) {
+                match cx.global::<SyncUi>().sheet {
+                    DeluSheet::Join => w.dsync_join_submit(cx),
+                    DeluSheet::Recover => w.dsync_recover_submit(cx),
+                    _ => {}
+                }
+            }
+        }));
+    }
+    for field in [&delu_recovery, &delu_page] {
+        subs.push(cx.subscribe(field, |w, f, ev: &TextFieldEvent, cx| {
+            if matches!(ev, TextFieldEvent::Changed) {
+                w.dsync_recover_typed(&f, cx);
+            } else if matches!(ev, TextFieldEvent::Submit) {
+                w.dsync_recover_submit(cx);
             }
         }));
     }
@@ -352,6 +375,10 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         add_end: None,
         approve_unsure: false,
         delu_recovery,
+        delu_page,
+        recover_by_hand: false,
+        recover_host: None,
+        focus_box: None,
         delu_delete,
         sheet: DeluSheet::None,
         framed: None,
