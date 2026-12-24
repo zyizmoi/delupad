@@ -8035,7 +8035,8 @@ impl Store {
     /// Take out the file at `rel` (under the top folder, `/` between names), for one another app
     /// removed from the folder this one mirrors. A page goes to the 回收站 as a deleted page does.
     /// Any other file (a picture) is removed: the delete was the person's, in the other app, and
-    /// the 回收站 shows pages only.
+    /// the 回收站 shows pages only. A directory this leaves empty goes too: a folder renamed over
+    /// there would otherwise stay listed under both names.
     ///
     /// # Errors
     ///
@@ -8052,11 +8053,16 @@ impl Store {
             self.delete(&id, None)?;
         }
         let from = self.top_dir.join(rel);
-        if !from.fs_is_file() {
-            return Ok(());
+        if from.fs_is_file() {
+            let _lock = self.begin_write()?;
+            crate::vfs::remove_file(&from)?;
         }
-        let _lock = self.begin_write()?;
-        crate::vfs::remove_file(&from)?;
+        for dir in from.ancestors().skip(1).take_while(|d| *d != self.top_dir) {
+            // Fails on one that still holds anything, and so on every one above it.
+            if crate::vfs::remove_dir(dir).is_err() {
+                break;
+            }
+        }
         Ok(())
     }
 
@@ -15881,13 +15887,16 @@ mod tests {
         s.trash_file("sub/pic.png").unwrap();
         assert!(!pic.fs_exists());
         // Not listed yet when it goes: the library looks first.
+        crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         crate::vfs::write(&note, "their words\n").unwrap();
         s.trash_file("sub/theirs.md").unwrap();
         assert!(!note.fs_exists());
         // Made again and removed again, by a rescan and then in the app.
+        crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         crate::vfs::write(&note, "their words, again\n").unwrap();
         s.trash_file("sub/theirs.md").unwrap();
         assert!(!note.fs_exists());
+        crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         crate::vfs::write(&note, "a third time\n").unwrap();
         s.list();
         let id = s.ids_at("sub/theirs.md").remove(0);
@@ -15900,6 +15909,36 @@ mod tests {
         assert!(!s.restore(&id).unwrap());
         assert_eq!(crate::vfs::read_to_string(&note).unwrap(), "a third time\n");
         assert!(s.trash_file("../out.md").is_err());
+    }
+
+    /// A folder another app renamed or removed is not left behind: the mirror's directories are
+    /// only what its files need, and the library would list an empty one.
+    #[test]
+    fn a_folder_emptied_elsewhere_is_no_longer_listed() {
+        let lib = Lib::new("trash-file-folder");
+        let mut s = lib.open();
+        for rel in ["sub/deep/c.md", "sub/same.md", "kept/a.md", "kept/b.md"] {
+            let at = lib.0.join(rel);
+            crate::vfs::create_dir_all(at.parent().unwrap()).unwrap();
+            crate::vfs::write(&at, "their words\n").unwrap();
+        }
+        let folders = |s: &mut Store| {
+            let mut names: Vec<String> = s
+                .list()
+                .into_iter()
+                .filter(|e| e.meta.folder.is_some())
+                .map(|e| e.title)
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(folders(&mut s), ["deep", "kept", "sub"]);
+        for rel in ["sub/deep/c.md", "sub/same.md", "kept/a.md"] {
+            s.trash_file(rel).unwrap();
+        }
+        assert_eq!(folders(&mut s), ["kept"]);
+        assert_eq!(folders(&mut lib.open()), ["kept"]);
+        assert_eq!(s.list_trash().len(), 3);
     }
 
     /// A file found on disk has the id its path gives it: made again after it was deleted, it
