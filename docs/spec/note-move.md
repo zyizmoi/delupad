@@ -56,12 +56,18 @@ Three rules for every write:
 | 6 | **Done.** The old History and the journal go. | - |
 
 - The target's index still names what comes before it arrives, as today. Going back takes the names out.
+- A gesture that moves several times (a folder's own page renamed) is followed once, after its last move, as one
+  move. Followed move by move, a page read after the last one no longer matches the first: links from outside stayed dead.
+- Taking back a failed move inside one folder stays a plain rename: every caller moves one entry, so there is
+  never one to take back.
 - Comments go early: their ids are random, so no other note can pick them up. History goes late: its id can
   come from a path, which a stranger's file may get.
 - Links are read **after** the file arrived, so a rename carries another program's last words along. They are read
   as from the old folder; the second read in `relinked_text` uses the new one, which breaks pictures (by reading).
 - Step 4 renames first and compares after: what another program then saves at the old place stays there.
-- If step 4 puts something back, the source keeps its entry, id and History, and the target has the copy.
+- The originals are compared in `.delu/library/leaving/`, not in `moving/`, which the next move empties.
+- If step 4 puts something back, the source keeps its entry, id and History, and the target has the copy,
+  listed under a new id.
   Delupad says: "“Plan” changed while it was moving. The newer version is still in Work."
 
 ### The journal
@@ -175,7 +181,7 @@ folder, two on one disk, two disks; a note, a folder; with and without a namesak
 
 | | What | Its tests |
 |---|---|---|
-| 1 | **Rename and move inside one folder keep every word.** The checked write in `relink_one`, the read from the old folder, `rename_new` when a failed move is taken back. The `step` hook. | Another writer at each step of `relocate` |
+| 1 | **Rename and move inside one folder keep every word.** The checked write in `relink_one`, the read from the old folder, one rewrite for a gesture. The `step` hook. | Another writer at each step of `relocate` |
 | 2 | **Undo between folders gives links back.** `move_across` uses `Rewrite`; `Moved` keeps the lines; pictures are copied last; the app's compare by folder. | The 4 Undo tests, the property test, and the edit before links |
 | 3 | **Nothing is lost between folders.** Steps 3 and 4. | Made at the target, edited while copied, added to a folder |
 | 4 | **A stop is finished or taken back.** The journal and its two directions, for both moves. | The stranger, a stop at each step |
