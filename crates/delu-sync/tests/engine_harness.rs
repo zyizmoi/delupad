@@ -3072,3 +3072,118 @@ proptest::proptest! {
         proptest::prop_assert_eq!(synced, [true, true]);
     }
 }
+
+/// A device syncs ten notes from one folder, then opens the same copy in a second folder with
+/// its key, as "Use key…" there does: the app has one state store per device, keyed by the
+/// Library ID. `kept` is how many of the notes the second folder holds; the first of them is
+/// an older text. Returns that folder's round and what the other device holds after it.
+fn open_in_a_second_folder(
+    kept: usize,
+    fresh_state: bool,
+) -> (Result<(), String>, Vec<(String, String)>) {
+    let h = Harness::new();
+    let mut s = Stores::new();
+    let names = notes(10);
+    for path in &names {
+        seed(&s.vault_a, path, format!("the note {path}\n").as_bytes());
+    }
+    let mut client_a = h.client(&s.secrets_a, &mut s.rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        &h,
+        &s.secrets_a,
+        &s.secrets_b,
+        &mut s.rng_a,
+        &mut s.rng_b,
+        &mut created.session,
+    );
+    let vault_id = created.session.vault_id;
+    let mut a = engine(
+        &h,
+        &s.secrets_a,
+        &s.vault_a,
+        &s.state_a,
+        &mut s.rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut a);
+    let mut other = engine(
+        &h,
+        &s.secrets_b,
+        &s.vault_b,
+        &s.state_b,
+        &mut s.rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut other);
+    h.wait_a_minute();
+
+    let second = MemoryVault::new();
+    for (i, path) in names.iter().take(kept).enumerate() {
+        let old = if i == 0 { "an older " } else { "the " };
+        seed(&second, path, format!("{old}note {path}\n").as_bytes());
+    }
+    let mut rng = LcgRandom::new(33);
+    let mut client = h.client(&s.secrets_a, &mut rng, "Laptop");
+    let session =
+        futures::executor::block_on(client.recover(vault_id, &created.recovery_key)).expect("key");
+    let empty = MemorySyncStateStore::new();
+    let state = if fresh_state { &empty } else { &s.state_a };
+    let mut moved = engine(
+        &h,
+        &s.secrets_a,
+        &second,
+        state,
+        &mut rng,
+        RecordingHistory::default(),
+        "Laptop",
+        session,
+    );
+    let result = futures::executor::block_on(moved.sync_round())
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"));
+    round(&mut other);
+    let held = names
+        .iter()
+        .map(|path| (path.clone(), read_text(&s.vault_b, path)))
+        .collect();
+    (result, held)
+}
+
+fn assert_the_other_device_lost_nothing(held: &[(String, String)]) {
+    let gone: Vec<&str> = held
+        .iter()
+        .filter(|(path, text)| !text.contains(&format!("the note {path}")))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "lost or replaced on the other device: {gone:?}"
+    );
+}
+
+/// The control: a device that starts with nothing remembered keeps every note everywhere.
+#[test]
+fn review_a_first_round_with_nothing_remembered_loses_nothing() {
+    let (result, held) = open_in_a_second_folder(6, true);
+    assert_eq!(result, Ok(()));
+    assert_the_other_device_lost_nothing(&held);
+}
+
+#[test]
+fn review_a_second_folder_with_some_of_the_notes_deletes_none() {
+    let (result, held) = open_in_a_second_folder(6, false);
+    assert_eq!(result, Ok(()));
+    assert_the_other_device_lost_nothing(&held);
+}
+
+#[test]
+fn review_an_empty_second_folder_is_not_a_mass_delete() {
+    let (result, held) = open_in_a_second_folder(0, false);
+    assert_eq!(result, Ok(()));
+    assert_the_other_device_lost_nothing(&held);
+}

@@ -3207,6 +3207,143 @@ mod restored_server {
             }
         }
 
+        /// Review: Enter in the server box of the join sheet saves what it holds.
+        #[gpui::test]
+        fn review_enter_in_the_join_server_box_saves_no_page(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            let page =
+                format!("Server address: {ORIGIN} Library ID: {library} Recovery key: {key}");
+            join_open(&mut app);
+            type_into(&mut app, |ui| &ui.delu_server_own, &page, true);
+            let saved = prefs::get().delu_server_own;
+            assert!(!saved.contains(&key), "the key was saved");
+        }
+
+        /// Review: a recovery page pasted into "This device's name" holds the key.
+        #[gpui::test]
+        fn review_a_page_in_the_device_name_box_is_not_saved(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            let page =
+                format!("Server address: {ORIGIN} Library ID: {library} Recovery key: {key}");
+            join_open(&mut app);
+            // As typing or pasting in the box does.
+            app.ws.update(app.cx, |_, cx| {
+                let field = cx.global::<SyncUi>().device.clone();
+                field.update(cx, |f, cx| {
+                    f.set_text(&page, cx);
+                    cx.emit(TextFieldEvent::Changed);
+                });
+            });
+            app.cx.run_until_parked();
+            let saved = prefs::get().device;
+            assert!(!saved.contains(&key), "the key was saved");
+        }
+
+        /// Review: "Use key" in a second folder that holds some of the notes. The
+        /// other device keeps all of them.
+        #[gpui::test]
+        fn review_use_key_in_a_second_folder_deletes_nothing(cx: &mut TestAppContext) {
+            use super::{config, load};
+            use crate::delu_sync::dsync::PlatformClock;
+            use delu_ports::{MemorySyncStateStore, MemoryVault, Vault as _, VaultPath};
+            use delu_sync::engine::{NoopHistory, SyncEngine};
+
+            let _serial = serial_guard();
+            let note = |i: usize| (format!("Note {i:02}"), format!("the note {i}\n"));
+            let files: Vec<(String, String)> = (0..10).map(note).collect();
+            let mut app = App::open_with(cx, &files);
+            let (mut session, key) = with_client(&app.http, &app.secrets, "Laptop", |c| {
+                let mut prepared = block_on(c.prepare_vault()).expect("prepare");
+                block_on(c.commit_create(&mut prepared)).expect("commit");
+                (prepared.session, prepared.recovery_key.to_string())
+            });
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            let other_secrets = MemorySecretStore::new();
+            pair(
+                &app.http,
+                &app.secrets,
+                &mut session,
+                &other_secrets,
+                "Other",
+            );
+            let (other_notes, other_state) = (MemoryVault::new(), MemorySyncStateStore::new());
+            let other_round = |app: &App<'_>| {
+                let session = load(&app.http, &other_secrets, session.vault_id);
+                let clock = PlatformClock::default();
+                let mut rng = platform_random();
+                let mut engine = SyncEngine::new(
+                    &app.http,
+                    &other_secrets,
+                    &other_notes,
+                    &other_state,
+                    &clock,
+                    &mut rng,
+                    NoopHistory,
+                    config("Other"),
+                    session,
+                    false,
+                );
+                block_on(engine.sync_round()).expect("other round");
+            };
+            other_round(&app);
+
+            // A second folder with six of the ten, shown in the window.
+            let dir = delu_doc::test_dir::test_dir("delu-second-folder");
+            std::fs::create_dir_all(&dir).expect("dir");
+            for (name, text) in files.iter().take(6) {
+                std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
+            }
+            let first = app.ws.update(app.cx, |w, _| {
+                w.store.add_folder(&dir).expect("added");
+                w.entries.set(w.store.list());
+                let top = w.store.top_folders();
+                let top = top
+                    .iter()
+                    .find(|t| w.store.top_path(&t.0).as_deref() == Some(dir.as_path()));
+                let top = top.expect("folder").0.clone();
+                let note = w.entries.iter().find(|e| e.top == top);
+                note.expect("listed").id.clone()
+            });
+            app.ws
+                .update_in(app.cx, |w, window, cx| w.open(&first, window, cx));
+            app.cx.run_until_parked();
+            open_page(&app.ws, app.cx, "sync", false);
+
+            app.press("delu-recover-open");
+            let page = format!(
+                "Server address: {ORIGIN}\nLibrary ID: {}\nRecovery key: {key}\n",
+                session.vault_id
+            );
+            app.cx
+                .write_to_clipboard(gpui::ClipboardItem::new_string(page));
+            app.press("delu-rec-paste");
+            app.press("delu-rec-go");
+            app.press("delu-consent-yes");
+            app.cx.run_until_parked();
+            assert_eq!(
+                crate::delu_sync::prefs::get().delu_root,
+                dir.to_string_lossy(),
+                "sync did not move to the second folder"
+            );
+
+            other_round(&app);
+            let gone: Vec<&str> = files
+                .iter()
+                .filter(|(name, _)| {
+                    let path = VaultPath::new(format!("{name}.md")).expect("path");
+                    block_on(other_notes.read(&path)).is_err()
+                })
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert!(gone.is_empty(), "removed on the other device: {gone:?}");
+        }
+
         /// A recovery page pasted into the server box holds the key: it is not
         /// saved, and leaving takes it out of the box.
         #[gpui::test]
