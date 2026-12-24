@@ -113,6 +113,7 @@ mod phone_selection;
 mod reader_buttons;
 mod reflow;
 mod safe_areas;
+mod same_name;
 
 #[cfg(feature = "devtools")]
 mod region_counts;

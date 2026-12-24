@@ -11,7 +11,7 @@ use delu_doc::top_folders::{AddError, RenameError, TopFolder, TopFolders};
 use delu_doc::vfs::PathExt as _;
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -38,6 +38,90 @@ struct Shared {
     relisting: bool,
     /// Top-level folders that moved with a folder of another (`follow`), for the windows (`take_moved`).
     moved: Vec<String>,
+    /// The top-level folder each window's note under an id was opened from (`choose`): two folders
+    /// can hold one id, and the calls that name a note by id alone then go to that folder.
+    chosen: HashMap<(usize, String), String>,
+    /// The last such choice of any window, for a window that made none of its own.
+    chosen_last: HashMap<String, String>,
+    /// Handles made by `for_window` so far.
+    windows: usize,
+}
+
+impl Shared {
+    /// The top-level folder `id` is in, for window `window`: the one its note was opened from,
+    /// else wherever it is found.
+    fn home(&mut self, window: usize, id: &str) -> Option<String> {
+        let chosen = self
+            .chosen
+            .get(&(window, id.to_string()))
+            .or_else(|| self.chosen_last.get(id))
+            // A folder taken out of the sidebar is not where anything is.
+            .filter(|k| self.tops.folder(k).is_some())
+            .cloned();
+        match chosen {
+            Some(from) => Some(self.moved_outside(id, &from).unwrap_or(from)),
+            None => self.tops.owner(id),
+        }
+    }
+    /// Where the note chosen in folder `from` went, when another program (the `delu` command)
+    /// moved it: what was chosen follows, and saves with it. Only when nothing can be mistaken:
+    /// `from` no longer has it, exactly one other folder holds the id, and the text there is the
+    /// one that was opened. With other holders of the id but no such match, `from` lets go of the
+    /// opened text: its save is refused rather than making the file again.
+    fn moved_outside(&mut self, id: &str, from: &str) -> Option<String> {
+        if self.tops.store(from).is_none_or(|s| s.has(id)) {
+            return None;
+        }
+        let others: Vec<String> = self
+            .tops
+            .folders
+            .iter()
+            .filter(|r| r.key != from && r.store.as_ref().is_some_and(|s| s.has(id)))
+            .map(|r| r.key.clone())
+            .collect();
+        if others.is_empty() {
+            return None;
+        }
+        let opened = self.tops.store(from)?.baseline_text(id)?;
+        let same = |new: &mut Store| match new.baseline_text(id) {
+            // A window has that folder's note open: only the very same text can be shared.
+            Some(held) => held == opened,
+            None => {
+                new.disk_text(id).is_ok_and(|t| t == opened) && new.load_for_edit(id, false).is_ok()
+            }
+        };
+        let to = match others.as_slice() {
+            [to] if self.tops.store(to).is_some_and(&same) => to,
+            _ => {
+                self.tops.store(from)?.forget_loaded(id);
+                return None;
+            }
+        };
+        for ((_, i), folder) in &mut self.chosen {
+            if i == id && folder == from {
+                folder.clone_from(to);
+            }
+        }
+        if let Some(folder) = self.chosen_last.get_mut(id)
+            && folder == from
+        {
+            folder.clone_from(to);
+        }
+        Some(to.clone())
+    }
+    /// The choices of notes that went from folder `from` to `to` follow them.
+    fn retarget(&mut self, from: &str, to: &str) {
+        let chosen = self.chosen.iter_mut().map(|((_, id), f)| (id.as_str(), f));
+        let last = self.chosen_last.iter_mut().map(|(id, f)| (id.as_str(), f));
+        for (id, folder) in chosen.chain(last) {
+            if folder == from
+                && !self.tops.store(from).is_some_and(|s| s.has(id))
+                && self.tops.store(to).is_some_and(|s| s.has(id))
+            {
+                *folder = to.to_string();
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -48,6 +132,8 @@ pub struct SharedStore(
     /// when a guard drops or a window reports its tree writes landed: no timer
     /// polling (A07-10).
     Arc<std::sync::Mutex<Vec<futures::channel::oneshot::Sender<()>>>>,
+    /// Which window's handle this is (`for_window`); 0 for the app's own.
+    usize,
 );
 pub struct FileTaskGuard(
     Arc<AtomicBool>,
@@ -107,15 +193,38 @@ impl SharedStore {
                 listed_meanwhile: false,
                 relisting: false,
                 moved: vec![],
+                chosen: HashMap::new(),
+                chosen_last: HashMap::new(),
+                windows: 0,
             })),
             Arc::new(AtomicBool::new(false)),
             Arc::new(std::sync::Mutex::new(vec![])),
+            0,
         );
         if let Some(r) = s.0.borrow().tops.first() {
             Store::set_active_dir(&r.path);
         }
         s.folders_changed();
         s
+    }
+    /// A handle for one window: what it opens is remembered apart from other windows'.
+    pub fn for_window(&self) -> Self {
+        let mut s = self.clone();
+        let mut sh = self.0.borrow_mut();
+        sh.windows += 1;
+        s.3 = sh.windows;
+        s
+    }
+    /// The note `key` is the one this window has under its id from here on.
+    pub fn choose(&self, key: &EntryKey) {
+        let mut sh = self.0.borrow_mut();
+        let (id, folder) = (key.id().to_string(), key.folder().to_string());
+        sh.chosen.insert((self.3, id.clone()), folder.clone());
+        sh.chosen_last.insert(id, folder);
+    }
+    /// Notes went from folder `from` to `to`: what windows chose of them is there now.
+    pub fn follow_across(&self, from: &str, to: &str) {
+        self.0.borrow_mut().retarget(from, to);
     }
     /// After top-level folders came or went: whether there is a top-level folder's look to use.
     fn folders_changed(&self) {
@@ -368,7 +477,7 @@ impl SharedStore {
         if let Some(k) = top_of_row(id) {
             return Some(k.to_string());
         }
-        self.0.borrow_mut().tops.owner(id)
+        self.0.borrow_mut().home(self.3, id)
     }
     /// The folder of the library note `id` is in, where its pictures are kept and looked for;
     /// the one in front for an id no library holds.
@@ -422,7 +531,11 @@ impl SharedStore {
 
     /// `f` on the library `id` is in.
     fn on<R>(&self, id: &str, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
-        let r = self.0.borrow_mut().tops.store_of(id).map(f);
+        let r = {
+            let mut sh = self.0.borrow_mut();
+            let key = sh.home(self.3, id);
+            key.and_then(|k| sh.tops.store(&k).map(f))
+        };
         self.follow();
         r
     }
@@ -456,6 +569,25 @@ impl SharedStore {
     pub fn nests(&self) -> bool {
         self.0.borrow().tops.nests()
     }
+    /// Whether the note `mine` of this window and `theirs` of `other`'s are one file.
+    pub fn same_note(&self, mine: &str, other: &SharedStore, theirs: &str) -> bool {
+        let (a, b) = (self.top_of(mine), other.top_of(theirs));
+        if mine == theirs && a == b {
+            return true;
+        }
+        if top_of_row(mine).is_some() || top_of_row(theirs).is_some() || !self.nests() {
+            return false;
+        }
+        let mut sh = self.0.borrow_mut();
+        let mut at = |key: Option<String>, id: &str| {
+            sh.tops
+                .store(&key?)
+                .and_then(|s| s.file_path(id))
+                .map(|p| delu_doc::top_folders::plain(p.fs_canonicalize().unwrap_or(p)))
+        };
+        let x = at(a, mine);
+        x.is_some() && x == at(b, theirs)
+    }
     /// Whether `a` and `b` are one file: the same id, or the same file listed through two nested top-level folders.
     pub fn same_file(&self, a: &str, b: &str) -> bool {
         if a == b {
@@ -480,7 +612,8 @@ impl SharedStore {
         if top_of_row(id).is_some() || !sh.tops.nests() {
             return vec![];
         }
-        let Some(path) = sh.tops.store_of(id).and_then(|s| s.file_path(id)) else {
+        let key = sh.home(self.3, id);
+        let Some(path) = key.and_then(|k| sh.tops.store(&k)?.file_path(id)) else {
             return vec![];
         };
         let path = delu_doc::top_folders::plain(path.fs_canonicalize().unwrap_or(path));
@@ -828,6 +961,16 @@ impl SharedStore {
     pub fn load_for_edit(&self, id: &str, shared: bool) -> Result<Document> {
         self.on_res(id, |s| s.load_for_edit(id, shared))
     }
+    /// What is typed and not saved, kept as a version of `id`, never written to its file.
+    pub fn keep_unsaved(&self, id: &str, doc: &Document) {
+        self.on(id, |s| s.keep_unsaved(id, doc));
+    }
+    /// `f` on the library of top-level folder `key`.
+    pub fn with_top<R>(&self, key: &str, f: impl FnOnce(&mut Store) -> Result<R>) -> Result<R> {
+        let r = f(self.0.borrow_mut().tops.store(key).ok_or_else(no_folder)?);
+        self.follow();
+        r
+    }
     /// [`delu_doc::store::Store::load_with_text`] in `id`'s folder.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn load_with_text(&self, id: &str) -> Result<(String, Document)> {
@@ -932,12 +1075,21 @@ impl SharedStore {
     }
     /// The top-level folder whose 回收站 holds `id`.
     pub fn trash_top(&self, id: &str) -> Option<String> {
-        self.0.borrow_mut().tops.folders.iter_mut().find_map(|r| {
-            r.store
-                .as_mut()
-                .is_some_and(|s| s.trashed(id))
-                .then(|| r.key.clone())
-        })
+        self.trash_tops(id).into_iter().next()
+    }
+    /// Every top-level folder whose 回收站 holds `id`: two can, each with its own note of one name.
+    pub fn trash_tops(&self, id: &str) -> Vec<String> {
+        let mut sh = self.0.borrow_mut();
+        sh.tops
+            .folders
+            .iter_mut()
+            .filter_map(|r| {
+                r.store
+                    .as_mut()
+                    .is_some_and(|s| s.trashed(id))
+                    .then(|| r.key.clone())
+            })
+            .collect()
     }
     pub fn set_width(&mut self, id: &str, width: PageWidth) -> Result<()> {
         self.on_res(id, |s| s.set_width(id, width))
@@ -1136,6 +1288,11 @@ impl SharedStore {
     pub fn tree_writer_at(&self, id: &str) -> Option<(String, u64, Store)> {
         self.follow();
         let key = self.top_of(id)?;
+        self.tree_writer_in(key)
+    }
+    /// [`Self::tree_writer_at`] for top-level folder `key`.
+    pub fn tree_writer_in(&self, key: String) -> Option<(String, u64, Store)> {
+        self.follow();
         let mut sh = self.0.borrow_mut();
         let s = sh.tops.store(&key)?;
         Some((key, s.writes(), s.tree_writer()))
@@ -1220,6 +1377,7 @@ impl SharedStore {
         let (a, b) = sh.tops.pair(from, to).ok_or_else(no_folder)?;
         let r = a.move_across(b, id, parent, place);
         sh.tops.forget_owners();
+        sh.retarget(from, to);
         r
     }
     /// Interrupted moves in every open top-level folder, finished or rolled
@@ -1335,11 +1493,16 @@ impl SharedStore {
     /// in what the move rewrote (pictures, links).
     pub fn hand_loaded(&self, from: &str, to: &str, id: &str, fresh: bool) {
         let mut sh = self.0.borrow_mut();
-        let Some(old) = sh.tops.store(from).and_then(|s| s.take_loaded(id)) else {
+        sh.retarget(from, to);
+        let mine = sh.chosen.iter().any(|((_, i), f)| i == id && f == to);
+        // A move made on the window's thread has already dropped the text in `from`: the open
+        // note then takes what its file holds now, or its next save would be refused.
+        let old = sh.tops.store(from).and_then(|s| s.take_loaded(id));
+        if old.is_none() && !mine {
             return;
-        };
+        }
         if let Some(s) = sh.tops.store(to) {
-            s.give_loaded(id, (!fresh).then_some(old));
+            s.give_loaded(id, old.filter(|_| !fresh));
         }
     }
     /// Writers of top-level folders `keys`, each with its library's `Store::writes` now (`adopt_written`).
@@ -1467,6 +1630,127 @@ impl SharedStore {
 mod tests {
     use super::*;
     use crate::model::{Block, BlockKind, RichText};
+
+    /// Two top-level folders, each with a "Note 00.md": one id in both. Returns their directories,
+    /// keys and the id.
+    fn namesakes() -> (SharedStore, [PathBuf; 2], [String; 2], String) {
+        let root = delu_doc::test_dir::test_dir("delu-namesakes");
+        let dirs = [root.join("a"), root.join("b")];
+        let mut tops = TopFolders::transient();
+        let keys = dirs.each_ref().map(|d| {
+            delu_doc::vfs::create_dir_all(d).unwrap();
+            let name = d.file_name().unwrap().to_string_lossy().into_owned();
+            delu_doc::vfs::write(d.join("Note 00.md"), format!("from {name}\n")).unwrap();
+            tops.add(d).unwrap()
+        });
+        let mut s = SharedStore::with_top_folders(tops);
+        let list = s.list();
+        let notes: Vec<&Entry> = list.iter().filter(|e| e.meta.rel == "Note 00.md").collect();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].id, notes[1].id);
+        let id = notes[0].id.clone();
+        (s, dirs, keys, id)
+    }
+
+    fn text(dir: &std::path::Path, name: &str) -> String {
+        delu_doc::vfs::read_to_string(dir.join(name)).unwrap()
+    }
+
+    /// Each window saves the note it opened, whichever folder the listing names last.
+    #[test]
+    fn two_windows_each_save_their_own_namesake() {
+        let (s, dirs, keys, id) = namesakes();
+        let (one, two) = (s.for_window(), s.for_window());
+        one.choose(&EntryKey::new(&keys[0], &id));
+        let mut a = one.load_for_edit(&id, false).unwrap();
+        two.choose(&EntryKey::new(&keys[1], &id));
+        let mut b = two.load_for_edit(&id, false).unwrap();
+        assert!(!one.same_note(&id, &two, &id));
+        s.moved_across();
+        a.blocks.push(Block::text("typed in a"));
+        b.blocks.push(Block::text("typed in b"));
+        one.with(Some(&id), |st| st.save_editor(&id, &a)).unwrap();
+        two.with(Some(&id), |st| st.save_editor(&id, &b)).unwrap();
+        let (a, b) = (text(&dirs[0], "Note 00.md"), text(&dirs[1], "Note 00.md"));
+        assert!(a.contains("typed in a") && !a.contains("typed in b"), "{a}");
+        assert!(b.contains("typed in b") && !b.contains("typed in a"), "{b}");
+    }
+
+    /// The folder the note was opened from is gone: the save is refused, not made elsewhere.
+    #[test]
+    fn a_note_of_a_closed_folder_is_not_saved_into_its_namesake() {
+        let (s, dirs, keys, id) = namesakes();
+        let w = s.for_window();
+        w.choose(&EntryKey::new(&keys[1], &id));
+        let note = w.load_for_edit(&id, false).unwrap();
+        w.remove_folder(&keys[1]).unwrap();
+        assert!(w.with(Some(&id), |st| st.save_editor(&id, &note)).is_err());
+        assert_eq!(text(&dirs[0], "Note 00.md"), "from a\n");
+    }
+
+    /// A move on the window's thread drops the opened text with the note: it still saves, where
+    /// it went.
+    #[test]
+    fn a_moved_open_note_still_saves() {
+        let root = delu_doc::test_dir::test_dir("delu-moved-open");
+        let dirs = [root.join("a"), root.join("b")];
+        let mut tops = TopFolders::transient();
+        let [a, b] = dirs.each_ref().map(|d| {
+            delu_doc::vfs::create_dir_all(d).unwrap();
+            tops.add(d).unwrap()
+        });
+        delu_doc::vfs::write(dirs[0].join("Only.md"), "from a\n").unwrap();
+        let mut s = SharedStore::with_top_folders(tops);
+        let list = s.list();
+        let only = list.iter().find(|e| e.meta.rel == "Only.md").unwrap();
+        let id = only.id.clone();
+        s.choose(&only.key());
+        let mut note = s.load_for_edit(&id, false).unwrap();
+        s.move_across(&a, &b, &id, None, Place::Before(None))
+            .unwrap();
+        s.hand_loaded(&a, &b, &id, true);
+        note.blocks.push(Block::text("typed after the move"));
+        s.with(Some(&id), |st| st.save_editor(&id, &note)).unwrap();
+        let moved = text(&dirs[1], "Only.md");
+        assert!(moved.contains("typed after the move"), "{moved}");
+    }
+
+    /// The `delu` command moves the open note to another folder: its saves follow it, while the file
+    /// there is the one that was opened.
+    #[test]
+    fn a_note_moved_by_another_program_is_saved_where_it_went() {
+        for (there, follows) in [("from a\n", true), ("something else\n", false)] {
+            let root = delu_doc::test_dir::test_dir("delu-moved-outside");
+            let dirs = [root.join("a"), root.join("b")];
+            let mut tops = TopFolders::transient();
+            for d in &dirs {
+                delu_doc::vfs::create_dir_all(d).unwrap();
+                tops.add(d).unwrap();
+            }
+            delu_doc::vfs::write(dirs[0].join("Only.md"), "from a\n").unwrap();
+            let mut s = SharedStore::with_top_folders(tops);
+            let list = s.list();
+            let only = list.iter().find(|e| e.meta.rel == "Only.md").unwrap();
+            let id = only.id.clone();
+            s.choose(&only.key());
+            let mut note = s.load_for_edit(&id, false).unwrap();
+            delu_doc::vfs::remove_file(dirs[0].join("Only.md")).unwrap();
+            delu_doc::vfs::write(dirs[1].join("Only.md"), there).unwrap();
+            s.list();
+            note.blocks.push(Block::text("typed after the move"));
+            let saved = s.with(Some(&id), |st| st.save_editor(&id, &note));
+            assert_eq!(saved.is_ok(), follows);
+            let now = text(&dirs[1], "Only.md");
+            assert_eq!(now.contains("typed after the move"), follows, "{now}");
+            // Refused or followed, nothing is made again where the note was.
+            for gone in ["Only.md", "Only.xml"] {
+                assert!(
+                    !delu_doc::vfs::exists(dirs[0].join(gone)).unwrap(),
+                    "{gone}"
+                );
+            }
+        }
+    }
 
     /// Outer holding Inner, both top-level folders, each with a page of its own and one shared (`inner/<name>`).
     fn nested(name: &str, body: &str) -> (SharedStore, PathBuf) {
