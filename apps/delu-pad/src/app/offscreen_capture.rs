@@ -44,6 +44,22 @@ use gpui::{
 };
 use std::time::Duration;
 
+/// A second of frames on both clocks: the executor's, and `crate::clock`, which in a test stands
+/// still until it is moved. A page's arrival fade, the theme cross-fade, a menu and a sheet are all
+/// over by the end, so the picture taken next is the settled one.
+fn settle_frames(cx: &mut HeadlessAppContext, any: AnyWindowHandle) {
+    for _ in 0..20 {
+        cx.advance_clock(Duration::from_millis(50));
+        crate::clock::advance(Duration::from_millis(50));
+        cx.update_window(any, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .expect("a settling frame");
+        cx.run_until_parked();
+    }
+}
+
 /// The `NPE_LIB` folder, refused unless it sits under the temp dir or the repo's
 /// `target/`: captures run drags and folds that autosave, so an accidental real
 /// library path must never be editable here (A14-11).
@@ -1195,19 +1211,8 @@ fn dsync_offscreen() {
         });
     }
     cx.run_until_parked();
-    // The app reads `crate::clock`, which in a test stands still until it is moved (the one
-    // clock): step it, and the executor's, through a second of frames so the page's arrival
-    // fade and the theme cross-fade finish, and the frames below are the settled picture.
     let any: AnyWindowHandle = handle.into();
-    for _ in 0..20 {
-        cx.advance_clock(Duration::from_millis(50));
-        crate::clock::advance(Duration::from_millis(50));
-        cx.update_window(any, |_, window, cx| {
-            window.draw(cx).clear(cx);
-        })
-        .expect("a settling frame");
-        cx.run_until_parked();
-    }
+    settle_frames(&mut cx, any);
     std::thread::sleep(Duration::from_millis(700));
     cx.run_until_parked();
     for _ in 0..3 {
@@ -2108,6 +2113,282 @@ fn tone_sheet_offscreen() {
                     serde_json::json!({ "picture": picture }),
                 );
                 cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+            }
+        }
+    }
+}
+
+/// Every clash screen of `design/mockup-sync-clash.html` (frames 1, 2, 3, 4, 7 and 9), at
+/// 1280x800 and 390x844, light and dark: `CLASH_SHOT_DIR` takes one PNG each, named
+/// `<screen>-<width>-<look>.png`. The 390 pictures are frame 4 and the phone's forms of the rest.
+///
+/// ```sh
+/// CLASH_SHOT_DIR=/tmp/clash cargo xtask shot clash
+/// ```
+#[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot clash"]
+fn clash_offscreen() {
+    let Ok(dir_raw) = std::env::var("CLASH_SHOT_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir_raw);
+    std::fs::create_dir_all(&dir).expect("shots dir");
+
+    const HEAD: &str = "# A street is a room without a ceiling\n\n";
+    const BEFORE: &str = "The mist had settled into the dip by the bridge.\n\n";
+    const AFTER: &str = "\n\nBy the old mill the path turns toward the water.\n";
+    const MAPS: &str = "We talked about the maps we had folded into the side pocket.";
+    const LETTERS: &str =
+        "We talked about the letters we had folded into the side pocket of the bag.";
+    let pair = |mine: &str, theirs: &str| {
+        let line = |s: &str| {
+            if s.is_empty() {
+                String::new()
+            } else {
+                format!("{s}\n")
+            }
+        };
+        format!(
+            "<!-- delu-clash -->\n{}<!-- delu-clash-also -->\n{}<!-- /delu-clash -->",
+            line(mine),
+            line(theirs)
+        )
+    };
+    let note = |body: String| format!("{HEAD}{BEFORE}{body}{AFTER}");
+    let notes: [(&str, String); 8] = [
+        ("paragraph", note(pair(MAPS, LETTERS))),
+        (
+            "sentence",
+            note(
+                "The ferryman chalked his timetable by the steps. <!-- delu-clash -->Nobody had ever seen him use it.<!-- delu-clash-also -->Half the village doubted he ever read it.<!-- /delu-clash --> The board is still there."
+                    .to_string(),
+            ),
+        ),
+        (
+            "list",
+            note(format!(
+                "- Ask the miller about the winter timetable.\n{}\n- Borrow the hand lens from the ferry steps.",
+                pair(
+                    "- Walk the bank path before the fog lifts.",
+                    "- Walk the bank path after the fog lifts."
+                )
+            )),
+        ),
+        (
+            "table",
+            note(pair(
+                "| Day | Ferry |\n| --- | --- |\n| Monday | dusk |\n| Tuesday | ten |\n| Friday | noon |",
+                "| Day | Ferry |\n| --- | --- |\n| Monday | dawn |\n| Tuesday | ten |\n| Friday | noon |",
+            )),
+        ),
+        (
+            "property",
+            format!(
+                "---\nmood: calm\n---\n<!-- delu-clash -->\nmood: bright\n<!-- /delu-clash -->\n\n{HEAD}{BEFORE}"
+            ),
+        ),
+        ("deleted", note(pair("", LETTERS))),
+        ("unknown", note(pair(MAPS, LETTERS))),
+        (
+            "several",
+            note(pair(
+                &format!("{MAPS}\n\nYours had the ferry on it, and a ring from a cup."),
+                "We never took the maps out. The letters were enough, and the path was plain.",
+            )),
+        ),
+    ];
+    // (picture, note, the caret on the clash, the choices open)
+    let screens: [(&str, &str, bool, bool); 18] = [
+        ("f1-paragraph", "paragraph", false, false),
+        ("f2-on-it", "paragraph", true, false),
+        ("f2-choices", "paragraph", true, true),
+        ("f3-sentence", "sentence", false, false),
+        ("f3-sentence-on-it", "sentence", true, false),
+        ("f7-list", "list", false, false),
+        ("f7-list-on-it", "list", true, false),
+        ("f7-table", "table", false, false),
+        ("f7-table-on-it", "table", true, false),
+        ("f7-property", "property", false, false),
+        ("f7-property-on-it", "property", true, false),
+        ("f7-deleted", "deleted", false, false),
+        ("f7-deleted-on-it", "deleted", true, false),
+        ("f7-deleted-choices", "deleted", true, true),
+        ("f7-unknown", "unknown", false, false),
+        ("f7-unknown-choices", "unknown", true, true),
+        ("f9-several", "several", false, false),
+        ("f9-several-on-it", "several", true, false),
+    ];
+
+    let lib = delu_doc::test_dir::test_dir("delu-clash-shot");
+    for (name, text) in &notes {
+        std::fs::write(lib.join(format!("{name}.md")), text).expect("shot note");
+    }
+    let root = delu_doc::app_dirs::reset_test_root("clash-offscreen");
+    crate::settings::clear_prefs_for_test();
+    crate::settings::set_has_folders(false);
+    delu_doc::store::Store::set_active_dir(&root);
+    crate::settings::load();
+    let mut prefs = crate::settings::prefs();
+    prefs.getting_started_seen = true;
+    crate::settings::set_prefs_for_test(prefs);
+
+    let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let mut cx = HeadlessAppContext::with_platform(
+        text,
+        std::sync::Arc::new(crate::assets::Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        crate::delu_fonts::load(cx);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>()
+            .add_folder(&lib)
+            .expect("the library folder");
+    });
+    cx.run_until_parked();
+
+    let dress = |cx: &mut HeadlessAppContext, dark: bool| {
+        let mut prefs = crate::settings::prefs();
+        prefs.appearance = if dark { "dark".into() } else { "light".into() };
+        crate::settings::set_prefs_for_test(prefs);
+        cx.update(|cx| {
+            crate::settings::sync_dark(cx);
+            crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        });
+    };
+    let frame =
+        |cx: &mut HeadlessAppContext, ws: &gpui::Entity<Workspace>, any: AnyWindowHandle| {
+            cx.update(|app| ws.update(app, |_, cx| cx.notify()));
+            cx.update_window(any, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+            .expect("a frame");
+            cx.run_until_parked();
+        };
+    let settle =
+        |cx: &mut HeadlessAppContext, ws: &gpui::Entity<Workspace>, any: AnyWindowHandle| {
+            settle_frames(cx, any);
+            std::thread::sleep(Duration::from_millis(400));
+            cx.run_until_parked();
+            frame(cx, ws, any);
+        };
+
+    for (w, h) in [(1280., 800.), (390., 844.)] {
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, w < 600.));
+        for (picture, of, on_it, choices) in screens {
+            for dark in [false, true] {
+                // A window each: nothing of the last screen's menu or ring stays.
+                let handle = cx
+                    .open_window(gpui::size(gpui::px(w), gpui::px(h)), |window, cx| {
+                        cx.new(|cx| Workspace::new(window, cx))
+                    })
+                    .expect("a window");
+                cx.run_until_parked();
+                // After the window: opening one loads the preferences again, look and all.
+                dress(&mut cx, dark);
+                let ws = handle.root(&mut cx).expect("the workspace root");
+                let any: AnyWindowHandle = handle.into();
+                let id = cx
+                    .update(|app| {
+                        let ws = ws.read(app);
+                        ws.entries
+                            .iter()
+                            .find(|e| {
+                                ws.store
+                                    .file_path(&e.id)
+                                    .is_some_and(|p| p.file_stem().is_some_and(|s| s == of))
+                            })
+                            .map(|e| e.id.clone())
+                    })
+                    .expect("the note is listed");
+                handle
+                    .update(&mut cx, |ws, window, cx| ws.open(&id, window, cx))
+                    .expect("the note opens");
+                cx.run_until_parked();
+                frame(&mut cx, &ws, any);
+                handle
+                    .update(&mut cx, |ws, window, cx| {
+                        ws.refresh_clash_info(cx);
+                        let ed = ws.editor.clone().expect("the note is open");
+                        window.focus(&ed.read(cx).focus.clone(), cx);
+                        ed.update(cx, |e, cx| {
+                            // The labels a sync would have left behind.
+                            let proven = of != "unknown";
+                            let info = &mut e.clash_info;
+                            info.devices = vec!["Pixel".into()];
+                            info.rels = vec!["2 min ago".into()];
+                            info.spokents =
+                                vec!["Also from Pixel, 2 min ago. Choose what to keep.".into()];
+                            info.mine_first = vec![true];
+                            info.proven = vec![proven];
+                            info.deleted = vec![
+                                (of == "deleted").then_some(crate::editor::view::Deleted::Here),
+                            ];
+                            info.neutral_devices = vec![("Mac".into(), "Pixel".into())];
+                            info.other_texts = vec![String::new()];
+                            info.property =
+                                (of == "property").then(|| crate::editor::view::ClashProperty {
+                                    ordinal: 0,
+                                    key: "mood".into(),
+                                    value: "mood: bright".into(),
+                                    own: "mood: calm".into(),
+                                });
+                            e.invalidate_clashes();
+                            let units = e.core.units();
+                            let at = if on_it {
+                                units.iter().find(|u| e.core.is_clash(u.id))
+                            } else {
+                                units.iter().rev().find(|u| !e.core.is_clash(u.id))
+                            };
+                            let at = at.expect("a block for the caret").id;
+                            let end = if on_it { 0 } else { e.core.len_of(at) };
+                            e.core.sel = Selection::caret(Pos::new(at, end));
+                            cx.notify();
+                        });
+                    })
+                    .expect("the labels and the caret");
+                settle(&mut cx, &ws, any);
+                if choices {
+                    let center = cx
+                        .update_window(any, |_, window, _| window.debug_bounds("clash-label-0"))
+                        .ok()
+                        .flatten()
+                        .expect("the label is drawn")
+                        .center();
+                    for input in [
+                        PlatformInput::MouseDown(MouseDownEvent {
+                            button: MouseButton::Left,
+                            position: center,
+                            modifiers: Modifiers::default(),
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            button: MouseButton::Left,
+                            position: center,
+                            modifiers: Modifiers::default(),
+                            click_count: 1,
+                        }),
+                    ] {
+                        cx.update_window(any, |_, window, cx| {
+                            window.dispatch_event(input, cx);
+                        })
+                        .expect("a press");
+                        cx.run_until_parked();
+                    }
+                    settle(&mut cx, &ws, any);
+                }
+                let look = if dark { "dark" } else { "light" };
+                cx.capture_screenshot(any)
+                    .expect("a screenshot")
+                    .save(dir.join(format!("{picture}-{w}-{look}.png")))
+                    .expect("the PNG");
+                cx.update_window(any, |_, window, _| window.remove_window())
+                    .expect("the window closes");
+                cx.run_until_parked();
             }
         }
     }

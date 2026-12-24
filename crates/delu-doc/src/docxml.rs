@@ -211,6 +211,7 @@ pub(crate) fn is_block_tag(name: &str) -> bool {
             | "checkbox"
             | "blockquote"
             | "hr"
+            | "delu-clash"
             | "pre"
             | "img"
             | "table"
@@ -246,6 +247,24 @@ fn parse_align(e: &Element) -> Align {
     }
 }
 
+/// A clash mark an older build saved as a comment: its own line again, so that the note reads it.
+fn mark_line(comment: &str) -> Option<Block> {
+    matches!(
+        comment.trim(),
+        "delu-clash" | "delu-clash-also" | "/delu-clash"
+    )
+    .then(|| Block::text(&format!("<!--{comment}-->")))
+}
+
+/// A clash block as [`write_block`] keeps it: its bytes in one element.
+fn parse_clash(e: &Element) -> Block {
+    let raw = code_text(&e.children);
+    match crate::clash::Clash::read(&raw, e.attr("property") == Some("true")) {
+        Some(clash) => Block::new(BlockKind::Clash(Box::new(clash)), RichText::default()),
+        None => Block::text(&raw),
+    }
+}
+
 fn parse_block_node(n: &Node, out: &mut Vec<Block>) {
     match n {
         Node::Text(t) => {
@@ -255,18 +274,7 @@ fn parse_block_node(n: &Node, out: &mut Vec<Block>) {
             }
         }
         Node::El(e) => parse_block(e, out),
-        Node::Comment(c)
-            if matches!(c.trim(), "delu-clash" | "delu-clash-also" | "/delu-clash") =>
-        {
-            out.push(Block::new(
-                BlockKind::Raw {
-                    tag: "!--".to_string(),
-                    xml: format!("<!--{c}-->"),
-                },
-                RichText::default(),
-            ));
-        }
-        Node::Comment(_) => {}
+        Node::Comment(c) => out.extend(mark_line(c)),
     }
 }
 
@@ -292,17 +300,9 @@ fn parse_blocks(children: &[Node]) -> Vec<Block> {
                 flush(&mut pending, &mut out);
                 parse_block(e, &mut out);
             }
-            Node::Comment(c)
-                if matches!(c.trim(), "delu-clash" | "delu-clash-also" | "/delu-clash") =>
-            {
+            Node::Comment(c) if mark_line(c).is_some() => {
                 flush(&mut pending, &mut out);
-                out.push(Block::new(
-                    BlockKind::Raw {
-                        tag: "!--".to_string(),
-                        xml: format!("<!--{c}-->"),
-                    },
-                    RichText::default(),
-                ));
+                out.extend(mark_line(c));
             }
             other => pending.push(other.clone()),
         }
@@ -330,6 +330,10 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
                 inline_text(&inline),
             )
             .with_children(nested)
+        }
+        "delu-clash" => {
+            out.push(parse_clash(e));
+            return;
         }
         "ul" | "ol" => {
             for c in &e.children {
@@ -1338,6 +1342,15 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             write_blocks(&b.children, s, depth + 1);
             indent(s, depth);
             s.push_str("</column>\n");
+        }
+        BlockKind::Clash(c) => {
+            let property = if c.is_property() {
+                " property=\"true\""
+            } else {
+                ""
+            };
+            let raw = esc(c.raw()).replace('\n', "&#10;");
+            s.push_str(&format!("<delu-clash{property}>{raw}</delu-clash>\n"));
         }
         BlockKind::Raw { xml, .. } => {
             if IN_CELL.get() {
