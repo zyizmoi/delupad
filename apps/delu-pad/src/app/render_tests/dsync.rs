@@ -2159,7 +2159,7 @@ mod restored_server {
             let kind = delu_crypt::parse_header(&junk).expect("header").kind_byte;
             let mut server = app.http.server.lock().unwrap();
             server.store.put_blob(&session.vault_id, id, junk, kind);
-            server.store.commit_blob(&session.vault_id, &id);
+            server.store.commit_blob(&session.vault_id, &id, &[0; 16]);
         }
 
         /// A device to which nothing but junk has come from the server.

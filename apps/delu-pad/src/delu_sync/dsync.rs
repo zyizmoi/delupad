@@ -1382,6 +1382,9 @@ pub(crate) fn failure_of_client(
             "vault_not_found" => DeluFailure::VaultGone,
             "vault_deleting" => DeluFailure::VaultDeleting,
             "invalid_state" => DeluFailure::AlreadyActive,
+            "too_many_devices" => DeluFailure::Other(
+                "This library has as many devices as it takes. Remove one first.".to_owned(),
+            ),
             "clock_skew" => DeluFailure::ClockSkew,
             "rate_limited" => DeluFailure::RateLimited {
                 retry_after_secs: *retry_after_secs,
@@ -2677,6 +2680,12 @@ mod tests {
         );
         assert_eq!(refused(401, "unauthorized"), super::DeluFailure::Revoked);
         assert_eq!(refused(401, "clock_skew"), super::DeluFailure::ClockSkew);
+        assert_eq!(
+            refused(409, "too_many_devices"),
+            super::DeluFailure::Other(
+                "This library has as many devices as it takes. Remove one first.".into()
+            )
+        );
         let rejected = delu_sync::client::ClientError::Rejected {
             status: 429,
             code: "rate_limited".into(),
