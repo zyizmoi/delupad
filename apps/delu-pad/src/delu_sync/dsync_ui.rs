@@ -3063,7 +3063,8 @@ impl Workspace {
     /// 10 recover-working, 12 remove, 13 delete,
     /// 14 consent-after-join, 15 consent-after-recover, 18 start over,
     /// 27 keep-these-devices, 28 delete with the key, 29 start over with the key,
-    /// 30 a delete running, before the copy is kept.
+    /// 30 a delete running, before the copy is kept, 31 delete the old copy, 32 the sheet of
+    /// 29 once the typed key has been asked about.
     #[cfg(any(test, feature = "debug-api"))]
     pub(crate) fn dsync_show_for_test(&mut self, cx: &mut Context<Self>, which: u8) {
         use delu_crypt::device_fingerprint_text;
@@ -3263,6 +3264,17 @@ impl Workspace {
                 };
             }
             29 => return self.dsync_key_start_over_open(cx),
+            31 => return self.dsync_old_copy_sheet(VaultId::from_bytes([5; 16]), cx),
+            // A made-up key and the date a server would answer with.
+            32 => {
+                self.dsync_key_start_over_open(cx);
+                let ui = cx.global_mut::<SyncUi>();
+                ui.delete_at = Some(grace_from_now());
+                let key = ui.delu_recovery.clone();
+                key.update(cx, |f, cx| {
+                    f.set_text("B4XE-0N7T-QG2V-93KA-ZD5H-R8YM-1CPJ", cx);
+                });
+            }
             17 => {
                 ui.sheet = DeluSheet::None;
                 ui.devices = vec![
