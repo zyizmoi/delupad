@@ -550,6 +550,19 @@ pub(crate) enum CmdCtx {
     Always,
     /// Only with a note on screen (`View::Doc` with one open).
     Note,
+    /// A note with the caret in its title, which takes no link and is no block to turn.
+    Title,
+}
+
+impl CmdCtx {
+    /// Whether the palette lists `c` here: never a command that could not work.
+    pub(crate) fn offers(self, c: &Cmd) -> bool {
+        match self {
+            CmdCtx::Always => c.ctx() == CmdCtx::Always,
+            CmdCtx::Note => true,
+            CmdCtx::Title => !matches!(c.act, Act::Link | Act::LinkNote | Act::TurnTodo),
+        }
+    }
 }
 
 /// The library's tags: each with the number of notes carrying it (the most used first), and per note
@@ -762,7 +775,7 @@ pub(crate) fn matching_commands_in(q: &str, ctx: CmdCtx) -> Vec<usize> {
     (0..COMMANDS.len())
         .filter(|&i| {
             let c = &COMMANDS[i];
-            (ctx == CmdCtx::Note || c.ctx() == CmdCtx::Always)
+            ctx.offers(c)
                 && (c.act != Act::OnTop || crate::on_top::SUPPORTED)
                 && (c.act != Act::Print || crate::printing::SUPPORTED)
                 && (c.act != Act::ReviewMerge || !crate::delu_sync::gate::sync_off())
@@ -790,7 +803,7 @@ pub(crate) fn frequent_commands(ctx: CmdCtx) -> Vec<usize> {
     TITLES
         .iter()
         .filter_map(|t| COMMANDS.iter().position(|c| c.title == *t))
-        .filter(|&i| ctx == CmdCtx::Note || COMMANDS[i].ctx() == CmdCtx::Always)
+        .filter(|&i| ctx.offers(&COMMANDS[i]))
         .collect()
 }
 
@@ -929,7 +942,7 @@ impl Workspace {
             self.entries.generation(),
             self.search_cache.borrow().options.case,
         );
-        let ctx = self.palette_ctx();
+        let ctx = self.palette_ctx(cx);
         // Only an older note, or one with notes under it, takes a child note.
         let child = self
             .current
@@ -996,11 +1009,17 @@ impl Workspace {
     }
 
     /// Where the palette is: a note's commands need the note (B3-49).
-    pub(crate) fn palette_ctx(&self) -> CmdCtx {
-        if self.view == crate::app::View::Doc && self.current.is_some() {
-            CmdCtx::Note
-        } else {
+    pub(crate) fn palette_ctx(&self, cx: &App) -> CmdCtx {
+        if self.view != crate::app::View::Doc || self.current.is_none() {
             CmdCtx::Always
+        } else if self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).starts_in_title())
+        {
+            CmdCtx::Title
+        } else {
+            CmdCtx::Note
         }
     }
 
@@ -1047,7 +1066,7 @@ impl Workspace {
                 if cmds.contains(&i) || !matches!(c.act, Act::Back | Act::Forward) {
                     continue;
                 }
-                if (ctx == CmdCtx::Note || c.ctx() == CmdCtx::Always)
+                if ctx.offers(c)
                     && self
                         .palette_dest(c.act)
                         .is_some_and(|place| place.to_lowercase().contains(&q))
@@ -2580,6 +2599,33 @@ mod tests {
         assert_eq!(
             titles(CmdCtx::Always),
             ["New note", "Focus mode", "Open graph", "Open settings"]
+        );
+    }
+
+    /// With the caret in the title, no command is listed that would do nothing there.
+    #[test]
+    fn a_title_lists_no_link_and_no_to_do() {
+        let titles = |ctx| -> Vec<&'static str> {
+            matching_commands_in("", ctx)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect()
+        };
+        let note = titles(CmdCtx::Note);
+        let title = titles(CmdCtx::Title);
+        let gone: Vec<_> = note.iter().filter(|t| !title.contains(t)).collect();
+        assert_eq!(
+            gone,
+            [
+                &"Turn block into to-do",
+                &"Link to a note",
+                &"Link to a website"
+            ]
+        );
+        assert!(
+            frequent_commands(CmdCtx::Title)
+                .into_iter()
+                .all(|i| COMMANDS[i].title != "Link to a note")
         );
     }
 

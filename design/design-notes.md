@@ -146,7 +146,7 @@ Superseded by §11, "Responsive and touch". The earlier plan was a phone compani
 - **Underlines.** GPUI's `UnderlineStyle` has thickness, colour and a `wavy` flag (checked against docs.rs, December 2026). Solid and wavy are free. Dashed, dotted and double need a small custom paint pass over the shaped line's runs. If that is not worth it at first, ship solid plus wavy and rely on glyph and hue for the rest.
 - **Highlights and tints** are background quads behind text runs with a 3 px radius. No blend modes.
 - **Icons** are one monochrome 16 px set at 1.5 px stroke, tinted with the text colour. The five kind glyphs belong to the same set.
-- **Fonts.** Ship static instances, not full variable files (Bricolage 500/650/750, Newsreader 400, 400 italic, 600, Geist Mono 400/500), Latin subset, with system fallback for other scripts. This keeps startup and memory low and avoids uneven variable-axis support across platform text stacks.
+- **Fonts.** Ship static instances, not full variable files (Bricolage 500/650/750, Newsreader 400, 400 italic, 600, 600 italic, Geist Mono 400/500), Latin subset, with system fallback for other scripts. This keeps startup and memory low and avoids uneven variable-axis support across platform text stacks.
 - **Colour.** Tokens are authored in OKLCH; use the sRGB hex values above. Keep the token names so themes stay a table swap.
 - **Lists.** Virtualise blocks. Lay out margin notes only for visible blocks and resolve anchors lazily.
 - **AI work stays off the UI thread** and is debounced. Never start a read from a keystroke handler. Respect OS low-power mode as on-demand only.

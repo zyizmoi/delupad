@@ -4,7 +4,7 @@ Delupad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu 
 
 ## Fonts (SIL Open Font License 1.1)
 
-Bundled in `assets/fonts/delu/`, with each licence text beside them. The files are static, Latin-subset instances (Bricolage Grotesque 500 / 650 / 750, Newsreader 400 / 400 italic / 600) cut from the official variable fonts with fontTools; Geist Mono is unmodified.
+Bundled in `assets/fonts/delu/`, with each licence text beside them. The files are static, Latin-subset instances (Bricolage Grotesque 500 / 650 / 750, Newsreader 400 / 400 italic / 600 / 600 italic) cut from the official variable fonts with fontTools; Geist Mono is unmodified.
 
 - [Newsreader](https://github.com/productiontype/Newsreader) by the Newsreader Project Authors, from google/fonts `ofl/newsreader`.
 - [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) by the Bricolage Grotesque Project Authors, from google/fonts `ofl/bricolagegrotesque`.

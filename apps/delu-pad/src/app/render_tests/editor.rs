@@ -257,6 +257,110 @@ fn the_platforms_own_paste_reads_what_a_paste_reads(cx: &mut TestAppContext) {
     });
 }
 
+/// The web and Android clipboards keep the text alone: a paste of that same text still gives the
+/// copied blocks back, links and toggles with them, and any other text is read as text.
+#[gpui::test]
+fn a_copy_of_blocks_comes_back_whole_from_a_clipboard_of_text(cx: &mut TestAppContext) {
+    use crate::editor::keymap as k;
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_text(
+        cx,
+        "See [docs](https://example.com)\n\n> [!note]- Toggle head\n> hidden line\n\nafter\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let shape = |cx: &mut VisualTestContext| {
+        ed.read_with(cx, |e, _| {
+            let (mut links, mut toggles) = (0, 0);
+            e.core.doc.for_each_block(|b| {
+                links += b
+                    .text
+                    .runs
+                    .iter()
+                    .filter(|r| r.marks.link.is_some())
+                    .count();
+                toggles += usize::from(matches!(b.kind, BlockKind::Callout { .. }));
+            });
+            (links, toggles)
+        })
+    };
+    assert_eq!(shape(cx), (1, 1));
+    // the first line and the toggle, copied, and the caret left at the end of the note
+    let copy = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ed.update(cx, |e, cx| {
+                window.focus(&e.focus_handle(cx), cx);
+                let ids = &e.core.doc.blocks;
+                let (first, toggle) = (ids[0].id, ids[1].id);
+                e.core.select_blocks(first, toggle);
+                cx.notify();
+            })
+        });
+        draw(cx, &ws, (1440., 900.));
+        cx.dispatch_action(k::Copy);
+        ed.update(cx, |e, cx| {
+            e.core.clear_block_sel();
+            let last = e.core.doc.blocks.last().expect("a last line").id;
+            e.core.caret_to_end_of(last);
+            cx.notify();
+        });
+        draw(cx, &ws, (1440., 900.));
+    };
+    let paste = |cx: &mut VisualTestContext| {
+        cx.dispatch_action(k::Paste);
+        draw(cx, &ws, (1440., 900.));
+    };
+    // what Android and the web keep of the copy
+    copy(cx);
+    let text = cx
+        .read_from_clipboard()
+        .and_then(|c| c.text())
+        .expect("the copy's text");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+    paste(cx);
+    assert_eq!(shape(cx), (2, 2), "the link and the toggle came back");
+
+    copy(cx);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("from elsewhere".into()));
+    let before = shape(cx);
+    paste(cx);
+    assert_eq!(shape(cx), before, "other text is only text");
+}
+
+/// The macOS menu bar dims a row no listener takes: with the caret in the title, Link and Bold.
+#[gpui::test]
+fn a_title_takes_no_link_or_bold(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection, TITLE};
+    use crate::editor::keymap as k;
+    let (ws, cx) = open_with_text(cx, "body\n");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let mut offered = |in_title: bool| {
+        cx.update(|window, cx| {
+            ed.update(cx, |e, cx| {
+                window.focus(&e.focus_handle(cx), cx);
+                let block = if in_title {
+                    TITLE
+                } else {
+                    e.core.doc.blocks[0].id
+                };
+                e.core.sel = Selection::caret(Pos::new(block, 0));
+                cx.notify();
+            })
+        });
+        draw(cx, &ws, (1440., 900.));
+        cx.update(|window, cx| {
+            (
+                window.is_action_available(&k::Link, cx),
+                window.is_action_available(&k::Bold, cx),
+            )
+        })
+    };
+    assert_eq!(offered(false), (true, true));
+    let elsewhere = !cfg!(target_os = "macos");
+    assert_eq!(offered(true), (elsewhere, elsewhere));
+}
+
 /// Copy as Markdown leaves a picture's words, never its path; pasted back here, the picture.
 #[gpui::test]
 fn copy_as_markdown_brings_the_picture_back_here_only(cx: &mut TestAppContext) {

@@ -100,6 +100,30 @@ pub(crate) fn bar_slots(
     slots
 }
 
+/// `slots` for a selection from the title, without what a title cannot take: no link from it, and
+/// with the whole selection inside it (`title_only`) no highlight, note or formatting either
+/// (they act on body blocks). Copy, Copy all, Cut, Paste and Aa stay.
+pub(crate) fn for_title(slots: Vec<BarSlot>, title_only: bool) -> Vec<BarSlot> {
+    use BarItem::*;
+    let mut kept: Vec<BarSlot> = Vec::with_capacity(slots.len());
+    for s in slots {
+        let dead = match s {
+            BarSlot::Item(LinkStep | LinkNote | LinkWeb) => true,
+            BarSlot::Item(Highlight | Note | Bold | Italic) => title_only,
+            BarSlot::Item(_) => false,
+            // no hairline first, or next to another
+            BarSlot::Sep => matches!(kept.last(), None | Some(BarSlot::Sep)),
+        };
+        if !dead {
+            kept.push(s);
+        }
+    }
+    if kept.last() == Some(&BarSlot::Sep) {
+        kept.pop();
+    }
+    kept
+}
+
 /// The bar a caret alone gets (a long press on an empty line or an empty note), when the
 /// clipboard has something: Paste, as Android's own text menu offers it there.
 pub(crate) fn caret_slots() -> Vec<BarSlot> {
@@ -412,6 +436,34 @@ mod tests {
         }
         let (w, _) = fit(&bar_slots(false, false, false, true), 320.);
         assert!(w > 320. - 2. * EDGE, "{w}");
+    }
+
+    /// A title offers nothing that cannot work there, and no hairline is left hanging.
+    #[test]
+    fn a_title_is_offered_no_link_highlight_or_formatting() {
+        use BarItem::*;
+        use BarSlot::{Item, Sep};
+        assert_eq!(
+            for_title(bar_slots(false, false, false, true), true),
+            vec![Item(Copy), Item(Paste), Item(CopyAll), Item(Aa)]
+        );
+        assert_eq!(
+            for_title(bar_slots(true, false, false, true), true),
+            vec![Item(Back), Sep, Item(Cut), Item(Paste)]
+        );
+        // from the title into the body: the body takes a highlight and bold, but no link starts
+        assert_eq!(
+            for_title(bar_slots(true, false, false, true), false),
+            vec![
+                Item(Back),
+                Sep,
+                Item(Cut),
+                Item(Paste),
+                Sep,
+                Item(Bold),
+                Item(Italic)
+            ]
+        );
     }
 
     fn width_at(slots: &[BarSlot], tight: BarTight) -> Vec<(BarItem, f32)> {
