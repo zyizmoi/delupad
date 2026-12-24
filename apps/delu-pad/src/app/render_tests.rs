@@ -1056,6 +1056,7 @@ fn open_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str, sid
             "folder" => v.show_view(View::Folder, cx),
             "trash" => v.show_view(View::Trash, cx),
             "settings" => v.open_settings(Page::General, cx),
+            "sync" => v.open_settings(Page::Sync, cx),
             "graph" => v.gx_open(Mode::Graph, cx),
             "table" => v.gx_open(Mode::Table, cx),
             _ => v.gx_open(Mode::Tensions, cx),

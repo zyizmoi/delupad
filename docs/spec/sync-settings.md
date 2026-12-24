@@ -1,6 +1,6 @@
 # Settings › Sync
 
-Status: design, 24 December 2026. Nothing here is built.
+Status: design, 24 December 2026. Slices 1 and 2 are built; the rest is not.
 
 Setting up sync for a person who has never seen it. The drawing is
 [design/mockup-sync-settings.html](../../design/mockup-sync-settings.html); it wins over this
@@ -81,11 +81,13 @@ dark at 1280 and 390, and at 320 for overflow.
 
 ## Owner questions
 
-1. **Should the recovery page also hold the server address and the Library ID?** Today it holds
+1. **Should the recovery page also hold the server address and the Library ID?** Decided 24
+   December 2026: yes, all three on the recovery page. Today it holds
    the key alone, which is not enough to get back in. Recommended: yes. The cost: whoever finds
    the page needs nothing else to read the notes, and the screen says so.
-2. **Should git sync move to this page too, as the last group?** Recommended: yes, so that all
-   sync is in one place. The cost: people who use it now have to find it once.
+2. **Should git sync move to this page too, as the last group?** Decided 24 December 2026:
+   yes, so that all sync is in one place. The cost: people who used it in General have to find
+   it once.
 3. **Should sync wait for a server that is ready to run?** The guide asks a person to build the
    server and set up https. Recommended: yes, offer a ready-made one before sync is switched on.
    No screen can make that step easy. The cost: sync comes later.

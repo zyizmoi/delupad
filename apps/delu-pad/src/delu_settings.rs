@@ -5179,7 +5179,7 @@ impl Workspace {
             .child(div().flex().flex_col().gap(px(1.)).children(rows))
             .child(div().flex_1())
             .child(
-                // About is the column's footer row, not one of the six pages
+                // About is the column's footer row, not one of the pages
                 // (ux-simplify slice 10); it stays a route of its own.
                 div()
                     .id("settings-nav-About")
@@ -5286,7 +5286,7 @@ impl Workspace {
             } else {
                 36.
             };
-            // Six pages, then About last (the footer row's popup shape).
+            // The pages, then About last (the footer row's popup shape).
             let rows = crate::settings::NAV
                 .iter()
                 .flatten()
@@ -5464,7 +5464,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The six pages, then About as the list's last row (the column
+        // The pages, then About as the list's last row (the column
         // footer's phone shape; ux-simplify slice 10).
         let mut pages: Vec<_> = crate::settings::NAV.iter().flatten().copied().collect();
         pages.push(crate::settings::Page::About);

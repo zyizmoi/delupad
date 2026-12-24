@@ -866,7 +866,9 @@ fn note_page_offscreen() {
 /// sign and sign-library (the "Not syncing" sign on a note, and on a phone's
 /// library), consent, recovery,
 /// add, approve, join, join-waiting, join-done, consent-join, recover,
-/// recover-working, recover-done, consent-recover, remove, delete),
+/// recover-working, recover-done, consent-recover, remove, delete, start-over; general and
+/// delu-ai, the page's neighbours; a `gated-` before a page draws it as a release does, with
+/// sync off),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
 #[test]
 #[ignore = "a picture tool, not a check: run it with cargo xtask shot dsync"]
@@ -879,6 +881,13 @@ fn dsync_offscreen() {
         let _ = std::fs::create_dir_all(parent);
     }
     let screen = std::env::var("DSYNC_SCREEN").unwrap_or_else(|_| "on".into());
+    let screen = match screen.strip_prefix("gated-") {
+        Some(page) => {
+            crate::delu_sync::gate::set_for_test(Some(true));
+            page.to_owned()
+        }
+        None => screen,
+    };
     let (w, h): (f32, f32) = std::env::var("DSYNC_SIZE")
         .ok()
         .and_then(|s| {
@@ -1028,12 +1037,14 @@ fn dsync_offscreen() {
             "sign-library" => w.show_view(crate::app::View::Default, cx),
             // As the sign's press does, so the row that says why is in view.
             _ if stop.is_some() => w.dsync_show_why(cx),
-            _ => w.open_settings(crate::settings::Page::General, cx),
+            "general" => w.open_settings(crate::settings::Page::General, cx),
+            "delu-ai" => w.open_settings(crate::settings::Page::Reader, cx),
+            _ => w.open_settings(crate::settings::Page::Sync, cx),
         }
         cx.notify();
     });
     cx.run_until_parked();
-    // Group screens (off/on/…) live far down the General page: wheel there.
+    // A page taller than the window is wheeled.
     let scroll_px: f32 = std::env::var("DSYNC_SCROLL")
         .ok()
         .map(|v| v.parse().expect("DSYNC_SCROLL is pixels"))
@@ -1090,6 +1101,7 @@ fn dsync_offscreen() {
         "consent-recover" => Some(15),
         "remove" => Some(12),
         "delete" => Some(13),
+        "start-over" => Some(18),
         "on-advanced" | "off-advanced" => Some(16),
         _ => None,
     });

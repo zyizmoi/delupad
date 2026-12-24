@@ -289,7 +289,7 @@ impl Workspace {
     pub(crate) fn dsync_show_why(&mut self, cx: &mut Context<Self>) {
         super::ui::ensure_ui(cx);
         cx.global::<super::ui::SyncUi>().seek_stop.set(true);
-        self.open_settings(crate::settings::Page::General, cx);
+        self.open_settings(crate::settings::Page::Sync, cx);
     }
 
     /// `row`, which the sign's press brings to the top of the settings page.
