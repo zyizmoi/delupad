@@ -2306,7 +2306,7 @@ impl Session {
                     placed,
                 } => {
                     let from = self.path_of(&key);
-                    let (src, mut id) = (key.folder().to_string(), key.id().to_string());
+                    let (src, id) = (key.folder().to_string(), key.id().to_string());
                     if src == top {
                         self.lib(&top)?
                             .move_in_tree(&id, folder.as_deref(), before.as_deref())?;
@@ -2317,14 +2317,12 @@ impl Session {
                                 "one of the two top-level folders cannot be opened",
                             )
                         })?;
-                        // Beside a namesake it is named anew.
-                        let moved = a.move_across(
+                        a.move_across(
                             b,
                             &id,
                             folder.as_deref(),
                             delu_doc::store::Place::Before(before),
                         )?;
-                        id = moved.id().to_string();
                         self.tops.forget_owners();
                     }
                     self.refresh();

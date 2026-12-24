@@ -1,6 +1,6 @@
 # A note is named by its folder and its id
 
-Status: 25 December 2026. Slices 1 to 6 are built, and from slice 7 the links and moves. Its clean-up is not.
+Status: 24 December 2026. Slices 1 and 2 are written, not compiled. Slices 3 to 7 are not built.
 
 Two folders in the sidebar can each hold a "Note 00.md". Today Delupad mixes the two up. It must
 open the one you clicked, and save what you type into that file only.
