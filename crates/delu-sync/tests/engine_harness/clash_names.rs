@@ -1,6 +1,6 @@
 //! What a device is told when a clash pair is written into one of its notes
 //! (docs/spec/sync-clash-and-caret.md §2.4): what the note read before, and who
-//! else is in the library.
+//! else is in the library. The devices talk to the self-host server on loopback.
 
 use delu_crypt::device_fingerprint_text;
 use delu_sync::client::RemovedDevice;
@@ -52,12 +52,16 @@ struct Library {
     h: Harness,
     vault_id: VaultId,
     seeds: u64,
+    _server: real_server::Running,
+    _folder: tempfile::TempDir,
 }
 
 impl Library {
     /// Every device holds "line" and is in the others' lists.
     fn new(devices: &mut [&mut Device]) -> Self {
         let h = Harness::new();
+        let folder = tempfile::tempdir().expect("a data folder");
+        let server = real_server::Running::start(&h, folder.path());
         let mut rng = LcgRandom::new(11);
         let first = &*devices[0];
         seed(&first.vault, "a.md", b"line\n");
@@ -67,6 +71,8 @@ impl Library {
             h,
             vault_id: created.session.vault_id,
             seeds: 100,
+            _server: server,
+            _folder: folder,
         };
         library.round(devices[0]);
         for joining in 1..devices.len() {

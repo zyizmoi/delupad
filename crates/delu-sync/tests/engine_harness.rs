@@ -22,6 +22,7 @@ fn b64(bytes: &[u8]) -> String {
     delu_crypt::b64_encode(bytes)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "engine_harness/clash_names.rs"]
 mod clash_names;
 #[cfg(not(target_arch = "wasm32"))]
