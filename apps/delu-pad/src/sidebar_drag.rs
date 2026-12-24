@@ -289,21 +289,12 @@ impl Workspace {
     /// clicking the folder already shown only folds and unfolds it.
     pub(crate) fn sidebar_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         // A document with children opens its 正文.
-        if let Some(note) = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.note.clone())
-        {
+        if let Some(note) = self.listed(id).and_then(|e| e.note.clone()) {
             self.seed_title(id, &note, window);
             self.open(&note, window, cx);
             return;
         }
-        if self
-            .entries
-            .iter()
-            .any(|e| e.id == id && e.meta.folder.is_some())
-        {
+        if self.listed(id).is_some_and(|e| e.meta.folder.is_some()) {
             let shown =
                 self.view == crate::app::View::Folder && self.folder_current.as_deref() == Some(id);
             let row = self.store.key(id);

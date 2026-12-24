@@ -1382,7 +1382,10 @@ impl Workspace {
         }
         window.request_animation_frame();
         let [x, y, w, h] = d.rect.p;
-        let e = self.entries.iter().find(|e| e.id == d.id)?.clone();
+        // By field: the drag is borrowed out of the page.
+        let top = self.store.top_of(&d.id);
+        let named = |e: &&crate::store::Entry| e.id == d.id && Some(&e.top) == top.as_ref();
+        let e = self.entries.iter().find(named)?.clone();
         let chip = d.chip;
         // The carried card is a page's skeleton (a heading bar and lines of text),
         // painted straight onto the GPU: nothing is laid out while it moves.
@@ -1808,7 +1811,7 @@ impl Workspace {
         }
         let dragging = cx.has_active_drag() || crate::devtools::file_drag();
         let target_title = |w: &Self, id: Option<&String>| {
-            id.and_then(|id| w.entries.iter().find(|e| &e.id == id))
+            id.and_then(|id| w.listed(id))
                 .map(|e| display_title(&e.title))
                 .unwrap_or_else(|| w.front_top_name())
         };

@@ -1074,7 +1074,7 @@ pub struct FolderPage {
     folders_first: bool,
     /// The header's 显示 menu (view and sort) is open.
     pub view_menu: bool,
-    thumbs: RefCell<HashMap<String, (u64, Thumb, web_time::Instant)>>,
+    thumbs: RefCell<HashMap<EntryKey, (u64, Thumb, web_time::Instant)>>,
     /// Entry indices by parent folder for thumbnails, built once per
     /// entries generation instead of a whole-vault `Tree` per miss (A13-04).
     thumb_kids: RefCell<(u64, HashMap<String, Vec<usize>>)>,
@@ -1564,7 +1564,9 @@ impl Workspace {
         // If the preview contains no sibling subpages, modified + settings uniquely
         // identifies it without rebuilding the whole tree on every frame.
         let listed = (self.entries.generation(), base_stamp);
-        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&e.id)
+        // Two folders can hold one id: each card shows its own note.
+        let row = e.key();
+        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&row)
             && (if t.has_subpages {
                 t.listed == listed
             } else {
@@ -1625,7 +1627,7 @@ impl Workspace {
         let children: Vec<&Entry> = kid_ix
             .iter()
             .filter_map(|&i| self.entries.get(i))
-            .filter(|p| p.id != e.id)
+            .filter(|p| p.id != e.id && p.top == e.top)
             .collect();
         let mut full_stamp = rustc_hash::FxHasher::default();
         e.meta.modified.hash(&mut full_stamp);
@@ -1634,7 +1636,7 @@ impl Workspace {
             (&child.id, &child.title, &child.icon).hash(&mut full_stamp);
         }
         let full_stamp = full_stamp.finish();
-        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&e.id)
+        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&row)
             && *m == full_stamp
         {
             *used = crate::clock::now();
@@ -1679,13 +1681,17 @@ impl Workspace {
         }
         let mut budget = 32;
         let mut eqnos = HashMap::new();
+        let store = self.store.at(&row);
         let doc = {
             let _s = crate::devtools::span("thumb-load");
-            self.store.load(e.note.as_deref().unwrap_or(&e.id))
+            match e.note.as_deref() {
+                Some(note) => self.store.at(&EntryKey::new(&e.top, note)).load(note),
+                None => store.load(&e.id),
+            }
         };
         let loaded = doc.as_ref().map(|doc| {
             let numbers = crate::editor::equation_numbers(doc);
-            let library = self.store.library_of(&e.id);
+            let library = store.library_of(&e.id);
             thumb_blocks(&library, &doc.blocks, &mut budget, 0, &numbers, &mut eqnos)
         });
         let read = loaded.is_ok();
@@ -1708,7 +1714,7 @@ impl Workspace {
         }
         let mut thumbs = self.folder_page.thumbs.borrow_mut();
         // Keep recent previews warm without retaining every document ever visited.
-        if thumbs.len() >= 128 && !thumbs.contains_key(&e.id) {
+        if thumbs.len() >= 128 && !thumbs.contains_key(&row) {
             let oldest = thumbs
                 .iter()
                 .min_by_key(|(_, (_, _, used))| *used)
@@ -1717,7 +1723,7 @@ impl Workspace {
                 thumbs.remove(&id);
             }
         }
-        thumbs.insert(e.id.clone(), (stamp, t.clone(), crate::clock::now()));
+        thumbs.insert(row, (stamp, t.clone(), crate::clock::now()));
         t
     }
 

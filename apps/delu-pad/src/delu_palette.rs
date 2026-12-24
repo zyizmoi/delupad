@@ -621,7 +621,8 @@ fn build_tag_index(parsed: impl Iterator<Item = (usize, Vec<String>)>) -> TagInd
 /// only the entries that changed instead of every note's body.
 pub(crate) struct TagCache {
     generation: u64,
-    per_entry: std::collections::HashMap<String, ((u64, usize, usize), Vec<String>)>,
+    per_entry:
+        std::collections::HashMap<crate::store::EntryKey, ((u64, usize, usize), Vec<String>)>,
     index: std::rc::Rc<TagIndex>,
 }
 
@@ -1176,14 +1177,16 @@ impl Workspace {
             // The body Arc's identity: an unchanged entry keeps its Arc when
             // the list is rebuilt around it, a changed one gets a new one.
             let key = (e.meta.modified, e.body.as_ptr() as usize, e.body.len());
-            let names = match old.remove(&e.id) {
+            let row = e.key();
+            let names = match old.remove(&row) {
                 Some((k, names)) if k == key => names,
                 _ => {
-                    let text = format!("{}{}", self.store.front_matter_of(&e.id), e.body);
+                    let front = self.store.at(&row).front_matter_of(&e.id);
+                    let text = format!("{front}{}", e.body);
                     delu_md::tags(&text).into_iter().map(|t| t.name).collect()
                 }
             };
-            per_entry.insert(e.id.clone(), (key, names.clone()));
+            per_entry.insert(row, (key, names.clone()));
             parsed.push((i, names));
         }
         let index = std::rc::Rc::new(build_tag_index(parsed.into_iter()));
