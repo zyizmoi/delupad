@@ -646,7 +646,7 @@ mod restored_server {
     use futures::executor::block_on;
     use gpui::{TestAppContext, VisualTestContext, px};
 
-    use super::{delu_prefs, press, serial_guard, set_stop};
+    use super::{TALL, delu_prefs, press, serial_guard, set_stop};
     use crate::app::View;
     use crate::app::Workspace;
     use crate::app::render_tests::a11y::{listen, said};
@@ -2235,7 +2235,7 @@ mod restored_server {
         #[gpui::test]
         fn git_sync_alone_still_names_this_device(cx: &mut TestAppContext) {
             let _serial = serial_guard();
-            let mut app = unset(cx);
+            let app = unset(cx);
             let root = app.root.to_string_lossy().into_owned();
             let _ = prefs::update(|p| {
                 p.enabled = true;
