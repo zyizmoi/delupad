@@ -2,7 +2,7 @@
 //! devices with in-memory vaults and state stores converge through the
 //! real engine over a fake `HttpClient` into the slice-2 in-memory server.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use delu_crypt::{BlobId, Kind, VaultId, canonical_request, nonce_text, sign_request};
@@ -54,7 +54,8 @@ struct FakeServer {
     config: ServerConfig,
     now: Arc<Mutex<i64>>,
     rng: LcgRandom,
-    fail_manifest_put: Arc<AtomicBool>,
+    /// Which manifest from now on is refused, counted from 1; 0 for none.
+    fail_manifest_put: Arc<AtomicUsize>,
     /// A server with no room left refuses every PUT with 507.
     full: Arc<AtomicBool>,
     /// Every request that reached the server.
@@ -236,20 +237,24 @@ impl HttpClient for FakeHttp {
                     return real_server::send(addr, &request);
                 }
             }
-            // Fault injection for the kill-resume test: fail the first
-            // manifest PUT once, as if the process died mid-publish.
+            // Fault injection for the kill-resume tests: fail one manifest
+            // PUT, as if the process died mid-publish.
             {
                 let guard = server.lock().unwrap();
-                if guard.fail_manifest_put.load(Ordering::SeqCst)
+                let left = guard.fail_manifest_put.load(Ordering::SeqCst);
+                if left > 0
                     && request.method == HttpMethod::Put
                     && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3)
                 {
-                    guard.fail_manifest_put.store(false, Ordering::SeqCst);
-                    return Ok(HttpResponse {
-                        status: 500,
-                        headers: vec![],
-                        body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
-                    });
+                    guard.fail_manifest_put.store(left - 1, Ordering::SeqCst);
+                    if left == 1 {
+                        return Ok(HttpResponse {
+                            status: 500,
+                            headers: vec![],
+                            body: br#"{"error":{"code":"internal_error","message":"boom"}}"#
+                                .to_vec(),
+                        });
+                    }
                 }
             }
             if request.method == HttpMethod::Put
@@ -508,7 +513,7 @@ impl Harness {
             },
             now: now.clone(),
             rng: LcgRandom::new(99),
-            fail_manifest_put: Arc::new(AtomicBool::new(false)),
+            fail_manifest_put: Arc::new(AtomicUsize::new(0)),
             full: Arc::new(AtomicBool::new(false)),
             requests: 0,
             feeds_from_start: 0,
@@ -563,19 +568,21 @@ impl Harness {
     }
 
     fn arm_manifest_failure(&self) {
+        self.refuse_nth_manifest(1);
+    }
+
+    /// Refuses the `nth` manifest from now on, counted from 1. In a round that
+    /// first sends a manifest left from before, the second is its merge.
+    fn refuse_nth_manifest(&self, nth: usize) {
         self.server
             .lock()
             .unwrap()
             .fail_manifest_put
-            .store(true, Ordering::SeqCst);
+            .store(nth, Ordering::SeqCst);
     }
 
     fn disarm_manifest_failure(&self) {
-        self.server
-            .lock()
-            .unwrap()
-            .fail_manifest_put
-            .store(false, Ordering::SeqCst);
+        self.refuse_nth_manifest(0);
     }
 
     /// A copy of everything the server holds, as a backup of its folder is.

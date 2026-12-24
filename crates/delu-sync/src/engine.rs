@@ -45,7 +45,7 @@ use crate::manifest::{
 };
 use crate::planner::{
     FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, Side,
-    TextLoader, plan_paths,
+    TextLoader, plan_paths, plan_some_paths,
 };
 use crate::rotation::{Follow, Keys, entry_fingerprint, signed_its_wrap_key};
 
@@ -2587,7 +2587,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 None => BTreeMap::new(),
             }
         };
-        let plans = plan_paths(
+        let plans = plan_some_paths(
             &state1(&base_entry),
             &state1(&ours_entry),
             &state1(&theirs_entry),
@@ -2597,6 +2597,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 date: their_date,
             },
             &loader,
+            &|name| acc.contains_key(name) || head_files.contains_key(name),
         )?;
         for plan in plans {
             let copy_path = match &plan.action {
@@ -2612,14 +2613,18 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 });
             }
             match plan.action {
-                PlannedAction::TakeTheirs => match &theirs_entry {
-                    Some(entry) => {
-                        acc.insert(path.to_string(), entry.clone());
+                PlannedAction::TakeTheirs => {
+                    // What earlier heads merged to is no longer the note.
+                    texts.remove(path);
+                    match &theirs_entry {
+                        Some(entry) => {
+                            acc.insert(path.to_string(), entry.clone());
+                        }
+                        None => {
+                            acc.remove(path);
+                        }
                     }
-                    None => {
-                        acc.remove(path);
-                    }
-                },
+                }
                 PlannedAction::Merged(text) => {
                     record_spans(clashes, path, &plan.clash_spans);
                     if !plan.clash_spans.is_empty()
@@ -2650,6 +2655,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     }
                 }
                 PlannedAction::SetAside { copy_path } => {
+                    // What earlier heads merged to goes with its entry.
+                    if let Some(text) = texts.remove(path) {
+                        texts.insert(copy_path.clone(), text);
+                    }
                     if let Some(entry) = &ours_entry {
                         acc.insert(copy_path, entry.clone());
                     }
