@@ -544,26 +544,6 @@ fn authenticate<S: Store>(
     )
     .map_err(|_| bad_signature())?;
     verify_request(&record.ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
-    // A device being removed reads on and writes nothing, but for a removal of
-    // its own, root included: any device may remove any other, and one that
-    // got in first, with a removal made to be refused, would otherwise hold
-    // the rest and never be removed itself.
-    // A batched read is a POST only to carry its ids.
-    let reads =
-        req.method == "GET" || req.method == "POST" && req.path_only().ends_with("/blobs:get");
-    if !reads
-        && store
-            .held_until(&vault_id, &fingerprint)
-            .is_some_and(|until| until > now_ms)
-        && !(req.method == "POST" && req.path.ends_with("/epochs")
-            || req.method == "PUT" && is_new_root(&req.body, store.epoch(&vault_id)))
-    {
-        return Err(ApiError::new(
-            429,
-            "removal_pending",
-            "This device is being removed from this vault.",
-        ));
-    }
     if record.scope != "admin" {
         return Err(ApiError::new(
             403,
@@ -1059,7 +1039,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["epochs"] if req.method == "POST" => {
             let auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
-            start_epoch(store, req, vault_id, &auth, now_ms)
+            start_epoch(store, req, vault_id, &auth)
         }
         ["epochs"] if req.method == "GET" => {
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
@@ -1241,7 +1221,7 @@ fn handle_inner<S: Store, R: RandomSource>(
                             .map_err(|_| internal())?;
                     }
                     // A root commits to number 0: it is not in the feed.
-                    match store.commit_blob(&vault_id, &blob_id) {
+                    match store.commit_blob(&vault_id, &blob_id, &auth.record.fingerprint) {
                         Some(seq) => (201, seq),
                         None => return Err(internal()),
                     }
@@ -1596,9 +1576,6 @@ const MAX_KEY_RECORD_LEN: usize = 160 * 1024;
 const MAX_REMOVED_AT_ONCE: usize = 512;
 /// The most key records one reply carries.
 const KEY_RECORD_PAGE: usize = 16;
-/// How long devices being removed are refused writes after a removal had to
-/// be tried again.
-const HOLD_MS: i64 = 10 * 60 * 1000;
 
 fn enrol_error(error: StoreError) -> ApiError {
     match error {
@@ -1627,7 +1604,6 @@ fn start_epoch<S: Store>(
     req: &Request,
     vault_id: VaultId,
     auth: &Authed,
-    now_ms: i64,
 ) -> ApiResult<Response> {
     let parsed: EpochBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
     if store.epoch(&vault_id).checked_add(1) != Some(parsed.epoch) {
@@ -1645,11 +1621,7 @@ fn start_epoch<S: Store>(
     for text in &parsed.remove {
         let fingerprint = parse_fingerprint_text(text).map_err(|_| bad_request())?;
         if fingerprint == auth.record.fingerprint {
-            return Err(ApiError::new(
-                409,
-                "self_remove",
-                "A device cannot remove itself.",
-            ));
+            return Err(self_remove());
         }
         if remove.contains(&fingerprint) {
             return Err(bad_request());
@@ -1665,36 +1637,31 @@ fn start_epoch<S: Store>(
             "The new copy of the library is not on the server. Try again.",
         ));
     }
-    // The caller's view has to be the server's: every device that stays is one
-    // it made a wrap for, and it has read every change the removed ones sent.
-    let unnamed = store.devices(&vault_id).iter().any(|device| {
-        !remove.contains(&device.fingerprint)
-            && !parsed
-                .keep
-                .contains(&device_fingerprint_text(&device.ed_pub))
-    });
-    let stale = if unnamed {
-        Some("devices_changed")
-    } else if store.latest_manifest(&vault_id) > parsed.after {
-        Some("changes_arrived")
-    } else {
-        None
-    };
-    if let Some(code) = stale {
-        // So that the next try cannot be held off the same way: the devices
-        // being removed write nothing more meanwhile.
-        for fingerprint in &remove {
-            store
-                .hold_device(&vault_id, fingerprint, now_ms.saturating_add(HOLD_MS))
-                .map_err(|_| internal())?;
-        }
+    if !parsed
+        .keep
+        .contains(&device_fingerprint_text(&auth.record.ed_pub))
+    {
+        return Err(self_remove());
+    }
+    // Every device that does not stay goes, named or not.
+    let (staying, going) = split_devices(store, vault_id, &parsed.keep, &remove);
+    // The caller has to have read what the devices that stay sent. What one
+    // that goes sent does not count, so it cannot put its removal off. It
+    // stays in that device's own files.
+    if store
+        .manifest_senders(&vault_id, parsed.after)
+        .iter()
+        .any(|sender| staying.contains(sender))
+    {
         return Err(ApiError::new(
             409,
-            code,
+            "changes_arrived",
             "The vault changed while this was being made. Try again.",
         ));
     }
-    for fingerprint in &remove {
+    // Those named go too, enrolled or not: a server restored from a backup
+    // may never have heard of one that holds its key.
+    for fingerprint in going.iter().chain(&remove) {
         store
             .remove_device(&vault_id, fingerprint)
             .map_err(|_| internal())?;
@@ -1709,21 +1676,35 @@ fn start_epoch<S: Store>(
     store
         .add_key_record(&vault_id, parsed.epoch, record)
         .map_err(|_| internal())?;
-    // Those that stay are let go: a device just removed may have held them.
-    for device in store.devices(&vault_id) {
-        if store
-            .held_until(&vault_id, &device.fingerprint)
-            .is_some_and(|until| until > now_ms)
-        {
-            store
-                .hold_device(&vault_id, &device.fingerprint, now_ms)
-                .map_err(|_| internal())?;
-        }
-    }
     Ok(Response::json(
         201,
-        serde_json::json!({ "epoch": parsed.epoch }),
+        serde_json::json!({
+            "epoch": parsed.epoch,
+            "removed": going.iter().map(|fp| b64_encode(fp)).collect::<Vec<_>>(),
+        }),
     ))
+}
+
+fn self_remove() -> ApiError {
+    ApiError::new(409, "self_remove", "A device cannot remove itself.")
+}
+
+/// The enrolled devices, as those that stay and those that go: `keep` names
+/// who stays, and one also in `named` goes all the same. Signing out every
+/// device not kept is one rule, whoever asks for it.
+fn split_devices<S: Store>(
+    store: &S,
+    vault_id: VaultId,
+    keep: &[String],
+    named: &[[u8; 16]],
+) -> (Vec<[u8; 16]>, Vec<[u8; 16]>) {
+    let (staying, going): (Vec<DeviceRecord>, Vec<DeviceRecord>) =
+        store.devices(&vault_id).into_iter().partition(|device| {
+            !named.contains(&device.fingerprint)
+                && keep.contains(&device_fingerprint_text(&device.ed_pub))
+        });
+    let fingerprints = |devices: Vec<DeviceRecord>| devices.iter().map(|d| d.fingerprint).collect();
+    (fingerprints(staying), fingerprints(going))
 }
 
 fn pairing_join<S: Store>(

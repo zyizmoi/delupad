@@ -134,8 +134,6 @@ const KEY_RECORDS_TABLE: &str = "CREATE TABLE IF NOT EXISTS key_records (vault_i
 
 const RECOVERY_KEYS_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovery_keys (vault_id TEXT PRIMARY KEY, recovery_pub BLOB NOT NULL) WITHOUT ROWID";
 
-const HELD_TABLE: &str = "CREATE TABLE IF NOT EXISTS held (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID";
-
 /// A blob's bytes in pieces. A table with rowids, as SQLite advises for
 /// rows this large (<https://sqlite.org/withoutrowid.html>).
 const PARTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS blob_parts (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (vault_id, blob_id, part))";
@@ -149,11 +147,10 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS revoked (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
     KEY_RECORDS_TABLE,
     RECOVERY_KEYS_TABLE,
-    HELD_TABLE,
     ROOTS_TABLE,
     PARTS_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
-    "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, sender BLOB NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS seq_counter (vault_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS pairings (vault_id TEXT NOT NULL, pairing_id TEXT NOT NULL, expires_ms INTEGER NOT NULL, join_sealed BLOB, wrap_sealed BLOB, hello BLOB, pake_msg_a BLOB, state TEXT NOT NULL, PRIMARY KEY (vault_id, pairing_id)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS used_challenges (vault_id TEXT NOT NULL, challenge BLOB NOT NULL, expires_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, challenge)) WITHOUT ROWID",
@@ -236,7 +233,6 @@ impl<E: SqlExec> SqlStore<E> {
             [
                 KEY_RECORDS_TABLE,
                 RECOVERY_KEYS_TABLE,
-                HELD_TABLE,
                 ROOTS_TABLE,
                 PARTS_TABLE,
             ]
@@ -616,7 +612,6 @@ impl<E: SqlExec> Store for SqlStore<E> {
             "devices",
             "revoked",
             "key_records",
-            "held",
             "roots",
             "blobs",
             "blob_parts",
@@ -765,46 +760,21 @@ impl<E: SqlExec> Store for SqlStore<E> {
         Ok(())
     }
 
-    fn latest_manifest(&self, vault_id: &VaultId) -> u64 {
+    fn manifest_senders(&self, vault_id: &VaultId, after: u64) -> Vec<[u8; 16]> {
         if !self.schema_ready.get() {
-            return 0;
+            return Vec::new();
         }
-        self.one(
-            "SELECT MAX(seq) FROM changes WHERE vault_id = ? AND kind IN (2, 3, 5)",
-            vec![text(&vault_id.to_string())],
-        )
-        .and_then(|row| row.first().and_then(as_int))
-        .and_then(|seq| u64::try_from(seq).ok())
-        .unwrap_or(0)
-    }
-
-    fn hold_device(
-        &mut self,
-        vault_id: &VaultId,
-        fingerprint: &[u8; 16],
-        until_ms: i64,
-    ) -> Result<(), StoreError> {
         self.run(
-            "INSERT INTO held (vault_id, fingerprint, until_ms) VALUES (?, ?, ?) \
-             ON CONFLICT(vault_id, fingerprint) DO UPDATE SET until_ms = excluded.until_ms",
+            "SELECT DISTINCT sender FROM changes WHERE vault_id = ? AND seq > ? AND kind IN (2, 3, 5)",
             vec![
                 text(&vault_id.to_string()),
-                blob(fingerprint),
-                int(until_ms),
+                int(i64::try_from(after).unwrap_or(i64::MAX)),
             ],
-        )?;
-        Ok(())
-    }
-
-    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64> {
-        if !self.schema_ready.get() {
-            return None;
-        }
-        self.one(
-            "SELECT until_ms FROM held WHERE vault_id = ? AND fingerprint = ?",
-            vec![text(&vault_id.to_string()), blob(fingerprint)],
         )
-        .and_then(|row| row.first().and_then(as_int))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| as_bytes(col(row, 0)?)?.try_into().ok())
+        .collect()
     }
 
     fn drop_unsent_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
@@ -866,7 +836,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             vec![text(&vault_id.to_string()), blob(fingerprint)],
         )
         .ok()?;
-        self.commit_blob(vault_id, &blob_id)
+        self.commit_blob(vault_id, &blob_id, fingerprint)
     }
 
     fn put_blob(
@@ -954,7 +924,12 @@ impl<E: SqlExec> Store for SqlStore<E> {
         }
     }
 
-    fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64> {
+    fn commit_blob(
+        &mut self,
+        vault_id: &VaultId,
+        blob_id: &BlobId,
+        sender: &[u8; 16],
+    ) -> Option<u64> {
         match self.blob_state(vault_id, blob_id) {
             None => None,
             Some(BlobState::Stored { seq, .. }) => Some(seq),
@@ -988,13 +963,14 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 )
                 .ok()?;
                 self.run(
-                    "INSERT INTO changes (vault_id, seq, blob_id, size, kind) VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO changes (vault_id, seq, blob_id, size, kind, sender) VALUES (?, ?, ?, ?, ?, ?)",
                     vec![
                         text(&vault),
                         int(seq),
                         text(&blob_id.to_string()),
                         int(i64::try_from(size).unwrap_or(i64::MAX)),
                         int(i64::from(kind)),
+                        blob(sender),
                     ],
                 )
                 .ok()?;

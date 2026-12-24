@@ -54,7 +54,7 @@ mod own_words;
 /// The server's code for a blob or approval sealed under a replaced key.
 const STALE_EPOCH: &str = "stale_epoch";
 /// The server's codes for a removal made from a view that is no longer its own.
-const MOVED: [&str; 3] = [STALE_EPOCH, "changes_arrived", "devices_changed"];
+const MOVED: [&str; 2] = [STALE_EPOCH, "changes_arrived"];
 fn is_moved(error: &EngineError) -> bool {
     matches!(error, EngineError::Client(ClientError::Rejected { code, .. }) if MOVED.contains(&code.as_str()))
 }
@@ -156,11 +156,6 @@ pub enum EngineError {
     /// removal it made: a round has to finish first.
     #[error("sync once before removing a device")]
     NotListed,
-    /// The removal would leave a device without the new key that the caller
-    /// did not ask to remove. Ask [`SyncEngine::unlisted_devices`] again and
-    /// name them all.
-    #[error("another device cannot be given the new key")]
-    UnnamedDevices,
     /// This device was handed its copy of the recovery public key by another,
     /// and the server holds a different one. Nothing was removed: a new key
     /// wrapped to the wrong copy could be opened by whoever made it.
@@ -3214,9 +3209,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// still reports the older server, and running it again gives the same
     /// base.
     ///
+    /// Returns the fingerprints of the devices the server signed out while the
+    /// removed ones were removed again.
+    ///
     /// # Errors
     /// [`EngineError`] on transport, graph, manifest, crypto or vault failure.
-    pub async fn merge_with_server(&mut self) -> Result<(), EngineError> {
+    pub async fn merge_with_server(&mut self) -> Result<Vec<String>, EngineError> {
         self.merge(true).await
     }
 
@@ -3224,7 +3222,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// which sends nothing before the first round.
     // Reason: one sequence; what is saved, and after what, is its point.
     #[allow(clippy::too_many_lines)]
-    async fn merge(&mut self, remove_again: bool) -> Result<(), EngineError> {
+    async fn merge(&mut self, remove_again: bool) -> Result<Vec<String>, EngineError> {
         // Keys first: a server restored to before a removal has an older key.
         // Nothing is saved until the removed devices are gone again, so a
         // refusal leaves the device where it stopped.
@@ -3250,6 +3248,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .map_err(keys_error)?;
         let held = self.session.swap_keys(&keys);
         let mut back_again = false;
+        let mut signed_out = Vec::new();
         // Before a returned device is removed again: these are not returned.
         let vault_id = self.session.vault_id;
         self.client()?
@@ -3257,7 +3256,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .await?;
         if remove_again {
             match self.remove_returned(&listed, &keys).await {
-                Ok(Some(mut new)) => {
+                Ok(Some((mut new, went))) => {
+                    signed_out = went;
                     new.removed.append(&mut keys.removed);
                     new.listed = std::mem::take(&mut keys.listed);
                     back_again = true;
@@ -3394,7 +3394,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .await?;
         }
         self.blob_cache.clear();
-        Ok(())
+        Ok(signed_out)
     }
 
     /// Removes again whatever removed device the server has let back in.
@@ -3402,7 +3402,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         &mut self,
         listed: &[RosterEntry],
         keys: &Keys,
-    ) -> Result<Option<Keys>, EngineError> {
+    ) -> Result<Option<(Keys, Vec<String>)>, EngineError> {
         let vault_id = self.session.vault_id;
         let mut gone = self.client()?.removed_devices(vault_id).await?;
         gone.extend(keys.removed.iter().map(|fingerprint| RemovedDevice {
@@ -3562,16 +3562,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// Run a round first. One that could not finish does not stop the
     /// removal, unless this device is in no list yet: the others believe a
     /// removal only from a device in a list they have opened. `gone` names
-    /// every device [`Self::unlisted_devices`] reports too: none is left on
-    /// the server without the key, and none goes unnamed.
+    /// the devices the person confirmed, those of [`Self::unlisted_devices`]
+    /// included. No device is left on the server without the key: one that
+    /// cannot be given it goes too.
+    ///
+    /// Returns the fingerprints of every device the server signed out, so that
+    /// one the person did not choose can be said.
     ///
     /// # Errors
-    /// [`EngineError`] on transport failure or a server refusal,
-    /// [`EngineError::UnnamedDevices`] when a device left out of `gone` could
-    /// not be given the key, and [`EngineError::Rollback`] when the server
-    /// went back. Nothing was removed, unless saving the new key failed: then the next round
+    /// [`EngineError`] on transport failure or a server refusal, and
+    /// [`EngineError::Rollback`] when the server went back. Nothing was removed, unless saving the new key failed: then the next round
     /// finds it on the server.
-    pub async fn remove_devices(&mut self, gone: &[RemovedDevice]) -> Result<(), EngineError> {
+    pub async fn remove_devices(
+        &mut self,
+        gone: &[RemovedDevice],
+    ) -> Result<Vec<String>, EngineError> {
         let state = self.load_state().await?;
         let own = device_fingerprint_text(&self.session.identity.ed_pub());
         if !state.roster.iter().any(|r| r.fingerprint == own) {
@@ -3639,7 +3644,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     }
                 }
                 Err(error) => return Err(error),
-                Ok(keys) => {
+                Ok(removed) => {
                     let mut client = Client::try_new(
                         self.http,
                         self.secrets,
@@ -3650,10 +3655,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     // Under the names the person saw, before the record's
                     // own are noted.
                     client.note_removed(&mut self.session, gone).await?;
-                    if let Some(keys) = keys {
+                    let mut signed_out = Vec::new();
+                    if let Some((keys, went)) = removed {
                         client.adopt_keys(&mut self.session, keys).await?;
+                        signed_out = went;
                     }
-                    return Ok(());
+                    return Ok(signed_out);
                 }
             }
         }
@@ -3663,9 +3670,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// in, and those no key record removes yet (`recorded`): a server that
     /// went back, or one hiding a device, does not list one that still holds
     /// the key. The new key is wrapped to every other device that both the
-    /// server and a list here name. `None` when nothing is left to remove.
-    /// Unless `removal` is Merge and sync's, a device that would be left
-    /// without the key stops it.
+    /// server and a list here name; one that cannot be given it is removed in
+    /// the same record. `None` when nothing is left to remove, and otherwise
+    /// the new keys with who the server signed out.
     ///
     /// The record goes with the root of the history it starts: the library as
     /// the server holds it, read on from `from` and checked against `seen`.
@@ -3677,26 +3684,28 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         removal: Removal,
         from: SyncState,
         seen: Option<LastSeen>,
-    ) -> Result<Option<Keys>, EngineError> {
+    ) -> Result<Option<(Keys, Vec<String>)>, EngineError> {
         let server = self.server_devices().await?;
         let gone: BTreeSet<&str> = gone.iter().map(|d| d.fingerprint.as_str()).collect();
-        let remove = gone
+        let mut remove: Vec<&str> = gone
             .iter()
             .copied()
             .filter(|fp| server.iter().any(|d| d == fp) || !recorded.iter().any(|r| r == fp))
-            .map(|fp| {
-                <[u8; 16]>::try_from(b64_decode(fp)?.as_slice()).map_err(|_| EngineError::BadState)
-            })
-            .collect::<Result<Vec<_>, EngineError>>()?;
+            .collect();
         if remove.is_empty() {
             return Ok(None);
         }
         let known = self.list_to_publish(listed).await?;
-        let gone: Vec<&str> = gone.into_iter().collect();
+        let mut gone: Vec<&str> = gone.into_iter().collect();
         let (recipients, left) = Self::split_recipients(&server, &known, &gone);
-        if removal != Removal::Merge && !left.is_empty() {
-            return Err(EngineError::UnnamedDevices);
-        }
+        remove.extend(left.iter().map(String::as_str));
+        gone.extend(left.iter().map(String::as_str));
+        let remove = remove
+            .into_iter()
+            .map(|fp| {
+                <[u8; 16]>::try_from(b64_decode(fp)?.as_slice()).map_err(|_| EngineError::BadState)
+            })
+            .collect::<Result<Vec<_>, EngineError>>()?;
         self.confirm_recovery_copy(&known).await?;
         let removing: BTreeSet<[u8; 16]> = remove.iter().copied().collect();
         let key = self.client()?.new_vault_key()?;
@@ -3714,10 +3723,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             self.config.clone(),
             self.rng,
         )?;
-        let keys = client
-            .post_key_record(&self.session, key, root, &recipients, &remove, &left, after)
+        let removed = client
+            .post_key_record(&self.session, key, root, &recipients, &remove, after)
             .await?;
-        Ok(Some(keys))
+        Ok(Some(removed))
     }
 
     /// Sends the first manifest of the history a removal starts: the library

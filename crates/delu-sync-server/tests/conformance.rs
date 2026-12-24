@@ -892,7 +892,7 @@ fn a_device_not_named_goes_too_impl<S: TestServer>() {
     let went = went["removed"].as_array().expect("who went");
     assert_eq!(went.len(), 602);
     for gone in named(&[&b, &unnamed]) {
-        assert!(went.iter().any(|fingerprint| fingerprint == &gone.as_str()));
+        assert!(went.iter().any(|f| f.as_str() == Some(gone.as_str())));
     }
     assert_eq!(h.peek(|store, vault| store.devices(&vault).len()), 1);
     for client in [&mut b, &mut unnamed] {

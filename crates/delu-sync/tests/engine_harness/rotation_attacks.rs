@@ -78,7 +78,7 @@ impl World {
 
     pub(super) fn merge(&mut self, device: usize) -> Result<(), EngineError> {
         self.with(device, |e| {
-            futures::executor::block_on(e.merge_with_server())
+            futures::executor::block_on(e.merge_with_server()).map(drop)
         })
     }
 }

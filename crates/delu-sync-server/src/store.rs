@@ -313,21 +313,8 @@ pub trait Store {
         record: Vec<u8>,
     ) -> Result<(), StoreError>;
 
-    /// The number of the newest manifest in the change feed, 0 with none.
-    fn latest_manifest(&self, vault_id: &VaultId) -> u64;
-    /// Takes no write from `fingerprint` until `until_ms`: a removal of it is
-    /// under way.
-    ///
-    /// # Errors
-    /// [`StoreError`] on a storage failure.
-    fn hold_device(
-        &mut self,
-        vault_id: &VaultId,
-        fingerprint: &[u8; 16],
-        until_ms: i64,
-    ) -> Result<(), StoreError>;
-    /// Until when `fingerprint` is held, if it ever was.
-    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64>;
+    /// Who sent the manifests in the change feed after `after`.
+    fn manifest_senders(&self, vault_id: &VaultId, after: u64) -> Vec<[u8; 16]>;
     /// Forgets every manifest not in the feed, uploads under way and roots
     /// held back, so that none sealed before a key change joins the feed
     /// after it.
@@ -374,9 +361,15 @@ pub trait Store {
     fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState>;
     /// Marks a pending blob stored: assigns the next sequence number
     /// (exactly once) and appends its change row. Returns the sequence
-    /// number; re-committing a stored blob returns its existing number. A
+    /// number; re-committing a stored blob returns its existing number.
+    /// `sender` is the device that signed the request, kept with the row. A
     /// root held back ([`Store::hold_root`]) gets no number yet: 0.
-    fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64>;
+    fn commit_blob(
+        &mut self,
+        vault_id: &VaultId,
+        blob_id: &BlobId,
+        sender: &[u8; 16],
+    ) -> Option<u64>;
     /// Whether any store operation recorded a storage failure during
     /// this request. Adapters roll the whole request back and answer
     /// 500 when true — a storage fault must never read as a protocol
@@ -494,12 +487,11 @@ pub struct MemoryStore {
     key_records: HashMap<VaultId, Vec<Vec<u8>>>,
     blobs: HashMap<(VaultId, BlobId), BlobRecord>,
     last_seq: HashMap<VaultId, u64>,
-    changes: HashMap<VaultId, Vec<ChangeEntry>>,
+    changes: HashMap<VaultId, Vec<(ChangeEntry, [u8; 16])>>,
     pairings: HashMap<(VaultId, PairingId), PairingRecord>,
     used_challenges: HashMap<(VaultId, [u8; 32]), i64>,
     replay: ReplayLog,
     rate: HashMap<(VaultId, RateClass, i64), u32>,
-    held: HashMap<(VaultId, [u8; 16]), i64>,
     /// The root each device holds back.
     roots: HashMap<(VaultId, [u8; 16]), BlobId>,
     pairing_polls: HashMap<(VaultId, PairingId, i64), u32>,
@@ -575,7 +567,6 @@ impl Store for MemoryStore {
         self.used_challenges.retain(|(v, _), _| v != vault_id);
         self.replay.retain(|(v, _), _| v != vault_id);
         self.rate.retain(|(v, _, _), _| v != vault_id);
-        self.held.retain(|(v, _), _| v != vault_id);
         self.roots.retain(|(v, _), _| v != vault_id);
         self.pairing_polls.retain(|(v, _, _), _| v != vault_id);
     }
@@ -656,25 +647,11 @@ impl Store for MemoryStore {
         Ok(())
     }
 
-    fn latest_manifest(&self, vault_id: &VaultId) -> u64 {
-        self.changes
-            .get(vault_id)
-            .and_then(|rows| rows.iter().rev().find(|row| is_manifest_kind(row.kind)))
-            .map_or(0, |row| row.seq)
-    }
-
-    fn hold_device(
-        &mut self,
-        vault_id: &VaultId,
-        fingerprint: &[u8; 16],
-        until_ms: i64,
-    ) -> Result<(), StoreError> {
-        self.held.insert((*vault_id, *fingerprint), until_ms);
-        Ok(())
-    }
-
-    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64> {
-        self.held.get(&(*vault_id, *fingerprint)).copied()
+    fn manifest_senders(&self, vault_id: &VaultId, after: u64) -> Vec<[u8; 16]> {
+        let rows = self.changes.get(vault_id).into_iter().flatten();
+        rows.filter(|(row, _)| row.seq > after && is_manifest_kind(row.kind))
+            .map(|(_, sender)| *sender)
+            .collect()
     }
 
     fn drop_unsent_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
@@ -710,7 +687,7 @@ impl Store for MemoryStore {
     fn release_root(&mut self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<u64> {
         let blob_id = self.held_root(vault_id, fingerprint)?;
         self.roots.remove(&(*vault_id, *fingerprint));
-        self.commit_blob(vault_id, &blob_id)
+        self.commit_blob(vault_id, &blob_id, fingerprint)
     }
 
     fn put_blob(
@@ -775,7 +752,12 @@ impl Store for MemoryStore {
         }
     }
 
-    fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64> {
+    fn commit_blob(
+        &mut self,
+        vault_id: &VaultId,
+        blob_id: &BlobId,
+        sender: &[u8; 16],
+    ) -> Option<u64> {
         let key = (*vault_id, *blob_id);
         let root = self
             .roots
@@ -794,15 +776,15 @@ impl Store for MemoryStore {
         record.seq = seq;
         record.stored = true;
         let size = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
-        self.changes
-            .entry(*vault_id)
-            .or_default()
-            .push(ChangeEntry {
+        self.changes.entry(*vault_id).or_default().push((
+            ChangeEntry {
                 seq,
                 blob_id: *blob_id,
                 size,
                 kind: record.kind,
-            });
+            },
+            *sender,
+        ));
         Some(seq)
     }
 
@@ -820,9 +802,9 @@ impl Store for MemoryStore {
         // Ask for limit+1 rows: has_more without counting the feed (I7).
         let mut page: Vec<ChangeEntry> = rows
             .iter()
+            .map(|(row, _)| *row)
             .filter(|row| row.seq > since)
             .take(limit + 1)
-            .copied()
             .collect();
         let has_more = page.len() > limit;
         page.truncate(limit);
@@ -1009,8 +991,8 @@ mod tests {
             PutOutcome::Conflict
         );
         // Commit assigns the sequence number exactly once.
-        assert_eq!(store.commit_blob(&vid, &blob), Some(1));
-        assert_eq!(store.commit_blob(&vid, &blob), Some(1));
+        assert_eq!(store.commit_blob(&vid, &blob, &[0; 16]), Some(1));
+        assert_eq!(store.commit_blob(&vid, &blob, &[0; 16]), Some(1));
         assert_eq!(store.change_count(&vid), 1);
         assert_eq!(
             store.put_blob(&vid, blob, b"one".to_vec(), 1),
@@ -1029,7 +1011,7 @@ mod tests {
             store.put_blob(&vid, blob2, b"x".to_vec(), 2),
             PutOutcome::CreatedPending
         );
-        assert_eq!(store.commit_blob(&vid, &blob2), Some(2));
+        assert_eq!(store.commit_blob(&vid, &blob2, &[0; 16]), Some(2));
         // Feed paging via limit+1: has_more without counting.
         let (page, more) = store.changes(&vid, 0, 1);
         assert_eq!(page.len(), 1);
@@ -1049,9 +1031,9 @@ mod tests {
         let blob_a = BlobId::from_bytes([1; 16]);
         let blob_b = BlobId::from_bytes([1; 16]);
         store.put_blob(&aid, blob_a, b"x".to_vec(), 1);
-        store.commit_blob(&aid, &blob_a);
+        store.commit_blob(&aid, &blob_a, &[0; 16]);
         store.put_blob(&bid, blob_b, b"y".to_vec(), 1);
-        store.commit_blob(&bid, &blob_b);
+        store.commit_blob(&bid, &blob_b, &[0; 16]);
         // A pending (uncommitted) blob too: purge must not leave its bytes.
         let pending_a = BlobId::from_bytes([2; 16]);
         store.put_blob(&aid, pending_a, b"p".to_vec(), 1);

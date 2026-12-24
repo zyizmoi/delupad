@@ -168,7 +168,7 @@ impl World {
         let gone = self.removed(gone);
         self.round(by)?;
         self.with(by, |e| {
-            futures::executor::block_on(e.remove_devices(&[gone]))
+            futures::executor::block_on(e.remove_devices(&[gone])).map(drop)
         })
     }
 
@@ -764,27 +764,25 @@ fn a_removal_made_by_a_device_either_of_two_lists_names_is_followed() {
 }
 
 #[test]
-fn a_device_left_out_of_a_key_change_is_told_so() {
+fn a_device_merge_and_sync_cannot_give_the_key_is_signed_out_and_said() {
     let mut w = World::new(3);
     let backup = w.h.backup();
+    let phone = w.fingerprint(1);
     w.remove(0, 1).expect("removed");
     w.h.restore(&backup);
     // Added to the restored server by the third device, which the one that
     // merges has not heard from.
     let new = w.add(2);
+    let added = w.fingerprint(new);
     assert!(matches!(w.round(0), Err(EngineError::Rollback)));
-    w.with(0, |e| futures::executor::block_on(e.merge_with_server()))
+    let mut went = w
+        .with(0, |e| futures::executor::block_on(e.merge_with_server()))
         .expect("merge");
-    let left_out = w.round(new);
-    assert!(
-        matches!(
-            left_out,
-            Err(EngineError::Client(ClientError::Crypto(
-                delu_crypt::Error::NotWrapped
-            )))
-        ),
-        "{left_out:?}"
-    );
+    went.sort();
+    let mut both = [phone, added];
+    both.sort();
+    assert_eq!(went, both);
+    assert!(is_revoked(&w.round(new)));
 }
 
 #[test]
@@ -962,7 +960,9 @@ impl World {
             fingerprint,
             name: String::new(),
         }));
-        self.with(by, |e| futures::executor::block_on(e.remove_devices(&all)))
+        self.with(by, |e| {
+            futures::executor::block_on(e.remove_devices(&all)).map(drop)
+        })
     }
 }
 
