@@ -170,7 +170,7 @@ impl Workspace {
             let seeded = this.update(cx, |w, cx| {
                 let secrets = w.dsync_secrets_arc(cx);
                 let origin = crate::delu_sync::prefs::get().delu_server_origin();
-                let known = super::dsync::host_of(&origin)
+                let known = crate::delu_sync::prefs::server_name(&origin)
                     .is_some_and(|host| w.sync.native.delu_creation_saved.contains(&host));
                 (secrets, origin, known)
             });
@@ -182,7 +182,7 @@ impl Workspace {
             }
             if let Some(secret) = super::dsync::creation_secret_for(secrets.as_ref(), &origin).await
                 && !secret.is_empty()
-                && let Some(host) = super::dsync::host_of(&origin)
+                && let Some(host) = crate::delu_sync::prefs::server_name(&origin)
             {
                 let _ = this.update(cx, |w, _cx| {
                     w.sync.native.delu_creation_saved.insert(host);
@@ -200,7 +200,11 @@ impl Workspace {
         if !crate::web::storage::is_leader() {
             return;
         }
-        if self.sync.native.delu_running || self.dsync_effective_root().is_none() {
+        // A pause the server asked for is left to run its time.
+        if self.sync.native.delu_running
+            || self.sync.native.delu_waiting
+            || self.dsync_effective_root().is_none()
+        {
             return;
         }
         thread_local! {
@@ -602,22 +606,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The sync sections of Settings, in their web state: git sync stays
-    /// desktop-only (no CORS, no folder watching in a page); Delu Sync is the
-    /// shared group, over this build's OPFS and wrapped-secret adapters.
-    pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Git sync's place in Settings, in its web state: desktop-only (no CORS, no
+    /// folder watching in a page).
+    pub(crate) fn git_sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         super::ui::ensure_ui(cx);
-        // A reload that lands on Settings never opens a document, so the
-        // library-open kick may not have fired: try it here too (guarded
-        // inside by the started-for root, so renders do not re-run it).
-        if self.sync.native.delu_started_for.is_none() && self.dsync_effective_root().is_some() {
-            cx.spawn(async move |this, cx| {
-                let _ = this.update(cx, |w, cx| w.web_dsync_kick(cx));
-            })
-            .detach();
-        }
         let row = crate::settings::row_named(
-            "Sync with a remote",
+            super::ui::GIT_ROW,
             Some(
                 "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab."
                     .into(),
@@ -629,16 +623,7 @@ impl Workspace {
             "sync-row-title",
         )
         .into_any_element();
-        if super::gate::sync_off() {
-            let delu_row = super::ui::coming_soon_row("Delu Sync", super::ui::DELU_SYNC_OFF_DESC);
-            return vec![
-                crate::settings::group("group-sync", Some("Sync"), vec![row, delu_row])
-                    .into_any_element(),
-            ];
-        }
-        vec![
-            crate::settings::group("group-sync", Some("Sync"), vec![row]).into_any_element(),
-            self.dsync_group(cx),
-        ]
+        let group = crate::settings::group("group-sync", Some(super::ui::GIT_GROUP), vec![row]);
+        vec![group.into_any_element()]
     }
 }

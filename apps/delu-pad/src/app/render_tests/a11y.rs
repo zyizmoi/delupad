@@ -102,7 +102,7 @@ pub(super) struct Said {
     pub(super) role: Role,
     pub(super) name: String,
     pub(super) pressable: bool,
-    toggled: Option<Toggled>,
+    pub(super) toggled: Option<Toggled>,
     live: bool,
 }
 

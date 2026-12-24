@@ -35,8 +35,8 @@ use futures::StreamExt as _;
 use crate::adapter_support::{
     BAD_SIG_PER_SOURCE_PER_MIN, CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CORS_EXPOSE_HEADERS,
     SMALL_BODY_CAP, SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for, canonical_vault_id,
-    cors_allowed_origin, default_cors_origins, is_bad_signature, is_creation, signature_shape_ok,
-    signed_route, source_key, unauth_class, vault_segment,
+    cors_allowed_origin, default_cors_origins, is_bad_signature, is_creation, is_creation_check,
+    signature_shape_ok, signed_route, source_key, unauth_class, vault_segment,
 };
 use crate::disk::DataDir;
 use crate::share::Sharing;
@@ -572,6 +572,19 @@ async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) ->
     let cap = body_cap_for(&method, &path);
     let response = if is_creation(&method, &path) {
         dispatch_creation(&state, &mut req, method, path, headers, &source, cap, now).await
+    } else if is_creation_check(&method, &path) {
+        // One budget for the check and for creation: asking is no faster a
+        // way to guess the secret than trying to create.
+        if throttle_allow(
+            &state,
+            &ThrottleKey::Source(source.clone(), SourceClass::Signed),
+            SourceClass::Signed.limit(),
+            now,
+        ) {
+            run_core(&state, method, path, headers, Vec::new(), &source, now).await
+        } else {
+            rate_limited()
+        }
     } else if signed_route(&method, &path) {
         dispatch_signed(&state, &mut req, method, path, headers, &source, cap, now).await
     } else {

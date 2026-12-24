@@ -52,6 +52,7 @@ fn settings_pages_draw(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
+        Page::Sync,
         Page::Shortcuts,
         #[cfg(feature = "perf-hud")]
         Page::Developer,

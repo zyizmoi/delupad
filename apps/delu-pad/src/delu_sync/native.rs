@@ -160,25 +160,10 @@ impl Secrets {
             .map(|v| v.expose().to_owned())
     }
 
-    /// Saves a Delu Sync secret by key; an empty value deletes it.
-    pub(crate) fn dsync_set(&self, key: &str, value: &str) {
-        let _ = if value.is_empty() {
-            drive(self.store.delete(key))
-        } else {
-            drive(self.store.set(key, SecretValue::new(value)))
-        };
-    }
-
-    /// The creation secret saved for `host` (Advanced; mockup section 8).
-    pub(crate) fn creation_secret(&self, host: &str) -> Option<String> {
-        self.dsync_get(&format!("delu-creation-secret:{host}"))
+    /// The creation secret saved for `server` (Advanced; mockup section 8).
+    pub(crate) fn creation_secret(&self, server: &str) -> Option<String> {
+        self.dsync_get(&super::dsync::creation_secret_key(server))
             .filter(|s| !s.is_empty())
-    }
-
-    /// Saves (or, when empty, deletes) the creation secret for `host`. It is
-    /// sent only to that host, only when a vault is created there.
-    pub(crate) fn set_creation_secret(&self, host: &str, secret: &str) {
-        self.dsync_set(&format!("delu-creation-secret:{host}"), secret.trim());
     }
 }
 
@@ -557,6 +542,12 @@ impl Workspace {
         self.sync.native.last_focus_ms = now_ms;
         // Focus return is a Delu Sync trigger (section 7.6): one look at the remote.
         if self.dsync_effective_root().is_some() && !self.sync.native.delu_running {
+            // After a failed round the debounce holds the retry's time, later
+            // than now, and an earlier time never replaces it: forget it, so
+            // coming back tries at once. A wait the server asked for stays.
+            if self.sync.native.delu_failed.is_some() {
+                self.sync.native.delu_debounce.committed();
+            }
             self.sync
                 .native
                 .delu_debounce
@@ -680,7 +671,7 @@ impl Workspace {
         let delu_on = self.dsync_effective_root().is_some();
         // One status line for both syncs (section 7.6): a running round wins, then
         // a Delu failure, then git's ladder, with Delu's own facts when git is off.
-        let next = if n.running || n.delu_running {
+        let next = if n.running || n.delu_running || (delu_on && n.delu_waiting) {
             Status::Syncing
         } else if delu_on && let Some(why) = &n.delu_failed {
             Status::Failed(why.clone())

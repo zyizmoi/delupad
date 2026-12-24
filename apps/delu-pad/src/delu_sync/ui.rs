@@ -33,8 +33,7 @@ fn now_secs() -> u64 {
     crate::clock::unix_ms() / 1000
 }
 
-/// Which Delu Sync sheet (mockup sections 2-8) is open, if any. Sheets draw as
-/// cards inside the Delu Sync group, so Settings itself stays put.
+/// Which Delu Sync sheet (mockup sections 2-8) is open, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum DeluSheet {
     #[default]
@@ -51,17 +50,12 @@ pub(crate) enum DeluSheet {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum AddPhase {
-    #[default]
-    ShowCode,
-    Approve,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum JoinPhase {
     #[default]
     Form,
-    Waiting,
+    /// Asked, and waiting to be approved: the fingerprint this device shows,
+    /// which the other one shows too.
+    Waiting([u8; 16]),
     Done,
 }
 
@@ -91,7 +85,8 @@ pub(crate) struct SyncUi {
     pub(crate) delu_delete: Entity<TextField>,
     pub(crate) advanced_open: bool,
     pub(crate) sheet: DeluSheet,
-    pub(crate) add_phase: AddPhase,
+    /// The way out of the sheet last drawn, to see it change under the keyboard.
+    pub(crate) framed: Option<&'static str>,
     pub(crate) join_phase: JoinPhase,
     pub(crate) recover_phase: RecoverPhase,
     pub(crate) kept_recovery: bool,
@@ -101,8 +96,6 @@ pub(crate) struct SyncUi {
     pub(crate) manual_code: String,
     pub(crate) pairing_id_text: String,
     pub(crate) invite: Option<delu_sync::qr::PairingInvite>,
-    pub(crate) joiner: Option<delu_sync::client::DeviceIdentity>,
-    pub(crate) manual_join: Option<delu_sync::client::ManualJoinProgress>,
     pub(crate) join_payload: Option<delu_crypt::JoinPayload>,
     pub(crate) manual_approver: Option<delu_sync::client::ManualApprover>,
     pub(crate) manual_ctx: Option<delu_crypt::PairContext>,
@@ -177,8 +170,8 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     );
     let delu_secret = make("Creation secret", "", true, true, cx);
     let delu_vault = make("Vault ID", "", true, false, cx);
-    let delu_pairing = make("Pairing ID", "", true, true, cx);
-    let delu_code = make("8 digits", "", true, true, cx);
+    let delu_pairing = make("Pairing ID", "", true, false, cx);
+    let delu_code = make("8 digits", "", true, false, cx);
     let delu_recovery = make(
         "Paste or type it with or without dashes",
         "",
@@ -235,9 +228,15 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             // Saved on Submit only (M3): a half-typed address must never become
             // the origin a round signs for. While a vault is bound the field
             // is not shown at all (read-only effective origin instead).
-            if matches!(ev, TextFieldEvent::Submit) {
+            if matches!(ev, TextFieldEvent::Changed) {
+                w.dsync_paste_pairing(&f, cx);
+            } else if matches!(ev, TextFieldEvent::Submit) {
                 let t = f.read(cx).text.trim().to_owned();
                 let _ = prefs::update(|p| p.delu_server_own = t);
+                // Joining and recovering make no new copy, so only Settings asks.
+                if cx.global::<SyncUi>().sheet == DeluSheet::None {
+                    w.dsync_ask_creation(None, |_, _| {}, cx);
+                }
                 w.sync_poke();
                 cx.notify();
             }
@@ -246,35 +245,13 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     subs.push(
         cx.subscribe(&delu_secret, |w, f, ev: &TextFieldEvent, cx| match ev {
             TextFieldEvent::Submit => {
-                let t = f.read(cx).text.trim().to_owned();
-                if !t.is_empty() {
-                    let prefs_now = prefs::get();
-                    // A creation secret belongs to one server's host: with no
-                    // server typed there is nothing to keep it for.
-                    if let Some(host) = super::dsync::host_of(&prefs_now.delu_server_origin()) {
-                        #[cfg(not(target_family = "wasm"))]
-                        {
-                            shared_secrets(cx).set_creation_secret(&host, &t);
-                        }
-                        #[cfg(target_family = "wasm")]
-                        {
-                            let secrets = w.dsync_secrets_arc(cx);
-                            let key = format!("delu-creation-secret:{host}");
-                            let value = t.clone();
-                            cx.spawn(async move |_, _| {
-                                let _ =
-                                    secrets.set(&key, delu_ports::SecretValue::new(value)).await;
-                            })
-                            .detach();
-                        }
-                        w.sync.native.delu_creation_saved.insert(host);
-                        w.show_toast("Creation secret saved for this server", cx);
-                    } else {
-                        w.show_toast("Type your server's address first", cx);
-                    }
+                if f.read(cx).text.trim().is_empty() {
+                    cx.global_mut::<SyncUi>().editing_secret = false;
+                } else if let Some(secret) = w.dsync_take_secret(cx) {
+                    w.dsync_ask_creation(Some(secret), |_, _| {}, cx);
+                } else {
+                    w.show_toast("Type your server's address first", cx);
                 }
-                f.update(cx, |f, cx| f.set_text("", cx));
-                cx.global_mut::<SyncUi>().editing_secret = false;
                 cx.notify();
             }
             TextFieldEvent::Cancel => {
@@ -285,6 +262,13 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             _ => {}
         }),
     );
+    for field in [&delu_vault, &delu_pairing, &delu_code] {
+        subs.push(cx.subscribe(field, |w, f, ev: &TextFieldEvent, cx| {
+            if matches!(ev, TextFieldEvent::Changed) {
+                w.dsync_paste_pairing(&f, cx);
+            }
+        }));
+    }
     subs.push(
         cx.subscribe(&delu_delete, |w, _f, ev: &TextFieldEvent, cx| {
             if matches!(ev, TextFieldEvent::Changed) {
@@ -308,7 +292,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         delu_delete,
         advanced_open: false,
         sheet: DeluSheet::None,
-        add_phase: AddPhase::ShowCode,
+        framed: None,
         join_phase: JoinPhase::Form,
         recover_phase: RecoverPhase::Form,
         kept_recovery: false,
@@ -317,8 +301,6 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         manual_code: String::new(),
         pairing_id_text: String::new(),
         invite: None,
-        joiner: None,
-        manual_join: None,
         join_payload: None,
         manual_approver: None,
         manual_ctx: None,
@@ -350,10 +332,48 @@ fn row(
 }
 
 pub(crate) fn field(id: &'static str, f: &Entity<TextField>, w: f32) -> impl IntoElement {
-    Field::new(id)
-        .sized(FieldSize::Sm)
-        .w(px(w))
-        .child(div().flex_1().min_w_0().child(f.clone()))
+    row_box(id, w).child(
+        Field::new(id)
+            .sized(FieldSize::Sm)
+            .w_full()
+            .child(div().flex_1().min_w_0().child(f.clone())),
+    )
+}
+
+/// The place of a box in a Settings row: `width` wide, and on a phone as wide as the row
+/// ([`box_row`] puts it under the words there).
+pub(super) fn row_box(id: &'static str, width: f32) -> Div {
+    let phone = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+    let place = div().debug_selector(move || format!("box-{id}"));
+    if phone {
+        place.w_full()
+    } else {
+        place.w(px(width))
+    }
+}
+
+/// [`box_row`] while the row's control is a box, else [`row_pub`].
+pub(crate) fn box_row_if(
+    boxed: bool,
+    title: impl Into<SharedString>,
+    desc: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> AnyElement {
+    if boxed {
+        box_row(title, desc, control)
+    } else {
+        row_pub(title, desc, control)
+    }
+}
+
+/// A Settings row that holds a text box.
+pub(crate) fn box_row(
+    title: impl Into<SharedString>,
+    desc: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> AnyElement {
+    crate::settings::row_under(title, Some(desc.into()), control, "sync-row-title")
+        .into_any_element()
 }
 
 /// A settings row with owned title/description text (Delu Sync device rows).
@@ -366,8 +386,9 @@ pub(crate) fn row_pub(
         .into_any_element()
 }
 
-/// The Delu Sync row's words while the gate holds, shared by every gated caller.
-pub(crate) const DELU_SYNC_OFF_DESC: &str = "Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.";
+/// The "Coming soon" row's words for Delu Sync: nothing is under it to point at.
+pub(crate) const DELU_SYNC_SOON_DESC: &str =
+    "Your notes, locked on this device first, then copied to your own server.";
 
 /// A greyed-out sync row for a build that cannot sync (beta, and Delu Sync on
 /// the web): the live row's words in the disabled ink, a small trailing
@@ -394,10 +415,35 @@ pub(crate) fn coming_soon_row(title: &'static str, desc: &'static str) -> AnyEle
     .into_any_element()
 }
 
+/// "This device's name", on the Sync page. The join sheet draws the field itself, so under it
+/// the row shows the words.
+pub(crate) fn device_name_row(id: &'static str, cx: &App) -> AnyElement {
+    let ui = cx.global::<SyncUi>();
+    div()
+        .w_full()
+        .debug_selector(|| "sync-device-name".into())
+        .child(box_row(
+            "This device's name",
+            super::dsync_ui::DEVICE_NAME_DESC,
+            super::dsync_ui::page_field(id, &ui.device, 160., ui.sheet == DeluSheet::Join, cx),
+        ))
+        .into_any_element()
+}
+
 /// The wall clock in Unix seconds, for Delu Sync status lines.
 pub(crate) fn now_secs_pub() -> u64 {
     now_secs()
 }
+
+/// Git sync's group on the Sync page, as design/mockup-sync-settings.html words it.
+pub(crate) const GIT_GROUP: &str = "With git instead";
+/// Its first row.
+pub(crate) const GIT_ROW: &str = "Send to a git host";
+#[cfg(not(target_family = "wasm"))]
+const GIT_ROW_DESC: &str = "For notes you already keep in git. Not locked: the host can read them.";
+/// When git sync sends, said under its status while it is on.
+#[cfg(not(target_family = "wasm"))]
+const GIT_WHEN: &str = "Sends after two idle minutes and when you quit.";
 
 /// The most of a key file that is read (and the most an Android pick copies).
 const SSH_KEY_MAX: u64 = 64 * 1024;
@@ -463,25 +509,47 @@ impl Workspace {
         .detach();
     }
 
-    /// The sync and earlier-note-search sections of Settings (Vault and files).
+    /// Settings › Sync: Delu Sync, then git sync as the last group.
+    pub(crate) fn sync_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        ensure_ui(cx);
+        // A reload that lands on Settings never opens a document, so the
+        // library-open kick may not have fired: try it here too (guarded
+        // inside by the started-for root, so renders do not re-run it).
+        #[cfg(target_family = "wasm")]
+        if self.sync.native.delu_started_for.is_none() && self.dsync_effective_root().is_some() {
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |w, cx| w.web_dsync_kick(cx));
+            })
+            .detach();
+        }
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(crate::design::geo().section_gap))
+            .child(self.dsync_group(cx))
+            .children(self.git_sync_groups(cx))
+            .into_any_element()
+    }
+
+    /// Git sync's rows: the group the Sync page ends with.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn git_sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         ensure_ui(cx);
         if super::gate::sync_off() {
-            return self.sync_groups_off(cx);
+            return self.git_sync_groups_off();
         }
         let ui = cx.global::<SyncUi>();
-        let (remote, user, device, token, editing) = (
+        let (remote, user, token, editing) = (
             ui.remote.clone(),
             ui.user.clone(),
-            ui.device.clone(),
             ui.token.clone(),
             ui.editing_token,
         );
         let p = prefs::get();
         let mut rows = vec![row(
-            "Sync with a remote",
-            "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
+            GIT_ROW,
+            GIT_ROW_DESC,
             crate::settings::switch("sync-enabled", p.enabled).on_click(
                 cx.listener(move |w, _, _, cx| w.sync_set_enabled(!prefs::get().enabled, cx)),
             ),
@@ -516,16 +584,16 @@ impl Workspace {
                     )
                 }
                 Some(h) => format!(
-                    "{h} \u{b7} the host receives this folder, including .delu/, when sync runs."
+                    "{h} \u{b7} the host receives this folder, with what Delu keeps about your notes, when sync runs."
                 ),
                 None => "No host yet. Nothing is sent.".to_owned(),
             };
-            rows.push(row(
+            rows.push(box_row(
                 "Remote address",
                 remote_note,
                 field("sync-remote", &remote, 280.),
             ));
-            rows.push(row(
+            rows.push(box_row(
                 "User name",
                 "Sent with the token. Most hosts accept anything.",
                 field("sync-user", &user, 160.),
@@ -544,7 +612,9 @@ impl Workspace {
                     })))
                     .into_any_element()
             };
-            rows.push(row(
+            // A box while it is typed, else what is saved and its button.
+            rows.push(box_row_if(
+                editing,
                 "Access token",
                 format!("For HTTPS remotes. Sent to {token_host} over HTTPS.{keychain_note}"),
                 token_control,
@@ -569,19 +639,14 @@ impl Workspace {
                             .on_click(cx.listener(|w, _, window, cx| w.sync_choose_ssh_key(window, cx)))),
                 ));
             }
-            rows.push(row(
-                "This device's name",
-                "Names the copy kept when two devices change the same words. Sent with each sync.",
-                field("sync-device", &device, 160.),
-            ));
             let line = match &self.sync.status {
                 Status::Failed(why) => why.clone(),
                 _ if p.last_sync_secs > 0 => format!(
-                    "Last synced {} to {}.",
+                    "Last synced {} to {}. {GIT_WHEN}",
                     super::model::ago_secs(now_secs(), p.last_sync_secs),
                     host.as_deref().unwrap_or("the host")
                 ),
-                _ => "Not synced yet.".to_owned(),
+                _ => format!("Not synced yet. {GIT_WHEN}"),
             };
             let busy = matches!(self.sync.status, Status::Syncing);
             rows.push(row(
@@ -621,74 +686,57 @@ impl Workspace {
                 ));
             }
         }
-        // A fact about the library, so it shows with sync off too; it is where the sync report
-        // lives (§5).
-        if !self.refused.is_empty() {
-            let n = self.refused.len();
-            rows.push(row(
-                delu_doc::not_utf8::NOT_UTF8_LABEL,
-                if n == 1 {
-                    "1 file in the library was not opened or changed.".to_owned()
-                } else {
-                    format!("{n} files in the library were not opened or changed.")
-                },
-                crate::settings::button("sync-refused-show", "Show").on_click(cx.listener(
-                    |w, _, window, cx| {
-                        if let Some(f) = w.refused.first().map(|f| f.path.clone()) {
-                            w.show_refused_group(&f, window, cx);
-                        }
-                    },
-                )),
-            ));
+        let mut groups =
+            vec![crate::settings::group("group-sync", Some(GIT_GROUP), rows).into_any_element()];
+        if p.enabled {
+            groups.push(
+                div()
+                    .w_full()
+                    .px(px(4.))
+                    .text_size(px(12.))
+                    .text_color(delu::color(Token::Ink3))
+                    .child(if cfg!(feature = "voice") {
+                        "Sync also copies what Delu keeps about your notes: its questions, your replies, links between notes and kept voice transcripts."
+                    } else {
+                        "Sync also copies what Delu keeps about your notes: its questions, your replies, links between notes and any voice transcripts from older versions."
+                    })
+                    .into_any_element(),
+            );
         }
-        let mut groups = vec![
-            crate::settings::group("group-sync", Some("Sync"), rows).into_any_element(),
-            div()
-                .w_full()
-                .px(px(4.))
-                .text_size(px(12.))
-                .text_color(delu::color(Token::Ink3))
-                .child(if cfg!(feature = "voice") {
-                    "Sync copies .delu/ too: Delu's notes, the relation log and any kept voice transcripts."
-                } else {
-                    "Sync copies .delu/ too: Delu's notes, the relation log and any voice transcripts left by older builds."
-                })
-                .into_any_element(),
-        ];
-        groups.push(self.dsync_group(cx));
         groups
     }
 
-    /// The sync sections while the gate holds (beta builds): git sync and
-    /// Delu Sync as greyed “Coming soon” rows, and the refused-files fact,
-    /// which is about the library, not about sync. No live control is built.
+    /// Git sync's row while the gate holds (beta builds): greyed, “Coming soon”, and no live
+    /// control.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn sync_groups_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut rows = vec![
-            coming_soon_row(
-                "Sync with a remote",
-                "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
-            ),
-            coming_soon_row("Delu Sync", DELU_SYNC_OFF_DESC),
-        ];
-        if !self.refused.is_empty() {
-            let n = self.refused.len();
-            rows.push(row(
-                delu_doc::not_utf8::NOT_UTF8_LABEL,
-                if n == 1 {
-                    "1 file in the library was not opened or changed.".to_owned()
-                } else {
-                    format!("{n} files in the library were not opened or changed.")
-                },
-                crate::settings::button("sync-refused-show", "Show").on_click(cx.listener(
-                    |w, _, window, cx| {
-                        if let Some(f) = w.refused.first().map(|f| f.path.clone()) {
-                            w.show_refused_group(&f, window, cx);
-                        }
-                    },
-                )),
-            ));
+    fn git_sync_groups_off(&self) -> Vec<AnyElement> {
+        let row = coming_soon_row(GIT_ROW, GIT_ROW_DESC);
+        vec![crate::settings::group("group-sync", Some(GIT_GROUP), vec![row]).into_any_element()]
+    }
+
+    /// The files of the library that were not read as text, for General: a fact about the
+    /// library, whatever sync does.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn refused_group(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let n = self.refused.len();
+        if n == 0 {
+            return None;
         }
-        vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
+        let row = row(
+            delu_doc::not_utf8::NOT_UTF8_LABEL,
+            if n == 1 {
+                "1 file in the library was not opened or changed.".to_owned()
+            } else {
+                format!("{n} files in the library were not opened or changed.")
+            },
+            crate::settings::button("refused-show", "Show").on_click(cx.listener(
+                |w, _, window, cx| {
+                    if let Some(f) = w.refused.first().map(|f| f.path.clone()) {
+                        w.show_refused_group(&f, window, cx);
+                    }
+                },
+            )),
+        );
+        Some(crate::settings::group("group-refused", None, vec![row]).into_any_element())
     }
 }

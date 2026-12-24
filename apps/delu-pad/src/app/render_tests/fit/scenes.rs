@@ -405,6 +405,7 @@ fn settings_pages() -> Vec<Scene> {
         Page::General => "General",
         Page::Appearance => "Appearance",
         Page::Reader => "Delu AI",
+        Page::Sync => "Sync",
         Page::Sharing => "Sharing",
         #[cfg(feature = "voice")]
         Page::Voice => "Voice",
@@ -881,7 +882,6 @@ pub(super) const NOT_DRAWN: &[(&str, &str)] = &[
         "create-import-menu",
         "opens from hovering a row of the New menu",
     ),
-    ("delu-sync-dialog", "needs a paired sync server"),
     (
         "epoch-raise-dialog",
         "needs a library written by a newer Delupad",

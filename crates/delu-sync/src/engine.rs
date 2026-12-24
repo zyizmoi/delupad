@@ -47,6 +47,7 @@ use crate::planner::{
     TextLoader, plan_paths,
 };
 use crate::rotation::{Follow, Keys, entry_fingerprint, signed_its_wrap_key};
+use crate::synced::is_synced;
 
 mod own_words;
 
@@ -89,14 +90,19 @@ fn same_devices(a: &[RosterEntry], b: &[RosterEntry]) -> bool {
 /// pauses whatever the count.
 const MOST_DELETES_FLOOR: usize = 3;
 
-/// The notes a joining device holds under the same name as the synced
-/// copy, counted before its first round ([`SyncEngine::join_preview`]).
+/// How a joining device's notes stand against the synced copy, counted before
+/// its first round ([`SyncEngine::join_preview`]). Every note on either side is
+/// in exactly one of the four.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct JoinPreview {
-    /// Notes with the same text on both sides: they stay as they are.
+    /// Notes with the same text on both sides.
     pub same: usize,
-    /// Notes that differ: the round keeps both versions inside the note.
+    /// Notes on both sides whose text differs, whichever side changed it.
     pub differ: usize,
+    /// Notes in this folder and not in the synced copy.
+    pub only_here: usize,
+    /// Notes in the synced copy and not in this folder.
+    pub only_there: usize,
 }
 
 /// Why a sync round failed.
@@ -662,6 +668,16 @@ pub struct Refusal {
     pub retry_after_secs: Option<u64>,
 }
 
+/// How far a round's upload got. A later round counts the files an earlier
+/// one sent as done, so `done` of `total` goes on rather than starting again.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct UploadProgress {
+    /// Files on the server.
+    pub done: usize,
+    /// Files this round set out to have there.
+    pub total: usize,
+}
+
 /// What one sync round did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 #[allow(
@@ -671,6 +687,8 @@ pub struct Refusal {
 pub struct RoundReport {
     /// Change-feed rows processed this round.
     pub pulled: usize,
+    /// The files this round set out to upload, when there were any.
+    pub upload: Option<UploadProgress>,
     /// The manifest this round published (or resent), when it published.
     pub published: Option<BlobId>,
     /// Conflicts from the merge planner.
@@ -710,57 +728,6 @@ pub struct RoundReport {
     /// Files whose content the server does not have, not said before. Each was
     /// left as it is here.
     pub missing: Vec<String>,
-}
-
-/// The §1 synced set: everything except the never-synced rows. Paths are
-/// vault-relative with `/` separators.
-#[must_use]
-pub fn is_synced(path: &str) -> bool {
-    let segments: Vec<&str> = path.split('/').collect();
-    if segments.iter().any(|seg| seg.starts_with(".delu-tmp-")) {
-        return false;
-    }
-    // A `.git` segment at any depth is outside the synced set (§1, RC7).
-    if segments.contains(&".git") {
-        return false;
-    }
-    if path.starts_with(".assets/thumbs/") {
-        return false;
-    }
-    if let Some(rest) = path.strip_prefix(".delu/library/") {
-        if matches!(
-            rest,
-            "index.json" | "settings.json" | ".lock" | "index.json.bak"
-        ) {
-            return false;
-        }
-        if rest.starts_with("history/")
-            || rest.starts_with("history-trash/")
-            || rest.starts_with("moving/")
-            || rest.starts_with("removed-assets/")
-            || rest.starts_with("local/")
-            || rest.starts_with("before-folders-")
-            || rest.starts_with("migration.json")
-        {
-            return false;
-        }
-        if rest
-            .rsplit('/')
-            .next()
-            .is_some_and(|name| name.contains(".corrupt-"))
-        {
-            return false;
-        }
-        if let Some(meta_rest) = rest.strip_prefix("meta/")
-            && (meta_rest.contains(".tmp/") || rest.ends_with(".json.single"))
-        {
-            return false;
-        }
-        if rest.starts_with("trash/index.json") {
-            return false;
-        }
-    }
-    true
 }
 
 /// The files this round would delete on the other devices: synced
@@ -817,6 +784,24 @@ fn mass_delete(
         let most = gone >= MOST_DELETES_FLOOR && gone * 2 > synced;
         (every || most).then_some((gone, synced))
     })
+}
+
+/// The device list as this device last read it, with each device's name and
+/// when it was added; empty before a first round. It reads the saved state and
+/// asks the server nothing.
+///
+/// # Errors
+/// [`EngineError::Port`] when the state store does not answer,
+/// [`EngineError::BadState`] for state that does not decode.
+pub async fn listed_devices(
+    state_store: &(dyn SyncStateStore + Send + Sync),
+    vault: delu_crypt::VaultId,
+) -> Result<Vec<RosterEntry>, EngineError> {
+    let Some(bytes) = state_store.get(&state_key(vault)).await? else {
+        return Ok(Vec::new());
+    };
+    let state: SyncState = serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState)?;
+    Ok(state.roster)
 }
 
 fn state_key(vault: delu_crypt::VaultId) -> String {
@@ -3478,7 +3463,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .iter_mut()
                 .find(|r| r.fingerprint == entry.fingerprint)
             {
-                Some(existing) => *existing = entry.clone(),
+                Some(existing) => existing.replace_with(entry.clone()),
                 None => roster.push(entry.clone()),
             }
         }
@@ -3912,7 +3897,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         Ok(removed)
     }
 
-    /// Counts the notes this folder shares with the synced copy, for the
+    /// Counts how this folder's notes stand against the synced copy, for the
     /// screen that asks before the first round. It only reads: no file in
     /// the folder changes and nothing is uploaded.
     ///
@@ -3951,24 +3936,23 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
+        let is_note = |path: &str| {
+            crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
+                && !crate::strategy::is_own_file(path)
+                && is_synced(path)
+        };
         let mut preview = JoinPreview::default();
-        for (path, file) in &local {
-            let is_note = crate::strategy::classify(path)
-                == crate::strategy::MergeStrategy::Markdown3Way
-                && !crate::strategy::is_own_file(path);
-            let Some(theirs) = remote.get(path).filter(|_| is_note) else {
-                continue;
-            };
-            if theirs.h == file.hash {
-                preview.same += 1;
-            } else if state
-                .snapshot
-                .get(path)
-                .is_none_or(|base| base.h != file.hash && base.h != theirs.h)
-            {
-                preview.differ += 1;
+        for (path, file) in local.iter().filter(|(path, _)| is_note(path)) {
+            match remote.get(path) {
+                Some(theirs) if theirs.h == file.hash => preview.same += 1,
+                Some(_) => preview.differ += 1,
+                None => preview.only_here += 1,
             }
         }
+        preview.only_there = remote
+            .keys()
+            .filter(|path| is_note(path) && !local.contains_key(*path))
+            .count();
         Ok(preview)
     }
 
@@ -4003,6 +3987,32 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         report.head = state.head.as_ref().and_then(|h| h.parse().ok());
         self.blob_cache.clear();
         report
+    }
+
+    /// Ends a push the server refused. "Slow down" (429) is a wait, not a
+    /// failure: what was pulled stands, what was uploaded is in the journal,
+    /// and the next round goes on from there.
+    fn held_back(
+        &mut self,
+        error: EngineError,
+        mut report: RoundReport,
+        state: &SyncState,
+    ) -> Result<RoundReport, EngineError> {
+        match error {
+            EngineError::Client(ClientError::Rejected {
+                status: 429,
+                code,
+                retry_after_secs,
+            }) => {
+                report.refusal = Some(Refusal {
+                    status: 429,
+                    code,
+                    retry_after_secs,
+                });
+                Ok(self.cut_short(report, state))
+            }
+            error => Err(error),
+        }
     }
 
     /// One sync round: resend pending, pull, merge, apply, pull commit,
@@ -5176,16 +5186,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             intended.insert(path.clone(), entry.clone());
         }
         let mut changed: BTreeMap<String, ManifestEntry> = BTreeMap::new();
-        for (path, file) in &post_local {
-            if skipped.contains(path.as_str()) {
-                continue;
-            }
-            let already = intended
-                .get(path)
-                .is_some_and(|e| e.h == file.hash && !e.b.is_empty());
-            if already {
-                continue;
-            }
+        let to_send: Vec<&String> = post_local
+            .iter()
+            .filter(|(path, file)| {
+                !skipped.contains(path.as_str())
+                    && !intended
+                        .get(*path)
+                        .is_some_and(|e| e.h == file.hash && !e.b.is_empty())
+            })
+            .map(|(path, _)| path)
+            .collect();
+        report.upload = (!to_send.is_empty()).then_some(UploadProgress {
+            done: 0,
+            total: to_send.len(),
+        });
+        for path in to_send {
             let bytes = match self.local_bytes(path).await {
                 Ok(bytes) => bytes,
                 Err(EngineError::Port(PortError::NotFound(_))) => {
@@ -5204,12 +5219,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(error) if is_stale_epoch(&error) => {
                     return Ok(self.cut_short(report, &state));
                 }
-                other => other?,
+                Err(error) => return self.held_back(error, report, &state),
+                Ok(entry) => entry,
             };
             // No base text yet (RC2): it is stored only at the push
             // commit, after the manifest PUT succeeds.
             intended.insert(path.clone(), entry.clone());
             changed.insert(path.clone(), entry);
+            if let Some(upload) = &mut report.upload {
+                upload.done += 1;
+            }
         }
         let deleted: Vec<String> = intended
             .keys()
@@ -5335,7 +5354,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(error) if is_stale_epoch(&error) => {
                     return Ok(self.cut_short(report, &state));
                 }
-                other => other?,
+                Err(error) => return self.held_back(error, report, &state),
+                Ok(published) => published,
             };
             report.published = Some(published);
             // Push commit (RC2): only now, after the manifest PUT

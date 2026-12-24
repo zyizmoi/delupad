@@ -9,7 +9,8 @@
 //! * `dsync`, `dsync_ui`, `ui`: Delu Sync, one shared code path on desktop, Android and
 //!   web (slice 6); only the adapters in `web` (and their native counterparts in
 //!   `dsync`/`native`) split per platform.
-//! * `ui`: the Settings section, the status line, the conflict banner and the merge view.
+//! * `ui`: the Settings rows, the status line, the conflict banner and the merge view; `sheet`:
+//!   the one frame of the sync sheets.
 #![cfg_attr(
     target_arch = "wasm32",
     expect(
@@ -41,6 +42,7 @@ mod scan;
 mod stub;
 #[cfg(target_family = "wasm")]
 pub(crate) use stub::web_files_kept;
+mod sheet;
 pub(crate) mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod watch;
@@ -180,6 +182,13 @@ pub(crate) struct Native {
     pub(crate) delu_running: bool,
     /// Delu Sync's last failure sentence, shown in the shared status line.
     pub(crate) delu_failed: Option<String>,
+    /// The server asked for a pause (429): the sync is still going on, and
+    /// the next round runs when the pause is over.
+    pub(crate) delu_waiting: bool,
+    /// While it waits: how many files of how many are uploaded, when the
+    /// pause came during an upload.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the sync screens read it next"))]
+    pub(crate) delu_progress: Option<delu_sync::engine::UploadProgress>,
     /// The ports a Delu Sync round reuses (built on first use).
     pub(crate) delu_ports: Option<dsync::Ports>,
     /// The library Delu Sync already opened a round for this run.
@@ -194,6 +203,9 @@ pub(crate) struct Native {
     pub(crate) delu_returned: Vec<delu_sync::client::RemovedDevice>,
     /// Consecutive failed rounds, for the retry backoff (reset on success).
     pub(crate) delu_failures: u32,
+    /// The window is not the one in front, so a failed round waits longer
+    /// before it is tried again (`dsync::retry_edit_at`).
+    pub(crate) delu_away: bool,
     /// Whether the phone's "Not syncing" strip is up (`notice`).
     pub(crate) delu_strip: notice::StripLatch,
     /// H2: the person confirmed this round's deletions are intended; taken

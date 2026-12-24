@@ -44,11 +44,11 @@ use worker::{
 use crate::adapter_support::{
     BAD_SIG_PER_SOURCE_PER_MIN, CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CORS_EXPOSE_HEADERS,
     SourceClass, body_cap_for, canonical_vault_id, cors_allowed_origin, default_cors_origins,
-    header_value, is_creation, known_route, parse_challenge_secret, parse_cors_origins,
-    signature_shape_ok, signed_route, source_key, unauth_class, vault_segment,
+    header_value, is_creation, is_creation_check, known_route, parse_challenge_secret,
+    parse_cors_origins, signature_shape_ok, signed_route, source_key, unauth_class, vault_segment,
 };
 use crate::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue, StagedBlob};
-use crate::{BlobState, CreationGate, Limits, ServerConfig, Store, VaultState};
+use crate::{BlobState, CreationGate, Limits, ServerConfig, Store, VaultState, creation_allowed};
 
 /// R2 binding name (wrangler config).
 const BLOBS_BUCKET: &str = "BLOBS";
@@ -326,6 +326,9 @@ async fn fetch_inner(mut req: Request, env: &Env) -> Result<Response> {
     if is_creation(&method, &path) {
         return dispatch_creation(&mut req, env, &method, &source).await;
     }
+    if is_creation_check(&method, &path) {
+        return creation_check(&req, env, &source).await;
+    }
     let Some(segment) = vault_segment(&path) else {
         return Ok(json_response(404, "not_found", "Unknown route."));
     };
@@ -435,6 +438,30 @@ async fn dispatch_creation(
         ));
     }
     forward(req, env, &vault_text, &body, source).await
+}
+
+/// Says whether creation would be let in, at the entry: it names no vault, so
+/// no object is made or called. It spends the same per-source budget as
+/// creation.
+async fn creation_check(req: &Request, env: &Env, source: &str) -> Result<Response> {
+    if let LimiterGate::Answer(response) =
+        limiter_gate(env, SIGNED_LIMITER, &format!("signed:{source}")).await
+    {
+        return Ok(response);
+    }
+    let config = match server_config(env, String::new()) {
+        Ok(config) => config,
+        Err(response) => return Ok(response),
+    };
+    let presented = req.headers().get("X-Delu-Creation-Secret")?;
+    if creation_allowed(&config.creation_gate, presented.as_deref()) {
+        return Ok(Response::empty()?.with_status(204));
+    }
+    Ok(json_response(
+        403,
+        "creation_closed",
+        "Vault creation is closed on this server.",
+    ))
 }
 
 /// Forwards the (measured) request to the vault object named by the

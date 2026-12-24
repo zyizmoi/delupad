@@ -1069,14 +1069,18 @@ fn client_config(prefs: &prefs::SyncPrefs, creation_secret: Option<String>) -> C
     }
 }
 
-/// The stored creation secret for `origin`'s host, when one was entered under
+/// What a server's creation secret is saved under ([`prefs::server_name`]).
+pub(crate) fn creation_secret_key(server: &str) -> String {
+    format!("delu-creation-secret:{server}")
+}
+
+/// The stored creation secret for `origin`'s server, when one was entered under
 /// Advanced. Read through the caller's secret store; never logged.
 pub(crate) async fn creation_secret_for(
     secrets: &(dyn SecretStore + Send + Sync),
     origin: &str,
 ) -> Option<String> {
-    let host = host_of(origin)?;
-    let key = format!("delu-creation-secret:{host}");
+    let key = creation_secret_key(&prefs::server_name(origin)?);
     secrets
         .get(&key)
         .await
@@ -1085,13 +1089,34 @@ pub(crate) async fn creation_secret_for(
         .filter(|s| !s.is_empty())
 }
 
-/// A URL's host, without user info or port.
-pub(crate) fn host_of(url: &str) -> Option<String> {
-    let url = url.trim();
-    let (_, rest) = url.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority.rsplit('@').next()?.split(':').next()?;
-    (!host.is_empty()).then(|| host.to_owned())
+/// Asks the server, before a recovery key is made, whether it would let a new
+/// copy be made with what this device has for it: the sentence to show when it
+/// would not. `None` when it would, and also when it cannot be asked (out of
+/// reach, or older than the question), which creating then finds out. The
+/// secret goes only where a sync client would send it: `https`, or this
+/// computer.
+pub(crate) async fn creation_refusal(
+    ports: &Ports,
+    secrets: &(dyn SecretStore + Send + Sync),
+    origin: &str,
+) -> Option<String> {
+    let origin = origin.trim_end_matches('/');
+    delu_sync::qr::validate_server_origin(origin).ok()?;
+    let secret = creation_secret_for(secrets, origin).await;
+    let mut request = HttpRequest::new(HttpMethod::Get, format!("{origin}/v1/creation"));
+    if let Some(secret) = &secret {
+        request = request.header("X-Delu-Creation-Secret", b64_encode(secret.as_bytes()));
+    }
+    let response = ports.http.send(request).await.ok()?;
+    if response.status != 403 || server_code(&response.body).as_deref() != Some("creation_closed") {
+        return None;
+    }
+    let server = prefs::server_name(origin)?;
+    Some(if secret.is_some() {
+        format!("{server} did not accept the creation secret. Check it under Advanced.")
+    } else {
+        DeluFailure::Gated.sentence(&server)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1163,6 +1188,10 @@ pub(crate) enum DeluFailure {
     VaultDeleting,
     /// This device's sync state can't be used.
     DamagedState,
+    /// This device's key for the vault is gone from its secret store, or
+    /// cannot be read. Only getting a key again helps: adding this device, or
+    /// the recovery key.
+    KeyLost,
     /// The vault is a newer version than this build understands.
     UpdateNeeded,
     /// Anything else, with a sentence safe to show.
@@ -1185,6 +1214,7 @@ impl DeluFailure {
             | Self::ServerFull
             | Self::ClockSkew
             | Self::DamagedState
+            | Self::KeyLost
             | Self::UpdateNeeded
             | Self::UncheckedKey
             | Self::NothingReadable
@@ -1282,6 +1312,10 @@ impl DeluFailure {
             ),
             Self::DamagedState => {
                 "Sync state on this device is damaged. Turn Delu Sync off and on again.".to_owned()
+            }
+            Self::KeyLost => {
+                "This device has lost its sync key, so nothing is syncing. Your notes are unchanged."
+                    .to_owned()
             }
             Self::UpdateNeeded => "Update this device to keep syncing.".to_owned(),
             Self::Other(why) => why.clone(),
@@ -1423,13 +1457,19 @@ pub(crate) fn failure_of_refusal(refusal: Option<&delu_sync::engine::Refusal>) -
 /// never re-arm. A 429 holds the count (the round made journal progress
 /// before the server said slow down) and retries at `Retry-After`, capped
 /// at 60 s (default 60 s when the server sent none). Everything else backs
-/// off exponentially from 120 s, capped at 30 minutes.
+/// off exponentially from 120 s: in front it stays at 2 minutes, so a server
+/// that is back is found soon; `away` it grows to 30 minutes. Zed's
+/// reconnect doubles to a fixed cap the same way (`zed:crates/client/src/client.rs`,
+/// `MAX_RECONNECTION_DELAY`, 30 s for its open socket); ours is longer because
+/// each try is a whole round.
 pub(crate) fn retry_edit_at(
     failure: &DeluFailure,
     failures_before: u32,
     now_ms: u64,
+    away: bool,
 ) -> (Option<u64>, u32) {
     const IDLE_MS: u64 = 120_000;
+    let cap_ms: u64 = if away { 1_800_000 } else { IDLE_MS };
     match failure {
         DeluFailure::Revoked
         | DeluFailure::VaultGone
@@ -1441,6 +1481,7 @@ pub(crate) fn retry_edit_at(
         | DeluFailure::RootRefused
         | DeluFailure::LeftOut
         | DeluFailure::NewSigner
+        | DeluFailure::KeyLost
         | DeluFailure::UpdateNeeded
         | DeluFailure::MassDeletePaused(_) => (None, failures_before),
         DeluFailure::RateLimited { retry_after_secs } => {
@@ -1455,7 +1496,7 @@ pub(crate) fn retry_edit_at(
         _ => {
             let failures = failures_before.saturating_add(1);
             let shift = (failures - 1).min(4);
-            let delay_ms = (IDLE_MS << shift).min(1_800_000);
+            let delay_ms = (IDLE_MS << shift).min(cap_ms);
             (Some((now_ms + delay_ms).saturating_sub(IDLE_MS)), failures)
         }
     }
@@ -1504,6 +1545,39 @@ pub(crate) async fn clear_vault_state(store: &PlatformStateStore, vault_id: Vaul
 // One sync round
 // ---------------------------------------------------------------------------
 
+/// Why a round did not run, or did not finish.
+#[derive(Debug)]
+pub(crate) enum RoundError {
+    /// This device has no usable key for the vault.
+    KeyLost,
+    /// The engine stopped.
+    Engine(delu_sync::engine::EngineError),
+}
+
+impl std::fmt::Display for RoundError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::KeyLost => f.write_str("no usable sync key on this device"),
+            Self::Engine(e) => e.fmt(f),
+        }
+    }
+}
+
+impl<E: Into<delu_sync::engine::EngineError>> From<E> for RoundError {
+    fn from(error: E) -> Self {
+        Self::Engine(error.into())
+    }
+}
+
+impl From<&RoundError> for DeluFailure {
+    fn from(error: &RoundError) -> Self {
+        match error {
+            RoundError::KeyLost => Self::KeyLost,
+            RoundError::Engine(e) => failure_of_engine(e),
+        }
+    }
+}
+
 /// One sync round over the library at `root`: pull and merge under the
 /// section 4 rules, then push what changed. Blocking IO stays on the
 /// caller's background executor; the history hook snapshots first.
@@ -1515,7 +1589,7 @@ pub(crate) async fn run_round(
     root: &Path,
     vault_id: VaultId,
     allow_mass_deletes: bool,
-) -> Result<RoundReport, delu_sync::engine::EngineError> {
+) -> Result<RoundReport, RoundError> {
     let mut rng = platform_random();
     let config = client_config(prefs, None);
     let mut client = Client::try_new(
@@ -1525,12 +1599,12 @@ pub(crate) async fn run_round(
         config.clone(),
         &mut rng,
     )?;
-    let session = client
-        .load_session(vault_id)
-        .await
-        .ok()
-        .flatten()
-        .ok_or(delu_sync::engine::EngineError::BadState)?;
+    let session = match client.load_session(vault_id).await {
+        Ok(Some(session)) => session,
+        // The secret store did not answer: the key may well be there.
+        Err(e @ delu_sync::client::ClientError::Transport(_)) => return Err(e.into()),
+        Ok(None) | Err(_) => return Err(RoundError::KeyLost),
+    };
     #[cfg(not(target_family = "wasm"))]
     let vault = EditorLockedVault::new(
         FsVault::open(root)
@@ -1586,10 +1660,10 @@ pub(crate) async fn run_round(
         }
     }
     history.fit_budget();
-    result.map(|mut r| {
+    Ok(result.map(|mut r| {
         r.remote_deletes = trashed;
         r
-    })
+    })?)
 }
 
 /// The notes this library shares with the synced copy, for the sheet that asks before a
@@ -1821,8 +1895,58 @@ pub(crate) struct ServerDevice {
     pub fingerprint: String,
     /// Display name when the server knows one.
     pub name: String,
+    /// When it was added, in Unix milliseconds, where the device list says.
+    pub(crate) added_ms: Option<u64>,
     /// Whether this row is this device (no Remove offered, mockup section 4).
     pub(crate) is_own: bool,
+}
+
+/// The server's devices, or without its answer the ones this device knows of,
+/// each with the name and time the encrypted device list gives it: `known`,
+/// first mention first.
+pub(crate) fn device_rows(
+    server: Option<Vec<ServerDevice>>,
+    known: &[delu_sync::manifest::RosterEntry],
+    own: (&str, &str),
+) -> Vec<ServerDevice> {
+    let (own_fingerprint, own_name) = own;
+    let mut rows = server.unwrap_or_else(|| {
+        let mut rows: Vec<ServerDevice> = Vec::new();
+        for entry in known {
+            if rows.iter().all(|row| row.fingerprint != entry.fingerprint) {
+                rows.push(ServerDevice {
+                    fingerprint: entry.fingerprint.clone(),
+                    name: String::new(),
+                    added_ms: None,
+                    is_own: false,
+                });
+            }
+        }
+        rows
+    });
+    if rows.iter().all(|row| row.fingerprint != own_fingerprint) {
+        rows.insert(
+            0,
+            ServerDevice {
+                fingerprint: own_fingerprint.to_owned(),
+                name: String::new(),
+                added_ms: None,
+                is_own: true,
+            },
+        );
+    }
+    for row in &mut rows {
+        let of = || known.iter().filter(|e| e.fingerprint == row.fingerprint);
+        let name = of().find(|e| !e.name.is_empty()).map(|e| e.name.clone());
+        row.added_ms = of().find_map(delu_sync::manifest::RosterEntry::added_ms);
+        row.is_own = row.fingerprint == own_fingerprint;
+        if row.is_own {
+            row.name = own_name.to_owned();
+        } else if let Some(name) = name {
+            row.name = name;
+        }
+    }
+    rows
 }
 
 /// Lists the vault's enrolled devices from the server (signed).
@@ -1848,6 +1972,7 @@ pub(crate) async fn list_devices(
                 devices.push(ServerDevice {
                     fingerprint,
                     name,
+                    added_ms: None,
                     is_own: false,
                 });
             }
@@ -1989,6 +2114,30 @@ pub(crate) fn parse_pairing_id(text: &str) -> Result<delu_crypt::PairingId, Delu
     })
 }
 
+/// The first word of the line a device that is already in copies for one that
+/// joins.
+const PAIRING_TAG: &str = "delupad-pair";
+
+/// Where to join, as one line to copy: the server's address, the vault id and
+/// the pairing id. Never the code, so the line alone lets nobody in.
+pub(crate) fn pairing_text(server: &str, vault: &str, pairing: &str) -> String {
+    format!("{PAIRING_TAG} {server} {vault} {pairing}")
+}
+
+/// Reads [`pairing_text`] out of whatever was pasted around it. An address the
+/// app would not sync with is not read.
+pub(crate) fn parse_pairing_text(text: &str) -> Option<(String, VaultId, delu_crypt::PairingId)> {
+    let mut words = text
+        .split_whitespace()
+        .skip_while(|word| *word != PAIRING_TAG)
+        .skip(1);
+    let server = words.next()?;
+    delu_sync::qr::validate_server_origin(server).ok()?;
+    let vault = words.next()?.parse().ok()?;
+    let pairing = words.next()?.parse().ok()?;
+    Some((server.to_owned(), vault, pairing))
+}
+
 /// Parses a typed recovery key.
 pub(crate) fn parse_recovery_key(text: &str) -> Result<RecoveryKey, DeluFailure> {
     RecoveryKey::parse(text).map_err(|_| {
@@ -2027,6 +2176,34 @@ pub(crate) fn format_fingerprint(bytes: &[u8; 16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        /// The line another device copies reads back as it was written, with
+        /// whatever a chat or a mail put around it, and never names a server
+        /// the app would not sync with.
+        #[test]
+        fn the_copied_pairing_line_reads_back(
+            host in "[a-z]{1,12}(\\.[a-z]{2,5}){1,2}",
+            port in proptest::option::of(1u16..),
+            vault in proptest::array::uniform16(0u8..),
+            pairing in proptest::array::uniform16(0u8..),
+            before in "[ a-zA-Z:\n]{0,20}",
+            after in "[ a-zA-Z.\n]{0,20}",
+        ) {
+            let vault = VaultId::from_bytes(vault);
+            let pairing = delu_crypt::PairingId::from_bytes(pairing);
+            let host = port.map_or_else(|| host.clone(), |port| format!("{host}:{port}"));
+            let line = pairing_text(
+                &format!("https://{host}"),
+                &vault.to_string(),
+                &pairing.to_string(),
+            );
+            let read = parse_pairing_text(&format!("{before} {line} {after}"));
+            proptest::prop_assert_eq!(read, Some((format!("https://{host}"), vault, pairing)));
+            let plain = line.replace("https://", "http://");
+            proptest::prop_assert_eq!(parse_pairing_text(&plain), None);
+        }
+    }
 
     #[test]
     fn state_keys_cannot_escape() {
@@ -2577,6 +2754,7 @@ mod tests {
             },
             3,
             now,
+            true,
         );
         assert_eq!(n, 3, "429 holds the failure count");
         // The edit timestamp must make the debounce (last + 120 s) fire at
@@ -2588,6 +2766,7 @@ mod tests {
             },
             0,
             now,
+            true,
         );
         assert_eq!(n, 0);
         assert_eq!(at.unwrap() + 120_000, now + 60_000, "capped at 60 s");
@@ -2596,15 +2775,21 @@ mod tests {
             DeluFailure::VaultGone,
             DeluFailure::AlreadyActive,
         ] {
-            let (at, _) = retry_edit_at(&terminal, 2, now);
+            let (at, _) = retry_edit_at(&terminal, 2, now, true);
             assert_eq!(at, None, "{terminal:?} must not re-arm");
         }
-        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 0, now);
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 0, now, true);
         assert_eq!((at.unwrap() + 120_000, n), (now + 120_000, 1));
-        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 1, now);
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 1, now, true);
         assert_eq!((at.unwrap() + 120_000, n), (now + 240_000, 2));
-        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 9, now);
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 9, now, true);
         assert_eq!((at.unwrap() + 120_000, n), (now + 1_800_000, 10));
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 9, now, false);
+        assert_eq!(
+            (at.unwrap() + 120_000, n),
+            (now + 120_000, 10),
+            "in front, 2 minutes"
+        );
     }
 }
 
@@ -3346,7 +3531,7 @@ mod flow_tests {
         // A full server is tried again; an unknown device is not.
         let now = 1_000_000;
         assert!(
-            super::retry_edit_at(&DeluFailure::ServerFull, 0, now)
+            super::retry_edit_at(&DeluFailure::ServerFull, 0, now, true)
                 .0
                 .is_some()
         );
@@ -3372,7 +3557,7 @@ mod flow_tests {
         let refused = failure_of_engine(&delu_sync::engine::EngineError::RootRefused);
         assert_eq!(refused, DeluFailure::RootRefused);
         assert!(refused.needs_you());
-        assert_eq!(super::retry_edit_at(&refused, 0, now).0, None);
+        assert_eq!(super::retry_edit_at(&refused, 0, now, true).0, None);
         let garbled = failure_of_engine(&delu_sync::engine::EngineError::Client(
             delu_sync::client::ClientError::BadResponse,
         ));
@@ -3388,7 +3573,7 @@ mod flow_tests {
             DeluFailure::LeftOut,
             DeluFailure::NewSigner,
         ] {
-            assert_eq!(super::retry_edit_at(&stop, 0, now).0, None);
+            assert_eq!(super::retry_edit_at(&stop, 0, now, true).0, None);
         }
     }
 
