@@ -242,11 +242,17 @@ impl Workspace {
     /// Ancestors of `id`, top level first.
     pub(crate) fn ancestors(&self, id: &str) -> Vec<&Entry> {
         let mut out: Vec<&Entry> = vec![];
-        let mut cur = self.entries.iter().find(|e| e.id == id);
-        while let Some(p) = cur
-            .and_then(|e| e.meta.parent.as_deref())
-            .and_then(|p| self.entries.iter().find(|e| e.id == p))
-        {
+        // of two folders' notes or subfolders under one id, the ones in the opened note's folder
+        let mut cur = self.row_at(id).and_then(|i| self.entries.get(i));
+        while let Some(p) = cur.and_then(|c| {
+            let p = c.meta.parent.as_deref()?;
+            let mut named = self.entries.iter().filter(|e| e.id == p);
+            let first = named.next()?;
+            std::iter::once(first)
+                .chain(named)
+                .find(|e| e.top == c.top)
+                .or(Some(first))
+        }) {
             if p.id == id || out.iter().any(|e| e.id == p.id) {
                 break;
             }

@@ -21,6 +21,8 @@ pub(crate) const ROW_H: f32 = 29.;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TreeRow {
     pub id: String,
+    /// The top-level folder it is in (`Entry::top`): two folders' rows can share an id.
+    pub top: String,
     pub title: SharedString,
     pub depth: usize,
     pub folder: bool,
@@ -194,24 +196,24 @@ impl Workspace {
         }
         self.sidebar_model.files = files;
         // one pass over the entries: an id to its place, for the three lists' ids
-        let at: std::collections::HashMap<&str, usize> = self
+        let at: std::collections::HashMap<(&str, &str), usize> = self
             .entries
             .iter()
             .enumerate()
-            .map(|(i, e)| (e.id.as_str(), i))
+            .map(|(i, e)| ((e.top.as_str(), e.id.as_str()), i))
             .collect();
         let quick = [
             self.shell_today()
                 .iter()
-                .filter_map(|e| at.get(e.id.as_str()).copied())
+                .filter_map(|e| at.get(&(e.top.as_str(), e.id.as_str())).copied())
                 .collect(),
             self.shell_inbox()
                 .iter()
-                .filter_map(|e| at.get(e.id.as_str()).copied())
+                .filter_map(|e| at.get(&(e.top.as_str(), e.id.as_str())).copied())
                 .collect(),
             self.shell_pinned()
                 .iter()
-                .filter_map(|e| at.get(e.id.as_str()).copied())
+                .filter_map(|e| at.get(&(e.top.as_str(), e.id.as_str())).copied())
                 .collect(),
         ];
         self.sidebar_model.quick = quick;
@@ -282,6 +284,7 @@ impl Workspace {
             let folder = e.meta.folder.is_some() && e.note.is_none();
             TreeRow {
                 id: e.id.clone(),
+                top: e.top.clone(),
                 title: crate::settings::display_title(&e.title).into(),
                 depth,
                 folder,
@@ -315,6 +318,7 @@ impl Workspace {
             if hidden > 0 {
                 out.push(TreeRow {
                     id: format!("more:{}", e.id),
+                    top: e.top.clone(),
                     title: format!("Show all {hidden}").into(),
                     depth: depth + 1,
                     folder: false,

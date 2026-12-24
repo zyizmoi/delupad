@@ -3618,8 +3618,8 @@ mod restored_server {
             sync_page_over(app, &dir)
         }
 
-        /// The folder that syncs is the one whose note is on the screen, also when another
-        /// folder has a newer note of the same name.
+        /// Two folders that hold one name give it one id. The folder that syncs is the one
+        /// whose row was clicked, so whose note is on the screen.
         #[gpui::test]
         fn the_same_name_in_two_folders_syncs_the_note_on_screen(cx: &mut TestAppContext) {
             let _serial = serial_guard();
@@ -3628,34 +3628,42 @@ mod restored_server {
                 .iter()
                 .map(|(name, text)| (name.clone(), format!("elsewhere, {text}")))
                 .collect();
-            let dir = folder_of(&theirs);
-            for (name, _) in &theirs {
-                let name = format!("{name}.md");
-                let first = std::fs::metadata(app.root.join(&name)).expect("first");
-                let later =
-                    first.modified().expect("modified") + std::time::Duration::from_secs(60);
-                std::fs::File::options()
-                    .write(true)
-                    .open(dir.join(&name))
-                    .and_then(|file| file.set_modified(later))
-                    .expect("newer");
-            }
-            add_folder(&mut app, &dir);
-            let (name, shown, root) = app.ws.read_with(app.cx, |w, cx| {
-                let id = w.current.clone().expect("a note is open");
-                let row = w.entries.iter().find(|e| e.id == id).expect("its row");
-                let editor = w.editor.as_ref().expect("an editor").read(cx);
-                (
-                    row.meta.rel.clone(),
-                    editor.core.doc.plain_text(),
-                    w.sync_library_root().expect("a folder is shown"),
-                )
+            let (key, _) = add_second_folder(&mut app, &theirs);
+            // The open note's row in each folder.
+            let rows = app.ws.read_with(app.cx, |w, _| {
+                let shared = w.current.clone().expect("a note is open");
+                [false, true].map(|second| {
+                    let row = w
+                        .entries
+                        .iter()
+                        .find(|e| e.id == shared && (e.top == key) == second)
+                        .expect("a row in each folder");
+                    (row.key(), row.meta.rel.clone())
+                })
             });
-            let held = std::fs::read_to_string(root.join(&name)).expect("the note there");
-            assert!(!shown.trim().is_empty());
-            assert!(
-                held.contains(shown.trim()),
-                "on screen: {shown:?}; in the folder that syncs: {held:?}"
+            let mut seen = Vec::new();
+            for (row, name) in rows {
+                app.ws
+                    .update_in(app.cx, |w, window, cx| w.open_entry(&row, window, cx));
+                app.cx.run_until_parked();
+                let (shown, root) = app.ws.read_with(app.cx, |w, cx| {
+                    let editor = w.editor.as_ref().expect("an editor").read(cx);
+                    (
+                        editor.core.doc.plain_text(),
+                        w.sync_library_root().expect("a folder is shown"),
+                    )
+                });
+                let held = std::fs::read_to_string(root.join(&name)).expect("the note there");
+                assert!(!shown.trim().is_empty());
+                assert!(
+                    held.contains(shown.trim()),
+                    "on screen: {shown:?}; in the folder that syncs: {held:?}"
+                );
+                seen.push(shown);
+            }
+            assert_ne!(
+                seen[0], seen[1],
+                "one folder's note was on screen both times"
             );
         }
 

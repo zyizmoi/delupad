@@ -538,6 +538,48 @@ pub struct Entry {
     pub top: String,
 }
 
+impl Entry {
+    /// What names this entry above its library: two folders can each hold one under its id.
+    #[must_use]
+    pub fn key(&self) -> EntryKey {
+        EntryKey::new(&self.top, &self.id)
+    }
+}
+
+/// A note or a subfolder as everything above one library names it: its top-level folder and
+/// its id there. An id alone is unique only within one folder.
+///
+/// ```
+/// let key = delu_doc::store::EntryKey::new("folder", "note");
+/// assert_eq!((key.folder(), key.id()), ("folder", "note"));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EntryKey {
+    folder: String,
+    id: String,
+}
+
+impl EntryKey {
+    /// The entry `id` of the top-level folder `folder`.
+    #[must_use]
+    pub fn new(folder: &str, id: &str) -> Self {
+        Self {
+            folder: folder.to_string(),
+            id: id.to_string(),
+        }
+    }
+    /// The key of the top-level folder.
+    #[must_use]
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+    /// The id within that folder.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 pub struct Store {
     file_changes: Vec<std::sync::Weak<std::sync::Mutex<Vec<FileDelta>>>>,
     loaded: std::cell::RefCell<HashMap<String, String>>,
@@ -2018,6 +2060,20 @@ impl std::fmt::Display for ChangedOnDisk {
 }
 
 impl std::error::Error for ChangedOnDisk {}
+
+/// An editor's save refused: this library holds no text that an editor opened for the id, so the save
+/// has nothing to be compared with. Another top-level folder's note of the same name has the same id;
+/// writing could replace a file nobody showed. Nothing was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotOpened;
+
+impl std::fmt::Display for NotOpened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this may not be the file you opened, so nothing was written")
+    }
+}
+
+impl std::error::Error for NotOpened {}
 
 impl Store {
     /// The top-level folder being worked in (each top-level folder is a library of its
@@ -6841,7 +6897,8 @@ impl Store {
         self.follow_relinks(id).map(|r| r.files)
     }
 
-    /// A live Markdown editor saves against the text it loaded, as every save does:
+    /// A live Markdown editor saves against the text it loaded, as every save does: with no text
+    /// loaded for `id` the save is refused ([`NotOpened`]).
     ///
     /// Saves of one file go one at a time and in the order their text was taken (`save_order`): one
     /// overtaken by a newer save, written by another window meanwhile, writes nothing and returns
@@ -6924,6 +6981,11 @@ impl Store {
         let _lock = self.begin_write()?;
         if overtaken() {
             return Err(Superseded.into());
+        }
+        // The check below is against the text the editor opened. Without one it would be skipped, and
+        // the file written over whatever it holds.
+        if !self.loaded.borrow().contains_key(id) {
+            return Err(NotOpened.into());
         }
         if !self.is_markdown(id) {
             return self.save_now(id, doc);
@@ -15648,6 +15710,39 @@ mod tests {
             Some(a.as_str())
         );
         assert!(s.list_trash().is_empty());
+    }
+
+    /// A purge is not for good for an id: a file made again has it, and its deletion is in the
+    /// 回收站 like any other, also once the purge mark is old enough to be forgotten.
+    #[test]
+    fn a_page_deleted_again_after_its_purge_is_in_the_trash() {
+        for days in [0, 31] {
+            let lib = Lib::new(&format!("trash-purged-{days}"));
+            let note = lib.0.join("a.md");
+            let mut s = lib.open();
+            meta::CLOCK.with(|c| c.set(Some(crate::time::now_ms() - days * meta::DAY_MS)));
+            crate::vfs::write(&note, "one\n").unwrap();
+            s.list();
+            let id = s.ids_at("a.md").remove(0);
+            s.delete(&id, None).unwrap();
+            s.purge(&id).unwrap();
+            meta::CLOCK.with(|c| c.set(None));
+            crate::vfs::write(&note, "two\n").unwrap();
+            s.list();
+            assert_eq!(
+                s.ids_at("a.md"),
+                std::slice::from_ref(&id),
+                "the same id again"
+            );
+            s.delete(&id, None).unwrap();
+            meta::clean_all(&lib.0, &device(), &mut vec![]).unwrap();
+            let kept = lib.0.join(format!(".delu/library/trash/{id}.md"));
+            assert!(kept.fs_is_file(), "{days} days");
+            let mut s = lib.open();
+            assert_eq!(s.list_trash().len(), 1, "{days} days");
+            assert!(!s.restore(&id).unwrap());
+            assert_eq!(crate::vfs::read_to_string(&note).unwrap(), "two\n");
+        }
     }
 
     /// 自动删除 after the chosen days, never past `TRASH_DAYS`.

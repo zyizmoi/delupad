@@ -4,7 +4,7 @@
 use crate::app::{RowMenu, View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::HoldsFocus as _;
-use crate::store::Entry;
+use crate::store::{Entry, EntryKey};
 use crate::ui::{TipExt, TitleBarExt, icon};
 use crate::window_frame::RoundWindow as _;
 use gpui::{prelude::FluentBuilder, *};
@@ -759,6 +759,8 @@ impl Workspace {
     pub(crate) fn shell_row(
         &self,
         key: &str,
+        // The top-level folder of the entry the row shows; empty for a row that shows none.
+        top: &str,
         id: &str,
         label: SharedString,
         pad: f32,
@@ -770,6 +772,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
+        let open_key = EntryKey::new(top, id);
         let refused_path = refused.map(|f| f.path.clone());
         let is_refused = refused.is_some();
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
@@ -800,7 +803,7 @@ impl Workspace {
             .group(group.clone())
             // tests/e2e finds a note's row by it; a caller's own selector wins
             .debug_selector(|| format!("dl-{key}-{id}"))
-            .id(SharedString::from(format!("dl-{key}-{id}")))
+            .id(SharedString::from(format!("dl-{key}-{top}-{id}")))
             .h(px(28.))
             .w_full()
             .flex_none()
@@ -938,7 +941,7 @@ impl Workspace {
                     w.sidebar_click(&open_id, window, cx);
                 } else if !special {
                     w.seed_title(&open_id, &open_id, window);
-                    w.open(&open_id, window, cx);
+                    w.open_entry(&open_key, window, cx);
                 }
             }))
             .on_mouse_down(
@@ -1331,6 +1334,7 @@ impl Workspace {
         let row = self
             .shell_row(
                 "new-note",
+                "",
                 "new-note",
                 crate::settings::tr("新建笔记", "New note").into(),
                 8.,
@@ -1604,6 +1608,7 @@ impl Workspace {
             let row = self
                 .shell_row(
                     "voice",
+                    "",
                     "unfiled",
                     "Unfiled".into(),
                     8.,
@@ -1623,6 +1628,7 @@ impl Workspace {
         let graph_row = self
             .shell_row(
                 "graph",
+                "",
                 "graph",
                 "Graph".into(),
                 8.,
@@ -1679,6 +1685,7 @@ impl Workspace {
                 } else {
                     None
                 };
+                let current_top = current.as_deref().and_then(|id| w.store.top_of(id));
                 range
                     .map(|i| {
                         use crate::sidebar_model::Item;
@@ -1752,6 +1759,7 @@ impl Workspace {
                                         .into_any_element();
                                     w.shell_row(
                                         "doc",
+                                        &r.top,
                                         &r.id,
                                         r.title.clone(),
                                         8. + 14. * r.depth as f32,
@@ -1764,9 +1772,11 @@ impl Workspace {
                                     )
                                     .debug_selector(|| "folder-row".into())
                                 } else {
-                                    let active = current.as_deref() == Some(r.id.as_str());
+                                    let active = current.as_deref() == Some(r.id.as_str())
+                                        && current_top.as_deref() == Some(r.top.as_str());
                                     w.shell_row(
                                         "doc",
+                                        &r.top,
                                         &r.id,
                                         r.title.clone(),
                                         30. + 14. * r.depth.saturating_sub(1) as f32,
@@ -1813,6 +1823,7 @@ impl Workspace {
                                 let rid = crate::tree_keys::refused_key(f);
                                 w.shell_row(
                                     "refused",
+                                    &f.top,
                                     &rid,
                                     f.rel.clone().into(),
                                     8.,
@@ -1951,6 +1962,7 @@ impl Workspace {
         let ink3 = c(Token::Ink3);
         self.shell_row(
             "quick",
+            "",
             kind.title(),
             kind.title().into(),
             8.,
@@ -2160,7 +2172,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
-        let id = e.id.clone();
+        let open_key = e.key();
         let folder = e
             .meta
             .parent
@@ -2169,7 +2181,12 @@ impl Workspace {
             .map(|x| crate::settings::display_title(&x.title))
             .unwrap_or_else(|| "notes".to_string());
         div()
-            .id(SharedString::from(format!("{}-row-{}", kind.slug(), e.id)))
+            .id(SharedString::from(format!(
+                "{}-row-{}-{}",
+                kind.slug(),
+                e.top,
+                e.id
+            )))
             .debug_selector({
                 let slug = kind.slug();
                 let probe_id = e.id.clone();
@@ -2190,7 +2207,7 @@ impl Workspace {
             .cursor_pointer()
             .hover(|d| d.bg(c(Token::Paper3).opacity(0.6)))
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
-                w.open(&id, window, cx);
+                w.open_entry(&open_key, window, cx);
             }))
             .child(
                 div()
@@ -3456,7 +3473,7 @@ impl Workspace {
                 _ => crate::ui::tilde(file),
             };
         }
-        let Some(entry) = self.entries.iter().find(|e| e.id == id) else {
+        let Some(entry) = self.row_at(id).and_then(|i| self.entries.get(i)) else {
             return String::new();
         };
         let Some((key, top)) = self
@@ -3498,8 +3515,9 @@ impl Workspace {
         });
         let entry = self
             .current
-            .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id));
+            .as_deref()
+            .and_then(|id| self.row_at(id))
+            .and_then(|i| self.entries.get(i));
         let path = self.status_path();
         let markdown = entry.is_some_and(|e| e.meta.markdown);
         // counted once per (note, entries generation), not on every frame
@@ -3666,9 +3684,8 @@ impl Workspace {
         let props = Props {
             chips: chips(&self.store.front_matter_of(&id)),
             edited: self
-                .entries
-                .iter()
-                .find(|e| e.id == id)
+                .row_at(&id)
+                .and_then(|i| self.entries.get(i))
                 .map(|e| e.meta.modified)
                 .filter(|m| *m > 0),
         };
