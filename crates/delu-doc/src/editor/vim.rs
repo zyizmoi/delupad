@@ -155,6 +155,8 @@ pub enum VimViewCmd {
     ToggleSidebar,
     /// The 快捷键 drawer (`Space ?`).
     ToggleShortcuts,
+    /// A key that deletes or changes, on a clash: its choices open, nothing is taken.
+    ClashChoices,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -628,6 +630,17 @@ impl VimState {
         // Visual modes.
         if matches!(self.mode, VimMode::VisualChar | VimMode::VisualLine) {
             return self.handle_visual_char_key(core, ch);
+        }
+
+        // On a clash, what would delete or change it opens its choices (the view's).
+        if core.clash_at_caret().is_some()
+            && match self.pending_op {
+                Some(op) => matches!(op, Operator::Delete | Operator::Change) && ch == op.label(),
+                None => matches!(ch, 'x' | 'X' | 'D' | 'C' | 'S'),
+            }
+        {
+            self.clear_pending();
+            return VimOutcome::cmd(VimViewCmd::ClashChoices);
         }
 
         // Operator-pending doubled operators (`dd`, `cc`, `yy`, `>>`, `<<`) or Flash (`s`).
@@ -1350,7 +1363,16 @@ impl VimState {
         range: (Pos, Pos),
         linewise: bool,
     ) -> bool {
-        let (a, b) = core.order(range.0, range.1);
+        let (a, mut b) = core.order(range.0, range.1);
+        // A motion stops at a clash (`dw` from the line above); only whole lines take it.
+        if !linewise && op != Operator::Yank && a.block != b.block {
+            if core.is_clash(a.block) {
+                return false;
+            }
+            if core.is_clash(b.block) {
+                b = Pos::new(a.block, core.len_of(a.block));
+            }
+        }
         match op {
             Operator::Indent | Operator::Outdent => {
                 let indent = op == Operator::Indent;

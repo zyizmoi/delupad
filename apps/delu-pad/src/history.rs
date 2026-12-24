@@ -1569,6 +1569,10 @@ impl Workspace {
             std::collections::HashMap::new();
         let mut info = crate::editor::view::ClashInfo {
             src_key,
+            dir: self
+                .store
+                .file_path(&id)
+                .and_then(|p| p.parent().map(std::path::Path::to_path_buf)),
             ..Default::default()
         };
         for (i, pair) in pairs.iter().enumerate() {
@@ -1680,22 +1684,13 @@ impl Workspace {
                     ordinal: i,
                     key: key.clone(),
                     value: other_entry,
-                    pair_ids: Vec::new(),
                 });
-            }
-        }
-        if let Some(prop) = &mut info.property {
-            let scan = ed.read(cx).clash_property.clone();
-            if let Some((ord, ids)) = scan
-                && ord == prop.ordinal
-            {
-                prop.pair_ids = ids;
             }
         }
         ed.update(cx, |e, cx| {
             if e.clash_info != info {
                 e.clash_info = info;
-                e.invalidate_clash_pairs();
+                e.invalidate_clashes();
                 cx.notify();
             }
         });

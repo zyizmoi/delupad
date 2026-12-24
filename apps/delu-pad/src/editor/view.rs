@@ -385,6 +385,8 @@ pub struct ClashInfo {
     /// The frontmatter property pair, if any: its other value draws in the
     /// properties area (header), not in the body (round-1 review M4).
     pub property: Option<ClashProperty>,
+    /// The note's folder: a version's pictures are beside it.
+    pub dir: Option<std::path::PathBuf>,
     /// Refresh cache key (live-text hash + sidecar stat), Workspace-owned.
     pub src_key: u64,
 }
@@ -398,8 +400,6 @@ pub struct ClashProperty {
     pub key: String,
     /// The other entry line as written (`mood: bright`).
     pub value: String,
-    /// Every block of the pair (focus-fade caret checks).
-    pub pair_ids: Vec<BlockId>,
 }
 
 impl ClashInfo {
@@ -467,29 +467,6 @@ impl ClashInfo {
             format!("Also from {device} · {rel}")
         }
     }
-}
-
-/// One inline (sentence) clash pair inside a text block, with byte ranges
-/// in that block's text: the whole pair and each version (trimmed).
-#[derive(Clone)]
-pub(super) struct SentenceSeg {
-    pub ordinal: usize,
-    pub pair_range: std::ops::Range<usize>,
-    pub first_range: std::ops::Range<usize>,
-    pub second_range: std::ops::Range<usize>,
-}
-
-/// One block-level clash pair found in a sibling list: the divider and close
-/// token indices into that list (the open token is the map key).
-#[derive(Clone, Copy)]
-pub(super) struct ClashGroup {
-    /// Pair ordinal in document order.
-    pub ordinal: usize,
-    /// Index of the `delu-clash-also` token block, if the pair has one
-    /// (property pairs have none).
-    pub also_ix: Option<usize>,
-    /// Index of the `/delu-clash` token block.
-    pub close_ix: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -839,26 +816,8 @@ pub struct Editor {
     /// Phone-size window this frame (under `PHONE_MAX`): clash sheets and
     /// 48px targets instead of the desktop popover.
     pub phone: bool,
-    /// Block-level clash pairs by open-token block id (rebuilt each render
-    /// by [`Editor::refresh_clash_pairs`]).
-    pub(super) clash_open: HashMap<BlockId, ClashGroup>,
-    /// Every block inside a clash pair (tokens, both versions and their
-    /// descendants) by pair ordinal: their own rows are suppressed in
-    /// favour of the open row's composite (mockup-sync-clash).
-    pub(super) clash_member: HashMap<BlockId, usize>,
-    /// Inline (sentence) clash pairs by the text block holding them, with
-    /// their segment ranges cached from the scan (round-1 review M9).
-    pub(super) clash_sentence: HashMap<BlockId, Vec<SentenceSeg>>,
-    /// Blocks in the first segment of each pair (for click-to-menu
-    /// orientation, round-2 owner decision).
-    pub(super) clash_first_seg: std::collections::HashSet<BlockId>,
-    /// A caret move into a pair asked for its menu at the next changed()
-    /// (set_caret has no window; changed_with_scroll does).
-    pub(super) clash_open_request: Option<(usize, bool)>,
-    /// The frontmatter property pair, if any: (ordinal, its block ids).
-    pub(crate) clash_property: Option<(usize, Vec<BlockId>)>,
-    /// Document generation `clash_*` was built at (scan memo, M9).
-    pub(super) clash_gen: u64,
+    /// The note's clash blocks and what they draw (`clash.rs`).
+    pub(super) clashes: super::clash::Clashes,
     /// 阅读位置: where to put the page once this document's rows are laid out
     /// (item index, offset in item). Applied by the next render, then dropped.
     pub restore_top: Option<(usize, f32)>,
@@ -981,179 +940,6 @@ impl Editor {
         self.blink_spawns
     }
 
-    /// Rebuilds the clash pair maps from the document (mockup-sync-clash),
-    /// cached on the document generation (round-1 review M9). Matching is
-    /// stack-based over each sibling list, exactly like `find_clashes` on
-    /// the serialized note, so ordinals line up with the Workspace's pair
-    /// list even with nesting (round-1 review H2): a pair is assigned its
-    /// ordinal at its open token, inline pairs inside either version count
-    /// in encounter order, and a malformed pair (no divider, not the
-    /// frontmatter property pair at the doc head) consumes an ordinal but
-    /// registers nothing — it draws as plain text (round-1 review H1).
-    pub(crate) fn refresh_clash_pairs(&mut self) {
-        if self.clash_gen == self.core.generation {
-            return;
-        }
-        self.clash_gen = self.core.generation;
-        self.clash_open.clear();
-        self.clash_member.clear();
-        self.clash_sentence.clear();
-        self.clash_first_seg.clear();
-        self.clash_property = None;
-        fn collect_descendants(b: &Block, member: &mut HashMap<BlockId, usize>, ord: usize) {
-            for c in &b.children {
-                member.insert(c.id, ord);
-                collect_descendants(c, member, ord);
-            }
-        }
-        fn sentence_segs(b: &Block, ordinal: &mut usize) -> Vec<SentenceSeg> {
-            if matches!(b.kind, BlockKind::Code { .. })
-                || !b.text.text.contains(delu_sync::CLASH_OPEN)
-            {
-                return Vec::new();
-            }
-            let text = &b.text.text;
-            let trim = |mut r: Range<usize>| {
-                while r.start < r.end && matches!(text.as_bytes().get(r.start), Some(b'\r' | b'\n'))
-                {
-                    r.start += 1;
-                }
-                while r.end > r.start
-                    && matches!(text.as_bytes().get(r.end - 1), Some(b'\r' | b'\n'))
-                {
-                    r.end -= 1;
-                }
-                r
-            };
-            let mut out = Vec::new();
-            for pair in delu_sync::find_clashes(text) {
-                let ord = *ordinal;
-                *ordinal += 1;
-                let Some(also_at) = text[pair.range.clone()]
-                    .find(delu_sync::CLASH_ALSO)
-                    .map(|i| pair.range.start + i)
-                else {
-                    continue;
-                };
-                out.push(SentenceSeg {
-                    ordinal: ord,
-                    pair_range: pair.range.clone(),
-                    first_range: trim(pair.range.start + delu_sync::CLASH_OPEN.len()..also_at),
-                    second_range: trim(also_at + delu_sync::CLASH_ALSO.len()..pair.range.end),
-                });
-            }
-            out
-        }
-        fn walk(
-            list: &[Block],
-            is_root: bool,
-            has_fm: bool,
-            ordinal: &mut usize,
-            open: &mut HashMap<BlockId, ClashGroup>,
-            member: &mut HashMap<BlockId, usize>,
-            sentence: &mut HashMap<BlockId, Vec<SentenceSeg>>,
-            first_seg: &mut std::collections::HashSet<BlockId>,
-            property: &mut Option<(usize, Vec<BlockId>)>,
-        ) {
-            // Open frames: (open index, ordinal, divider index, divider count).
-            let mut stack: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
-            for (i, b) in list.iter().enumerate() {
-                if let BlockKind::Raw { xml, .. } = &b.kind
-                    && let Some(kind) = super::render::clash_token(xml)
-                {
-                    match kind {
-                        "clash-token-open" => {
-                            stack.push((i, *ordinal, None, 0));
-                            *ordinal += 1;
-                        }
-                        "clash-token-also" => {
-                            if let Some(frame) = stack.last_mut() {
-                                frame.3 += 1;
-                                if frame.2.is_none() {
-                                    frame.2 = Some(i);
-                                }
-                            }
-                        }
-                        _ => {
-                            if let Some((open_ix, ord, also_ix, also_count)) = stack.pop() {
-                                let is_property =
-                                    also_count == 0 && is_root && open_ix == 0 && has_fm;
-                                if also_count == 1 || is_property {
-                                    for m in &list[open_ix..=i] {
-                                        member.insert(m.id, ord);
-                                        collect_descendants(m, member, ord);
-                                    }
-                                    if let Some(also_ix) = also_ix {
-                                        fn collect_set(
-                                            b: &Block,
-                                            set: &mut std::collections::HashSet<BlockId>,
-                                        ) {
-                                            set.insert(b.id);
-                                            for c in &b.children {
-                                                collect_set(c, set);
-                                            }
-                                        }
-                                        for m in &list[open_ix + 1..also_ix] {
-                                            collect_set(m, first_seg);
-                                        }
-                                    }
-                                    open.insert(
-                                        list[open_ix].id,
-                                        ClashGroup {
-                                            ordinal: ord,
-                                            also_ix,
-                                            close_ix: i,
-                                        },
-                                    );
-                                    if is_property {
-                                        *property = Some((
-                                            ord,
-                                            list[open_ix..=i].iter().map(|m| m.id).collect(),
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    continue;
-                }
-                let segs = sentence_segs(b, ordinal);
-                if !segs.is_empty() {
-                    sentence.insert(b.id, segs);
-                }
-                walk(
-                    &b.children,
-                    false,
-                    has_fm,
-                    ordinal,
-                    open,
-                    member,
-                    sentence,
-                    first_seg,
-                    property,
-                );
-            }
-        }
-        let has_fm = self.clash_info.property.is_some();
-        let mut ordinal = 0usize;
-        walk(
-            &self.core.doc.blocks,
-            true,
-            has_fm,
-            &mut ordinal,
-            &mut self.clash_open,
-            &mut self.clash_member,
-            &mut self.clash_sentence,
-            &mut self.clash_first_seg,
-            &mut self.clash_property,
-        );
-    }
-
-    /// Invalidates the clash scan cache (a fresh Core swapped in).
-    pub(crate) fn invalidate_clash_pairs(&mut self) {
-        self.clash_gen = u64::MAX;
-    }
-
     /// Opens or closes one pair's label menu (mockup-sync-clash frame 2).
     /// Opening moves focus to the editor root so arrows and Enter route
     /// through `list_menu_key` (round-1 review M2); Esc returns it to the
@@ -1208,6 +994,7 @@ impl Editor {
         ordinal: usize,
         pair_ids: &[BlockId],
         which: LabelWhich,
+        ringed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let phone = self.phone;
@@ -1277,7 +1064,7 @@ impl Editor {
             .text_size(px(if phone { 13.5 } else { 12.5 }))
             .font_weight(gpui::FontWeight(600.))
             .text_color(ink3)
-            .when(menu_open, |d| d.text_color(ink))
+            .when(menu_open || ringed, |d| d.text_color(ink))
             .when(faded, |d| d.opacity(0.32).hover(|s| s.opacity(1.)))
             .cursor_pointer()
             .on_mouse_down(
@@ -1296,7 +1083,11 @@ impl Editor {
                 }
             }))
             .child(text)
-            .child(crate::editor_ui::icon("chevron-down", 12., ink3));
+            .child(if ringed && !menu_open && !phone {
+                crate::design::Kbd::new("↵").into_any_element()
+            } else {
+                crate::editor_ui::icon("chevron-down", 12., ink3).into_any_element()
+            });
         el = el.child(
             canvas(
                 move |b, _, _| {
@@ -1310,34 +1101,6 @@ impl Editor {
             .size_full(),
         );
         el.into_any_element()
-    }
-
-    /// Tab from inside a clash pair focuses its label (round-1 review M2:
-    /// the mockup's keyboard path reaches the label from the caret).
-    fn clash_tab_focus(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.core.in_block_mode() || self.core.is_code(self.core.sel.head.block) {
-            return false;
-        }
-        let head = self.core.sel.head.block;
-        let ordinal = self.clash_member.get(&head).copied().or_else(|| {
-            self.clash_sentence
-                .get(&head)
-                .and_then(|segs| segs.first())
-                .map(|s| s.ordinal)
-        });
-        let Some(ordinal) = ordinal else {
-            return false;
-        };
-        let Some(h) = self
-            .clash_focus
-            .borrow()
-            .get(&(ordinal, !self.clash_info.is_proven(ordinal)))
-            .cloned()
-        else {
-            return false;
-        };
-        h.focus(window, cx);
-        true
     }
 
     /// What the note's listed row says about it: its page width, whether it is a Markdown file,
@@ -1704,13 +1467,7 @@ impl Editor {
             clash_bounds: Default::default(),
             clash_focus: Default::default(),
             phone: false,
-            clash_open: Default::default(),
-            clash_member: Default::default(),
-            clash_sentence: Default::default(),
-            clash_first_seg: Default::default(),
-            clash_open_request: None,
-            clash_property: None,
-            clash_gen: u64::MAX,
+            clashes: Default::default(),
             restore_top: None,
             keep_top: None,
             cd,
@@ -1958,7 +1715,7 @@ impl Editor {
         self.core.cell_sel = None;
         self.core.pending_marks = None;
         self.core.generation = generation.wrapping_add(1);
-        self.invalidate_clash_pairs();
+        self.invalidate_clashes();
         self.core.fix_selection();
         // A fold made in another window, or read from the file, takes the caret out.
         self.core.leave_folds(&reach);
@@ -2004,6 +1761,8 @@ impl Editor {
     }
 
     fn document_replaced(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_clashes();
+        self.refresh_clashes();
         self.marked = None;
         self.menu = None;
         self.slash = None;
@@ -2042,11 +1801,7 @@ impl Editor {
         if self.core.dirty {
             self.goal_x = None;
         }
-        self.core.clamp_caret_out_of_tokens();
-        if let Some((ordinal, first)) = self.clash_open_request.take() {
-            self.toggle_clash_menu(ordinal, first, cx);
-            return;
-        }
+        self.say_clash_deleted(cx);
         let reveal = intent == ScrollIntent::RevealCaret;
         // `$x$` typed delimiters first turns into an equation once the caret leaves it.
         // It is a text rewrite at the primary, so it waits until one caret is left.
@@ -2163,21 +1918,6 @@ impl Editor {
 
     pub(super) fn set_caret(&mut self, p: Pos, extend: bool) {
         self.leave_caret();
-        // Moving into a clash pair opens its label menu instead of placing
-        // the caret inside (atomic pairs, round-2 owner decision).
-        if !extend {
-            let old = self.core.sel.head;
-            if !self.clash_pos_inside(old)
-                && let Some(pair) = self.clash_pair_at(p)
-            {
-                self.clash_open_request = Some(pair);
-                return;
-            }
-        }
-        // Caret steps over clash tokens instead of resting inside one
-        // (round-1 review H4): clamp in the direction of travel.
-        let forward = p.block != self.core.sel.head.block || p.offset >= self.core.sel.head.offset;
-        let p = self.core.clash_clamp_pos_dir(p, forward);
         if extend {
             self.core.sel.head = p;
         } else {
@@ -2199,11 +1939,7 @@ impl Editor {
     /// Selects `s`, a word or a paragraph: the caret goes to its start, then stretches.
     pub(super) fn select(&mut self, s: Selection) {
         self.set_caret(s.anchor, false);
-        // A conflict passage takes the press for its menu and leaves the selection alone.
-        if self.clash_open_request.is_none() {
-            // All of `s`: set_caret may have stepped its start out of a conflict passage.
-            self.core.sel = s;
-        }
+        self.core.sel = s;
     }
 
     /// What a new caret or selection leaves behind: a landing drop, the other carets, a cell or
@@ -2217,30 +1953,6 @@ impl Editor {
         self.goal_x = None;
         self.core.pending_marks = None;
         self.core.break_coalescing();
-    }
-
-    /// Whether `p` sits strictly inside a clash pair.
-    fn clash_pos_inside(&self, p: Pos) -> bool {
-        if self.clash_member.contains_key(&p.block) {
-            return true;
-        }
-        self.clash_sentence.get(&p.block).is_some_and(|segs| {
-            segs.iter()
-                .any(|s| s.pair_range.start < p.offset && p.offset < s.pair_range.end)
-        })
-    }
-
-    /// The pair `p` sits inside, with whether it is in the first segment.
-    fn clash_pair_at(&self, p: Pos) -> Option<(usize, bool)> {
-        if let Some(seg) = self.clash_sentence.get(&p.block).and_then(|segs| {
-            segs.iter()
-                .find(|s| s.pair_range.start < p.offset && p.offset < s.pair_range.end)
-        }) {
-            return Some((seg.ordinal, p.offset < seg.second_range.start));
-        }
-        self.clash_member
-            .get(&p.block)
-            .map(|&ord| (ord, self.clash_first_seg.contains(&p.block)))
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -3597,6 +3309,9 @@ impl Editor {
         if self.cropping() {
             return self.cancel_crop(cx);
         }
+        if self.clash_takes_delete(window, cx) {
+            return;
+        }
         if self.close_untyped_list(window, cx) {
             return;
         }
@@ -3624,6 +3339,9 @@ impl Editor {
         if self.cropping() {
             return self.cancel_crop(cx);
         }
+        if self.clash_takes_delete(window, cx) {
+            return;
+        }
         if self.core.cell_sel.is_some() {
             self.core.table_clear_cells();
         } else if self.core.in_block_mode() {
@@ -3649,6 +3367,9 @@ impl Editor {
         self.marked = None;
         if self.cropping() {
             return self.cancel_crop(cx);
+        }
+        if self.clash_takes_delete(window, cx) {
+            return;
         }
         if self.close_untyped_list(window, cx) {
             return;
@@ -3676,6 +3397,9 @@ impl Editor {
         self.marked = None;
         if self.cropping() {
             return self.cancel_crop(cx);
+        }
+        if self.clash_takes_delete(window, cx) {
+            return;
         }
         if self.core.in_block_mode() {
             self.core.delete_selected_blocks();
@@ -3717,6 +3441,9 @@ impl Editor {
         if self.cropping() {
             return self.cancel_crop(cx);
         }
+        if self.clash_takes_delete(window, cx) {
+            return;
+        }
         if self.close_untyped_list(window, cx) {
             return;
         }
@@ -3737,6 +3464,10 @@ impl Editor {
         }
         if self.cropping() {
             return self.save_crop(true, window, cx);
+        }
+        if self.open_clash_choices(cx) {
+            crate::app::press_took(cx, window, crate::app::PressTook::Once);
+            return;
         }
         // The title's Enter only moves into the body: it stays untaken, so
         // its held repeats never split paragraphs there.
@@ -3800,7 +3531,8 @@ impl Editor {
         if !self.guard(window, cx) {
             return;
         }
-        if self.clash_tab_focus(window, cx) {
+        if self.open_clash_choices(cx) {
+            crate::app::press_took(cx, window, crate::app::PressTook::Once);
             return;
         }
         if self.core.sel.head.block != TITLE {
@@ -3818,7 +3550,8 @@ impl Editor {
         if !self.guard(window, cx) {
             return;
         }
-        if self.clash_tab_focus(window, cx) {
+        if self.open_clash_choices(cx) {
+            crate::app::press_took(cx, window, crate::app::PressTook::Once);
             return;
         }
         if self.core.sel.head.block != TITLE {
@@ -3856,7 +3589,10 @@ impl Editor {
         }
         if let Some(Menu::Clash { ordinal, first, .. }) = self.menu {
             self.menu = None;
-            if let Some(h) = self.clash_focus.borrow().get(&(ordinal, first)).cloned() {
+            // Opened from the ring, the keys stay with the note; from a label, back to it.
+            if self.core.clash_at_caret().is_none()
+                && let Some(h) = self.clash_focus.borrow().get(&(ordinal, first)).cloned()
+            {
                 h.focus(window, cx);
             }
             return cx.notify();
@@ -4083,7 +3819,11 @@ impl Editor {
     }
 
     fn on_cut(&mut self, _: &k::Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || !self.copy_selection(cx) {
+        // A caret on a clash is no selection: nothing is cut.
+        if !self.guard(window, cx)
+            || (self.core.clash_at_caret().is_some() && !self.core.in_block_mode())
+            || !self.copy_selection(cx)
+        {
             return;
         }
         self.marked = None;
@@ -4715,6 +4455,9 @@ impl Editor {
     fn on_delete_line(&mut self, _: &k::DeleteLine, window: &mut Window, cx: &mut Context<Self>) {
         if self.guard(window, cx) && !self.read_only {
             self.settle_armed_text_drag(cx);
+            if self.clash_takes_delete(window, cx) {
+                return;
+            }
             if self.core.delete_lines() {
                 crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
                 self.changed(window, cx);
@@ -5264,7 +5007,15 @@ impl Editor {
             .margin_press
             .as_ref()
             .is_some_and(|(note, _)| self.margin.selected.as_ref() != Some(note));
-        if !link && !opens_card && self.takes_text() {
+        // A tap that opens a clash's sheet writes nothing: the keyboard goes away.
+        let sheet = self.phone
+            && ev.click_count == 1
+            && self
+                .pos_at(ev.position)
+                .is_some_and(|(p, _)| self.core.is_clash(p.block));
+        if sheet {
+            crate::delu_mobile::hide_soft_keyboard(window, cx);
+        } else if !link && !opens_card && self.takes_text() {
             ask_for_keyboard(window);
         }
         if ev.click_count == 1 && !ev.modifiers.shift && self.gap_at(ev.position).is_some() {
@@ -5337,10 +5088,10 @@ impl Editor {
         } else {
             self.set_caret_at(pos, at_row_end, false);
         }
-        // A conflict passage took the press for its menu: the release must not select into it.
-        if self.clash_open_request.is_some() {
+        // On a phone a tap on a clash opens its sheet.
+        if self.phone && ev.click_count == 1 && self.open_clash_choices(cx) {
             self.selecting = None;
-            return cx.notify();
+            return;
         }
         // A click out of a `$x$` typed delimiters first makes it an equation.
         if self.core.equation_on_leave() {
@@ -6595,6 +6346,13 @@ impl EntityInputHandler for Editor {
         if text.is_empty()
             && let Some(t) = self.head_str()
             && self.stale_empty_ime_range(t, range.as_ref())
+        {
+            return;
+        }
+        // A keyboard's delete on a clash, where the field it sees is empty, is one Backspace.
+        if text.is_empty()
+            && self.core.clash_at_caret().is_some()
+            && self.clash_takes_delete(window, cx)
         {
             return;
         }

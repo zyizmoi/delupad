@@ -1,6 +1,6 @@
 # A note that changes while you are in it, and a clash in it
 
-Status: design, 24 December 2026. Nothing here is built. Pictures: [the mockup](../../design/mockup-sync-clash.html), frames 1 to 10. The file format and the merge are in [the sync protocol](sync-protocol.md), section 3, and do not change.
+Status: design, 24 December 2026. Slice 1 is built; slices 2 to 4 are not. Pictures: [the mockup](../../design/mockup-sync-clash.html), frames 1 to 10. The file format and the merge are in [the sync protocol](sync-protocol.md), section 3, and do not change.
 
 Two ideas carry all of it:
 
@@ -30,16 +30,20 @@ Two ideas carry all of it:
 
 ### 2.1 Where the caret may stand
 
-The caret stands **on** a clash, never in it. It is drawn as the keyboard focus ring round the whole clash (frame 2), and there is no text caret while it is there. Arrow keys step onto it and off again, one press each. ⇧ with an arrow selects it whole.
+The caret stands **on** a clash, never in it. It is drawn as the keyboard focus ring round the whole clash (frame 2), and there is no text caret while it is there. Arrow keys step onto it and off again, one press each. ⇧ with an arrow selects it whole. On a desktop, a click on the clash puts the ring on it, as on a picture; its label, or ↵, opens the choices.
 
 Neither version can be typed in. Settle first: ↵, then ↵ again keeps yours, and the caret is at the end of the kept words. Reasons:
 
 - The decision of 13 December already says the pair is not edited in place.
 - When one device types inside a version while the other settles the clash, the next merge used to write a clash inside a clash. It now writes one pair (sync-protocol.md §3), but that pair asks the settled question again, with both old versions on one side.
 
-When only one sentence differs, the merge puts the pair inside the paragraph. The **whole paragraph** is then the one thing: your paragraph reads through without a break, and under it stands only the sentence that differs (frame 3). Its other sentences cannot be typed in until the clash is settled. This is choice 1 for the owner.
+**Choose first** (decided by the owner, 24 December 2026). When only one sentence differs, the merge puts the pair inside the paragraph. The **whole paragraph** is then the one thing: your paragraph reads through without a break, and under it stands only the sentence that differs (frame 3). Its other sentences cannot be typed in until the clash is settled.
+
+**A marker with no partner is no clash.** Only a hand edit or another tool makes one. The paragraph it is in stays ordinary text, to type in as any other, and the marker is shown as the words it is in the file. The editor has no hidden text to hold it in, and something unseen that a key removes would be a riddle.
 
 ### 2.2 Every key at every place
+
+**Backspace never deletes the versions** (decided by the owner, 24 December 2026): the first press goes onto the clash, the next opens the choices.
 
 "Ring" means the caret goes onto the clash and nothing is removed. "Choices" is the menu, or the sheet on a phone.
 
@@ -61,6 +65,10 @@ In the open choices, Backspace and Delete do nothing. So Backspace held or press
 
 **Selections.** A selection cannot end inside a clash. Dragged or extended into it, it takes the whole clash and tints the whole clash. What is tinted is what goes, and nothing else. When a clash was in it, the message says "Both versions deleted · Undo", because they go on the other device too.
 
+**Copy.** A clash is copied as "Keep both" would write it: of a sentence clash, the shared sentences once and then each differing one, in the order of the file.
+
+**Before the labels know whose is whose** (slice 2), a clash with one version empty says "You deleted this paragraph." only where this device is known to be the one that did. Otherwise the line says "Deleted in this version".
+
 **The phone's keyboard.** The field offered to the keyboard is the caret's own line and ends at the clash. A "delete the 20 letters before" from the keyboard is cut off at the line's start; if there were none to delete, it is one Backspace. On the ring the field is empty. A tap on the clash opens the sheet and puts the keyboard away.
 
 **Other ways in.**
@@ -73,7 +81,8 @@ In the open choices, Backspace and Delete do nothing. So Backspace held or press
 | Turn into, colour, align, indent as a heading or list | Not offered with the ring. In a larger selection, the other blocks change and the clash stays |
 | Duplicate | Not offered. Two of one clash would each need settling |
 | Several carets | A caret beside a clash does what the table says. One on a clash is dropped once another types |
-| Find and Replace | Skips it, as today |
+| Find | Looks in the whole clash, both versions. A match puts the ring on it and scrolls to it, one match for each clash |
+| Replace | Leaves it alone and does not count it |
 | Vim: `x`, `dd`, `dw`, `J` | On the ring: choices. `dw` stops at it, `J` does nothing. Visual line mode selects it whole |
 | Pasted or typed marker text | Made harmless with a zero-width space, as today |
 | Export and sharing | As today: export keeps the markers, a note with a clash is not shared |
@@ -185,7 +194,10 @@ enum Part {
 - The writer puts `raw` back byte for byte.
 - It has no text of its own, so every rule for pictures applies: it is never split, joined or typed in.
 - `raw` is the only copy of the text. The versions are read into blocks when drawn, and kept with the drawn row as other rows are.
-- A lone marker with no partner becomes a block with nothing drawn. Backspace beside it removes the marker, which takes no words. A clash inside a clash is one block; its choices act on the outer pair, and the kept text is read again.
+- A lone marker with no partner is left as the words it is: no block is made of it. A clash inside a clash is one block; its choices act on the outer pair, and the kept text is read again.
+- A pair between two list items (the merge writes one when both sides changed an item) is a block between the items; it counts in a numbered list as your item would.
+- What walks a note's blocks reads the versions out of `raw`: links and pictures still follow a rename or move, and only a part where one changed is written again. Words are counted as before.
+- The XML form of a note (recovery copies, older libraries) holds the block as its bytes in one element.
 
 **Deleted:** in `core.rs` the token scan and its cache (`clash_cache`, `clash_maybe`), `in_clash_pair_block`, `inline_pair_ranges`, `clash_expand_range`, `clash_clamp_pos_dir`, `expand_over_inline_tokens` and their calls in about 20 edit paths; in `view.rs` the pair maps and `SentenceSeg`; in `render.rs` `clash_sentence_el` and `clash_token_plain_div`; the per-pair lists in `ClashInfo` that are looked up by position in the note.
 
@@ -282,7 +294,8 @@ Tests that must fail first, in `crates/delu-doc/tests/clash_block.rs`:
 - `backspace_in_another_sentence_never_removes_the_clash`
 - `no_key_leaves_half_a_clash`: random keys from the table at random places; after each, both versions are whole or both are gone, and gone only if a selection covered them
 - `a_clash_is_written_back_byte_for_byte`: paragraph, sentence, list item, heading, quote, table, property, empty version, two in one paragraph, marker stuck to a paragraph, CRLF
-- `no_marker_is_ever_drawn` in the app's render tests: caret before, on and after, each form, a lone marker
+- `no_marker_is_ever_drawn` in the app's render tests: caret before, on and after, each form
+- `a_lone_marker_is_ordinary_words`
 
 Tests that change, because they pin the deletion: in `clash_token_protection.rs`, `backspace_at_other_start_deletes_the_whole_pair`, `delete_forward_at_mine_end_deletes_the_whole_pair`, `backspace_right_after_an_open_token_deletes_the_whole_pair`, `multi_caret_backspace_deletes_the_whole_pair` and the stale-cache tests. `hot_path_alloc.rs` must not go up.
 

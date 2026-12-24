@@ -176,7 +176,7 @@ pub fn kind_icon(k: &BlockKind) -> &'static str {
         BlockKind::Image { .. } => "image",
         BlockKind::Table(_) => "table",
         BlockKind::Grid | BlockKind::Column { .. } => "columns-2",
-        BlockKind::Raw { .. } => "file-text",
+        BlockKind::Raw { .. } | BlockKind::Clash(_) => "file-text",
         BlockKind::SubPageList => "list-tree",
         BlockKind::Countdown(_) => "timer",
         BlockKind::File(_) => "paperclip",

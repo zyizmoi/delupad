@@ -1004,6 +1004,8 @@ pub enum BlockKind {
         tag: String,
         xml: String,
     },
+    /// Two versions a sync left, held whole: no words of its own, so the caret stands on it.
+    Clash(Box<crate::clash::Clash>),
 }
 
 impl BlockKind {
@@ -1326,6 +1328,12 @@ impl Document {
                     out.push_str(&words(&b.text));
                 }
                 walk(&b.children, words, out);
+                if let BlockKind::Clash(c) = &b.kind {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    out.push_str(&c.words(words));
+                }
                 if let BlockKind::Table(t) = &b.kind {
                     for row in &t.rows {
                         for cell in row {
@@ -1357,10 +1365,28 @@ impl Document {
         walk(&self.blocks, &mut f);
     }
 
+    /// [`for_each_block`](Self::for_each_block), and after a clash the blocks its versions read
+    /// as, each with the ordinal of the block of the page it is: what reads links, reminders and
+    /// files sees inside one.
+    fn for_each_read(&self, f: &mut dyn FnMut(usize, &Block)) {
+        let mut ord = 0;
+        self.for_each_block(|b| {
+            f(ord, b);
+            if let BlockKind::Clash(c) = &b.kind {
+                Document {
+                    blocks: c.blocks(),
+                    ..Default::default()
+                }
+                .for_each_read(&mut |_, inner| f(ord, inner));
+            }
+            ord += 1;
+        });
+    }
+
     /// Every link (`[text](url)`), in order, tables' cells included.
     pub fn links(&self) -> Vec<String> {
         let mut out = vec![];
-        self.for_each_block(|b| {
+        self.for_each_read(&mut |_, b| {
             out.extend(b.text.runs.iter().filter_map(|r| r.marks.link.clone()))
         });
         out
@@ -1387,6 +1413,13 @@ impl Document {
                     b.text = out;
                 }
                 walk(&mut b.children, f, changed);
+                if let BlockKind::Clash(c) = &mut b.kind {
+                    *changed |= c.edit(&mut |blocks| {
+                        let mut inner = false;
+                        walk(blocks, f, &mut inner);
+                        inner
+                    });
+                }
                 if let BlockKind::Table(t) = &mut b.kind {
                     for row in &mut t.rows {
                         for cell in row {
@@ -1404,7 +1437,7 @@ impl Document {
     /// The 日期提醒 in the document.
     pub fn reminders(&self) -> Vec<InlineReminder> {
         let mut out = vec![];
-        self.for_each_block(|b| {
+        self.for_each_read(&mut |_, b| {
             out.extend(
                 b.text
                     .runs
@@ -1420,10 +1453,7 @@ impl Document {
     /// `for_each_block` order and its text, for 反向引用.
     pub fn doc_links(&self) -> Vec<DocLink> {
         let mut out: Vec<DocLink> = vec![];
-        let mut ord = 0;
-        self.for_each_block(|b| {
-            let here = ord;
-            ord += 1;
+        self.for_each_read(&mut |here, b| {
             if !b.text.text.contains('\u{fffc}') {
                 return;
             }
@@ -1468,6 +1498,17 @@ impl Document {
                             walk(&mut cell.blocks, f)
                         }
                     }
+                    BlockKind::Clash(c) => {
+                        c.edit(&mut |blocks| {
+                            let mut changed = false;
+                            walk(blocks, &mut |s| {
+                                let new = f(s);
+                                changed |= new.is_some();
+                                new
+                            });
+                            changed
+                        });
+                    }
                     _ => {}
                 }
                 for r in &mut b.text.runs {
@@ -1499,7 +1540,7 @@ impl Document {
     /// Sources of the images and attachments (blocks and inline files).
     pub fn asset_sources(&self) -> Vec<String> {
         let mut out = vec![];
-        self.for_each_block(|b| {
+        self.for_each_read(&mut |_, b| {
             match &b.kind {
                 BlockKind::Image { src, .. } => out.push(src.clone()),
                 BlockKind::File(f) if f.src_kind == "path" => out.push(f.src.clone()),

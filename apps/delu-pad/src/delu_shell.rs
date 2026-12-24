@@ -3723,25 +3723,31 @@ impl crate::editor::view::Editor {
             .children(edited.map(|e| div().child(e)));
         let mut col = div().flex().flex_col().w_full().child(chips);
         if let Some(prop) = &property {
+            let block = self.property_clash().map(|(id, _)| id);
+            let ids: Vec<_> = block.into_iter().collect();
+            let ringed = block.is_some_and(|id| self.clash_ringed(id));
             // A property pair's other value draws here, in the properties
             // area, not at the fence (mockup-sync-clash frame 7, round-1
             // review M4).
             col = col.child(
                 div()
+                    .relative()
                     .mt(px(10.))
                     .pl(px(12.))
                     .border_l_2()
-                    .border_color(c(Token::Rule2))
+                    .border_color(c(if ringed { Token::Ink3 } else { Token::Rule2 }))
                     .flex()
                     .flex_col()
+                    .children(ringed.then(|| crate::editor::clash_ring("clash-ring", 7., 9.)))
                     .child(self.clash_label_el(
                         prop.ordinal,
-                        &prop.pair_ids,
+                        &ids,
                         if self.clash_info.is_proven(prop.ordinal) {
                             crate::editor::view::LabelWhich::Other
                         } else {
                             crate::editor::view::LabelWhich::VersionB
                         },
+                        ringed,
                         cx,
                     ))
                     .child(

@@ -1119,7 +1119,7 @@ fn markdown_other_lines_kept(seed: u64) {
     let doc = parse_file(&text, "t", None);
     let body = front_matter(text.trim_start_matches('\u{feff}')).1;
     let norm = body.replace("\r\n", "\n").replace('\r', "\n");
-    let Some((_, spans)) = blocks_with_lines(&norm) else {
+    let Some((_, spans)) = blocks_with_lines(&norm, false) else {
         panic!("seed {seed}: blocks without lines\n--- file\n{text}");
     };
     let typable: Vec<usize> = (0..spans.len())

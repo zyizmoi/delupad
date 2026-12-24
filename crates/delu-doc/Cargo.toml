@@ -45,6 +45,8 @@ sha1_smol.workspace = true# Front matter: a Markdown file's whole title is kept 
 sha2.workspace = true
 delu-md.workspace = true
 delu-annot.workspace = true
+# How a clash pair reads (`clash`): one set of rules, the merge's own.
+delu-sync.workspace = true
 # What a copy or export leaves behind is found in the CommonMark parse (`leaving`).
 pulldown-cmark.workspace = true
 # Only with `test-dir`.
@@ -63,7 +65,6 @@ js-sys = "0.3"
 # `test-state-root`: a workspace test run would give it to the `delu` command too, which must use the
 # folders it is told. The unit tests have it through `cfg(test)`.
 delu-doc = { path = ".", features = ["test-dir", "test-no-flush"] }
-delu-sync = { workspace = true }
 dhat = { version = "0.3", default-features = false }
 proptest.workspace = true
 

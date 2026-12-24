@@ -5,7 +5,6 @@ use super::core::{self, Pos, TITLE, Unit};
 use super::drag::{Flow, Shift};
 use super::text::{RichTextElement, SharedLayoutCache, TextSpec};
 use super::text_drag::HeldInk;
-use super::view::ClashGroup;
 use super::view::{BoundsMap, Editor, LabelWhich, Menu};
 use crate::design::motion;
 use crate::editor_theme::{self as theme, Theme, craft};
@@ -932,194 +931,7 @@ pub(super) fn raw_note(tag: &str) -> String {
     .to_string()
 }
 
-/// The debug name of a clash token line's raw XML, or `None` for other raw blocks.
-pub(crate) fn clash_token(xml: &str) -> Option<&'static str> {
-    match xml.trim() {
-        delu_sync::CLASH_OPEN => Some("clash-token-open"),
-        delu_sync::CLASH_ALSO => Some("clash-token-also"),
-        delu_sync::CLASH_CLOSE => Some("clash-token-close"),
-        _ => None,
-    }
-}
-
-/// A malformed clash token drawn as plain mono text (its pair registered
-/// nothing): visible so the breakage can be repaired by hand, with the
-/// mono ligatures off so the characters stay literal.
-fn clash_token_plain_div(xml: &str) -> AnyElement {
-    div()
-        .font_family(theme::MONO_FONT)
-        .font_features(FontFeatures(std::sync::Arc::new(vec![
-            ("calt".into(), 0),
-            ("liga".into(), 0),
-        ])))
-        .text_size(px(11.))
-        .line_height(px(20.))
-        .text_color(Theme::text_caption())
-        .child(xml.trim().to_string())
-        .into_any_element()
-}
-
-/// The byte-range slice of a rich text, runs re-based (adjacent equal marks
-/// merged). Ranges are token/sentence boundaries, always on char edges.
-fn slice_rich(text: &RichText, range: std::ops::Range<usize>) -> RichText {
-    let start = range.start.min(text.text.len());
-    let end = range.end.min(text.text.len()).max(start);
-    let mut runs: Vec<Run> = Vec::new();
-    let mut pos = 0usize;
-    for run in &text.runs {
-        let run_end = pos + run.len;
-        let lo = pos.max(start);
-        let hi = run_end.min(end);
-        if lo < hi {
-            let len = hi - lo;
-            match runs.last_mut() {
-                Some(last) if last.marks == run.marks => last.len += len,
-                _ => runs.push(Run {
-                    len,
-                    marks: run.marks.clone(),
-                }),
-            }
-        }
-        pos = run_end;
-    }
-    RichText {
-        text: text.text.get(start..end).unwrap_or_default().to_string(),
-        runs,
-    }
-}
-
-/// `a` followed by `b` as one rich text (seam runs merged).
-fn concat_rich(a: RichText, b: RichText) -> RichText {
-    let mut text = a.text;
-    text.push_str(&b.text);
-    let mut runs = a.runs;
-    for run in b.runs {
-        match runs.last_mut() {
-            Some(last) if last.marks == run.marks => last.len += run.len,
-            _ => runs.push(run),
-        }
-    }
-    RichText { text, runs }
-}
-
 impl R<'_> {
-    /// A sentence-level clash inside one paragraph (mockup-sync-clash
-    /// frame 3): this device's sentence stays in flow, the other sentence
-    /// steps out under its label behind the margin line, then the paragraph
-    /// carries on. While the caret is in the paragraph it renders whole
-    /// (tokens and all) so editing keeps the editor's single-layout hit
-    /// testing; the stepped-out segments paint under synthetic cache ids
-    /// and never join hit testing.
-    fn clash_sentence_el(
-        &self,
-        b: &Block,
-        env: Env,
-        cx: &mut Context<Editor>,
-    ) -> Option<AnyElement> {
-        let segs = self.ed.clash_sentence.get(&b.id)?;
-        if segs.is_empty() {
-            return None;
-        }
-        let sel = self.ed.core.sel;
-        if sel.head.block == b.id || sel.anchor.block == b.id {
-            return None;
-        }
-        let text = &b.text;
-        let spec = self.spec_for(b, env);
-        let ink2 = crate::delu_theme::color(crate::delu_theme::Token::Ink2);
-        let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
-        let mut col = div().flex().flex_col().w_full();
-        let mut cursor = 0usize;
-        let mut seg_no = 0u64;
-        let sanitize = |el: &mut RichTextElement, seg: u64| {
-            let seg_id = BlockId(b.id.0 | (1u64 << 63) | seg);
-            el.id = seg_id;
-            el.cache_id = Some(seg_id);
-            el.caret = None;
-            el.selection = None;
-            el.extra_selections.clear();
-            el.extra_carets.clear();
-            el.show_caret = false;
-            el.found.clear();
-            el.marks.clear();
-            el.hidden = None;
-            el.marked = None;
-        };
-        for seg in segs {
-            let mine_first = self.ed.clash_info.mine_first_at(seg.ordinal);
-            let (mine_r, other_r) = if mine_first {
-                (seg.first_range.clone(), seg.second_range.clone())
-            } else {
-                (seg.second_range.clone(), seg.first_range.clone())
-            };
-            let proven = self.ed.clash_info.is_proven(seg.ordinal);
-            if !proven {
-                col = col.child(self.ed.clash_label_el(
-                    seg.ordinal,
-                    &[b.id],
-                    LabelWhich::VersionA,
-                    cx,
-                ));
-            }
-            let lead = concat_rich(
-                slice_rich(text, cursor..seg.pair_range.start),
-                slice_rich(text, mine_r),
-            );
-            if !lead.text.is_empty() {
-                if cursor == 0 {
-                    col = col.child(self.text_el(b.id, &lead, spec.clone(), b.align, None, |_| {}));
-                } else {
-                    seg_no += 1;
-                    let mut el = self.text_el_inner(b.id, &lead, spec.clone(), b.align, None);
-                    sanitize(&mut el, seg_no);
-                    col = col.child(el);
-                }
-            }
-            let mut also = div()
-                .mt(px(8.))
-                .mb(px(8.))
-                .ml(px(18.))
-                .pl(px(14.))
-                .border_l_2()
-                .border_color(rule2)
-                .flex()
-                .flex_col()
-                .w_full()
-                .hover(|s| s.bg(Theme::fill_hover()))
-                .child(self.ed.clash_label_el(
-                    seg.ordinal,
-                    &[b.id],
-                    if proven {
-                        LabelWhich::Other
-                    } else {
-                        LabelWhich::VersionB
-                    },
-                    cx,
-                ));
-            let other_seg = slice_rich(text, other_r);
-            if !other_seg.text.is_empty() {
-                let mut dim = spec.clone();
-                dim.color = ink2;
-                seg_no += 1;
-                let mut el_b = self.text_el_inner(b.id, &other_seg, dim, b.align, None);
-                sanitize(&mut el_b, seg_no);
-                also = also.child(el_b);
-            }
-            col = col.child(also);
-            cursor = seg.pair_range.end;
-        }
-        if cursor < text.text.len() {
-            let tail = slice_rich(text, cursor..text.text.len());
-            if !tail.text.is_empty() {
-                seg_no += 1;
-                let mut el_c = self.text_el_inner(b.id, &tail, spec, b.align, None);
-                sanitize(&mut el_c, seg_no);
-                col = col.child(el_c);
-            }
-        }
-        Some(col.into_any_element())
-    }
-
     /// Delegates to [`Editor::spec_for_block`]: the page's decoration layer needs the same
     /// look without an `R`.
     fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
@@ -1407,112 +1219,6 @@ impl R<'_> {
         matches!(self.ed.core.doc.blocks.as_slice(), [only] if only.id == b.id && b.text.is_empty() && b.children.is_empty())
     }
 
-    /// One block-level clash pair as the editor shows it (mockup-sync-clash
-    /// frame 1): this device's blocks as ordinary prose, the other version
-    /// below behind a 2px margin line in dimmer ink under its label. The
-    /// canonical first/second segments swap when this device sorts second
-    /// (round-1 review B1). A property pair draws nothing here: its other
-    /// value shows in the header properties area (M4). `open_ix`/`group`
-    /// index into `list`.
-    fn clash_group_el(
-        &self,
-        list: &[Block],
-        open_ix: usize,
-        group: &ClashGroup,
-        env: Env,
-        cx: &mut Context<Editor>,
-    ) -> AnyElement {
-        let Some(also_ix) = group.also_ix else {
-            return div().into_any_element();
-        };
-        let sub = &list[open_ix..=group.close_ix];
-        let local_gaps: std::collections::HashMap<usize, f32> =
-            visible_with_gaps(sub, env).into_iter().collect();
-        let close_local = group.close_ix - open_ix;
-        let also_local = also_ix - open_ix;
-        let mine_first = self.ed.clash_info.mine_first_at(group.ordinal);
-        let (mine_range, other_range) = if mine_first {
-            (1..also_local, (also_local + 1)..close_local)
-        } else {
-            ((also_local + 1)..close_local, 1..also_local)
-        };
-        let ink2 = crate::delu_theme::color(crate::delu_theme::Token::Ink2);
-        let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
-        let pair_ids: Vec<BlockId> = sub.iter().map(|b| b.id).collect();
-        let proven = self.ed.clash_info.is_proven(group.ordinal);
-        let mut col = div().flex().flex_col().w_full();
-        if !proven {
-            col = col.child(self.ed.clash_label_el(
-                group.ordinal,
-                &pair_ids,
-                LabelWhich::VersionA,
-                cx,
-            ));
-        }
-        for (n, local) in mine_range.enumerate() {
-            let Some(gap) = local_gaps.get(&local).copied() else {
-                continue;
-            };
-            // The wrapper/row already carries the pair's own gap; the first
-            // mine block adds none (round-1 review M1: no extra space above).
-            col = col.child(
-                div()
-                    .mt(px(if n == 0 { 0. } else { gap }))
-                    .child(self.block(
-                        &sub[local],
-                        list,
-                        open_ix + local,
-                        Env { root: false, ..env },
-                        cx,
-                    )),
-            );
-        }
-        let mut also = div()
-            .mt(px(12.))
-            .pl(px(16.))
-            .border_l_2()
-            .border_color(rule2)
-            .flex()
-            .flex_col()
-            .w_full()
-            .hover(|s| s.bg(Theme::fill_hover()))
-            .child(self.ed.clash_label_el(
-                group.ordinal,
-                &pair_ids,
-                if proven {
-                    LabelWhich::Other
-                } else {
-                    LabelWhich::VersionB
-                },
-                cx,
-            ));
-        for (n, local) in other_range.enumerate() {
-            let Some(gap) = local_gaps.get(&local).copied() else {
-                continue;
-            };
-            let j = open_ix + local;
-            let dim = Env {
-                color: Some(ink2),
-                root: false,
-                ..env
-            };
-            // A lone list item shows as plain dimmed text (frame 7: aligned
-            // with the words, no marker of its own).
-            let rendered = match &sub[local].kind {
-                BlockKind::Bullet | BlockKind::Todo { .. } | BlockKind::Ordered { .. }
-                    if sub[local].children.is_empty() =>
-                {
-                    let mut plain = sub[local].clone();
-                    plain.kind = BlockKind::Text;
-                    self.block(&plain, list, j, dim, cx)
-                }
-                _ => self.block(&sub[local], list, j, dim, cx),
-            };
-            also = also.child(div().mt(px(if n == 0 { 0. } else { gap })).child(rendered));
-        }
-        col.child(also).into_any_element()
-    }
-
     /// A column of sibling blocks with collapsed margins and heading folding.
     pub fn blocks(&self, list: &[Block], env: Env, cx: &mut Context<Editor>) -> Div {
         let mut col = div().flex().flex_col().w_full();
@@ -1524,35 +1230,10 @@ impl R<'_> {
             .map(|p| Flow::In(p.id));
         let mut slot = flow.and_then(|f| self.ed.drag_slot_at(f));
         let visible = visible_with_gaps(list, env);
-        let vi_of: std::collections::HashMap<usize, usize> = visible
-            .iter()
-            .enumerate()
-            .map(|(vi, (j, _))| (*j, vi))
-            .collect();
-        let mut vi = 0;
-        while vi < visible.len() {
-            let (i, gap) = visible[vi];
+        for (i, gap) in visible {
             if slot.is_some_and(|at| at <= i) {
                 slot = None;
                 col = col.child(self.ed.slot_el());
-            }
-            // A clash pair draws as one composite (mockup-sync-clash frame 1):
-            // mine as prose, the other under its label; tokens hidden.
-            if let Some(group) = self.ed.clash_open.get(&list[i].id).copied()
-                && let Some(close_vi) = vi_of.get(&group.close_ix).copied()
-            {
-                let el = div()
-                    .mt(px(gap))
-                    .when_some(self.ed.mark_fill(list[i].id), |d, fill| {
-                        d.rounded(px(3.)).bg(fill)
-                    })
-                    .child(self.clash_group_el(list, i, &group, env, cx));
-                col = col.child(Shift::wrap(
-                    el,
-                    flow.and_then(|f| self.ed.drawn_shift(f, i, list[i].id)),
-                ));
-                vi = close_vi + 1;
-                continue;
             }
             // Nested rows are drawn here rather than by `render_item`, so the
             // 版本历史 tint has to be applied on this wrapper.
@@ -1566,7 +1247,6 @@ impl R<'_> {
                 el,
                 flow.and_then(|f| self.ed.drawn_shift(f, i, list[i].id)),
             ));
-            vi += 1;
         }
         if slot.is_some() {
             col = col.child(self.ed.slot_el());
@@ -1781,11 +1461,7 @@ impl R<'_> {
             BlockKind::Table(t) => self.table(b, t, env.root, env.width, env.row_shift, cx),
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
-            // Clash tokens of a registered pair are hidden (composites in
-            // `blocks`/the row renderer draw them); a token reaching here is
-            // malformed — show it as plain text so the breakage is visible
-            // and repairable (round-1 review H1).
-            BlockKind::Raw { xml, .. } if clash_token(xml).is_some() => clash_token_plain_div(xml),
+            BlockKind::Clash(c) => self.clash_el(b.id, c, env, cx),
             BlockKind::Raw { tag, .. } => div()
                 .px(px(12.))
                 .py(px(8.))
@@ -1809,7 +1485,10 @@ impl R<'_> {
             && !b.kind.is_container()
             && !matches!(
                 b.kind,
-                BlockKind::Table(_) | BlockKind::Image { .. } | BlockKind::File(_)
+                BlockKind::Table(_)
+                    | BlockKind::Image { .. }
+                    | BlockKind::File(_)
+                    | BlockKind::Clash(_)
             )
             && self.ed.core.sel.is_collapsed()
             && self.ed.core.sel.head.block == b.id
@@ -1991,12 +1670,6 @@ impl R<'_> {
         }
 
         let spec = self.spec_for(b, env);
-        if let Some(el) = self.clash_sentence_el(b, env, cx) {
-            return div()
-                .child(el)
-                .child(self.children_of(b, env, cx))
-                .into_any_element();
-        }
         let placeholder = match b.kind {
             // Table cells never show the hint (only the caret does).
             BlockKind::Text
@@ -3262,11 +2935,6 @@ impl Editor {
                 let Some(b) = list.get(bi) else {
                     return div().into_any_element();
                 };
-                // Clash pair rows past the open token draw nothing: the open
-                // row composites the whole pair (mockup-sync-clash frame 1).
-                if self.clash_member.contains_key(&b.id) && !self.clash_open.contains_key(&b.id) {
-                    return div().into_any_element();
-                }
                 let depth = outer.len();
                 // The animated re-wrap: every visible row carries its height change, so the rows
                 // after a paragraph that re-wrapped glide by it (reflow_anim).
@@ -3295,10 +2963,7 @@ impl Editor {
                     row_shift,
                     ..TOP
                 };
-                let inner = match self.clash_open.get(&b.id).copied() {
-                    Some(group) => r.clash_group_el(list, bi, &group, env_row, cx),
-                    None => r.block(b, list, bi, env_row, cx),
-                };
+                let inner = r.block(b, list, bi, env_row, cx);
                 let row = div()
                     .relative()
                     // Its words and presses are the note tree's (a11y.rs).
@@ -4341,10 +4006,7 @@ impl Render for Editor {
         self.caption_editing = (!self.read_only).then_some(editing).flatten();
         self.phone = f32::from(crate::window_frame::content(window).size.width)
             < crate::delu_mobile::size_class::PHONE_MAX;
-        self.refresh_clash_pairs();
-        if let Some((ordinal, first)) = self.clash_open_request.take() {
-            self.toggle_clash_menu(ordinal, first, cx);
-        }
+        self.refresh_clashes();
         let el = self.render_editor(window, cx).into_any_element();
         // Label bounds are rebuilt during this frame's paint (below); clear
         // last frame's after the overlays read them for anchoring, so a
@@ -4699,7 +4361,7 @@ impl R<'_> {
             BlockKind::Table(t) => self.table(b, t, env.root, env.width, env.row_shift, cx),
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
-            BlockKind::Raw { xml, .. } if clash_token(xml).is_some() => clash_token_plain_div(xml),
+            BlockKind::Clash(c) => self.clash_el(b.id, c, env, cx),
             BlockKind::Raw { tag, .. } => div()
                 .px(px(12.))
                 .py(px(8.))
@@ -4723,7 +4385,10 @@ impl R<'_> {
             && !b.kind.is_container()
             && !matches!(
                 b.kind,
-                BlockKind::Table(_) | BlockKind::Image { .. } | BlockKind::File(_)
+                BlockKind::Table(_)
+                    | BlockKind::Image { .. }
+                    | BlockKind::File(_)
+                    | BlockKind::Clash(_)
             )
             && self.ed.core.sel.is_collapsed()
             && self.ed.core.sel.head.block == b.id
@@ -4819,12 +4484,6 @@ impl R<'_> {
 impl R<'_> {
     fn text_block_feishu(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> AnyElement {
         let spec = self.spec_for(b, env);
-        if let Some(el) = self.clash_sentence_el(b, env, cx) {
-            return div()
-                .child(el)
-                .child(self.children_of(b, env, cx))
-                .into_any_element();
-        }
         let placeholder = match b.kind {
             // Table cells never show the hint (only the caret does).
             BlockKind::Text

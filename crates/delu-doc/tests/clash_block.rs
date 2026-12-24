@@ -1,0 +1,475 @@
+//! A clash is one thing in the editor (docs/spec/sync-clash-and-caret.md, slice 1): no key takes
+//! a version, no half of a clash can be reached, and the file keeps its bytes.
+//!
+//! The clash notes are what the merge writes, so a change of its forms shows here.
+use delu_doc::editor::core::{Core, Pos, Selection};
+use delu_doc::markdown::{parse_file, write_file};
+use delu_doc::store::Store;
+use proptest::prelude::*;
+
+/// Opens `src` in a throwaway library, applies `edit`, saves and returns the bytes on disk.
+fn edited(src: &str, edit: &dyn Fn(&mut Core)) -> String {
+    let dir = delu_doc::test_dir::test_dir("delu-clash-block");
+    std::fs::write(dir.join("Note.md"), src).unwrap();
+    let mut store = Store::open_at(dir.clone()).unwrap();
+    let id = store
+        .list()
+        .into_iter()
+        .find(|e| e.meta.rel == "Note.md")
+        .unwrap()
+        .id;
+    let doc = store.load_for_edit(&id, false).unwrap();
+    let mut core = Core::new(doc);
+    edit(&mut core);
+    let saved = store.save_editor(&id, &core.doc.clone());
+    let rel = store
+        .list()
+        .into_iter()
+        .find(|e| e.id == id)
+        .map(|e| e.meta.rel)
+        .unwrap_or_default();
+    let out = std::fs::read_to_string(dir.join(rel)).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(saved.is_ok(), "save failed: {saved:?}\n{out}");
+    out
+}
+
+fn merged(base: &str, ours: &str, theirs: &str) -> String {
+    let out = delu_sync::merge_markdown(base, ours, theirs, ("laptop", "phone")).text;
+    assert!(out.contains("<!-- delu-clash -->"), "no clash: {out:?}");
+    out
+}
+
+/// `Intro.`, one changed paragraph, `End.`, as each side left it.
+fn around(base: &str, ours: &str, theirs: &str) -> String {
+    let note = |middle: &str| {
+        if middle.is_empty() {
+            "Intro.\n\nEnd.\n".to_string()
+        } else {
+            format!("Intro.\n\n{middle}\n\nEnd.\n")
+        }
+    };
+    merged(&note(base), &note(ours), &note(theirs))
+}
+
+fn paragraph() -> String {
+    around(
+        "We packed the old maps into the side pocket.",
+        "We folded the paper maps into the side pocket.",
+        "I left every letter inside the bag by the door.",
+    )
+}
+
+fn sentence() -> String {
+    around(
+        "One stays put. The second one is here. Three stays put.",
+        "One stays put. The second one is mine now. Three stays put.",
+        "One stays put. The second one is theirs now. Three stays put.",
+    )
+}
+
+/// Every form the merge writes, and one it used to: (name, note, blocks at the top level).
+fn forms() -> Vec<(&'static str, String, usize)> {
+    let list = merged(
+        "- first\n- walk the bank path\n- last\n\nEnd.\n",
+        "- first\n- walk it before the fog lifts\n- last\n\nEnd.\n",
+        "- first\n- never go that way at all\n- last\n\nEnd.\n",
+    );
+    let property = merged(
+        "---\nmood: flat\n---\n\nEnd.\n",
+        "---\nmood: calm\n---\n\nEnd.\n",
+        "---\nmood: bright\n---\n\nEnd.\n",
+    );
+    let two = around(
+        "Red is here. Blue is here. Green is here.",
+        "Red is mine. Blue is here. Green is mine.",
+        "Red is theirs. Blue is here. Green is theirs.",
+    );
+    vec![
+        ("paragraph", paragraph(), 3),
+        ("sentence", sentence(), 3),
+        ("list item", list, 4),
+        (
+            "heading",
+            around("## Ferry times", "## Boats at dawn", "## Trains after noon"),
+            3,
+        ),
+        (
+            "quote",
+            around(
+                "> the water was high",
+                "> the river ran brown all week",
+                "> nothing crossed until spring",
+            ),
+            3,
+        ),
+        (
+            "table",
+            around(
+                "| Day | Ferry |\n| --- | --- |\n| Monday | noon |",
+                "| Day | Ferry |\n| --- | --- |\n| Monday | dusk |",
+                "| Day | Ferry |\n| --- | --- |\n| Monday | dawn |",
+            ),
+            3,
+        ),
+        ("property", property, 2),
+        (
+            "empty version",
+            around(
+                "We talked about the maps we had folded away.",
+                "",
+                "We talked about the letters we had folded away.",
+            ),
+            3,
+        ),
+        ("two in one paragraph", two, 3),
+        (
+            "stuck to a paragraph",
+            "Intro.\n\nSome words.<!-- delu-clash -->\nMine.\n<!-- delu-clash-also -->\nTheirs.\n<!-- /delu-clash -->\n\nEnd.\n"
+                .to_string(),
+            3,
+        ),
+        ("crlf", paragraph().replace('\n', "\r\n"), 3),
+    ]
+}
+
+/// The bytes of the note's clash, from its first mark to its last.
+fn pair_bytes(src: &str) -> &str {
+    let from = src.find("<!-- delu-clash -->").expect("a clash");
+    let close = "<!-- /delu-clash -->";
+    let to = src.rfind(close).expect("a close mark") + close.len();
+    &src[from..to]
+}
+
+/// The top-level block that is neither words nor anything else a caret types in.
+fn clash_id(core: &Core) -> delu_doc::model::BlockId {
+    core.doc
+        .blocks
+        .iter()
+        .find(|b| !b.kind.has_text() && !b.kind.is_container())
+        .expect("the clash is one block")
+        .id
+}
+
+fn id_of(core: &Core, words: &str) -> delu_doc::model::BlockId {
+    core.doc
+        .blocks
+        .iter()
+        .find(|b| b.text.text == words)
+        .unwrap_or_else(|| panic!("no block {words:?}"))
+        .id
+}
+
+fn on_the_clash(core: &Core) -> bool {
+    core.sel.is_collapsed() && core.sel.head.block == clash_id(core)
+}
+
+#[test]
+fn backspace_after_a_clash_keeps_both_versions() {
+    for src in [paragraph(), sentence()] {
+        for times in [1, 50] {
+            let out = edited(&src, &|c| {
+                c.sel = Selection::caret(Pos::new(id_of(c, "End."), 0));
+                for _ in 0..times {
+                    c.backspace();
+                }
+                assert!(on_the_clash(c), "the caret stands on the clash");
+            });
+            assert_eq!(out, src, "Backspace x{times} after it");
+
+            let out = edited(&src, &|c| {
+                let id = id_of(c, "Intro.");
+                c.sel = Selection::caret(Pos::new(id, "Intro.".len()));
+                for _ in 0..times {
+                    c.delete_forward();
+                }
+                assert!(
+                    on_the_clash(c),
+                    "the caret stands on the clash after Delete"
+                );
+            });
+            assert_eq!(out, src, "Delete x{times} before it");
+        }
+    }
+}
+
+#[test]
+fn backspace_on_an_empty_line_under_a_clash_removes_only_the_line() {
+    let src = paragraph();
+    let gapped = src.replace("\n\nEnd.", "\n\n&nbsp;\n\nEnd.");
+    let out = edited(&gapped, &|c| {
+        let empty = c
+            .doc
+            .blocks
+            .iter()
+            .find(|b| b.kind.has_text() && b.text.is_empty())
+            .expect("the empty line")
+            .id;
+        c.sel = Selection::caret(Pos::new(empty, 0));
+        c.backspace();
+        assert!(
+            on_the_clash(c),
+            "the line goes and the caret stands on the clash"
+        );
+    });
+    assert_eq!(out, src);
+
+    // Delete on the empty line before it: the line goes, the caret on the clash.
+    let gapped = src.replace("Intro.\n\n", "Intro.\n\n&nbsp;\n\n");
+    let out = edited(&gapped, &|c| {
+        let empty = c
+            .doc
+            .blocks
+            .iter()
+            .find(|b| b.kind.has_text() && b.text.is_empty())
+            .expect("the empty line")
+            .id;
+        c.sel = Selection::caret(Pos::new(empty, 0));
+        c.delete_forward();
+        assert!(on_the_clash(c));
+    });
+    assert_eq!(out, src);
+
+    // Delete on the empty line under it: the line goes, the caret to the line below.
+    let gapped = src.replace("\n\nEnd.", "\n\n&nbsp;\n\nEnd.");
+    let out = edited(&gapped, &|c| {
+        let empty = c
+            .doc
+            .blocks
+            .iter()
+            .find(|b| b.kind.has_text() && b.text.is_empty())
+            .expect("the empty line")
+            .id;
+        c.sel = Selection::caret(Pos::new(empty, 0));
+        c.delete_forward();
+        assert_eq!(c.sel.head, Pos::new(id_of(c, "End."), 0));
+    });
+    assert_eq!(out, src);
+}
+
+#[test]
+fn word_and_line_delete_stop_at_a_clash() {
+    let src = paragraph();
+    let out = edited(&src, &|c| {
+        c.sel = Selection::caret(Pos::new(id_of(c, "End."), 0));
+        c.delete_word_back();
+        assert!(on_the_clash(c));
+        c.delete_word_back();
+        c.delete_to_start();
+        c.delete_forward();
+        c.delete_lines();
+        c.delete_selection();
+        assert!(on_the_clash(c), "no delete leaves the ring");
+    });
+    assert_eq!(out, src);
+}
+
+#[test]
+fn backspace_in_another_sentence_never_removes_the_clash() {
+    let src = sentence();
+    let out = edited(&src, &|c| {
+        // The paragraph is one thing: a caret put anywhere in it stands on the whole of it.
+        let id = c.doc.blocks[1].id;
+        let end = c.doc.blocks[1].text.len();
+        c.sel = Selection::caret(Pos::new(id, end));
+        c.backspace();
+        c.backspace();
+    });
+    assert_eq!(out, src);
+}
+
+#[test]
+fn a_clash_is_written_back_byte_for_byte() {
+    for (name, src, blocks) in forms() {
+        let eol = if src.contains("\r\n") { "\r\n" } else { "\n" };
+        let out = edited(&src, &|c| {
+            assert_eq!(c.doc.blocks.len(), blocks, "{name}: {:#?}", c.doc.blocks);
+            assert!(
+                c.doc
+                    .blocks
+                    .iter()
+                    .all(|b| !b.text.text.contains("delu-clash")),
+                "{name}: a mark is in a line of words"
+            );
+            // An edit after it, so that the file is written again.
+            let id = id_of(c, "End.");
+            c.sel = Selection::caret(Pos::new(id, "End.".len()));
+            c.insert_text(" More.");
+        });
+        assert_eq!(
+            out,
+            src.replace(&format!("End.{eol}"), &format!("End. More.{eol}")),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn vim_deletes_on_a_clash_open_its_choices() {
+    use delu_doc::editor::vim::{VimKey, VimState, VimViewCmd};
+    let src = paragraph();
+    for keys in ["x", "X", "D", "C", "S", "dd", "cc", "3dd", "3x"] {
+        let out = edited(&src, &|c| {
+            c.sel = Selection::caret(Pos::new(clash_id(c), 0));
+            let mut vim = VimState::default();
+            let mut last = None;
+            for ch in keys.chars() {
+                last = Some(vim.handle_key(c, VimKey::char(ch)));
+            }
+            let last = last.expect("a key was pressed");
+            assert_eq!(last.view_cmd, Some(VimViewCmd::ClashChoices), "{keys}");
+            assert!(on_the_clash(c), "{keys} leaves the caret on the clash");
+        });
+        assert_eq!(out, src, "{keys} takes nothing");
+    }
+}
+
+#[test]
+fn a_lone_marker_is_ordinary_words() {
+    // Only a hand edit makes one. It is shown, and typed around, like any words.
+    let src =
+        "Intro.\n\nSome words <!-- delu-clash --> and more.\n\n<!-- delu-clash-also -->\n\nEnd.\n";
+    let out = edited(src, &|c| {
+        assert!(
+            c.doc.blocks.iter().all(|b| b.kind.has_text()),
+            "{:#?}",
+            c.doc.blocks
+        );
+        let id = id_of(c, "End.");
+        c.sel = Selection::caret(Pos::new(id, "End.".len()));
+        c.insert_text(" More.");
+    });
+    assert_eq!(out, src.replace("End.", "End. More."));
+}
+
+#[test]
+fn a_pair_without_a_divider_is_ordinary_words() {
+    // A hand edit took the divider out: no choice may act on it, so it stays words.
+    let src = "Intro.\n\n<!-- delu-clash -->\n\nMine.\n\nOther.\n\n<!-- /delu-clash -->\n\nEnd.\n";
+    let out = edited(src, &|c| {
+        assert_eq!(c.clash_count(), 0);
+        id_of(c, "Mine.");
+        id_of(c, "Other.");
+    });
+    assert_eq!(out, src);
+}
+
+#[test]
+fn copy_carries_both_versions_and_no_mark() {
+    let doc = parse_file(&sentence(), "", None);
+    let mut core = Core::new(doc);
+    let (a, b) = (id_of(&core, "Intro."), id_of(&core, "End."));
+    core.sel = Selection {
+        anchor: Pos::new(a, 0),
+        head: Pos::new(b, 4),
+    };
+    let (text, blocks) = core.copied().expect("a selection");
+    assert!(!text.contains("delu-clash"), "{text:?}");
+    for words in [
+        "One stays put.",
+        "mine now.",
+        "theirs now.",
+        "Three stays put.",
+    ] {
+        assert_eq!(text.matches(words).count(), 1, "{words}: {text:?}");
+    }
+    assert!(
+        blocks.iter().all(|b| b.kind.has_text()),
+        "a paste gets words, not a clash: {blocks:#?}"
+    );
+}
+
+/// What a key does, as the editor gives it to the core.
+#[derive(Debug, Clone, Copy)]
+enum Key {
+    Backspace,
+    Delete,
+    WordBack,
+    LineStart,
+    Letter,
+    Enter,
+    DeleteLines,
+    Indent,
+    Outdent,
+    MoveUp,
+    MoveDown,
+    Undo,
+    DeleteSelection,
+}
+
+fn key() -> impl Strategy<Value = Key> {
+    prop_oneof![
+        Just(Key::Backspace),
+        Just(Key::Delete),
+        Just(Key::WordBack),
+        Just(Key::LineStart),
+        Just(Key::Letter),
+        Just(Key::Enter),
+        Just(Key::DeleteLines),
+        Just(Key::Indent),
+        Just(Key::Outdent),
+        Just(Key::MoveUp),
+        Just(Key::MoveDown),
+        Just(Key::Undo),
+        Just(Key::DeleteSelection),
+    ]
+}
+
+/// (which block, how far into it) for each end of the selection; the same twice for a caret.
+type Place = (prop::sample::Index, prop::sample::Index);
+
+fn pos(core: &Core, (block, at): Place) -> Pos {
+    let units = core.units();
+    let unit = units[1 + block.index(units.len() - 1)];
+    let text = core.text_of(unit.id).map_or("", |t| t.text.as_str());
+    let mut at = at.index(text.len() + 1);
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    Pos::new(unit.id, at)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn no_key_leaves_half_a_clash(
+        form in 0usize..2,
+        keys in prop::collection::vec((key(), any::<Place>(), prop::option::weighted(0.3, any::<Place>())), 1..24),
+    ) {
+        let src = [paragraph(), sentence()][form].clone();
+        let whole = pair_bytes(&src).to_string();
+        let mut core = Core::new(parse_file(&src, "Note", None));
+        for (key, at, to) in keys {
+            let before = write_file(&core.doc, "", None);
+            let head = pos(&core, at);
+            core.sel = Selection {
+                anchor: to.map_or(head, |to| pos(&core, to)),
+                head,
+            };
+            let selected = !core.sel.is_collapsed();
+            match key {
+                Key::Backspace => core.backspace(),
+                Key::Delete => core.delete_forward(),
+                Key::WordBack => core.delete_word_back(),
+                Key::LineStart => core.delete_to_start(),
+                Key::Letter => core.insert_text("x"),
+                Key::Enter => core.enter(),
+                Key::DeleteLines => { core.delete_lines(); }
+                Key::Indent => { core.indent(); }
+                Key::Outdent => { core.outdent(); }
+                Key::MoveUp => { core.move_lines(false); }
+                Key::MoveDown => { core.move_lines(true); }
+                Key::Undo => { core.undo(); }
+                Key::DeleteSelection => core.delete_selection(),
+            }
+            let after = write_file(&core.doc, "", None);
+            let kept = after.matches(whole.as_str()).count();
+            let marks = after.matches("delu-clash").count();
+            prop_assert_eq!(marks, kept * whole.matches("delu-clash").count(), "half of it after {:?}: {}", key, after);
+            if before.contains(whole.as_str()) && kept == 0 {
+                prop_assert!(selected, "{:?} took it with nothing selected:\n{}\n---\n{}", key, before, after);
+            }
+        }
+    }
+}

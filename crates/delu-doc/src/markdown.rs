@@ -856,14 +856,7 @@ impl Writer<'_> {
                 .map(|t| format!("- {}", escape(&crate::model::display_title(t))))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            BlockKind::Raw { xml, .. }
-                if matches!(
-                    xml.trim(),
-                    "<!-- delu-clash -->" | "<!-- delu-clash-also -->" | "<!-- /delu-clash -->"
-                ) =>
-            {
-                xml.trim().to_string()
-            }
+            BlockKind::Clash(c) => c.raw().to_string(),
             BlockKind::Raw { xml, .. } => match crate::docxml::raw_summary(xml) {
                 // written as a link in the text is (a bare address when it is its own words)
                 (text, Some(link)) if crate::paste::link_ok(&link) => {
@@ -1642,6 +1635,9 @@ fn walk_words(blocks: &mut [Block], f: &mut dyn FnMut(&str) -> Option<String>) -
     let mut changed = false;
     for b in blocks.iter_mut() {
         changed |= walk_words(&mut b.children, f);
+        if let BlockKind::Clash(c) = &mut b.kind {
+            changed |= c.edit(&mut |blocks| walk_words(blocks, f));
+        }
         if let BlockKind::Table(t) = &mut b.kind {
             for cell in t.rows.iter_mut().flatten() {
                 changed |= walk_words(&mut cell.blocks, f);
@@ -1685,6 +1681,9 @@ pub fn wiki_embeds(blocks: &[Block]) -> Vec<String> {
                 for cell in t.rows.iter().flatten() {
                     walk(&cell.blocks, out);
                 }
+            }
+            if let BlockKind::Clash(c) = &b.kind {
+                walk(&c.blocks(), out);
             }
             if matches!(b.kind, BlockKind::Code { .. }) || !b.text.text.contains("![[") {
                 continue;
@@ -1761,6 +1760,9 @@ pub fn retarget_wiki(blocks: &mut [Block], to: &mut dyn FnMut(&str) -> Option<St
     let mut changed = false;
     for b in blocks.iter_mut() {
         changed |= retarget_wiki(&mut b.children, to);
+        if let BlockKind::Clash(c) = &mut b.kind {
+            changed |= c.edit(&mut |blocks| retarget_wiki(blocks, to));
+        }
         if let BlockKind::Table(t) = &mut b.kind {
             for cell in t.rows.iter_mut().flatten() {
                 changed |= retarget_wiki(&mut cell.blocks, to);
@@ -2040,6 +2042,7 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
         crate::paste::Off {
             file: true,
             alt: true,
+            props: layout.front_matter_text().is_some(),
             ..Default::default()
         },
     );
@@ -2478,12 +2481,16 @@ pub(crate) fn write_file_with_layout(
 
 /// A file body's blocks (`norm`: its line breaks all `\n`) and the lines each came from, an
 /// `^id` line's going to the block it names.
-pub(crate) fn blocks_with_lines(norm: &str) -> Option<(Vec<Block>, Vec<(usize, usize)>)> {
+pub(crate) fn blocks_with_lines(
+    norm: &str,
+    props: bool,
+) -> Option<(Vec<Block>, Vec<(usize, usize)>)> {
     let (mut blocks, mut spans) = crate::paste::markdown_to_blocks_with_lines(
         norm,
         crate::paste::Off {
             file: true,
             alt: true,
+            props,
             ..Default::default()
         },
     );
@@ -2568,7 +2575,7 @@ fn preserve(
             .filter(|e| !e.is_empty())
             .unwrap_or(default_eol)
     };
-    let Some((mut blocks, spans)) = blocks_with_lines(&norm) else {
+    let Some((mut blocks, spans)) = blocks_with_lines(&norm, layout.front_matter.is_some()) else {
         return joined(pieces);
     };
     // As written, before the sources resolve and `![[…]]` embeds are found (as absolute paths):
@@ -3217,6 +3224,9 @@ fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
         crate::paste::Off {
             file: true,
             alt: true,
+            // Only the body is here: a property's clash at its head is read as one, which is
+            // written back as the same bytes either way.
+            props: true,
             ..Default::default()
         },
     );

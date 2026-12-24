@@ -9,6 +9,7 @@ pub mod app_dirs;
 pub mod app_url;
 pub mod block_ref;
 pub mod changes;
+pub mod clash;
 pub mod clip_html;
 pub mod data_images;
 pub mod diff;
