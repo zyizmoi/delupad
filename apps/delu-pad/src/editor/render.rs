@@ -3311,9 +3311,11 @@ impl Editor {
         // phone: the slash menu is a list docked above the keyboard; the caret line stays above it
         let dock = px(self.phone_slash_dock());
         // 打字机模式: a caret (not a selection, nor a word being composed) keeps
-        // its line in the middle; a line taller than the page reveals as usual.
+        // its line in the middle; a line taller than the page reveals as usual, and so does one
+        // on a page with no room for a line either side of it.
         let tw = matches!(req, Reveal::Caret)
             && self.typewriter_on()
+            && spare >= line * 2.
             && t.size.height <= view.size.height - margin * 2.;
         let d = match req {
             Reveal::Caret if tw => {
