@@ -4,7 +4,7 @@
 //! Card::new("prefs").child(row).child(Separator::new()).child(row)
 //! ```
 
-use super::base::{element, label, under};
+use super::base::{element, icon, label, under};
 use super::{color, geo, shadow};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -91,6 +91,8 @@ pub struct Item {
     title_selector: Option<&'static str>,
     description: Option<SharedString>,
     description_key_hints: bool,
+    warning: bool,
+    code: Option<SharedString>,
     disabled: bool,
     stacked: bool,
     actions: Vec<AnyElement>,
@@ -113,6 +115,8 @@ impl Item {
             title_selector: None,
             description: None,
             description_key_hints: false,
+            warning: false,
+            code: None,
             disabled: false,
             stacked: false,
             actions: vec![],
@@ -133,6 +137,18 @@ impl Item {
     pub fn description_with_key_hints(mut self, s: Option<impl Into<SharedString>>) -> Self {
         self.description = s.map(Into::into);
         self.description_key_hints = true;
+        self
+    }
+
+    /// Something needs the person: the title is bold, after a warning sign.
+    pub fn warning(mut self, on: bool) -> Self {
+        self.warning = on;
+        self
+    }
+
+    /// A code to read out or compare, in the fixed-width face under the description.
+    pub fn code(mut self, s: Option<impl Into<SharedString>>) -> Self {
+        self.code = s.map(Into::into);
         self
     }
 
@@ -159,6 +175,8 @@ impl RenderOnce for Item {
             title_selector,
             description,
             description_key_hints,
+            warning,
+            code,
             disabled,
             stacked,
             actions,
@@ -177,9 +195,20 @@ impl RenderOnce for Item {
         let title_row = div()
             .text_size(px(g.text))
             .line_height(px(g.text * 1.375))
-            .text_color(words)
-            // wraps between words: a long title at a large text size stays on the screen
-            .child(label(title).wrap());
+            .text_color(words);
+        // wraps between words: a long title at a large text size stays on the screen
+        let title = label(title).wrap();
+        let title_row = if warning {
+            title_row
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .font_weight(FontWeight::BOLD)
+                .child(icon("triangle-alert", 14., words))
+                .child(div().min_w_0().child(title))
+        } else {
+            title_row.child(title)
+        };
         let title_row = match title_selector {
             Some(selector) => title_row.debug_selector(move || selector.into()),
             None => title_row,
@@ -220,7 +249,18 @@ impl RenderOnce for Item {
                     .flex_col()
                     .gap(px(4.))
                     .child(title_row)
-                    .when_some(description, |d, s| d.child(s)),
+                    .when_some(description, |d, s| d.child(s))
+                    .when_some(code, |d, code| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "settings-row-code".into())
+                                .font_family(crate::theme::MONO_FONT)
+                                .text_size(px(12.))
+                                .line_height(px(17.))
+                                .text_color(desc_words)
+                                .child(code),
+                        )
+                    }),
             )
             .child(
                 div()
