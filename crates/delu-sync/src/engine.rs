@@ -47,6 +47,7 @@ use crate::planner::{
     TextLoader, plan_paths,
 };
 use crate::rotation::{Follow, Keys, entry_fingerprint, signed_its_wrap_key};
+use crate::synced::is_synced;
 
 mod own_words;
 
@@ -710,57 +711,6 @@ pub struct RoundReport {
     /// Files whose content the server does not have, not said before. Each was
     /// left as it is here.
     pub missing: Vec<String>,
-}
-
-/// The §1 synced set: everything except the never-synced rows. Paths are
-/// vault-relative with `/` separators.
-#[must_use]
-pub fn is_synced(path: &str) -> bool {
-    let segments: Vec<&str> = path.split('/').collect();
-    if segments.iter().any(|seg| seg.starts_with(".delu-tmp-")) {
-        return false;
-    }
-    // A `.git` segment at any depth is outside the synced set (§1, RC7).
-    if segments.contains(&".git") {
-        return false;
-    }
-    if path.starts_with(".assets/thumbs/") {
-        return false;
-    }
-    if let Some(rest) = path.strip_prefix(".delu/library/") {
-        if matches!(
-            rest,
-            "index.json" | "settings.json" | ".lock" | "index.json.bak"
-        ) {
-            return false;
-        }
-        if rest.starts_with("history/")
-            || rest.starts_with("history-trash/")
-            || rest.starts_with("moving/")
-            || rest.starts_with("removed-assets/")
-            || rest.starts_with("local/")
-            || rest.starts_with("before-folders-")
-            || rest.starts_with("migration.json")
-        {
-            return false;
-        }
-        if rest
-            .rsplit('/')
-            .next()
-            .is_some_and(|name| name.contains(".corrupt-"))
-        {
-            return false;
-        }
-        if let Some(meta_rest) = rest.strip_prefix("meta/")
-            && (meta_rest.contains(".tmp/") || rest.ends_with(".json.single"))
-        {
-            return false;
-        }
-        if rest.starts_with("trash/index.json") {
-            return false;
-        }
-    }
-    true
 }
 
 /// The files this round would delete on the other devices: synced

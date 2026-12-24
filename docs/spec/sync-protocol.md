@@ -12,19 +12,25 @@ Sources of truth in code: merge rules in [`crates/delu-sync`](../../crates/delu-
 |---|---|---|
 | `**/*.md` | Notes. Plain Markdown, edited by splicing only the changed block, so other bytes stay as they were | Yes |
 | `.delu/annotations/<note-id>.jsonl` | One append-only event log per note: margin notes, highlights, replies, dismissals | Yes |
+| `.delu/graph/**` | What was decided in Graph, and where the notes it names have moved | Yes |
+| `.delu/folder-order`, `.delu/drafts/`, `.delu/voice/`, `.delu/orphaned/`, `.delu/repairs/` | The person's folder order, half-typed replies, voice transcripts, comment logs set aside, marks of repairs made to a log | Yes |
+| `.delu/format.json` | The data format epoch of the files under `.delu/` | Yes |
 | `.delu/library/format.json` | Library format marker and data epoch | Yes. Every device must agree on it |
 | `.delu/library/meta/<device>/*.json` | Per-device library metadata (FORMAT 6 shards; FORMAT 5 `<device>.json` files). Each device writes only its own files | Yes. Per-device files do not contend |
 | `.delu/library/trash/**` except `trash/index.json*` | Trashed documents | Yes. A delete travels with the note files |
-| `.delu/library/themes/**` | Shared themes | Yes |
+| `.delu/library/themes/**`, `.delu/library/.gitignore` | Shared themes; the rules git reads | Yes |
 | `.delu/library/index.json`, `settings.json`, `.lock`, `history/`, `history-trash/`, `moving/`, `removed-assets/`, `migration.json*`, `before-folders-*/`, `local/<device>/`, `meta/*.tmp/`, `meta/*.json.single`, `*.corrupt-*`, `index.json.bak` | Per-device or transient state: derived index, this-device settings, locks, version history, in-flight moves and migrations | Never. Rebuilt locally or owned by one device; syncing them causes conflicts and churn |
+| `.delu/identity.jsonl`, `.delu/move-records.jsonl`, `.delu/move-journal.json`, `.delu/pending/`, and **anything else under `.delu/` that is not named above** | What one device knows about its own files and reads | Never |
 | `.assets/thumbs/` | Generated thumbnails | Never |
 | `.gitattributes` | Written by the app in a git vault (section 5) | Yes |
 | Other files (images, PDFs, any attachments) | Not interpreted by Delu | Yes, kept as they are |
-| `.delu-tmp-*` | Half-written files from an interrupted save | Never. Ignored by the file walk, the watcher and git sync |
+| `.delu-tmp-*`, `*.delu-part` | Half-written files from an interrupted save or copy | Never. `.delu-tmp-*` is ignored by the file walk, the watcher and git sync |
 | `.git/` (any `.git` path segment, at any depth) | The repository | Never listed as vault content |
 
 A note is tied to its annotations by an `id:` line (a ULID) in the note's frontmatter. The id is added the first time the note gets an annotation; notes without annotations are never touched. Renaming or moving a note keeps its id, so its log follows it. Other tools may rename files freely.
 
+
+**Under `.delu/` it is an allow list.** Delu Sync carries what a row above marks "Yes" and nothing else under `.delu/`, at any depth ([`is_synced`](../../crates/delu-sync/src/synced.rs), the one list). Where the app's settings folder lies inside the library (Android, `DELU_HOME`), `.delu/library/` holds the preferences and Delu Sync's own state, so a deny list would upload any state file somebody forgot to add to it. A new kind of file that should travel is added to the list. The other methods do not read this list: a folder-sync tool copies what it is told to, and git sync leaves out what `.delu/library/.gitignore` names.
 
 Paths are UTF-8, use `/` as the separator, and are relative to the vault folder. A path cannot climb out of the vault.
 
@@ -104,7 +110,7 @@ A file that cannot hold both versions (not UTF-8 text, or one of Delupad's own f
 | `.delu/format.json` | The larger epoch wins |
 | `.delu/library/format.json` | One device's file is taken whole, never merged: the newer `format`, else the synced one. Each device creates its own, and a mix of two would not parse |
 | Other UTF-8 text files | Merged by line and by word. Where both changed the same words, both versions of that line sit in a clash pair |
-| Files that are not UTF-8 text, and other files under `.delu/` | Keep both: this device's file stays at its path, the other device's goes to a conflict copy beside it |
+| Files that are not UTF-8 text, and other synced files under `.delu/` | Keep both: this device's file stays at its path, the other device's goes to a conflict copy beside it |
 | One side deleted, the other edited | The edit wins and is kept. The person is told, nothing is deleted |
 | One side changed, the other did not | Take the changed side. A deletion counts as a change |
 | Both sides made the identical change | Take it |

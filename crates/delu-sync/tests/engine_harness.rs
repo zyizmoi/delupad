@@ -1205,6 +1205,34 @@ fn paired<'a>(h: &'a Harness, s: &'a mut Stores) -> Pair<'a> {
     }
 }
 
+/// Android keeps the app's settings folder, and so the sync state, inside the library
+/// (`<library>/.delu/library/`), as `DELU_HOME` does: none of it travels, and a round that
+/// only rewrote it sends nothing.
+#[test]
+fn the_apps_own_state_in_the_library_is_never_uploaded() {
+    let own = [
+        ".delu/library/delu-sync.json",
+        ".delu/library/delu-sync-state/state/01VAULT",
+        ".delu/library/delu-sync-state/journal/01VAULT/seq",
+        ".delu/library/preferences.json",
+        ".delu/library/shortcuts.json",
+        ".delu/library/graph/lib/vectors.bin",
+        ".delu/identity.jsonl",
+        ".delu/pending/01ABC.txt",
+    ];
+    let h = Harness::new();
+    let mut s = Stores::new();
+    for path in own {
+        seed(&s.vault_a, path, b"this device's");
+    }
+    let mut pair = synced_pair(&h, &mut s, &["a.md"]);
+    for path in own {
+        assert_eq!(read(pair.vault_b, path), None, "{path} travelled");
+        seed(pair.vault_a, path, b"rewritten by the last round");
+    }
+    assert_eq!(round(&mut pair.a).published, None);
+}
+
 fn remove(vault: &MemoryVault, path: &str) {
     futures::executor::block_on(vault.remove(&VaultPath::new(path).unwrap())).expect("remove");
 }
