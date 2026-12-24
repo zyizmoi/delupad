@@ -867,7 +867,7 @@ fn note_page_offscreen() {
 /// library), server,
 /// server-password, sends, recovery (the three steps of set-up),
 /// add, add-by-hand, add-wrong-digits, approve, join, join-pasted, join-by-hand, join-waiting, consent-join (the last step), recover,
-/// recover-pasted, recover-by-hand, recover-known (the key alone), recover-working, consent-recover, remove, delete, start-over; general and
+/// recover-pasted, recover-pasted-wrong (its key does not read), recover-by-hand, recover-known (the key alone), recover-working, consent-recover, remove, delete, start-over; general and
 /// delu-ai, the page's neighbours; a `gated-` before a page draws it as a release does, with
 /// sync off; `-second-folder` after `join`, `recover-pasted` or `recovery` draws the sheet
 /// while another folder syncs),
@@ -979,6 +979,7 @@ fn dsync_offscreen() {
                 | "consent-recover"
                 | "recover"
                 | "recover-pasted"
+                | "recover-pasted-wrong"
                 | "recover-by-hand"
         );
     let on = !unbound && screen != "vault-gone";
@@ -1129,6 +1130,7 @@ fn dsync_offscreen() {
         "consent-join" => Some(14),
         "recover" | "recover-known" => Some(9),
         "recover-pasted" => Some(23),
+        "recover-pasted-wrong" => Some(25),
         "recover-by-hand" => Some(24),
         "recover-working" => Some(10),
         "consent-recover" => Some(15),

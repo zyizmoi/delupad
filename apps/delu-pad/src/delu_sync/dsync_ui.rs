@@ -3327,7 +3327,7 @@ impl Workspace {
             // The "Use key" sheet: the paste box or the key alone, as this
             // device knows its server or not; 23 filled by a paste, 24 by hand.
             9 => return self.dsync_recover_open(cx),
-            23 => {
+            23 | 25 => {
                 self.dsync_recover_open(cx);
                 let p = prefs::get();
                 let server = if p.delu_vault_origin.trim().is_empty() {
@@ -3335,10 +3335,12 @@ impl Workspace {
                 } else {
                     p.delu_server_origin()
                 };
+                let key = delu_crypt::RecoveryKey::from_bytes([7; 16]).to_string();
                 let page = super::recovery_page::Page {
                     server: &server,
                     library: "7K2Q4M9X8T3A6BPDK5R92W7C9H",
-                    key: &delu_crypt::RecoveryKey::from_bytes([7; 16]).to_string(),
+                    // 25: a key that does not read.
+                    key: if which == 25 { &key[..20] } else { &key },
                 };
                 return self.dsync_recover_pasted(&page.file(), cx);
             }
