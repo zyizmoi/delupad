@@ -549,45 +549,6 @@ pub(crate) fn survey_with_limit(dir: &Path, limit: usize) -> Survey {
     Survey::Plain
 }
 
-/// What a clone of a library should leave alone; mostly older layouts'
-/// local files, since FORMAT 5 keeps them outside the library.
-const GITIGNORE: &[&str] = &[
-    ".delu/library/.lock",
-    ".delu/library/index.json",
-    ".delu/library/index.json.bak",
-    ".delu/library/*.corrupt-*",
-    ".delu/library/settings.json",
-    ".delu/library/history/",
-    ".delu/library/history-trash/",
-    ".delu/library/before-folders-*/",
-    ".delu/library/trash/index.json",
-    ".delu/library/trash/index.json.v5",
-    ".assets/thumbs/",
-    ".delu/library/meta/*.json.single",
-    ".delu/library/meta/*.tmp/",
-    ".delu/library/moving/",
-    ".delu/library/removed-assets/",
-    ".delu/library/migration.json",
-    ".delu/library/migration.json.rejected",
-    "*.tmp",
-    ".DS_Store",
-    "Thumbs.db",
-];
-
-/// `.delu/library/.gitignore`, written once when a library is made: `GITIGNORE`'s
-/// rules for `.delu/library/` and for any folder, so a vault already in git (an
-/// Obsidian one) keeps Delupad's local files out without a rule of its own.
-pub fn library_gitignore() -> String {
-    let rules = GITIGNORE.iter().filter_map(|r| {
-        r.strip_prefix(".delu/library/")
-            .or((!r.contains('/')).then_some(*r))
-    });
-    format!(
-        "# Delupad: this computer's files, kept out of git\n{}\n",
-        rules.collect::<Vec<_>>().join("\n")
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,32 +780,6 @@ mod tests {
             assert_eq!(kind_of_name(n), None, "{n}");
         }
     }
-    #[test]
-    fn the_librarys_own_gitignore() {
-        let g = library_gitignore();
-        for r in [
-            "history/",
-            "index.json",
-            "settings.json",
-            ".lock",
-            "trash/index.json",
-            "moving/",
-            "migration.json",
-            "*.tmp",
-            ".DS_Store",
-        ] {
-            assert!(g.lines().any(|l| l == r), "{r}: {g}")
-        }
-        // Only rules for .delu/library/ and for any folder; the trash itself is synced.
-        assert!(
-            !g.contains(".delu/library/")
-                && !g.contains(".assets")
-                && !g.lines().any(|l| l == "trash/"),
-            "{g}"
-        );
-        assert!(g.ends_with('\n'));
-    }
-
     #[test]
     fn many_stars_cost_no_more_than_a_few() {
         let p: Vec<char> = "*a*a*a*a*a*a*a*a*a*a*a*a*b".chars().collect();

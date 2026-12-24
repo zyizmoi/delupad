@@ -21,8 +21,8 @@ use delu_crypt::{
 };
 use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, MemorySecretStore,
-    MemorySyncStateStore, MemoryVault, PortError, PortFuture, RandomSource, SyncStateStore, Vault,
-    VaultPath,
+    MemorySyncStateStore, MemoryVault, PortError, PortFuture, RandomSource, SecretStore,
+    SyncStateStore, Vault, VaultPath,
 };
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
 use delu_sync::engine::{HistoryHook, RoundReport, SyncEngine};
@@ -288,6 +288,18 @@ impl Harness {
             server,
             clock: FakeClock { now },
         }
+    }
+    /// A second server holding what this one holds, with a clock of its own and no faults armed.
+    fn fork(&self) -> Self {
+        let from = self.server.lock().unwrap();
+        let copy = Self::with_limits(from.config.limits.clone());
+        {
+            let mut to = copy.server.lock().unwrap();
+            to.store = from.store.clone();
+            to.rng = LcgRandom(from.rng.0);
+            *to.now.lock().unwrap() = *from.now.lock().unwrap();
+        }
+        copy
     }
 
     fn client<'a, R: RandomSource + Send>(
@@ -2567,16 +2579,226 @@ fn x7_three_snapshot_fork_merges_against_real_base() {
     assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X7");
 }
 
+/// What both devices of the prune property work on: the server, their folders, states and keys.
+struct Pair {
+    h: Harness,
+    secrets_a: MemorySecretStore,
+    secrets_b: MemorySecretStore,
+    state_a: ProbeStore,
+    state_b: ProbeStore,
+    vault_a: MemoryVault,
+    vault_b: MemoryVault,
+    vault_id: VaultId,
+}
+
+impl Pair {
+    /// A copy that shares nothing with this one.
+    fn fork(&self) -> Self {
+        Self {
+            h: self.h.fork(),
+            secrets_a: fork_secrets(&self.secrets_a),
+            secrets_b: fork_secrets(&self.secrets_b),
+            state_a: ProbeStore {
+                inner: self.state_a.inner.fork(),
+                ..ProbeStore::default()
+            },
+            state_b: ProbeStore {
+                inner: self.state_b.inner.fork(),
+                ..ProbeStore::default()
+            },
+            vault_a: self.vault_a.fork(),
+            vault_b: self.vault_b.fork(),
+            vault_id: self.vault_id,
+        }
+    }
+}
+
+fn fork_secrets(from: &MemorySecretStore) -> MemorySecretStore {
+    let copy = MemorySecretStore::new();
+    for key in from.keys().expect("secret keys") {
+        let value = futures::executor::block_on(from.get(&key))
+            .expect("read a secret")
+            .expect("a listed secret");
+        futures::executor::block_on(copy.set(&key, value)).expect("copy a secret");
+    }
+    copy
+}
+
+/// What the rounds so far have shown, carried from the chain into each seed.
+#[derive(Clone, Default)]
+struct Progress {
+    /// The exact live files both devices must end with.
+    model: std::collections::BTreeMap<String, String>,
+    tokens: Vec<String>,
+    head_history: Vec<String>,
+    seen_a: std::collections::BTreeSet<String>,
+    seen_b: std::collections::BTreeSet<String>,
+    token_counter: usize,
+    snapshots_seen: bool,
+    pruned_seen: bool,
+}
+
+type PruneEngine<'a> = SyncEngine<'a, MemoryVault, LcgRandom, RecordingHistory>;
+
+impl Progress {
+    fn token(&mut self, tag: &str) -> String {
+        self.token_counter += 1;
+        let token = format!("PR{tag}-{:04}", self.token_counter);
+        self.tokens.push(token.clone());
+        token
+    }
+
+    fn append(&mut self, tag: &str, vault: &MemoryVault, file: &str) {
+        let token = self.token(tag);
+        let new_text = format!("{}{token} appended\n", read_text(vault, file));
+        seed(vault, file, new_text.as_bytes());
+        self.model.insert(file.to_string(), new_text);
+    }
+
+    /// One round of one device, which must be clean, and what it left.
+    fn sync(
+        &mut self,
+        pair: &Pair,
+        engine: &mut PruneEngine<'_>,
+        vault: &MemoryVault,
+        label: &str,
+    ) {
+        tick(&pair.h, 2_000);
+        let r = must_round(engine, label);
+        assert!(
+            r.conflicts.is_empty(),
+            "{label}: a sync round conflicted: {r:?}"
+        );
+        assert!(
+            copy_paths(vault).is_empty(),
+            "{label}: a sync round left a conflict copy: {:?}",
+            copy_paths(vault)
+        );
+        if let Some(hd) = r.head {
+            self.head_history.push(hd.to_string());
+        }
+        let (_, snapshots) = feed_counts(&pair.h, &pair.vault_id);
+        self.snapshots_seen |= snapshots > 1;
+        // Recorded-id prune detection: the flag fires only when an id this device previously
+        // stored is now gone. (The old length-vs-feed comparison was vacuous: a device that has
+        // not pulled yet is shorter than the feed.)
+        for (state, seen) in [
+            (&pair.state_a, &mut self.seen_a),
+            (&pair.state_b, &mut self.seen_b),
+        ] {
+            let ids: std::collections::BTreeSet<String> =
+                manifest_ids_of(state, &pair.vault_id).into_iter().collect();
+            self.pruned_seen |= !seen.is_subset(&ids);
+            seen.extend(ids);
+        }
+    }
+}
+
+/// Phase 1 of the prune property, the same for every seed and so built once: a straight chain
+/// past the 100-delta snapshot trigger. Returns it with the two devices' random states.
+fn prune_chain() -> (Pair, Progress, u64, u64) {
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut progress = Progress::default();
+    for (path, text) in [
+        ("a.md", "header\n\npara\n"),
+        ("del.md", "del v1\n"),
+        ("keep.md", "keep header\n"),
+        ("w.md", "w v1\n"),
+    ] {
+        seed(&vault_a, path, text.as_bytes());
+        progress.model.insert(path.to_string(), text.to_string());
+    }
+    let pair = Pair {
+        h,
+        secrets_a,
+        secrets_b,
+        state_a,
+        state_b,
+        vault_a,
+        vault_b,
+        vault_id,
+    };
+    {
+        let mut ea = eng(
+            &pair.h,
+            &pair.secrets_a,
+            &pair.vault_a,
+            &pair.state_a,
+            &mut rng_a,
+            RecordingHistory::default(),
+            "Laptop",
+            created.session,
+        );
+        let mut eb = eng(
+            &pair.h,
+            &pair.secrets_b,
+            &pair.vault_b,
+            &pair.state_b,
+            &mut rng_b,
+            RecordingHistory::default(),
+            "Phone",
+            session_b,
+        );
+        let mut op_rng: u64 = 0x5eed_1234_9876_5432;
+        let mut next = move |modulus: u64| -> usize {
+            usize::try_from(xor_next(&mut op_rng) % modulus).unwrap_or(0)
+        };
+        let label = "prune-property chain";
+        progress.sync(&pair, &mut ea, &pair.vault_a, label);
+        progress.sync(&pair, &mut eb, &pair.vault_b, label);
+        // Each append is synced on BOTH devices before the next, so every round is one-sided
+        // (no content merge): two devices appending to the same note between syncs would nest
+        // conflict callouts and grow the note quadratically — that shape is the deterministic
+        // tests' job, not this leg's.
+        for iter in 0..115usize {
+            let label = format!("prune-property chain iter {iter}");
+            let file = if next(10) < 8 { "a.md" } else { "keep.md" };
+            if next(2) == 0 {
+                progress.append("chain", &pair.vault_a, file);
+                if iter % 37 == 16 {
+                    pair.h.arm_data_put_failure(1);
+                    let _ = try_round(&mut ea);
+                    pair.h.arm_data_put_failure(0);
+                }
+                progress.sync(&pair, &mut ea, &pair.vault_a, &label);
+                progress.sync(&pair, &mut eb, &pair.vault_b, &label);
+            } else {
+                progress.append("chain", &pair.vault_b, file);
+                if iter % 41 == 20 {
+                    pair.h.arm_data_put_failure(1);
+                    let _ = try_round(&mut eb);
+                    pair.h.arm_data_put_failure(0);
+                }
+                progress.sync(&pair, &mut eb, &pair.vault_b, &label);
+                progress.sync(&pair, &mut ea, &pair.vault_a, &label);
+            }
+        }
+    }
+    let (_, snapshot_total) = feed_counts(&pair.h, &pair.vault_id);
+    assert!(
+        snapshot_total >= 2,
+        "prune-property chain must reach a non-creation snapshot (feed snapshots={snapshot_total})"
+    );
+    (pair, progress, rng_a.0, rng_b.0)
+}
+
 /// Property leg for the prune invariant: randomised appends, syncs and
 /// failed data PUTs across two devices, extended past the 100-delta
 /// snapshot trigger (the leg in `slice4_invariants.rs` runs 90 steps
-/// with ~18 syncs and never reaches one snapshot), with a rotating
-/// raw-sealed injection every few rounds: a snapshot forked with a
+/// with ~18 syncs and never reaches one snapshot), then six
+/// raw-sealed injections, two of each kind, in an order drawn from the seed: a snapshot forked with a
 /// sibling delta (FC1), two concurrent snapshots (FC2), and a late
 /// delta parented on a pre-snapshot head (FC1-future). Raw sealing
 /// stands in for a second device whose pull-and-seal window overlapped
 /// the first device's snapshot PUT — the only way concurrent snapshots
 /// arise, since a sequential round always pulls first.
+///
+/// The chain is built once and copied for each seed (`Pair::fork`); the engines restart from
+/// what is stored, and the seed draws the order of the forks, how old a head the late delta hangs
+/// on, and which device appends to which note.
 ///
 /// Asserted at quiescence (and after every round, via `must_round`
 /// plus per-round conflict/copy asserts in the sync macros):
@@ -2604,36 +2826,46 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
         .ok()
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(0);
+    let (chain, chain_progress, chain_rng_a, chain_rng_b) = prune_chain();
     for seed_idx in seed_start..seed_start + seed_count {
-        two_devices!(
-            h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
-        );
-        let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
-        seed(&vault_a, "a.md", b"header\n\npara\n");
-        seed(&vault_a, "keep.md", b"keep header\n");
-        seed(&vault_a, "del.md", b"del v1\n");
-        let hist_a = RecordingHistory::default();
-        let hist_b = RecordingHistory::default();
-        let mut ea = eng(
-            &h,
-            &secrets_a,
-            &vault_a,
-            &state_a,
+        let pair = chain.fork();
+        let mut progress = chain_progress.clone();
+        let (mut rng_a, mut rng_b) = (LcgRandom(chain_rng_a), LcgRandom(chain_rng_b));
+        let session_a = reload_session(
+            &pair.h,
+            &pair.secrets_a,
             &mut rng_a,
-            hist_a.clone(),
+            &pair.vault_id,
             "Laptop",
-            created.session,
+        );
+        let session_b = reload_session(
+            &pair.h,
+            &pair.secrets_b,
+            &mut rng_b,
+            &pair.vault_id,
+            "Phone",
+        );
+        let mut ea = eng(
+            &pair.h,
+            &pair.secrets_a,
+            &pair.vault_a,
+            &pair.state_a,
+            &mut rng_a,
+            RecordingHistory::default(),
+            "Laptop",
+            session_a,
         );
         let mut eb = eng(
-            &h,
-            &secrets_b,
-            &vault_b,
-            &state_b,
+            &pair.h,
+            &pair.secrets_b,
+            &pair.vault_b,
+            &pair.state_b,
             &mut rng_b,
-            hist_b.clone(),
+            RecordingHistory::default(),
             "Phone",
             session_b,
         );
+        let vault_id = pair.vault_id;
         let mut op_rng: u64 =
             0x5eed_1234_9876_5432u64.wrapping_add(seed_idx.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut next = move |modulus: u64| -> usize {
@@ -2648,159 +2880,45 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
             b[15] = 0xA5;
             b
         };
-        let mut tokens: Vec<String> = Vec::new();
-        let mut model: std::collections::BTreeMap<String, String> = [
-            ("a.md".to_string(), "header\n\npara\n".to_string()),
-            ("del.md".to_string(), "del v1\n".to_string()),
-            ("keep.md".to_string(), "keep header\n".to_string()),
-        ]
-        .into_iter()
-        .collect();
-        let mut seen_a: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        let mut seen_b: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        let mut token_counter = 0usize;
-        let mut head_history: Vec<String> = Vec::new();
-        let mut snapshots_seen = false;
-        let mut pruned_seen = false;
-        macro_rules! note_progress {
-            () => {{
-                let (_, snapshots) = feed_counts(&h, &vault_id);
-                snapshots_seen |= snapshots > 1;
-                // Recorded-id prune detection: the flag fires only when
-                // an id this device previously stored is now gone. (The
-                // old length-vs-feed comparison was vacuous: a device
-                // that has not pulled yet is shorter than the feed.)
-                let ids_a: std::collections::BTreeSet<String> =
-                    manifest_ids_of(&state_a, &vault_id).into_iter().collect();
-                pruned_seen |= !seen_a.is_subset(&ids_a);
-                seen_a.extend(ids_a);
-                let ids_b: std::collections::BTreeSet<String> =
-                    manifest_ids_of(&state_b, &vault_id).into_iter().collect();
-                pruned_seen |= !seen_b.is_subset(&ids_b);
-                seen_b.extend(ids_b);
-            }};
+        let tag = seed_idx.to_string();
+        // Phase 2: fork-across-snapshot injections, two of each kind, shuffled.
+        let mut kinds = [0u8, 0, 1, 1, 2, 2];
+        for i in (1..kinds.len()).rev() {
+            kinds.swap(i, next(i as u64 + 1));
         }
-        macro_rules! sync_a {
-            ($label:expr) => {{
-                tick(&h, 2_000);
-                let r = must_round(&mut ea, $label);
-                assert!(
-                    r.conflicts.is_empty(),
-                    "prune-property seed {seed_idx}: A sync round conflicted: {r:?}"
-                );
-                assert!(
-                    copy_paths(&vault_a).is_empty(),
-                    "prune-property seed {seed_idx}: A sync round left a conflict copy: {:?}",
-                    copy_paths(&vault_a)
-                );
-                if let Some(hd) = r.head {
-                    head_history.push(hd.to_string());
-                }
-                note_progress!();
-                r
-            }};
-        }
-        macro_rules! sync_b {
-            ($label:expr) => {{
-                tick(&h, 2_000);
-                let r = must_round(&mut eb, $label);
-                assert!(
-                    r.conflicts.is_empty(),
-                    "prune-property seed {seed_idx}: B sync round conflicted: {r:?}"
-                );
-                assert!(
-                    copy_paths(&vault_b).is_empty(),
-                    "prune-property seed {seed_idx}: B sync round left a conflict copy: {:?}",
-                    copy_paths(&vault_b)
-                );
-                if let Some(hd) = r.head {
-                    head_history.push(hd.to_string());
-                }
-                note_progress!();
-                r
-            }};
-        }
-        macro_rules! append_token {
-            ($vault:expr, $file:expr) => {{
-                token_counter += 1;
-                let token = format!("PR{seed_idx}-{token_counter:04}");
-                let cur = read_text($vault, $file);
-                let new_text = format!("{cur}{token} appended\n");
-                seed($vault, $file, new_text.as_bytes());
-                model.insert($file.to_string(), new_text);
-                tokens.push(token);
-            }};
-        }
-        sync_a!("prune-property seed {seed_idx} A initial round");
-        sync_b!("prune-property seed {seed_idx} B initial round");
-        // Phase 1: straight chain past the 100-delta snapshot trigger.
-        // Each append is synced on BOTH devices before the next, so every
-        // round is one-sided (no content merge): two devices appending to
-        // the same note between syncs would nest conflict callouts and
-        // grow the note quadratically — that shape is the deterministic
-        // tests' job, not this leg's.
-        for iter in 0..115usize {
-            let file = if next(10) < 8 { "a.md" } else { "keep.md" };
-            if next(2) == 0 {
-                append_token!(&vault_a, file);
-                if iter % 37 == 16 {
-                    h.arm_data_put_failure(1);
-                    let _ = try_round(&mut ea);
-                    h.arm_data_put_failure(0);
-                }
-                sync_a!(&format!("prune-property seed {seed_idx} iter {iter} A"));
-                sync_b!(&format!("prune-property seed {seed_idx} iter {iter} B"));
-            } else {
-                append_token!(&vault_b, file);
-                if iter % 41 == 20 {
-                    h.arm_data_put_failure(1);
-                    let _ = try_round(&mut eb);
-                    h.arm_data_put_failure(0);
-                }
-                sync_b!(&format!("prune-property seed {seed_idx} iter {iter} B"));
-                sync_a!(&format!("prune-property seed {seed_idx} iter {iter} A"));
-            }
-        }
-        let (_, snapshot_total) = feed_counts(&h, &vault_id);
-        assert!(
-            snapshot_total >= 2,
-            "prune-property seed {seed_idx}: phase 1 must reach a non-creation snapshot (feed snapshots={snapshot_total})"
-        );
-        // Phase 2: rotating fork-across-snapshot injections.
-        for inj in 0..6u64 {
-            sync_a!(&format!(
-                "prune-property seed {seed_idx} inj {inj} settle A"
-            ));
-            sync_b!(&format!(
-                "prune-property seed {seed_idx} inj {inj} settle B"
-            ));
-            let head = head_history.last().expect("a head was recorded").clone();
+        // The last injection of kind 0, whose files the next one leans on.
+        let mut earlier: Option<u64> = None;
+        for (inj, kind) in (0u64..).zip(kinds) {
+            let label = format!("prune-property seed {seed_idx} inj {inj} (kinds {kinds:?})");
+            progress.sync(&pair, &mut ea, &pair.vault_a, &label);
+            progress.sync(&pair, &mut eb, &pair.vault_b, &label);
+            let head = progress
+                .head_history
+                .last()
+                .expect("a head was recorded")
+                .clone();
             let (key, epoch) = (
                 ea.session().vault_key.as_bytes().to_vec(),
                 ea.session().epoch,
             );
-            let st = state_json(&state_a, &format!("state/{vault_id}"));
+            let st = state_json(&pair.state_a, &format!("state/{vault_id}"));
             let roster = st["roster"].to_string();
             let base_files = st["snapshot"].as_object().unwrap().clone();
-            let at = now(&h) + i64::try_from(inj).unwrap_or(0);
-            match inj % 3 {
+            let at = now(&pair.h) + i64::try_from(inj).unwrap_or(0);
+            match kind {
                 0 => {
                     // Sibling snapshot K deletes the witness file, sibling
                     // delta P re-upserts it unchanged (empty-parent
-                    // fallback witness), edits keep.md, adds p{inj}.md,
-                    // and (from inj 3) deletes k{inj-3}.md.
-                    token_counter += 1;
-                    let token = format!("PR{seed_idx}-{token_counter:04}");
-                    let keep_new = format!("{}{token} appended\n", model["keep.md"]);
-                    tokens.push(token);
-                    let witness = if inj == 0 {
-                        "del.md".to_string()
-                    } else {
-                        format!("p{}.md", inj - 3)
-                    };
+                    // fallback witness), edits keep.md, adds p{inj}.md.
+                    // The second time, the witness is the first's p file,
+                    // and its k file is deleted.
+                    let token = progress.token(&tag);
+                    let keep_new = format!("{}{token} appended\n", progress.model["keep.md"]);
+                    let witness =
+                        earlier.map_or_else(|| "w.md".to_string(), |j| format!("p{j}.md"));
                     let witness_entry = base_files[witness.as_str()].to_string();
                     let k_entry = put_data(
-                        &h,
+                        &pair.h,
                         &ea.session().identity,
                         &key,
                         epoch,
@@ -2810,7 +2928,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         100 + inj,
                     );
                     let p_entry = put_data(
-                        &h,
+                        &pair.h,
                         &ea.session().identity,
                         &key,
                         epoch,
@@ -2820,7 +2938,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         200 + inj,
                     );
                     let keep_entry = put_data(
-                        &h,
+                        &pair.h,
                         &ea.session().identity,
                         &key,
                         epoch,
@@ -2840,7 +2958,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         serde_json::Value::Object(files)
                     );
                     put_snapshot(
-                        &h,
+                        &pair.h,
                         &ea.session().identity,
                         &key,
                         epoch,
@@ -2849,17 +2967,14 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         &k_body,
                         300 + inj,
                     );
-                    let deletes_json = if inj >= 3 {
-                        format!(r#"["k{}.md"]"#, inj - 3)
-                    } else {
-                        "[]".to_string()
-                    };
+                    let deletes_json =
+                        earlier.map_or_else(|| "[]".to_string(), |j| format!(r#"["k{j}.md"]"#));
                     let p_body = format!(
                         r#"{{"v":1,"parents":["{head}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p{inj}.md":{p_entry},"keep.md":{keep_entry},"{witness}":{witness_entry}}},"deletes":{deletes_json}}}"#,
                         at + 1
                     );
                     put_manifest(
-                        &h,
+                        &pair.h,
                         &ea.session().identity,
                         &key,
                         epoch,
@@ -2868,21 +2983,23 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         &p_body,
                         400 + inj,
                     );
-                    model.insert(format!("k{inj}.md"), format!("k{inj} file\n"));
-                    model.insert(format!("p{inj}.md"), format!("p{inj} file\n"));
-                    model.insert("keep.md".to_string(), keep_new);
-                    model.remove(witness.as_str());
-                    if inj >= 3 {
-                        model.remove(&format!("k{}.md", inj - 3));
+                    progress
+                        .model
+                        .insert(format!("k{inj}.md"), format!("k{inj} file\n"));
+                    progress
+                        .model
+                        .insert(format!("p{inj}.md"), format!("p{inj} file\n"));
+                    progress.model.insert("keep.md".to_string(), keep_new);
+                    progress.model.remove(witness.as_str());
+                    if let Some(j) = earlier.replace(inj) {
+                        progress.model.remove(&format!("k{j}.md"));
                     }
                 }
                 1 => {
-                    token_counter += 1;
-                    let token = format!("PR{seed_idx}-{token_counter:04}");
-                    let a2_text = format!("{}{token} appended\n", read_text(&vault_a, "a.md"));
-                    tokens.push(token);
+                    let token = progress.token(&tag);
+                    let a2_text = format!("{}{token} appended\n", read_text(&pair.vault_a, "a.md"));
                     let s1_entry = put_data(
-                        &h,
+                        &pair.h,
                         &ea.session().identity,
                         &key,
                         epoch,
@@ -2892,7 +3009,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         100 + inj,
                     );
                     let a2_entry = put_data(
-                        &h,
+                        &pair.h,
                         &ea.session().identity,
                         &key,
                         epoch,
@@ -2915,7 +3032,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                             serde_json::Value::Object(files)
                         );
                         put_snapshot(
-                            &h,
+                            &pair.h,
                             &ea.session().identity,
                             &key,
                             epoch,
@@ -2925,9 +3042,11 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                             300 + inj,
                         );
                     }
-                    model.insert(format!("s{inj}.md"), format!("s{inj} file\n"));
-                    model.insert("a.md".to_string(), a2_text);
-                    model.remove("del.md");
+                    progress
+                        .model
+                        .insert(format!("s{inj}.md"), format!("s{inj} file\n"));
+                    progress.model.insert("a.md".to_string(), a2_text);
+                    progress.model.remove("del.md");
                 }
                 _ => {
                     // Late delta on the pre-snapshot head: adds late{inj}.md
@@ -2937,11 +3056,11 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                     // keep.md here would land in the same post-header
                     // chunk as the main line's appends against the ancient
                     // base, and same-chunk inserts conflict.)
-                    let old_head = head_history[1].clone();
-                    token_counter += 1;
-                    let token = format!("PR{seed_idx}-{token_counter:04}");
+                    // One of the chain's first heads, long before its snapshot.
+                    let old_head = progress.head_history[1 + next(40)].clone();
+                    let token = progress.token(&tag);
                     let p_entry = put_data(
-                        &h,
+                        &pair.h,
                         &ea.session().identity,
                         &key,
                         epoch,
@@ -2954,7 +3073,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         r#"{{"v":1,"parents":["{old_head}"],"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Tablet","upserts":{{"late{inj}.md":{p_entry}}},"deletes":["del.md"]}}"#,
                     );
                     put_manifest(
-                        &h,
+                        &pair.h,
                         &ea.session().identity,
                         &key,
                         epoch,
@@ -2963,55 +3082,37 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         &p_body,
                         200 + inj,
                     );
-                    tokens.push(token.clone());
-                    model.insert(format!("late{inj}.md"), format!("late{inj} file {token}\n"));
-                    model.remove("del.md");
+                    progress
+                        .model
+                        .insert(format!("late{inj}.md"), format!("late{inj} file {token}\n"));
+                    progress.model.remove("del.md");
                 }
             }
-            sync_a!(&format!("prune-property seed {seed_idx} inj {inj} merge A"));
-            sync_b!(&format!("prune-property seed {seed_idx} inj {inj} merge B"));
-            sync_a!(&format!(
-                "prune-property seed {seed_idx} inj {inj} post-prune A"
-            ));
-            sync_b!(&format!(
-                "prune-property seed {seed_idx} inj {inj} post-prune B"
-            ));
-            for extra in 0..2usize {
+            // The merge, then the round after the prune.
+            for _ in 0..2 {
+                progress.sync(&pair, &mut ea, &pair.vault_a, &label);
+                progress.sync(&pair, &mut eb, &pair.vault_b, &label);
+            }
+            for _ in 0..2 {
                 let file = if next(10) < 8 { "a.md" } else { "keep.md" };
                 if next(2) == 0 {
-                    append_token!(&vault_a, file);
-                    sync_a!(&format!(
-                        "prune-property seed {seed_idx} inj {inj} extra {extra} A"
-                    ));
-                    sync_b!(&format!(
-                        "prune-property seed {seed_idx} inj {inj} extra {extra} B"
-                    ));
+                    progress.append(&tag, &pair.vault_a, file);
+                    progress.sync(&pair, &mut ea, &pair.vault_a, &label);
+                    progress.sync(&pair, &mut eb, &pair.vault_b, &label);
                 } else {
-                    append_token!(&vault_b, file);
-                    sync_b!(&format!(
-                        "prune-property seed {seed_idx} inj {inj} extra {extra} B"
-                    ));
-                    sync_a!(&format!(
-                        "prune-property seed {seed_idx} inj {inj} extra {extra} A"
-                    ));
+                    progress.append(&tag, &pair.vault_b, file);
+                    progress.sync(&pair, &mut eb, &pair.vault_b, &label);
+                    progress.sync(&pair, &mut ea, &pair.vault_a, &label);
                 }
             }
         }
-        for n in 0..4 {
-            sync_a!(&format!(
-                "prune-property seed {seed_idx} quiesce A round {n}"
-            ));
-            sync_b!(&format!(
-                "prune-property seed {seed_idx} quiesce B round {n}"
-            ));
-        }
-        let (deltas, snapshots) = feed_counts(&h, &vault_id);
+        let (deltas, snapshots) = feed_counts(&pair.h, &vault_id);
         assert!(
-            snapshots_seen && snapshots >= 3,
+            progress.snapshots_seen && snapshots >= 3,
             "prune-property seed {seed_idx}: snapshots not reached (feed snapshots={snapshots})"
         );
         assert!(
-            pruned_seen,
+            progress.pruned_seen,
             "prune-property seed {seed_idx}: no stored id was ever pruned (feed deltas={deltas} snapshots={snapshots})"
         );
         // Stated stored-set bound: by quiescence each device must have
@@ -3019,28 +3120,28 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
         // snapshot prune alone drops ~100). A never-prune fix fails here.
         let feed_total = deltas + snapshots;
         assert!(
-            manifest_ids_of(&state_a, &vault_id).len() + 50 < feed_total,
+            manifest_ids_of(&pair.state_a, &vault_id).len() + 50 < feed_total,
             "prune-property seed {seed_idx}: A stored set not bounded ({} stored, feed {feed_total})",
-            manifest_ids_of(&state_a, &vault_id).len()
+            manifest_ids_of(&pair.state_a, &vault_id).len()
         );
         assert!(
-            manifest_ids_of(&state_b, &vault_id).len() + 50 < feed_total,
+            manifest_ids_of(&pair.state_b, &vault_id).len() + 50 < feed_total,
             "prune-property seed {seed_idx}: B stored set not bounded ({} stored, feed {feed_total})",
-            manifest_ids_of(&state_b, &vault_id).len()
+            manifest_ids_of(&pair.state_b, &vault_id).len()
         );
-        assert_converged(&[&vault_a, &vault_b]);
+        assert_converged(&[&pair.vault_a, &pair.vault_b]);
         // Model-exact oracle (live files only): exact file set and exact
         // contents on both devices. No history-recording haystack — a
         // reverted edit would otherwise hide in the hook recording.
-        let expected_files: Vec<String> = model.keys().cloned().collect();
-        for vault in [&vault_a, &vault_b] {
+        let expected_files: Vec<String> = progress.model.keys().cloned().collect();
+        for vault in [&pair.vault_a, &pair.vault_b] {
             let mut got = ls(vault);
             got.sort();
             assert_eq!(
                 got, expected_files,
                 "prune-property seed {seed_idx}: file set diverges from model"
             );
-            for (path, text) in &model {
+            for (path, text) in &progress.model {
                 assert_eq!(
                     &read_text(vault, path),
                     text,
@@ -3065,8 +3166,8 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
             }
         }
         // Every token in a live file on BOTH devices.
-        for token in &tokens {
-            for vault in [&vault_a, &vault_b] {
+        for token in &progress.tokens {
+            for vault in [&pair.vault_a, &pair.vault_b] {
                 let mut live: Vec<u8> = Vec::new();
                 for p in ls(vault) {
                     live.extend_from_slice(&read(vault, &p).unwrap_or_default());
@@ -3078,11 +3179,11 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
             }
         }
         assert_fresh_joiner_converges(
-            &h,
-            &secrets_a,
+            &pair.h,
+            &pair.secrets_a,
             &vault_id,
-            &vault_a,
-            &vault_b,
+            &pair.vault_a,
+            &pair.vault_b,
             &format!("prune-property seed {seed_idx}"),
         );
     }
