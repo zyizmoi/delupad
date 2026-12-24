@@ -3308,6 +3308,40 @@ mod restored_server {
             );
         }
 
+        /// The answer to "Same code, add it" was lost and the new device has
+        /// taken its key since: either button then says it was added.
+        fn pressed_after_the_key_was_taken(cx: &mut TestAppContext, button: &'static str) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            let phone = Phone::ask(&mut app, session.vault_id);
+            app.http.server.lock().unwrap().net.cut_at = Some(("POST", "/approve", true));
+            app.press("delu-approve-go");
+            app.cx.run_until_parked();
+            app.http.server.lock().unwrap().net.offline = false;
+            phone.told(&app).expect("the key");
+            app.press(button);
+            app.cx.run_until_parked();
+            let added = "That device was already added. You can remove it under Devices.";
+            let said = heard(&mut app);
+            assert!(said.iter().any(|n| n == added), "{said:#?}");
+        }
+
+        #[gpui::test]
+        fn a_second_press_does_not_call_an_added_device_stopped(cx: &mut TestAppContext) {
+            pressed_after_the_key_was_taken(cx, "delu-approve-go");
+        }
+
+        #[gpui::test]
+        fn they_differ_after_the_key_was_taken_says_it_was_added(cx: &mut TestAppContext) {
+            pressed_after_the_key_was_taken(cx, "delu-approve-differ");
+        }
+
         /// A server that takes no new copies says so: it has no setup password
         /// to ask for.
         #[gpui::test]

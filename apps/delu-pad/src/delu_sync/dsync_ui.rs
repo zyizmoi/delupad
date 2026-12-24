@@ -3099,13 +3099,12 @@ impl Workspace {
                     }
                     // The new device stopped, or the time ran out, just before.
                     (_, Some("not_found" | "gone")) => {
-                        ui.join_payload = None;
-                        ui.add_end = Some(if code == Some("gone") {
+                        let otherwise = if code == Some("gone") {
                             AddEnd::TimeUp
                         } else {
                             AddEnd::Stopped
-                        });
-                        cx.notify();
+                        };
+                        w.dsync_add_ended(otherwise, cx);
                     }
                     // An earlier press did it, and its answer was lost.
                     (_, Some("invalid_state")) => w.dsync_add_was_added(cx),
