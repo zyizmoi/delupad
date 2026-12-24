@@ -1,3 +1,3 @@
 Improved
 
-**Settings has a Sync page.** Delu Sync is not ready yet, and its Coming soon row has moved there from General.
+**Settings has a Sync page.** Syncing is not ready yet, and both Coming soon rows have moved there from General.

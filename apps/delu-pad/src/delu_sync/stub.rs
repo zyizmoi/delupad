@@ -611,7 +611,7 @@ impl Workspace {
     pub(crate) fn git_sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         super::ui::ensure_ui(cx);
         let row = crate::settings::row_named(
-            "Sync with a remote",
+            super::ui::GIT_ROW,
             Some(
                 "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab."
                     .into(),
@@ -623,6 +623,7 @@ impl Workspace {
             "sync-row-title",
         )
         .into_any_element();
-        vec![crate::settings::group("group-sync", Some("Sync"), vec![row]).into_any_element()]
+        let group = crate::settings::group("group-sync", Some(super::ui::GIT_GROUP), vec![row]);
+        vec![group.into_any_element()]
     }
 }

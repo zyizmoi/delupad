@@ -2861,9 +2861,20 @@ fn names_at_both_sizes(cx: &mut VisualTestContext, ws: &Entity<Workspace>) -> [V
     })
 }
 
-/// Slice 1: every Delu Sync row has left General; git sync's rows have not.
+/// How many of `name` the last frame drew.
+fn drawn(cx: &mut VisualTestContext, name: &str) -> usize {
+    cx.update(|window, _| {
+        window
+            .debug_bounds_all()
+            .iter()
+            .filter(|(drawn, _)| drawn == name)
+            .count()
+    })
+}
+
+/// Slice 1: General has no sync row, neither Delu Sync's nor git sync's.
 #[gpui::test]
-fn general_has_no_delu_sync_row(cx: &mut TestAppContext) {
+fn general_has_no_sync_row(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = on_the_sync_page(cx);
     for gated in [false, true] {
@@ -2873,24 +2884,43 @@ fn general_has_no_delu_sync_row(cx: &mut TestAppContext) {
         });
         for names in names_at_both_sizes(cx, &ws) {
             assert!(
-                names.iter().any(|n| n.starts_with("Sync with a remote")),
-                "git sync stays in General: {names:#?}"
-            );
-            assert!(
-                !names.iter().any(|n| n.contains("Delu Sync")),
+                !names
+                    .iter()
+                    .any(|n| n.contains("Delu Sync") || n.contains("git host")),
                 "gated {gated}: {names:#?}"
             );
         }
-        for row in ["delu-sync-enabled", "delu-sync-now", "delu-advanced"] {
+        for row in [
+            "sync-enabled",
+            "sync-coming-soon",
+            "delu-sync-enabled",
+            "delu-sync-now",
+            "delu-advanced",
+        ] {
             assert!(cx.debug_bounds(row).is_none(), "{row} is in General");
         }
     }
     crate::delu_sync::gate::set_for_test(None);
 }
 
-/// Slice 1: in a release, where sync is off, the page is the "Coming soon" row alone.
+/// Slice 1: git sync is on the Sync page, after everything of Delu Sync.
 #[gpui::test]
-fn with_sync_off_the_sync_page_is_the_coming_soon_row_alone(cx: &mut TestAppContext) {
+fn git_sync_is_the_sync_pages_last_group(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    for size in [(1100., TALL), (390., TALL)] {
+        draw(cx, &ws, size);
+        let git = bounds(cx, "sync-enabled");
+        for row in ["delu-sync-now", "sync-device-name", "delu-advanced"] {
+            assert!(bounds(cx, row).bottom() <= git.top(), "{row} at {size:?}");
+        }
+    }
+}
+
+/// Slice 1: in a release, where sync is off, the page shows git sync and the "Coming soon"
+/// row of Delu Sync, and nothing live.
+#[gpui::test]
+fn with_sync_off_the_sync_page_shows_git_sync_and_coming_soon(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = on_the_sync_page(cx);
     crate::delu_sync::gate::set_for_test(Some(true));
@@ -2898,12 +2928,13 @@ fn with_sync_off_the_sync_page_is_the_coming_soon_row_alone(cx: &mut TestAppCont
     for names in names_at_both_sizes(cx, &ws) {
         assert!(names.iter().any(|n| n == "Delu Sync"), "{names:#?}");
         assert!(
-            !names.iter().any(|n| n.starts_with("Sync with a remote")),
+            names.iter().any(|n| n == "Send to a git host"),
             "{names:#?}"
         );
     }
-    assert!(cx.debug_bounds("sync-coming-soon").is_some());
+    assert_eq!(drawn(cx, "sync-coming-soon"), 2);
     for row in [
+        "sync-enabled",
         "delu-sync-enabled",
         "delu-sync-now",
         "delu-advanced",
@@ -2933,10 +2964,10 @@ fn links_to_sync_settings_open_the_sync_page(cx: &mut TestAppContext) {
     );
 }
 
-/// With git sync on, the device's name is on the Sync page and among git sync's rows: one
-/// name, one field drawn a frame.
+/// With git sync on too, the device's name stands once, on the Sync page, and git sync says
+/// under its status when it sends.
 #[gpui::test]
-fn the_device_name_is_on_the_sync_page_and_with_git_sync_in_general(cx: &mut TestAppContext) {
+fn the_device_name_stands_once_on_the_sync_page(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = on_the_sync_page(cx);
     let root = ws
@@ -2949,23 +2980,32 @@ fn the_device_name_is_on_the_sync_page_and_with_git_sync_in_general(cx: &mut Tes
         p.remote = String::new();
         p.delu_keep_both = true;
     });
-    for page in [crate::settings::Page::Sync, crate::settings::Page::General] {
+    for (page, rows) in [
+        (crate::settings::Page::Sync, 1),
+        (crate::settings::Page::General, 0),
+    ] {
         ws.update(cx, |w, cx| {
             w.sync_poke();
             w.open_settings(page, cx);
         });
         for size in [(1100., TALL), (390., TALL)] {
             draw(cx, &ws, size);
-            let rows = cx.update(|window, _| {
-                window
-                    .debug_bounds_all()
-                    .iter()
-                    .filter(|(name, _)| name == "sync-device-name")
-                    .count()
-            });
-            assert_eq!(rows, 1, "{page:?} at {size:?}");
+            assert_eq!(drawn(cx, "sync-device-name"), rows, "{page:?} at {size:?}");
         }
     }
+    ws.update(cx, |w, cx| w.open_settings(crate::settings::Page::Sync, cx));
+    for names in names_at_both_sizes(cx, &ws) {
+        let when = "Sends after two idle minutes and when you quit.";
+        assert!(names.iter().any(|n| n.ends_with(when)), "{names:#?}");
+    }
+}
+
+/// Draws the open sheet at `size`, arrived: a draw moves the test's clock by one frame, and a
+/// sheet slides the last of its way in over the first ten.
+fn draw_arrived(cx: &mut VisualTestContext, ws: &Entity<Workspace>, size: (f32, f32)) {
+    draw(cx, ws, size);
+    crate::clock::advance(crate::design::motion::SHORT);
+    draw(cx, ws, size);
 }
 
 /// Slice 2: at 320 and at 390 no box and no button of any sheet passes the window's edge.
@@ -3050,8 +3090,7 @@ fn a_short_sync_sheet_is_no_taller_than_its_content(cx: &mut TestAppContext) {
     for which in [7, 8, 12, 18] {
         for size in [(390., 844.), (1280., 800.)] {
             show(&ws, cx, which);
-            draw(cx, &ws, size);
-            draw(cx, &ws, size);
+            draw_arrived(cx, &ws, size);
             let card = bounds(cx, "delu-sync-sheet").size.height;
             let body = bounds(cx, "sync-sheet-body").size.height;
             let content = bounds(cx, "sync-sheet-content").size.height;
@@ -3078,8 +3117,7 @@ fn a_long_sync_sheet_scrolls_its_body_and_keeps_its_buttons(cx: &mut TestAppCont
     let _serial = serial_guard();
     let (ws, cx) = on_the_sync_page(cx);
     show(&ws, cx, 1);
-    draw(cx, &ws, (320., 480.));
-    draw(cx, &ws, (320., 480.));
+    draw_arrived(cx, &ws, (320., 480.));
     let card = bounds(cx, "delu-sync-sheet");
     assert!(card.size.height <= gpui::px(480. * 0.85 + 0.5), "{card:?}");
     assert!(bounds(cx, "sync-sheet-foot").bottom() <= gpui::px(480.5));
@@ -3095,8 +3133,7 @@ fn a_sync_sheets_buttons_are_right_on_a_desktop_and_stacked_on_a_phone(cx: &mut 
     let _serial = serial_guard();
     let (ws, cx) = on_the_sync_page(cx);
     show(&ws, cx, 12);
-    draw(cx, &ws, (1280., 800.));
-    draw(cx, &ws, (1280., 800.));
+    draw_arrived(cx, &ws, (1280., 800.));
     let card = bounds(cx, "delu-sync-sheet");
     let (out, action) = (
         bounds(cx, "delu-remove-cancel"),
@@ -3105,8 +3142,7 @@ fn a_sync_sheets_buttons_are_right_on_a_desktop_and_stacked_on_a_phone(cx: &mut 
     assert_eq!(card.size.width, gpui::px(480.));
     assert!(out.right() < action.left(), "{out:?} {action:?}");
     assert!((card.right() - action.right() - gpui::px(24.)).abs() <= gpui::px(0.5));
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
+    draw_arrived(cx, &ws, (390., 844.));
     let card = bounds(cx, "delu-sync-sheet");
     let (out, action) = (
         bounds(cx, "delu-remove-cancel"),

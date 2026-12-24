@@ -633,7 +633,7 @@ fn settings_sync_rows_start_at_the_column_edge(cx: &mut TestAppContext) {
     );
 }
 
-/// M1: while the gate holds (beta builds, and Delu Sync on the web), General and Sync draw
+/// M1: while the gate holds (beta builds, and Delu Sync on the web), the Sync page draws
 /// greyed Coming soon rows and no live sync control: no enabled switches, and none of
 /// the Delu Sync buttons the live group always draws. The gate is forced, so this runs
 /// under both feature sets.
@@ -641,12 +641,19 @@ fn settings_sync_rows_start_at_the_column_edge(cx: &mut TestAppContext) {
 fn gated_sync_rows_are_coming_soon_with_no_live_control(cx: &mut TestAppContext) {
     crate::delu_sync::gate::set_for_test(Some(true));
     let (ws, cx) = open_with_note(cx);
-    for page in [Page::General, Page::Sync] {
+    for (page, coming) in [(Page::General, 0), (Page::Sync, 2)] {
         ws.update(cx, |w, cx| w.open_settings(page, cx));
         draw(cx, &ws, (1440., 900.));
-        assert!(
-            cx.debug_bounds("sync-coming-soon").is_some(),
-            "{page:?}: the Coming soon badge is drawn while sync is gated"
+        let badges = cx.update(|window, _| {
+            window
+                .debug_bounds_all()
+                .iter()
+                .filter(|(name, _)| name == "sync-coming-soon")
+                .count()
+        });
+        assert_eq!(
+            badges, coming,
+            "{page:?}: Delu Sync and git sync, both on Sync"
         );
         for selector in [
             "sync-enabled",

@@ -376,8 +376,8 @@ pub(crate) fn coming_soon_row(title: &'static str, desc: &'static str) -> AnyEle
     .into_any_element()
 }
 
-/// "This device's name": one row and one saved name, on the Sync page and among git sync's
-/// rows. The join sheet draws the field itself, so under it the row shows the words.
+/// "This device's name", on the Sync page. The join sheet draws the field itself, so under it
+/// the row shows the words.
 pub(crate) fn device_name_row(id: &'static str, cx: &App) -> AnyElement {
     let ui = cx.global::<SyncUi>();
     div()
@@ -395,6 +395,16 @@ pub(crate) fn device_name_row(id: &'static str, cx: &App) -> AnyElement {
 pub(crate) fn now_secs_pub() -> u64 {
     now_secs()
 }
+
+/// Git sync's group on the Sync page, as design/mockup-sync-settings.html words it.
+pub(crate) const GIT_GROUP: &str = "With git instead";
+/// Its first row.
+pub(crate) const GIT_ROW: &str = "Send to a git host";
+#[cfg(not(target_family = "wasm"))]
+const GIT_ROW_DESC: &str = "For notes you already keep in git. Not locked: the host can read them.";
+/// When git sync sends, said under its status while it is on.
+#[cfg(not(target_family = "wasm"))]
+const GIT_WHEN: &str = "Sends after two idle minutes and when you quit.";
 
 /// The most of a key file that is read (and the most an Android pick copies).
 const SSH_KEY_MAX: u64 = 64 * 1024;
@@ -460,7 +470,7 @@ impl Workspace {
         .detach();
     }
 
-    /// Settings › Sync: Delu Sync.
+    /// Settings › Sync: Delu Sync, then git sync as the last group.
     pub(crate) fn sync_page(&self, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         // A reload that lands on Settings never opens a document, so the
@@ -473,23 +483,22 @@ impl Workspace {
             })
             .detach();
         }
-        // Git sync's rows are in General. To move them here, call
-        // `git_sync_groups` as the last group here instead of there.
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(crate::design::geo().section_gap))
             .child(self.dsync_group(cx))
+            .children(self.git_sync_groups(cx))
             .into_any_element()
     }
 
-    /// Git sync's rows, with the files of the library that sync did not take.
+    /// Git sync's rows: the group the Sync page ends with.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn git_sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         ensure_ui(cx);
         if super::gate::sync_off() {
-            return self.git_sync_groups_off(cx);
+            return self.git_sync_groups_off();
         }
         let ui = cx.global::<SyncUi>();
         let (remote, user, token, editing) = (
@@ -500,8 +509,8 @@ impl Workspace {
         );
         let p = prefs::get();
         let mut rows = vec![row(
-            "Sync with a remote",
-            "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
+            GIT_ROW,
+            GIT_ROW_DESC,
             crate::settings::switch("sync-enabled", p.enabled).on_click(
                 cx.listener(move |w, _, _, cx| w.sync_set_enabled(!prefs::get().enabled, cx)),
             ),
@@ -589,18 +598,14 @@ impl Workspace {
                             .on_click(cx.listener(|w, _, window, cx| w.sync_choose_ssh_key(window, cx)))),
                 ));
             }
-            // The Sync page has the row already, and a field is drawn once.
-            if self.settings_page != crate::settings::Page::Sync {
-                rows.push(device_name_row("sync-device", cx));
-            }
             let line = match &self.sync.status {
                 Status::Failed(why) => why.clone(),
                 _ if p.last_sync_secs > 0 => format!(
-                    "Last synced {} to {}.",
+                    "Last synced {} to {}. {GIT_WHEN}",
                     super::model::ago_secs(now_secs(), p.last_sync_secs),
                     host.as_deref().unwrap_or("the host")
                 ),
-                _ => "Not synced yet.".to_owned(),
+                _ => format!("Not synced yet. {GIT_WHEN}"),
             };
             let busy = matches!(self.sync.status, Status::Syncing);
             rows.push(row(
@@ -640,69 +645,57 @@ impl Workspace {
                 ));
             }
         }
-        // A fact about the library, so it shows with sync off too; it is where the sync report
-        // lives (§5).
-        if !self.refused.is_empty() {
-            let n = self.refused.len();
-            rows.push(row(
-                delu_doc::not_utf8::NOT_UTF8_LABEL,
-                if n == 1 {
-                    "1 file in the library was not opened or changed.".to_owned()
-                } else {
-                    format!("{n} files in the library were not opened or changed.")
-                },
-                crate::settings::button("sync-refused-show", "Show").on_click(cx.listener(
-                    |w, _, window, cx| {
-                        if let Some(f) = w.refused.first().map(|f| f.path.clone()) {
-                            w.show_refused_group(&f, window, cx);
-                        }
-                    },
-                )),
-            ));
+        let mut groups =
+            vec![crate::settings::group("group-sync", Some(GIT_GROUP), rows).into_any_element()];
+        if p.enabled {
+            groups.push(
+                div()
+                    .w_full()
+                    .px(px(4.))
+                    .text_size(px(12.))
+                    .text_color(delu::color(Token::Ink3))
+                    .child(if cfg!(feature = "voice") {
+                        "Sync also copies what Delu keeps about your notes: its questions, your replies, links between notes and kept voice transcripts."
+                    } else {
+                        "Sync also copies what Delu keeps about your notes: its questions, your replies, links between notes and any voice transcripts from older versions."
+                    })
+                    .into_any_element(),
+            );
         }
-        vec![
-            crate::settings::group("group-sync", Some("Sync"), rows).into_any_element(),
-            div()
-                .w_full()
-                .px(px(4.))
-                .text_size(px(12.))
-                .text_color(delu::color(Token::Ink3))
-                .child(if cfg!(feature = "voice") {
-                    "Sync also copies what Delu keeps about your notes: its questions, your replies, links between notes and kept voice transcripts."
-                } else {
-                    "Sync also copies what Delu keeps about your notes: its questions, your replies, links between notes and any voice transcripts from older versions."
-                })
-                .into_any_element(),
-        ]
+        groups
     }
 
-    /// Git sync's rows while the gate holds (beta builds): a greyed “Coming
-    /// soon” row, and the refused-files fact, which is about the library, not
-    /// about sync. No live control is built.
+    /// Git sync's row while the gate holds (beta builds): greyed, “Coming soon”, and no live
+    /// control.
     #[cfg(not(target_family = "wasm"))]
-    fn git_sync_groups_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut rows = vec![coming_soon_row(
-            "Sync with a remote",
-            "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
-        )];
-        if !self.refused.is_empty() {
-            let n = self.refused.len();
-            rows.push(row(
-                delu_doc::not_utf8::NOT_UTF8_LABEL,
-                if n == 1 {
-                    "1 file in the library was not opened or changed.".to_owned()
-                } else {
-                    format!("{n} files in the library were not opened or changed.")
-                },
-                crate::settings::button("sync-refused-show", "Show").on_click(cx.listener(
-                    |w, _, window, cx| {
-                        if let Some(f) = w.refused.first().map(|f| f.path.clone()) {
-                            w.show_refused_group(&f, window, cx);
-                        }
-                    },
-                )),
-            ));
+    fn git_sync_groups_off(&self) -> Vec<AnyElement> {
+        let row = coming_soon_row(GIT_ROW, GIT_ROW_DESC);
+        vec![crate::settings::group("group-sync", Some(GIT_GROUP), vec![row]).into_any_element()]
+    }
+
+    /// The files of the library that were not read as text, for General: a fact about the
+    /// library, whatever sync does.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn refused_group(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let n = self.refused.len();
+        if n == 0 {
+            return None;
         }
-        vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
+        let row = row(
+            delu_doc::not_utf8::NOT_UTF8_LABEL,
+            if n == 1 {
+                "1 file in the library was not opened or changed.".to_owned()
+            } else {
+                format!("{n} files in the library were not opened or changed.")
+            },
+            crate::settings::button("refused-show", "Show").on_click(cx.listener(
+                |w, _, window, cx| {
+                    if let Some(f) = w.refused.first().map(|f| f.path.clone()) {
+                        w.show_refused_group(&f, window, cx);
+                    }
+                },
+            )),
+        );
+        Some(crate::settings::group("group-refused", None, vec![row]).into_any_element())
     }
 }

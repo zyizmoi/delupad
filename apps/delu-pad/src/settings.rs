@@ -5349,7 +5349,8 @@ impl Workspace {
             )
             .into_any_element(),
         ];
-        groups.extend(self.git_sync_groups(cx));
+        #[cfg(not(target_family = "wasm"))]
+        groups.extend(self.refused_group(cx));
         groups.extend(self.cli_group(cx));
         groups.push(group("group-library", None, vec![
                 row(tr("回收站", "Trash"), Some(crate::localized_format!("删除的文档保留 {} 天后自动清除。", "Deleted notes are kept for {} days.", self.store.trash_days()).into()),

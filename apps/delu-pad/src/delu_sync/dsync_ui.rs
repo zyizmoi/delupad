@@ -767,7 +767,7 @@ impl Workspace {
             } else if git_also_on && !p.delu_keep_both {
                 rows.push(super::ui::row_pub(
                     "Git sync is also on",
-                    "Sync with a remote and Delu Sync would both write to this library. Two syncs writing one folder can hurt notes, so one should pause here.",
+                    "Git sync and Delu Sync would both write to this library. Two syncs writing one folder can hurt notes, so one should pause here.",
                     div().flex().flex_col().gap(px(6.)).items_end()
                         .child(crate::settings::button("delu-keep-both", "Keep both on").on_click(cx.listener(|w, _, _, cx| {
                             let _ = prefs::update(|q| q.delu_keep_both = true);
