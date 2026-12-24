@@ -146,14 +146,11 @@ pub(super) fn paste_box(
     paste: Button,
     clear: Button,
 ) -> AnyElement {
-    let size = if compact() {
-        FieldSize::Touch
-    } else {
-        FieldSize::Default
+    let Some(host) = host else {
+        return button_box(id, field, paste);
     };
-    let boxed = Field::new(id).sized(size).w_full();
-    let boxed = match host {
-        Some(host) => boxed
+    in_sheet(
+        tall_field(id)
             .child(crate::design::icon("check", 14., delu::color(Token::Ink)))
             .child(
                 div()
@@ -164,10 +161,33 @@ pub(super) fn paste_box(
                     .child(host),
             )
             .child(clear),
-        None => boxed
+    )
+}
+
+/// A box with a button at its end.
+pub(super) fn button_box(
+    id: &'static str,
+    field: &Entity<TextField>,
+    button: Button,
+) -> AnyElement {
+    in_sheet(
+        tall_field(id)
             .child(div().flex_1().min_w_0().child(field.clone()))
-            .child(paste),
+            .child(button),
+    )
+}
+
+/// A box that holds a button, so it is as tall as one.
+fn tall_field(id: &'static str) -> Field {
+    let size = if compact() {
+        FieldSize::Touch
+    } else {
+        FieldSize::Default
     };
+    Field::new(id).sized(size).w_full()
+}
+
+fn in_sheet(boxed: Field) -> AnyElement {
     div()
         .w_full()
         .debug_selector(|| "sync-sheet-box".into())

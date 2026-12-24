@@ -10,7 +10,7 @@ use gpui::*;
 
 use super::dsync::{id_says, parse_vault_id, platform_random};
 use super::dsync_ui::{dim, ink, sheet_server_box};
-use super::invite_ui::{Doing, at_start, link, paste_box, paste_button, says};
+use super::invite_ui::{Doing, at_start, button_box, link, paste_box, paste_button, says};
 use super::prefs;
 use super::recovery_page::{self, Fault, MISTYPED_KEY, Mistyped, NOT_A_PAGE, Page};
 use super::setup_ui::{alert, box_alert, box_label, in_fours};
@@ -65,6 +65,7 @@ impl Workspace {
         ui.recover_by_hand = false;
         ui.recover_host = None;
         ui.delu_error = None;
+        ui.focus_box = None;
         let vault = ui.delu_vault.clone();
         let secret = [ui.delu_recovery.clone(), ui.delu_page.clone()];
         let library = if known {
@@ -74,7 +75,10 @@ impl Workspace {
         };
         vault.update(cx, |f, cx| f.set_text(&library, cx));
         for field in secret {
-            field.update(cx, |f, cx| f.set_text("", cx));
+            field.update(cx, |f, cx| {
+                f.shown = false;
+                f.set_text("", cx);
+            });
         }
         cx.notify();
     }
@@ -177,6 +181,16 @@ impl Workspace {
             .as_ref()
             .ok()
             .map(|server| prefs::server_name(server).unwrap_or_else(|| server.clone()));
+        // The cursor goes to the first box that wants the person.
+        let wanted = says.is_some().then(|| {
+            if !bound && pasted.server.is_err() {
+                server_field.clone()
+            } else if !known && pasted.library.is_err() {
+                vault_field.clone()
+            } else {
+                key_field.clone()
+            }
+        });
         if !bound {
             put(&server_field, pasted.server, cx);
         }
@@ -196,6 +210,7 @@ impl Workspace {
             .or_else(|| bound.then(|| p.delu_host()))
             .filter(|_| says.is_none());
         ui.delu_error = says;
+        ui.focus_box = wanted;
         cx.notify();
     }
 
@@ -211,7 +226,10 @@ impl Workspace {
             fields.push(ui.delu_server_own.clone());
         }
         for field in fields {
-            field.update(cx, |f, cx| f.set_text("", cx));
+            field.update(cx, |f, cx| {
+                f.shown = false;
+                f.set_text("", cx);
+            });
         }
         let ui = cx.global_mut::<SyncUi>();
         ui.recover_host = None;
@@ -282,9 +300,27 @@ impl Workspace {
                 Some(why) => alert(why.into(), None),
                 None => dim("With or without dashes."),
             };
+            // Dots until asked: a key is checked against its page by eye.
+            let shown = ui.delu_recovery.read(cx).shown;
+            let (label, says) = if shown {
+                ("Hide", "Hide the recovery key")
+            } else {
+                ("Show", "Show the recovery key")
+            };
+            let show = crate::settings::button("delu-rec-show", label)
+                .debug_name("delu-rec-show")
+                .aria_label(says)
+                .on_click(cx.listener(|_, _, _, cx| {
+                    let key = cx.global::<SyncUi>().delu_recovery.clone();
+                    key.update(cx, |f, cx| {
+                        f.shown = !f.shown;
+                        cx.notify();
+                    });
+                    cx.notify();
+                }));
             body.push(labelled(
                 box_label("Recovery key"),
-                sheet_box("delu-rec-key", &ui.delu_recovery),
+                button_box("delu-rec-key", &ui.delu_recovery, show),
                 Some(help),
             ));
         } else {

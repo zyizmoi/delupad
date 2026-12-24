@@ -47,6 +47,9 @@ Rows, buttons, boxes, switch, checkbox and sheet are the app's own. Rules for ev
 - **The folder that syncs is the one on the screen:** the open note's, else the one whose page
   or empty state is shown. Every sheet that ties a folder to a synced copy names it before the
   press.
+- **A recovery key being typed back** draws as dots until **Show**, which draws it and reads it
+  aloud. It is still kept nowhere. After a paste with a fault, the cursor is in the box with the
+  fault.
 
 ## Build slices
 

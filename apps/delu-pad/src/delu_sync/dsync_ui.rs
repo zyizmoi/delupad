@@ -1143,6 +1143,12 @@ impl Workspace {
                 crate::design::focus::enter_later(&self.dialog_focus.handle, window);
             }
         }
+        if let Some(field) = cx.global_mut::<SyncUi>().focus_box.take() {
+            let handle = field.focus_handle(cx);
+            window.focus(&handle, cx);
+            // A sheet that has just opened gives the keys to its marked control.
+            crate::design::focus::autofocus(&handle);
+        }
         Some(super::sheet::frame(
             &self.dialog_focus,
             way_out?,
@@ -3339,7 +3345,7 @@ impl Workspace {
             // The "Use key" sheet: the paste box or the key alone, as this
             // device knows its server or not; 23 filled by a paste, 24 by hand.
             9 => return self.dsync_recover_open(cx),
-            23 | 25 => {
+            23 | 25 | 26 => {
                 self.dsync_recover_open(cx);
                 let p = prefs::get();
                 let server = if p.delu_vault_origin.trim().is_empty() {
@@ -3351,10 +3357,18 @@ impl Workspace {
                 let page = super::recovery_page::Page {
                     server: &server,
                     library: "7K2Q4M9X8T3A6BPDK5R92W7C9H",
-                    // 25: a key that does not read.
-                    key: if which == 25 { &key[..20] } else { &key },
+                    // 25 and 26: a key that does not read; 26 has it shown.
+                    key: if which == 23 { &key } else { &key[..20] },
                 };
-                return self.dsync_recover_pasted(&page.file(), cx);
+                self.dsync_recover_pasted(&page.file(), cx);
+                if which == 26 {
+                    let field = cx.global::<SyncUi>().delu_recovery.clone();
+                    field.update(cx, |f, cx| {
+                        f.shown = true;
+                        cx.notify();
+                    });
+                }
+                return;
             }
             24 => {
                 self.dsync_recover_open(cx);

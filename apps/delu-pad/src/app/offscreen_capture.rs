@@ -980,6 +980,7 @@ fn dsync_offscreen() {
                 | "recover"
                 | "recover-pasted"
                 | "recover-pasted-wrong"
+                | "recover-pasted-shown"
                 | "recover-by-hand"
         );
     let on = !unbound && screen != "vault-gone";
@@ -1131,6 +1132,7 @@ fn dsync_offscreen() {
         "recover" | "recover-known" => Some(9),
         "recover-pasted" => Some(23),
         "recover-pasted-wrong" => Some(25),
+        "recover-pasted-shown" => Some(26),
         "recover-by-hand" => Some(24),
         "recover-working" => Some(10),
         "consent-recover" => Some(15),

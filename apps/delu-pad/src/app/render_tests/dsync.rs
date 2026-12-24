@@ -2827,6 +2827,23 @@ mod restored_server {
             sheet(app)
         }
 
+        /// What a screen reader is told the key's box holds: nothing while it
+        /// draws dots.
+        fn read_key_box(app: &mut App<'_>) -> Option<String> {
+            listen(app.cx, &app.ws, (1100., TALL));
+            app.cx.update(|window, _| {
+                let tree = window.a11y_tree_for_test().expect("a tree was sent");
+                tree.nodes
+                    .iter()
+                    .filter(|(_, node)| {
+                        node.label()
+                            .is_some_and(|name| name.starts_with("Recovery key"))
+                    })
+                    .find_map(|(_, node)| node.value().map(str::to_owned))
+                    .filter(|value| !value.is_empty())
+            })
+        }
+
         fn watch_key(leaks: &mut Watch, key: &str) {
             let bytes = RecoveryKey::parse(key).expect("a recovery key");
             leaks.shown("the recovery key", key);
@@ -2922,15 +2939,23 @@ mod restored_server {
                 paste_page(&mut app, &page(&key[..20])),
                 says("That key has a typing mistake. Check it against your page.")
             );
-            // The wrong key stays in its box, to be compared with the page.
-            let boxed = app.cx.update(|_, cx| {
-                cx.global::<SyncUi>()
-                    .delu_recovery
-                    .read(cx)
-                    .text
-                    .to_string()
+            // The wrong key stays in its box, to be compared with the page,
+            // and the cursor is in that box.
+            draw(app.cx, &app.ws, (1100., TALL));
+            let (boxed, at_it) = app.cx.update(|window, cx| {
+                let field = cx.global::<SyncUi>().delu_recovery.clone();
+                let at_it = field.focus_handle(cx).is_focused(window);
+                (field.read(cx).text.to_string(), at_it)
             });
             assert_eq!(boxed, key[..20]);
+            assert!(at_it, "the cursor is not in the box with the mistake");
+            // It is dots until Show, which draws it and reads it aloud.
+            assert_eq!(read_key_box(&mut app), None);
+            app.press("delu-rec-show");
+            assert_eq!(read_key_box(&mut app).as_deref(), Some(&key[..20]));
+            app.press("delu-rec-show");
+            assert_eq!(read_key_box(&mut app), None);
+            app.press("delu-rec-show");
             app.press("delu-rec-go");
             assert_eq!(prefs::get().delu_vault_id, "", "opened with no key");
 
@@ -2947,6 +2972,23 @@ mod restored_server {
                 says("That key does not open this library. Check the Library ID too.")
             );
             assert_eq!(prefs::get().delu_vault_id, "");
+
+            // A Library ID that does not read takes the cursor itself.
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+            app.press("delu-recover-open");
+            let cut = page(&key).replace(&library.to_string(), &library.to_string()[..10]);
+            assert_eq!(
+                paste_page(&mut app, &cut),
+                says("The Library ID doesn\u{2019}t read right. Check it against your page.")
+            );
+            draw(app.cx, &app.ws, (1100., TALL));
+            let at_it = app.cx.update(|window, cx| {
+                let field = cx.global::<SyncUi>().delu_vault.clone();
+                field.focus_handle(cx).is_focused(window)
+            });
+            assert!(at_it, "the cursor is not in the Library ID box");
+            // Opened again, the key is dots again.
+            assert_eq!(read_key_box(&mut app), None);
 
             // Leaving the sheet keeps no key in its boxes.
             app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));

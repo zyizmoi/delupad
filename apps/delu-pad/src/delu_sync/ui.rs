@@ -128,6 +128,8 @@ pub(crate) struct SyncUi {
     pub(crate) recover_by_hand: bool,
     /// The server named by the page that filled the "Use key" sheet.
     pub(crate) recover_host: Option<String>,
+    /// The box that takes the cursor when the sheet is next drawn.
+    pub(crate) focus_box: Option<Entity<TextField>>,
     pub(crate) delu_delete: Entity<TextField>,
     pub(crate) sheet: DeluSheet,
     /// The way out of the sheet last drawn, to see it change under the keyboard.
@@ -376,6 +378,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         delu_page,
         recover_by_hand: false,
         recover_host: None,
+        focus_box: None,
         delu_delete,
         sheet: DeluSheet::None,
         framed: None,
