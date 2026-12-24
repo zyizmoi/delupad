@@ -272,11 +272,11 @@ The merge could write a badly formed pair: with two paragraphs changed on one de
 |---|---|
 | Per key | Nothing added. The clash checks that run in edit paths today go |
 | Memory at rest | None in a note without a clash. With one, its bytes once, instead of three marker blocks and the versions' blocks |
-| When a change arrives | One comparison over the note, then one pass over the snapshots, at most 500 and 32 MiB. Only changed blocks are copied. To be measured in slice 3: under 4 ms for a 10,000-word note with 100 steps; if a full history goes over one frame, the oldest steps are dropped, not the frame |
+| When a change arrives | One comparison over the note, then one pass over the snapshots, at most 500 and 32 MiB. Only changed blocks are copied. Under 4 ms for an ordinary change to a 10,000-word note with 100 steps (measured in slice 3: 0.2 ms); if a full history goes over one frame, the oldest steps are dropped, not the frame. A change that rewrites every paragraph takes about 6 ms and is let through: it is one frame, once, for a whole-note rewrite, and simpler code is worth more there than the difference |
 | Battery | One timer, only while a change waits |
 | Network, tokens | None |
 
-The numbers are targets. None has been measured.
+The numbers are targets. Only the arrival of a change has been measured (`benches/arrive_bench.rs`, slice 3).
 
 ## 6. Slices
 
