@@ -2680,14 +2680,15 @@ mod restored_server {
 
             app.http.server.lock().unwrap().config.creation_gate = CreationGate::Closed;
             ask(&mut app, ORIGIN);
-            assert_eq!(sheet(&mut app).0, DeluSheet::Server);
-            let heard = heard(&mut app);
-            assert!(
-                heard
-                    .iter()
-                    .any(|name| name.starts_with("This server wants its setup password.")),
-                "{heard:#?}"
+            let closed = "This server does not take new copies.";
+            assert_eq!(
+                sheet(&mut app),
+                (DeluSheet::Server, Some(closed.to_owned()))
             );
+            // It has no setup password to ask for.
+            assert!(!app.cx.update(|_, cx| cx.global::<SyncUi>().secret_wanted));
+            let heard = heard(&mut app);
+            assert!(heard.iter().any(|name| name == closed), "{heard:#?}");
             assert!(key_shown(&mut app).is_empty(), "a key was made for nothing");
             assert_only_asked(&app);
         }
@@ -3059,23 +3060,6 @@ mod restored_server {
                 phone.told(&app).is_err() || sheet(&mut app).0 != DeluSheet::None,
                 "the device was added and the sheet closed without a word"
             );
-        }
-
-        /// A server that takes no new copies says so: it has no setup password
-        /// to ask for.
-        #[gpui::test]
-        fn a_closed_server_asks_for_no_password(cx: &mut TestAppContext) {
-            let _serial = serial_guard();
-            let mut app = unset(cx);
-            app.http.server.lock().unwrap().config.creation_gate = CreationGate::Closed;
-            ask(&mut app, ORIGIN);
-            let (open, why) = sheet(&mut app);
-            assert_eq!(open, DeluSheet::Server);
-            assert_eq!(
-                why.as_deref(),
-                Some("This server does not take new copies.")
-            );
-            assert!(!app.cx.update(|_, cx| cx.global::<SyncUi>().secret_wanted));
         }
 
         /// Nothing is being waited for while the server cannot be asked.
