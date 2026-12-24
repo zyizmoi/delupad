@@ -750,3 +750,82 @@ fn a_full_library_can_still_be_cleaned_up() {
     let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
     assert_eq!(h.call(&req).status, 200);
 }
+
+/// A root's envelope of `len` bytes, sealed for key epoch `epoch`.
+fn root_for(epoch: u16, len: usize) -> Vec<u8> {
+    let mut bytes = vec![1, 5];
+    bytes.extend_from_slice(&epoch.to_be_bytes());
+    bytes.resize(len, 3);
+    bytes
+}
+
+/// One enrolled device fills the database and removes nobody until there is
+/// no room for another root, then makes a removal of the person that the
+/// server refuses. The person still deletes.
+#[test]
+fn removals_of_nobody_until_refused_leave_the_delete() {
+    let full = Arc::new(AtomicBool::new(false));
+    let plan = |db, filled| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    };
+    let mut h = Harness::over(|db| plan(db, 0));
+    let [mut a, mut thief, mut c] = [1, 2, 3].map(Client::new);
+    h.create_open(&mut a);
+    for other in [&thief, &c] {
+        let enrol = serde_json::json!({
+            "ed_pub": b64(&other.ed_pub), "x25519_pub": b64(&other.x_pub),
+        })
+        .to_string()
+        .into_bytes();
+        let req = a.signed_at("POST", &h.vpath("/devices"), &enrol, NOW);
+        assert_eq!(h.call(&req).status, 201);
+    }
+    let manifest = BlobId::from_bytes([10; 16]);
+    assert_eq!(h.put(&mut c, manifest, &long_envelope(2, 100)).status, 201);
+    h.store = SqlStore::new(plan(h.exec.clone(), ROOT_CEILING - 8 * MIB as u64));
+
+    let [person, one, other] = [&a, &thief, &c].map(|d| device_fingerprint_text(&d.ed_pub));
+    let removal = |epoch: u16, gone: &str, keep: &[&str], after: u64, root: BlobId| {
+        serde_json::json!({
+            "epoch": epoch,
+            "remove": [gone],
+            "keep": keep,
+            "after": after,
+            "record": b64(&[9; 1024]),
+            "root": root.to_string(),
+        })
+        .to_string()
+        .into_bytes()
+    };
+    let mut epoch = 2u16;
+    loop {
+        assert!(epoch < 20, "never refused");
+        let root = BlobId::from_bytes([100 + u8::try_from(epoch).unwrap(); 16]);
+        let held = h.put(&mut thief, root, &root_for(epoch, MIB));
+        if held.status != 201 {
+            assert_eq!(error_code(&held), "storage_full");
+            break;
+        }
+        let gone = b64(&[u8::try_from(epoch).unwrap(); 16]);
+        let body = removal(epoch, &gone, &[&person, &one, &other], u64::MAX, root);
+        let req = thief.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+        assert_eq!(h.call(&req).status, 201);
+        epoch += 1;
+    }
+    assert!(epoch > 2, "no removal of nobody landed");
+    // A small root still fits.
+    let root = BlobId::from_bytes([99; 16]);
+    assert_eq!(h.put(&mut thief, root, &root_for(epoch, 60)).status, 201);
+    let body = removal(epoch, &person, &[&one, &other], 0, root);
+    let req = thief.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "changes_arrived")
+    );
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 200, "{}", error_code(&resp));
+}

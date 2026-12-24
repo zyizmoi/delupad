@@ -1130,3 +1130,55 @@ proptest! {
         }
     }
 }
+
+/// What a leaving device sends after the remover's last read is not in the new
+/// history, and no device loses it: whoever has the words keeps them, and they
+/// reach the others from there.
+#[test]
+fn what_a_leaving_device_sent_last_is_never_deleted_elsewhere() {
+    const NEW: &str = "sent at the last moment";
+    const ADDED: &str = "a line typed on the phone";
+    // Whether the third device had taken it before the removal.
+    for taken in [false, true] {
+        let mut w = World::new(3);
+        w.write(0, "old.md", "first\n");
+        for device in [0, 1, 2] {
+            w.round(device).expect("shared");
+        }
+        let fork = w.h.backup();
+        let rows = w.pass_on(&fork, |w| {
+            w.write(1, "just.md", &format!("{NEW}\n"));
+            w.write(1, "old.md", &format!("first\n\n{ADDED}\n"));
+            w.round(1).expect("sends");
+            if taken {
+                w.round(2).expect("takes it");
+            }
+        });
+        let vault = w.vault_id;
+        w.before_removal(move |store| signed::inject_into(store, vault, &rows));
+        w.remove(0, 1).expect("removed");
+        assert!(
+            !files_in(&w.devices[0].vault).contains(&"just.md".to_string()),
+            "the removal waited for it"
+        );
+        let holds = |w: &World, device: usize| {
+            assert!(w.read(device, "just.md").contains(NEW), "{taken} {device}");
+            assert!(w.read(device, "old.md").contains(ADDED), "{taken} {device}");
+        };
+        for device in [2, 0, 2, 0] {
+            w.round(device).expect("in step");
+        }
+        holds(&w, 1);
+        if taken {
+            holds(&w, 2);
+            holds(&w, 0);
+        }
+        w.add_again(1, &[0, 2]);
+        for device in [1, 0, 2, 1, 0, 2] {
+            w.round(device).expect("in step");
+        }
+        for device in [0, 1, 2] {
+            holds(&w, device);
+        }
+    }
+}

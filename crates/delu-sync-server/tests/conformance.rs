@@ -818,98 +818,189 @@ fn epoch_request(
     .into_bytes()
 }
 
-fn a_removal_made_from_a_stale_view_is_refused_impl<S: TestServer>() {
+/// The fingerprints of `devices`, as `remove` and `keep` name them.
+fn named(devices: &[&Client]) -> Vec<String> {
+    devices
+        .iter()
+        .map(|d| device_fingerprint_text(&d.ed_pub))
+        .collect()
+}
+
+/// A fingerprint no device has.
+fn made_up(n: u32, i: u8) -> String {
+    let mut bytes = [0xff; 16];
+    bytes[..4].copy_from_slice(&n.to_be_bytes());
+    bytes[4] = i;
+    b64(&bytes)
+}
+
+/// Puts a manifest from `client` and returns its feed number.
+fn manifest_from<S: TestServer>(h: &mut Harness<S>, client: &mut Client, id: u8) -> u64 {
+    let (_, _, resp) = put_at(h, client, id, Kind::Manifest, 1);
+    assert_eq!(resp.status, 201);
+    json(&resp)["seq"].as_u64().expect("numbered")
+}
+
+/// What a device being removed sends does not put its removal out of date.
+fn a_thief_sending_changes_does_not_delay_its_removal_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut thief = Client::new(2);
+    vault_of(&mut h, &mut a, &[&thief]);
+    let read = manifest_from(&mut h, &mut a, 70);
+    // Sent between the remover's read and its removal.
+    let late = manifest_from(&mut h, &mut thief, 71);
+    assert!(late > read);
+    let root = h.hold_root(&mut a, 200, 2);
+    let body = epoch_request(2, &named(&[&thief]), &named(&[&a]), read, &[2; 40], root);
+    assert_eq!(remove(&mut h, &mut a, &body), (201, String::new()));
+    assert_eq!(error_code(&h.changes(&mut thief, "since=0")), "revoked");
+}
+
+/// Every enrolled device that does not stay goes, named or not, however many.
+fn a_device_not_named_goes_too_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    let mut unnamed = Client::new(3);
+    vault_of(&mut h, &mut a, &[&b, &unnamed]);
+    // More than one removal can name.
+    h.peek(|store, vault| {
+        for n in 0..600u32 {
+            let mut ed_pub = [9u8; 32];
+            ed_pub[..4].copy_from_slice(&n.to_be_bytes());
+            store
+                .add_device(
+                    &vault,
+                    DeviceRecord {
+                        fingerprint: device_fingerprint(&ed_pub),
+                        ed_pub,
+                        x25519_pub: [0; 32],
+                        scope: "admin".into(),
+                    },
+                )
+                .expect("added");
+        }
+    });
+    let root = h.hold_root(&mut a, 200, 2);
+    let body = epoch_request(2, &named(&[&b]), &named(&[&a]), u64::MAX, &[2; 40], root);
+    let req = a.signed_at("POST", &h.vpath("/epochs"), &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    // The reply says who went, those nobody named too.
+    let went = json(&resp);
+    let went = went["removed"].as_array().expect("who went");
+    assert_eq!(went.len(), 602);
+    for gone in named(&[&b, &unnamed]) {
+        assert!(went.iter().any(|fingerprint| fingerprint == &gone.as_str()));
+    }
+    assert_eq!(h.peek(|store, vault| store.devices(&vault).len()), 1);
+    for client in [&mut b, &mut unnamed] {
+        assert_eq!(error_code(&h.changes(client, "since=0")), "revoked");
+    }
+}
+
+/// The caller is one of those that stay: a removal cannot sign it out.
+fn a_removal_that_leaves_the_caller_out_is_refused_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     let mut b = Client::new(2);
     let c = Client::new(3);
-    h.create_open(&mut a);
-    for other in [&b, &c] {
-        let body = serde_json::json!({
-            "ed_pub": b64(&other.ed_pub),
-            "x25519_pub": b64(&other.x_pub),
-        })
-        .to_string()
-        .into_bytes();
-        let req = a.signed_at("POST", &h.vpath("/devices"), &body, h.now_ms);
-        assert_eq!(h.call(&req).status, 201);
-    }
-    let manifest = BlobId::from_bytes([70; 16]);
-    let sealed = h.seal_blob(manifest, Kind::Manifest, b"written by b");
-    let put = h.put(&mut b, manifest, &sealed);
-    assert_eq!(put.status, 201);
-    let seq = json(&put)["seq"].as_u64().expect("numbered");
-
-    let path = h.vpath("/epochs");
-    let [own, gone, third] = [&a, &b, &c].map(|d| device_fingerprint_text(&d.ed_pub));
-    let remove = [gone];
-    let everyone_else = [own.clone(), third];
+    vault_of(&mut h, &mut a, &[&b, &c]);
     let root = h.hold_root(&mut a, 200, 2);
-    let mut ask = |h: &mut Harness<S>, keep: &[String], after: u64| {
-        let body = epoch_request(2, &remove, keep, after, &[2; 40], root);
-        let req = a.signed_at("POST", &path, &body, h.now_ms);
-        let resp = h.call(&req);
-        (resp.status, error_code(&resp))
-    };
-    // The caller has not read what the removed device sent.
+    let body = epoch_request(2, &named(&[&b]), &named(&[&c]), u64::MAX, &[2; 40], root);
     assert_eq!(
-        ask(&mut h, &everyone_else, seq - 1),
-        (409, "changes_arrived".into())
+        remove(&mut h, &mut a, &body),
+        (409, "self_remove".to_owned())
     );
-    // Held: it writes nothing more, so the next try cannot be raced again.
-    let late = BlobId::from_bytes([71; 16]);
-    let sealed = h.seal_blob(late, Kind::Manifest, b"one more");
-    let resp = h.put(&mut b, late, &sealed);
-    assert_eq!(
-        (resp.status, error_code(&resp).as_str()),
-        (429, "removal_pending")
-    );
-    assert_eq!(
-        h.changes(&mut b, "since=0").status,
-        200,
-        "it may still read"
-    );
-    assert_eq!(
-        h.get_blobs(&mut b, &[manifest]).status,
-        200,
-        "in batches too"
-    );
-    // A device that stays is not named: it would be left without the key.
-    let unnamed = [own];
-    assert_eq!(ask(&mut h, &unnamed, seq), (409, "devices_changed".into()));
-    assert_eq!(ask(&mut h, &everyone_else, seq), (201, String::new()));
+    assert_eq!(h.changes(&mut b, "since=0").status, 200, "nobody removed");
 }
 
-fn a_held_device_can_still_remove_a_device_impl<S: TestServer>() {
+/// What a device that stays sent has to have been read. The device being
+/// removed is not held for the refusal.
+fn a_change_from_a_device_that_stays_still_makes_it_stale_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     let mut b = Client::new(2);
-    h.create_open(&mut a);
-    enrol(&mut h, &mut a, &b);
-    let path = h.vpath("/epochs");
-    let [first, second] = [&a, &b].map(|d| device_fingerprint_text(&d.ed_pub));
-    // The second device gets in first with a removal of the first that the
-    // server has to refuse, which holds the first.
-    let root = h.hold_root(&mut b, 200, 2);
-    let body = epoch_request(2, std::slice::from_ref(&first), &[], 0, &[2; 40], root);
-    let req = b.signed_at("POST", &path, &body, h.now_ms);
-    let resp = h.call(&req);
+    let mut c = Client::new(3);
+    vault_of(&mut h, &mut a, &[&b, &c]);
+    let stays = manifest_from(&mut h, &mut c, 70);
+    manifest_from(&mut h, &mut b, 71);
+    let root = h.hold_root(&mut a, 200, 2);
+    let (gone, keep) = (named(&[&b]), named(&[&a, &c]));
+    let ask = |after| epoch_request(2, &gone, &keep, after, &[2; 40], root);
     assert_eq!(
-        (resp.status, error_code(&resp).as_str()),
-        (409, "devices_changed")
+        remove(&mut h, &mut a, &ask(stays - 1)),
+        (409, "changes_arrived".to_owned())
     );
-    // Held, the first still removes the second: otherwise the second could
-    // hold it every ten minutes and never be removed.
-    let root = h.hold_root(&mut a, 201, 2);
-    let body = epoch_request(2, &[second], &[first], 0, &[2; 40], root);
-    let req = a.signed_at("POST", &path, &body, h.now_ms);
-    assert_eq!(h.call(&req).status, 201);
-    // And it writes again at once: what it sends is looked at, and here turned
-    // down only for being sealed with the key before.
-    let blob = BlobId::from_bytes([72; 16]);
-    let sealed = h.seal_blob(blob, Kind::Manifest, b"after");
-    let resp = h.put(&mut a, blob, &sealed);
-    assert_eq!(error_code(&resp), "stale_epoch");
+    manifest_from(&mut h, &mut b, 72);
+    // Read up to what the one that stays sent: the other's counts for nothing.
+    assert_eq!(remove(&mut h, &mut a, &ask(stays)), (201, String::new()));
+}
+
+/// A refused removal leaves nothing behind, however often it is made.
+fn a_refused_removal_writes_no_row_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    let mut c = Client::new(3);
+    vault_of(&mut h, &mut a, &[&b, &c]);
+    manifest_from(&mut h, &mut c, 70);
+    let root = h.hold_root(&mut a, 200, 2);
+    let mut refused = |h: &mut Harness<S>, n: u32| {
+        let gone: Vec<String> = named(&[&b])
+            .into_iter()
+            .chain((0..63).map(|i| made_up(n, i)))
+            .collect();
+        let body = epoch_request(2, &gone, &named(&[&a, &c]), 0, &[2; 40], root);
+        // Under 30 a minute.
+        h.now_ms += 2_500;
+        assert_eq!(
+            remove(h, &mut a, &body),
+            (409, "changes_arrived".to_owned()),
+            "{n}"
+        );
+    };
+    // Until the replay records of the last minutes are as many as they get.
+    for n in 0..500 {
+        refused(&mut h, n);
+    }
+    let size = h.peek(|store, _| store.database_size());
+    for n in 500..3178 {
+        refused(&mut h, n);
+    }
+    let after = h.peek(|store, _| store.database_size());
+    assert!(after <= size + 256 * 1024, "{size} grew to {after}");
+    // Named every time, and it writes as before.
+    manifest_from(&mut h, &mut b, 71);
+}
+
+/// Removals of nobody, and then one the server refuses that names the person:
+/// the person still deletes.
+fn removals_of_nobody_do_not_stop_the_delete_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut thief = Client::new(2);
+    let mut c = Client::new(3);
+    vault_of(&mut h, &mut a, &[&thief, &c]);
+    manifest_from(&mut h, &mut c, 70);
+    let everyone = named(&[&a, &thief, &c]);
+    for epoch in 2..=12u8 {
+        let root = h.hold_root(&mut thief, 100 + epoch, u16::from(epoch));
+        let gone = [made_up(u32::from(epoch), 0)];
+        let body = epoch_request(u16::from(epoch), &gone, &everyone, u64::MAX, &[2; 40], root);
+        h.now_ms += 60_000;
+        assert_eq!(remove(&mut h, &mut thief, &body), (201, String::new()));
+    }
+    let root = h.hold_root(&mut thief, 120, 13);
+    let body = epoch_request(13, &named(&[&a]), &named(&[&thief, &c]), 0, &[2; 40], root);
+    assert_eq!(
+        remove(&mut h, &mut thief, &body),
+        (409, "changes_arrived".to_owned())
+    );
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 200, "{}", error_code(&resp));
 }
 
 fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestServer>() {
@@ -1133,24 +1224,6 @@ fn a_device_holds_one_root_at_a_time_impl<S: TestServer>() {
     );
     assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[&b], second)).0, 201);
     assert_eq!(feed(&mut h, &mut a), [second.to_string()]);
-}
-
-/// A device held by a removal writes nothing but what a removal of its own
-/// needs, its root included.
-fn a_held_device_can_hold_a_root_back_impl<S: TestServer>() {
-    let mut h = Harness::<S>::new(CreationGate::Open);
-    let mut a = Client::new(1);
-    let mut b = Client::new(2);
-    vault_of(&mut h, &mut a, &[&b]);
-    let first = device_fingerprint_text(&a.ed_pub);
-    let theirs = h.hold_root(&mut b, 200, 2);
-    let body = epoch_request(2, std::slice::from_ref(&first), &[], 0, &[2; 40], theirs);
-    assert_eq!(remove(&mut h, &mut b, &body).1, "devices_changed");
-    let (_, _, resp) = put_at(&mut h, &mut a, 120, Kind::SnapshotManifest, 1);
-    assert_eq!(error_code(&resp), "removal_pending");
-    let (root, _, resp) = put_at(&mut h, &mut a, 121, Kind::RootManifest, 2);
-    assert_eq!(resp.status, 201);
-    assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[&b], root)).0, 201);
 }
 
 fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
@@ -2638,13 +2711,16 @@ conformance! {
     concurrent_manifests_both_sequence: concurrent_manifests_both_sequence_impl,
     revoke_then_reads_and_writes_stop: revoke_then_reads_and_writes_stop_impl,
     a_new_epoch_removes_and_refuses_old_keys: a_new_epoch_removes_and_refuses_old_keys_impl,
-    a_removal_made_from_a_stale_view_is_refused: a_removal_made_from_a_stale_view_is_refused_impl,
-    a_held_device_can_still_remove_a_device: a_held_device_can_still_remove_a_device_impl,
+    a_thief_sending_changes_does_not_delay_its_removal: a_thief_sending_changes_does_not_delay_its_removal_impl,
+    a_device_not_named_goes_too: a_device_not_named_goes_too_impl,
+    a_removal_that_leaves_the_caller_out_is_refused: a_removal_that_leaves_the_caller_out_is_refused_impl,
+    a_change_from_a_device_that_stays_still_makes_it_stale: a_change_from_a_device_that_stays_still_makes_it_stale_impl,
+    a_refused_removal_writes_no_row: a_refused_removal_writes_no_row_impl,
+    removals_of_nobody_do_not_stop_the_delete: removals_of_nobody_do_not_stop_the_delete_impl,
     a_root_is_held_back_until_the_removal_names_it: a_root_is_held_back_until_the_removal_names_it_impl,
     a_removal_naming_no_held_root_is_refused: a_removal_naming_no_held_root_is_refused_impl,
     of_two_removals_one_lands_and_the_other_root_is_dropped: of_two_removals_one_lands_and_the_other_root_is_dropped_impl,
     a_device_holds_one_root_at_a_time: a_device_holds_one_root_at_a_time_impl,
-    a_held_device_can_hold_a_root_back: a_held_device_can_hold_a_root_back_impl,
     key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices: key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl,
     wrong_scope_device_is_refused: wrong_scope_device_is_refused_impl,
     pairing_happy_path_forged_wrap_and_wrong_secret: pairing_happy_path_forged_wrap_and_wrong_secret_impl,

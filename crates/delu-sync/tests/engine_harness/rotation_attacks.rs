@@ -229,20 +229,25 @@ fn a_device_restores_its_own_entry_in_the_list() {
 }
 
 /// A device that was only paired, and has not synced, cannot be given the new
-/// key. It is named first, then removed with the other: it does not stay on
-/// the server, able to delete the synced copy.
+/// key. It is named before the person confirms, and goes with the removal: it
+/// does not stay on the server, able to delete the synced copy.
 #[test]
-fn a_removal_names_every_device_it_would_leave_without_the_key() {
+fn a_device_left_without_the_key_is_named_and_goes() {
     let mut w = World::new(3);
     let new = w.add(2);
     let fingerprint = w.fingerprint(new);
-    let refused = w.remove(0, 1);
-    assert!(
-        matches!(refused, Err(EngineError::UnnamedDevices)),
-        "{refused:?}"
-    );
-    assert_eq!(w.server_epoch(), 1, "nothing was removed");
     assert_eq!(w.remove_as_shown(0, 1), vec![fingerprint]);
+    assert!(is_revoked(&w.round(new)));
+}
+
+/// One that turns up after the person was shown the others goes too: the
+/// removal is not refused for it.
+#[test]
+fn a_device_nobody_named_does_not_stop_a_removal() {
+    let mut w = World::new(3);
+    let new = w.add(2);
+    w.remove(0, 1).expect("removed");
+    assert_eq!(w.server_epoch(), 2);
     assert!(is_revoked(&w.round(new)));
 }
 
