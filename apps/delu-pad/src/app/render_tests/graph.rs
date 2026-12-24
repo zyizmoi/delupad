@@ -281,7 +281,7 @@ fn graph_mode_switches_add_no_history(cx: &mut TestAppContext) {
     );
     assert_eq!(
         ws.read_with(cx, |w, _| w.nav.peek(Dir::Back, |_| true).cloned()),
-        Some(Place::Note(note.clone())),
+        Some(Place::Note(ws.read_with(cx, |w, _| w.store.key(&note)))),
         "Back stops at the Graph mode place"
     );
     // Esc from the Table chip leaves the Graph in one press.

@@ -1107,8 +1107,9 @@ impl Workspace {
                     // "Show all n": the notes a `Folder/*` line hides, revealed for the
                     // session, as the desktop sidebar's row does (B2-23). Not a library
                     // row: no menu, no note count.
-                    let folder = r.id.trim_start_matches("more:").to_string();
-                    let name = format!("tr-show-all-{}", folder);
+                    let id = r.id.trim_start_matches("more:");
+                    let folder = EntryKey::new(&r.top, id);
+                    let name = format!("tr-show-all-{id}");
                     div()
                         .px(px(8.))
                         .child(
@@ -1141,7 +1142,7 @@ impl Workspace {
                 } else {
                     let row = if r.folder {
                         // The chevron folds and unfolds; the name opens the folder's page.
-                        let fold_id = r.id.clone();
+                        let fold_id = EntryKey::new(&r.top, &r.id);
                         let lead = div()
                             .id(gpui::SharedString::from(format!("fold-{}", r.id)))
                             .aria_label(format!(
@@ -2062,10 +2063,10 @@ impl Workspace {
             if self.view == View::Doc
                 && let Some(id) = self.current.clone()
             {
-                let up: Vec<String> = self
+                let up: Vec<EntryKey> = self
                     .ancestors(&id)
                     .into_iter()
-                    .map(|e| e.id.clone())
+                    .map(crate::store::Entry::key)
                     .collect();
                 self.expanded.extend(up);
             }

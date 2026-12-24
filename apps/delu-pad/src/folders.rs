@@ -247,7 +247,7 @@ impl Workspace {
                 self.entries.set(self.store.list());
                 self.sort();
                 if let Some(p) = parent {
-                    self.expanded.insert(p);
+                    self.expanded.insert(self.store.key(&p));
                 }
                 // Select and open the new folder (like 新建文档), then focus its name
                 // field. open_folder focuses the pane, so start_rename must follow it.

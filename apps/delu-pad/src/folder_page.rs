@@ -1093,6 +1093,7 @@ pub struct FolderPage {
 
 struct Level {
     key: (u64, u64),
+    top: Option<String>,
     parent: Option<String>,
     order: Order,
     entries: Rc<Vec<Entry>>,
@@ -1420,10 +1421,14 @@ impl Workspace {
     /// Cards show no body, links or reminders: the entries come without them (`tree::face`).
     pub(crate) fn level_entries(&self, parent: Option<&str>) -> Rc<Vec<Entry>> {
         let (key, order) = (self.list_key(), self.folder_page.order());
+        // Two folders can each hold a subfolder of one id: the page shows the one it was opened
+        // from.
+        let top = parent.and_then(|p| self.store.top_of(p));
         let mut level = self.folder_page.level.borrow_mut();
         if let Some(l) = level
             .as_ref()
             .filter(|l| l.key == key && l.order == order && l.parent.as_deref() == parent)
+            .filter(|l| l.top == top)
         {
             return l.entries.clone();
         }
@@ -1433,11 +1438,13 @@ impl Workspace {
         let entries: Rc<Vec<Entry>> = Rc::new(
             level_of(&self.entries, parent, order)
                 .into_iter()
+                .filter(|e| top.as_ref().is_none_or(|t| *t == e.top))
                 .filter(|e| hidden.is_none_or(|o| !crate::delu_shell::hidden_by_order(o, e)))
                 .collect(),
         );
         *level = Some(Level {
             key,
+            top,
             parent: parent.map(str::to_string),
             order,
             entries: entries.clone(),

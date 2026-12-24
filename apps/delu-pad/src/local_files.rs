@@ -5,6 +5,7 @@
 
 use crate::app::Workspace;
 use crate::settings::tr;
+use crate::store::Entry;
 use crate::ui::ToastKind;
 use delu_doc::vfs::PathExt as _;
 use futures::StreamExt as _;
@@ -318,27 +319,29 @@ impl Workspace {
                         e.meta.folder.is_some()
                             && self
                                 .store
+                                .at(&e.key())
                                 .folder_dir(Some(&e.id))
                                 .and_then(|d| d.fs_canonicalize().ok())
                                 .is_some_and(|d| d == path)
                     })
-                    .map(|e| e.id.clone())
+                    .map(Entry::key)
             })
             .flatten();
-        if let Some(id) = folder {
-            self.open_folder(&id, window, cx);
+        if let Some(key) = folder {
+            self.store.choose(&key);
+            self.open_folder(key.id(), window, cx);
             return;
         }
         let existing = self
             .entries
             .iter()
             .find(|e| {
-                self.store.file_path(&e.id).is_some_and(|p| {
+                self.store.at(&e.key()).file_path(&e.id).is_some_and(|p| {
                     p.file_name() == path.file_name()
                         && p.fs_canonicalize().is_ok_and(|p| p == path)
                 })
             })
-            .map(|e| e.id.clone());
+            .map(Entry::key);
         if existing.is_none() && !(is_markdown_path(&path) && path.fs_is_file()) {
             if path.fs_is_file() && !runs_program(&path) {
                 cx.open_with_system(&path);
@@ -347,7 +350,13 @@ impl Workspace {
             }
             return;
         }
-        let id = existing.or_else(|| self.store.open_local(&path).ok());
+        let id = match existing {
+            Some(key) => {
+                self.store.choose(&key);
+                Some(key.id().to_string())
+            }
+            None => self.store.open_local(&path).ok(),
+        };
         let Some(id) = id else { return };
         self.entries.set(self.store.list());
         self.sort();

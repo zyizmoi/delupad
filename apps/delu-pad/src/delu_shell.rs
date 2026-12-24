@@ -21,11 +21,11 @@ pub(crate) const GRAPH_HINT_PROBE_TAG: u64 = 0x474b_4559_4849_4e54;
 #[derive(Default)]
 pub(crate) struct Shell {
     /// The note whose folders were last opened in the sidebar.
-    revealed: Option<String>,
+    revealed: Option<EntryKey>,
     /// Tries made to open the latest note on the empty page (guards a note that will not open).
     home_tries: u8,
     /// Notes that link to the open one (`[[…]]`), found once when the note changes: (id, title).
-    pub(crate) linked: Vec<(String, String)>,
+    pub(crate) linked: Vec<(EntryKey, String)>,
     /// Notes saved since the library last listed, with their `[[…]]` links and the modified time
     /// they were saved at: a save drops the note from the listing's parse (`Store::parsed`) until
     /// the next list, so its links would otherwise leave `linked` until then. Bounded, and a note
@@ -545,7 +545,7 @@ pub(crate) fn reorder<'a>(
     rows: Vec<(&'a Entry, usize)>,
     order: &[String],
     listed: &std::collections::HashMap<String, usize>,
-    show_all: &std::collections::HashSet<String>,
+    show_all: &std::collections::HashSet<EntryKey>,
 ) -> Vec<(&'a Entry, usize)> {
     let Some(base) = rows.iter().map(|r| r.1).min() else {
         return rows;
@@ -578,7 +578,7 @@ pub(crate) fn reorder<'a>(
                         .meta
                         .parent
                         .as_deref()
-                        .is_some_and(|p| show_all.contains(p))
+                        .is_some_and(|p| show_all.contains(&EntryKey::new(&e.top, p)))
             })
     };
     groups.retain(|g| g.first().is_none_or(|(e, _)| !only(e)));
@@ -690,12 +690,8 @@ impl Workspace {
     /// Notes that link to the open one with `[[its name]]`, newest first. From what the library's
     /// listings parsed (`SharedStore::wiki_backlinks`), so no file is read: it runs when the open
     /// note changes, and reading every note here cost 75-100 ms an open at 5,000 notes.
-    fn shell_backlinks(&self) -> Vec<(String, String)> {
-        let Some(cur) = self
-            .current
-            .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
-        else {
+    fn shell_backlinks(&self) -> Vec<(EntryKey, String)> {
+        let Some(cur) = self.current_entry() else {
             return vec![];
         };
         let Some(stem) = std::path::Path::new(&cur.meta.rel)
@@ -722,24 +718,24 @@ impl Workspace {
             .collect();
         out.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
         out.into_iter()
-            .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
+            .map(|e| (e.key(), crate::settings::display_title(&e.title)))
             .collect()
     }
 
     /// Docs under each folder, counted through the parent chain in one pass.
-    pub(crate) fn shell_counts(&self) -> HashMap<String, usize> {
-        let parent: HashMap<&str, &str> = self
+    pub(crate) fn shell_counts(&self) -> HashMap<EntryKey, usize> {
+        let parent: HashMap<(&str, &str), &str> = self
             .entries
             .iter()
-            .filter_map(|e| Some((e.id.as_str(), e.meta.parent.as_deref()?)))
+            .filter_map(|e| Some(((e.top.as_str(), e.id.as_str()), e.meta.parent.as_deref()?)))
             .collect();
-        let mut out: HashMap<String, usize> = HashMap::new();
+        let mut out: HashMap<EntryKey, usize> = HashMap::new();
         for e in self.entries.iter().filter(|e| self.shell_is_note(e)) {
             let mut at = e.meta.parent.as_deref();
             let mut hops = 0;
             while let Some(p) = at {
-                *out.entry(p.to_string()).or_default() += 1;
-                at = parent.get(p).copied();
+                *out.entry(EntryKey::new(&e.top, p)).or_default() += 1;
+                at = parent.get(&(e.top.as_str(), p)).copied();
                 hops += 1;
                 if hops > 64 {
                     break;
@@ -1175,12 +1171,13 @@ impl Workspace {
         self.tree_lit = None;
         // `more_bounds` is not cleared here: a cached region does not paint again, so it would lose its anchors.
         // open the folders above the note that was just opened
-        if self.shell.revealed != self.current {
+        let open = self.current.as_deref().map(|id| self.store.key(id));
+        if self.shell.revealed != open {
             if let Some(id) = self.current.clone() {
-                let up: Vec<String> = self.ancestors(&id).iter().map(|e| e.id.clone()).collect();
+                let up: Vec<EntryKey> = self.ancestors(&id).iter().map(|e| e.key()).collect();
                 self.expanded.extend(up);
             }
-            self.shell.revealed = self.current.clone();
+            self.shell.revealed = open;
             self.shell.linked = self.shell_backlinks();
         }
         if self.shell.order.is_none() && !self.entries.is_empty() {
@@ -1195,7 +1192,7 @@ impl Workspace {
                 })
                 .unwrap_or_default();
             // a name ending in " +" starts open
-            let open: Vec<String> = self
+            let open: Vec<EntryKey> = self
                 .entries
                 .iter()
                 .filter(|e| {
@@ -1204,7 +1201,7 @@ impl Workspace {
                             .iter()
                             .any(|n| n.strip_suffix(" +").is_some_and(|n| name_is(n, e)))
                 })
-                .map(|e| e.id.clone())
+                .map(Entry::key)
                 .collect();
             self.expanded.extend(open);
             self.shell.order = Some(order);
@@ -1238,17 +1235,20 @@ impl Workspace {
             .unwrap_or_default();
         let Some(seen) = self.shell.open_seen else {
             if !self.entries.is_empty() {
-                let saved = crate::settings::prefs()
-                    .open_folders
-                    .into_iter()
-                    .find(|(k, _)| *k == lib)
-                    .map(|(_, v)| v)
-                    .unwrap_or_default();
-                let ids: Vec<String> = self
+                // Each top-level folder has its own list; a list saved before that was under the
+                // first one's name and held them all.
+                let saved = crate::settings::prefs().open_folders;
+                let of = |key: &str| saved.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+                let ids: Vec<EntryKey> = self
                     .entries
                     .iter()
-                    .filter(|e| e.meta.folder.is_some() && saved.contains(&e.meta.rel))
-                    .map(|e| e.id.clone())
+                    .filter(|e| {
+                        e.meta.folder.is_some()
+                            && of(&e.top)
+                                .or_else(|| of(&lib))
+                                .is_some_and(|v| v.contains(&e.meta.rel))
+                    })
+                    .map(Entry::key)
                     .collect();
                 self.expanded.extend(ids);
                 self.shell.open_seen = Some(crate::sidebar_model::open_key(&self.expanded));
@@ -1260,25 +1260,33 @@ impl Workspace {
             return;
         }
         self.shell.open_seen = Some(now);
-        let mut open: Vec<String> = self
-            .entries
-            .iter()
-            .filter(|e| e.meta.folder.is_some() && self.expanded.contains(&e.id))
-            .map(|e| e.meta.rel.clone())
+        let mut tops: Vec<String> = self.store.shown_tops().into_iter().map(|t| t.0).collect();
+        if tops.is_empty() {
+            tops.push(lib);
+        }
+        let open: Vec<(String, Vec<String>)> = tops
+            .into_iter()
+            .map(|top| {
+                let mut rels: Vec<String> = self
+                    .entries
+                    .iter()
+                    .filter(|e| e.top == top && e.meta.folder.is_some())
+                    .filter(|e| self.expanded.contains(&e.key()))
+                    .map(|e| e.meta.rel.clone())
+                    .collect();
+                rels.sort();
+                (top, rels)
+            })
             .collect();
-        open.sort();
-        if crate::settings::prefs()
-            .open_folders
-            .iter()
-            .find(|(k, _)| *k == lib)
-            .is_some_and(|(_, v)| *v == open)
-        {
+        let saved = crate::settings::prefs().open_folders;
+        if open.iter().all(|list| saved.contains(list)) {
             return;
         }
         let write = |p: &mut crate::settings::Preferences| {
-            p.open_folders.retain(|(k, _)| *k != lib);
-            p.open_folders.insert(0, (lib, open));
-            p.open_folders.truncate(8);
+            p.open_folders
+                .retain(|(k, _)| !open.iter().any(|(top, _)| top == k));
+            p.open_folders.splice(0..0, open);
+            p.open_folders.truncate(16);
         };
         // a test window keeps it in memory: it must not write the owner's settings
         #[cfg(test)]
@@ -1725,7 +1733,10 @@ impl Workspace {
                                             d.relative().child(crate::design::focus::inset_ring(6.))
                                         })
                                         .on_click({
-                                            let fid = r.id.trim_start_matches("more:").to_string();
+                                            let fid = EntryKey::new(
+                                                &r.top,
+                                                r.id.trim_start_matches("more:"),
+                                            );
                                             cx.listener(move |w, _: &ClickEvent, _, cx| {
                                                 w.show_all_folders.insert(fid.clone());
                                                 cx.notify();
@@ -1757,8 +1768,9 @@ impl Workspace {
                                         ))
                                         .on_click(cx.listener(move |w, _, window, cx| {
                                             cx.stop_propagation();
-                                            if !w.expanded.remove(&fold_id) {
-                                                w.expanded.insert(fold_id.clone());
+                                            let fold = EntryKey::new(&fold_top, &fold_id);
+                                            if !w.expanded.remove(&fold) {
+                                                w.expanded.insert(fold);
                                             }
                                             w.set_tree_cursor(&fold_top, &fold_id);
                                             w.focus_tree(window, cx);

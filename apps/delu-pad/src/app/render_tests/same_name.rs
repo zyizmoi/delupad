@@ -4,6 +4,7 @@
 use super::draw;
 use super::editor::recovery_files_with;
 use crate::app::Workspace;
+use crate::nav_history::Dir;
 use crate::shared_store::{SharedStore, top_row};
 use crate::store::EntryKey;
 use delu_doc::editor::core::{Pos, Selection, TITLE};
@@ -546,4 +547,122 @@ fn a_check_and_a_comment_stay_in_the_rows_folder(cx: &mut TestAppContext) {
         first.len(),
         "nothing written in the other folder"
     );
+}
+
+fn shown(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, cx| {
+        let editor = w.editor.as_ref().expect("open").read(cx);
+        editor.core.doc.plain_text()
+    })
+}
+
+/// Back and Forward tell the two apart: each returns to the one that was on screen.
+#[gpui::test]
+fn back_and_forward_return_to_the_right_one_of_two(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &a);
+    click(&ws, cx, &b);
+
+    ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
+    draw(cx, &ws, DESK);
+    assert!(shown(&ws, cx).contains("from a"), "{}", shown(&ws, cx));
+    ws.update_in(cx, |w, window, cx| w.go(Dir::Forward, window, cx));
+    draw(cx, &ws, DESK);
+    assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
+}
+
+/// A restart opens the note that was read last, not the first one of its id.
+#[gpui::test]
+fn a_restart_opens_the_one_read_last(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    save(&ws, cx);
+
+    cx.update(|_, cx| {
+        let store = SharedStore::with_top_folders(delu_doc::top_folders::TopFolders::transient());
+        for dir in &dirs {
+            store.add_folder(dir).expect("added");
+        }
+        cx.set_global(store);
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
+}
+
+/// Two subfolders of one name each unfold alone, and each page shows its own notes.
+#[gpui::test]
+fn same_named_subfolders_keep_their_own_notes(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |dir| {
+        std::fs::create_dir_all(dir.join("Daily")).expect("subfolder");
+        let name = if dir.ends_with("a") { "Mon" } else { "Tue" };
+        std::fs::write(dir.join("Daily").join(format!("{name}.md")), "a day\n").expect("note");
+    });
+    let a = row(&ws, cx, 0, "Daily");
+    let b = row(&ws, cx, 1, "Daily");
+    assert_eq!(a.id(), b.id(), "one id in both");
+
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.expanded.clear();
+        w.expanded.insert(a.clone());
+        cx.notify();
+    });
+    draw(cx, &ws, DESK);
+    let listed = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            w.sidebar_model
+                .rows
+                .iter()
+                .map(|r| (r.top.clone(), r.title.to_string(), r.open))
+                .collect::<Vec<_>>()
+        })
+    };
+    let rows = listed(&ws, cx);
+    let of = |top: &str, title: &str| {
+        rows.iter()
+            .find(|r| r.0 == top && r.1 == title)
+            .map(|r| r.2)
+    };
+    assert_eq!(of(a.folder(), "Daily"), Some(true), "{rows:?}");
+    assert_eq!(of(b.folder(), "Daily"), Some(false), "{rows:?}");
+    assert!(of(a.folder(), "Mon").is_some(), "{rows:?}");
+    assert!(!rows.iter().any(|r| r.1 == "Tue"), "{rows:?}");
+
+    for (key, own) in [(&a, "Mon"), (&b, "Tue")] {
+        ws.update_in(cx, |w, window, cx| w.open_key(key, window, cx));
+        cx.run_until_parked();
+        draw(cx, &ws, DESK);
+        let page: Vec<String> = ws.read_with(cx, |w, _| {
+            w.level_entries(Some(key.id()))
+                .iter()
+                .map(|e| e.title.to_string())
+                .collect()
+        });
+        assert_eq!(page, [own]);
+    }
+}
+
+/// A link in a note opens the note of that id in the same folder.
+#[gpui::test]
+fn a_link_stays_in_its_notes_folder(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |dir| {
+        let text = if dir.ends_with("a") {
+            "other a\n"
+        } else {
+            "other b\n"
+        };
+        std::fs::write(dir.join("Other.md"), text).expect("note");
+    });
+    let b = row(&ws, cx, 1, "Note 00.md");
+    let other = row(&ws, cx, 1, "Other.md");
+    click(&ws, cx, &b);
+    ws.update_in(cx, |w, window, cx| w.open_linked(other.id(), window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert!(shown(&ws, cx).contains("other b"), "{}", shown(&ws, cx));
 }

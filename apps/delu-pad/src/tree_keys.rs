@@ -154,10 +154,10 @@ impl Workspace {
         // the open note's folders unfold, as the Explorer does for the current file: its row is
         // there to land on even when the folder was collapsed a moment ago
         if let Some(id) = self.current.clone().or_else(|| self.folder_current.clone()) {
-            let up: Vec<String> = self
+            let up: Vec<EntryKey> = self
                 .ancestors(&id)
                 .into_iter()
-                .map(|e| e.id.clone())
+                .map(crate::store::Entry::key)
                 .collect();
             self.expanded.extend(up);
             // the rows are built in the render: build them now, so the open note's row is found
@@ -232,7 +232,8 @@ impl Workspace {
                 // "Show all n" is a row of its own: it brings its folder's hidden notes in
                 if let Some(folder) = id.strip_prefix("more:") {
                     if k.key != "f2" {
-                        self.show_all_folders.insert(folder.to_string());
+                        self.show_all_folders
+                            .insert(EntryKey::new(row.folder(), folder));
                         self.set_tree_cursor(row.folder(), folder);
                         cx.notify();
                     }
@@ -306,7 +307,7 @@ impl Workspace {
             at,
             &k.key,
             |i| self.tree_opens(&rows[i].0),
-            |i| self.expanded.contains(&rows[i].0),
+            |i| self.expanded.contains(&self.tree_row_key(&rows, i)),
         ) else {
             return false;
         };
@@ -317,11 +318,12 @@ impl Workspace {
             }
             Err(open) => {
                 let id = id_at(at.unwrap());
+                let row = self.tree_row_key(&rows, at.unwrap());
                 if open {
                     crate::folder_page::release_visits(Some(&id));
-                    self.expanded.insert(id.clone());
+                    self.expanded.insert(row);
                 } else {
-                    self.expanded.remove(&id);
+                    self.expanded.remove(&row);
                 }
                 self.move_tree_cursor(&rows, at.unwrap());
             }

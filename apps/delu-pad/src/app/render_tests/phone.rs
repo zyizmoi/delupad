@@ -889,7 +889,7 @@ fn the_phone_drawer_folder_row_folds_and_opens(cx: &mut TestAppContext) {
     crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
-    let was_open = ws.read_with(cx, |w, _| w.expanded.contains(&folder));
+    let was_open = ws.read_with(cx, |w, _| w.expanded.contains(&w.store.key(&folder)));
     let fold = cx.debug_bounds("folder-fold").expect("the folder chevron");
     cx.simulate_click(fold.center(), gpui::Modifiers::none());
     cx.run_until_parked();
@@ -898,7 +898,7 @@ fn the_phone_drawer_folder_row_folds_and_opens(cx: &mut TestAppContext) {
         assert!(w.mobile.drawer, "folding keeps the drawer open");
         assert_eq!(w.view, View::Doc, "folding stays on the note");
         assert_eq!(w.current.as_deref(), Some(note.as_str()));
-        assert_eq!(w.expanded.contains(&folder), !was_open);
+        assert_eq!(w.expanded.contains(&w.store.key(&folder)), !was_open);
     });
     let row = cx
         .update(|window, _| window.debug_bounds(&format!("tr-doc-{folder}")))

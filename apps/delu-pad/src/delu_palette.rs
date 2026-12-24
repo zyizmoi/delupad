@@ -1919,7 +1919,12 @@ impl Workspace {
                 };
                 let title = display_title(&e.title);
                 let title_hits = hits(&title, q);
-                let n = self.sidebar_model.counts.get(&e.id).copied().unwrap_or(0);
+                let n = self
+                    .sidebar_model
+                    .counts
+                    .get(&e.key())
+                    .copied()
+                    .unwrap_or(0);
                 // a folder is not a note: the folder glyph, "Folder" and how many notes it holds
                 base.child(icon_cell("folder"))
                     .child(

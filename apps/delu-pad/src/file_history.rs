@@ -674,7 +674,7 @@ impl Workspace {
                     self.entries.edit().push(target.clone());
                 }
                 if let Some(parent) = &target.meta.parent {
-                    self.expanded.insert(parent.clone());
+                    self.expanded.insert(EntryKey::new(&delta.top, parent));
                 }
             } else {
                 self.entries.edit().retain(|e| !is_of(delta, e));

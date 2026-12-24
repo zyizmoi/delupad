@@ -527,11 +527,9 @@ impl Workspace {
             return None;
         }
         let c = delu::color;
-        let folder = |id: &str| {
+        let folder = |key: &crate::store::EntryKey| {
             let rel = self
-                .entries
-                .iter()
-                .find(|e| e.id == id)
+                .entry_at(key)
                 .map(|e| e.meta.rel.clone())
                 .unwrap_or_default();
             rel.rsplit_once('/')
@@ -539,8 +537,8 @@ impl Workspace {
                 .unwrap_or_else(|| "Inbox".into())
         };
         let mut rows = div().flex().flex_col();
-        for (i, (id, title)) in self.shell.linked.iter().enumerate() {
-            let open_id = id.clone();
+        for (i, (key, title)) in self.shell.linked.iter().enumerate() {
+            let open = key.clone();
             rows = rows.child(
                 div()
                     .id(gpui::SharedString::from(format!("linked-here-{i}")))
@@ -549,7 +547,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |w, _, window, cx| {
                         cx.stop_propagation();
-                        w.open(&open_id, window, cx);
+                        w.open_key(&open, window, cx);
                     }))
                     .flex()
                     .items_center()
@@ -573,7 +571,7 @@ impl Workspace {
                             .font_family(crate::theme::MONO_FONT)
                             .text_size(px(11.5))
                             .text_color(c(Token::Ink3))
-                            .child(folder(id)),
+                            .child(folder(key)),
                     ),
             );
         }

@@ -639,7 +639,8 @@ impl Workspace {
                             w.folder_page.view_menu = false;
                             w.batch_top = Some(k3.clone());
                             if !page {
-                                w.expanded.insert(top_row.clone());
+                                w.expanded
+                                    .insert(crate::store::EntryKey::new(&k3, &top_row));
                             }
                             cx.notify();
                         }),

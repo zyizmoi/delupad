@@ -760,16 +760,16 @@ impl Workspace {
         // notes has none: the card shows as it is, and nothing is created.
         let note = if self.view == View::Settings {
             match self.nav_dest(crate::nav_history::Dir::Back) {
-                Some(crate::nav_history::Place::Note(id)) => Some(id),
-                _ => self.shell_latest(),
+                Some(crate::nav_history::Place::Note(key)) => Some(key),
+                _ => self.shell_latest().map(|id| self.store.key(&id)),
             }
         } else if self.view != View::Doc || self.editor.is_none() {
-            self.shell_latest()
+            self.shell_latest().map(|id| self.store.key(&id))
         } else {
             None
         };
-        if let Some(id) = note {
-            self.open(&id, window, cx);
+        if let Some(key) = note {
+            self.open_key(&key, window, cx);
         }
         self.gs_open_at(0, false, cx);
     }

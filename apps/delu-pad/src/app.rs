@@ -1441,10 +1441,10 @@ pub struct Workspace {
     /// Top-level folder folders folded shut in the sidebar, by key.
     pub folded_tops: std::collections::HashSet<String>,
     /// Expanded pages of the 我的文档 tree.
-    pub expanded: HashSet<String>,
+    pub expanded: HashSet<EntryKey>,
     /// Folders whose "Show all n" was pressed: their `Folder/*` line hides nothing for the session
     /// (B2-23). The reveal clears when the library is listed again (`show_all_gen`).
-    pub(crate) show_all_folders: HashSet<String>,
+    pub(crate) show_all_folders: HashSet<EntryKey>,
     pub(crate) show_all_gen: u64,
     pub move_dlg: Option<crate::tree::MoveDialog>,
     /// 导出 Markdown 设置.
@@ -2256,7 +2256,8 @@ impl Workspace {
         // first document in the sidebar's order — the 欢迎使用 guide — opened and picked out in
         // the tree; else the document read last.
         let start = self.start_filter();
-        let id = self
+        // Kept with its folder: of two notes of one name, the one read last.
+        let last = self
             .entries
             .iter()
             // Notes only: folders carry opened stamps too (visited), and a
@@ -2264,26 +2265,27 @@ impl Workspace {
             // (shell_home then never fires: it needs the Default view).
             .filter(|e| start(e) && e.meta.opened > 0 && e.meta.folder.is_none())
             .max_by_key(|e| e.meta.opened)
-            .map(|e| e.id.clone())
+            .map(Entry::key)
             .or_else(|| {
                 self.default_folder().and_then(|row| {
                     self.level_entries(Some(&row))
                         .iter()
                         .find(|e| e.meta.folder.is_none())
-                        .map(|e| e.id.clone())
+                        .map(Entry::key)
                 })
             })
             .or_else(|| {
                 self.entries
                     .iter()
                     .find(|e| start(e) && e.meta.folder.is_none())
-                    .map(|e| e.id.clone())
+                    .map(Entry::key)
             });
-        match id {
+        match last {
             // The tree isn't kept between launches: the window starts with the way to its page unfolded.
-            Some(id) => {
-                self.reveal_in_tree(&id);
-                self.try_open_at(&id, true, window, cx);
+            Some(key) => {
+                self.store.choose(&key);
+                self.reveal_in_tree(key.id());
+                self.try_open_at(key.id(), true, window, cx);
             }
             None => {
                 self.view = View::Default;
@@ -2885,6 +2887,28 @@ impl Workspace {
         self.try_open(id, window, cx);
     }
 
+    /// A link in the open note: the note of that id in the note's own folder, else as `open`.
+    pub(crate) fn open_linked(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self
+            .current_entry()
+            .map(|e| EntryKey::new(&e.top, id))
+            .filter(|k| self.entry_at(k).is_some());
+        match here {
+            Some(key) => self.open_key(&key, window, cx),
+            None => self.open(id, window, cx),
+        }
+    }
+
+    /// Opens exactly this note or folder page.
+    pub(crate) fn open_key(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+        if self.entry_at(key).is_some_and(|e| e.meta.folder.is_some()) {
+            self.store.choose(key);
+            self.open(key.id(), window, cx);
+        } else {
+            self.open_entry(key, window, cx);
+        }
+    }
+
     /// `open` after an operation on the sidebar or a folder's page (创建副本, 删除): with the keys there
     /// (`sidebar_keys`), they stay, as in VS Code's Explorer: ⌘Z undoes that operation until the page is clicked.
     pub(crate) fn open_beside(
@@ -3418,7 +3442,7 @@ impl Workspace {
                 }
                 EditorEvent::OpenRelative(url) => this.open_relative(url, window, cx),
                 EditorEvent::OpenFile(path) => this.open_in_own_window(path, window, cx),
-                EditorEvent::OpenDoc(id) => this.open(id, window, cx),
+                EditorEvent::OpenDoc(id) => this.open_linked(id, window, cx),
                 EditorEvent::ClashAction {
                     ordinal,
                     choice,
@@ -5937,7 +5961,9 @@ impl Workspace {
     fn settings_underlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::nav_history::Place;
         match self.nav_dest(crate::nav_history::Dir::Back)? {
-            Place::Note(id) if self.current.as_deref() == Some(id.as_str()) => {
+            Place::Note(key)
+                if self.current.as_deref().map(|id| self.store.key(id)) == Some(key.clone()) =>
+            {
                 let ed = self.editor.clone()?;
                 let editor = AnyView::from(ed).cached(StyleRefinement::default().size_full());
                 Some(
@@ -6319,7 +6345,7 @@ impl Workspace {
         {
             self.folder_current = Some(row.clone());
             self.view = View::Folder;
-            self.expanded.insert(row);
+            self.expanded.insert(self.store.key(&row));
         }
         crate::design::menu::set_viewport(window);
         self.sync_note_rows();

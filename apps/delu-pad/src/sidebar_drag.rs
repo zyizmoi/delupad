@@ -306,20 +306,21 @@ impl Workspace {
         {
             let shown =
                 self.view == crate::app::View::Folder && self.folder_current.as_deref() == Some(id);
+            let row = self.store.key(id);
             if shown {
-                if self.expanded.remove(id) {
+                if self.expanded.remove(&row) {
                     // folded: nothing to release
                 } else {
                     // Unfolded again: what was opened in it moves to its latest visit (`HELD`).
                     crate::folder_page::release_visits(Some(id));
-                    self.expanded.insert(id.to_string());
+                    self.expanded.insert(row);
                 }
             } else if !self.open_folder(id, window, cx) {
                 return;
             }
             // Its own row clicked: opened and unfolded (opening a folder elsewhere leaves the tree, #556).
             else {
-                self.expanded.insert(id.to_string());
+                self.expanded.insert(self.store.key(id));
             }
             cx.notify();
         } else {
