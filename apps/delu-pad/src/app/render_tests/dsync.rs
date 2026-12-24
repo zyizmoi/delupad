@@ -3426,44 +3426,63 @@ mod restored_server {
             sync_page_over(app, &dir)
         }
 
-        /// The folder that syncs is the one whose note is on the screen, also when another
-        /// folder has a newer note of the same name.
+        /// Two folders that hold one name give it one id, and the folder that id is read
+        /// from changes when the folders are listed again. Either way, the folder that syncs
+        /// is the one whose note is on the screen.
         #[gpui::test]
         fn the_same_name_in_two_folders_syncs_the_note_on_screen(cx: &mut TestAppContext) {
             let _serial = serial_guard();
             let (mut app, _, _, files) = ten_synced(cx);
-            let theirs: Vec<(String, String)> = files
+            let mut theirs: Vec<(String, String)> = files
                 .iter()
                 .map(|(name, text)| (name.clone(), format!("elsewhere, {text}")))
                 .collect();
-            let dir = folder_of(&theirs);
-            for (name, _) in &theirs {
-                let name = format!("{name}.md");
-                let first = std::fs::metadata(app.root.join(&name)).expect("first");
-                let later =
-                    first.modified().expect("modified") + std::time::Duration::from_secs(60);
-                std::fs::File::options()
-                    .write(true)
-                    .open(dir.join(&name))
-                    .and_then(|file| file.set_modified(later))
-                    .expect("newer");
-            }
-            add_folder(&mut app, &dir);
-            let (name, shown, root) = app.ws.read_with(app.cx, |w, cx| {
-                let id = w.current.clone().expect("a note is open");
-                let row = w.entries.iter().find(|e| e.id == id).expect("its row");
-                let editor = w.editor.as_ref().expect("an editor").read(cx);
-                (
-                    row.meta.rel.clone(),
-                    editor.core.doc.plain_text(),
-                    w.sync_library_root().expect("a folder is shown"),
-                )
+            theirs.push(("Only here".to_owned(), "only here\n".to_owned()));
+            let (key, _) = add_second_folder(&mut app, &theirs);
+            let (shared, other) = app.ws.read_with(app.cx, |w, _| {
+                let own = w
+                    .entries
+                    .iter()
+                    .find(|e| e.top == key && e.meta.rel == "Only here.md")
+                    .expect("its own note is listed");
+                (w.current.clone().expect("a note is open"), own.id.clone())
             });
-            let held = std::fs::read_to_string(root.join(&name)).expect("the note there");
-            assert!(!shown.trim().is_empty());
-            assert!(
-                held.contains(shown.trim()),
-                "on screen: {shown:?}; in the folder that syncs: {held:?}"
+            let mut seen = Vec::new();
+            for listed in [false, true] {
+                app.ws
+                    .update_in(app.cx, |w, window, cx| w.open(&other, window, cx));
+                app.cx.run_until_parked();
+                app.ws.update_in(app.cx, |w, window, cx| {
+                    // Forgotten, an id is read from the first folder that has it; after a
+                    // full listing, from the last.
+                    if listed {
+                        w.store.list();
+                    } else {
+                        w.store.moved_across();
+                    }
+                    w.open(&shared, window, cx);
+                });
+                app.cx.run_until_parked();
+                let (name, shown, root) = app.ws.read_with(app.cx, |w, cx| {
+                    let row = w.entries.iter().find(|e| e.id == shared).expect("its row");
+                    let editor = w.editor.as_ref().expect("an editor").read(cx);
+                    (
+                        row.meta.rel.clone(),
+                        editor.core.doc.plain_text(),
+                        w.sync_library_root().expect("a folder is shown"),
+                    )
+                });
+                let held = std::fs::read_to_string(root.join(&name)).expect("the note there");
+                assert!(!shown.trim().is_empty());
+                assert!(
+                    held.contains(shown.trim()),
+                    "listed: {listed}; on screen: {shown:?}; in the folder that syncs: {held:?}"
+                );
+                seen.push(shown);
+            }
+            assert_ne!(
+                seen[0], seen[1],
+                "one folder's note was on screen both times"
             );
         }
 
