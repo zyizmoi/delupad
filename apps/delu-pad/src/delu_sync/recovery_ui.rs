@@ -635,7 +635,7 @@ impl Workspace {
             action: Some(
                 Button::destructive("delu-rec-delete-go")
                     .debug_name("delu-rec-delete-go")
-                    .label("Delete synced copy")
+                    .label("Delete the copy")
                     .disabled(busy)
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_key_delete(cx))),
             ),

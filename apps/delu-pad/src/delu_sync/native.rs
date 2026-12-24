@@ -665,7 +665,7 @@ impl Workspace {
         let next = if n.running || n.delu_running || (delu_on && n.delu_waiting) {
             Status::Syncing
         } else if delu_on && let Some(why) = &n.delu_failed {
-            Status::Failed(why.clone())
+            Status::Failed(super::not_syncing::said(why, &n.delu_returned))
         } else if !p.enabled && !delu_on {
             Status::Off
         } else if !p.enabled {

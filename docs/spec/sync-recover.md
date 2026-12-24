@@ -39,8 +39,8 @@ The result of the change says who was signed out, a ticked device removed while 
 | A ticked device adds one before the change | Our server refuses until the change is made. A server that lets it in gains nothing: that device gets no key, is signed out, and the result says so |
 | A second Recover while the first waits | The later one wins. The first is refused, never signs the second out, and says to use the recovery key there |
 | The server hides a device and shows it later | It is not in `stays`, so it gets no key |
-| The server, or a full library, never lets the key change | This device reads and sends no notes. The Sync page says why, with **Try again** and **Start over…** |
-| A key record that does not open | The key cannot change. As today, this device reads up to the last good record and offers Start over; no `recover` is saved, and the server is told not to shut the door (`owes_change: false`) |
+| The server, or a full library, never lets the key change | This device reads and sends no notes. The Sync page says why, with **Try again** and **Make a new copy…** |
+| A key record that does not open | The key cannot change. As today, this device reads up to the last good record and offers Make a new copy; no `recover` is saved, and the server is told not to shut the door (`owes_change: false`) |
 | The person never presses yes | The key has changed already. The yes is only about merging notes on this device |
 | The app is killed | The table below |
 
@@ -77,16 +77,18 @@ The same doubt holds for a next key: anyone with the old key can name a new devi
 
 ## A device that was removed
 
-"Use recovery key…" there makes a new copy and deletes the one the others use. That is the wrong first offer. The row becomes:
+The key button there made a new copy and deleted the one the others use. That is the wrong first offer. The row is the page's one "Not syncing" row ([sync-settings.md](sync-settings.md)), with one button more:
 
-> **This device was removed**
-> It can no longer sync with {server}. The notes on it are unchanged. Add it again from another device, or use your recovery key.
-> **Use recovery key…** · **Start over…** · **Turn Delu Sync off on this device**
+> **Not syncing**
+> Another device removed this one. Your notes here are unchanged.
+> **Join…** · **Use key…** · **Make a new copy…** · **Turn off**
 
-- **Use recovery key…** opens Recover, with the server and the Library ID filled in and the key empty. It leads to Keep these devices. Nothing is deleted.
-- **Start over…** is its own step and asks for the recovery key: "Makes a new synced copy from the notes on this device. The copy your other devices use is gone on {date}, and they must be added again."
+- **Use key…** opens Recover, with the server and the Library ID filled in and the key empty. It leads to Keep these devices. Nothing is deleted.
+- **Make a new copy…** is its own step and asks for the recovery key: "Makes a new synced copy from the notes on this device. The copy your other devices use is gone on {date}, and they must be added again."
 
-A Remove that fails offers Recover first too. Only "the recovery key was saved on that device" leads to Start over, because there the thief can recover as well.
+A Remove that fails offers Recover first too. Only "the recovery key was saved on that device" leads to a new copy, because there the thief can recover as well.
+
+While a new copy is not finished the row says so, with **Finish…**, or **Delete the old copy…** where the key was used. Once it is finished, an old copy that is still there has its own row beside the switch.
 
 New words:
 
@@ -94,14 +96,14 @@ New words:
 - On another device that wants to add or remove one: "Finish using your recovery key on the other device first, or use it here."
 - On the first of two Recovers: "Your recovery key was used on another device. Use it here to sync again."
 
-**Start over…** is offered on a waiting device only after its first sync has read the notes. Before that the new copy could lack them.
+**Make a new copy…** is offered on a waiting device only after its first sync has read the notes. Before that the new copy could lack them.
 
 ## The lower findings
 
 | Finding | |
 |---|---|
 | A failed change is only logged | Gone: it is shown, and nothing is sent |
-| A full library never changes the key | Gone: same state, Start over is the way out |
+| A full library never changes the key | Gone: same state, a new copy is the way out |
 | A thief's change from a newer version stops the round | Gone: only a ticked device's counts |
 | A quit between forgetting and saving keys costs failed tries | Gone: step 3's order |
 | Found here: a thief's list naming 65 or more devices makes the server refuse the change for ever, as a removal names at most 64 | Gone: `out` is cut at 64 |
