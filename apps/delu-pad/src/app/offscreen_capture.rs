@@ -44,6 +44,22 @@ use gpui::{
 };
 use std::time::Duration;
 
+/// A second of frames on both clocks: the executor's, and `crate::clock`, which in a test stands
+/// still until it is moved. A page's arrival fade, the theme cross-fade, a menu and a sheet are all
+/// over by the end, so the picture taken next is the settled one.
+fn settle_frames(cx: &mut HeadlessAppContext, any: AnyWindowHandle) {
+    for _ in 0..20 {
+        cx.advance_clock(Duration::from_millis(50));
+        crate::clock::advance(Duration::from_millis(50));
+        cx.update_window(any, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .expect("a settling frame");
+        cx.run_until_parked();
+    }
+}
+
 /// The `NPE_LIB` folder, refused unless it sits under the temp dir or the repo's
 /// `target/`: captures run drags and folds that autosave, so an accidental real
 /// library path must never be editable here (A14-11).
@@ -1122,19 +1138,8 @@ fn dsync_offscreen() {
         });
     }
     cx.run_until_parked();
-    // The app reads `crate::clock`, which in a test stands still until it is moved (the one
-    // clock): step it, and the executor's, through a second of frames so the page's arrival
-    // fade and the theme cross-fade finish, and the frames below are the settled picture.
     let any: AnyWindowHandle = handle.into();
-    for _ in 0..20 {
-        cx.advance_clock(Duration::from_millis(50));
-        crate::clock::advance(Duration::from_millis(50));
-        cx.update_window(any, |_, window, cx| {
-            window.draw(cx).clear(cx);
-        })
-        .expect("a settling frame");
-        cx.run_until_parked();
-    }
+    settle_frames(&mut cx, any);
     std::thread::sleep(Duration::from_millis(700));
     cx.run_until_parked();
     for _ in 0..3 {
@@ -2192,10 +2197,7 @@ fn clash_offscreen() {
         };
     let settle =
         |cx: &mut HeadlessAppContext, ws: &gpui::Entity<Workspace>, any: AnyWindowHandle| {
-            for _ in 0..10 {
-                cx.advance_clock(Duration::from_millis(50));
-                frame(cx, ws, any);
-            }
+            settle_frames(cx, any);
             std::thread::sleep(Duration::from_millis(400));
             cx.run_until_parked();
             frame(cx, ws, any);
