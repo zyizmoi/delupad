@@ -3262,9 +3262,9 @@ mod restored_server {
             let another = VaultId::from_bytes([5; 16]);
             for (server, id, says) in [
                 (
-                    "https://other.example",
+                    "https://other.example.com",
                     library,
-                    "That page is for other.example, and this device syncs with sync.example.com. Open it on a device that has not synced before."
+                    "That page is for other.example.com, and this device syncs with sync.example.com. Open it on a device that has not synced before."
                         .to_owned(),
                 ),
                 (
