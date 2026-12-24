@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use delu_sync::{detect_conflict_copy, gitattributes};
+use delu_sync::{detect_conflict_copy, gitattributes, is_synced};
 use git2::build::CheckoutBuilder;
 use git2::{
-    Commit, ErrorCode, FetchOptions, IndexAddOption, PushOptions, RemoteCallbacks, Repository,
-    RepositoryInitOptions, Signature, Time,
+    Commit, ErrorCode, FetchOptions, Index, IndexAddOption, PushOptions, RemoteCallbacks,
+    Repository, RepositoryInitOptions, Signature, Time,
 };
 
 use crate::credentials::Credentials;
@@ -72,13 +72,19 @@ impl std::fmt::Debug for GitVault {
     }
 }
 
-/// Files the sync never stores: half-written files left by an interrupted save.
-fn is_temp(path: &Path) -> bool {
-    path.components().any(|c| {
-        c.as_os_str()
-            .to_str()
-            .is_some_and(|n| n.starts_with(".delu-tmp-"))
-    })
+/// Whether git holds the file at `path`: the one rule Delu Sync keeps too ([`is_synced`]).
+fn is_shared(path: &Path) -> bool {
+    is_synced(&path.to_string_lossy())
+}
+
+/// Takes out of `index` every file that is this device's own, among them what an earlier version
+/// committed. Nothing on disk is touched.
+fn drop_local(index: &mut Index) -> Result<(), git2::Error> {
+    index.remove_all(
+        ["*"],
+        // 0 removes the entry, 1 leaves it.
+        Some(&mut |path: &Path, _spec: &[u8]| i32::from(is_shared(path))),
+    )
 }
 
 /// Blob ids by slash path for one tree (empty for no tree). Paths that
@@ -338,14 +344,16 @@ impl GitVault {
             Ok(r) => r.peel_to_commit()?,
             Err(_) => return Ok(()), // An empty remote.
         };
+        // What the remote holds of another device's own files is never written here.
+        let incoming = self.shared_tree(&theirs.tree()?)?;
         let Some(ours) = head_commit(&self.repo)? else {
-            return self.fast_forward(&theirs, ctx, report);
+            return self.fast_forward(&theirs, &incoming, ctx, report);
         };
         if ours.id() == theirs.id() || self.repo.graph_descendant_of(ours.id(), theirs.id())? {
             return Ok(()); // We are ahead (or level): nothing to take.
         }
         if self.repo.graph_descendant_of(theirs.id(), ours.id())? {
-            return self.fast_forward(&theirs, ctx, report);
+            return self.fast_forward(&theirs, &incoming, ctx, report);
         }
 
         let base = self
@@ -372,17 +380,11 @@ impl GitVault {
             their_device: &their_device,
             date: ctx.date,
         };
-        let merged = merge_trees(
-            &self.repo,
-            base.as_ref(),
-            &ours.tree()?,
-            &theirs.tree()?,
-            &names,
-        )?;
-        if merged.tree == theirs.tree_id() {
+        let merged = merge_trees(&self.repo, base.as_ref(), &ours.tree()?, &incoming, &names)?;
+        if merged.tree == incoming.id() {
             // Everything we had is already in their version (a new device whose only change is
             // the attributes file, say): take theirs as it is, without a merge commit.
-            return self.fast_forward(&theirs, ctx, report);
+            return self.fast_forward(&theirs, &incoming, ctx, report);
         }
         report.clashes = merged.clashes.iter().map(|(p, _, _)| p.clone()).collect();
         if let Some(on_clash) = ctx.on_clash {
@@ -402,13 +404,24 @@ impl GitVault {
         Ok(())
     }
 
+    /// `tree` without the files that are a device's own.
+    fn shared_tree(&self, tree: &git2::Tree<'_>) -> Result<git2::Tree<'_>, Error> {
+        let mut index = Index::new()?;
+        index.read_tree(tree)?;
+        drop_local(&mut index)?;
+        Ok(self.repo.find_tree(index.write_tree_to(&self.repo)?)?)
+    }
+
+    /// Moves to `theirs`, writing `incoming` (its tree as [`Self::shared_tree`] leaves it). Where
+    /// the two differ, the next commit takes the rest out of git.
     fn fast_forward(
         &self,
         theirs: &Commit<'_>,
+        incoming: &git2::Tree<'_>,
         ctx: &SyncContext<'_>,
         report: &mut SyncReport,
     ) -> Result<(), Error> {
-        self.checkout_and_move(&theirs.tree()?, theirs.id(), "fast-forward", ctx.on_presync)?;
+        self.checkout_and_move(incoming, theirs.id(), "fast-forward", ctx.on_presync)?;
         report.pulled = Pulled::Updated;
         Ok(())
     }
@@ -536,12 +549,14 @@ impl SyncBackend for GitVault {
     fn commit_pending(&self, now_secs: i64) -> Result<Option<String>, Error> {
         self.check_state()?;
         let mut index = self.repo.index()?;
+        // The person's own `.gitignore` counts too: `add_all` reads it.
         index.add_all(
             ["*"],
             IndexAddOption::DEFAULT,
-            Some(&mut |path: &Path, _spec: &[u8]| i32::from(is_temp(path))),
+            Some(&mut |path: &Path, _spec: &[u8]| i32::from(!is_shared(path))),
         )?;
         index.update_all(["*"], None)?;
+        drop_local(&mut index)?;
         index.write()?;
         let tree = self.repo.find_tree(index.write_tree()?)?;
         let parent = head_commit(&self.repo)?;
@@ -571,6 +586,8 @@ impl SyncBackend for GitVault {
         for attempt in 1..=PUSH_ATTEMPTS {
             self.fetch(creds)?;
             self.integrate(ctx, &mut report)?;
+            // A remote that still holds a device's own files loses them with this commit.
+            self.commit_pending(ctx.now_secs)?;
             match self.push(creds) {
                 Ok(pushed) => {
                     report.pushed |= pushed;
