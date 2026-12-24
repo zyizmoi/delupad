@@ -829,9 +829,12 @@ fn cut_with_only_the_caret_on_a_clash_does_nothing(cx: &mut TestAppContext) {
     let (ws, cx, id) = drawn_clash_fixture(cx);
     let clash = clash_block(&ws, cx);
     put_caret(&ws, cx, clash, 0);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".into()));
     cx.dispatch_action(crate::editor::keymap::Cut);
     cx.run_until_parked();
     draw(cx, &ws, (1280., 800.));
+    let clipboard = cx.read_from_clipboard().and_then(|i| i.text());
+    assert_eq!(clipboard.as_deref(), Some("kept"), "nothing was cut");
     assert_eq!(clash_block(&ws, cx), clash, "still there");
     assert_eq!(stored(&ws, cx, &id), CLASH_LIVE);
     set_test_level(None);
