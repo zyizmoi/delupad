@@ -111,12 +111,14 @@ impl Shared {
         }
         Some(to.clone())
     }
-    /// The choices of notes that went from folder `from` to `to` follow them.
-    fn retarget(&mut self, from: &str, to: &str) {
+    /// The choices of notes that went from folder `from` to `to` follow them. Not one named anew
+    /// (`renamed`: old to new): its old id is another note's there.
+    fn retarget(&mut self, from: &str, to: &str, renamed: &[(String, String)]) {
         let chosen = self.chosen.iter_mut().map(|((_, id), f)| (id.as_str(), f));
         let last = self.chosen_last.iter_mut().map(|(id, f)| (id.as_str(), f));
         for (id, folder) in chosen.chain(last) {
             if folder == from
+                && !renamed.iter().any(|(old, _)| old == id)
                 && !self.tops.store(from).is_some_and(|s| s.has(id))
                 && self.tops.store(to).is_some_and(|s| s.has(id))
             {
@@ -264,8 +266,13 @@ impl SharedStore {
         }
     }
     /// Notes went from folder `from` to `to`: what windows chose of them is there now.
-    pub fn follow_across(&self, from: &str, to: &str) {
-        self.0.borrow_mut().retarget(from, to);
+    pub fn follow_across(&self, from: &str, to: &str, renamed: &[(String, String)]) {
+        let mut sh = self.0.borrow_mut();
+        // A choice of what was named anew is of nothing now.
+        let gone = |id: &str, folder: &str| folder == from && renamed.iter().any(|r| r.0 == id);
+        sh.chosen.retain(|(_, id), folder| !gone(id, folder));
+        sh.chosen_last.retain(|id, folder| !gone(id, folder));
+        sh.retarget(from, to, renamed);
     }
     /// After top-level folders came or went: whether there is a top-level folder's look to use.
     fn folders_changed(&self) {
@@ -1432,12 +1439,12 @@ impl SharedStore {
         id: &str,
         parent: Option<&str>,
         place: Place,
-    ) -> Result<()> {
+    ) -> Result<Moved> {
         let mut sh = self.0.borrow_mut();
         let (a, b) = sh.tops.pair(from, to).ok_or_else(no_folder)?;
         let r = a.move_across(b, id, parent, place);
         sh.tops.forget_owners();
-        sh.retarget(from, to);
+        sh.retarget(from, to, r.as_ref().map_or(&[], Moved::renamed));
         r
     }
     /// Interrupted moves in every open top-level folder, finished or rolled
@@ -1553,7 +1560,7 @@ impl SharedStore {
     /// in what the move rewrote (pictures, links).
     pub fn hand_loaded(&self, from: &str, to: &str, id: &str, fresh: bool) {
         let mut sh = self.0.borrow_mut();
-        sh.retarget(from, to);
+        sh.retarget(from, to, &[]);
         let mine = sh.chosen.iter().any(|((_, i), f)| i == id && f == to);
         // A move made on the window's thread has already dropped the text in `from`: the open
         // note then takes what its file holds now, or its next save would be refused.

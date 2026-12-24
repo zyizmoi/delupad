@@ -1,7 +1,7 @@
 use crate::{
     app::{View, Workspace},
     model::{BlockKind, Document},
-    store::{Entry, EntryKey, FileDelta, FileState},
+    store::{Entry, EntryKey, FileDelta, FileState, Moved},
 };
 use gpui::*;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -45,6 +45,8 @@ struct Across {
     to: String,
     before: FileState,
     after: FileState,
+    /// The ids and name the last move gave: what undoing it gives back.
+    moved: Moved,
 }
 /// Whether `c` is a change of `e`: its id, in its top-level folder.
 fn is_of(c: &FileDelta, e: &Entry) -> bool {
@@ -60,6 +62,14 @@ fn by_name(rows: Vec<Entry>, twice: &HashSet<String>) -> HashMap<(Option<String>
         })
         .collect()
 }
+
+/// What the writers of a folder undo or redo hand back: how it went, each library listed, and
+/// which moves between folders were made (by their place in the record).
+type FileHistoryDone = (
+    anyhow::Result<()>,
+    Vec<(String, u64, crate::store::Store, Vec<Entry>)>,
+    Vec<(usize, Moved)>,
+);
 
 #[derive(Default)]
 pub(crate) struct FileHistory {
@@ -186,6 +196,7 @@ impl Workspace {
         from: &str,
         to: &str,
         id: &str,
+        moved: &Moved,
         changes: Vec<FileDelta>,
     ) {
         let Some(mut merged) = self
@@ -201,7 +212,7 @@ impl Workspace {
         let mut across = None;
         merged.retain(|c| c.id != id || (c.top != from && c.top != to));
         for delta in changes {
-            if delta.id == id {
+            if delta.id == moved.id() {
                 if let (Some(before), Some(after)) = (delta.before, delta.after) {
                     across = Some(Across {
                         id: id.to_string(),
@@ -209,6 +220,7 @@ impl Workspace {
                         to: to.to_string(),
                         before,
                         after,
+                        moved: moved.clone(),
                     });
                 }
                 continue;
@@ -235,13 +247,22 @@ impl Workspace {
             record.changes = merged;
             record.entries = entries;
             if let Some(a) = across {
-                record.across.retain(|x| x.id != a.id);
+                record
+                    .across
+                    .retain(|x| (&x.id, &x.from) != (&a.id, &a.from));
                 record.across.push(a);
             }
         }
     }
 
-    pub(crate) fn remember_tree_move(&mut self, before: Vec<Entry>, label: &'static str) -> u64 {
+    /// `beside`: a move that will name something anew, so the rows show none of it yet and the
+    /// record waits for what is written.
+    pub(crate) fn remember_tree_move(
+        &mut self,
+        before: Vec<Entry>,
+        label: &'static str,
+        beside: bool,
+    ) -> u64 {
         // Two folders can hold one id: such rows are told apart by their folder.
         let mut twice = HashSet::new();
         for rows in [before.as_slice(), &self.entries] {
@@ -275,6 +296,9 @@ impl Workspace {
                 after: b,
             });
         }
+        if beside && changes.is_empty() {
+            return self.open_file_record(changes, entries, label);
+        }
         self.push_file_record(changes, entries, label)
     }
 
@@ -304,6 +328,16 @@ impl Workspace {
         if changes.is_empty() {
             return 0;
         }
+        self.open_file_record(changes, entries, label)
+    }
+
+    /// `push_file_record` whatever `changes` holds.
+    fn open_file_record(
+        &mut self,
+        changes: Vec<FileDelta>,
+        entries: Vec<(Option<Entry>, Option<Entry>)>,
+        label: &'static str,
+    ) -> u64 {
         self.file_history.next += 1;
         let token = self.file_history.next;
         self.file_history.undo.push(Record {
@@ -626,7 +660,15 @@ impl Workspace {
             cx.notify();
             return self.run_file_history(window, cx);
         }
-        if !self.flush(cx) {
+        // A move that named something anew is taken back here and now, after every window's note
+        // is saved: nothing typed is left under an id that goes.
+        let renames = record.across.iter().any(|a| !a.moved.renamed().is_empty());
+        let saved = if renames {
+            self.flush_windows(cx)
+        } else {
+            self.flush(cx)
+        };
+        if !saved {
             self.file_history.requests.clear();
             return;
         }
@@ -718,38 +760,47 @@ impl Workspace {
             self.file_history.requests.clear();
             return;
         }
-        let task = cx.background_executor().spawn(async move {
+        let job = move || {
             let mut ws = writers;
             let at = |ws: &[(String, u64, crate::store::Store)], k: &str| {
                 ws.iter().position(|w| w.0 == k).unwrap()
             };
             // A move between two top-level folders, back (undo) or again (redo), to the numbers it had there.
-            let cross =
-                |ws: &mut [(String, u64, crate::store::Store)], a: &Across| -> anyhow::Result<()> {
-                    let (from, to, place) = if redo {
-                        (&a.from, &a.to, &a.after)
-                    } else {
-                        (&a.to, &a.from, &a.before)
-                    };
-                    let (i, j) = (at(ws, from), at(ws, to));
-                    let (x, y) = if i < j {
-                        let (l, r) = ws.split_at_mut(j);
-                        (&mut l[i], &mut r[0])
-                    } else {
-                        let (l, r) = ws.split_at_mut(i);
-                        (&mut r[0], &mut l[j])
-                    };
-                    x.2.move_across(
-                        &mut y.2,
-                        &a.id,
-                        place.parent.as_deref(),
-                        crate::store::Place::At(place.order, place.top_order),
-                    )
+            let cross = |ws: &mut [(String, u64, crate::store::Store)],
+                         a: &Across|
+             -> anyhow::Result<Moved> {
+                let (from, to, place) = if redo {
+                    (&a.from, &a.to, &a.after)
+                } else {
+                    (&a.to, &a.from, &a.before)
                 };
+                let (id, wanted) = if redo {
+                    (a.id.as_str(), a.moved.redo())
+                } else {
+                    (a.moved.id(), a.moved.undo())
+                };
+                let (i, j) = (at(ws, from), at(ws, to));
+                let (x, y) = if i < j {
+                    let (l, r) = ws.split_at_mut(j);
+                    (&mut l[i], &mut r[0])
+                } else {
+                    let (l, r) = ws.split_at_mut(i);
+                    (&mut r[0], &mut l[j])
+                };
+                x.2.move_across_as(
+                    &mut y.2,
+                    id,
+                    place.parent.as_deref(),
+                    crate::store::Place::At(place.order, place.top_order),
+                    &wanted,
+                )
+            };
             let mut result = Ok(());
+            // Which of `across` were made, and what each named.
+            let mut landed: Vec<(usize, Moved)> = vec![];
             if redo {
-                for a in &across {
-                    result = result.and_then(|_| cross(&mut ws, a));
+                for (i, a) in across.iter().enumerate() {
+                    result = result.and_then(|_| cross(&mut ws, a).map(|m| landed.push((i, m))));
                 }
             }
             for (k, changes) in &groups {
@@ -757,8 +808,8 @@ impl Workspace {
                 result = result.and_then(|_| ws[i].2.apply_file_history(changes, redo));
             }
             if !redo {
-                for a in across.iter().rev() {
-                    result = result.and_then(|_| cross(&mut ws, a));
+                for (i, a) in across.iter().enumerate().rev() {
+                    result = result.and_then(|_| cross(&mut ws, a).map(|m| landed.push((i, m))));
                 }
             }
             let lists: Vec<(String, u64, crate::store::Store, Vec<Entry>)> = ws
@@ -768,112 +819,137 @@ impl Workspace {
                     (k, n, w, e)
                 })
                 .collect();
-            (result, lists)
-        });
+            (result, lists, landed)
+        };
+        if renames {
+            let done = job();
+            return self.file_history_landed(done, record, previous, redo, window, cx);
+        }
+        let task = cx.background_executor().spawn(async move { job() });
         cx.spawn_in(window, async move |this, cx| {
-            let (result, lists) = task.await;
+            let done = task.await;
             let _ = this.update_in(cx, |w, window, cx| {
-                let mut entries = vec![];
-                for (key, n, writer, listed) in lists {
-                    entries = w.store.adopt_written(&key, n, writer, listed);
-                }
-                w.tops_moved(cx);
-                if !record.across.is_empty() {
-                    w.store.moved_across();
-                    for a in &record.across {
-                        let (from, to) = if redo {
-                            (&a.from, &a.to)
-                        } else {
-                            (&a.to, &a.from)
-                        };
-                        w.moved_open_document(&a.id, from, to, cx);
-                    }
-                }
-                w.file_history.busy = false;
-                match result {
-                    Ok(()) => {
-                        // Top-level folders deleted with a folder of another: back with it, or off again.
-                        if !record.tops.is_empty() {
-                            if redo {
-                                let dirs: Vec<std::path::PathBuf> =
-                                    record.tops.iter().map(|t| t.path.clone()).collect();
-                                let _ = w.store.take_tops_within(&dirs);
-                            } else {
-                                w.store.put_back(record.tops.clone());
-                            }
-                            w.tops_changed(cx);
-                        }
-                        let entries = if record.tops.is_empty() {
-                            entries
-                        } else {
-                            w.store.list()
-                        };
-                        w.entries.set(entries);
-                        if redo {
-                            w.file_history.redo.pop();
-                            w.file_history.undo.push(record.clone());
-                        } else {
-                            w.file_history.undo.pop();
-                            w.file_history.redo.push(record.clone());
-                        }
-                        if let Some(id) = w.current.clone() {
-                            let open = w.store.opened_key(&id);
-                            if let Some(entry) = w.entry_at(&open) {
-                                if w.editor.is_some() {
-                                    let title = entry.title.clone();
-                                    let _ = w.store.accept_file_title(&id, &title);
-                                    w.take_file_title(&title, cx);
-                                }
-                            } else {
-                                w.reader_submit_editing(cx);
-                                w.editor = None;
-                                w.editor_sub = None;
-                                w.current = None;
-                                w.view = View::Default;
-                                window.focus(&w.focus, cx);
-                            }
-                        }
-                        if w.folder_current
-                            .as_ref()
-                            .is_some_and(|id| w.entry_at(&w.store.opened_key(id)).is_none())
-                        {
-                            w.folder_current = None;
-                            w.view = View::Default;
-                        }
-                        w.trash = w.store.list_trash();
-                        w.batch = None;
-                        w.row_menu = None;
-                        w.sync_sub_pages(cx);
-                        w.show_toast(
-                            &format!(
-                                "{}{}",
-                                if redo {
-                                    crate::settings::tr("已重做：", "Redone: ")
-                                } else {
-                                    crate::settings::tr("已撤销：", "Undone: ")
-                                },
-                                record.label
-                            ),
-                            cx,
-                        );
-                    }
-                    Err(e) => {
-                        w.entries
-                            .set(if entries.is_empty() && !previous.is_empty() {
-                                previous
-                            } else {
-                                entries
-                            });
-                        w.file_history.requests.clear();
-                        w.show_toast_kind(crate::ui::ToastKind::Error, &e.to_string(), cx);
-                    }
-                }
-                w.sort();
-                w.run_file_history(window, cx);
-                cx.notify();
+                w.file_history_landed(done, record, previous, redo, window, cx)
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// The writers of a folder undo or redo are done: their libraries are taken over.
+    fn file_history_landed(
+        &mut self,
+        (result, lists, landed): FileHistoryDone,
+        mut record: Record,
+        previous: Vec<Entry>,
+        redo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let w = self;
+        let mut entries = vec![];
+        for (key, n, writer, listed) in lists {
+            entries = w.store.adopt_written(&key, n, writer, listed);
+        }
+        w.tops_moved(cx);
+        if !record.across.is_empty() {
+            w.store.moved_across();
+            for (i, moved) in landed {
+                let a = &record.across[i];
+                let (from, to, id) = if redo {
+                    (a.from.clone(), a.to.clone(), a.id.clone())
+                } else {
+                    (a.to.clone(), a.from.clone(), a.moved.id().to_string())
+                };
+                w.moved_open_document(&id, &moved, &from, &to, cx);
+                if redo {
+                    record.across[i].moved = moved;
+                } else {
+                    record.across[i].id = moved.id().to_string();
+                }
+            }
+        }
+        w.file_history.busy = false;
+        match result {
+            Ok(()) => {
+                // Top-level folders deleted with a folder of another: back with it, or off again.
+                if !record.tops.is_empty() {
+                    if redo {
+                        let dirs: Vec<std::path::PathBuf> =
+                            record.tops.iter().map(|t| t.path.clone()).collect();
+                        let _ = w.store.take_tops_within(&dirs);
+                    } else {
+                        w.store.put_back(record.tops.clone());
+                    }
+                    w.tops_changed(cx);
+                }
+                let entries = if record.tops.is_empty() {
+                    entries
+                } else {
+                    w.store.list()
+                };
+                w.entries.set(entries);
+                if redo {
+                    w.file_history.redo.pop();
+                    w.file_history.undo.push(record.clone());
+                } else {
+                    w.file_history.undo.pop();
+                    w.file_history.redo.push(record.clone());
+                }
+                if let Some(id) = w.current.clone() {
+                    let open = w.store.opened_key(&id);
+                    if let Some(entry) = w.entry_at(&open) {
+                        if w.editor.is_some() {
+                            let title = entry.title.clone();
+                            let _ = w.store.accept_file_title(&id, &title);
+                            w.take_file_title(&title, cx);
+                        }
+                    } else {
+                        w.reader_submit_editing(cx);
+                        w.editor = None;
+                        w.editor_sub = None;
+                        w.current = None;
+                        w.view = View::Default;
+                        window.focus(&w.focus, cx);
+                    }
+                }
+                if w.folder_current
+                    .as_ref()
+                    .is_some_and(|id| w.entry_at(&w.store.opened_key(id)).is_none())
+                {
+                    w.folder_current = None;
+                    w.view = View::Default;
+                }
+                w.trash = w.store.list_trash();
+                w.batch = None;
+                w.row_menu = None;
+                w.sync_sub_pages(cx);
+                w.show_toast(
+                    &format!(
+                        "{}{}",
+                        if redo {
+                            crate::settings::tr("已重做：", "Redone: ")
+                        } else {
+                            crate::settings::tr("已撤销：", "Undone: ")
+                        },
+                        record.label
+                    ),
+                    cx,
+                );
+            }
+            Err(e) => {
+                w.entries
+                    .set(if entries.is_empty() && !previous.is_empty() {
+                        previous
+                    } else {
+                        entries
+                    });
+                w.file_history.requests.clear();
+                w.show_toast_kind(crate::ui::ToastKind::Error, &e.to_string(), cx);
+            }
+        }
+        w.sort();
+        w.run_file_history(window, cx);
         cx.notify();
     }
 }

@@ -17,7 +17,7 @@
 
 use crate::{
     app::Workspace,
-    store::{Entry, EntryKey, FileDelta, Store},
+    store::{Entry, EntryKey, FileDelta, Moved, Store},
     ui::ToastKind,
 };
 use gpui::*;
@@ -105,7 +105,7 @@ struct Written {
 
 /// What a move into another top-level folder brings back: each library's writer and what it listed.
 struct Crossed {
-    result: anyhow::Result<()>,
+    result: anyhow::Result<Moved>,
     lists: Vec<(String, u64, Store, Vec<Entry>)>,
     changes: Vec<FileDelta>,
     warnings: Vec<String>,
@@ -298,7 +298,70 @@ impl Workspace {
         .detach();
     }
 
+    /// Whether the move `m` takes something to a folder that already has its id: the library
+    /// then names it anew (a namesake there keeps what it has).
+    pub(crate) fn takes_new_id(&self, m: &PendingMove) -> bool {
+        let Some((from, to)) = self.move_crossing(m) else {
+            return false;
+        };
+        let source = self.entries_in(&from);
+        if !source.iter().any(|e| e.id == m.id) {
+            return false;
+        }
+        let there: std::collections::HashSet<&str> = self
+            .entries
+            .iter()
+            .filter(|e| e.top == to)
+            .map(|e| e.id.as_str())
+            .collect();
+        crate::tree::Tree::new(&source)
+            .subtree(&m.id)
+            .iter()
+            .any(|id| there.contains(id.as_str()))
+    }
+
+    /// Saves what every window has open, and fixes the folder each has its note from, ahead of a
+    /// move that will change ids; false when one could not be saved.
+    pub(crate) fn flush_windows(&mut self, cx: &mut Context<Self>) -> bool {
+        let ready = |w: &mut Self, cx: &mut Context<Self>| {
+            if let Some(id) = w.current.clone() {
+                let open = w.store.opened_key(&id);
+                w.store.choose(&open);
+            }
+            w.flush(cx)
+        };
+        let mut saved = ready(self, cx);
+        for peer in Self::other_workspaces(cx) {
+            saved &= peer.update(cx, ready);
+        }
+        saved
+    }
+
+    /// A move that names what it takes anew is made here and now, every window's note saved
+    /// first: nothing typed is left under an id that goes.
+    fn move_beside(&mut self, write: TreeWrite, cx: &mut Context<Self>) {
+        if !self.flush_windows(cx) {
+            self.forget_file_change(write.history());
+            self.show_toast_kind(
+                ToastKind::Error,
+                crate::settings::tr(
+                    "有笔记还没保存，所以没有移动",
+                    "Not moved: a note could not be saved",
+                ),
+                cx,
+            );
+            return;
+        }
+        self.tree_writes.pending.push_back(write);
+        self.settle_tree_writes(cx);
+    }
+
     pub(crate) fn queue_tree_write(&mut self, write: TreeWrite, cx: &mut Context<Self>) {
+        if let TreeWrite::Move(m) = &write
+            && self.takes_new_id(m)
+        {
+            return self.move_beside(write, cx);
+        }
         // A title typed on: only the last name is worth following.
         if let TreeWrite::Rename(PendingRename {
             id,
@@ -399,6 +462,10 @@ impl Workspace {
     }
 
     pub(crate) fn apply_tree_move(&mut self, movement: &PendingMove) {
+        // Beside a namesake it gets another id, which only the write knows: no row moves ahead.
+        if self.takes_new_id(movement) {
+            return;
+        }
         // Into another top-level folder: the row and all under it are that one's from now on.
         let (from, into) = self.move_folders(movement);
         if let Some((from, to)) = self.move_crossing(movement) {
@@ -697,10 +764,10 @@ impl Workspace {
         self.tops_moved(cx);
         self.store.moved_across();
         match result {
-            Ok(()) => {
+            Ok(moved) => {
                 self.graph_paths_changed(cx);
-                self.cross_tree_history(m.history, from, to, &m.id, changes);
-                self.moved_open_document(&m.id, from, to, cx);
+                self.cross_tree_history(m.history, from, to, &m.id, &moved, changes);
+                self.moved_open_document(&m.id, &moved, from, to, cx);
             }
             Err(e) => {
                 self.forget_file_change(m.history);
@@ -719,10 +786,22 @@ impl Workspace {
     pub(crate) fn moved_open_document(
         &mut self,
         id: &str,
+        moved: &Moved,
         from: &str,
         to: &str,
         cx: &mut Context<Self>,
     ) {
+        // What a window has under an id that changed is shown under the new one: the old one
+        // names another note there, or none.
+        let renamed_ids = moved.renamed();
+        let renamed = |k: &EntryKey| {
+            let new = moved.new_id(k.id());
+            (k.folder() == from && new != k.id()).then(|| EntryKey::new(to, new))
+        };
+        for peer in Self::other_workspaces(cx) {
+            peer.update(cx, |w, cx| w.follow_new_ids(&renamed, cx));
+        }
+        self.follow_new_ids(&renamed, cx);
         // Every window's note, not only this one's: without its text in `to`, another window's save
         // would be refused. Notes no window shows are found in `to` from here on too.
         let open_in = |w: &Workspace| {
@@ -734,11 +813,11 @@ impl Workspace {
             .filter_map(|w| open_in(w.read(cx)))
             .collect();
         notes.extend(open_in(self));
-        self.store.follow_across(from, to);
+        self.store.follow_across(from, to, renamed_ids);
         // Those with edits first: the text handed over is taken once.
         notes.sort_by_key(|(_, unsaved)| !unsaved);
         let listed = self.entries_in(to);
-        let moved = crate::tree::Tree::new(&listed).subtree(id);
+        let moved = crate::tree::Tree::new(&listed).subtree(moved.new_id(id));
         for (open, unsaved) in notes {
             // A namesake open in a third folder stays where it is.
             if open.folder() != from && open.folder() != to {
@@ -904,6 +983,8 @@ impl Workspace {
                         .real_parent(m.before.as_deref())
                         .map(str::to_string),
                 );
+                // A move that names anew is never on a writer's way, so its failure stands.
+                let beside = self.takes_new_id(m);
                 let mut result = self.store.move_across(
                     &from,
                     &to,
@@ -912,19 +993,19 @@ impl Workspace {
                     crate::store::Place::Before(before),
                 );
                 // The writer on its way made it already: the page is there.
-                if result.is_err() {
+                if result.is_err() && !beside {
                     self.store.list();
                     if self.store.top_of(&m.id).as_deref() == Some(to.as_str()) {
-                        result = Ok(());
+                        result = Ok(Moved::kept(&m.id));
                     }
                 }
                 let changes = journal.take();
                 match result {
-                    Ok(()) => {
+                    Ok(moved) => {
                         if !changes.is_empty() {
-                            self.cross_tree_history(m.history, &from, &to, &m.id, changes);
+                            self.cross_tree_history(m.history, &from, &to, &m.id, &moved, changes);
                         }
-                        self.moved_open_document(&m.id, &from, &to, cx);
+                        self.moved_open_document(&m.id, &moved, &from, &to, cx);
                     }
                     Err(e) => {
                         self.forget_file_change(m.history);

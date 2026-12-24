@@ -4558,6 +4558,45 @@ impl Workspace {
 
     /// The listed entries of one top-level folder. Two folders can hold one id, so what is done
     /// to a row is worked out within its own.
+    /// What this window has by an id that a move changed (`renamed`: the new key of one that
+    /// did): the note it has open, the folder page, what is unfolded.
+    pub(crate) fn follow_new_ids(
+        &mut self,
+        renamed: &dyn Fn(&EntryKey) -> Option<EntryKey>,
+        cx: &mut Context<Self>,
+    ) {
+        let unfolded: Vec<(EntryKey, EntryKey)> = self
+            .expanded
+            .iter()
+            .filter_map(|k| renamed(k).map(|new| (k.clone(), new)))
+            .collect();
+        for (old, new) in unfolded {
+            self.expanded.remove(&old);
+            self.expanded.insert(new);
+        }
+        let folder = self.folder_current.as_deref();
+        if let Some(new) = folder.and_then(|id| renamed(&self.store.opened_key(id))) {
+            self.store.choose(&new);
+            self.folder_current = Some(new.id().to_string());
+        }
+        let open = self.current.as_deref();
+        let Some(new) = open.and_then(|id| renamed(&self.store.opened_key(id))) else {
+            return;
+        };
+        // It was saved before the move: the editor on the old id goes, and the note opens anew.
+        (self.current, self.editor, self.editor_sub) = (None, None, None);
+        self.picked = None;
+        if self.view != View::Doc {
+            return;
+        }
+        let (this, window) = (cx.entity(), self.window);
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                this.update(cx, |w, cx| w.open_entry(&new, window, cx));
+            });
+        });
+    }
+
     pub(crate) fn entries_in(&self, folder: &str) -> Vec<Entry> {
         self.entries
             .iter()

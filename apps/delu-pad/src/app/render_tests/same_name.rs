@@ -866,3 +866,43 @@ fn an_id_in_two_folders_opens_none(cx: &mut TestAppContext) {
         assert_eq!(w.current, None, "a mention");
     });
 }
+
+/// A note moved into a folder that has one of its name keeps both: it takes a free name, stays
+/// open there, what is typed goes into it, and Undo puts it back under its own name.
+#[gpui::test]
+fn a_move_beside_a_namesake_keeps_both_and_undoes(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    let moved = dirs[1].join("Note 00 (2).md");
+    let text = |p: &std::path::Path| std::fs::read_to_string(p).expect("a note");
+    click(&ws, cx, &a);
+    // Not saved yet when it is moved.
+    type_at_end(&ws, cx, " typed");
+    ws.update(cx, |w, cx| {
+        let into = EntryKey::new(b.folder(), &top_row(b.folder()));
+        w.move_keys(std::slice::from_ref(&a), Some(into), cx);
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert_eq!(file(&dirs[1]), "from b\n");
+    assert!(text(&moved).contains("from a typed"), "{}", text(&moved));
+    assert!(!dirs[0].join("Note 00.md").exists());
+    type_at_end(&ws, cx, " on");
+    save(&ws, cx);
+    assert!(text(&moved).contains("typed on"), "{}", text(&moved));
+    assert_eq!(file(&dirs[1]), "from b\n");
+
+    // The keys are the folders' once no note holds them.
+    ws.update_in(cx, |w, window, cx| {
+        window.focus(&w.focus, cx);
+        w.capture_file_history(false, window, cx);
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert!(file(&dirs[0]).contains("typed on"), "{}", file(&dirs[0]));
+    assert!(!moved.exists());
+    assert_eq!(file(&dirs[1]), "from b\n");
+    assert!(shown(&ws, cx).contains("from a"), "{}", shown(&ws, cx));
+    ws.read_with(cx, |w, _| assert_eq!(w.current.as_deref(), Some(a.id())));
+}

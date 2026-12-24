@@ -957,6 +957,14 @@ fn a_path_names_the_note_of_its_own_folder() {
         ("from Work\n", "from Personal\n")
     );
 
+    // Moved beside its namesake it takes a free name, and both are kept.
+    let (work, personal, file) = fresh();
+    folders_ok(&file, &["mv", "Work/Note 00.md", "Personal"]);
+    assert!(!work.join("Note 00.md").exists());
+    assert_eq!(text(&personal), "from Personal\n");
+    let beside = std::fs::read_to_string(personal.join("Note 00 (2).md")).unwrap();
+    assert_eq!(beside, "from Work\n");
+
     let (work, personal, file) = fresh();
     folders_ok(&file, &["rm", "Personal/Note 00.md"]);
     assert!(!personal.join("Note 00.md").exists());

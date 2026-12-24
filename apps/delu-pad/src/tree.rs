@@ -668,11 +668,13 @@ impl Workspace {
                 joined: moved.len() > 1,
             })
             .collect();
+        let beside = moves.iter().any(|m| self.takes_new_id(m));
         for m in &moves {
             self.apply_tree_move(m);
         }
         // One step of the file history for all of them.
-        let history = self.remember_tree_move(file_before, crate::settings::tr("移动", "Move"));
+        let history =
+            self.remember_tree_move(file_before, crate::settings::tr("移动", "Move"), beside);
         for mut m in moves.drain(..) {
             m.history = history;
             self.queue_tree_write(TreeWrite::Move(m), cx);

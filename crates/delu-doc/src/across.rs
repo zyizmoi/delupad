@@ -7,13 +7,13 @@
 //! off the way a deletion is written (FORMAT 6: its fields go, which the
 //! other devices read as gone).
 //!
-//! Why the same ids: ids are UUIDs, unique across top-level folders (W14),
-//! and nothing in a file names them except a mention across top-level
-//! folders, which is written by id (`doc-id`) because no relative path in
-//! one library reaches the other. The mentions of what moved from pages left
-//! behind become such mentions, and keep working; so do the window's rows,
-//! its open document, its undo and anything another top-level folder says
-//! about the page by id.
+//! An id stays where it can: a mention across top-level folders is written by
+//! it (`doc-id`), because no relative path in one library reaches the other.
+//! The mentions of what moved from pages left behind become such mentions, and
+//! keep working. A found file's id comes from its path inside its folder, so
+//! the target may already have that id (a namesake): then what moves takes a
+//! free name and a new id, and its History and the links to it from the pages
+//! of both libraries follow (`Moved`).
 //!
 //! What crosses the edge is rewritten as `Store::relocate` does inside one
 //! library: pictures and attachments the pages keep in the source (its
@@ -38,6 +38,72 @@ use super::*;
 pub enum Place {
     Before(Option<String>),
     At(u64, Option<u64>),
+}
+
+/// What a move between two top-level folders named what it moved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moved {
+    id: String,
+    /// (old, new) of each entry that took another id.
+    renamed: Vec<(String, String)>,
+    /// (old, new) file or folder name of what was moved, when it took another.
+    names: Option<(String, String)>,
+}
+
+impl Moved {
+    /// A move of `id` that kept every id and name.
+    pub fn kept(id: &str) -> Self {
+        Moved {
+            id: id.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// The id, in the folder it went to, of what was moved.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The id, in the folder it went to, of the entry that was `old`.
+    pub fn new_id<'a>(&'a self, old: &'a str) -> &'a str {
+        self.renamed
+            .iter()
+            .find(|(was, _)| was == old)
+            .map_or(old, |(_, new)| new)
+    }
+
+    /// (old, new) of each entry that took another id.
+    pub fn renamed(&self) -> &[(String, String)] {
+        &self.renamed
+    }
+
+    /// What the move back should give, so that undoing it restores ids and the name.
+    pub fn undo(&self) -> Wanted {
+        Wanted {
+            ids: self
+                .renamed
+                .iter()
+                .map(|(old, new)| (new.clone(), old.clone()))
+                .collect(),
+            name: self.names.as_ref().map(|n| n.0.clone()),
+        }
+    }
+
+    /// What the same move made again should give.
+    pub fn redo(&self) -> Wanted {
+        Wanted {
+            ids: self.renamed.clone(),
+            name: self.names.as_ref().map(|n| n.1.clone()),
+        }
+    }
+}
+
+/// Ids and a name a move should give what it moves, where the target has them free.
+#[derive(Clone, Debug, Default)]
+pub struct Wanted {
+    /// (the id it has, the id it should get).
+    ids: Vec<(String, String)>,
+    name: Option<String>,
 }
 
 #[cfg(test)]
@@ -90,6 +156,32 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
             .and_then(|f| crate::store::sync_file(&f, crate::store::Flush::Full))?;
     }
     Ok(())
+}
+
+/// Each mention in `doc` of an id that changed, pointed at the new one (`renamed`: old to new).
+fn point_mentions(doc: &mut Document, renamed: &HashMap<String, String>) {
+    if renamed.is_empty() {
+        return;
+    }
+    layout::each_inline(doc, &mut |i| {
+        if let Some(l) = i.doc_link()
+            && let Some(id) = renamed.get(&l.id)
+        {
+            *i = docxml::to_inline(crate::model::InlineKind::DocLink(
+                crate::model::InlineDocLink {
+                    id: id.clone(),
+                    title: l.title.clone(),
+                },
+            ));
+        }
+    });
+}
+
+impl JournalFile {
+    /// The id the target names it by.
+    fn target_id(&self) -> &str {
+        self.new_id.as_deref().unwrap_or(&self.id)
+    }
 }
 
 /// `path` written the way `href` was: escaped when it was, its `#…` / `?…` kept (`layout::rebase_link`).
@@ -345,6 +437,9 @@ struct MoveJournal {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct JournalFile {
     id: String,
+    /// The id the target names it by, when not `id`: a namesake there has that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_id: Option<String>,
     src_rel: String,
     dst_rel: String,
     /// The entry as the target's index names it (its `rel` is already the target's).
@@ -559,7 +654,20 @@ impl Store {
         id: &str,
         parent: Option<&str>,
         place: Place,
-    ) -> Result<()> {
+    ) -> Result<Moved> {
+        self.move_across_as(to, id, parent, place, &Wanted::default())
+    }
+
+    /// [`Store::move_across`], giving what moves the ids and name `wanted` where they are free
+    /// (撤销 and 重做 of a move that had to change them).
+    pub fn move_across_as(
+        &mut self,
+        to: &mut Store,
+        id: &str,
+        parent: Option<&str>,
+        place: Place,
+        wanted: &Wanted,
+    ) -> Result<Moved> {
         anyhow::ensure!(
             self.top_dir != to.top_dir,
             crate::model::tr("已在这个文件夹里", "Already in this folder")
@@ -646,14 +754,11 @@ impl Store {
             })
             .map(|(k, _)| k.clone())
             .collect();
-        anyhow::ensure!(
-            ids.iter().all(|k| !to.index.contains_key(k)),
-            crate::model::tr(
-                "目标文件夹里已有相同编号的文档",
-                "That folder already has a page with this ID"
-            )
-        );
-        let rel = to.rel_for(&m, parent);
+        let mut named = m.clone();
+        if let Some(name) = &wanted.name {
+            named.rel = name.clone();
+        }
+        let rel = to.rel_for(&named, parent);
         let new_rel: HashMap<String, String> = ids
             .iter()
             .map(|k| {
@@ -668,6 +773,10 @@ impl Store {
                 )
             })
             .collect();
+        // Its own id, unless the target has it: a namesake there keeps its own.
+        let renamed = self.ids_beside(to, &ids, &new_rel, wanted);
+        let to_id = |k: &str| renamed.get(k).cloned().unwrap_or_else(|| k.to_string());
+        let root = to_id(id);
         let foreign: Vec<(String, Attached)> = self
             .foreign
             .iter()
@@ -708,7 +817,7 @@ impl Store {
             let Some(did) = self.delu_id_of(k) else {
                 continue;
             };
-            if to.has_carrier(&did, &ids) {
+            if to.has_carrier(&did) {
                 continue;
             }
             let src_log = sidecar_path(&src_top, "annotations", &did, ".jsonl");
@@ -751,6 +860,7 @@ impl Store {
                     meta.rel = new_rel[k].clone();
                     JournalFile {
                         id: k.clone(),
+                        new_id: renamed.get(k).cloned(),
                         src_rel: self.index[k].rel.clone(),
                         dst_rel: new_rel[k].clone(),
                         meta,
@@ -858,6 +968,13 @@ impl Store {
             })
             .collect();
 
+        // Mentions in the target of an id it has nothing under are of what now comes (undoing
+        // such a move); an id it has stays its own note's.
+        let theirs: HashMap<String, String> = renamed
+            .iter()
+            .filter(|(old, _)| !to.index.contains_key(*old))
+            .map(|(old, new)| (old.clone(), new.clone()))
+            .collect();
         // The target's index names them from here on (in memory; on disk below).
         let previous = to.index.clone();
         let t = now();
@@ -865,7 +982,7 @@ impl Store {
             let mut c = self.index[k].clone();
             c.rel = new_rel[k].clone();
             c.modified = c.modified.max(t);
-            to.index.insert(k.clone(), c);
+            to.index.insert(to_id(k), c);
         }
         for (k, a) in &foreign {
             to.foreign.insert(k.clone(), a.clone());
@@ -875,14 +992,14 @@ impl Store {
         let numbers = |s: &Store| -> HashMap<String, (u64, Option<u64>)> {
             s.index
                 .iter()
-                .filter(|(k, c)| c.parent.as_deref() == parent && *k != id)
+                .filter(|(k, c)| c.parent.as_deref() == parent && **k != root)
                 .map(|(k, c)| (k.clone(), (c.order, c.top_order)))
                 .collect()
         };
         let was_numbered = numbers(to);
         match &place {
             Place::At(order, top_order) => {
-                if let Some(c) = to.index.get_mut(id) {
+                if let Some(c) = to.index.get_mut(&root) {
                     (c.order, c.top_order) = (*order, *top_order);
                 }
             }
@@ -890,7 +1007,7 @@ impl Store {
                 let mut siblings: Vec<String> = to
                     .index
                     .iter()
-                    .filter(|(k, c)| c.parent.as_deref() == parent && *k != id)
+                    .filter(|(k, c)| c.parent.as_deref() == parent && **k != root)
                     .map(|(k, _)| k.clone())
                     .collect();
                 siblings.sort_by(|a, b| (to.index[a].place(), a).cmp(&(to.index[b].place(), b)));
@@ -898,7 +1015,7 @@ impl Store {
                     .as_ref()
                     .and_then(|b| siblings.iter().position(|x| x == b))
                     .unwrap_or(siblings.len());
-                siblings.insert(pos, id.to_string());
+                siblings.insert(pos, root.clone());
                 for (i, k) in siblings.iter().enumerate() {
                     let Some(c) = to.index.get_mut(k) else {
                         continue;
@@ -958,8 +1075,10 @@ impl Store {
             if !changed {
                 continue;
             }
+            point_mentions(&mut doc, &renamed);
+            let new = to_id(&k);
             let (out, refusal) =
-                to.serialize_doc_checked(&k, &doc, to.is_markdown(&k).then_some(text.as_str()));
+                to.serialize_doc_checked(&new, &doc, to.is_markdown(&new).then_some(text.as_str()));
             if let Some(why) = &refusal {
                 self.warnings.push(format!(
                     "Could not update the links in a note ({}): {why}",
@@ -970,7 +1089,7 @@ impl Store {
             // The page as it was stays a version; its history goes along below (#488).
             if out != text {
                 self.keep_version(&k, &text, true, false);
-                written.push((k, out));
+                written.push((new, out));
             }
         }
         let undo = |to: &mut Store| {
@@ -1061,14 +1180,14 @@ impl Store {
             if let Err(e) = write_atomic(&to.path(k), out.as_bytes()) {
                 to.warnings.push(format!(
                     "Could not update the links in a note ({}): {e}",
-                    new_rel[k]
+                    to.index[k].rel
                 ));
             }
         }
         // 版本历史 goes along, by id.
         let history: Vec<&String> = ids
             .iter()
-            .filter(|k| copy_history(&self.history_base(), &to.history_base(), k))
+            .filter(|k| copy_history(&self.history_base(), &to.history_base(), k, &to_id(k)))
             .collect();
 
         // The source lets go: its entries go (written as a deletion is), its pages
@@ -1119,6 +1238,7 @@ impl Store {
             if !changed {
                 continue;
             }
+            point_mentions(&mut doc, &renamed);
             let (out, refusal) =
                 self.serialize_doc_checked(&k, &doc, self.is_markdown(&k).then_some(text.as_str()));
             if let Some(why) = &refusal {
@@ -1146,6 +1266,8 @@ impl Store {
                 )),
             }
         }
+        let moved_in: Vec<String> = ids.iter().map(|k| to_id(k)).collect();
+        to.repoint_mentions(&theirs, &moved_in);
         // The page is in the target already: an index not written here only lists it until the next `list` finds its file gone.
         if let Err(e) = self.save_index() {
             self.warnings
@@ -1166,7 +1288,7 @@ impl Store {
         // move preserves): the target store records each moved note's id,
         // file line or not, and the source store lets its copy go.
         for (entry_id, did) in &transfers {
-            to.reserved_ids.insert(entry_id.clone(), did.clone());
+            to.reserved_ids.insert(to_id(entry_id), did.clone());
             self.reserved_ids.remove(entry_id);
         }
         for p in &plans {
@@ -1190,12 +1312,12 @@ impl Store {
         {
             // The move as one change of `id`'s place; what is inside a moved folder stays where it is in it.
             let before = gone.get(id).and_then(|g| {
-                to.file_state(id).map(|mut s| {
+                to.file_state(&root).map(|mut s| {
                     (s.parent, s.order, s.top_order) = (g.parent.clone(), g.order, g.top_order);
                     s
                 })
             });
-            to.record_file_change(id, before);
+            to.record_file_change(&root, before);
             for (k, _) in numbers(to)
                 .into_iter()
                 .filter(|(k, n)| was_numbered.get(k) != Some(n))
@@ -1208,7 +1330,121 @@ impl Store {
                 to.record_file_change(&k, before);
             }
         }
-        Ok(())
+        let names = (base_name(&m.rel), base_name(&rel));
+        Ok(Moved {
+            names: (names.0 != names.1).then(|| (names.0.to_string(), names.1.to_string())),
+            id: root,
+            renamed: renamed.into_iter().collect(),
+        })
+    }
+
+    /// Each page here (but `except`) with a mention of a key of `renamed` points it at the value.
+    fn repoint_mentions(&mut self, renamed: &HashMap<String, String>, except: &[String]) {
+        if renamed.is_empty() {
+            return;
+        }
+        let pages: Vec<String> = self
+            .index
+            .iter()
+            .filter(|(k, c)| {
+                c.folder.is_none() && !c.local() && c.kind.is_doc() && !except.contains(*k)
+            })
+            .filter(|(k, _)| {
+                self.parsed_as_on_disk(k)
+                    .is_none_or(|p| p.links.iter().any(|l| renamed.contains_key(&l.target)))
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in pages {
+            let Ok(text) = crate::vfs::read_to_string(self.path(&k)) else {
+                continue;
+            };
+            let Ok(mut doc) = self.parse_doc(&k, &text) else {
+                continue;
+            };
+            if !doc
+                .doc_links()
+                .iter()
+                .any(|l| renamed.contains_key(&l.target))
+            {
+                continue;
+            }
+            point_mentions(&mut doc, renamed);
+            let (out, refusal) =
+                self.serialize_doc_checked(&k, &doc, self.is_markdown(&k).then_some(text.as_str()));
+            if let Some(why) = &refusal {
+                self.warnings.push(format!(
+                    "Could not update the links in a note ({}): {why}",
+                    self.index[&k].rel
+                ));
+                continue;
+            }
+            if out == text {
+                continue;
+            }
+            self.keep_version(&k, &text, true, false);
+            match write_atomic(&self.path(&k), out.as_bytes()) {
+                Ok(()) => {
+                    let mut loaded = self.loaded.borrow_mut();
+                    if loaded.get(&k).is_some_and(|l| *l == text) {
+                        loaded.insert(k.clone(), out);
+                    }
+                    self.parsed.remove(&k);
+                }
+                Err(e) => self.warnings.push(format!(
+                    "Could not update the links in a note ({}): {e}",
+                    self.index[&k].rel
+                )),
+            }
+        }
+    }
+
+    /// The ids that must change for `ids` to go into `to` (old to new): an id the target has
+    /// stays with what has it there. A new one is what a device finding the file would give it,
+    /// unless that is taken too.
+    fn ids_beside(
+        &self,
+        to: &Store,
+        ids: &[String],
+        new_rel: &HashMap<String, String>,
+        wanted: &Wanted,
+    ) -> HashMap<String, String> {
+        let mut given: HashSet<String> = HashSet::new();
+        let mut out = HashMap::new();
+        for k in ids {
+            let want = wanted
+                .ids
+                .iter()
+                .find(|(now, _)| now == k)
+                .map_or(k, |(_, wanted)| wanted);
+            let taken = |id: &String, given: &HashSet<String>| {
+                to.index.contains_key(id) || given.contains(id)
+            };
+            let id = if !taken(want, &given) {
+                want.clone()
+            } else {
+                let rel = &new_rel[k];
+                let found = if self.index[k].folder.is_some() {
+                    meta::path_id(&format!("{rel}/"))
+                } else {
+                    meta::path_id(rel)
+                };
+                // Versions kept under it are another note's.
+                if taken(&found, &given)
+                    || self.index.contains_key(&found)
+                    || to.history_base().join("history").join(&found).fs_exists()
+                {
+                    uuid::Uuid::new_v4().to_string()
+                } else {
+                    found
+                }
+            };
+            given.insert(id.clone());
+            if id != *k {
+                out.insert(k.clone(), id);
+            }
+        }
+        out
     }
 
     /// Reserves `did` for the entry `entry_id` in this top (an id minted in
@@ -1233,13 +1469,13 @@ impl Store {
         }
     }
 
-    /// Another page of this library (not in `excluding`) already carries `did`.
+    /// A page of this library already carries `did`.
     /// A page whose identity is not known without a read counts as a carrier:
     /// never merge over a note that might be the log's home.
-    fn has_carrier(&self, did: &str, excluding: &[String]) -> bool {
+    fn has_carrier(&self, did: &str) -> bool {
         self.index
             .iter()
-            .filter(|(k, c)| c.folder.is_none() && !excluding.iter().any(|x| x == *k))
+            .filter(|(_, c)| c.folder.is_none())
             .any(|(k, _)| match self.cached_note_id(k) {
                 Some(Some(v)) => v == did,
                 Some(None) => false,
@@ -1278,10 +1514,13 @@ impl Store {
     }
 }
 
-/// `id`'s 版本历史 (`.delu/library/history/<id>/`) into another library's, beside what is there;
-/// whether all of it is there now (none to move counts).
-fn copy_history(from: &Path, to: &Path, id: &str) -> bool {
-    let (a, b) = (from.join("history").join(id), to.join("history").join(id));
+/// `id`'s 版本历史 (`.delu/library/history/<id>/`) into another library's, under `as_id`, beside
+/// what is there; whether all of it is there now (none to move counts).
+fn copy_history(from: &Path, to: &Path, id: &str, as_id: &str) -> bool {
+    let (a, b) = (
+        from.join("history").join(id),
+        to.join("history").join(as_id),
+    );
     let Ok(list) = crate::vfs::read_dir(&a) else {
         return true;
     };
@@ -1352,15 +1591,25 @@ impl Store {
         if all_dst && (j.same_disk || identical) {
             for f in &j.files {
                 to.index
-                    .entry(f.id.clone())
+                    .entry(f.target_id().to_string())
                     .or_insert_with(|| f.meta.clone());
             }
             derive_tree(&mut to.index);
             let _ = to.save_index();
+            // Each library keeps its own versions, on one disk or two.
+            let history: Vec<&JournalFile> = j
+                .files
+                .iter()
+                .filter(|f| {
+                    copy_history(
+                        &self.history_base(),
+                        &to.history_base(),
+                        &f.id,
+                        f.target_id(),
+                    )
+                })
+                .collect();
             if !j.same_disk {
-                for f in &j.files {
-                    copy_history(&self.history_base(), &to.history_base(), &f.id);
-                }
                 let mut deepest: Vec<&JournalFile> = j.files.iter().collect();
                 deepest.sort_by_key(|f| std::cmp::Reverse(f.src_rel.len()));
                 for f in deepest {
@@ -1369,9 +1618,9 @@ impl Store {
                         let _ = remove_tree(&p);
                     }
                 }
-                for f in &j.files {
-                    remove_history(&self.history_base(), &f.id);
-                }
+            }
+            for f in history {
+                remove_history(&self.history_base(), &f.id);
             }
             let mut changed = false;
             for f in &j.files {
@@ -1399,7 +1648,7 @@ impl Store {
             // anything the old log gains.
             let mut changed = false;
             for f in &j.files {
-                changed |= to.index.remove(&f.id).is_some();
+                changed |= to.index.remove(f.target_id()).is_some();
             }
             if changed {
                 derive_tree(&mut to.index);
@@ -2175,6 +2424,177 @@ mod tests {
         );
         assert!(la.0.join("夹/页.xml").fs_is_file() && !lb.0.join("页.xml").fs_exists());
         assert!(entry(&mut lb.open(), &p).is_none());
+    }
+
+    fn id_at(s: &mut Store, rel: &str) -> String {
+        s.list()
+            .into_iter()
+            .find(|e| e.meta.rel == rel)
+            .unwrap_or_else(|| panic!("no entry at {rel}"))
+            .id
+    }
+    fn kept(s: &Store, id: &str) -> Vec<String> {
+        s.versions(id)
+            .iter()
+            .map(|v| s.version_text(id, &v.name).unwrap())
+            .collect()
+    }
+
+    /// A move beside a namesake keeps both files: the one moved takes a free name and a new id,
+    /// and its versions and the links to it follow. 撤销 gives the name and the id back.
+    fn a_note_moves_beside_its_namesake(other_disk: bool) {
+        OTHER_DISK.with(|o| o.set(other_disk));
+        let (la, lb) = (Lib::new("beside-a"), Lib::new("beside-b"));
+        put_file(&la, "甲.md", "from a\n");
+        put_file(&la, "链.md", "see [甲](甲.md)\n");
+        put_file(&lb, "甲.md", "from b\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = id_at(&mut a, "甲.md");
+        assert_eq!(was, id_at(&mut b, "甲.md"), "two folders, one id");
+        let mut mentioning = doc("提到");
+        mention(&mut mentioning, &was, "甲");
+        let linking = a.create_from(&mentioning).unwrap();
+        a.keep_version(&was, "a before\n", true, false);
+        b.keep_version(&was, "b before\n", true, false);
+
+        let moved = a
+            .move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        assert_ne!(moved.id(), was);
+        assert_eq!(lb.read("甲.md"), "from b\n");
+        assert_eq!(lb.read("甲 (2).md"), "from a\n");
+        assert!(!la.0.join("甲.md").fs_exists());
+        let mut fresh = lb.open();
+        assert_eq!(id_at(&mut fresh, "甲.md"), was);
+        assert_eq!(id_at(&mut fresh, "甲 (2).md"), moved.id());
+        assert_eq!(kept(&fresh, moved.id()), ["a before\n"]);
+        assert_eq!(kept(&fresh, &was), ["b before\n"]);
+        assert_eq!(a.load(&linking).unwrap().doc_links()[0].target, moved.id());
+        // The plain link is a path: it names the file where it is now.
+        assert!(la.read("链.md").contains("甲%20"), "{}", la.read("链.md"));
+
+        let back = b
+            .move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+            .unwrap();
+        assert_eq!(back.id(), was);
+        assert_eq!(la.read("甲.md"), "from a\n");
+        assert_eq!(lb.read("甲.md"), "from b\n");
+        assert!(!lb.0.join("甲 (2).md").fs_exists());
+        assert_eq!(id_at(&mut la.open(), "甲.md"), was);
+        assert_eq!(kept(&a, &was), ["a before\n"]);
+        assert_eq!(kept(&b, &was), ["b before\n"]);
+        assert_eq!(a.load(&linking).unwrap().doc_links()[0].target, was);
+
+        let again = a
+            .move_across_as(&mut b, &was, None, Place::Before(None), &moved.redo())
+            .unwrap();
+        assert_eq!(again, moved);
+        OTHER_DISK.with(|o| o.set(false));
+    }
+
+    #[test]
+    fn a_note_moves_beside_its_namesake_on_one_disk() {
+        a_note_moves_beside_its_namesake(false);
+    }
+
+    #[test]
+    fn a_note_moves_beside_its_namesake_on_another_disk() {
+        a_note_moves_beside_its_namesake(true);
+    }
+
+    /// A folder beside its namesake: it and what has a namesake inside take new ids.
+    #[test]
+    fn a_folder_moves_beside_its_namesake() {
+        let (la, lb) = (Lib::new("folders-a"), Lib::new("folders-b"));
+        put_file(&la, "日/甲.md", "from a\n");
+        put_file(&lb, "日/甲.md", "from b\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let (folder, one) = (id_at(&mut a, "日"), id_at(&mut a, "日/甲.md"));
+        let mut mentioning = doc("乙");
+        mention(&mut mentioning, &one, "甲");
+        let two = a.create_from_in(&mentioning, Some(&folder)).unwrap();
+        let two_rel = a.list().into_iter().find(|e| e.id == two).unwrap().meta.rel;
+        let theirs = id_at(&mut b, "日/甲.md");
+        let moved = a
+            .move_across(&mut b, &folder, None, Place::Before(None))
+            .unwrap();
+        assert_eq!(lb.read("日/甲.md"), "from b\n");
+        assert_eq!(lb.read("日 (2)/甲.md"), "from a\n");
+        assert_eq!(moved.new_id(&two), two, "no namesake, so it keeps its id");
+        let mut fresh = lb.open();
+        assert_eq!(id_at(&mut fresh, "日/甲.md"), theirs);
+        assert_eq!(id_at(&mut fresh, "日 (2)"), moved.id());
+        assert_eq!(id_at(&mut fresh, "日 (2)/甲.md"), moved.new_id(&one));
+        let inside = fresh
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "日 (2)/甲.md")
+            .unwrap();
+        assert_eq!(inside.meta.parent.as_deref(), Some(moved.id()));
+        assert_eq!(
+            fresh.load(&two).unwrap().doc_links()[0].target,
+            moved.new_id(&one)
+        );
+        b.move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+            .unwrap();
+        let mut back = la.open();
+        assert_eq!(
+            (
+                id_at(&mut back, "日"),
+                id_at(&mut back, "日/甲.md"),
+                id_at(&mut back, &two_rel)
+            ),
+            (folder, one.clone(), two.clone())
+        );
+        assert_eq!(back.load(&two).unwrap().doc_links()[0].target, one);
+    }
+
+    /// A stop after each step of a move beside a namesake leaves the note and its versions
+    /// together, and the namesake as it was.
+    #[test]
+    fn a_move_beside_a_namesake_cut_short_keeps_both() {
+        for (step, other) in [
+            (1, false),
+            (1, true),
+            (2, false),
+            (2, true),
+            (3, false),
+            (3, true),
+        ] {
+            let (la, lb) = (Lib::new("cut-a"), Lib::new("cut-b"));
+            put_file(&la, "甲.md", "from a\n");
+            put_file(&lb, "甲.md", "from b\n");
+            let (mut a, mut b) = (la.open(), lb.open());
+            let was = id_at(&mut a, "甲.md");
+            assert_eq!(was, id_at(&mut b, "甲.md"));
+            a.keep_version(&was, "a before\n", true, false);
+            b.keep_version(&was, "b before\n", true, false);
+            OTHER_DISK.with(|o| o.set(other));
+            DIE_AT.with(|d| d.set(step));
+            let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                a.move_across(&mut b, &was, None, Place::Before(None))
+            }));
+            DIE_AT.with(|d| d.set(0));
+            OTHER_DISK.with(|o| o.set(false));
+            assert!(died.is_err());
+            drop((a, b));
+            let (mut a, mut b) = (la.open(), lb.open());
+            assert_eq!(lb.read("甲.md"), "from b\n");
+            assert_eq!(id_at(&mut b, "甲.md"), was, "step {step}");
+            assert_eq!(kept(&b, &was), ["b before\n"], "step {step}");
+            if step == 1 {
+                assert_eq!(la.read("甲.md"), "from a\n");
+                assert_eq!(id_at(&mut a, "甲.md"), was);
+                assert_eq!(kept(&a, &was), ["a before\n"]);
+                assert!(!lb.0.join("甲 (2).md").fs_exists());
+            } else {
+                assert_eq!(lb.read("甲 (2).md"), "from a\n");
+                assert!(!la.0.join("甲.md").fs_exists());
+                assert!(entry(&mut a, &was).is_none(), "step {step}");
+                let new = id_at(&mut b, "甲 (2).md");
+                assert_eq!(kept(&b, &new), ["a before\n"], "step {step}");
+            }
+        }
     }
 
     /// A step that fails leaves both libraries as they were.
