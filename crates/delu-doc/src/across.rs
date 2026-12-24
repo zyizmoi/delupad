@@ -212,6 +212,49 @@ fn put_back(at: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// `move_across` moved a folder but for what changed while it was going: that is still where it
+/// was, and the rest is in the other folder.
+#[derive(Debug)]
+pub struct MovedExcept {
+    id: String,
+    went: Vec<String>,
+    said: String,
+}
+
+impl MovedExcept {
+    /// The entry that was moved.
+    ///
+    /// ```
+    /// fn moved(e: &anyhow::Error) -> Option<&str> {
+    ///     e.downcast_ref::<delu_doc::store::MovedExcept>().map(|m| m.id())
+    /// }
+    /// ```
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The ids that went to the other folder.
+    ///
+    /// ```
+    /// fn went(e: &anyhow::Error) -> Option<&[String]> {
+    ///     e.downcast_ref::<delu_doc::store::MovedExcept>().map(|m| m.went())
+    /// }
+    /// ```
+    #[must_use]
+    pub fn went(&self) -> &[String] {
+        &self.went
+    }
+}
+
+impl std::fmt::Display for MovedExcept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl std::error::Error for MovedExcept {}
+
 fn remove_tree(p: &Path) -> std::io::Result<()> {
     if p.fs_is_dir() {
         crate::vfs::remove_dir_all(p)
@@ -1326,11 +1369,37 @@ impl Store {
             } else {
                 first.as_path()
             };
+            let name = at.file_stem().unwrap_or_default().to_string_lossy();
+            let here = src_top.file_name().unwrap_or_default().to_string_lossy();
+            // Of a folder, the rest may be in the other one: say so, not that nothing moved.
+            if gone.values().any(|g| g.folder.is_none()) {
+                let said = if back.len() == 1 {
+                    crate::localized_format!(
+                        "已移动，“{}”除外：它在移动时有改动，仍在“{}”中。",
+                        "Moved, except “{}”: it changed while it was moving and is still in {}.",
+                        name,
+                        here
+                    )
+                } else {
+                    crate::localized_format!(
+                        "已移动，有 {} 个文件除外：它们在移动时有改动，仍在“{}”中。",
+                        "Moved, except {} files that changed while moving. They are still in {}.",
+                        back.len(),
+                        here
+                    )
+                };
+                return Err(MovedExcept {
+                    id: id.to_string(),
+                    went: gone.into_keys().collect(),
+                    said,
+                }
+                .into());
+            }
             anyhow::bail!(crate::localized_format!(
                 "“{}”在移动时有改动，较新的版本仍在“{}”。",
                 "“{}” changed while it was moving. The newer version is still in {}.",
-                at.file_stem().unwrap_or_default().to_string_lossy(),
-                src_top.file_name().unwrap_or_default().to_string_lossy()
+                name,
+                here
             ));
         }
         Ok(())
@@ -2428,7 +2497,13 @@ mod tests {
                     assert!(append(&token.path().join("日/乙.md"), "typed\n"));
                 }
             });
-            let said = over(&mut a, &mut b, &was, true).unwrap_err().to_string();
+            let e = over(&mut a, &mut b, &was, true).unwrap_err();
+            // What went is what the other folder lists under the id it had here.
+            let went = e.downcast_ref::<MovedExcept>().unwrap().went();
+            assert_eq!(went.len(), if also { 1 } else { 2 });
+            let _ = b.list();
+            assert!(went.iter().all(|k| b.path(k).fs_exists()));
+            let said = e.to_string();
             let top = la.0.file_name().unwrap().to_string_lossy();
             let expected = if also {
                 format!("Moved, except 2 files that changed while moving. They are still in {top}.")

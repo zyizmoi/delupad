@@ -1190,8 +1190,8 @@ mod subdocs;
 #[path = "welcome_import.rs"]
 mod welcome_import;
 pub use across::{
-    MoveRecord, Place, SettleJob, carry_orphaned_logs, read_evidence_index, read_move_records,
-    resolve_move_chain, scan_log_homes, settle_job_file,
+    MoveRecord, MovedExcept, Place, SettleJob, carry_orphaned_logs, read_evidence_index,
+    read_move_records, resolve_move_chain, scan_log_homes, settle_job_file,
 };
 
 #[derive(Serialize, Deserialize)]

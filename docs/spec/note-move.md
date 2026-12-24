@@ -114,6 +114,8 @@ For each file, in this order:
 - Mentions in old-format (DocxXML) pages are lines like any other. Over the limits `relink.rs` has (32 KB a
   file, 256 KB and 2,048 files a move), case 2 applies.
 - If the old name is taken, the note comes back numbered, as today, and links name that.
+- A folder that moved but for what changed while it was going has no Undo: it is in both folders then, under two
+  ids, and putting it back would mean merging two folders file by file.
 - In the app, `cross_tree_history` (file_history.rs:213) must compare folder and id, not the id alone: today
   Undo can miss a namesake's old place in the order (by reading).
 
