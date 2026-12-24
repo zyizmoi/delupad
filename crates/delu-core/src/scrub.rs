@@ -131,22 +131,25 @@ const EXTENSIONS: &[&str] = &[
 
 /// The folders an absolute path on a writer's computer or phone starts in. A path from anywhere
 /// else is treated like a relative one, which takes out more.
+///
+/// Written without slashes: in the built app the names lie end to end, where `Users/data/` reads as
+/// a folder of the build machine (`cargo xtask guard build-paths`).
 const ROOTS: &[&str] = &[
-    "Applications/",
-    "Users/",
-    "Volumes/",
-    "data/",
-    "home/",
-    "media/",
-    "mnt/",
-    "private/",
-    "root/",
-    "run/",
-    "sdcard/",
-    "storage/",
-    "system/",
-    "tmp/",
-    "var/",
+    "Applications",
+    "Users",
+    "Volumes",
+    "data",
+    "home",
+    "media",
+    "mnt",
+    "private",
+    "root",
+    "run",
+    "sdcard",
+    "storage",
+    "system",
+    "tmp",
+    "var",
 ];
 
 /// Words with a slash that are not paths.
@@ -230,7 +233,8 @@ fn first_marker(text: &str) -> Option<(usize, bool)> {
             .chars()
             .next_back()
             .is_none_or(|b| b.is_whitespace() || "(=".contains(b));
-        if opens && ROOTS.iter().any(|r| text[i + 1..].starts_with(r)) {
+        let root = text[i + 1..].split_once('/').map(|(first, _)| first);
+        if opens && root.is_some_and(|r| ROOTS.contains(&r)) {
             return Some((i, true));
         }
         (!in_slash_word(text, i)).then_some((i, false))
