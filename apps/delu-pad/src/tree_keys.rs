@@ -94,7 +94,8 @@ impl Workspace {
 
     /// What names row `i`: its folder and id.
     fn tree_row_key(&self, rows: &[(String, usize)], i: usize) -> EntryKey {
-        self.store.key(&rows[i].0)
+        let folder = self.sidebar_model.rows.get(i).map(|r| r.top.as_str());
+        EntryKey::new(folder.unwrap_or_default(), &rows[i].0)
     }
 
     pub(crate) fn set_tree_cursor(&mut self, folder: &str, id: &str) {
@@ -108,8 +109,9 @@ impl Workspace {
     }
 
     /// Whether the keyboard's ring is on row `id` of `folder`.
-    pub(crate) fn tree_ringed(&self, _folder: &str, id: &str) -> bool {
+    pub(crate) fn tree_ringed(&self, folder: &str, id: &str) -> bool {
         self.tree_lit.as_deref() == Some(id)
+            && self.tree_lit_top.as_deref().is_none_or(|t| t == folder)
     }
 
     /// The keys are the tree's: its own Tab stop, or the window's root.

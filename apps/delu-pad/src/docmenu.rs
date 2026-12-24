@@ -586,6 +586,10 @@ impl Workspace {
                 // the copy is on disk and the window's: the task is over, so opening it (`save_before`) isn't held back
                 drop(task_guard);
                 if open && let [new] = &made[..] {
+                    // A namesake elsewhere is not the copy.
+                    if let Some(folder) = &folder {
+                        w.store.choose(&EntryKey::new(folder, new));
+                    }
                     w.reveal_in_tree(new);
                     w.open_beside(new, keys, window, cx);
                 }

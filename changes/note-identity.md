@@ -1,3 +1,3 @@
 Fixed 0.2.0-beta.5
 
-**Two folders can each hold a note with the same name.** Clicking either one now opens that note, and what you type is saved to it.
+**A note could be written over by another with the same name in a second folder.** Now the note you click is the one that opens, and what you type or delete is that note's alone.

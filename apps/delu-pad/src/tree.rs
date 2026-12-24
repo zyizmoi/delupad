@@ -426,6 +426,7 @@ impl Workspace {
         }
         // In a folder it is a new note like any other.
         if plain_folder {
+            self.store.choose(parent);
             return self.create_doc(Some(parent.id().to_string()), window, cx);
         }
         let p = parent.clone();
@@ -439,7 +440,7 @@ impl Workspace {
             .create_child(parent.id(), &crate::model::Document::default());
         match made {
             Ok(id) => {
-                let made = self.store.key(&id);
+                let made = EntryKey::new(parent.folder(), &id);
                 self.entries.set(self.store.list());
                 self.sort();
                 if let Some(folder) = self.entry_at(&made).and_then(|e| e.meta.parent.clone()) {
@@ -548,7 +549,7 @@ impl Workspace {
                     if let Some(p) = &parent {
                         d.expanded.insert(p.id().to_string());
                     }
-                    d.target = Some(Some(self.store.key(&id)));
+                    d.target = Some(Some(EntryKey::new(&folder, &id)));
                 }
             }
             Err(e) => self.show_toast_kind(crate::ui::ToastKind::Error, &e.to_string(), cx),
@@ -630,9 +631,9 @@ impl Workspace {
             .iter()
             .map(|row| PendingMove {
                 id: row.id().to_string(),
-                top: None,
+                top: Some(row.folder().to_string()),
                 parent: target.as_ref().map(|t| t.id().to_string()),
-                into: None,
+                into: target.as_ref().map(|t| t.folder().to_string()),
                 before: None,
                 history: 0,
                 joined: moved.len() > 1,
@@ -857,70 +858,67 @@ impl Workspace {
                 }
                 let kids = cache.has_kids.contains(&e.id);
                 let open = dlg.expanded.contains(&e.id);
-                let (pick, toggle) = (self.store.key(&e.id), e.id.clone());
+                let (pick, toggle) = (e.key(), e.id.clone());
                 let tag = self.row_tag(&e.top, &e.id);
                 list = list.child(
-                    row(
-                        format!("move-{tag}"),
-                        dlg.target == Some(Some(self.store.key(&e.id))),
-                    )
-                    .pl(px(16. + 20. * depth as f32))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("move-arrow-{tag}")))
-                            .size(px(match (touch, compact) {
-                                (_, true) => 48.,
-                                (true, false) => 44.,
-                                (false, false) => 20.,
-                            }))
-                            .when(touch || compact, |d| {
-                                d.flex().items_center().justify_center()
-                            })
-                            .when(!touch && !compact, |d| d.p(px(5.)))
-                            .mr(px(8.))
-                            .flex_none()
-                            .rounded(px(5.))
-                            .when(kids, |d| {
-                                d.aria_label(format!(
-                                    "{} {}",
-                                    if open { "Fold" } else { "Unfold" },
-                                    display_title(&e.title)
-                                ))
-                                .hover(|s| s.bg(Theme::fill_hover_strong()))
-                                .child(icon("tree-triangle", 10., Theme::icon_muted()).when(
-                                    open,
-                                    |s| {
-                                        s.with_transformation(Transformation::rotate(radians(
-                                            std::f32::consts::FRAC_PI_2,
-                                        )))
-                                    },
-                                ))
-                                .on_click(cx.listener(
-                                    move |w, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(d) = w.move_dlg.as_mut()
-                                            && !d.expanded.remove(&toggle)
-                                        {
-                                            d.expanded.insert(toggle.clone());
-                                        }
-                                        cx.notify();
-                                    },
-                                ))
-                            }),
-                    )
-                    .child(page_icon(e))
-                    .child(title(display_title(&e.title)))
-                    .relative()
-                    .children(crate::devtools::anchor_probe(format!(
-                        "move:{}",
-                        display_title(&e.title)
-                    )))
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        if let Some(d) = w.move_dlg.as_mut() {
-                            d.target = Some(Some(pick.clone()));
-                        }
-                        cx.notify();
-                    })),
+                    row(format!("move-{tag}"), dlg.target == Some(Some(e.key())))
+                        .pl(px(16. + 20. * depth as f32))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("move-arrow-{tag}")))
+                                .size(px(match (touch, compact) {
+                                    (_, true) => 48.,
+                                    (true, false) => 44.,
+                                    (false, false) => 20.,
+                                }))
+                                .when(touch || compact, |d| {
+                                    d.flex().items_center().justify_center()
+                                })
+                                .when(!touch && !compact, |d| d.p(px(5.)))
+                                .mr(px(8.))
+                                .flex_none()
+                                .rounded(px(5.))
+                                .when(kids, |d| {
+                                    d.aria_label(format!(
+                                        "{} {}",
+                                        if open { "Fold" } else { "Unfold" },
+                                        display_title(&e.title)
+                                    ))
+                                    .hover(|s| s.bg(Theme::fill_hover_strong()))
+                                    .child(icon("tree-triangle", 10., Theme::icon_muted()).when(
+                                        open,
+                                        |s| {
+                                            s.with_transformation(Transformation::rotate(radians(
+                                                std::f32::consts::FRAC_PI_2,
+                                            )))
+                                        },
+                                    ))
+                                    .on_click(cx.listener(
+                                        move |w, _, _, cx| {
+                                            cx.stop_propagation();
+                                            if let Some(d) = w.move_dlg.as_mut()
+                                                && !d.expanded.remove(&toggle)
+                                            {
+                                                d.expanded.insert(toggle.clone());
+                                            }
+                                            cx.notify();
+                                        },
+                                    ))
+                                }),
+                        )
+                        .child(page_icon(e))
+                        .child(title(display_title(&e.title)))
+                        .relative()
+                        .children(crate::devtools::anchor_probe(format!(
+                            "move:{}",
+                            display_title(&e.title)
+                        )))
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            if let Some(d) = w.move_dlg.as_mut() {
+                                d.target = Some(Some(pick.clone()));
+                            }
+                            cx.notify();
+                        })),
                 );
             }
         } else {
@@ -943,11 +941,11 @@ impl Workspace {
                 );
             }
             for e in hits {
-                let pick = self.store.key(&e.id);
+                let pick = e.key();
                 list = list.child(
                     row(
                         format!("move-hit-{}", self.row_tag(&e.top, &e.id)),
-                        dlg.target == Some(Some(self.store.key(&e.id))),
+                        dlg.target == Some(Some(e.key())),
                     )
                     .pl(px(16.))
                     .child(page_icon(e))

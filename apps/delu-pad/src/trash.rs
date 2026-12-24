@@ -573,7 +573,7 @@ impl Workspace {
         let held = |t: &TrashEntry| {
             self.trash_menu
                 .as_ref()
-                .is_some_and(|(m, _, _)| m.id() == t.id)
+                .is_some_and(|(m, _, _)| *m == t.key())
         };
         // A row is lit while hovered or holding its menu; the lines touching it hide.
         let lit = |i: usize| {
@@ -610,8 +610,7 @@ impl Workspace {
             .px(px(24.))
             .pb(px(crate::delu_mobile::insets::page_foot(24.)));
         for (i, t) in self.trash.iter().enumerate() {
-            let row = self.trash_key(&t.id);
-            let row2 = row.clone();
+            let (row, row2) = (t.key(), t.key());
             let menu_open = held(t);
             let title = display_title(&t.title);
             let slot = format!("trash-more-{}", tags[i]);
@@ -1021,20 +1020,12 @@ impl Workspace {
 
     /// The Trash row of note `id`: the first, when two folders' Trash hold one.
     pub(crate) fn restore_doc(&mut self, id: &str, cx: &mut Context<Self>) {
-        let row = self
-            .trash
-            .iter()
-            .find(|t| t.id == id)
-            .map(|t| self.trash_key(&t.id));
+        let row = self.trash.iter().find(|t| t.id == id).map(TrashEntry::key);
         let row = row.unwrap_or_else(|| self.store.key(id));
         self.restore_row(&row, cx)
     }
 
     /// Restores exactly this Trash row, into its own folder.
-    fn trash_key(&self, id: &str) -> EntryKey {
-        EntryKey::new(&self.store.trash_top(id).unwrap_or_default(), id)
-    }
-
     pub(crate) fn restore_row(&mut self, row: &EntryKey, cx: &mut Context<Self>) {
         if self.tab_refuses(cx) {
             return;
@@ -1099,7 +1090,7 @@ impl Workspace {
 
     /// 清空回收站: purges every trashed page; stops at the first failure.
     pub(crate) fn empty_trash(&mut self, cx: &mut Context<Self>) {
-        let rows = self.trash.iter().map(|t| self.trash_key(&t.id)).collect();
+        let rows = self.trash.iter().map(TrashEntry::key).collect();
         let success = crate::settings::text("已清空回收站");
         self.purge_trash(rows, success, cx);
     }
@@ -1170,8 +1161,7 @@ impl Workspace {
         });
         // The queued rows go now; the 回收站 read back afterwards replaces this.
         // A skipped id's row stays until a later pass can delete it (A07-05).
-        self.trash
-            .retain(|t| !queued.iter().any(|k| k.id() == t.id));
+        self.trash.retain(|t| !queued.contains(&t.key()));
         self.trash_menu = None;
         cx.notify();
         cx.spawn(async move |this, cx| {

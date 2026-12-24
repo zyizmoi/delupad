@@ -276,7 +276,7 @@ impl Workspace {
             .iter()
             .filter(|e| sel.contains(&e.id))
             .filter(|e| self.batch_top.as_ref().is_none_or(|k| &e.top == k))
-            .map(|e| self.store.key(&e.id))
+            .map(Entry::key)
             .collect()
     }
 
@@ -335,7 +335,7 @@ impl Workspace {
             if let Some(key) = crate::shared_store::top_of_row(&m.id).map(str::to_string) {
                 return self.top_row_menu(&key, m, cx);
             }
-            let row = self.store.key(&m.id);
+            let row = EntryKey::new(&m.top, &m.id);
             if !m.batch
                 && self
                     .entry_at(&row)

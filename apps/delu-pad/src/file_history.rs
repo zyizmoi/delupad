@@ -508,7 +508,7 @@ impl Workspace {
                 return None;
             }
             // The open editor's buffer may be ahead of the file (a save still pending).
-            let row = self.store.key(&c.id);
+            let row = EntryKey::new(&c.top, &c.id);
             if self.is_open_key(&row)
                 && let Some(ed) = &self.editor
                 && note_has_writing(&ed.read(cx).core.doc, &after.title)
@@ -637,7 +637,7 @@ impl Workspace {
                     .as_ref()
                     .zip(c.after.as_ref())
                     .is_some_and(|(a, b)| a.title != b.title);
-            let row = self.store.key(&c.id);
+            let row = EntryKey::new(&c.top, &c.id);
             if content && !self.document_peers_of(&row, window, cx).is_empty() {
                 self.show_toast_kind(
                     crate::ui::ToastKind::Error,

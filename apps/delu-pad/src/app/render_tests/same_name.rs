@@ -346,3 +346,150 @@ fn a_refused_save_going_to_the_background_leaves_a_recovery_copy(cx: &mut TestAp
     mode(0o755).expect("writable again");
     assert!(!recovery_files_with("typed").is_empty());
 }
+
+/// The names of the notes on disk in `dir`.
+fn notes(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("temp library")
+        .filter_map(|f| f.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".md"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Delete on the second row, with the first open, trashes the second only; undone, the second
+/// is the one that comes back.
+#[gpui::test]
+fn delete_on_a_row_never_takes_the_namesake(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    click(&ws, cx, &a);
+    ws.update_in(cx, |w, window, cx| {
+        w.ask_delete_row(&b, cx);
+        w.confirm_ok(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(notes(&dirs[0]), ["Note 00.md"]);
+    assert_eq!(file(&dirs[0]), "from a\n");
+    assert_eq!(notes(&dirs[1]), Vec::<String>::new());
+
+    ws.update_in(cx, |w, window, cx| {
+        let root = w.focus.clone();
+        window.focus(&root, cx);
+    });
+    draw(cx, &ws, DESK);
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(file(&dirs[0]), "from a\n");
+    assert_eq!(file(&dirs[1]), "from b\n");
+}
+
+/// A checked row in 批量管理 is its own folder's: the namesake is not deleted with it.
+#[gpui::test]
+fn a_checked_row_deletes_its_own_folders_note(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &a);
+    ws.update_in(cx, |w, window, cx| {
+        w.batch = Some(vec![b.id().to_string()]);
+        w.batch_top = Some(b.folder().to_string());
+        w.ask_batch_delete(cx);
+        w.confirm_ok(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(file(&dirs[0]), "from a\n");
+    assert_eq!(notes(&dirs[1]), Vec::<String>::new());
+}
+
+/// Pin, Duplicate, Copy Path and Rename on the second row, with the first open, reach the second
+/// only.
+#[gpui::test]
+fn a_rows_menu_acts_on_its_own_note(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    click(&ws, cx, &a);
+
+    ws.update(cx, |w, cx| w.toggle_pin_row(&b, cx));
+    ws.read_with(cx, |w, _| {
+        let pinned = |k| w.entry_at(k).expect("listed").meta.pinned;
+        assert!(pinned(&b) && !pinned(&a));
+        let path = w.disk_path(&b).expect("on disk");
+        assert!(path.ends_with("b/Note 00.md"), "{}", path.display());
+    });
+
+    ws.update_in(cx, |w, window, cx| w.duplicate_row(&b, window, cx));
+    cx.run_until_parked();
+    assert_eq!(notes(&dirs[0]), ["Note 00.md"]);
+    let copies = notes(&dirs[1]);
+    assert_eq!(copies.len(), 2, "{copies:?}");
+
+    click(&ws, cx, &a);
+    ws.update_in(cx, |w, window, cx| {
+        w.start_rename_row(&b, window, cx);
+        let field = w.rename.as_ref().expect("a field").field.clone();
+        field.update(cx, |f, cx| f.set_text("Renamed", cx));
+        w.finish_rename(true, window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(notes(&dirs[0]), ["Note 00.md"]);
+    assert_eq!(file(&dirs[0]), "from a\n");
+    assert!(dirs[1].join("Renamed.md").exists(), "{:?}", notes(&dirs[1]));
+    assert!(
+        !dirs[1].join("Note 00.md").exists(),
+        "{:?}",
+        notes(&dirs[1])
+    );
+}
+
+/// F2 with the keyboard on the second row renames that row, though the first is the one open.
+#[gpui::test]
+fn the_keys_act_on_the_row_they_are_on(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    click(&ws, cx, &a);
+    ws.update_in(cx, |w, window, cx| {
+        w.set_tree_cursor(b.folder(), b.id());
+        w.focus_tree(window, cx);
+    });
+    draw(cx, &ws, DESK);
+    cx.simulate_keystrokes("f2");
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.rename.as_ref().map(|r| &r.row), Some(&b));
+    });
+}
+
+/// With both in Trash, Restore and Delete for good take the row that was picked.
+#[gpui::test]
+fn trash_takes_the_row_that_was_picked(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |dir| {
+        let mut s = delu_doc::store::Store::open_top_folder(dir).expect("library");
+        let id = s.list()[0].id.clone();
+        s.delete(&id, None).expect("to the Trash");
+    });
+    let (first, second) = ws.update(cx, |w, _| {
+        w.trash = w.store.list_trash();
+        let of = |end: &str| {
+            let at = |t: &&crate::store::TrashEntry| {
+                w.store.top_path(&t.top).is_some_and(|p| p.ends_with(end))
+            };
+            w.trash.iter().find(at).expect("in Trash").key()
+        };
+        (of("a"), of("b"))
+    });
+    ws.update(cx, |w, cx| w.restore_row(&second, cx));
+    cx.run_until_parked();
+    assert_eq!(notes(&dirs[0]), Vec::<String>::new());
+    assert_eq!(file(&dirs[1]), "from b\n");
+    ws.update(cx, |w, cx| w.purge_row(&first, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, _| assert_eq!(w.store.list_trash().len(), 0));
+    assert_eq!(file(&dirs[1]), "from b\n");
+}

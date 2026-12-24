@@ -129,6 +129,7 @@ impl crate::app::Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        self.store.choose_next(row);
         self.open_in_new_window(row.id().to_string(), window, cx)
     }
 

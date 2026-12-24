@@ -203,7 +203,11 @@ impl Workspace {
 
     /// Which folder's `id` the folder page shows.
     pub(crate) fn shown_key(&self, id: &str) -> EntryKey {
-        self.store.key(id)
+        let shown = self.level_entries(self.folder_current.as_deref());
+        shown
+            .iter()
+            .find(|e| e.id == id)
+            .map_or_else(|| self.store.key(id), Entry::key)
     }
 
     /// Put `id` last in `folder` (a drop on a folder card), saved like a sidebar drop.
@@ -211,12 +215,12 @@ impl Workspace {
         if self.tab_refuses(cx) {
             return;
         }
-        let row = self.shown_key(id);
+        let (row, into) = (self.shown_key(id), self.shown_key(folder));
         let mut movement = PendingMove {
             id: id.to_string(),
-            top: None,
+            top: Some(row.folder().to_string()),
             parent: Some(folder.to_string()),
-            into: None,
+            into: Some(into.folder().to_string()),
             before: None,
             history: 0,
             joined: false,
@@ -243,10 +247,11 @@ impl Workspace {
         }
         let row = self.shown_key(id);
         let parent = self.entry_at(&row).and_then(|e| e.meta.parent.clone());
+        let top = row.folder().to_string();
         let mut movement = PendingMove {
             id: id.to_string(),
-            top: None,
-            into: None,
+            top: Some(top.clone()),
+            into: parent.is_some().then_some(top),
             parent,
             before,
             history: 0,

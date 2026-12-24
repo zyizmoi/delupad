@@ -772,7 +772,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
-        let (open_key, menu_key) = (EntryKey::new(top, id), self.store.key(id));
+        let (open_key, menu_key) = (EntryKey::new(top, id), EntryKey::new(top, id));
         let refused_path = refused.map(|f| f.path.clone());
         let is_refused = refused.is_some();
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
@@ -919,10 +919,7 @@ impl Workspace {
                 d.debug_selector(|| "refused-row".into())
             })
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
-                if w.rename
-                    .as_ref()
-                    .is_some_and(|r| r.row.id() == open_key.id())
-                {
+                if w.rename.as_ref().is_some_and(|r| r.row == open_key) {
                     return;
                 }
                 // A file the library cannot read opens its explanation, not a document
@@ -941,7 +938,7 @@ impl Workspace {
                 if folder {
                     // A folder's name opens its page and unfolds it; its chevron (above) is the
                     // fold (sidebar_drag::sidebar_click, navigation spec §14 Q1).
-                    w.sidebar_click(&open_id, window, cx);
+                    w.sidebar_click_row(&open_key, window, cx);
                 } else if !special {
                     w.seed_title(&open_id, &open_id, window);
                     w.open_entry(&open_key, window, cx);
@@ -1045,6 +1042,8 @@ impl Workspace {
                         };
                         let pos = crate::design::hang(b, crate::design::Align::Start, None).0;
                         let open = w.create_menu.as_ref().is_some_and(|m| *m.2 == *slot);
+                        // what is made there goes into this row's folder, not a namesake
+                        w.store.choose(&folder_key);
                         w.set_create_menu(
                             if open {
                                 None
@@ -1095,7 +1094,7 @@ impl Workspace {
                         let (pos, corner) =
                             crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
                         w.row_menu = Some(RowMenu {
-                            top: w.store.key(&mid).folder().to_string(),
+                            top: row.folder().to_string(),
                             id: mid.clone(),
                             pos,
                             corner,

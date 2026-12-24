@@ -44,14 +44,14 @@ impl FileChanges {
         if self.1 {
             return vec![];
         }
-        let mut merged: HashMap<String, FileDelta> = HashMap::new();
+        let mut merged: HashMap<(String, String), FileDelta> = HashMap::new();
         for delta in std::mem::take(
             &mut *self
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         ) {
-            let at = delta.id.clone();
+            let at = (delta.top.clone(), delta.id.clone());
             if let Some(previous) = merged.get_mut(&at) {
                 previous.after = delta.after;
             } else {
@@ -62,7 +62,7 @@ impl FileChanges {
             .into_values()
             .filter(|c| c.before != c.after)
             .collect();
-        changes.sort_by(|a, b| a.id.cmp(&b.id));
+        changes.sort_by(|a, b| (&a.id, &a.top).cmp(&(&b.id, &b.top)));
         changes
     }
 }

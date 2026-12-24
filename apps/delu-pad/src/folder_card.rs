@@ -769,12 +769,15 @@ impl Workspace {
             .absolute()
             .inset_0()
         };
-        let menu_on = self.row_menu.as_ref().is_some_and(|r| r.id == id);
+        let menu_on = self
+            .row_menu
+            .as_ref()
+            .is_some_and(|r| r.id == id && r.top == e.top);
         // The buttons come with hover only, not under a carried card.
         let reveal = if menu_on { 1. } else { (o - m).clamp(0., 1.) };
         // What the card opens and acts on: its own folder's, not a namesake's.
-        let (open_key, menu_id, new_id) = (e.key(), id.clone(), self.store.key(&id));
-        let menu_top = self.store.key(&id).folder().to_string();
+        let (open_key, menu_id, new_id) = (e.key(), id.clone(), e.key());
+        let menu_top = e.top.clone();
         let hover_id = id.clone();
         let label = div()
             .absolute()

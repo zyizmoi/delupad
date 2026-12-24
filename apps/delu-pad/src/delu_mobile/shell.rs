@@ -509,7 +509,6 @@ impl Workspace {
     ) -> AnyElement {
         let open_id = id.to_string();
         let open_key = EntryKey::new(top, id);
-        let menu_key = self.store.key(id);
         let refused_path = refused.map(|f| f.path.clone());
 
         let is_refused = refused.is_some();
@@ -519,7 +518,7 @@ impl Workspace {
             .then(|| {
                 self.rename
                     .as_ref()
-                    .filter(|r| r.row.id() == id)
+                    .filter(|r| r.row == open_key)
                     .map(|r| r.field.clone())
             })
             .flatten();
@@ -529,7 +528,7 @@ impl Workspace {
             let (slot, lookup, mid) = (
                 format!("touch-more-{id}"),
                 self.more_bounds.clone(),
-                menu_key.clone(),
+                open_key.clone(),
             );
             let record = (slot.clone(), self.more_bounds.clone());
             let more = crate::design::focus::touch_target_close(div())
@@ -584,7 +583,7 @@ impl Workspace {
             // it records them: the library screen's and the pinned sidebar's rows would otherwise
             // pile up a box per row per frame, and a long press could pick a box from an old frame.
             let press = self.mobile.drawer.then(|| {
-                let lid = menu_key.clone();
+                let lid = open_key.clone();
                 let rows = self.mobile.press_rows.clone();
                 canvas(
                     |b, _, _| b,
@@ -799,7 +798,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener({
-                    let key = menu_key.clone();
+                    let key = open_key.clone();
                     move |w, ev: &gpui::MouseDownEvent, window, cx| {
                         // no row menu: every action in it would touch the file's name or bytes
                         if is_refused || key.id().is_empty() || !w.row_has_menu(&key) {
@@ -811,10 +810,7 @@ impl Workspace {
             )
             .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| {
                 // a tap in the field places the caret; the row under it opens nothing
-                if w.rename
-                    .as_ref()
-                    .is_some_and(|r| r.row.id() == open_key.id())
-                {
+                if w.rename.as_ref().is_some_and(|r| r.row == open_key) {
                     return;
                 }
                 // A file the library cannot read opens its explanation, not a document
@@ -858,7 +854,7 @@ impl Workspace {
                     // over it, as opening a note does. Its chevron is the fold.
                     w.mobile.drawer = false;
                     w.mobile.notify_layer(cx);
-                    w.sidebar_click(&open_id, window, cx);
+                    w.sidebar_click_row(&open_key, window, cx);
                 } else {
                     // From the drawer, the note opens a frame after the closing drawer's
                     // first frame, never in it (`open_from_drawer`); from the library

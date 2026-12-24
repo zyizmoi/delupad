@@ -1127,16 +1127,6 @@ impl SharedStore {
             })?;
         s.restore(id)
     }
-    /// The first top-level folder whose 回收站 holds `id`.
-    pub fn trash_top(&self, id: &str) -> Option<String> {
-        let mut sh = self.0.borrow_mut();
-        sh.tops.folders.iter_mut().find_map(|r| {
-            r.store
-                .as_mut()
-                .is_some_and(|s| s.trashed(id))
-                .then(|| r.key.clone())
-        })
-    }
     pub fn set_width(&mut self, id: &str, width: PageWidth) -> Result<()> {
         self.on_res(id, |s| s.set_width(id, width))
     }
@@ -1276,7 +1266,7 @@ impl SharedStore {
     }
     pub fn create_folder(&mut self, title: &str, parent: Option<&str>) -> Result<String> {
         let made = self.put(parent, |s, parent| s.create_folder(title, parent));
-        made
+        self.chosen_new(parent, made)
     }
     /// `Store::folder_at` in `parent`'s top-level folder; `parent` itself for an empty path.
     pub fn folder_at(&mut self, parent: Option<&str>, path: &[&str]) -> Result<Option<String>> {
@@ -1592,12 +1582,12 @@ impl SharedStore {
         parent: Option<&str>,
     ) -> Result<String> {
         let made = self.put(parent, |s, parent| s.create_markdown_in(doc, front, parent));
-        made
+        self.chosen_new(parent, made)
     }
     /// A child page of document `id` (#357): `id` becomes its folder's 正文, in its own top-level folder.
     pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> {
         let made = self.on_res(id, |s| s.create_child(id, doc, true));
-        made
+        self.chosen_new(Some(id), made)
     }
     /// A top-level folder's own row is a folder, never a 正文: it takes no child page this way.
     pub fn can_have_children(&self, id: &str) -> bool {

@@ -3160,6 +3160,10 @@ impl Workspace {
             .iter()
             .any(|e| e.id == id && e.meta.folder.is_some())
         {
+            // What is done on its page is done in the folder of the row that was clicked.
+            if let Some(top) = &top {
+                self.store.choose(&EntryKey::new(top, id));
+            }
             return self.open_folder(id, window, cx);
         }
         // A file the library refused (its bytes are not UTF-8): the explanation, not an open,

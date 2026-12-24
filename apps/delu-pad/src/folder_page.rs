@@ -1742,12 +1742,11 @@ impl Workspace {
         key: String,
         cx: &mut Context<Self>,
     ) -> crate::design::Button {
-        let row = self.store.key(&e.id);
+        let row = e.key();
         let (rec, k2) = (self.more_bounds.clone(), key.clone());
-        let open = self
-            .row_menu
-            .as_ref()
-            .is_some_and(|m| m.id == e.id && m.from.as_deref() == Some(key.as_str()));
+        let open = self.row_menu.as_ref().is_some_and(|m| {
+            m.id == e.id && m.top == e.top && m.from.as_deref() == Some(key.as_str())
+        });
         crate::design::Button::ghost(SharedString::from(key.clone()))
             .sized(crate::design::ButtonSize::Xs)
             .relative()
@@ -1861,7 +1860,10 @@ impl Workspace {
             .list_hover
             .as_ref()
             .is_some_and(|h| *h == format!("page-row-{}", entry.id))
-            || self.row_menu.as_ref().is_some_and(|m| m.id == entry.id)
+            || self
+                .row_menu
+                .as_ref()
+                .is_some_and(|m| m.id == entry.id && m.top == entry.top)
     }
 
     pub(crate) fn render_page_list(
@@ -1948,8 +1950,11 @@ impl Workspace {
                         .map(|i| {
                             let e = &entries[i];
                             let (id2, arm) = (e.id.clone(), e.id.clone());
-                            let top2 = ws.store.key(&e.id).folder().to_string();
-                            let menu_on = ws.row_menu.as_ref().is_some_and(|m| m.id == e.id);
+                            let top2 = e.top.clone();
+                            let menu_on = ws
+                                .row_menu
+                                .as_ref()
+                                .is_some_and(|m| m.id == e.id && m.top == e.top);
                             let check = ws.card_check(e);
                             let key = SharedString::from(format!("page-row-{}", e.id));
                             // Carried away: its place an empty row, as a card's is.
@@ -2290,10 +2295,13 @@ impl Workspace {
     fn render_doc_card(&self, e: &Entry, card_h: f32, cx: &mut Context<Self>) -> AnyElement {
         const RING: f32 = 3.;
         let id2 = e.id.clone();
-        let top2 = self.store.key(&e.id).folder().to_string();
+        let top2 = e.top.clone();
         let thumb = self.thumb(e);
         let radius = 32.;
-        let menu_on = self.row_menu.as_ref().is_some_and(|m| m.id == e.id);
+        let menu_on = self
+            .row_menu
+            .as_ref()
+            .is_some_and(|m| m.id == e.id && m.top == e.top);
         let check = self.card_check(e);
         // 批量管理: the title steps aside for the checkbox, which sits on its first line.
         let page = self.thumb_page_with(

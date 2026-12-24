@@ -923,7 +923,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         // Exactly the row that was asked: two folders can hold one id.
-        let key = self.store.key(&m.id);
+        let key = EntryKey::new(&m.top, &m.id);
         let (doc, folder, rename, dup, mv, del, win) = (
             key.clone(),
             key.clone(),
@@ -972,6 +972,8 @@ impl Workspace {
                                         .on_click(cx.listener(|w, _, _, cx| {
                                             w.row_menu = None;
                                             w.batch = Some(vec![]);
+                                            let shown = w.folder_current.as_deref();
+                                            w.batch_top = shown.and_then(|f| w.store.top_of(f));
                                             w.folder_page.view_menu = false;
                                             cx.notify();
                                         })),
@@ -1016,6 +1018,7 @@ impl Workspace {
                                     row("fr-new-folder", "folder", tr("新建文件夹", "New folder"))
                                         .on_click(cx.listener(move |w, _, window, cx| {
                                             w.row_menu = None;
+                                            w.store.choose(&folder);
                                             w.new_folder(Some(folder.id().to_string()), window, cx);
                                         })),
                                 )

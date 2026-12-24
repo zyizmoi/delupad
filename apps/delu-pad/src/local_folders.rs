@@ -637,10 +637,8 @@ impl Workspace {
                             w.row_menu = None;
                             w.batch = Some(vec![]);
                             w.folder_page.view_menu = false;
-                            if page {
-                                w.batch_top = None
-                            } else {
-                                w.batch_top = Some(k3.clone());
+                            w.batch_top = Some(k3.clone());
+                            if !page {
                                 w.expanded.insert(top_row.clone());
                             }
                             cx.notify();
