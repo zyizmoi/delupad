@@ -62,14 +62,22 @@ fn exchange(request: &HttpRequest) -> Result<HttpResponse, PortError> {
         read.map_err(io)?;
         return Err(PortError::Io("no answer".into()));
     };
-    let status = std::str::from_utf8(&reply[..end])
-        .ok()
-        .and_then(|head| head.split_whitespace().nth(1))
+    let head = std::str::from_utf8(&reply[..end]).expect("a text head");
+    let status = head
+        .split_whitespace()
+        .nth(1)
         .and_then(|code| code.parse().ok())
         .expect("a status");
+    // Sync reads the server's version from a header.
+    let headers = head
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(": "))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
     Ok(HttpResponse {
         status,
-        headers: Vec::new(),
+        headers,
         body: reply[end + 4..].to_vec(),
     })
 }
