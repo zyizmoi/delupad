@@ -1955,49 +1955,7 @@ impl Workspace {
             // Last resort (the system logging out): ⌘Q and the close button
             // go through `save_before` and ask when the save fails.
             cx.on_app_quit(|this, cx| {
-                if cx.try_global::<DataRemoved>().is_none() {
-                    crate::quick_note::persist(cx);
-                }
-                this.flush_view_state(cx);
-                this.reader_end_undos(cx);
-                if cx.try_global::<DataRemoved>().is_none() {
-                    this.reader_submit_editing(cx);
-                }
-                #[cfg(not(target_family = "wasm"))]
-                {
-                    // Drop the watcher task (V02-12): its executor clones
-                    // keep the platform dispatcher alive past exit.
-                    this.library_task = None;
-                    this.library_wake = None;
-                }
-                this.finish_title(cx);
-                // A rename or move still on its way is made before the app goes.
-                if !this.store.file_task_busy() {
-                    this.settle_tree_writes(cx);
-                }
-                // After a data removal this save is skipped whole: the removal
-                // flushed the note beside itself first, and saving again here
-                // would write its lock and `.delu` skeleton back into the
-                // folder that was just removed.
-                if cx.try_global::<DataRemoved>().is_none()
-                    && !this.store.file_task_busy()
-                    && !this.flush(cx)
-                    && let (Some(id), Some(ed)) = (&this.current, &this.editor)
-                    && let Err(error) = this.store.recover_later_for(id, &ed.read(cx).core.doc)
-                {
-                    crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
-                }
-                // The rename the last save asked for.
-                if !this.store.file_task_busy() {
-                    this.settle_tree_writes(cx);
-                }
-                // What was written last stays a version, as when the page is left (#488).
-                if !this.unsaved
-                    && let Some(id) = &this.current
-                {
-                    this.forget_loaded(id, cx);
-                }
-                this.sync_on_quit(cx);
+                this.before_quit(cx);
                 async {}
             }),
         ];
@@ -3605,6 +3563,54 @@ impl Workspace {
         let title = crate::time::expand_date(p.quick_note_name.trim(), now);
         self.create_titled(parent, title.clone(), window, cx);
         self.quick_made = self.current.clone().map(|id| (id, title));
+    }
+
+    /// What the app does as it quits without having asked (the system logging out): saves, or
+    /// keeps a recovery copy.
+    pub(crate) fn before_quit(&mut self, cx: &mut Context<Self>) {
+        if cx.try_global::<DataRemoved>().is_none() {
+            crate::quick_note::persist(cx);
+        }
+        self.flush_view_state(cx);
+        self.reader_end_undos(cx);
+        if cx.try_global::<DataRemoved>().is_none() {
+            self.reader_submit_editing(cx);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            // Drop the watcher task (V02-12): its executor clones
+            // keep the platform dispatcher alive past exit.
+            self.library_task = None;
+            self.library_wake = None;
+        }
+        self.finish_title(cx);
+        // A rename or move still on its way is made before the app goes.
+        if !self.store.file_task_busy() {
+            self.settle_tree_writes(cx);
+        }
+        // After a data removal this save is skipped whole: the removal
+        // flushed the note beside itself first, and saving again here
+        // would write its lock and `.delu` skeleton back into the
+        // folder that was just removed.
+        if cx.try_global::<DataRemoved>().is_none()
+            && !self.store.file_task_busy()
+            && !self.flush(cx)
+            && let (Some(id), Some(ed)) = (&self.current, &self.editor)
+            && let Err(error) = self.store.recover_later_for(id, &ed.read(cx).core.doc)
+        {
+            crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
+        }
+        // The rename the last save asked for.
+        if !self.store.file_task_busy() {
+            self.settle_tree_writes(cx);
+        }
+        // What was written last stays a version, as when the page is left (#488).
+        if !self.unsaved
+            && let Some(id) = &self.current
+        {
+            self.forget_loaded(id, cx);
+        }
+        self.sync_on_quit(cx);
     }
 
     /// The window is asked to close, by the system or by the app's own close button: saves first.

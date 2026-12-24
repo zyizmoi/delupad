@@ -4261,7 +4261,7 @@ fn a_recovery_copy_at_quit_stays_with_its_notes_library(cx: &mut TestAppContext)
     type_ccc_unsaved(&ws, cx);
     let mode = |m| std::fs::set_permissions(&dir_x, std::fs::Permissions::from_mode(m));
     mode(0o555).expect("read-only");
-    cx.quit();
+    ws.update(cx, |w, cx| w.before_quit(cx));
     mode(0o755).expect("writable again");
     let copies = recovery_files_with("CCC");
     assert!(!copies.is_empty(), "a recovery copy was written");
