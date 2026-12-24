@@ -19,6 +19,23 @@
     )
 )]
 
+/// Runs a ceremony's work off the UI thread natively (the background
+/// executor); on the web the same future simply runs as the spawned task
+/// it already is (one thread, and the ports' futures are not `Send`
+/// there). Callers keep their `.await` on the result either way.
+macro_rules! off_ui {
+    ($cx:expr, $fut:expr) => {{
+        #[cfg(not(target_family = "wasm"))]
+        {
+            $cx.background_executor().spawn($fut)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            $fut
+        }
+    }};
+}
+
 pub(crate) mod capability;
 pub(crate) mod gate;
 pub(crate) mod link;
@@ -42,6 +59,7 @@ mod scan;
 mod stub;
 #[cfg(target_family = "wasm")]
 pub(crate) use stub::web_files_kept;
+mod setup_ui;
 mod sheet;
 pub(crate) mod ui;
 #[cfg(not(target_family = "wasm"))]
@@ -221,7 +239,4 @@ pub(crate) struct Native {
     /// The secret store Delu Sync ceremonies use (keychain-backed natively,
     /// wrapped IndexedDB on the web), built on first use.
     pub(crate) delu_secrets: Option<std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync>>,
-    /// Hosts with a saved creation secret, for the Settings "saved" note
-    /// (the secret itself is only ever read through the secret store).
-    pub(crate) delu_creation_saved: std::collections::HashSet<String>,
 }

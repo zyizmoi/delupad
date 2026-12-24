@@ -35,6 +35,8 @@ pub(super) struct WayOut {
 
 /// What one sheet says.
 pub(super) struct SheetContent {
+    /// Which step of how many this is ("2 of 3"), above the title.
+    pub(super) step: Option<&'static str>,
     pub(super) title: SharedString,
     pub(super) description: Option<SharedString>,
     /// The action needs care (it lets a device in, or deletes): the keyboard starts on the way
@@ -99,6 +101,7 @@ pub(super) fn frame(
         press,
     } = way_out;
     let SheetContent {
+        step,
         title,
         description,
         careful,
@@ -159,6 +162,14 @@ pub(super) fn frame(
         .flex()
         .flex_col()
         .gap(px(4.))
+        .children(step.map(|step| {
+            div()
+                .font_family(crate::theme::MONO_FONT)
+                .text_size(px(11.))
+                .line_height(px(14.))
+                .text_color(delu::color(Token::Ink3))
+                .child(step)
+        }))
         .child(title_el)
         .children(description.map(|text| {
             div()

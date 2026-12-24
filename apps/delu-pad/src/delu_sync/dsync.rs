@@ -1074,8 +1074,8 @@ pub(crate) fn creation_secret_key(server: &str) -> String {
     format!("delu-creation-secret:{server}")
 }
 
-/// The stored creation secret for `origin`'s server, when one was entered under
-/// Advanced. Read through the caller's secret store; never logged.
+/// The stored setup password (creation secret) for `origin`'s server, when one
+/// was typed for it. Read through the caller's secret store; never logged.
 pub(crate) async fn creation_secret_for(
     secrets: &(dyn SecretStore + Send + Sync),
     origin: &str,
@@ -1089,34 +1089,59 @@ pub(crate) async fn creation_secret_for(
         .filter(|s| !s.is_empty())
 }
 
+/// What a server said when asked whether it would make a new copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CreationCheck {
+    /// It would, or it cannot say (a server older than the question, or one
+    /// asking for a pause), which creating then finds out.
+    Open,
+    /// It does not take what this device has for it.
+    Refused,
+    /// No sync server answers there.
+    Unreachable,
+    /// The address is not one the setup password may be sent to.
+    NotHttps,
+}
+
 /// Asks the server, before a recovery key is made, whether it would let a new
-/// copy be made with what this device has for it: the sentence to show when it
-/// would not. `None` when it would, and also when it cannot be asked (out of
-/// reach, or older than the question), which creating then finds out. The
-/// secret goes only where a sync client would send it: `https`, or this
+/// copy be made with the setup password `typed`, or else the one saved for it.
+/// The password goes only where a sync client would send it: `https`, or this
 /// computer.
-pub(crate) async fn creation_refusal(
+pub(crate) async fn creation_check(
     ports: &Ports,
     secrets: &(dyn SecretStore + Send + Sync),
     origin: &str,
-) -> Option<String> {
+    typed: Option<&str>,
+) -> CreationCheck {
     let origin = origin.trim_end_matches('/');
-    delu_sync::qr::validate_server_origin(origin).ok()?;
-    let secret = creation_secret_for(secrets, origin).await;
+    if delu_sync::qr::validate_server_origin(origin).is_err() {
+        // Something after the host is a wrong address, not a missing "s".
+        return if origin.starts_with("https://") {
+            CreationCheck::Unreachable
+        } else {
+            CreationCheck::NotHttps
+        };
+    }
+    let secret = match typed {
+        Some(typed) => Some(typed.to_owned()),
+        None => creation_secret_for(secrets, origin).await,
+    };
     let mut request = HttpRequest::new(HttpMethod::Get, format!("{origin}/v1/creation"));
     if let Some(secret) = &secret {
         request = request.header("X-Delu-Creation-Secret", b64_encode(secret.as_bytes()));
     }
-    let response = ports.http.send(request).await.ok()?;
-    if response.status != 403 || server_code(&response.body).as_deref() != Some("creation_closed") {
-        return None;
+    let Ok(response) = ports.http.send(request).await else {
+        return CreationCheck::Unreachable;
+    };
+    match (response.status, server_code(&response.body).as_deref()) {
+        (204, _) => CreationCheck::Open,
+        (403, Some("creation_closed")) => CreationCheck::Refused,
+        // A sync server's own refusal of the question, an older one's
+        // "not found" among them.
+        (_, Some(_)) => CreationCheck::Open,
+        // A web page or a proxy's error: no sync server.
+        _ => CreationCheck::Unreachable,
     }
-    let server = prefs::server_name(origin)?;
-    Some(if secret.is_some() {
-        format!("{server} did not accept the creation secret. Check it under Advanced.")
-    } else {
-        DeluFailure::Gated.sentence(&server)
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1236,7 +1261,7 @@ impl DeluFailure {
     pub(crate) fn sentence(&self, host: &str) -> String {
         match self {
             Self::Gated => format!(
-                "{host} asks for a creation secret. Add it under Advanced, then turn Delu Sync on again."
+                "{host} asks for a setup password."
             ),
             Self::WrongRecoveryKey => {
                 "That recovery key doesn't open this copy. Check the key belongs to this vault, then try again. Nothing was changed.".to_owned()
@@ -2596,7 +2621,7 @@ mod tests {
     fn failure_sentences_are_plain() {
         assert_eq!(
             DeluFailure::Gated.sentence("h"),
-            "h asks for a creation secret. Add it under Advanced, then turn Delu Sync on again."
+            "h asks for a setup password."
         );
         assert!(
             DeluFailure::Unreachable
@@ -2828,6 +2853,10 @@ pub(crate) mod test_server {
         /// The first request with this method and path ending takes the network down. With
         /// the last `true` the server still does it, and only the answer is lost.
         pub(crate) cut_at: Option<(&'static str, &'static str, bool)>,
+        /// Every request that arrived, as "METHOD /path".
+        pub(crate) asked: Vec<String>,
+        /// The server is one from before `GET /v1/creation`.
+        pub(crate) no_creation_route: bool,
     }
 
     #[derive(Clone)]
@@ -2867,6 +2896,14 @@ pub(crate) mod test_server {
                 let lost = || delu_ports::PortError::Io("offline".into());
                 if net.offline {
                     return Err(lost());
+                }
+                net.asked.push(format!("{method} {path}"));
+                if net.no_creation_route && path == "/v1/creation" {
+                    return Ok(HttpResponse {
+                        status: 404,
+                        headers: vec![],
+                        body: br#"{"error":{"code":"not_found","message":"no"}}"#.to_vec(),
+                    });
                 }
                 let mut answer_lost = false;
                 if let Some((cut, ending, reaches)) = net.cut_at
@@ -3593,7 +3630,7 @@ mod flow_tests {
                 .expect_err("gated create must fail")
         };
         assert_eq!(failure_of_client(&err, false), DeluFailure::Gated);
-        // With the secret (Advanced) creation succeeds.
+        // With the setup password creation succeeds.
         let vault_id = prepared.session.vault_id;
         {
             let mut client = a.client(&h, &mut rng, Some("test-secret".into()), "alpha");

@@ -88,15 +88,16 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
     delu_prefs(true, &root);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_origin = ORIGIN.into());
     open_page(&ws, cx, "sync", false);
-    let sheets: [(u8, &[&str]); 13] = [
-        (0, &["Delu Sync", "Not now", "Turn on Delu Sync"]),
+    let sheets: [(u8, &[&str]); 14] = [
+        (0, &["Where is your server?", "Address", "Cancel", "Next"]),
         (
             1,
             &[
-                "Keep this recovery key",
-                "I kept this recovery key somewhere safe",
+                "Keep your recovery key",
+                "Save as file\u{2026}",
+                "I have kept it somewhere safe, and not only on this device",
                 "Not now",
-                "Finish",
+                "Turn on sync",
             ],
         ),
         (
@@ -162,7 +163,16 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
                 "Delete vault",
             ],
         ),
-        (16, &["Advanced", "Advanced, Hide", "Creation secret, Add"]),
+        (16, &["Where is your server?", "Setup password"]),
+        (
+            19,
+            &[
+                "What sync.example.com gets",
+                "None of your notes are sent until the last step.",
+                "Not now",
+                "Next",
+            ],
+        ),
     ];
     for (which, words) in sheets {
         show(&ws, cx, which);
@@ -233,10 +243,10 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
     );
 }
 
-/// With no server typed, Turn on stops at the empty field: Delu has no server
+/// With no server typed, set-up waits in its first step: Delupad has no server
 /// of its own.
 #[gpui::test]
-fn turn_on_with_no_server_typed_opens_no_sheet(cx: &mut TestAppContext) {
+fn turn_on_with_no_server_typed_waits_in_step_1(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
@@ -249,23 +259,17 @@ fn turn_on_with_no_server_typed_opens_no_sheet(cx: &mut TestAppContext) {
     draw(cx, &ws, (1100., 820.));
     ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
     cx.run_until_parked();
-    let (sheet, error) = cx.update(|_, app| {
-        let ui = app.global::<crate::delu_sync::ui::SyncUi>();
-        (ui.sheet, ui.delu_error.clone())
-    });
-    assert_eq!(sheet, crate::delu_sync::ui::DeluSheet::None);
-    assert_eq!(
-        error.as_deref(),
-        Some("Type your server's https address first.")
-    );
+    press(cx, &ws, "delu-setup-next");
+    assert_eq!(open_sheet(cx), crate::delu_sync::ui::DeluSheet::Server);
     assert!(!crate::delu_sync::prefs::get().delu_has_server());
+    close(&ws, cx);
 }
 
 /// H1 regression: after Delete vault on server, Turn on must not dead-end —
 /// with no session to cancel with (purge already final), it clears the dead
-/// vault binding and reaches the consent sheet for a fresh vault.
+/// vault binding and reaches set-up for a fresh one.
 #[gpui::test]
-fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
+fn delete_then_turn_on_reaches_set_up(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
@@ -294,7 +298,7 @@ fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
         "turning on after delete must clear the deleting state (vault binding kept: {:?})",
         after.delu_vault_id
     );
-    assert_says(cx, &ws, &["Turn on Delu Sync", "Not now"]);
+    assert_says(cx, &ws, &["Where is your server?", "Cancel"]);
     close(&ws, cx);
 }
 
@@ -1992,64 +1996,170 @@ mod restored_server {
             assert_eq!(vault, session.vault_id.to_string());
         }
 
-        /// A secret entered before the server is named stays where it was typed,
-        /// and Turn on keeps it, under the server's name with its port, which the
-        /// row then says.
-        #[gpui::test]
-        fn a_creation_secret_is_never_dropped(cx: &mut TestAppContext) {
-            let _serial = serial_guard();
-            let mut app = unset(cx);
-            type_into(&mut app, |ui| &ui.delu_secret, "made-up", true);
-            let held = app
-                .cx
-                .update(|_, cx| cx.global::<SyncUi>().delu_secret.read(cx).text.clone());
-            assert_eq!(held, "made-up", "the field was emptied with no server");
-
-            type_into(
-                &mut app,
-                |ui| &ui.delu_server_own,
-                "https://sync.example.com:8443",
-                false,
-            );
-            turn_on(&mut app);
-            assert!(saved(&app, "sync.example.com:8443"));
-            app.cx
-                .update(|_, cx| cx.global_mut::<SyncUi>().advanced_open = true);
-            app.cx.update(|_, cx| {
-                cx.global_mut::<SyncUi>().sheet = DeluSheet::None;
-            });
-            let heard = heard(&mut app);
-            let row = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} saved";
-            assert!(heard.iter().any(|name| name == row), "{heard:#?}");
+        /// Set-up opened, with `address` typed and entered in step 1.
+        fn ask(app: &mut App<'_>, address: &str) {
+            turn_on(app);
+            type_into(app, |ui| &ui.delu_server_own, address, true);
         }
 
-        /// That the server wants a secret is said when its address is entered and
-        /// again at Turn on, before the consent and any recovery key.
+        /// No sync copy was asked for: every request was the question of step 1.
+        fn assert_only_asked(app: &App<'_>) {
+            let server = app.http.server.lock().unwrap();
+            assert!(
+                server.net.asked.iter().all(|r| r == "GET /v1/creation"),
+                "{:?}",
+                server.net.asked
+            );
+        }
+
+        fn key_shown(app: &mut App<'_>) -> String {
+            app.cx
+                .update(|_, cx| cx.global::<SyncUi>().recovery_text.clone())
+        }
+
+        fn keep(app: &mut App<'_>) {
+            app.cx
+                .update(|_, cx| cx.global_mut::<SyncUi>().kept_recovery = true);
+            app.ws.update(app.cx, |_, cx| cx.notify());
+        }
+
+        /// Slice 3: a wrong address or a server that will not make a copy is
+        /// said in step 1, before there is a key.
         #[gpui::test]
-        fn a_server_that_wants_a_secret_says_so_before_the_consent(cx: &mut TestAppContext) {
+        fn a_wrong_address_or_a_closed_server_is_said_in_step_1(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let nothing =
+                "Nothing answers at that address. Check it, and that the server is running.";
+            for (address, says) in [
+                (
+                    "http://sync.example.com",
+                    "The address must start with https://.",
+                ),
+                ("sync.example.com", "The address must start with https://."),
+                ("https://sync.example.com/notes", nothing),
+            ] {
+                ask(&mut app, address);
+                assert_eq!(
+                    sheet(&mut app),
+                    (DeluSheet::Server, Some(says.to_owned())),
+                    "{address}"
+                );
+                let heard = heard(&mut app);
+                assert!(heard.iter().any(|name| name == says), "{heard:#?}");
+            }
+            app.http.server.lock().unwrap().net.offline = true;
+            ask(&mut app, ORIGIN);
+            assert_eq!(
+                sheet(&mut app),
+                (DeluSheet::Server, Some(nothing.to_owned()))
+            );
+            app.http.server.lock().unwrap().net.offline = false;
+
+            app.http.server.lock().unwrap().config.creation_gate = CreationGate::Closed;
+            ask(&mut app, ORIGIN);
+            assert_eq!(sheet(&mut app).0, DeluSheet::Server);
+            let heard = heard(&mut app);
+            assert!(
+                heard
+                    .iter()
+                    .any(|name| name.starts_with("This server wants its setup password.")),
+                "{heard:#?}"
+            );
+            assert!(key_shown(&mut app).is_empty(), "a key was made for nothing");
+            assert_only_asked(&app);
+        }
+
+        /// The password box appears in step 1, a wrong password is said under
+        /// it, and only one the server takes is kept.
+        #[gpui::test]
+        fn a_server_that_wants_a_password_asks_for_it_in_step_1(cx: &mut TestAppContext) {
             let _serial = serial_guard();
             let mut app = unset(cx);
             app.http.server.lock().unwrap().config.creation_gate =
                 CreationGate::Secret("right".to_owned());
-            let asks = "sync.example.com asks for a creation secret. Add it under Advanced, then turn Delu Sync on again.";
-
-            type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, true);
-            assert_eq!(sheet(&mut app), (DeluSheet::None, Some(asks.to_owned())));
-            turn_on(&mut app);
-            assert_eq!(sheet(&mut app), (DeluSheet::None, Some(asks.to_owned())));
-            assert!(app.cx.update(|_, cx| cx.global::<SyncUi>().advanced_open));
+            ask(&mut app, ORIGIN);
+            assert_eq!(sheet(&mut app), (DeluSheet::Server, None));
+            let asked = heard(&mut app);
+            assert!(
+                asked.iter().any(|name| name == "Setup password"),
+                "{asked:#?}"
+            );
 
             type_into(&mut app, |ui| &ui.delu_secret, "wrong", true);
             assert_eq!(
-                sheet(&mut app).1.as_deref(),
-                Some(
-                    "sync.example.com did not accept the creation secret. Check it under Advanced."
+                sheet(&mut app),
+                (
+                    DeluSheet::Server,
+                    Some("That is not this server\u{2019}s setup password.".to_owned())
                 )
             );
+            assert!(!saved(&app, "sync.example.com"));
+
             type_into(&mut app, |ui| &ui.delu_secret, "right", true);
+            assert_eq!(sheet(&mut app), (DeluSheet::Sends, None));
+            assert!(saved(&app, "sync.example.com"));
+            assert_only_asked(&app);
+        }
+
+        /// Slice 3: a server without the question of step 1 still works.
+        #[gpui::test]
+        fn a_server_without_the_question_still_works(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            app.http.server.lock().unwrap().net.no_creation_route = true;
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
+            keep(&mut app);
+            app.press("delu-rec-finish");
             assert_eq!(sheet(&mut app), (DeluSheet::None, None));
-            turn_on(&mut app);
-            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            app.assert_synced();
+        }
+
+        /// Slice 3: leaving at any step leaves nothing on the server.
+        #[gpui::test]
+        fn not_now_at_any_step_leaves_nothing_on_the_server(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            for (step, way_out) in [
+                (1, "delu-setup-cancel"),
+                (2, "delu-sends-not-now"),
+                (3, "delu-rec-not-now"),
+            ] {
+                turn_on(&mut app);
+                if step > 1 {
+                    type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, true);
+                }
+                if step > 2 {
+                    app.press("delu-sends-next");
+                    assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
+                }
+                app.press(way_out);
+                assert_eq!(sheet(&mut app).0, DeluSheet::None, "step {step}");
+                assert!(key_shown(&mut app).is_empty(), "step {step}");
+                let p = prefs::get();
+                assert!(!p.delu_enabled && p.delu_vault_id.is_empty(), "step {step}");
+            }
+            assert_only_asked(&app);
+        }
+
+        /// Slice 3: "Turn on sync" does nothing until the tick is set.
+        #[gpui::test]
+        fn turn_on_sync_waits_for_the_tick(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            app.press("delu-rec-finish");
+            assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
+            assert!(prefs::get().delu_vault_id.is_empty());
+            assert_only_asked(&app);
+
+            keep(&mut app);
+            app.press("delu-rec-finish");
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            assert!(!prefs::get().delu_vault_id.is_empty());
         }
     }
 
@@ -2246,7 +2356,10 @@ mod restored_server {
             open_page(&app.ws, app.cx, "sync", false);
             draw(app.cx, &app.ws, (1100., 820.));
 
-            // The server's address and secret, typed and entered as a person does.
+            // The server's address and then its password, typed and entered in
+            // step 1 as a person does.
+            app.ws.update(app.cx, |w, cx| w.dsync_turn_on_begin(cx));
+            app.cx.run_until_parked();
             for (secret, text) in [(false, ORIGIN), (true, SERVER_SECRET)] {
                 app.ws.update(app.cx, |_, cx| {
                     let ui = cx.global::<SyncUi>();
@@ -2262,15 +2375,9 @@ mod restored_server {
                 });
                 app.cx.run_until_parked();
             }
-            app.ws.read_with(app.cx, |w, _| {
-                let saved = &w.sync.native.delu_creation_saved;
-                assert!(saved.contains("sync.example.com"), "{saved:?}");
-            });
 
-            // Turn on, keep the recovery key, finish.
-            app.ws.update(app.cx, |w, cx| w.dsync_turn_on_begin(cx));
-            app.cx.run_until_parked();
-            app.press("delu-consent-yes");
+            // Keep the recovery key, finish.
+            app.press("delu-sends-next");
             assert_eq!(
                 sheet(&mut app).0,
                 DeluSheet::Recovery,
@@ -2541,12 +2648,10 @@ mod restored_server {
                 CreationGate::Secret("not saved here".into());
             keep_and_finish(&mut app);
             let (open, error) = sheet(&mut app);
-            assert_eq!(open, DeluSheet::None);
+            assert_eq!(open, DeluSheet::StartOver);
             assert_eq!(
                 error.as_deref(),
-                Some(
-                    "sync.example.com asks for a creation secret. Add it under Advanced, then start over again. The synced copy is as it was."
-                )
+                Some("sync.example.com asks for a setup password. The synced copy is as it was.")
             );
             assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
             assert!(prefs::get().delu_starting_over.is_empty());
@@ -2563,16 +2668,24 @@ mod restored_server {
             app.press("delu-start-over");
             app.press("delu-start-over-go");
             let (open, error) = sheet(&mut app);
-            assert_eq!(open, DeluSheet::None);
+            assert_eq!(open, DeluSheet::StartOver);
             assert!(
-                error
-                    .is_some_and(|e| e.starts_with("sync.example.com asks for a creation secret."))
+                error.is_some_and(|e| e.starts_with("sync.example.com asks for a setup password."))
             );
             let key = app
                 .cx
                 .update(|_, cx| cx.global::<SyncUi>().recovery_text.clone());
             assert!(key.is_empty(), "a recovery key was made for nothing");
             assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
+
+            // The sheet takes the password, and goes on with it.
+            app.ws.update(app.cx, |_, cx| {
+                let field = cx.global::<SyncUi>().delu_secret.clone();
+                field.update(cx, |f, cx| f.set_text("not saved here", cx));
+            });
+            app.cx.run_until_parked();
+            app.press("delu-start-over-go");
+            assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
         }
 
         /// Another device of this library, which can delete the synced copy.
@@ -2800,7 +2913,7 @@ mod restored_server {
 }
 
 /// Every sheet, by the number `dsync_show_for_test` knows it by.
-const SHEETS: [u8; 15] = [0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18];
+const SHEETS: [u8; 17] = [0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19];
 
 /// A window on Settings, Sync, with Delu Sync on, its server and its secrets in memory.
 fn on_the_sync_page(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -2894,7 +3007,7 @@ fn general_has_no_sync_row(cx: &mut TestAppContext) {
             "sync-coming-soon",
             "delu-sync-enabled",
             "delu-sync-now",
-            "delu-advanced",
+            "delu-set-up",
         ] {
             assert!(cx.debug_bounds(row).is_none(), "{row} is in General");
         }
@@ -2910,7 +3023,7 @@ fn git_sync_is_the_sync_pages_last_group(cx: &mut TestAppContext) {
     for size in [(1100., TALL), (390., TALL)] {
         draw(cx, &ws, size);
         let git = bounds(cx, "sync-enabled");
-        for row in ["delu-sync-now", "sync-device-name", "delu-advanced"] {
+        for row in ["delu-sync-now", "sync-device-name"] {
             assert!(bounds(cx, row).bottom() <= git.top(), "{row} at {size:?}");
         }
     }
@@ -2936,7 +3049,7 @@ fn with_sync_off_the_sync_page_shows_git_sync_and_coming_soon(cx: &mut TestAppCo
         "sync-enabled",
         "delu-sync-enabled",
         "delu-sync-now",
-        "delu-advanced",
+        "delu-set-up",
         "delu-turn-on",
         "delu-join-open",
     ] {

@@ -38,7 +38,13 @@ fn now_secs() -> u64 {
 pub(crate) enum DeluSheet {
     #[default]
     None,
+    /// Set up, step 1: where the server is.
+    Server,
+    /// Set up, step 2: what the server gets.
+    Sends,
+    /// The counts before a joined or recovered device's first round.
     Consent,
+    /// The recovery key: set-up's step 3, and "Start over"'s.
     Recovery,
     AddDevice,
     Join,
@@ -77,13 +83,16 @@ pub(crate) struct SyncUi {
     pub(crate) editing_token: bool,
     pub(crate) delu_server_own: Entity<TextField>,
     pub(crate) delu_secret: Entity<TextField>,
-    pub(crate) editing_secret: bool,
+    /// The server refused to make a copy without its setup password: the open
+    /// sheet draws the box for it.
+    pub(crate) secret_wanted: bool,
+    /// Set up's step 1 is asking the server.
+    pub(crate) checking: bool,
     pub(crate) delu_vault: Entity<TextField>,
     pub(crate) delu_pairing: Entity<TextField>,
     pub(crate) delu_code: Entity<TextField>,
     pub(crate) delu_recovery: Entity<TextField>,
     pub(crate) delu_delete: Entity<TextField>,
-    pub(crate) advanced_open: bool,
     pub(crate) sheet: DeluSheet,
     /// The way out of the sheet last drawn, to see it change under the keyboard.
     pub(crate) framed: Option<&'static str>,
@@ -93,6 +102,8 @@ pub(crate) struct SyncUi {
     /// The open recovery-key ceremony is "Start over"'s: its Finish replaces the synced copy.
     pub(crate) starting_over: bool,
     pub(crate) recovery_text: String,
+    /// The Library ID shown beside the key.
+    pub(crate) recovery_library: String,
     pub(crate) manual_code: String,
     pub(crate) pairing_id_text: String,
     pub(crate) invite: Option<delu_sync::qr::PairingInvite>,
@@ -168,7 +179,9 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         false,
         cx,
     );
-    let delu_secret = make("Creation secret", "", true, true, cx);
+    let delu_secret = make("", "", true, true, cx);
+    delu_secret.update(cx, |f, _| f.name = Some("Setup password".into()));
+    delu_server_own.update(cx, |f, _| f.name = Some("Address".into()));
     let delu_vault = make("Vault ID", "", true, false, cx);
     let delu_pairing = make("Pairing ID", "", true, false, cx);
     let delu_code = make("8 digits", "", true, false, cx);
@@ -229,36 +242,27 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             // the origin a round signs for. While a vault is bound the field
             // is not shown at all (read-only effective origin instead).
             if matches!(ev, TextFieldEvent::Changed) {
+                w.dsync_server_typed(cx);
                 w.dsync_paste_pairing(&f, cx);
             } else if matches!(ev, TextFieldEvent::Submit) {
+                if cx.global::<SyncUi>().sheet == DeluSheet::Server {
+                    w.dsync_setup_next(cx);
+                    return;
+                }
                 let t = f.read(cx).text.trim().to_owned();
                 let _ = prefs::update(|p| p.delu_server_own = t);
-                // Joining and recovering make no new copy, so only Settings asks.
-                if cx.global::<SyncUi>().sheet == DeluSheet::None {
-                    w.dsync_ask_creation(None, |_, _| {}, cx);
-                }
                 w.sync_poke();
                 cx.notify();
             }
         }),
     );
     subs.push(
-        cx.subscribe(&delu_secret, |w, f, ev: &TextFieldEvent, cx| match ev {
-            TextFieldEvent::Submit => {
-                if f.read(cx).text.trim().is_empty() {
-                    cx.global_mut::<SyncUi>().editing_secret = false;
-                } else if let Some(secret) = w.dsync_take_secret(cx) {
-                    w.dsync_ask_creation(Some(secret), |_, _| {}, cx);
-                } else {
-                    w.show_toast("Type your server's address first", cx);
-                }
-                cx.notify();
+        cx.subscribe(&delu_secret, |w, _, ev: &TextFieldEvent, cx| match ev {
+            TextFieldEvent::Submit if cx.global::<SyncUi>().sheet == DeluSheet::Server => {
+                w.dsync_setup_next(cx);
             }
-            TextFieldEvent::Cancel => {
-                f.update(cx, |f, cx| f.set_text("", cx));
-                cx.global_mut::<SyncUi>().editing_secret = false;
-                cx.notify();
-            }
+            // The sheet's button waits for something to be typed.
+            TextFieldEvent::Changed => cx.notify(),
             _ => {}
         }),
     );
@@ -284,13 +288,13 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         editing_token: false,
         delu_server_own,
         delu_secret,
-        editing_secret: false,
+        secret_wanted: false,
+        checking: false,
         delu_vault,
         delu_pairing,
         delu_code,
         delu_recovery,
         delu_delete,
-        advanced_open: false,
         sheet: DeluSheet::None,
         framed: None,
         join_phase: JoinPhase::Form,
@@ -298,6 +302,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         kept_recovery: false,
         starting_over: false,
         recovery_text: String::new(),
+        recovery_library: String::new(),
         manual_code: String::new(),
         pairing_id_text: String::new(),
         invite: None,
