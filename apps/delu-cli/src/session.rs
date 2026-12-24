@@ -1905,14 +1905,9 @@ impl Session {
                 name,
                 folder: f,
             } if folder.as_deref().map(|s| s.trim_matches('/'))
-                == Some(
-                    &self.full_path(top, &join(&self.folder_rel(&top, f.as_deref()), name)),
-                ) =>
+                == Some(&self.full_path(top, &join(&self.folder_rel(top, f.as_deref()), name))) =>
             {
-                Some((
-                    top.clone(),
-                    join(&self.folder_rel(&top, f.as_deref()), name),
-                ))
+                Some((top.clone(), join(&self.folder_rel(top, f.as_deref()), name)))
             }
             _ => None,
         });
