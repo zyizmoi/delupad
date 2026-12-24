@@ -5591,6 +5591,44 @@ fn a_sync_sheets_buttons_are_right_on_a_desktop_and_stacked_on_a_phone(cx: &mut 
     );
 }
 
+/// Slice 8: the "Not syncing" row has one shape whatever stopped sync. The switch keeps its
+/// top right, and on a phone the buttons stand under the reason, not beside it.
+#[gpui::test]
+fn the_not_syncing_row_keeps_its_switch_at_the_top_right(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    for (why, first) in [
+        (DeluFailure::ServerWentBack, "delu-merge"),
+        (DeluFailure::MassDeletePaused(12), "delu-mass-restore"),
+        (DeluFailure::NewSigner, "delu-add-again"),
+        (DeluFailure::ServerFull, "delu-sync-now"),
+    ] {
+        set_stop(Some(why.clone()), &root);
+        ws.update(cx, |_, cx| cx.notify());
+        for width in [1280., 390.] {
+            draw_arrived(cx, &ws, (width, TALL));
+            let row = bounds(cx, "sync-stop-row");
+            let switch = bounds(cx, "delu-sync-enabled");
+            let button = bounds(cx, first);
+            let at = format!("{why:?} at {width}: {switch:?} {button:?} in {row:?}");
+            assert!(
+                (switch.right() - row.right()).abs() <= gpui::px(0.5),
+                "{at}"
+            );
+            assert!(switch.top() - row.top() < gpui::px(24.), "{at}");
+            if width < 600. {
+                assert!(button.top() >= switch.bottom(), "{at}");
+                assert!((button.left() - row.left()).abs() <= gpui::px(0.5), "{at}");
+            } else {
+                assert!(button.right() <= switch.left(), "{at}");
+            }
+        }
+    }
+}
+
 /// A sheet that lets a device in or deletes starts on its way out, and ↩ never presses its
 /// action unless the keyboard is on the button.
 #[gpui::test]

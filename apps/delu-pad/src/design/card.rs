@@ -95,6 +95,7 @@ pub struct Item {
     code: Option<SharedString>,
     disabled: bool,
     stacked: bool,
+    title_end: Option<AnyElement>,
     actions: Vec<AnyElement>,
 }
 impl Styled for Item {
@@ -119,6 +120,7 @@ impl Item {
             code: None,
             disabled: false,
             stacked: false,
+            title_end: None,
             actions: vec![],
         }
     }
@@ -159,6 +161,13 @@ impl Item {
         self
     }
 
+    /// A control at the end of the title's line: a switch that must keep its place however
+    /// many lines the words and the other controls take.
+    pub fn title_end(mut self, control: Option<impl IntoElement>) -> Self {
+        self.title_end = control.map(IntoElement::into_any_element);
+        self
+    }
+
     /// The control goes under the words and may be as wide as the row: a text box on a phone,
     /// which beside them would squeeze the words into a narrow column.
     pub fn stacked(mut self, on: bool) -> Self {
@@ -179,8 +188,11 @@ impl RenderOnce for Item {
             code,
             disabled,
             stacked,
+            title_end,
             actions,
         } = self;
+        // A warning row with nothing to press leaves the words the whole width.
+        let bare = warning && actions.is_empty();
         let field = title.clone();
         let words = if disabled {
             color::disabled()
@@ -209,6 +221,14 @@ impl RenderOnce for Item {
         } else {
             title_row.child(title)
         };
+        let title_row = match title_end {
+            Some(control) => title_row
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_none().ml_auto().child(control)),
+            None => title_row,
+        };
         let title_row = match title_selector {
             Some(selector) => title_row.debug_selector(move || selector.into()),
             None => title_row,
@@ -236,6 +256,8 @@ impl RenderOnce for Item {
             .py(px(g.item_py))
             .flex()
             .items_center()
+            // a warning's words run long: its controls stay by the title (mock-up `.row.stop`)
+            .when(warning, |d| d.items_start())
             .justify_between()
             .gap(px(14.))
             .child(
@@ -262,21 +284,24 @@ impl RenderOnce for Item {
                         )
                     }),
             )
-            .child(
-                div()
-                    .flex_none()
-                    // a control that is wider than the row (a button and a switch at a large
-                    // text size) puts its parts on lines of their own, never off the screen
-                    .max_w_full()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.))
-                    .when(stacked, |d| {
-                        d.w_full().flex_col().flex_nowrap().items_stretch()
-                    })
-                    .children(actions),
-            )
+            .when(!bare, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        // a control that is wider than the row (a button and a switch at a
+                        // large text size) puts its parts on lines of their own, never off the
+                        // screen
+                        .max_w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.))
+                        .when(stacked, |d| {
+                            d.w_full().flex_col().flex_nowrap().items_stretch()
+                        })
+                        .children(actions),
+                )
+            })
             .when(stacked, |d| d.flex_wrap());
         d.style().refine(&caller);
         d
