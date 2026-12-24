@@ -20,6 +20,8 @@ use super::*;
 mod attacks;
 #[path = "batched_reads.rs"]
 mod batched;
+#[path = "conflict_copies.rs"]
+mod copies;
 #[path = "removed_deletions.rs"]
 mod deletions;
 #[path = "new_history.rs"]
