@@ -798,3 +798,42 @@ fn a_waiting_press_never_checks_the_namesake(cx: &mut TestAppContext) {
     assert!(!pressed_in(a.folder(), cx), "pressed on the namesake");
     assert!(pressed_in(b.folder(), cx), "pressed on this note");
 }
+
+/// A link names its folder, and that folder's note opens.
+#[gpui::test]
+fn a_delu_link_opens_the_folder_it_names(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &a);
+    let url = delu_doc::app_url::Target::Doc {
+        top: Some(b.folder().to_owned()),
+        doc: b.id().to_owned(),
+        block: None,
+    }
+    .to_url();
+    ws.update_in(cx, |w, window, cx| w.open_link(&url, window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
+}
+
+/// An id with no folder that two folders have opens neither, from a link or a mention.
+#[gpui::test]
+fn an_id_in_two_folders_opens_none(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let b = row(&ws, cx, 1, "Note 00.md");
+    ws.update_in(cx, |w, window, cx| {
+        // No note in front: nothing says which folder is meant.
+        (w.current, w.editor) = (None, None);
+        let url = delu_doc::app_url::Target::Doc {
+            top: None,
+            doc: b.id().to_owned(),
+            block: None,
+        };
+        w.open_link(&url.to_url(), window, cx);
+        assert_eq!(w.current, None, "a link");
+        w.open_linked(b.id(), window, cx);
+        assert_eq!(w.current, None, "a mention");
+    });
+}

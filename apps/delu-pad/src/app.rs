@@ -2900,10 +2900,43 @@ impl Workspace {
             .current_entry()
             .map(|e| EntryKey::new(&e.top, id))
             .filter(|k| self.entry_at(k).is_some());
-        match here {
-            Some(key) => self.open_key(&key, window, cx),
-            None => self.open(id, window, cx),
+        if let Some(key) = here {
+            return self.open_key(&key, window, cx);
         }
+        match self.rows_named(id).as_slice() {
+            [] => self.open(id, window, cx),
+            [one] => self.open_key(one, window, cx),
+            many => self.say_which_folder(many, cx),
+        }
+    }
+
+    /// The notes a bare `id` may mean, one row for each file.
+    pub(crate) fn rows_named(&self, id: &str) -> Vec<EntryKey> {
+        let mut rows: Vec<EntryKey> = Vec::new();
+        for key in self.entries.iter().filter(|e| e.id == id).map(Entry::key) {
+            let store = self.store.at(&key);
+            // A folder inside another one lists a file twice.
+            if !rows
+                .iter()
+                .any(|r| self.store.at(r).same_note(id, &store, id))
+            {
+                rows.push(key);
+            }
+        }
+        rows
+    }
+
+    /// An id with no folder that fits several notes opens none: which folders is all there is
+    /// to say.
+    pub(crate) fn say_which_folder(&mut self, rows: &[EntryKey], cx: &mut Context<Self>) {
+        let names: Vec<String> = rows.iter().map(|k| self.folder_name(k.folder())).collect();
+        let msg = crate::localized_format!(
+            "多个文件夹里都有这篇文档：{}。请从所在的文件夹打开",
+            "More than one folder has this note: {}. Open it from the folder you mean.",
+            names.join(", ")
+        );
+        self.show_toast_kind(crate::ui::ToastKind::Error, &msg, cx);
+        cx.notify();
     }
 
     /// Opens exactly this note or folder page.
@@ -3100,9 +3133,19 @@ impl Workspace {
     /// Opens the note of the row that was clicked: `key` says which folder's, which its id alone
     /// does not.
     pub fn open_entry(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.try_open_entry(key, window, cx);
+    }
+
+    /// [`Self::open_entry`], saying whether the note is on screen.
+    pub(crate) fn try_open_entry(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.gx.zoom_landed = None;
         self.picked = Some(key.clone());
-        self.try_open_at(key.id(), false, window, cx);
+        self.try_open_at(key.id(), false, window, cx)
     }
 
     /// The open note goes before another folder's note takes its id: its history and its opened

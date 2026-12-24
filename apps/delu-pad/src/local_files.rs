@@ -5,7 +5,7 @@
 
 use crate::app::Workspace;
 use crate::settings::tr;
-use crate::store::Entry;
+use crate::store::{Entry, EntryKey};
 use crate::ui::ToastKind;
 use delu_doc::vfs::PathExt as _;
 use futures::StreamExt as _;
@@ -178,23 +178,28 @@ impl Workspace {
                 &crate::localized_format!("无法打开链接：{}", "Could not open the link: {}", e),
                 cx,
             ),
-            Ok(Target::Doc { doc, block, .. }) => {
-                // By id, which is unique across the top-level folders (W14).
-                if !self
-                    .entries
-                    .iter()
-                    .any(|e| e.id == doc && e.meta.folder.is_none())
-                {
-                    return missing(
-                        self,
-                        tr(
-                            "找不到这篇文档：它可能已被移走或删除，或者所在的文件夹不在侧栏里",
-                            "Note not found: it may have been moved or deleted, or its folder isn't in the sidebar",
-                        ),
-                        cx,
-                    );
-                }
-                if !self.try_open(&doc, window, cx) {
+            Ok(Target::Doc { top, doc, block }) => {
+                // The folder the link names, else the only one that has the id.
+                let rows = match top {
+                    Some(top) => vec![EntryKey::new(&top, &doc)],
+                    None => self.rows_named(&doc),
+                };
+                let note = |k: &EntryKey| self.entry_at(k).is_some_and(|e| e.meta.folder.is_none());
+                let row = match rows.as_slice() {
+                    [one] if note(one) => one.clone(),
+                    many if many.len() > 1 => return self.say_which_folder(many, cx),
+                    _ => {
+                        return missing(
+                            self,
+                            tr(
+                                "找不到这篇文档：它可能已被移走或删除，或者所在的文件夹不在侧栏里",
+                                "Note not found: it may have been moved or deleted, or its folder isn't in the sidebar",
+                            ),
+                            cx,
+                        );
+                    }
+                };
+                if !self.try_open_entry(&row, window, cx) {
                     return;
                 }
                 let Some(block) = block else { return };
@@ -231,10 +236,10 @@ impl Workspace {
                 let id = match folder {
                     Some(id)
                         if self
-                            .entries
-                            .iter()
-                            .any(|e| e.id == id && e.meta.folder.is_some() && e.top == top) =>
+                            .entry_at(&EntryKey::new(&top, &id))
+                            .is_some_and(|e| e.meta.folder.is_some()) =>
                     {
+                        self.store.choose(&EntryKey::new(&top, &id));
                         id
                     }
                     Some(_) => {
