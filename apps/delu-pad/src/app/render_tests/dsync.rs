@@ -1227,6 +1227,62 @@ mod restored_server {
         }
     }
 
+    /// Rounds that fail while the server cannot be reached, then the wait left
+    /// before the next one, in ms.
+    fn fail_offline(app: &mut App<'_>, rounds: u32) -> u64 {
+        app.http.server.lock().unwrap().net.offline = true;
+        app.write("Offline.md", "written while offline\n");
+        for _ in 0..rounds {
+            app.sync();
+        }
+        assert!(matches!(app.status(), Status::Failed(_)));
+        app.ws.read_with(app.cx, |w, _| {
+            w.sync
+                .native
+                .delu_debounce
+                .wait_ms(crate::time::now_ms())
+                .expect("a retry is armed")
+        })
+    }
+
+    /// In front, a server that is back is found within two minutes; away, the
+    /// tries grow further apart.
+    #[gpui::test]
+    fn a_failed_round_is_retried_sooner_in_front(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        // A test window is not in front until it is asked to be.
+        app.cx.update(|window, _| window.activate_window());
+        app.cx.run_until_parked();
+        assert!(fail_offline(&mut app, 6) <= 120_000);
+        app.cx.deactivate_window();
+        assert!(fail_offline(&mut app, 1) > 1_000_000);
+    }
+
+    /// Coming back to the app tries at once, whatever the retry had grown to.
+    #[gpui::test]
+    fn coming_back_tries_a_failed_round_at_once(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        app.cx.update(|window, _| window.activate_window());
+        app.cx.run_until_parked();
+        app.cx.deactivate_window();
+        assert!(fail_offline(&mut app, 6) > 1_000_000);
+        app.http.server.lock().unwrap().net.offline = false;
+        app.ws.update(app.cx, |w, cx| {
+            w.sync_catch_up_on_focus(crate::time::now_ms(), cx);
+            assert!(w.sync.native.delu_debounce.due(crate::time::now_ms()));
+        });
+    }
+
     /// The sign as drawn on the open note: the status bar's words, or a
     /// phone's strip.
     fn sign_drawn(app: &mut App<'_>) -> bool {

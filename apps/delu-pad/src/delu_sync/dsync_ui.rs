@@ -2941,8 +2941,12 @@ impl Workspace {
                     _ => unreadable.or_else(|| waiting.clone()),
                 };
                 if let Some(why) = &waiting {
-                    let (next, failures) =
-                        super::dsync::retry_edit_at(why, n.delu_failures, crate::time::now_ms());
+                    let (next, failures) = super::dsync::retry_edit_at(
+                        why,
+                        n.delu_failures,
+                        crate::time::now_ms(),
+                        n.delu_away,
+                    );
                     n.delu_failures = failures;
                     if let Some(t) = next {
                         n.delu_debounce.edited(t);
@@ -3019,8 +3023,12 @@ impl Workspace {
                         n.delu_debounce = delu_ports::CommitDebounce::default();
                     }
                     _ => {
-                        let (at, failures) =
-                            super::dsync::retry_edit_at(&f, n.delu_failures, crate::time::now_ms());
+                        let (at, failures) = super::dsync::retry_edit_at(
+                            &f,
+                            n.delu_failures,
+                            crate::time::now_ms(),
+                            n.delu_away,
+                        );
                         n.delu_failures = failures;
                         match at {
                             Some(t) => n.delu_debounce.edited(t),

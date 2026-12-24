@@ -194,6 +194,9 @@ pub(crate) struct Native {
     pub(crate) delu_returned: Vec<delu_sync::client::RemovedDevice>,
     /// Consecutive failed rounds, for the retry backoff (reset on success).
     pub(crate) delu_failures: u32,
+    /// The window is not the one in front, so a failed round waits longer
+    /// before it is tried again (`dsync::retry_edit_at`).
+    pub(crate) delu_away: bool,
     /// Whether the phone's "Not syncing" strip is up (`notice`).
     pub(crate) delu_strip: notice::StripLatch,
     /// H2: the person confirmed this round's deletions are intended; taken

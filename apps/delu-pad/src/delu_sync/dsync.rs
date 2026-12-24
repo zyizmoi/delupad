@@ -1423,13 +1423,19 @@ pub(crate) fn failure_of_refusal(refusal: Option<&delu_sync::engine::Refusal>) -
 /// never re-arm. A 429 holds the count (the round made journal progress
 /// before the server said slow down) and retries at `Retry-After`, capped
 /// at 60 s (default 60 s when the server sent none). Everything else backs
-/// off exponentially from 120 s, capped at 30 minutes.
+/// off exponentially from 120 s: in front it stays at 2 minutes, so a server
+/// that is back is found soon; `away` it grows to 30 minutes. Zed's
+/// reconnect doubles to a fixed cap the same way (`zed:crates/client/src/client.rs`,
+/// `MAX_RECONNECTION_DELAY`, 30 s for its open socket); ours is longer because
+/// each try is a whole round.
 pub(crate) fn retry_edit_at(
     failure: &DeluFailure,
     failures_before: u32,
     now_ms: u64,
+    away: bool,
 ) -> (Option<u64>, u32) {
     const IDLE_MS: u64 = 120_000;
+    let cap_ms: u64 = if away { 1_800_000 } else { IDLE_MS };
     match failure {
         DeluFailure::Revoked
         | DeluFailure::VaultGone
@@ -1455,7 +1461,7 @@ pub(crate) fn retry_edit_at(
         _ => {
             let failures = failures_before.saturating_add(1);
             let shift = (failures - 1).min(4);
-            let delay_ms = (IDLE_MS << shift).min(1_800_000);
+            let delay_ms = (IDLE_MS << shift).min(cap_ms);
             (Some((now_ms + delay_ms).saturating_sub(IDLE_MS)), failures)
         }
     }
@@ -2577,6 +2583,7 @@ mod tests {
             },
             3,
             now,
+            true,
         );
         assert_eq!(n, 3, "429 holds the failure count");
         // The edit timestamp must make the debounce (last + 120 s) fire at
@@ -2588,6 +2595,7 @@ mod tests {
             },
             0,
             now,
+            true,
         );
         assert_eq!(n, 0);
         assert_eq!(at.unwrap() + 120_000, now + 60_000, "capped at 60 s");
@@ -2596,15 +2604,21 @@ mod tests {
             DeluFailure::VaultGone,
             DeluFailure::AlreadyActive,
         ] {
-            let (at, _) = retry_edit_at(&terminal, 2, now);
+            let (at, _) = retry_edit_at(&terminal, 2, now, true);
             assert_eq!(at, None, "{terminal:?} must not re-arm");
         }
-        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 0, now);
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 0, now, true);
         assert_eq!((at.unwrap() + 120_000, n), (now + 120_000, 1));
-        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 1, now);
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 1, now, true);
         assert_eq!((at.unwrap() + 120_000, n), (now + 240_000, 2));
-        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 9, now);
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 9, now, true);
         assert_eq!((at.unwrap() + 120_000, n), (now + 1_800_000, 10));
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 9, now, false);
+        assert_eq!(
+            (at.unwrap() + 120_000, n),
+            (now + 120_000, 10),
+            "in front, 2 minutes"
+        );
     }
 }
 
@@ -3346,7 +3360,7 @@ mod flow_tests {
         // A full server is tried again; an unknown device is not.
         let now = 1_000_000;
         assert!(
-            super::retry_edit_at(&DeluFailure::ServerFull, 0, now)
+            super::retry_edit_at(&DeluFailure::ServerFull, 0, now, true)
                 .0
                 .is_some()
         );
@@ -3372,7 +3386,7 @@ mod flow_tests {
         let refused = failure_of_engine(&delu_sync::engine::EngineError::RootRefused);
         assert_eq!(refused, DeluFailure::RootRefused);
         assert!(refused.needs_you());
-        assert_eq!(super::retry_edit_at(&refused, 0, now).0, None);
+        assert_eq!(super::retry_edit_at(&refused, 0, now, true).0, None);
         let garbled = failure_of_engine(&delu_sync::engine::EngineError::Client(
             delu_sync::client::ClientError::BadResponse,
         ));
@@ -3388,7 +3402,7 @@ mod flow_tests {
             DeluFailure::LeftOut,
             DeluFailure::NewSigner,
         ] {
-            assert_eq!(super::retry_edit_at(&stop, 0, now).0, None);
+            assert_eq!(super::retry_edit_at(&stop, 0, now, true).0, None);
         }
     }
 

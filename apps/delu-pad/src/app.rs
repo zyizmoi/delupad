@@ -1874,6 +1874,7 @@ impl Workspace {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 let _s = crate::devtools::span("activate");
+                this.sync.native.delu_away = !window.is_window_active();
                 if window.is_window_active() {
                     this.look_at_reminders(cx);
                     crate::settings::paper_refresh(cx);

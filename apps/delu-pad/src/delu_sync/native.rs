@@ -557,6 +557,12 @@ impl Workspace {
         self.sync.native.last_focus_ms = now_ms;
         // Focus return is a Delu Sync trigger (section 7.6): one look at the remote.
         if self.dsync_effective_root().is_some() && !self.sync.native.delu_running {
+            // After a failed round the debounce holds the retry's time, later
+            // than now, and an earlier time never replaces it: forget it, so
+            // coming back tries at once. A wait the server asked for stays.
+            if self.sync.native.delu_failed.is_some() {
+                self.sync.native.delu_debounce.committed();
+            }
             self.sync
                 .native
                 .delu_debounce
