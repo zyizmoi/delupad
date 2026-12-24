@@ -5,11 +5,11 @@
 //! the key only.
 
 use delu_crypt::{RecoveryKey, VaultId};
-use delu_sync::client::{Client, Recoverable, RecoverableDevice};
+use delu_sync::client::{Client, ClientError, Recoverable, RecoverableDevice};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
-use super::dsync::{DeluFailure, id_says, parse_vault_id, platform_random};
+use super::dsync::{DeluFailure, failure_of_client, id_says, parse_vault_id, platform_random};
 use super::dsync_ui::{dim, grace_from_now, ink, sheet_server_box};
 use super::invite_ui::{Doing, at_start, button_box, link, paste_box, paste_button, says};
 use super::prefs;
@@ -26,6 +26,12 @@ const TITLE: &str = "Open the synced copy with your key";
 const CHECKING_KEY: &str = "Checking your recovery key\u{2026}";
 /// Longer than a key is, however it is written: a paste around one.
 const MORE_THAN_A_KEY: usize = 40;
+
+/// Whether `error` says that the old copy a "Start over" left is not there.
+fn old_copy_is_gone(error: &ClientError, vault_id: VaultId) -> bool {
+    matches!(error, ClientError::Rejected { code, .. } if code == "vault_not_found")
+        && prefs::get().delu_old_copy == vault_id.to_string()
+}
 
 /// Puts one part of a paste into its box. A part that reads wrong empties it,
 /// so nothing older stands in for it; one that was not there leaves it.
@@ -106,7 +112,11 @@ fn page_on_screen(cx: &App, write: fn(&Page<'_>) -> String) -> String {
 impl Workspace {
     /// Whether this device still knows which server and library the key opens,
     /// for the library that is open: another one takes a page of its own.
-    fn dsync_recover_known(&self) -> bool {
+    fn dsync_recover_known(&self, cx: &App) -> bool {
+        // The sheet that deletes an old copy fills its ID in itself.
+        if cx.global::<SyncUi>().old_copy.is_some() {
+            return true;
+        }
         let p = prefs::get();
         !p.delu_vault_origin.trim().is_empty()
             && !p.delu_vault_id.trim().is_empty()
@@ -116,7 +126,8 @@ impl Workspace {
     }
 
     pub(super) fn dsync_recover_open(&mut self, cx: &mut Context<Self>) {
-        let known = self.dsync_recover_known();
+        cx.global_mut::<SyncUi>().old_copy = None;
+        let known = self.dsync_recover_known(cx);
         let ui = cx.global_mut::<SyncUi>();
         ui.sheet = DeluSheet::Recover;
         ui.recover_phase = RecoverPhase::Form;
@@ -147,15 +158,20 @@ impl Workspace {
         let ui = cx.global::<SyncUi>();
         let server = !prefs::get().delu_vault_origin.trim().is_empty()
             || !ui.delu_server_own.read(cx).text.trim().is_empty();
-        (self.dsync_recover_known() || ui.recover_by_hand || ui.recover_host.is_some())
+        (self.dsync_recover_known(cx) || ui.recover_by_hand || ui.recover_host.is_some())
             && server
             && parse_vault_id(&ui.delu_vault.read(cx).text).is_ok()
             && !ui.delu_recovery.read(cx).text.trim().is_empty()
     }
 
-    /// Something was typed or pasted in a box of this sheet.
+    /// Something was typed or pasted in a box of this sheet, or in the key box
+    /// of "Start over".
     pub(crate) fn dsync_recover_typed(&mut self, into: &Entity<TextField>, cx: &mut Context<Self>) {
         let ui = cx.global::<SyncUi>();
+        if ui.sheet == DeluSheet::StartOver && ui.start_over_by_key && *into == ui.delu_recovery {
+            self.dsync_start_over_date(cx);
+            return;
+        }
         if ui.sheet != DeluSheet::Recover || ui.recover_phase == RecoverPhase::Working {
             return;
         }
@@ -201,9 +217,10 @@ impl Workspace {
             return;
         };
         page_field.update(cx, |f, cx| f.set_text("", cx));
+        let ui_old_copy = cx.global::<SyncUi>().old_copy;
         let p = prefs::get();
         let bound = !p.delu_vault_origin.trim().is_empty();
-        let known = self.dsync_recover_known();
+        let known = self.dsync_recover_known(cx);
         // A device keeps its one server, and a library the one it syncs with:
         // a page for another says which it is for and where it does open.
         let other_server = pasted.server.as_ref().ok().and_then(|server| {
@@ -211,10 +228,11 @@ impl Workspace {
             (bound && Some(&name) != prefs::server_name(&p.delu_server_origin()).as_ref())
                 .then_some(name)
         });
+        let expected = ui_old_copy.or_else(|| parse_vault_id(&p.delu_vault_id).ok());
         let other_library = pasted
             .library
             .ok()
-            .filter(|id| known && parse_vault_id(&p.delu_vault_id).ok() != Some(*id));
+            .filter(|id| known && expected != Some(*id));
         let refused = match (other_server, other_library) {
             (Some(name), _) => Some(format!(
                 "That page is for {name}, and this device syncs with {}. Open it on a device that has not synced before.",
@@ -274,7 +292,7 @@ impl Workspace {
 
     /// Forgets the pasted page.
     fn dsync_recover_clear(&mut self, cx: &mut Context<Self>) {
-        let known = self.dsync_recover_known();
+        let known = self.dsync_recover_known(cx);
         let ui = cx.global::<SyncUi>();
         let mut fields = vec![ui.delu_recovery.clone(), ui.delu_page.clone()];
         if !known {
@@ -310,6 +328,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> SheetContent {
         match cx.global::<SyncUi>().recover_phase {
+            RecoverPhase::Form | RecoverPhase::Failed
+                if cx.global::<SyncUi>().old_copy.is_some() =>
+            {
+                self.dsync_old_copy_form(cx)
+            }
             RecoverPhase::Form | RecoverPhase::Failed => self.dsync_recover_form(window, cx),
             RecoverPhase::Choose => self.dsync_recover_choose(cx),
             RecoverPhase::Delete => self.dsync_recover_delete_step(cx),
@@ -343,6 +366,33 @@ impl Workspace {
         }
     }
 
+    /// The old copy a "Start over" left: its key, and Delete.
+    fn dsync_old_copy_form(&self, cx: &mut Context<Self>) -> SheetContent {
+        let ready = self.dsync_recover_ready(cx);
+        let ui = cx.global::<SyncUi>();
+        let help = ui.delu_error.clone().map(|why| alert(why.into(), None));
+        let body = vec![labelled(
+            box_label("Recovery key"),
+            sheet_box("delu-rec-key", &ui.delu_recovery),
+            help,
+        )];
+        SheetContent {
+            step: None,
+            pinned: None,
+            title: "Delete the old copy".into(),
+            description: Some("Type the old recovery key.".into()),
+            careful: true,
+            body,
+            action: Some(
+                Button::destructive("delu-rec-delete")
+                    .debug_name("delu-rec-delete")
+                    .label("Delete\u{2026}")
+                    .disabled(!ready || ui.busy)
+                    .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_delete_begin(cx))),
+            ),
+        }
+    }
+
     /// The delete, offered from the first step: it needs the address, the ID and
     /// the key, and reads nothing else.
     fn dsync_delete_offer(&self, ready: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -362,7 +412,7 @@ impl Workspace {
         let clear = crate::settings::button("delu-rec-clear", "Clear")
             .debug_name("delu-rec-clear")
             .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_clear(cx)));
-        let known = self.dsync_recover_known();
+        let known = self.dsync_recover_known(cx);
         let ui = cx.global::<SyncUi>();
         let by_hand = ui.recover_by_hand;
         let error = ui.delu_error.clone();
@@ -604,6 +654,13 @@ impl Workspace {
 
     /// Opens the synced copy far enough to list its devices. Changes nothing.
     pub(crate) fn dsync_recover_submit(&mut self, cx: &mut Context<Self>) {
+        // Opening the old copy would tie this library to it again.
+        if cx.global::<SyncUi>().old_copy.is_some() {
+            if self.dsync_recover_ready(cx) {
+                self.dsync_recover_delete_begin(cx);
+            }
+            return;
+        }
         if cx.global::<SyncUi>().busy
             || !self.dsync_recover_ready(cx)
             || !self.dsync_server_ready(cx)
@@ -780,7 +837,7 @@ impl Workspace {
                 client.recovery_delete_date(vault_id, &recovery_key).await
             })
             .await;
-            let _ = this.update(cx, |_w, cx| {
+            let _ = this.update(cx, |w, cx| {
                 let ui = cx.global_mut::<SyncUi>();
                 ui.busy = false;
                 // The sheet was closed while the server answered.
@@ -792,9 +849,15 @@ impl Workspace {
                         ui.delete_at = Some(at);
                         ui.recover_phase = RecoverPhase::Delete;
                     }
+                    Err(e) if old_copy_is_gone(&e, vault_id) => w.dsync_old_copy_gone(cx),
                     Err(e) => {
                         ui.recover_phase = RecoverPhase::Failed;
-                        ui.delu_error = Some(says(Doing::Recovering, &e));
+                        let wrong = failure_of_client(&e, true) == DeluFailure::WrongRecoveryKey;
+                        ui.delu_error = Some(if wrong && ui.old_copy.is_some() {
+                            "That is not the old recovery key.".to_owned()
+                        } else {
+                            says(Doing::Recovering, &e)
+                        });
                     }
                 }
                 cx.notify();
@@ -961,6 +1024,10 @@ impl Workspace {
                 Err(e) => {
                     let ui = cx.global_mut::<SyncUi>();
                     ui.busy = false;
+                    if old_copy_is_gone(&e, vault_id) {
+                        w.dsync_old_copy_gone(cx);
+                        return;
+                    }
                     ui.delu_error = Some(says(Doing::Recovering, &e));
                     cx.notify();
                 }
@@ -968,6 +1035,57 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// The server holds no old copy: that counts as deleted.
+    fn dsync_old_copy_gone(&mut self, cx: &mut Context<Self>) {
+        let _ = prefs::update(|q| q.delu_old_copy.clear());
+        self.dsync_close_sheet(cx);
+        self.show_toast("The old synced copy is already gone.", cx);
+    }
+
+    /// Asks the server what date a delete made now would have, once the key
+    /// typed for "Start over" reads. A wrong key is said on the press.
+    fn dsync_start_over_date(&mut self, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<SyncUi>();
+        ui.delete_at = None;
+        ui.delu_error = None;
+        let field = ui.delu_recovery.clone();
+        cx.notify();
+        let text = field.read(cx).text.clone();
+        let (Ok(vault_id), Ok(key)) = (
+            prefs::get().delu_vault_id.parse::<VaultId>(),
+            RecoveryKey::parse(&text),
+        ) else {
+            return;
+        };
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let config = self.dsync_config(None);
+        cx.spawn(async move |this, cx| {
+            let date = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                )?;
+                client.recovery_delete_date(vault_id, &key).await
+            })
+            .await;
+            let _ = this.update(cx, |_, cx| {
+                let ui = cx.global::<SyncUi>();
+                // Only for the key still in the box.
+                if ui.sheet != DeluSheet::StartOver || ui.delu_recovery.read(cx).text != text {
+                    return;
+                }
+                cx.global_mut::<SyncUi>().delete_at = date.ok();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn dsync_print_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {

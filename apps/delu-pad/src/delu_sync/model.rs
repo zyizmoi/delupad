@@ -334,9 +334,13 @@ pub(crate) fn opening_keeps_it(date: &str) -> String {
 }
 
 /// The sheet that makes a new copy and deletes the old one with its key.
-pub(crate) fn key_start_over_sentence(date: &str) -> String {
+pub(crate) fn key_start_over_sentence(date: Option<&str>) -> String {
+    let gone = date.map_or_else(
+        || "gone 7 days later".to_owned(),
+        |date| format!("gone on {date}"),
+    );
     format!(
-        "Makes a new synced copy from the notes on this device. The copy your other devices use is gone on {date}, and they must be added again."
+        "Makes a new synced copy from the notes on this device. The copy your other devices use is {gone}, and they must be added again."
     )
 }
 
@@ -475,7 +479,8 @@ mod tests {
         ] {
             assert!(said.contains(date) && said.contains("cancel"), "{said}");
         }
-        assert!(key_start_over_sentence(date).contains(date));
+        assert!(key_start_over_sentence(Some(date)).contains(date));
+        assert!(key_start_over_sentence(None).contains("7 days"));
         assert!(opening_keeps_it(date).contains(date));
         assert!(who_can_cancel(true).contains("recovery key"));
     }

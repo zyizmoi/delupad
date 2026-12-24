@@ -150,6 +150,8 @@ pub(crate) struct SyncUi {
     pub(crate) working_says: Option<&'static str>,
     /// The server's date for the delete the open sheet offers; `None` until it answers.
     pub(crate) delete_at: Option<i64>,
+    /// The old copy the open Recover sheet is there to delete, and nothing else.
+    pub(crate) old_copy: Option<delu_crypt::VaultId>,
     /// The open "Start over" deletes the old copy with the recovery key.
     pub(crate) start_over_by_key: bool,
     pub(crate) kept_recovery: bool,
@@ -405,6 +407,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         kept_copy: false,
         working_says: None,
         delete_at: None,
+        old_copy: None,
         start_over_by_key: false,
         kept_recovery: false,
         commit_tried: false,

@@ -697,22 +697,21 @@ impl Workspace {
                 ),
                 _ => None,
             };
+            let old_left = !p.delu_old_copy.is_empty();
+            if old_left {
+                let delete =
+                    crate::settings::button("delu-old-copy-delete", "Delete the old copy\u{2026}")
+                        .debug_name("delu-old-copy-delete")
+                        .on_click(cx.listener(|w, _, _, cx| w.dsync_old_copy_delete(cx)));
+                rows.push(buttons_row(
+                    "Start over did not finish. The old synced copy is still on the server."
+                        .to_owned(),
+                    None,
+                    vec![delete.into_any_element()],
+                ));
+            }
             let row = match &stop {
-                _ if !p.delu_old_copy.is_empty() => {
-                    let delete = crate::settings::button(
-                        "delu-old-copy-delete",
-                        "Delete the old copy\u{2026}",
-                    )
-                    .debug_name("delu-old-copy-delete")
-                    .on_click(cx.listener(|w, _, _, cx| w.dsync_old_copy_delete(cx)));
-                    buttons_row(
-                        "Start over did not finish. The old synced copy is still on the server."
-                            .to_owned(),
-                        None,
-                        vec![delete.into_any_element()],
-                    )
-                }
-                _ if !p.delu_starting_over.is_empty() => {
+                _ if !old_left && !p.delu_starting_over.is_empty() => {
                     let finish =
                         crate::settings::button("delu-start-over-finish", "Finish starting over")
                             .debug_name("delu-start-over-finish")
@@ -1187,9 +1186,13 @@ impl Workspace {
                 let busy = ui.busy;
                 let by_key = ui.start_over_by_key;
                 let mut body = if by_key {
-                    let date = super::model::day_of(grace_from_now(), crate::time::local_offset());
+                    // The server's date, once the typed key has been asked about.
+                    let date = ui
+                        .delete_at
+                        .map(|at| super::model::day_of(at, crate::time::local_offset()));
                     vec![
-                        ink(super::model::key_start_over_sentence(&date)).into_any_element(),
+                        ink(super::model::key_start_over_sentence(date.as_deref()))
+                            .into_any_element(),
                         labelled(
                             dim("Recovery key"),
                             sheet_box("delu-start-over-key", &ui.delu_recovery),
@@ -2145,16 +2148,22 @@ impl Workspace {
             return;
         };
         let session = prepared.session;
-        // "Turn on" may have got halfway: the server is asked to delete what it has.
         let made = std::mem::take(&mut cx.global_mut::<SyncUi>().commit_tried);
-        self.dsync_discard_prepared(session.vault_id, made.then_some(session.identity), cx);
         let ui = cx.global::<SyncUi>();
-        if ui.starting_over && ui.start_over_by_key {
-            // The new copy goes, so the old one is the copy again.
-            let _ = prefs::update(|q| {
-                q.delu_starting_over.clear();
-                q.delu_old_copy.clear();
-            });
+        let (starting_over, by_key) = (ui.starting_over, ui.start_over_by_key);
+        if starting_over && made {
+            // "Finish" was pressed, so the server may hold the new copy.
+            self.dsync_leave_start_over(session.vault_id, by_key, cx);
+        } else {
+            // "Turn on" may have got halfway: the server is asked to delete what it has.
+            self.dsync_discard_prepared(session.vault_id, made.then_some(session.identity), cx);
+            if starting_over && by_key {
+                // The new copy goes, so the old one is the copy again.
+                let _ = prefs::update(|q| {
+                    q.delu_starting_over.clear();
+                    q.delu_old_copy.clear();
+                });
+            }
         }
         let ui = cx.global_mut::<SyncUi>();
         ui.recovery_text.clear();
@@ -2163,6 +2172,45 @@ impl Workspace {
         ui.delu_error = None;
         ui.sheet = DeluSheet::None;
         cx.notify();
+    }
+
+    /// "Not now" after "Finish" of "Start over": a new copy the server made is
+    /// kept, with what is saved to carry on from. One it never made is
+    /// forgotten.
+    fn dsync_leave_start_over(&mut self, new_id: VaultId, by_key: bool, cx: &mut Context<Self>) {
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let config = self.dsync_config(None);
+        cx.spawn(async move |this, cx| {
+            let made = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                )?;
+                Ok::<_, delu_sync::client::ClientError>(
+                    client.finish_pending(new_id).await?.is_some(),
+                )
+            })
+            .await;
+            let _ = this.update(cx, |_, cx| {
+                // No answer: it may be there, so everything stays.
+                if matches!(made, Ok(false))
+                    && by_key
+                    && prefs::get().delu_starting_over == new_id.to_string()
+                {
+                    let _ = prefs::update(|q| {
+                        q.delu_starting_over.clear();
+                        q.delu_old_copy.clear();
+                    });
+                    cx.refresh_windows();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Forgets a vault that was prepared and not turned on. With `made`, the
@@ -2233,6 +2281,7 @@ impl Workspace {
         let ui = cx.global_mut::<SyncUi>();
         ui.sheet = DeluSheet::StartOver;
         ui.start_over_by_key = false;
+        ui.delete_at = None;
         ui.secret_wanted = false;
         ui.delu_error = None;
         cx.notify();
@@ -2293,8 +2342,10 @@ impl Workspace {
                     config.clone(),
                     &mut rng,
                 )?;
+                // One made just before a quit is not marked as made: the server
+                // says whether it is there.
                 if let Some(new) = began
-                    && client.load_session(new).await?.is_some()
+                    && client.finish_pending(new).await?.is_some()
                 {
                     return Ok(StartOver::Made(new));
                 }
@@ -4082,7 +4133,7 @@ impl Workspace {
                     &mut rng,
                 )?;
                 Ok::<_, delu_sync::client::ClientError>(
-                    client.load_session(new_id).await?.is_some(),
+                    client.finish_pending(new_id).await?.is_some(),
                 )
             })
             .await;
@@ -4118,10 +4169,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The Use key sheet, filled in with the old copy's ID.
+    /// The sheet that deletes the old copy with its key, and does nothing else.
     fn dsync_old_copy_sheet(&mut self, old_id: VaultId, cx: &mut Context<Self>) {
         self.dsync_recover_open(cx);
-        let library = cx.global::<SyncUi>().delu_vault.clone();
+        let ui = cx.global_mut::<SyncUi>();
+        ui.old_copy = Some(old_id);
+        let library = ui.delu_vault.clone();
         library.update(cx, |f, cx| f.set_text(&old_id.to_string(), cx));
     }
 

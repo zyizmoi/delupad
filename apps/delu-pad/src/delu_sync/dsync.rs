@@ -1696,6 +1696,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_delete_by_key = false;
     p.delu_newer_missing = false;
     p.delu_starting_over = String::new();
+    p.delu_old_copy = String::new();
     p.delu_vault_id = String::new();
     p.delu_root = String::new();
     p.delu_vault_origin = String::new();
