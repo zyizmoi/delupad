@@ -1176,6 +1176,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["devices"] if req.method == "POST" => {
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
+            no_recover_waiting(store, vault_id)?;
             let (record, _) = parse_enrol_body(&req.body, now_ms)?;
             let fingerprint = device_fingerprint_text(&record.ed_pub);
             place_for(store, vault_id, &record.fingerprint)?;
@@ -1227,6 +1228,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["pairings"] if req.method == "POST" => {
             let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
+            no_recover_waiting(store, vault_id)?;
             // Bound abandoned sessions (C02-01 review): sweep this vault's
             // expired rows first, then the creation rate class, then the
             // open-session cap — an enrolled device looping here gets 429,
@@ -1305,6 +1307,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         ["pairings", pairing_text, "approve"] if req.method == "POST" => {
             let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
             let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
+            no_recover_waiting(store, vault_id)?;
             pairing_approve(store, req, vault_id, pairing_id, &auth, now_ms)
         }
         ["blobs", blob_text] if req.method == "PUT" => {
@@ -1564,9 +1567,27 @@ fn recovery_signature(text: &str) -> ApiResult<[u8; 64]> {
         .map_err(|_| bad_signature())
 }
 
+fn recover_waiting() -> ApiError {
+    ApiError::new(
+        409,
+        "recover_waiting",
+        "The recovery key was used and the library key is not changed yet.",
+    )
+}
+
+/// Nobody is added while a Recover waits for its key change: the change goes to
+/// the devices chosen at Recover and to no other.
+fn no_recover_waiting<S: Store>(store: &S, vault_id: VaultId) -> ApiResult<()> {
+    match store.recovering(&vault_id) {
+        Some(_) => Err(recover_waiting()),
+        None => Ok(()),
+    }
+}
+
 /// Recovering (§7.2): in one request, every device not named goes, with every
 /// open invite and held-back root, a deletion under way is taken back and this
-/// device is added. Nothing an added device did can refuse it: it is not
+/// device is added, which the library then waits on to change its key. A later
+/// recovery takes the wait over. Nothing an added device did can refuse it: it is not
 /// weighed for room, and it takes no place from the limit of devices. The same
 /// device may send it again.
 fn recover<S: Store>(
@@ -1635,9 +1656,13 @@ fn recover<S: Store>(
     store
         .set_vault_state(&vault_id, VaultState::Active)
         .map_err(|_| internal())?;
-    if store.device(&vault_id, &device.fingerprint).is_none() {
+    let recovered = device.fingerprint;
+    if store.device(&vault_id, &recovered).is_none() {
         store.add_device(&vault_id, device).map_err(enrol_error)?;
     }
+    store
+        .set_recovering(&vault_id, Some(&recovered))
+        .map_err(|_| internal())?;
     Ok(Response::json(
         201,
         serde_json::json!({
@@ -1919,13 +1944,19 @@ fn start_epoch<S: Store>(
     auth: &Authed,
 ) -> ApiResult<Response> {
     let parsed: EpochBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    // Only the device that recovered changes the key it waits for.
+    if store
+        .recovering(&vault_id)
+        .is_some_and(|device| device != auth.record.fingerprint)
+    {
+        return Err(recover_waiting());
+    }
     if store.epoch(&vault_id).checked_add(1) != Some(parsed.epoch) {
         return Err(stale_epoch());
     }
     let record = b64_decode(&parsed.record)?;
     if record.is_empty()
         || record.len() > MAX_KEY_RECORD_LEN
-        || parsed.remove.is_empty()
         || parsed.remove.len() > MAX_REMOVED_AT_ONCE
     {
         return Err(bad_request());
@@ -1990,6 +2021,10 @@ fn start_epoch<S: Store>(
         .map_err(|_| internal())?;
     store
         .add_key_record(&vault_id, parsed.epoch, record)
+        .map_err(|_| internal())?;
+    // Whoever got this far was the one waited on, if anybody was.
+    store
+        .set_recovering(&vault_id, None)
         .map_err(|_| internal())?;
     Ok(Response::json(
         201,

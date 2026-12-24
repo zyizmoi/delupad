@@ -14,8 +14,8 @@ use delu_crypt::{
 };
 use delu_ports::{RandomSource, SequenceRandomSource};
 use delu_sync_server::{
-    CreationGate, DeviceRecord, Limits, MemoryStore, PairingState, Request, Response, ServerConfig,
-    Store, handle,
+    CreationGate, DeviceRecord, Limits, MemoryStore, PairingRecord, PairingState, Request,
+    Response, ServerConfig, Store, handle,
 };
 use ed25519_dalek::SigningKey;
 
@@ -1747,6 +1747,144 @@ fn vault_of<S: TestServer>(h: &mut Harness<S>, first: &mut Client, others: &[&Cl
     }
 }
 
+/// The body of the key change that follows a Recover: nobody is removed, and
+/// `keep` gets the new key.
+fn change_body(keep: &[&Client], root: BlobId) -> Vec<u8> {
+    epoch_request(2, &[], &named(keep), u64::MAX, &[2; 40], root)
+}
+
+fn enrol_status<S: TestServer>(
+    h: &mut Harness<S>,
+    admin: &mut Client,
+    device: &Client,
+) -> (u16, String) {
+    status_and_code(&enrol_answer(h, admin, device))
+}
+
+fn invite_status<S: TestServer>(h: &mut Harness<S>, client: &mut Client) -> (u16, String) {
+    let req = client.signed_at("POST", &h.vpath("/pairings"), b"{}", h.now_ms);
+    status_and_code(&h.call(&req))
+}
+
+/// From a Recover to the key change that follows it, nobody is added and no
+/// other device removes: what was chosen at Recover still stands when the key
+/// is made.
+fn no_device_is_added_or_removed_while_a_recover_waits_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let mut new = Client::new(3);
+    let request = recover_request(&mut h, &new, &[&b]);
+    assert_eq!(h.call(&request).status, 201);
+    let waiting = (409, "recover_waiting".to_owned());
+
+    for who in [&mut b, &mut new] {
+        assert_eq!(enrol_status(&mut h, who, &Client::new(4)), waiting);
+        assert_eq!(invite_status(&mut h, who), waiting);
+    }
+    // The recovery deleted every invite and none can be opened, so one put in
+    // the store stands for a session that was there all the same.
+    let session = PairingId::from_bytes([6; 16]);
+    let expires_at_ms = h.now_ms + 60_000;
+    h.peek(move |store, vault_id| {
+        store
+            .put_pairing(PairingRecord {
+                vault_id,
+                pairing_id: session,
+                expires_at_ms,
+                join_sealed: Some(vec![1]),
+                wrap_sealed: None,
+                hello: None,
+                pake_msg_a: None,
+                state: PairingState::Joined,
+            })
+            .unwrap();
+    });
+    let path = h.vpath(&format!("/pairings/{session}/approve"));
+    let req = b.signed_at("POST", &path, b"{}", h.now_ms);
+    assert_eq!(status_and_code(&h.call(&req)), waiting);
+    // Another device removes nobody, and changes no key.
+    let root = h.hold_root(&mut b, 200, 2);
+    for body in [epoch_body(2, &[&new], root), change_body(&[&b, &new], root)] {
+        assert_eq!(remove(&mut h, &mut b, &body), waiting);
+    }
+    assert_eq!(device_count(&mut h), 2);
+    assert_eq!(h.peek(|store, vault| store.epoch(&vault)), 1);
+
+    let root = h.hold_root(&mut new, 201, 2);
+    let change = change_body(&[&b, &new], root);
+    assert_eq!(remove(&mut h, &mut new, &change).0, 201);
+    assert_eq!(enrol_status(&mut h, &mut b, &Client::new(4)).0, 201);
+    assert_eq!(invite_status(&mut h, &mut b).0, 201);
+}
+
+/// The key is used on a second device while the first still waits: the second
+/// waits now, and the first can no longer change the key.
+fn a_later_recover_takes_over_the_wait_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let mut first = Client::new(3);
+    let mut second = Client::new(4);
+    let request = recover_request(&mut h, &first, &[&b]);
+    assert_eq!(h.call(&request).status, 201);
+    let request = recover_request(&mut h, &second, &[&b, &first]);
+    assert_eq!(h.call(&request).status, 201);
+
+    let root = h.hold_root(&mut first, 200, 2);
+    let change = change_body(&[&b, &first], root);
+    assert_eq!(
+        remove(&mut h, &mut first, &change),
+        (409, "recover_waiting".to_owned())
+    );
+    assert_eq!(h.changes(&mut second, "since=0").status, 200);
+    assert_eq!(device_count(&mut h), 3);
+
+    let root = h.hold_root(&mut second, 201, 2);
+    let change = change_body(&[&b, &first, &second], root);
+    assert_eq!(remove(&mut h, &mut second, &change).0, 201);
+}
+
+/// Deleting and keeping the copy stand beside the wait, for a device and for
+/// the recovery key.
+fn a_delete_is_not_held_by_a_waiting_recover_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let new = Client::new(3);
+    let request = recover_request(&mut h, &new, &[&b]);
+    assert_eq!(h.call(&request).status, 201);
+
+    assert_eq!(delete(&mut h, &mut b).status, 200);
+    assert_eq!(cancel(&mut h, &mut b).0, 200);
+    assert_eq!(key_delete(&mut h).status, 200);
+}
+
+/// A key change may remove nobody: after a Recover that kept every device the
+/// key changes all the same.
+fn a_key_change_that_removes_nobody_is_taken_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let root = h.hold_root(&mut a, 200, 2);
+    let req = a.signed_at(
+        "POST",
+        &h.vpath("/epochs"),
+        &change_body(&[&a, &b], root),
+        h.now_ms,
+    );
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    assert_eq!(json(&resp)["removed"], serde_json::json!([]));
+    for client in [&mut a, &mut b] {
+        assert_eq!(json(&h.changes(client, "since=0"))["epoch"], 2);
+    }
+}
+
 /// What `POST …/epochs` answers: the status and the error code.
 fn remove<S: TestServer>(h: &mut Harness<S>, client: &mut Client, body: &[u8]) -> (u16, String) {
     let req = client.signed_at("POST", &h.vpath("/epochs"), body, h.now_ms);
@@ -1949,12 +2087,11 @@ fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
     );
 
     let path = h.vpath("/epochs");
-    let refused: [(Vec<u8>, u16, &str); 3] = [
+    let refused: [(Vec<u8>, u16, &str); 2] = [
         // Not the next epoch.
         (epoch_body(3, &[&b], no_root()), 409, "stale_epoch"),
-        // Removing itself, or nobody.
+        // Removing itself.
         (epoch_body(2, &[&a], no_root()), 409, "self_remove"),
-        (epoch_body(2, &[], no_root()), 400, "bad_request"),
     ];
     for (body, status, code) in refused {
         let req = a.signed_at("POST", &path, &body, h.now_ms);
@@ -3412,6 +3549,10 @@ macro_rules! conformance {
 }
 
 conformance! {
+    no_device_is_added_or_removed_while_a_recover_waits: no_device_is_added_or_removed_while_a_recover_waits_impl,
+    a_later_recover_takes_over_the_wait: a_later_recover_takes_over_the_wait_impl,
+    a_delete_is_not_held_by_a_waiting_recover: a_delete_is_not_held_by_a_waiting_recover_impl,
+    a_key_change_that_removes_nobody_is_taken: a_key_change_that_removes_nobody_is_taken_impl,
     create_vault_gate_and_duplicate: create_vault_gate_and_duplicate_impl,
     create_vault_bad_signature_writes_nothing: create_vault_bad_signature_writes_nothing_impl,
     put_get_roundtrip_and_feed: put_get_roundtrip_and_feed_impl,

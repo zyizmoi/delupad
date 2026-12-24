@@ -307,6 +307,20 @@ pub trait Store {
     /// Whether this fingerprint was revoked from this vault.
     fn is_revoked(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> bool;
 
+    /// The device that used the recovery key and has not changed the library
+    /// key since. While there is one, no device is added and no other device
+    /// removes (§7.2).
+    fn recovering(&self, vault_id: &VaultId) -> Option<[u8; 16]>;
+    /// Sets or clears the device [`Store::recovering`] names.
+    ///
+    /// # Errors
+    /// [`StoreError`] on a storage failure.
+    fn set_recovering(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: Option<&[u8; 16]>,
+    ) -> Result<(), StoreError>;
+
     /// The current key epoch: 1, plus one for every key record.
     fn epoch(&self, vault_id: &VaultId) -> u16;
     /// The key records that start epochs after `since`, oldest first, as
@@ -501,6 +515,7 @@ pub struct MemoryStore {
     vaults: HashMap<VaultId, VaultRecord>,
     devices: HashMap<(VaultId, [u8; 16]), DeviceRecord>,
     revoked: HashSet<(VaultId, [u8; 16])>,
+    recovering: HashMap<VaultId, [u8; 16]>,
     /// The record of epoch `n` at index `n - 2`.
     key_records: HashMap<VaultId, Vec<Vec<u8>>>,
     blobs: HashMap<(VaultId, BlobId), BlobRecord>,
@@ -577,6 +592,7 @@ impl Store for MemoryStore {
         self.vaults.remove(vault_id);
         self.devices.retain(|(v, _), _| v != vault_id);
         self.revoked.retain(|(v, _)| v != vault_id);
+        self.recovering.remove(vault_id);
         self.key_records.remove(vault_id);
         self.blobs.retain(|(v, _), _| v != vault_id);
         self.last_seq.remove(vault_id);
@@ -631,6 +647,22 @@ impl Store for MemoryStore {
 
     fn is_revoked(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> bool {
         self.revoked.contains(&(*vault_id, *fingerprint))
+    }
+
+    fn recovering(&self, vault_id: &VaultId) -> Option<[u8; 16]> {
+        self.recovering.get(vault_id).copied()
+    }
+
+    fn set_recovering(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: Option<&[u8; 16]>,
+    ) -> Result<(), StoreError> {
+        match fingerprint {
+            Some(fingerprint) => self.recovering.insert(*vault_id, *fingerprint),
+            None => self.recovering.remove(vault_id),
+        };
+        Ok(())
     }
 
     fn epoch(&self, vault_id: &VaultId) -> u16 {

@@ -818,6 +818,35 @@ const device2 = new Client();
   const poll = () => call("GET", feed, { headers: recoveryDevice.signed("GET", feed, Buffer.alloc(0)) });
   const polled = await poll();
   check("recovered device syncs 200", polled.status === 200, JSON.stringify(polled.status));
+  // Until the key is changed nobody is added; the change may remove nobody.
+  const send = (method, suffix, body) => {
+    const path = `/v1/vaults/${vault3}${suffix}`;
+    return call(method, path, { headers: recoveryDevice.signed(method, path, body), body });
+  };
+  const early = await send("POST", "/pairings", Buffer.from("{}"));
+  check("a recover waiting opens no invite", early.status === 409 && code(early) === "recover_waiting", JSON.stringify(early.json));
+  const rootId = encode128(randomBytes(16));
+  const rootBytes = Buffer.alloc(64);
+  rootBytes.set([1, 5, 0, 2]);
+  const root = await send("PUT", `/blobs/${rootId}`, rootBytes);
+  check("the root of the change is taken", root.status === 201, `${root.status} ${code(root)}`);
+  const change = await send(
+    "POST",
+    "/epochs",
+    Buffer.from(
+      JSON.stringify({
+        epoch: 2,
+        remove: [],
+        keep: [recoveryDevice.fingerprint],
+        after: Number.MAX_SAFE_INTEGER,
+        record: b64url(randomBytes(64)),
+        root: rootId,
+      }),
+    ),
+  );
+  check("a change that removes nobody is taken", change.status === 201, JSON.stringify(change.json));
+  const after = await send("POST", "/pairings", Buffer.from("{}"));
+  check("the change ends the wait", after.status === 201, JSON.stringify(after.json));
   const byKey = await keyDelete(vault3, vault3Bytes, recoveryKey.privateKey);
   check("the key deletes 200", byKey.status === 200 && byKey.json?.by_key === true, JSON.stringify(byKey.json));
   const during = await poll();

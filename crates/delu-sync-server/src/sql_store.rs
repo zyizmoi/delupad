@@ -134,6 +134,10 @@ const KEY_RECORDS_TABLE: &str = "CREATE TABLE IF NOT EXISTS key_records (vault_i
 
 const RECOVERY_KEYS_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovery_keys (vault_id TEXT PRIMARY KEY, recovery_pub BLOB NOT NULL) WITHOUT ROWID";
 
+/// The device whose Recover has not been followed by a key change yet; no row
+/// when none is. Its own table, so that a store already there gets it.
+const RECOVERING_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovering (vault_id TEXT PRIMARY KEY, fingerprint BLOB NOT NULL) WITHOUT ROWID";
+
 /// A blob's bytes in pieces. A table with rowids, as SQLite advises for
 /// rows this large (<https://sqlite.org/withoutrowid.html>).
 const PARTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS blob_parts (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (vault_id, blob_id, part))";
@@ -147,6 +151,7 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS revoked (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
     KEY_RECORDS_TABLE,
     RECOVERY_KEYS_TABLE,
+    RECOVERING_TABLE,
     ROOTS_TABLE,
     PARTS_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
@@ -236,6 +241,7 @@ impl<E: SqlExec> SqlStore<E> {
             [
                 KEY_RECORDS_TABLE,
                 RECOVERY_KEYS_TABLE,
+                RECOVERING_TABLE,
                 ROOTS_TABLE,
                 PARTS_TABLE,
             ]
@@ -628,6 +634,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
         for table in [
             "vaults",
             "recovery_keys",
+            "recovering",
             "devices",
             "revoked",
             "key_records",
@@ -725,6 +732,36 @@ impl<E: SqlExec> Store for SqlStore<E> {
             vec![text(&vault_id.to_string()), blob(fingerprint)],
         )
         .is_some()
+    }
+
+    fn recovering(&self, vault_id: &VaultId) -> Option<[u8; 16]> {
+        if !self.schema_ready.get() {
+            return None;
+        }
+        let row = self.one(
+            "SELECT fingerprint FROM recovering WHERE vault_id = ?",
+            vec![text(&vault_id.to_string())],
+        )?;
+        <[u8; 16]>::try_from(as_bytes(col(&row, 0)?)?.as_slice()).ok()
+    }
+
+    fn set_recovering(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: Option<&[u8; 16]>,
+    ) -> Result<(), StoreError> {
+        let vault = vault_id.to_string();
+        match fingerprint {
+            Some(fingerprint) => self.run(
+                "INSERT OR REPLACE INTO recovering (vault_id, fingerprint) VALUES (?, ?)",
+                vec![text(&vault), blob(fingerprint)],
+            )?,
+            None => self.run(
+                "DELETE FROM recovering WHERE vault_id = ?",
+                vec![text(&vault)],
+            )?,
+        };
+        Ok(())
     }
 
     fn epoch(&self, vault_id: &VaultId) -> u16 {
