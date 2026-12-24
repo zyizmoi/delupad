@@ -905,3 +905,34 @@ fn the_same_merge_gives_the_same_bytes_every_time() {
         assert_eq!(merge_markdown(base, ours, theirs, NAMES).text, first);
     }
 }
+
+#[test]
+fn a_paragraph_deleted_beside_a_new_sentence_is_not_part_of_it() {
+    let clean = |base: &[&str], ours: &[&str], theirs: &[&str], want: &[&str]| {
+        let (base, ours, theirs) = (paragraphs(base), paragraphs(ours), paragraphs(theirs));
+        assert_eq!(
+            merge_markdown(&base, &ours, &theirs, NAMES).text,
+            paragraphs(want)
+        );
+        assert_eq!(
+            merge_markdown(&base, &theirs, &ours, ("phone", "laptop")).text,
+            paragraphs(want)
+        );
+    };
+    let base = ["Buy the paint.", "Call Bo."];
+    let ours = ["Buy the paint. Get white."];
+    clean(&base, &ours, &["Buy the paint."], &ours);
+    clean(
+        &base,
+        &ours,
+        &["Buy the paint.", "Feed the cat.", "Call Bo."],
+        &["Buy the paint. Get white.", "Feed the cat."],
+    );
+    // The same with the deleted paragraph above.
+    clean(
+        &["Call Bo.", "Buy the paint."],
+        &["Get white. Buy the paint."],
+        &["Buy the paint."],
+        &["Get white. Buy the paint."],
+    );
+}

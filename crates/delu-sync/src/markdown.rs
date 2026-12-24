@@ -1063,7 +1063,8 @@ type Change = (Range<usize>, Range<usize>);
 /// any, are part of it, and whether any sentence asks for one. Where sentences
 /// of the base are gone from the change, side units beside it stand in their
 /// place: they are those sentences rewritten, not new text. Where the change
-/// has new sentences, base units beside it were run into it.
+/// has new sentences, base units beside it were run into it, if it holds their
+/// words; otherwise they were only deleted.
 fn beside(
     base: &[&str],
     side: &[&str],
@@ -1083,7 +1084,21 @@ fn beside(
     };
     if !base_free.is_empty() {
         let new = sentences_gone(own_side, own_base, after);
-        ((taken(base, base_free, new), 0), new > 0)
+        let n = taken(base, base_free, new);
+        let free = base.get(base_free.clone()).unwrap_or_default();
+        let near = if after {
+            free.get(..n)
+        } else {
+            free.get(free.len().saturating_sub(n)..)
+        };
+        // Run in, not deleted: the change now holds at least half its words.
+        let held = own_side.join("\n");
+        let held = word_set(&held);
+        let run_in = near.unwrap_or_default().iter().all(|unit| {
+            let words = word_set(unit);
+            shared(&words, &held) * 2 >= words.len()
+        });
+        ((if run_in { n } else { 0 }, 0), new > 0 && run_in)
     } else if !side_free.is_empty() {
         let gone = sentences_gone(own_base, own_side, after);
         ((0, taken(side, side_free, gone)), gone > 0)
