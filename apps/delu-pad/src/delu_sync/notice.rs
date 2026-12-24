@@ -201,7 +201,7 @@ impl Workspace {
     /// The status bar's words, pressable.
     pub(crate) fn dsync_status_sign(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let why = self.dsync_needs_you()?;
-        let reason = why.sentence(&prefs::get().delu_host());
+        let reason = super::not_syncing::said(&why, &self.sync.native.delu_returned);
         let ink = delu::color(Token::Ink);
         let sign = div()
             .id("sync-sign")
