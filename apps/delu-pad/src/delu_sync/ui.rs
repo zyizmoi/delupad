@@ -136,6 +136,12 @@ pub(crate) struct SyncUi {
     pub(crate) found: Option<delu_sync::client::Recoverable>,
     /// The fingerprints ticked to stay through Recover.
     pub(crate) keep: std::collections::BTreeSet<String>,
+    /// The key cancelled a delete on the open sheet: choosing devices is now its own step.
+    pub(crate) kept_copy: bool,
+    /// What the Use key sheet says while it waits, where it is not opening the copy.
+    pub(crate) working_says: Option<&'static str>,
+    /// The server's date for the delete the open sheet offers; `None` until it answers.
+    pub(crate) delete_at: Option<i64>,
     /// The open "Start over" deletes the old copy with the recovery key.
     pub(crate) start_over_by_key: bool,
     pub(crate) kept_recovery: bool,
@@ -369,6 +375,9 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         recover_phase: RecoverPhase::Form,
         found: None,
         keep: std::collections::BTreeSet::new(),
+        kept_copy: false,
+        working_says: None,
+        delete_at: None,
         start_over_by_key: false,
         kept_recovery: false,
         commit_tried: false,

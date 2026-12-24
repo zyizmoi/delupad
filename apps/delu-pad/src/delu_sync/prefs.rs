@@ -118,6 +118,11 @@ pub(crate) struct SyncPrefs {
     pub(crate) delu_deleting: bool,
     /// When that delete purges the copy, Unix milliseconds (0: not known).
     pub(crate) delu_delete_at: i64,
+    /// That delete was asked for with the recovery key: only the key cancels it.
+    pub(crate) delu_delete_by_key: bool,
+    /// "Start over" with the recovery key has not deleted the old synced copy yet: its id
+    /// (empty: nothing waits). Kept so that a quit halfway is said at the next start.
+    pub(crate) delu_old_copy: String,
     /// The bound library was recovered only up to a record that does not open.
     pub(crate) delu_newer_missing: bool,
     /// A join (1) or recovery (2) bound the vault and the person has not yet said yes to its
@@ -166,6 +171,8 @@ impl SyncPrefs {
             delu_last_sync_secs: 0,
             delu_deleting: false,
             delu_delete_at: 0,
+            delu_delete_by_key: false,
+            delu_old_copy: String::new(),
             delu_newer_missing: false,
             delu_consent_pending: 0,
             delu_starting_over: String::new(),

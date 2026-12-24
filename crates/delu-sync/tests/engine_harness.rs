@@ -79,6 +79,12 @@ struct FakeServer {
     refuse_removals: bool,
     /// Recover (`POST /devices/recovery`) fails while set.
     refuse_recovery: bool,
+    /// The next recovery is carried out and its reply never arrives.
+    lose_recovery_reply: bool,
+    /// A dishonest server: this device is left out of the device listing.
+    hidden_device: Option<String>,
+    /// A dishonest server: this device is listed, enrolled or not.
+    extra_device: Option<String>,
     /// A dishonest server: these are shown as the key records, whatever the
     /// store holds.
     shown_records: Option<Vec<Vec<u8>>>,
@@ -440,6 +446,12 @@ impl HttpClient for FakeHttp {
             if method_is_removal && std::mem::take(&mut guard.lose_removal_reply) {
                 return Err(PortError::Io("the reply was lost".into()));
             }
+            if path.ends_with("/devices/recovery") && std::mem::take(&mut guard.lose_recovery_reply)
+            {
+                // A later challenge is another one: it is the server's time.
+                *guard.now.lock().unwrap() += 1;
+                return Err(PortError::Io("the reply was lost".into()));
+            }
             let mut body = response.body;
             let FakeServer { store, views, .. } = &mut *guard;
             if response.status == 200
@@ -471,6 +483,19 @@ impl HttpClient for FakeHttp {
                     .filter(|row| row["fingerprint"] == device.as_str())
                 {
                     row["x25519_pub"] = b64(lie).into();
+                }
+                body = reply.to_string().into_bytes();
+            }
+            if method_is_listing
+                && (guard.hidden_device.is_some() || guard.extra_device.is_some())
+                && let Ok(mut reply) = serde_json::from_slice::<serde_json::Value>(&body)
+                && let Some(rows) = reply["devices"].as_array_mut()
+            {
+                if let Some(device) = &guard.hidden_device {
+                    rows.retain(|row| row["fingerprint"] != device.as_str());
+                }
+                if let Some(device) = &guard.extra_device {
+                    rows.push(serde_json::json!({ "fingerprint": device }));
                 }
                 body = reply.to_string().into_bytes();
             }
@@ -535,6 +560,9 @@ impl Harness {
             refuse_manifests: None,
             refuse_removals: false,
             refuse_recovery: false,
+            lose_recovery_reply: false,
+            hidden_device: None,
+            extra_device: None,
             shown_records: None,
             summaries: 0,
             broken: Vec::new(),

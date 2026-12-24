@@ -78,16 +78,17 @@ On the paid plan there is no daily stop, and the owner pays for the flood.
 
 ### Rule 1. The recovery key acts by itself
 
-The key's signing half is already on the server (`enrol_pub`, set when the library is made; no route changes it). Two requests use it, each signed over a fresh challenge under its own label:
+The key's signing half is already on the server (`enrol_pub`, set when the library is made; no route changes it). Three requests use it, each signed over a fresh challenge under its own label:
 
 - **Delete with the key** (`POST …/recovery-delete`). Starts the 7 days, as an ordinary delete does, whatever a device did before: no room, no limit shared with devices, no 410. **Only the recovery key cancels it**, by Recover; a device that asks is told so (`409 key_delete`). It writes a used challenge and the state, which fit in the last 20 MB that no device's call can fill. If the storage refuses, the answer is an error and never "deleted".
+- **Keep** (`POST …/recovery-cancel`). Cancels a running delete, the key's or an ordinary one, and does nothing else, so taking a delete back signs nobody out.
 - **Recover** (`POST …/devices/recovery`). It carries the list of devices that stay, inside what the key signs. In one transaction it removes every device not named, every invite, approved ones too, and every held-back root, adds this device, which always stays, and makes the library active again if a delete was under way. A second request for the same device, over a new challenge, answers the same. This is rule 2's "every device that does not stay goes", and one piece of code on the server does both.
 
 A key delete **takes over** an ordinary delete that is running and **keeps its date**: the copy is never kept longer than a person was already told, and a thief gains nothing by the time left, as no device reads or writes during a delete. Sent again, it keeps its own date.
 
 **While a delete is running** devices get `410` on everything, with the purge date and whether the key asked for it, as during an ordinary delete. The key gains nothing for a thief, so what it reaches stays open: the slot, the challenge, Recover, the key delete, and reads signed by the key itself (the device list, the key records, the changes and the pieces). The key writes nothing by those reads.
 
-With nothing kept, this device is alone, so nobody can race it. After its first round it starts a new history with a new key, as any removal does; until then it remembers whom it signed out, so a lost reply loses nothing. A thief that was kept stays an added device and gets the new key with the others: that is the price of the choice.
+With nothing kept, this device is alone, so nobody can race it. After its first round it starts a new history with a new key, as any removal does; until then it remembers which devices were kept, once the server has accepted, and gives the key to those only, so a lost reply loses nothing and a device the server hid gets nothing. A thief that was kept stays an added device and gets the new key with the others: that is the price of the choice.
 
 Two things must not stand in front of these routes:
 
@@ -181,7 +182,7 @@ Every added device shows the date while a delete runs: with **Cancel deletion** 
 1. Settings › Sync › Devices › the stolen one › **Remove**. "It can no longer sync or read anything new. It keeps what it already has."
 2. Only if that fails (the server is full, say), or this device was removed: the same place offers **Use recovery key…**. It makes a new synced copy from the notes on this device and deletes the old one with the key: **gone after 7 days**, and only the old recovery key can cancel that. "Your other devices must be added again. You get a new recovery key."
 
-If the synced copy is being deleted and the person has the key, Use key cancels the delete.
+If the synced copy is being deleted and the person has the key, **Use key** says so and offers **Keep the synced copy**, which signs nobody out. Choosing devices is a step of its own after it. The stopped row of a key delete has **Use recovery key…**.
 
 If the recovery key was saved on the stolen device, go straight to step 2. The Remove sheet says so and has the button.
 
@@ -189,9 +190,9 @@ If the recovery key was saved on the stolen device, go straight to step 2. The R
 
 1. On a new device: Settings › Sync › **Use key**. Type the server address, the Library ID and the recovery key.
 2. **Keep these devices**: the devices added now, with nothing ticked, each with when it was added. Names come from the device lists; a device no list names is shown as unknown. Every device left unticked is signed out, the stolen one too. A device the new key cannot be given to cannot be ticked. If the list cannot be read, all go, and it says so.
-3. **Recover** brings the library back. While a delete runs the sheet says "This synced copy is being deleted, gone on <date>. Opening it with your key keeps it."
+3. **Recover** brings the library back. While a delete runs the sheet first says "This synced copy is being deleted, gone on <date>. Opening it with your key keeps it." and offers **Keep the synced copy**.
 
-The same sheet has, not as its main button, **Delete the synced copy**: it confirms with the date and says the notes on your devices stay.
+The same sheet has, on its first step and not as its main button, **Delete the synced copy**. It needs only the address, the Library ID and the key, and reads no list: it confirms with the date and says the notes on your devices stay.
 
 **If newer changes could not be opened:** "Newer changes may be missing. Start over to make a new synced copy from these notes." This device sends nothing.
 

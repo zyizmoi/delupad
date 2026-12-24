@@ -3501,9 +3501,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     /// Makes the new key that [`Client::recover`] leaves to be made: the
-    /// devices it signed out still hold the old one. Call it after a round, as
-    /// the removal needs this device listed; safe to call again. Does nothing
-    /// when there is none to make, or nothing may be sent.
+    /// devices it signed out still hold the old one. It goes to this device,
+    /// those the person kept and those approved here since, and to no other,
+    /// whatever the server lists now. Call it after a round, as the removal
+    /// needs this device listed; safe to call again. Does nothing when there is
+    /// none to make, or nothing may be sent.
     ///
     /// # Errors
     /// As [`Self::remove_devices`].
@@ -3512,20 +3514,38 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             return Ok(());
         }
         let vault_id = self.session.vault_id;
-        let gone = self.client()?.pending_new_key(vault_id).await?;
-        if gone.is_empty() {
+        let Some(kept) = self.client()?.kept_after_recovery(vault_id).await? else {
             return Ok(());
-        }
+        };
+        let listed = self.load_state().await?.roster;
+        let known = self.list_to_publish(&listed).await?;
+        let server = self.server_devices().await?;
+        let own = device_fingerprint_text(&self.session.identity.ed_pub());
+        // The session's own list is this device and those it approved.
+        let stays = |device: &str| {
+            device == own
+                || kept.contains(device)
+                || self.session.roster.iter().any(|r| r.fingerprint == device)
+        };
+        // Whoever holds the old key: on the server still, or in a list.
+        let gone: BTreeSet<&str> = server
+            .iter()
+            .map(String::as_str)
+            .chain(known.iter().map(|entry| entry.fingerprint.as_str()))
+            .filter(|device| !stays(device))
+            .collect();
         let gone: Vec<RemovedDevice> = gone
             .into_iter()
             .map(|fingerprint| RemovedDevice {
-                fingerprint,
+                fingerprint: fingerprint.to_owned(),
                 name: String::new(),
             })
             .collect();
-        self.remove_devices(&gone).await?;
+        if !gone.is_empty() {
+            self.remove_devices(&gone).await?;
+        }
         self.client()?
-            .set_pending_new_key(vault_id, &BTreeSet::new())
+            .set_kept_after_recovery(vault_id, None)
             .await?;
         Ok(())
     }

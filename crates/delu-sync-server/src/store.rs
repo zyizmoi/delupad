@@ -113,6 +113,8 @@ pub struct ChangeEntry {
     pub size: u64,
     /// Envelope kind byte (`header[1]`), or 0 for a body too short to have one.
     pub kind: u8,
+    /// The device that sent it.
+    pub sender: [u8; 16],
 }
 
 /// Why one of its two sides ended a pairing session. Nothing but the words a
@@ -503,7 +505,7 @@ pub struct MemoryStore {
     key_records: HashMap<VaultId, Vec<Vec<u8>>>,
     blobs: HashMap<(VaultId, BlobId), BlobRecord>,
     last_seq: HashMap<VaultId, u64>,
-    changes: HashMap<VaultId, Vec<(ChangeEntry, [u8; 16])>>,
+    changes: HashMap<VaultId, Vec<ChangeEntry>>,
     pairings: HashMap<(VaultId, PairingId), PairingRecord>,
     used_challenges: HashMap<(VaultId, [u8; 32]), i64>,
     replay: ReplayLog,
@@ -666,8 +668,8 @@ impl Store for MemoryStore {
 
     fn manifest_senders(&self, vault_id: &VaultId, after: u64) -> Vec<[u8; 16]> {
         let rows = self.changes.get(vault_id).into_iter().flatten();
-        rows.filter(|(row, _)| row.seq > after && is_manifest_kind(row.kind))
-            .map(|(_, sender)| *sender)
+        rows.filter(|row| row.seq > after && is_manifest_kind(row.kind))
+            .map(|row| row.sender)
             .collect()
     }
 
@@ -793,15 +795,16 @@ impl Store for MemoryStore {
         record.seq = seq;
         record.stored = true;
         let size = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
-        self.changes.entry(*vault_id).or_default().push((
-            ChangeEntry {
+        self.changes
+            .entry(*vault_id)
+            .or_default()
+            .push(ChangeEntry {
                 seq,
                 blob_id: *blob_id,
                 size,
                 kind: record.kind,
-            },
-            *sender,
-        ));
+                sender: *sender,
+            });
         Some(seq)
     }
 
@@ -819,7 +822,7 @@ impl Store for MemoryStore {
         // Ask for limit+1 rows: has_more without counting the feed (I7).
         let mut page: Vec<ChangeEntry> = rows
             .iter()
-            .map(|(row, _)| *row)
+            .copied()
             .filter(|row| row.seq > since)
             .take(limit + 1)
             .collect();

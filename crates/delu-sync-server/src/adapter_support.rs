@@ -242,7 +242,7 @@ pub fn unauth_class(method: &str, path: &str) -> Option<SourceClass> {
     let rest = &segments[4..];
     match rest {
         ["slot" | "recovery-challenge"] if method == "GET" => Some(SourceClass::SlotChallenge),
-        ["devices", "recovery"] | ["recovery-delete"] if method == "POST" => {
+        ["devices", "recovery"] | ["recovery-delete" | "recovery-cancel"] if method == "POST" => {
             Some(SourceClass::SlotChallenge)
         }
         // The join-status ack is signed by the joining device (C02-04
@@ -444,6 +444,10 @@ mod tests {
         );
         assert_eq!(
             unauth_class("POST", &format!("/v1/vaults/{v}/recovery-delete")),
+            Some(SourceClass::SlotChallenge)
+        );
+        assert_eq!(
+            unauth_class("POST", &format!("/v1/vaults/{v}/recovery-cancel")),
             Some(SourceClass::SlotChallenge)
         );
         assert_eq!(

@@ -125,8 +125,9 @@ fn parts_of(exec: &RusqliteExec, blob: BlobId) -> i64 {
 
 /// An envelope of `len` bytes with no two pieces alike.
 fn long_envelope(kind: u8, len: usize) -> Vec<u8> {
-    let mut bytes = vec![0, kind];
-    bytes.extend((0u32..).flat_map(u32::to_le_bytes).take(len - 2));
+    // Version 1, sealed under the first key: a list is taken under no other.
+    let mut bytes = vec![1, kind, 0, 1];
+    bytes.extend((0u32..).flat_map(u32::to_le_bytes).take(len - 4));
     bytes
 }
 

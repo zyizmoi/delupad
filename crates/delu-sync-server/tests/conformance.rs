@@ -9,7 +9,8 @@ use delu_crypt::{
     canonical_request, device_fingerprint, device_fingerprint_text, enrol_public_bytes,
     enrol_signing_key, generate_pairing_secret, generate_signing_key, generate_wrap_secret,
     nonce_text, open_join, open_wrap, pair_key, seal, seal_join, seal_wrap, sign_recover,
-    sign_recovery_delete, sign_request, signing_public_bytes, wrap_public_bytes,
+    sign_recovery_cancel, sign_recovery_delete, sign_request, signing_public_bytes,
+    wrap_public_bytes,
 };
 use delu_ports::{RandomSource, SequenceRandomSource};
 use delu_sync_server::{
@@ -1179,6 +1180,79 @@ fn recover_stops_a_thiefs_delete_impl<S: TestServer>() {
         let now = h.now_ms;
         move |store, vault| delu_sync_server::purge_if_due(store, &vault, now)
     }));
+}
+
+/// A list naming a key that is not there would stop whoever reads the lists,
+/// so none is taken: at the first key too.
+fn a_device_list_is_taken_only_under_the_current_key_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    for (id, kind, epoch) in [
+        (20, Kind::SnapshotManifest, 5),
+        (21, Kind::SnapshotManifest, 0),
+        (22, Kind::Manifest, 2),
+    ] {
+        let (_, _, resp) = put_at(&mut h, &mut a, id, kind, epoch);
+        assert_eq!(error_code(&resp), "stale_epoch", "{kind:?} at {epoch}");
+    }
+    let (list, _, resp) = put_at(&mut h, &mut a, 23, Kind::SnapshotManifest, 1);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    // The feed says who sent each, so that a device can read the newest list
+    // of each and no more.
+    let page = json(&h.changes(&mut a, "since=0"));
+    let rows = page["changes"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{page}");
+    assert_eq!(rows[0]["blob_id"], list.to_string());
+    assert_eq!(rows[0]["sender"], b64(&device_fingerprint(&a.ed_pub)));
+}
+
+/// The key takes a delete back and does nothing else: no device goes, and none
+/// is added.
+fn the_recovery_key_keeps_a_copy_and_signs_nobody_out_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+
+    let cancel_request = |h: &mut Harness<S>, deletes: bool| {
+        let (challenge, expires) = challenge(h);
+        let sign = if deletes {
+            sign_recovery_delete
+        } else {
+            sign_recovery_cancel
+        };
+        let signature = sign(&wrapping(9), h.vault_id, &challenge).unwrap();
+        let body = serde_json::json!({ "signature": b64(&signature), "expires_at_ms": expires })
+            .to_string()
+            .into_bytes();
+        Client::unsigned("POST", &h.vpath("/recovery-cancel"), &body)
+    };
+
+    assert_eq!(delete(&mut h, &mut a).status, 200);
+    let request = cancel_request(&mut h, false);
+    assert_eq!(h.call(&request).status, 200);
+    assert_eq!(h.changes(&mut a, "since=0").status, 200);
+
+    h.now_ms += 60_000;
+    assert_eq!(key_delete(&mut h).status, 200);
+    // A signature that deletes does not keep.
+    let request = cancel_request(&mut h, true);
+    assert_eq!(
+        status_and_code(&h.call(&request)),
+        (401, "bad_signature".to_owned())
+    );
+    h.now_ms += 60_000;
+    let request = cancel_request(&mut h, false);
+    assert_eq!(h.call(&request).status, 200);
+    assert_eq!(h.changes(&mut a, "since=0").status, 200);
+    assert_eq!(device_count(&mut h), 2);
+
+    let mut key = key_client(&h, 9);
+    let request = key.signed_at("GET", &h.vpath("/devices"), b"", h.now_ms);
+    let reply = json(&h.call(&request));
+    assert_eq!(reply["now_ms"], h.now_ms);
+    assert!(reply["deleting"].is_null(), "{reply}");
 }
 
 fn recover_sent_twice_answers_the_same_impl<S: TestServer>() {
@@ -3395,6 +3469,8 @@ conformance! {
     recover_keeps_only_the_devices_named: recover_keeps_only_the_devices_named_impl,
     recover_stops_a_thiefs_delete: recover_stops_a_thiefs_delete_impl,
     recover_sent_twice_answers_the_same: recover_sent_twice_answers_the_same_impl,
+    a_device_list_is_taken_only_under_the_current_key: a_device_list_is_taken_only_under_the_current_key_impl,
+    the_recovery_key_keeps_a_copy_and_signs_nobody_out: the_recovery_key_keeps_a_copy_and_signs_nobody_out_impl,
 }
 
 #[test]

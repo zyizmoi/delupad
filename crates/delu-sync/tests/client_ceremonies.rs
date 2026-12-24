@@ -553,6 +553,41 @@ fn start_over_with_the_key_makes_the_new_copy_first() {
     );
 }
 
+/// The key alone takes a delete back, signing no device out and adding none.
+/// The date a delete would have is the server's.
+#[test]
+fn the_key_keeps_the_copy_and_signs_nobody_out() {
+    let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut a);
+    let vault_id = created.session.vault_id;
+    let identity = &created.session.identity;
+    let mut c = h.client(&secrets_b, &mut rng_b, "Elsewhere");
+
+    let now = *h.clock.now.lock().unwrap();
+    let would = block_on(c.recovery_delete_date(vault_id, &created.recovery_key)).expect("asks");
+    assert_eq!(would, now + WEEK_MS);
+    block_on(a.list_devices(identity, vault_id)).expect("asking deletes nothing");
+    // A device is told the same date, by the server's clock.
+    let told = block_on(a.delete_date(identity, vault_id)).expect("a date");
+    assert_eq!(told, now + WEEK_MS);
+    let purge =
+        block_on(c.delete_with_recovery_key(vault_id, &created.recovery_key)).expect("deletes");
+    let told = block_on(a.delete_date(identity, vault_id));
+    assert!(
+        matches!(&told, Err(delu_sync::client::ClientError::Deleting(d)) if d.purge_after_ms == purge),
+        "{told:?}"
+    );
+    // A day on, the date is still the running delete's.
+    *h.clock.now.lock().unwrap() += WEEK_MS / 7;
+    let would = block_on(c.recovery_delete_date(vault_id, &created.recovery_key)).expect("asks");
+    assert_eq!(would, purge);
+
+    block_on(c.keep_with_recovery_key(vault_id, &created.recovery_key)).expect("keeps");
+    assert_eq!(h.device_count(&vault_id), 1);
+    block_on(a.list_devices(identity, vault_id)).expect("open again");
+}
+
 fn identity_text(identity: &DeviceIdentity) -> String {
     delu_crypt::device_fingerprint_text(&identity.ed_pub())
 }

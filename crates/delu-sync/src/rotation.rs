@@ -9,6 +9,8 @@
 //! alone. Each record names the hash of the one before, so an older one cannot
 //! be swapped. Nothing is saved until the whole chain has opened.
 
+use std::collections::BTreeMap;
+
 use delu_crypt::{
     BlobId, HistoryRoot, KeyChainLink, KeyRecord, Kind, Reader, Recipient, VaultId, VaultKey,
     b64_encode, device_fingerprint_text, hex_decode, open_key_chain_link, parse_header,
@@ -135,22 +137,25 @@ impl<R: RandomSource + Send> Client<'_, R> {
     ) -> Result<Keys, ClientError> {
         // A removal can land between reading the records and reading the
         // lists, which then holds a list of an epoch no record names.
-        if let Some(keys) = self.follow_once(session, &follow).await? {
+        if let Some(keys) = self.follow_once(session, &follow, false).await? {
             return Ok(keys);
         }
-        self.follow_once(session, &follow)
+        self.follow_once(session, &follow, true)
             .await?
             .ok_or_else(rejected_epoch)
     }
 
     /// One reading of the records and lists; `None` when a list is newer than
-    /// the records read.
+    /// the records read. A recovery passes over such a list the second time
+    /// (`again`): a device with an old key can write one, and it must not stop
+    /// the recovery key.
     // Reason: the checks on a record read best in the order they run.
     #[allow(clippy::too_many_lines)]
     async fn follow_once(
         &mut self,
         session: &VaultSession,
         follow: &Follow<'_>,
+        again: bool,
     ) -> Result<Option<Keys>, ClientError> {
         let vault_id = session.vault_id;
         // Recovering, a record that does not open ends the reading there; to
@@ -285,12 +290,16 @@ impl<R: RandomSource + Send> Client<'_, R> {
             // One list in memory at a time. One under a key still to come is
             // fetched again when that key is here.
             let mut later: Vec<(u16, BlobId)> = Vec::new();
-            for blob_id in self.list_ids(session, follow.since).await? {
+            for blob_id in self.list_ids(session, follow.since, recovering).await? {
                 let Some(list) = self.fetch_list(session, blob_id).await? else {
                     continue;
                 };
+                // No key is numbered 0.
+                if recovering && list.epoch == 0 {
+                    continue;
+                }
                 if list.epoch > server_epoch {
-                    if newer_missing {
+                    if newer_missing || recovering && again {
                         continue;
                     }
                     return Ok(None);
@@ -620,14 +629,23 @@ impl<R: RandomSource + Send> Client<'_, R> {
 
     /// The ids of the device lists after feed number `since`: every snapshot
     /// manifest.
+    /// The device lists in the feed after `since`, in order. With
+    /// `newest_only`, the newest each device sent under each key, which names
+    /// whoever its older ones did: a device can send lists without end, and a
+    /// recovery key has to get through them.
     async fn list_ids(
         &mut self,
         session: &VaultSession,
         since: &str,
+        newest_only: bool,
     ) -> Result<Vec<BlobId>, ClientError> {
         let vault_id = session.vault_id;
         let mut cursor = since.to_owned();
-        let mut ids = Vec::new();
+        // Kept by (who sent it, how many histories began before it), or by its
+        // place in the feed when all are wanted or the server names no sender.
+        let mut ids = BTreeMap::new();
+        let mut newest: BTreeMap<(String, usize), usize> = BTreeMap::new();
+        let (mut place, mut histories) = (0_usize, 0_usize);
         loop {
             let path = format!("/v1/vaults/{vault_id}/changes?since={cursor}&limit=500");
             let page = self.get_json(&path, session).await?;
@@ -641,18 +659,28 @@ impl<R: RandomSource + Send> Client<'_, R> {
                 {
                     continue;
                 }
-                ids.push(
-                    row["blob_id"]
-                        .as_str()
-                        .and_then(|text| text.parse().ok())
-                        .ok_or(ClientError::BadResponse)?,
-                );
+                let blob_id: BlobId = row["blob_id"]
+                    .as_str()
+                    .and_then(|text| text.parse().ok())
+                    .ok_or(ClientError::BadResponse)?;
+                // A removal's root starts the history of the next key.
+                if kind == Some(u64::from(Kind::RootManifest.byte())) {
+                    histories += 1;
+                }
+                place += 1;
+                ids.insert(place, blob_id);
+                if newest_only
+                    && let Some(sender) = row["sender"].as_str()
+                    && let Some(older) = newest.insert((sender.to_owned(), histories), place)
+                {
+                    ids.remove(&older);
+                }
             }
             let next = page["next_cursor"]
                 .as_str()
                 .ok_or(ClientError::BadResponse)?;
             if page["has_more"].as_bool() != Some(true) {
-                return Ok(ids);
+                return Ok(ids.into_values().collect());
             }
             if next == cursor || rows.is_empty() {
                 return Err(ClientError::BadResponse);

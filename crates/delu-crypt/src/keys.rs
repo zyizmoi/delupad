@@ -252,6 +252,9 @@ const RECOVER_LABEL: &[u8] = b"delu-recover-v1";
 /// Domain label of the message that deletes a vault with the recovery key.
 const RECOVERY_DELETE_LABEL: &[u8] = b"delu-recovery-delete-v1";
 
+/// Domain label of the message that keeps a vault being deleted.
+const RECOVERY_CANCEL_LABEL: &[u8] = b"delu-recovery-cancel-v1";
+
 /// What the recovery key signs to sign a device in and every device not named
 /// in `keep` out (§7.2): `"delu-recover-v1" || vault_id || challenge || ed_pub
 /// || x25519_pub || keep`, one 16-byte fingerprint after another. The challenge
@@ -317,12 +320,51 @@ pub fn verify_recover(
     )
 }
 
-fn recovery_delete_message(vault_id: VaultId, challenge: &[u8; 32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(RECOVERY_DELETE_LABEL.len() + 16 + 32);
-    out.extend_from_slice(RECOVERY_DELETE_LABEL);
+/// `label || vault_id || challenge`.
+fn challenge_message(label: &[u8], vault_id: VaultId, challenge: &[u8; 32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(label.len() + 16 + 32);
+    out.extend_from_slice(label);
     out.extend_from_slice(&vault_id.as_bytes());
     out.extend_from_slice(challenge);
     out
+}
+
+fn recovery_delete_message(vault_id: VaultId, challenge: &[u8; 32]) -> Vec<u8> {
+    challenge_message(RECOVERY_DELETE_LABEL, vault_id, challenge)
+}
+
+/// Signs the request that takes a deletion back with the recovery key (§7.2),
+/// signing no device out: `"delu-recovery-cancel-v1" || vault_id || challenge`.
+///
+/// # Errors
+/// [`Error::Kdf`] if the derivation fails.
+pub fn sign_recovery_cancel(
+    wrapping_key: &crate::slot::RecoveryWrappingKey,
+    vault_id: VaultId,
+    challenge: &[u8; 32],
+) -> Result<[u8; 64], Error> {
+    let key = enrol_signing_key(wrapping_key, vault_id)?;
+    Ok(sign_bytes(
+        &key,
+        &challenge_message(RECOVERY_CANCEL_LABEL, vault_id, challenge),
+    ))
+}
+
+/// Verifies a [`sign_recovery_cancel`] signature against `enrol_pub`.
+///
+/// # Errors
+/// [`Error::BadPublicKey`] or [`Error::BadSignature`].
+pub fn verify_recovery_cancel(
+    vault_id: VaultId,
+    enrol_public: &[u8; 32],
+    challenge: &[u8; 32],
+    signature: &[u8; 64],
+) -> Result<(), Error> {
+    verify_bytes(
+        enrol_public,
+        &challenge_message(RECOVERY_CANCEL_LABEL, vault_id, challenge),
+        signature,
+    )
 }
 
 /// Signs the request that deletes a vault with the recovery key (§7.2):
@@ -459,6 +501,20 @@ mod tests {
         );
         assert_eq!(
             verify_recovery_delete(vault, &pubkey, &challenge, &sig),
+            refused
+        );
+        // A signature to keep the copy is not one to delete it, nor the reverse.
+        let cancel = sign_recovery_cancel(&wrapping, vault, &challenge).expect("sign");
+        assert_eq!(
+            verify_recovery_cancel(vault, &pubkey, &challenge, &cancel),
+            Ok(())
+        );
+        assert_eq!(
+            verify_recovery_delete(vault, &pubkey, &challenge, &cancel),
+            refused
+        );
+        assert_eq!(
+            verify_recovery_cancel(vault, &pubkey, &challenge, &delete),
             refused
         );
         // A different recovery key (or salt) derives a different enrolment key:

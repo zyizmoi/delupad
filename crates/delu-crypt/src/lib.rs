@@ -63,8 +63,8 @@ pub use keys::{
     ENROL_LABEL, RECOVERY_WRAP_LABEL, VaultKey, device_fingerprint, device_fingerprint_text,
     enrol_public_bytes, enrol_signing_key, generate_signing_key, generate_wrap_secret,
     parse_fingerprint_text, recover_message, recovery_wrap_secret, sign_bytes, sign_recover,
-    sign_recovery_delete, signing_public_bytes, verify_bytes, verify_recover,
-    verify_recovery_delete, wrap_public_bytes, x25519_shared,
+    sign_recovery_cancel, sign_recovery_delete, signing_public_bytes, verify_bytes, verify_recover,
+    verify_recovery_cancel, verify_recovery_delete, wrap_public_bytes, x25519_shared,
 };
 pub use pairing::{
     ApproverHello, HELLO_VERSION, JOIN_VERSION, JoinPayload, MAX_DEVICE_NAME_LEN, OpenedWrap,

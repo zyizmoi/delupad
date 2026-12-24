@@ -876,9 +876,14 @@ impl VaultObject {
         let vault_root = format!("/v1/vaults/{vault_id}");
         if (method == "DELETE" && path == vault_root)
             || (method == "POST"
-                && ["/cancel-delete", "/recovery-delete", "/devices/recovery"]
-                    .iter()
-                    .any(|end| path.strip_prefix(&vault_root) == Some(*end)))
+                && [
+                    "/cancel-delete",
+                    "/recovery-cancel",
+                    "/recovery-delete",
+                    "/devices/recovery",
+                ]
+                .iter()
+                .any(|end| path.strip_prefix(&vault_root) == Some(*end)))
         {
             self.sync_alarm(&vault_id, &store).await;
         }

@@ -32,8 +32,8 @@
 use delu_crypt::{
     BlobId, Kind, MAX_DEVICES, PairContext, PairingId, VaultId, b64_decode as crypt_b64_decode,
     b64_encode, canonical_request, device_fingerprint, device_fingerprint_text,
-    parse_fingerprint_text, parse_nonce_text, verify_recover, verify_recovery_delete,
-    verify_request, verify_wrap_signature,
+    parse_fingerprint_text, parse_nonce_text, verify_recover, verify_recovery_cancel,
+    verify_recovery_delete, verify_request, verify_wrap_signature,
 };
 use delu_ports::RandomSource;
 use hmac::{Hmac, Mac};
@@ -974,6 +974,9 @@ struct ChangeJson {
     blob_id: String,
     size: u64,
     kind: u8,
+    /// Who sent it, as a fingerprint: a device reading only the lists it
+    /// needs picks the newest of each.
+    sender: String,
 }
 
 /// Whether a new file of `len` bytes may be kept, the one rule for a full
@@ -1105,6 +1108,9 @@ fn handle_inner<S: Store, R: RandomSource>(
     if rest == ["recovery-delete"] && req.method == "POST" {
         return recovery_delete(store, cfg, req, vault_id, now_ms);
     }
+    if rest == ["recovery-cancel"] && req.method == "POST" {
+        return recovery_cancel(store, cfg, req, vault_id, now_ms);
+    }
     if rest.len() == 3
         && rest[0] == "pairings"
         && (rest[2] == "join" && req.method == "POST"
@@ -1162,9 +1168,10 @@ fn handle_inner<S: Store, R: RandomSource>(
                 }),
                 VaultState::Active => serde_json::Value::Null,
             };
+            // The server's time: a delete confirmed now is dated by it.
             Ok(Response::json(
                 200,
-                serde_json::json!({ "devices": devices, "deleting": deleting }),
+                serde_json::json!({ "devices": devices, "deleting": deleting, "now_ms": now_ms }),
             ))
         }
         ["devices"] if req.method == "POST" => {
@@ -1328,16 +1335,18 @@ fn handle_inner<S: Store, R: RandomSource>(
             }
             // Once the key has changed, a new object is taken only under the
             // newest one, so no device can go on writing under a key a removed
-            // device holds. The one thing taken under the key to come is a
-            // root, which is held back. Bytes already stored keep answering as
-            // before.
+            // device holds. A device list is taken only under the newest one
+            // from the start: one naming a key that is not there would stop
+            // whoever reads the lists. The one thing taken under the key to
+            // come is a root, which is held back. Bytes already stored keep
+            // answering as before.
             let epoch = store.epoch(&vault_id);
             let root = is_new_root(&req.body, epoch);
             // A root is only ever one to come. One whose removal another beat
             // says the epoch that is now current, under a key nobody has: it
             // must never reach the feed, however it is sent again.
             let out_of_date = kind_byte == Kind::RootManifest.byte()
-                || epoch > 1
+                || (epoch > 1 || is_manifest_kind(kind_byte))
                     && !delu_crypt::parse_header(&req.body)
                         .is_ok_and(|header| header.epoch == epoch);
             if !root
@@ -1426,6 +1435,7 @@ fn handle_inner<S: Store, R: RandomSource>(
                     blob_id: row.blob_id.to_string(),
                     size: row.size,
                     kind: row.kind,
+                    sender: b64_encode(&row.sender),
                 })
                 .collect();
             // The key epoch, and which record started it: a device sees from
@@ -1634,6 +1644,34 @@ fn recover<S: Store>(
             "fingerprint": fingerprint,
             "removed": going.iter().map(|fp| b64_encode(fp)).collect::<Vec<_>>(),
         }),
+    ))
+}
+
+/// Keeping the copy with the recovery key: a deletion under way is taken back,
+/// whoever asked for it, and nothing else happens. No device is signed out.
+fn recovery_cancel<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    vault_id: VaultId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    let record = find_vault(store, vault_id, now_ms)?;
+    let parsed: RecoveryDeleteBody =
+        serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    let signature = recovery_signature(&parsed.signature)?;
+    let challenge = issued_challenge(cfg, vault_id, parsed.expires_at_ms, now_ms)?;
+    verify_recovery_cancel(vault_id, &record.enrol_pub, &challenge, &signature)
+        .map_err(|_| bad_signature())?;
+    if !store.record_used_challenge(&vault_id, &challenge, parsed.expires_at_ms, now_ms) {
+        return Err(challenge_expired());
+    }
+    store
+        .set_vault_state(&vault_id, VaultState::Active)
+        .map_err(|_| internal())?;
+    Ok(Response::json(
+        200,
+        serde_json::json!({ "status": "active" }),
     ))
 }
 

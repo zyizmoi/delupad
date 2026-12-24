@@ -1036,7 +1036,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
         // limit+1 rows: has_more without counting the feed (I7).
         let ask = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
         let Ok(rows) = self.run(
-            "SELECT seq, blob_id, size, kind FROM changes WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+            "SELECT seq, blob_id, size, kind, sender FROM changes WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?",
             vec![
                 text(&vault_id.to_string()),
                 int(i64::try_from(since).unwrap_or(i64::MAX)),
@@ -1053,6 +1053,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
                     blob_id: as_text(col(row, 1)?)?.parse().ok()?,
                     size: u64::try_from(as_int(col(row, 2)?)?).ok()?,
                     kind: u8::try_from(as_int(col(row, 3)?)?).ok()?,
+                    sender: <[u8; 16]>::try_from(as_bytes(col(row, 4)?)?).ok()?,
                 })
             })
             .collect();

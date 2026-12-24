@@ -1249,6 +1249,8 @@ pub(crate) enum DeluFailure {
         /// Whether the recovery key asked: then only the key cancels.
         by_key: bool,
     },
+    /// A device asked to cancel a delete that only the recovery key can.
+    KeyDelete,
     /// This device's sync state can't be used.
     DamagedState,
     /// This device's key for the vault is gone from its secret store, or
@@ -1290,6 +1292,7 @@ impl DeluFailure {
             | Self::WrongCode
             | Self::Expired
             | Self::AlreadyActive
+            | Self::KeyDelete
             | Self::RateLimited { .. }
             | Self::DailyLimit
             | Self::ServerLimit
@@ -1305,7 +1308,7 @@ impl DeluFailure {
                 "{host} asks for a setup password."
             ),
             Self::WrongRecoveryKey => {
-                "That recovery key doesn't open this copy. Check the key belongs to this vault, then try again. Nothing was changed.".to_owned()
+                "That recovery key doesn't open this copy. Check that it is the key kept with this Library ID, then try again. Nothing was changed.".to_owned()
             }
             Self::WrongCode => {
                 "Those digits don\u{2019}t match. Check them on the other device.".to_owned()
@@ -1328,7 +1331,7 @@ impl DeluFailure {
                     .to_owned()
             }
             Self::AlreadyActive => {
-                "That vault is already active on the server.".to_owned()
+                "The synced copy is already in use on the server.".to_owned()
             }
             Self::RateLimited { .. } => {
                 "The server is busy. Wait a moment, then try again.".to_owned()
@@ -1385,11 +1388,22 @@ impl DeluFailure {
             Self::VaultDeleting {
                 purge_after_ms,
                 by_key,
-            } => format!(
-                "The synced copy on {host} is being deleted, gone on {}. {} Syncing has stopped here, and your files on this device are unchanged. If you started over on another device, add this one again with a code from it.",
-                super::model::day_of(*purge_after_ms, crate::time::local_offset()),
-                super::model::who_can_cancel(*by_key)
-            ),
+            } => {
+                // A reason saved by an earlier build has no date.
+                let when = if *purge_after_ms > 0 {
+                    format!(
+                        ", gone on {}",
+                        super::model::day_of(*purge_after_ms, crate::time::local_offset())
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    "The synced copy on {host} is being deleted{when}. {} Syncing has stopped here, and your files on this device are unchanged. If you started over on another device, add this one again with a code from it.",
+                    super::model::who_can_cancel(*by_key)
+                )
+            }
+            Self::KeyDelete => super::model::who_can_cancel(true).to_owned(),
             Self::DamagedState => {
                 "Sync state on this device is damaged. Turn Delu Sync off and on again.".to_owned()
             }
@@ -1403,12 +1417,31 @@ impl DeluFailure {
     }
 }
 
+/// Said when a step stopped after the server may already have done it: never
+/// that nothing was changed.
+pub(crate) const UNFINISHED: &str =
+    "This did not finish, and the server may already have done it. Try again.";
+
+/// Reads a saved reason. An earlier build saved `VaultDeleting` without its
+/// date; refusing it would set aside every sync setting with it.
+fn saved_why<'de, D: serde::Deserializer<'de>>(from: D) -> Result<DeluFailure, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    if value.as_str() == Some("VaultDeleting") {
+        return Ok(DeluFailure::VaultDeleting {
+            purge_after_ms: 0,
+            by_key: false,
+        });
+    }
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
+}
+
 /// Why syncing is stopped until the person acts, and for which library: the
 /// one record Settings and the sign outside it both read. Saved, so a restart
 /// does not silence it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DeluStop {
     /// What the person has to know.
+    #[serde(deserialize_with = "saved_why")]
     pub(crate) why: DeluFailure,
     /// The library folder it is about, as the settings' `delu_root` names it.
     pub(crate) root: String,
@@ -1444,7 +1477,7 @@ pub(crate) fn failure_of_client(
             "revoked" => DeluFailure::Revoked,
             "gone" => DeluFailure::Expired,
             "vault_not_found" => DeluFailure::VaultGone,
-            "key_delete" => DeluFailure::Other(super::model::who_can_cancel(true).to_owned()),
+            "key_delete" => DeluFailure::KeyDelete,
             "invalid_state" => DeluFailure::AlreadyActive,
             "too_many_devices" => DeluFailure::Other(format!(
                 "This library already has {} devices, the most it can have. Remove one to add another.",
@@ -1465,6 +1498,7 @@ pub(crate) fn failure_of_client(
             purge_after_ms: deleting.purge_after_ms,
             by_key: deleting.by_key,
         },
+        ClientError::Unfinished(_) => DeluFailure::Other(UNFINISHED.to_owned()),
         ClientError::Pending => DeluFailure::Expired,
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
@@ -1606,6 +1640,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_consent_pending = 0;
     p.delu_deleting = false;
     p.delu_delete_at = 0;
+    p.delu_delete_by_key = false;
     p.delu_newer_missing = false;
     p.delu_starting_over = String::new();
     p.delu_vault_id = String::new();
@@ -2072,6 +2107,21 @@ pub(crate) async fn delete_vault(
         .delete_vault(identity, vault_id))
 }
 
+/// The server's date for a delete made now, or of the one already running.
+pub(crate) async fn delete_date(
+    ports: &Ports,
+    identity: &DeviceIdentity,
+    config: &ClientConfig,
+    vault_id: VaultId,
+) -> Result<i64, DeluFailure> {
+    match vault_call!(ports, config, |client| client
+        .delete_date(identity, vault_id))
+    {
+        Err(DeluFailure::VaultDeleting { purge_after_ms, .. }) => Ok(purge_after_ms),
+        other => other,
+    }
+}
+
 /// Cancels a soft-delete within its grace.
 pub(crate) async fn cancel_delete(
     ports: &Ports,
@@ -2284,6 +2334,35 @@ pub(crate) fn format_fingerprint(bytes: &[u8; 16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An earlier build saved this reason without its date. Refusing it would
+    /// set aside every sync setting with it.
+    #[test]
+    fn a_delete_saved_without_its_date_keeps_the_sync_settings() {
+        let saved = r#"{"delu_enabled":true,"delu_stop":{"why":"VaultDeleting","root":"/notes"}}"#;
+        let prefs: prefs::SyncPrefs = serde_json::from_str(saved).expect("still read");
+        assert!(prefs.delu_enabled);
+        let why = prefs.delu_stop.expect("stop").why;
+        assert_eq!(
+            why,
+            DeluFailure::VaultDeleting {
+                purge_after_ms: 0,
+                by_key: false
+            }
+        );
+        assert!(!why.sentence("sync.example").contains("1970"));
+    }
+
+    #[test]
+    fn a_step_the_server_may_have_done_never_says_nothing_changed() {
+        use delu_sync::client::ClientError;
+        let error = ClientError::Unfinished(Box::new(ClientError::Crypto(
+            delu_crypt::Error::Authentication,
+        )));
+        let why = failure_of_client(&error, true);
+        assert_eq!(why, DeluFailure::Other(UNFINISHED.to_owned()));
+        assert!(!why.sentence("sync.example").contains("Nothing was changed"));
+    }
 
     /// What a person sees for every error a round or a removal can end with.
     /// `EngineError` is non-exhaustive, so the compiler cannot ask for an arm

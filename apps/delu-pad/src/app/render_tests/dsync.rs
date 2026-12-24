@@ -88,7 +88,7 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
     delu_prefs(true, &root);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_origin = ORIGIN.into());
     open_page(&ws, cx, "sync", false);
-    let sheets: [(u8, &[&str]); 16] = [
+    let sheets: [(u8, &[&str]); 17] = [
         (0, &["Where is your server?", "Address", "Cancel", "Next"]),
         (
             1,
@@ -143,7 +143,13 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         ),
         (
             9,
-            &["Use your recovery key", "Recovery key", "Cancel", "Use key"],
+            &[
+                "Use your recovery key",
+                "Recovery key",
+                "Delete the synced copy\u{2026}",
+                "Cancel",
+                "Use key",
+            ],
         ),
         (
             23,
@@ -157,22 +163,20 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         ),
         (
             24,
-            &[
-                "Delete the synced copy?",
-                "Cancel",
-                "Delete the synced copy",
-            ],
+            &["Delete the synced copy?", "Cancel", "Delete synced copy"],
         ),
         (25, &["Use your recovery key", "Cancel", "Start over"]),
+        // A delete running: the copy is kept first, devices are chosen after.
+        (26, &["Cancel", "Keep the synced copy"]),
         (10, &["Checking your recovery key\u{2026}", "Cancel"]),
         (12, &["Remove Pixel 9?", "Cancel", "Remove device"]),
         (
             13,
             &[
-                "Delete vault on server?",
+                "Delete the synced copy?",
                 "Type DELETE to begin",
                 "Cancel",
-                "Delete vault",
+                "Delete synced copy",
             ],
         ),
         (
@@ -347,7 +351,7 @@ fn turn_on_with_no_server_typed_waits_in_step_1(cx: &mut TestAppContext) {
     close(&ws, cx);
 }
 
-/// H1 regression: after Delete vault on server, Turn on must not dead-end —
+/// H1 regression: after a delete of the synced copy, Turn on must not dead-end —
 /// with no session to cancel with (purge already final), it clears the dead
 /// vault binding and reaches set-up for a fresh one.
 #[gpui::test]
@@ -1835,6 +1839,141 @@ mod restored_server {
 
     /// The server, its creation secret, adding a device and what a device
     /// that cannot sync is told.
+    /// What the recovery key does from the app: keeping a copy that is being
+    /// deleted, deleting one from the first step, and what is left of a "Start
+    /// over" that stopped halfway.
+    mod with_the_key {
+        use delu_ports::MemorySecretStore;
+        use delu_sync::client::VaultSession;
+        use futures::executor::block_on;
+        use gpui::{Entity, TestAppContext};
+
+        use super::{App, create, serial_guard, with_client};
+        use crate::delu_sync::prefs;
+        use crate::delu_sync::ui::{DeluSheet, RecoverPhase, SyncUi};
+        use crate::input::TextField;
+        use crate::settings::Page;
+
+        /// A synced copy made with `secrets`, and its recovery key as typed.
+        fn create_with_key(app: &App<'_>, secrets: &MemorySecretStore) -> (VaultSession, String) {
+            with_client(&app.http, secrets, "Laptop", |client| {
+                let mut prepared = block_on(client.prepare_vault()).expect("prepare");
+                block_on(client.commit_create(&mut prepared)).expect("commit");
+                (prepared.session, prepared.recovery_key.to_string())
+            })
+        }
+
+        /// The server takes a signature over one challenge once, and its clock
+        /// stands still unless a test moves it.
+        fn tick(app: &App<'_>) {
+            *app.http.server.lock().unwrap().now.lock().unwrap() += 1;
+        }
+
+        fn set(app: &mut App<'_>, field: fn(&SyncUi) -> &Entity<TextField>, text: &str) {
+            app.ws.update(app.cx, |_, cx| {
+                let field = field(cx.global::<SyncUi>()).clone();
+                field.update(cx, |f, cx| f.set_text(text, cx));
+            });
+        }
+
+        fn phase(app: &mut App<'_>) -> (DeluSheet, RecoverPhase) {
+            app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                (ui.sheet, ui.recover_phase)
+            })
+        }
+
+        /// The Sync page of a library bound to `session`'s copy, with sync off.
+        fn bound_and_off(app: &mut App<'_>, session: &VaultSession) {
+            app.bind(session.vault_id);
+            let _ = prefs::update(|p| p.delu_enabled = false);
+            app.ws
+                .update(app.cx, |w, cx| w.open_settings(Page::Sync, cx));
+            app.cx.run_until_parked();
+        }
+
+        #[gpui::test]
+        fn a_running_delete_is_kept_first_and_nobody_is_signed_out(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let laptop_secrets = MemorySecretStore::new();
+            let (laptop, key) = create_with_key(&app, &laptop_secrets);
+            let parsed = delu_crypt::RecoveryKey::parse(&key).expect("key");
+            with_client(&app.http, &laptop_secrets, "Laptop", |c| {
+                block_on(c.delete_with_recovery_key(laptop.vault_id, &parsed)).expect("delete")
+            });
+            tick(&app);
+            bound_and_off(&mut app, &laptop);
+            app.press("delu-recover-open");
+            set(&mut app, |ui| &ui.delu_recovery, &key);
+            app.press("delu-rec-go");
+            // Nothing is kept or signed out by looking.
+            let deleting = |app: &mut App<'_>| {
+                app.cx.update(|_, cx| {
+                    let found = cx.global::<SyncUi>().found.clone();
+                    found.expect("looked").deleting.is_some()
+                })
+            };
+            assert!(deleting(&mut app));
+            tick(&app);
+            app.press("delu-rec-keep-copy");
+            assert!(!deleting(&mut app));
+            assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Choose));
+            assert!(app.cx.update(|_, cx| cx.global::<SyncUi>().kept_copy));
+            // The laptop still gets in.
+            with_client(&app.http, &laptop_secrets, "Laptop", |c| {
+                block_on(c.list_devices(&laptop.identity, laptop.vault_id)).expect("still in")
+            });
+        }
+
+        #[gpui::test]
+        fn a_delete_from_the_first_step_goes_back_and_keeps_its_date(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let secrets = app.secrets.clone();
+            let (session, key) = create_with_key(&app, &secrets);
+            bound_and_off(&mut app, &session);
+            app.press("delu-recover-open");
+            set(&mut app, |ui| &ui.delu_recovery, &key);
+            app.press("delu-rec-delete");
+            assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Delete));
+            assert!(
+                app.cx
+                    .update(|_, cx| cx.global::<SyncUi>().delete_at.is_some())
+            );
+            app.press("delu-rec-delete-cancel");
+            assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Form));
+            tick(&app);
+            app.press("delu-rec-delete");
+            tick(&app);
+            app.press("delu-rec-delete-go");
+            let p = prefs::get();
+            assert!(p.delu_deleting && p.delu_delete_by_key && p.delu_delete_at > 0);
+            app.press("delu-deleting-use-key");
+            assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Form));
+        }
+
+        #[gpui::test]
+        fn an_old_copy_left_behind_is_offered_for_deleting(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let secrets = app.secrets.clone();
+            let new = create(&app.http, &secrets);
+            let (old, _) = create_with_key(&app, &MemorySecretStore::new());
+            app.bind(new.vault_id);
+            let _ = prefs::update(|p| p.delu_old_copy = old.vault_id.to_string());
+            app.ws
+                .update(app.cx, |w, cx| w.open_settings(Page::Sync, cx));
+            app.cx.run_until_parked();
+            app.press("delu-old-copy-delete");
+            assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Form));
+            let typed = app
+                .cx
+                .update(|_, cx| cx.global::<SyncUi>().delu_vault.read(cx).text.clone());
+            assert_eq!(typed, old.vault_id.to_string());
+        }
+    }
+
     mod setting_up {
         use std::sync::Arc;
 

@@ -1,33 +1,44 @@
 //! Recover with the recovery key, against a thief's device and against an
 //! attempt that stopped halfway.
 
-use delu_crypt::{BlobId, Kind};
+use delu_crypt::{BlobId, Kind, device_fingerprint};
 
 use super::*;
 
-/// What a thief holding device 1 can leave on a library that has had no key
-/// change: a signed list saying it is sealed with key 5, which does not exist.
-fn add_a_list_of_a_key_that_is_not_there(w: &mut World) {
-    let thief = w.session(1);
-    let blob = BlobId::from_bytes([61; 16]);
+/// A list signed by device `by`, sealed as under key `epoch`.
+fn signed_list(w: &mut World, by: usize, blob: BlobId, epoch: u16) -> Vec<u8> {
+    let session = w.session(by);
     let mut rng = w.rng();
     let list = delu_crypt::seal(
         &mut rng,
-        thief.vault_key.as_bytes(),
+        session.vault_key.as_bytes(),
         Kind::SnapshotManifest,
-        5,
+        epoch,
         w.vault_id,
         blob,
         b"{}",
     )
     .expect("seals");
-    let (list, _) =
-        delu_crypt::sign_change(&thief.identity.signing, w.vault_id, blob, list).expect("signs");
-    let now = *w.h.clock.now.lock().unwrap();
-    // The status is not asserted: a server that refuses the list fixes this
-    // as well as a client that passes over it.
-    let _ = raw_put_status(&w.h, &thief.identity, w.vault_id, blob, &list, now);
-    w.h.wait_a_minute();
+    delu_crypt::sign_change(&session.identity.signing, w.vault_id, blob, list)
+        .expect("signs")
+        .0
+}
+
+/// What a thief holding device 1 can leave on a library that has had no key
+/// change: a signed list saying it is sealed with key 5, which does not exist.
+/// Put straight into the store, as on a server that takes it: ours does not.
+fn add_a_list_of_a_key_that_is_not_there(w: &mut World) {
+    let blob = BlobId::from_bytes([61; 16]);
+    let list = signed_list(w, 1, blob, 5);
+    let sender = device_fingerprint(&w.session(1).identity.ed_pub());
+    let mut server = w.h.server.lock().unwrap();
+    server
+        .store
+        .put_blob(&w.vault_id, blob, list, Kind::SnapshotManifest.byte());
+    server
+        .store
+        .commit_blob(&w.vault_id, &blob, &sender)
+        .expect("stored");
 }
 
 #[test]
@@ -88,4 +99,150 @@ fn a_recover_that_never_reached_the_server_signs_nobody_out_later() {
         w.round(device)
             .unwrap_or_else(|error| panic!("device {device} was signed out: {error:?}"));
     }
+}
+
+/// Recover reads everything it needs first: a server that fails on a list is
+/// found out before any device is signed out.
+#[test]
+fn a_recover_that_cannot_read_the_lists_signs_nobody_out() {
+    let mut w = World::new(2);
+    let newest = w
+        .rows_after(0)
+        .into_iter()
+        .rev()
+        .map(|(_, blob)| blob)
+        .find(|blob| {
+            let sealed = w.h.stored_blob(&w.vault_id, blob);
+            parse_header(&sealed).expect("envelope").kind_byte == Kind::SnapshotManifest.byte()
+        })
+        .expect("a list");
+    w.h.server.lock().unwrap().broken.push(newest);
+    let kept = Kept::new();
+    {
+        let mut rng = w.rng();
+        let mut client = w.h.client(&kept.secrets, &mut rng, "Recovered");
+        let error = futures::executor::block_on(client.recover(w.vault_id, &w.recovery, &[]))
+            .expect_err("cannot read");
+        assert!(!matches!(error, ClientError::Unfinished(_)), "{error:?}");
+    }
+    w.h.server.lock().unwrap().broken.clear();
+    for device in 0..2 {
+        w.round(device)
+            .unwrap_or_else(|error| panic!("device {device} was signed out: {error:?}"));
+    }
+}
+
+/// A device that was enrolled keeps the keys it had until the server took the
+/// recovery: an older server, or none that answers, leaves it as it was.
+#[test]
+fn a_refused_recover_keeps_the_keys_this_device_had() {
+    let mut w = World::new(2);
+    let before = w.fingerprint(0);
+    w.h.server.lock().unwrap().refuse_recovery = true;
+    {
+        let mut rng = w.rng();
+        let mut client = w.h.client(&w.devices[0].secrets, &mut rng, "Device");
+        futures::executor::block_on(client.recover(w.vault_id, &w.recovery, &[]))
+            .expect_err("the request fails");
+    }
+    w.h.server.lock().unwrap().refuse_recovery = false;
+    assert_eq!(w.fingerprint(0), before);
+    w.round(0).expect("syncs as before");
+}
+
+/// The reply is lost: the same request is sent again, and the key then changes
+/// for this device and those kept.
+#[test]
+fn a_lost_reply_is_asked_again() {
+    let mut w = World::new(3);
+    let held = w.keys_of(2);
+    w.h.server.lock().unwrap().lose_recovery_reply = true;
+    let new = w.recover_staying(&[1]).expect("recovered");
+    w.round(new).expect("reads");
+    finish_recovery(&mut w, new).expect("a new key");
+    assert_eq!(w.server_epoch(), 2);
+    let since = w.last_seq();
+    w.write(new, "a.md", "after\n");
+    w.round(new).expect("sends");
+    w.round(1).expect("the kept one follows");
+    w.assert_closed_to(&held, since);
+}
+
+/// A server that leaves a thief's device out when the person chooses, and lists
+/// it when the key changes, gets it no key.
+#[test]
+fn a_device_the_server_hid_gets_no_new_key() {
+    let mut w = World::new(3);
+    let thief = w.fingerprint(2);
+    let thief_key = device_fingerprint(&w.session(2).identity.ed_pub());
+    w.h.server.lock().unwrap().hidden_device = Some(thief.clone());
+    let new = w.recover_staying(&[1]).expect("recovered");
+    w.round(new).expect("reads");
+    {
+        let mut server = w.h.server.lock().unwrap();
+        server.hidden_device = None;
+        server.extra_device = Some(thief);
+    }
+    finish_recovery(&mut w, new).expect("a new key");
+    let records = w.server_records();
+    let record = KeyRecord::parse(records.last().expect("a record")).expect("record");
+    assert!(record.members().all(|member| member != thief_key));
+}
+
+/// A device approved here after the recovery, before the key changed, is one
+/// the person added: it gets the new key.
+#[test]
+fn a_device_approved_here_after_a_recovery_keeps_syncing() {
+    let mut w = World::new(2);
+    let new = w.recover().expect("recovered");
+    w.round(new).expect("reads");
+    let added = w.add(new);
+    w.round(added).expect("joins");
+    w.round(new).expect("hears of it");
+    finish_recovery(&mut w, new).expect("a new key");
+    assert_eq!(w.server_epoch(), 2);
+    w.round(added).expect("follows");
+    assert_eq!(w.session(added).epoch, 2);
+}
+
+/// A device can send lists without end: a recovery key reads the newest of each
+/// and no more.
+#[test]
+fn a_thiefs_lists_without_end_are_not_all_read() {
+    let mut w = World::new(2);
+    let identity = w.session(1).identity;
+    for n in 0..40 {
+        let blob = BlobId::from_bytes([100 + n; 16]);
+        let list = signed_list(&mut w, 1, blob, 1);
+        let now = *w.h.clock.now.lock().unwrap();
+        raw_put(&w.h, &identity, w.vault_id, blob, &list, now);
+    }
+    w.h.wait_a_minute();
+    let before = w.h.server.lock().unwrap().single_reads;
+    let kept = Kept::new();
+    let mut rng = w.rng();
+    let mut client = w.h.client(&kept.secrets, &mut rng, "Recovered");
+    let found = futures::executor::block_on(client.look(w.vault_id, &w.recovery)).expect("looks");
+    assert_eq!(found.devices.map(|d| d.len()), Some(2));
+    let read = w.h.server.lock().unwrap().single_reads - before;
+    assert!(read <= 4, "{read} lists read");
+}
+
+/// A thief's removal is real: it starts a new history. Its record does not open
+/// with the recovery key, so the library comes back as it was before it, and
+/// only for reading. Written from the code, to be run.
+#[test]
+fn recover_after_a_removal_the_key_cannot_open_reads_what_was_there_before() {
+    let mut w = World::new(2);
+    w.write(0, "one.md", "kept\n");
+    w.round(0).expect("sends");
+    w.round(1).expect("takes");
+    w.remove(1, 0).expect("the thief removes the person");
+    let mut record = w.server_records().remove(0);
+    *record.last_mut().expect("signed") ^= 1;
+    w.h.server.lock().unwrap().shown_records = Some(vec![record]);
+    let new = w.recover().expect("recovered");
+    assert!(w.session(new).newer_missing);
+    w.round(new).expect("reads");
+    assert_eq!(w.read(new, "one.md"), "kept\n");
 }

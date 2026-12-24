@@ -291,6 +291,24 @@ pub(crate) fn who_can_cancel(by_key: bool) -> &'static str {
     }
 }
 
+/// Names what a delete is about, so that the wrong library is noticed: the
+/// server, and how the Library ID starts.
+pub(crate) fn which_library(host: &str, library_id: &str) -> String {
+    let start: String = library_id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(4)
+        .collect();
+    format!(
+        "{host} \u{b7} Library ID {}\u{2026}",
+        start.to_ascii_uppercase()
+    )
+}
+
+/// What the Use key sheet says once the key has cancelled a delete.
+pub(crate) const COPY_KEPT: &str =
+    "The synced copy is kept. Choose devices now, or press Done to leave them as they are.";
+
 /// The sheet that deletes the synced copy from an added device.
 pub(crate) fn delete_sentence(host: &str, date: &str) -> String {
     format!(
@@ -478,6 +496,12 @@ mod tests {
         }
         assert!(opening_keeps_it(date).contains(date));
         assert!(who_can_cancel(true).contains("recovery key"));
+    }
+
+    #[test]
+    fn a_delete_names_the_server_and_the_library() {
+        let said = which_library("sync.example", "ab3d-ef9h jk");
+        assert_eq!(said, "sync.example \u{b7} Library ID AB3D\u{2026}");
     }
 
     #[test]
