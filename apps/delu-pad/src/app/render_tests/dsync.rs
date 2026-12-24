@@ -204,8 +204,9 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
     // A joined device's consent sheet while it counts the notes.
     show(&ws, cx, 15);
     cx.update(|_, cx| {
-        cx.global_mut::<crate::delu_sync::ui::SyncUi>()
-            .join_checking = true
+        let ui = cx.global_mut::<crate::delu_sync::ui::SyncUi>();
+        ui.join_preview = None;
+        ui.join_checking = true;
     });
     ws.update(cx, |_, cx| cx.notify());
     assert_says(

@@ -3424,22 +3424,16 @@ impl Workspace {
                 });
                 ui.remove_unlisted = Some(Vec::new());
             }
-            14 => {
+            // The last step, after a join and after a recovery.
+            14 | 15 => {
                 ui.sheet = DeluSheet::Consent;
-                ui.consent_return = 1;
+                ui.consent_return = if which == 14 { 1 } else { 2 };
                 ui.join_checking = false;
                 ui.join_preview = Some(delu_sync::engine::JoinPreview {
                     same: 9,
                     differ: 3,
                     ..Default::default()
                 });
-            }
-            // Before the counts are worked out, as the app opens the sheet.
-            15 => {
-                ui.sheet = DeluSheet::Consent;
-                ui.consent_return = 2;
-                ui.join_checking = false;
-                ui.join_preview = None;
             }
             16 => {
                 self.dsync_setup_open(cx);
