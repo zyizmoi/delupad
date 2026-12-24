@@ -333,6 +333,11 @@ impl TextField {
     }
 
     /// New text from outside (a cell opened, a field reset): what was typed before is no longer undone.
+    /// Whether a word is being composed in the field.
+    pub(crate) fn composing(&self) -> bool {
+        self.marked.is_some()
+    }
+
     pub fn set_text(&mut self, s: &str, cx: &mut Context<Self>) {
         self.text = s.to_string();
         self.sel = self.text.len()..self.text.len();

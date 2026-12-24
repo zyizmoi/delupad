@@ -33,7 +33,7 @@ pub(super) fn table_caption_placeholder() -> &'static str {
 }
 
 /// The text a caption field shows for a block, if the block has one.
-fn caption_text(b: &Block) -> Option<(CaptionKind, String)> {
+pub(super) fn caption_text(b: &Block) -> Option<(CaptionKind, String)> {
     match &b.kind {
         BlockKind::Code { caption, .. } => Some((
             CaptionKind::Code,
@@ -438,6 +438,7 @@ impl Editor {
                     }
                 }
                 self.core.dirty = false;
+                self.typed_at = Some(crate::clock::now());
                 cx.emit(EditorEvent::Changed);
                 cx.notify();
             }

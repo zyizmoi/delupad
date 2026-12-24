@@ -108,6 +108,16 @@ impl Editor {
         self.clashes.places.get(&id).copied()
     }
 
+    /// The clash block holding pair `ordinal`, and which of its own pairs that is.
+    pub(crate) fn clash_holding(&self, ordinal: usize) -> Option<(BlockId, usize)> {
+        self.clashes
+            .places
+            .iter()
+            .filter(|&(_, &first)| first <= ordinal)
+            .max_by_key(|&(_, &first)| first)
+            .map(|(&id, &first)| (id, ordinal - first))
+    }
+
     /// Whether the property clash `id` wears the ring.
     pub(crate) fn clash_ringed(&self, id: BlockId) -> bool {
         self.clash_ringed_while(id, self.frame.focused)

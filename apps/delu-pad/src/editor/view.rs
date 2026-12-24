@@ -149,6 +149,8 @@ pub enum EditorEvent {
     MarginSelect(Option<String>),
     /// ⌘S: write to disk now instead of waiting for the autosave debounce.
     Save,
+    /// A composition may have just ended: a change waiting for it can land.
+    Composed,
     /// A `---` typed in a Markdown note became a divider: it may close front matter.
     DividerTyped,
     /// Toolbar 更多 → 文档库内搜索: the search dialog with this query.
@@ -592,6 +594,9 @@ pub struct Editor {
     /// Last-frame layout lookups the overlays were positioned from.
     pub probes: RefCell<Vec<(super::overlays::Probe, Option<Bounds<Pixels>>)>>,
     pub marked: Option<(BlockId, Range<usize>)>,
+    /// When the last key changed the note: a change from outside waits a moment after it
+    /// (`super::arrive`).
+    pub(super) typed_at: Option<crate::clock::Instant>,
     /// Title travels: the travelling prefix the header hides while its copy
     /// travels (set by the workspace at the open, cleared when it lands).
     pub title_travel: Option<super::text::TitleTravelPaint>,
@@ -854,9 +859,9 @@ pub struct Editor {
     /// 阅读位置: where to put the page once this document's rows are laid out
     /// (item index, offset in item). Applied by the next render, then dropped.
     pub restore_top: Option<(usize, f32)>,
-    /// The page's top to hold through a document swapped in under the reader, applied the
-    /// same way.
-    pub(super) keep_top: Option<(usize, f32)>,
+    /// The rows that were on screen when a change arrived: the page is put back by the first
+    /// still there, once the next render knows its rows.
+    pub(super) keep_rows: super::arrive::Rows,
     /// Vim 编辑模式 (设置 › 通用): its mode, pending keys and register (src/editor/vim.rs).
     pub(super) vim: delu_doc::editor::vim::VimState,
     /// Vim's which-key card is up: a pending key held past `vim::WHICH_KEY_DELAY` (the timer);
@@ -1374,6 +1379,7 @@ impl Editor {
             content_origin: Rc::new(Cell::new(Point::default())),
             probes: RefCell::new(vec![]),
             marked: None,
+            typed_at: None,
             title_travel: None,
             selecting: None,
             text_drag: None,
@@ -1502,7 +1508,7 @@ impl Editor {
             phone: false,
             clashes: Default::default(),
             restore_top: None,
-            keep_top: None,
+            keep_rows: Vec::new(),
             cd,
             btn,
             rm,
@@ -1674,63 +1680,6 @@ impl Editor {
         }));
     }
 
-    /// Markdown parsing allocates fresh block ids. Prefer the same paragraph
-    /// near its old position, then fall back to that position in the new file.
-    pub fn receive_markdown(&mut self, next: &Core, cx: &mut Context<Self>) {
-        // Another note: the old note's caret, glide and hint do not carry over.
-        self.fx.reset();
-        // With folds open: a toggle the reader had open reads as folded in the new file.
-        let old_units = core::units_with_folds_open(&self.core.doc);
-        let new_units = core::units_with_folds_open(&next.doc);
-        let remap = |pos: Pos| {
-            if pos.block == TITLE {
-                return pos;
-            }
-            let ix = old_units
-                .iter()
-                .position(|u| u.id == pos.block)
-                .unwrap_or(0);
-            let text = self.core.text_of(pos.block);
-            let block = text
-                .and_then(|t| {
-                    new_units
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, u)| {
-                            u.id != TITLE && next.text_of(u.id).is_some_and(|v| v.text == t.text)
-                        })
-                        .min_by_key(|(j, _)| j.abs_diff(ix))
-                        .map(|(_, u)| u)
-                })
-                .or_else(|| new_units.get(ix))
-                .or_else(|| new_units.last());
-            Pos::new(block.map_or(TITLE, |u| u.id), pos.offset)
-        };
-        let head = remap(self.core.sel.head);
-        let anchor = if self.core.sel.is_collapsed() {
-            head
-        } else {
-            remap(self.core.sel.anchor)
-        };
-        let scope = |p: Pos| {
-            new_units
-                .iter()
-                .find(|u| u.id == p.block)
-                .and_then(|u| u.scope)
-        };
-        self.core.sel = if scope(anchor) == scope(head) {
-            Selection { anchor, head }
-        } else {
-            Selection::caret(head)
-        };
-        self.keep_top = self.scroll_top();
-        // The file cannot say which toggles the reader had open: the one the caret is in stays so.
-        let mut next = next.clone();
-        next.sel = self.core.sel;
-        next.open_toggles_at_selection();
-        self.receive_document(&next, cx);
-    }
-
     /// Call after every command: emits Changed, keeps menus consistent,
     /// scrolls the caret into view and restarts the caret blink.
     pub fn receive_document(&mut self, core: &Core, cx: &mut Context<Self>) {
@@ -1863,6 +1812,7 @@ impl Editor {
             self.selecting = None;
             self.core.dirty = false;
             self.typing = true;
+            self.typed_at = Some(crate::clock::now());
             self.hide_link_card(cx);
             cx.emit(EditorEvent::Changed);
             self.refresh_find(false, cx);
@@ -6293,6 +6243,7 @@ impl EntityInputHandler for Editor {
         let Some((b, r)) = self.marked.take() else {
             return;
         };
+        cx.emit(EditorEvent::Composed);
         let head = self.core.sel.head;
         let committed = {
             let Some(t) = self.core.text_of(b) else {
@@ -6339,6 +6290,10 @@ impl EntityInputHandler for Editor {
         self.pointer_hidden = true;
         // Delu keeps still while the writer types (design/motion.md section 5): a clock read and a store
         crate::delu_face::typed();
+        // Heard once this call is over, when the composition it may end has ended.
+        if self.marked.is_some() {
+            cx.emit(EditorEvent::Composed);
+        }
         if self.core.in_block_mode() {
             return;
         }

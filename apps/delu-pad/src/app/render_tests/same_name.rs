@@ -291,6 +291,9 @@ fn a_merge_after_a_background_save_stays_in_its_folder(cx: &mut TestAppContext) 
     });
     relist(&ws, cx);
     std::fs::write(dirs[1].join("Note 00.md"), "changed outside\n").expect("written");
+    // Past the pause a change to the paragraph being written waits for.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
     cx.run_until_parked();
     assert_eq!(file(&dirs[0]), "from a\n");
     assert!(file(&dirs[1]).contains("outside"), "{}", file(&dirs[1]));

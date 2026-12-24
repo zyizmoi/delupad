@@ -12,6 +12,7 @@ use crate::store::{Entry, EntryKey};
 use crate::theme::{self, Theme};
 use crate::ui::ToastKind;
 use crate::window_frame::RoundWindow as _;
+use delu_doc::editor::arrive::Arrival;
 #[cfg(not(target_family = "wasm"))]
 use futures::StreamExt as _;
 use gpui::{prelude::FluentBuilder, *};
@@ -25,6 +26,40 @@ use web_time::Instant;
 /// SAVE_MAX_DELAY after the oldest change not yet on disk.
 pub(crate) const SAVE_DELAY: Duration = Duration::from_millis(500);
 const SAVE_MAX_DELAY: Duration = Duration::from_secs(2);
+
+/// A change to the open note that waits for the writer's pause (`Workspace::wait_for_writer`).
+struct ArrivalWait {
+    id: String,
+    /// When it first met the writer: it waits no longer than a while from then.
+    since: Instant,
+    /// How long until it is looked at again.
+    next: Duration,
+    _task: Task<()>,
+}
+
+/// What became of a refused save (`Workspace::merge_refused_save`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Merge {
+    /// The merge is on disk and in every window showing the note.
+    Landed,
+    /// Nothing was written: the writer is at the words it changes.
+    Waits,
+    /// Nothing to merge with, or it could not be written.
+    Not,
+}
+
+/// The longest any of `writers` wants a change to `new` left waiting, `None` when none does.
+fn longest_wait(
+    writers: &[Entity<Editor>],
+    new: &crate::model::Document,
+    waited: Duration,
+    cx: &App,
+) -> Option<Duration> {
+    writers
+        .iter()
+        .filter_map(|e| e.read(cx).wait_for(new, waited, cx))
+        .max()
+}
 
 /// What a second tab on the same library says (web).
 pub(crate) const READ_ONLY_TAB: &str = "Read-only here. This library is open in another tab.";
@@ -1142,6 +1177,8 @@ pub struct Workspace {
     /// The open note's (modified, len) at its last focus check: coming forward re-reads the note
     /// only when the stamp moved, so catching up after a silent OS event stream costs one stat.
     external_stamp: Option<(String, web_time::SystemTime, u64)>,
+    /// A change to the open note waiting for the writer to pause; nothing runs while none is.
+    arrival_wait: Option<ArrivalWait>,
     /// 版本历史: snapshots kept per document (1–30), cached for the settings page.
     pub history_limit: u32,
     /// 外观's theme dropdown while open: the theme its preview shows.
@@ -2009,6 +2046,7 @@ impl Workspace {
             #[cfg(not(target_family = "wasm"))]
             watch_seen_note: None,
             external_stamp: None,
+            arrival_wait: None,
             history_limit,
             theme_menu: None,
             theme_anchor: Default::default(),
@@ -3398,6 +3436,9 @@ impl Workspace {
                 EditorEvent::MarginSelect(None) => this.reader_select(None, window, cx),
                 EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
                 EditorEvent::Info(info) => this.set_info_row(*info, cx),
+                EditorEvent::Composed => {
+                    this.retry_arrival(Some(window.window_handle().window_id()), cx)
+                }
                 EditorEvent::Save => {
                     if this.flush(cx) {
                         this.reader_after_save(cx);
@@ -4776,6 +4817,79 @@ impl Workspace {
         settled
     }
 
+    /// The editors the writer may be at `id` in, this window's and every other showing it.
+    fn writers(&self, id: &str, cx: &mut Context<Self>) -> Vec<Entity<Editor>> {
+        let mut out = Vec::new();
+        if self.preview.is_none() && self.current.as_deref() == Some(id) {
+            out.extend(self.editor.clone());
+        }
+        for peer in Self::other_workspaces(cx) {
+            let w = peer.read(cx);
+            if w.preview.is_none()
+                && w.current
+                    .as_deref()
+                    .is_some_and(|c| w.store.same_note(c, &self.store, id))
+            {
+                out.extend(w.editor.clone());
+            }
+        }
+        out
+    }
+
+    /// How long a change to `id` has been waiting.
+    fn waited(&self, id: &str) -> std::time::Duration {
+        self.arrival_wait
+            .as_ref()
+            .filter(|w| w.id == id)
+            .map_or(std::time::Duration::ZERO, |w| {
+                crate::clock::now().saturating_duration_since(w.since)
+            })
+    }
+
+    /// Looks at `id`'s waiting change again after `next`. The one timer lives as long as
+    /// something waits.
+    fn wait_for_writer(&mut self, id: &str, next: std::time::Duration, cx: &mut Context<Self>) {
+        let next = next.max(std::time::Duration::from_millis(100));
+        if let Some(wait) = self.arrival_wait.as_mut().filter(|w| w.id == id) {
+            wait.next = next;
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            while let Ok(Some(next)) =
+                this.update(cx, |w, _| w.arrival_wait.as_ref().map(|a| a.next))
+            {
+                cx.background_executor().timer(next).await;
+                if this.update(cx, |w, cx| w.retry_arrival(None, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.arrival_wait = Some(ArrivalWait {
+            id: id.to_string(),
+            since: crate::clock::now(),
+            next,
+            _task: task,
+        });
+    }
+
+    /// Looks again at the change that is waiting, if one is: it lands, or waits on.
+    pub(crate) fn retry_arrival(
+        &mut self,
+        on_stack: Option<gpui::WindowId>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(wait) = &mut self.arrival_wait else {
+            return;
+        };
+        if self.current.as_ref() != Some(&wait.id) {
+            self.arrival_wait = None;
+            return;
+        }
+        // Should nothing be able to look at it just now, it is looked at again later.
+        wait.next = std::time::Duration::from_secs(1);
+        self.refresh_external(on_stack, cx);
+    }
+
     /// `on_stack`: the window being updated, if any (it can't be read now; it is this one).
     /// False when the file wasn't settled (unreadable or half written, a 画板
     /// mid-gesture): the next folder event looks again even if the file stays as it is.
@@ -4842,12 +4956,27 @@ impl Workspace {
         if self.store.saving(&id) {
             return false;
         }
-        match self.store.with(Some(&id), |s| s.refresh_external(&id)) {
+        let writers = self.writers(&id, cx);
+        let waited = self.waited(&id);
+        let mut wait = None;
+        let app: &App = cx;
+        let read = self.store.with(Some(&id), |s| {
+            s.refresh_external_if(&id, |new| {
+                wait = longest_wait(&writers, new, waited, app);
+                wait.is_none()
+            })
+        });
+        if let Some(next) = wait {
+            self.wait_for_writer(&id, next, cx);
+            return false;
+        }
+        match read {
             Ok(Some(doc)) => {
                 self.adopt_external(&id, doc, cx);
                 true
             }
             Ok(None) => {
+                self.arrival_wait = None;
                 // The file is text again and already what the editor holds: its refusal goes.
                 if self.refused_ro.as_deref() == Some(id.as_str()) {
                     self.forget_refused(&id);
@@ -4905,20 +5034,42 @@ impl Workspace {
         doc: crate::model::Document,
         cx: &mut Context<Self>,
     ) {
-        let core = crate::editor::core::Core::new(doc);
-        let install = |w: &mut Self, cx: &mut Context<Self>| {
-            if let Some(p) = &mut w.preview {
-                p.core = core.clone();
-            } else if let Some(ed) = w.editor.clone() {
-                // A title typed and not yet the file's name stays in the title.
-                let typed =
-                    Some(ed.read(cx).core.doc.title.text.clone()).filter(|t| *t != w.title_was);
-                ed.update(cx, |e, cx| e.receive_markdown(&core, cx));
-                w.title_was = core.doc.title.text.clone();
-                if let Some(typed) = typed {
-                    ed.update(cx, |e, cx| e.set_title(&typed, cx));
-                }
+        // Worked out once for the windows that hold the same text, so a new block has one id in
+        // all of them; a window that has drifted gets its own.
+        let mut made: Vec<(crate::model::Document, Arrival)> = Vec::new();
+        let mut arrival = |live: &crate::model::Document, new: crate::model::Document| {
+            if let Some((_, a)) = made
+                .iter()
+                .find(|(was, a)| was == live && a.document().title == new.title)
+            {
+                return a.clone();
             }
+            let a = Arrival::between(live, new);
+            made.push((live.clone(), a.clone()));
+            a
+        };
+        let mut install = |w: &mut Self, cx: &mut Context<Self>| {
+            if let Some(p) = &mut w.preview {
+                let a = arrival(&p.core.doc, doc.clone());
+                p.core.arrive(&a);
+            } else if let Some(ed) = w.editor.clone() {
+                let live = ed.read(cx).core.doc.clone();
+                let mut new = doc.clone();
+                // A title typed and not yet the file's name stays in the title.
+                let typed = live.title.text != w.title_was;
+                if typed {
+                    new.title = live.title.clone();
+                }
+                let a = arrival(&live, new);
+                ed.update(cx, |e, cx| {
+                    e.arrive(&a, cx);
+                    if typed {
+                        cx.emit(EditorEvent::Changed);
+                    }
+                });
+                w.title_was = doc.title.text.clone();
+            }
+            w.arrival_wait = None;
             // Its file is text again: the refusal's read-only goes (§4.4).
             w.forget_refused(id);
             w.unlock_refused(id, cx);
@@ -4929,10 +5080,10 @@ impl Workspace {
             if let Some(row) = w.row_at(id)
                 && let Some(entry) = w.entries.edit().get_mut(row)
             {
-                entry.title = core.doc.title.text.clone();
-                entry.body = core.doc.plain_text().into();
-                entry.reminders = core.doc.reminders();
-                entry.links = core.doc.doc_links();
+                entry.title = doc.title.text.clone();
+                entry.body = doc.plain_text().into();
+                entry.reminders = doc.reminders();
+                entry.links = doc.doc_links();
             }
             cx.notify();
         };
@@ -5091,13 +5242,20 @@ impl Workspace {
     /// is the merged text, so no peer may keep writing its pre-merge text),
     /// and say so with an Undo back to the editor's text. False when there
     /// is nothing to merge with or the merge cannot land: the caller keeps
-    /// the ordinary save-failed path.
-    pub(crate) fn merge_refused_save(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+    /// the ordinary save-failed path. With `may_wait` (an autosave), a merge
+    /// that would change the words the writer is at is left for their pause:
+    /// nothing is written until then, and the file keeps the outside change.
+    pub(crate) fn merge_refused_save(
+        &mut self,
+        id: &str,
+        may_wait: bool,
+        cx: &mut Context<Self>,
+    ) -> Merge {
         if self.preview.is_some() || self.current.as_deref() != Some(id) {
-            return false;
+            return Merge::Not;
         }
         let Some(ed) = self.editor.clone() else {
-            return false;
+            return Merge::Not;
         };
         let mut doc = ed.read(cx).core.doc.clone();
         let got = self.store.with(Some(id), |s| {
@@ -5115,20 +5273,30 @@ impl Workspace {
             ))
         });
         let Ok((true, Some(base), Some(disk), Some(ours))) = got else {
-            return false;
+            return Merge::Not;
         };
         let merged = delu_sync::merge_markdown(&base, &ours, &disk, ("Delupad", "outside")).text;
+        if may_wait {
+            let writers = self.writers(id, cx);
+            let waited = self.waited(id);
+            if let Ok(new) = self.store.with(Some(id), |s| s.read_as(id, &merged))
+                && let Some(next) = longest_wait(&writers, &new, waited, cx)
+            {
+                self.wait_for_writer(id, next, cx);
+                return Merge::Waits;
+            }
+        }
         let landed = self.store.with(Some(id), |s| {
             s.keep_unsaved(id, &doc);
             s.adopt_merged(id, &merged, &disk)
                 .map(|(_, written)| written)
         });
         let Ok(written) = landed else {
-            return false;
+            return Merge::Not;
         };
         let loaded = self.store.with(Some(id), |s| s.load_for_edit(id, false));
         let Ok(adopted) = loaded else {
-            return false;
+            return Merge::Not;
         };
         self.adopt_external(id, adopted, cx);
         if merged != disk {
@@ -5148,7 +5316,7 @@ impl Workspace {
             });
             self.show_toast_with(t, cx);
         }
-        true
+        Merge::Landed
     }
 
     /// The merge toast's Undo: the editor's pre-merge text back on disk (the
@@ -5201,7 +5369,7 @@ impl Workspace {
     /// that failed: the changes stay pending (a later save retries them) and
     /// the top bar shows the error.
     pub fn flush(&mut self, cx: &mut Context<Self>) -> bool {
-        self.flush_inner(cx)
+        self.flush_inner(false, cx)
     }
 
     /// Window inactive (HOME, screen off, another app in front). Nothing
@@ -5272,7 +5440,7 @@ impl Workspace {
                     if w.store.file_task_busy() || w.tree_writes_pending() {
                         return false;
                     }
-                    w.flush_inner(cx);
+                    w.flush_inner(false, cx);
                     true
                 });
                 if landed.unwrap_or(true) {
@@ -5299,7 +5467,7 @@ impl Workspace {
     /// The save itself. The on-save reader trigger (F10) does not live here: it fires
     /// only from the editor's explicit save (`EditorEvent::Save`), never from the
     /// flushes sync rounds, note switches and quit share.
-    pub(crate) fn flush_inner(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn flush_inner(&mut self, may_wait: bool, cx: &mut Context<Self>) -> bool {
         // After a data removal this writes nothing: the removal flushed
         // first, and saving here would write the note's lock and history
         // back under the `.delu` folder that was just removed. Returning
@@ -5405,19 +5573,24 @@ impl Workspace {
             Err(e) => {
                 // H1: the file changed outside while this note was open. Merge
                 // and adopt; only a failed merge keeps the save-failed path.
-                if e.downcast_ref::<crate::store::ChangedOnDisk>().is_some()
-                    && self.merge_refused_save(&id, cx)
-                {
+                let merge = if e.downcast_ref::<crate::store::ChangedOnDisk>().is_some() {
+                    self.merge_refused_save(&id, may_wait, cx)
+                } else {
+                    Merge::Not
+                };
+                match merge {
                     // Adopted whole (the merged text was written to disk):
                     // nothing is left unsaved, and the pause copy's text is
                     // in that merged save, so it is superseded.
-                    self.discard_pause_copies(&id, landed_edits);
-                } else {
-                    self.status = SaveStatus::Failed(crate::localized_format!(
-                        "保存失败：{}",
-                        "Could not save: {}",
-                        crate::settings::diagnostic(&e.to_string())
-                    ))
+                    Merge::Landed => self.discard_pause_copies(&id, landed_edits),
+                    Merge::Waits => {}
+                    Merge::Not => {
+                        self.status = SaveStatus::Failed(crate::localized_format!(
+                            "保存失败：{}",
+                            "Could not save: {}",
+                            crate::settings::diagnostic(&e.to_string())
+                        ))
+                    }
                 }
             }
         }
