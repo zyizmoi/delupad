@@ -179,7 +179,7 @@ impl Workspace {
             if let Some(left) = left {
                 self.keep_undo(&previous, &left, cx);
             }
-            if !Self::shown_elsewhere(&previous, window, cx) {
+            if !self.shown_elsewhere(&previous, window, cx) {
                 self.forget_loaded(&previous, cx);
             }
         }
@@ -901,6 +901,7 @@ impl Workspace {
             let rid = format!("page-refused:{}:{}", f.top, f.id);
             group = group.child(self.shell_row(
                 "refused",
+                &f.top,
                 &rid,
                 f.rel.clone().into(),
                 8.,

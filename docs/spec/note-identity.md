@@ -43,7 +43,12 @@ An editor save must also have the text it opened. Without it the save is refused
 
 A rename or an earlier visit can leave opened text in the second folder too. So slice 1 also has the
 app remember which folder each open note was read from, and refuse a save, restore or re-read that
-would go to another. Slice 2 replaces that memory with the key.
+would go to another. Slice 2 replaces that memory: each window keeps the folder of the row that
+was clicked, and its calls by id go there.
+
+Slice 2 is in as behaviour, not yet as types. `current` and `SharedStore` still take an id, so a
+forgotten place still compiles. Moving them to `&EntryKey` needs a compiler and comes with
+slice 7.
 
 ### The other choice: make the ids unique
 
@@ -103,8 +108,7 @@ are private to the old path and go in slice 7. Slices 3 to 6 can land in any ord
 
 - `TopFolders::owner` (the map and the lookup), `store_of`, `forget_owners`, `SharedStore::moved_across`,
   `top_of(id)` and `trash_top(id)`.
-- `SharedStore`'s memory of the folder each open note was read from (`opened`, `with_opened`,
-  `with_home`).
+- `SharedStore`'s memory of each window's folder per id (`chosen`, `choose`, `follow_across`).
 - `rekey`. The new library id for a folder copied whole (`renew_library_id`) stays. Ids that `rekey`
   already changed stay as they are.
 - The checks that compare an id and then the folder by hand (`app.rs`, `non_utf8.rs`, `sidebar.rs`,

@@ -655,7 +655,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // Every window's note, not only this one's: without its text in `to`, another window's save
-        // would be refused.
+        // would be refused. Notes no window shows are found in `to` from here on too.
         let mut notes: Vec<(String, bool)> = Self::other_workspaces(cx)
             .iter()
             .filter_map(|w| {
@@ -664,6 +664,7 @@ impl Workspace {
             })
             .collect();
         notes.extend(self.current.clone().map(|c| (c, self.unsaved)));
+        self.store.follow_across(from, to);
         // Those with edits first: the text handed over is taken once.
         notes.sort_by_key(|(_, unsaved)| !unsaved);
         let moved = crate::tree::Tree::new(&self.entries).subtree(id);

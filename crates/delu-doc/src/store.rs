@@ -538,6 +538,48 @@ pub struct Entry {
     pub top: String,
 }
 
+impl Entry {
+    /// What names this entry above its library: two folders can each hold one under its id.
+    #[must_use]
+    pub fn key(&self) -> EntryKey {
+        EntryKey::new(&self.top, &self.id)
+    }
+}
+
+/// A note or a subfolder as everything above one library names it: its top-level folder and
+/// its id there. An id alone is unique only within one folder.
+///
+/// ```
+/// let key = delu_doc::store::EntryKey::new("folder", "note");
+/// assert_eq!((key.folder(), key.id()), ("folder", "note"));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EntryKey {
+    folder: String,
+    id: String,
+}
+
+impl EntryKey {
+    /// The entry `id` of the top-level folder `folder`.
+    #[must_use]
+    pub fn new(folder: &str, id: &str) -> Self {
+        Self {
+            folder: folder.to_string(),
+            id: id.to_string(),
+        }
+    }
+    /// The key of the top-level folder.
+    #[must_use]
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+    /// The id within that folder.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 pub struct Store {
     file_changes: Vec<std::sync::Weak<std::sync::Mutex<Vec<FileDelta>>>>,
     loaded: std::cell::RefCell<HashMap<String, String>>,

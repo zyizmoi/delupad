@@ -1,12 +1,12 @@
-//! Two folders that each hold a "Note 00.md" give it one id (docs/spec/note-identity.md): until the
-//! open note knows its folder, nothing is written through the other one.
+//! Two folders that each hold a "Note 00.md" give it one id (docs/spec/note-identity.md): the note
+//! that was clicked is the one opened, and only its file is written.
 
 use super::draw;
-use crate::app::{Confirm, SaveStatus, Workspace};
-use crate::shared_store::SharedStore;
+use crate::app::Workspace;
+use crate::shared_store::{SharedStore, top_row};
+use crate::store::EntryKey;
 use gpui::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use std::path::PathBuf;
-use std::time::Duration;
 
 const DESK: (f32, f32) = (1360., 900.);
 
@@ -43,46 +43,169 @@ fn file(dir: &std::path::Path) -> String {
     std::fs::read_to_string(dir.join("Note 00.md")).expect("the note's file")
 }
 
-/// The note is open, the folder its id answers changes, and the person types on: the save is
-/// refused with the usual choices, both files stay and the typed text stays in the window.
-#[gpui::test]
-fn a_save_refused_for_a_namesake_keeps_what_was_typed(cx: &mut TestAppContext) {
-    let (ws, cx, dirs) = two_folders(cx, |_| {});
-    let id = ws.read_with(cx, |w, _| {
-        let note = w.entries.iter().find(|e| e.meta.rel == "Note 00.md");
-        note.expect("listed").id.clone()
-    });
-    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+/// The row of "a" (0) or "b" (1) for the file `name`.
+fn row(ws: &Entity<Workspace>, cx: &mut VisualTestContext, folder: usize, name: &str) -> EntryKey {
+    let end = ["a", "b"][folder];
+    ws.read_with(cx, |w, _| {
+        let at = |e: &&crate::store::Entry| {
+            e.meta.rel == name && w.store.top_path(&e.top).is_some_and(|p| p.ends_with(end))
+        };
+        w.entries.iter().find(at).expect("listed").key()
+    })
+}
+
+/// A click on `key`'s row.
+fn click(ws: &Entity<Workspace>, cx: &mut VisualTestContext, key: &EntryKey) {
+    ws.update_in(cx, |w, window, cx| w.open_entry(key, window, cx));
     cx.run_until_parked();
-    draw(cx, &ws, DESK);
+    draw(cx, ws, DESK);
+}
+
+/// Types `text` at the end of the note's last line.
+fn type_at_end(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
     let editor = ws.read_with(cx, |w, _| w.editor.clone().expect("open"));
-    let shown = editor.read_with(cx, |e, _| e.core.doc.plain_text());
-    // Turn the guess to the folder whose note is not on screen.
-    ws.update(cx, |w, _| {
-        if shown.contains("from a") {
-            w.store.list();
-        } else {
-            w.store.moved_across();
+    editor.update_in(cx, |e, window, cx| {
+        let last = e.core.doc.blocks.last().expect("a line").id;
+        e.core.caret_to_end_of(last);
+        e.replace_text_in_range(None, text, window, cx);
+    });
+    cx.run_until_parked();
+}
+
+fn save(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| assert!(w.flush(cx), "saved"));
+    cx.run_until_parked();
+}
+
+/// Each row opens its own folder's note, what is typed goes into that file only, and only that
+/// row is marked.
+#[gpui::test]
+fn the_clicked_note_is_the_one_opened_and_saved(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    assert_eq!(a.id(), b.id(), "one id in both");
+
+    click(&ws, cx, &b);
+    type_at_end(&ws, cx, " second");
+    save(&ws, cx);
+    assert_eq!(file(&dirs[0]), "from a\n");
+    assert!(
+        file(&dirs[1]).contains("from b second"),
+        "{}",
+        file(&dirs[1])
+    );
+    ws.read_with(cx, |w, _| {
+        let marked: Vec<&str> = w
+            .sidebar_model
+            .rows
+            .iter()
+            .filter(|r| w.current.as_deref() == Some(r.id.as_str()) && w.is_open_row(r))
+            .map(|r| r.top.as_str())
+            .collect();
+        assert_eq!(marked, [b.folder()]);
+    });
+
+    // Straight from one to the other, typed and not yet saved.
+    type_at_end(&ws, cx, " more");
+    click(&ws, cx, &a);
+    type_at_end(&ws, cx, " first");
+    save(&ws, cx);
+    assert!(
+        file(&dirs[0]).contains("from a first"),
+        "{}",
+        file(&dirs[0])
+    );
+    assert!(!file(&dirs[0]).contains("second"), "{}", file(&dirs[0]));
+    assert!(file(&dirs[1]).contains("second more"), "{}", file(&dirs[1]));
+    assert!(!file(&dirs[1]).contains("first"), "{}", file(&dirs[1]));
+    // Undo in the second does not reach into the first.
+    click(&ws, cx, &b);
+    let shown = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("open")
+            .read(cx)
+            .core
+            .doc
+            .plain_text()
+    });
+    assert!(
+        shown.contains("from b") && !shown.contains("from a"),
+        "{shown}"
+    );
+}
+
+/// A second window on the other folder's note, then a move of an unrelated note between folders:
+/// both keep saving to their own files.
+#[gpui::test]
+fn a_second_window_and_a_move_leave_the_open_note_in_its_folder(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |dir| {
+        if dir.ends_with("a") {
+            std::fs::write(dir.join("Other.md"), "other\n").expect("note");
         }
     });
-    editor.update_in(cx, |e, window, cx| {
-        e.replace_text_in_range(None, "typed", window, cx)
-    });
-    for _ in 0..6 {
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-    }
-    assert_eq!(file(&dirs[0]), "from a\n");
-    assert_eq!(file(&dirs[1]), "from b\n");
-    let held = editor.read_with(cx, |e, _| {
-        format!("{} {}", e.core.doc.title.text, e.core.doc.plain_text())
-    });
-    assert!(held.contains("typed"), "{held}");
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    let other = row(&ws, cx, 0, "Other.md");
+    click(&ws, cx, &b);
+    type_at_end(&ws, cx, " one");
+
+    let mut app = cx.cx.clone();
+    let (ws2, cx2) = app.add_window_view(Workspace::new);
+    let mut cx2 = cx2.clone();
+    cx2.run_until_parked();
+    click(&ws2, &mut cx2, &a);
+    type_at_end(&ws2, &mut cx2, " two");
+    save(&ws2, &mut cx2);
+    type_at_end(&ws, cx, " three");
+    save(&ws, cx);
+    assert!(file(&dirs[0]).contains("from a two"), "{}", file(&dirs[0]));
+    assert!(
+        file(&dirs[1]).contains("from b one three"),
+        "{}",
+        file(&dirs[1])
+    );
+
+    let target = top_row(b.folder());
     ws.update(cx, |w, cx| {
-        assert!(matches!(w.status, SaveStatus::Failed(_)));
-        assert!(!w.save_before(cx, |_, _, _| {}), "nothing is left behind");
-        assert!(matches!(w.confirm, Some(Confirm::SaveFailed)));
+        w.move_docs(&[other.id().to_string()], Some(target), cx);
     });
+    cx.run_until_parked();
+    type_at_end(&ws, cx, " four");
+    save(&ws, cx);
+    assert!(file(&dirs[1]).contains("three four"), "{}", file(&dirs[1]));
+    assert!(!file(&dirs[0]).contains("four"), "{}", file(&dirs[0]));
+}
+
+/// A version restored goes into the clicked note's own file, and typing goes on there.
+#[gpui::test]
+fn a_restored_version_stays_in_its_folder(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    type_at_end(&ws, cx, " kept");
+    save(&ws, cx);
+    ws.update(cx, |w, _| {
+        assert!(w.store.save_version_now(b.id()).expect("a version"));
+    });
+    type_at_end(&ws, cx, " later");
+    save(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.open_history(b.id(), window, cx);
+        let history = w.history.as_mut().expect("History is open");
+        let oldest = history.versions.last().expect("a version").name.clone();
+        history.selected = Some(oldest);
+        w.restore_selected(window, cx);
+        w.close_history(cx);
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    type_at_end(&ws, cx, " after");
+    save(&ws, cx);
+    assert_eq!(file(&dirs[0]), "from a\n");
+    assert!(!file(&dirs[1]).contains("later"), "{}", file(&dirs[1]));
+    assert!(file(&dirs[1]).contains("after"), "{}", file(&dirs[1]));
 }
 
 /// Two folders' notes of one name in the Trash: one row's "Delete for good" cannot say which, so it
