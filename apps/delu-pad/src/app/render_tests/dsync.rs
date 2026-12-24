@@ -2035,6 +2035,12 @@ mod restored_server {
                 (at.top(), at.left())
             });
             assert!(lefts.is_sorted(), "{lefts:?}");
+            // On a phone the button that wraps starts where the first one does.
+            draw(app.cx, &app.ws, (390., 844.));
+            let first = app.cx.debug_bounds("delu-add-again").expect("join");
+            let last = app.cx.debug_bounds("delu-stop-off").expect("off");
+            assert!(last.top() > first.top(), "{last:?}");
+            assert_eq!(last.left(), first.left());
             app.press("delu-lost-recover");
             assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Form));
             // The server and the library are known: only the key is asked for.
@@ -2180,6 +2186,50 @@ mod restored_server {
             typed(&mut app, |ui| &ui.delu_recovery, &key);
             let date = day_of(now + 3 * day, crate::time::local_offset());
             assert_says(app.cx, &app.ws, &[&key_start_over_sentence(Some(&date))]);
+        }
+
+        /// The new copy made and the old one not yet deleted: "Finish" uses the new one and
+        /// deletes nothing.
+        #[gpui::test]
+        fn finish_leaves_the_old_copy_its_own_row(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let old = starting_over(&mut app);
+            app.http.server.lock().unwrap().net.cut_at = Some(("POST", "/recovery-delete", false));
+            app.press("delu-rec-finish");
+            let (new, _) = starting_and_old();
+            back_online(&app);
+            tick(&app);
+            app.press("delu-rec-not-now");
+            app.ws
+                .update(app.cx, |w, cx| w.open_settings(Page::Sync, cx));
+            app.cx.run_until_parked();
+            app.press("delu-start-over-finish");
+            let p = prefs::get();
+            assert_eq!(p.delu_vault_id, new.to_string());
+            assert_eq!(p.delu_starting_over, "");
+            assert_eq!(p.delu_old_copy, old.vault_id.to_string());
+            assert_eq!(state(&app, old.vault_id), Some(VaultState::Active));
+            assert_eq!(phase(&mut app).0, DeluSheet::None);
+        }
+
+        #[gpui::test]
+        fn a_new_copy_with_the_key_waits_for_the_whole_key(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let secrets = app.secrets.clone();
+            let (session, key) = create_with_key(&app, &secrets);
+            app.bind(session.vault_id);
+            tick(&app);
+            app.ws
+                .update(app.cx, |w, cx| w.dsync_key_start_over_open(cx));
+            typed(&mut app, |ui| &ui.delu_recovery, &key[..10]);
+            // A press on a button that is off says nothing.
+            app.press("delu-start-over-go");
+            let said = app
+                .cx
+                .update(|_, cx| cx.global::<SyncUi>().delu_error.clone());
+            assert_eq!(said, None);
         }
 
         #[gpui::test]
@@ -6087,6 +6137,56 @@ fn a_long_sync_sheet_scrolls_its_body_and_keeps_its_buttons(cx: &mut TestAppCont
             "at {size:?}: {tick:?} in {foot:?}"
         );
     }
+}
+
+/// "Try now" is named only where its button stands behind the sheet, and first.
+#[gpui::test]
+fn a_new_copy_names_try_now_only_where_it_is(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    for (stop, named) in [(Some(DeluFailure::UncheckedKey), true), (None, false)] {
+        set_stop(stop, &root);
+        show(&ws, cx, 18);
+        listen(cx, &ws, (1100., TALL));
+        let names: Vec<String> = said(cx).into_iter().map(|node| node.name).collect();
+        assert_eq!(
+            names
+                .iter()
+                .any(|name| name.starts_with("Press Try now first.")),
+            named,
+            "{names:#?}"
+        );
+        assert_eq!(
+            names.iter().any(|name| name.contains("Press Try now")),
+            named,
+            "{names:#?}"
+        );
+        close(&ws, cx);
+    }
+}
+
+/// On a phone a row with a long sentence gives it the full width, the button under it.
+#[gpui::test]
+fn a_long_rows_button_goes_under_its_words_on_a_phone(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    for (deleting, button) in [
+        (true, "delu-cancel-delete"),
+        (false, "delu-part-start-over"),
+    ] {
+        let _ = crate::delu_sync::prefs::update(|p| {
+            p.delu_deleting = deleting;
+            p.delu_newer_missing = !deleting;
+        });
+        ws.update(cx, |_, cx| cx.notify());
+        draw(cx, &ws, (390., 844.));
+        let at = cx.debug_bounds(button).expect(button);
+        assert!(at.left() < gpui::px(100.), "{button}: {at:?}");
+    }
+    let _ = crate::delu_sync::prefs::update(|p| p.delu_newer_missing = false);
 }
 
 /// A removal a server refuses (a full one, say) has a way round: the recovery

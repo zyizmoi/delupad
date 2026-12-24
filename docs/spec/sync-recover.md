@@ -88,7 +88,7 @@ The key button there made a new copy and deleted the one the others use. That is
 
 A Remove that fails offers Recover first too. Only "the recovery key was saved on that device" leads to a new copy, because there the thief can recover as well.
 
-While a new copy is not finished the row says so, with **Finish…**, or **Delete the old copy…** where the key was used. Once it is finished, an old copy that is still there has its own row beside the switch.
+While a new copy is not finished the row says so, with **Finish…**. Where the key was used, **Delete the old copy…** stands beside it: finishing needs nothing of the old copy. Once it is finished, an old copy that is still there has its own row beside the switch.
 
 New words:
 

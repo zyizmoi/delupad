@@ -81,6 +81,12 @@ fn buttons_row(title: String, desc: Option<SharedString>, buttons: Vec<AnyElemen
     crate::settings::row_under(title, desc, column, "sync-row-title").into_any_element()
 }
 
+/// A row with a sentence or more and one button: on a phone the words take the full width and
+/// the button goes under them.
+fn long_row(title: &'static str, desc: SharedString, button: impl IntoElement) -> AnyElement {
+    crate::settings::row_under(title, Some(desc), button, "sync-row-title").into_any_element()
+}
+
 /// The card's line about the last round that had something to say, with the ×
 /// that puts it away (DESIGN.md §7, Banners: said once, dismissible).
 fn card_line_row(line: &CardLine, cx: &mut Context<Workspace>) -> AnyElement {
@@ -315,9 +321,9 @@ impl Workspace {
             ));
         }
         if on_here && member && !deleting && p.delu_newer_missing {
-            rows.push(super::ui::row_pub(
+            rows.push(long_row(
                 "Opened in part",
-                super::model::NEWER_MISSING,
+                super::model::NEWER_MISSING.into(),
                 crate::settings::button("delu-part-start-over", "Make a new copy\u{2026}")
                     .debug_name("delu-part-start-over")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_open(cx))),
@@ -358,13 +364,14 @@ impl Workspace {
                 .disabled(cx.global::<SyncUi>().busy)
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_on_begin(cx)))
         };
-        super::ui::row_pub(
+        long_row(
             "The synced copy is being deleted",
             format!(
                 "Gone for good on {}. {} Nothing syncs now. Your notes stay on your devices.",
                 delete_day(&p),
                 super::model::who_can_cancel(p.delu_delete_by_key)
-            ),
+            )
+            .into(),
             back,
         )
     }
@@ -440,24 +447,28 @@ impl Workspace {
 
     /// A new copy that was started and not finished.
     fn dsync_unfinished_row(&self, stopped: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (words, next) = if prefs::get().delu_old_copy.is_empty() {
-            let finish = crate::settings::button("delu-start-over-finish", "Finish\u{2026}")
-                .debug_name("delu-start-over-finish")
-                .on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_open(cx)))
-                .into_any_element();
-            (
-                "The new copy was not finished. Your notes here are unchanged.",
-                finish,
-            )
+        // With the recovery key the new copy may be made and the old one not yet deleted:
+        // finishing and deleting are then two presses.
+        let old_left = !prefs::get().delu_old_copy.is_empty();
+        let finish = crate::settings::button("delu-start-over-finish", "Finish\u{2026}")
+            .debug_name("delu-start-over-finish")
+            .on_click(cx.listener(move |w, _, _, cx| {
+                if old_left {
+                    w.dsync_old_copy_finish(cx);
+                } else {
+                    w.dsync_start_over_open(cx);
+                }
+            }));
+        let mut buttons = vec![finish.into_any_element()];
+        let words = if old_left {
+            buttons.push(Self::dsync_old_copy_button(cx));
+            "The new copy was not finished, and the old one is still on the server. Your notes here are unchanged."
         } else {
-            (
-                "The new copy was not finished, and the old one is still on the server. Your notes here are unchanged.",
-                Self::dsync_old_copy_button(cx),
-            )
+            "The new copy was not finished. Your notes here are unchanged."
         };
         let row = warning_row(
             words.to_owned(),
-            vec![next],
+            buttons,
             Some(Self::dsync_switch(true, cx)),
         );
         if stopped {

@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::dsync::platform_random;
+use super::not_syncing::{Step, steps};
 use delu_crypt::{PairContext, RecoveryKey, VaultId, device_fingerprint};
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, RemovedDevice};
 use gpui::*;
@@ -552,10 +553,28 @@ impl Workspace {
                         ),
                     ]
                 } else {
+                    // Named only where its button is on the page behind, and then first.
+                    let try_now = !p.delu_paused
+                        && p.delu_starting_over.is_empty()
+                        && self
+                            .dsync_stop()
+                            .or_else(|| self.sync.native.delu_failed.clone())
+                            .is_some_and(|why| steps(&why).contains(&Step::TryNow));
+                    let first = if try_now { "Press Try now first. " } else { "" };
                     vec![
-                        ink(format!("This deletes the synced copy on {host} and makes a new one from the notes on this device. Your notes stay on every device. Your other devices must be added again with a code from this one, and you get a new recovery key. Press Try now first.")).into_any_element(),
+                        ink(format!("{first}This deletes the synced copy on {host} and makes a new one from the notes on this device. Your notes stay on every device. Your other devices must be added again with a code from this one, and you get a new recovery key.")).into_any_element(),
                     ]
                 };
+                // The key's 28 characters. Whether they are right is said on the press.
+                let short = by_key
+                    && ui
+                        .delu_recovery
+                        .read(cx)
+                        .text
+                        .chars()
+                        .filter(|c| *c != '-' && !c.is_whitespace())
+                        .count()
+                        < 28;
                 let wanted = ui.secret_wanted;
                 if wanted {
                     body.push(super::setup_ui::password_box(ui));
@@ -574,7 +593,7 @@ impl Workspace {
                         Button::destructive("delu-start-over-go")
                             .debug_name("delu-start-over-go")
                             .label("Make a new copy")
-                            .disabled(busy || waits)
+                            .disabled(busy || waits || short)
                             .on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_check(cx))),
                     ),
                 })
@@ -3519,10 +3538,21 @@ impl Workspace {
         .detach();
     }
 
-    /// "Start over" with the recovery key did not get as far as deleting the old copy: uses
-    /// the new one where it was made, then offers that delete. Where no new copy was made,
-    /// "Start over" begins again.
+    /// "Delete the old copy": uses the new one first where "Start over" with the recovery key
+    /// did not get that far, then offers the delete.
     pub(super) fn dsync_old_copy_delete(&mut self, cx: &mut Context<Self>) {
+        self.dsync_use_new_copy(true, cx);
+    }
+
+    /// "Finish" where the old copy is still there: uses the new one and leaves the old one its
+    /// own row.
+    pub(super) fn dsync_old_copy_finish(&mut self, cx: &mut Context<Self>) {
+        self.dsync_use_new_copy(false, cx);
+    }
+
+    /// Uses the new copy where it was made, then with `delete` offers to delete the old one.
+    /// Where no new copy was made, "Start over" begins again.
+    fn dsync_use_new_copy(&mut self, delete: bool, cx: &mut Context<Self>) {
         let p = prefs::get();
         let Ok(old_id) = p.delu_old_copy.parse::<VaultId>() else {
             return;
@@ -3561,7 +3591,9 @@ impl Workspace {
                     Ok(true) => {
                         w.dsync_bind_new(new_id, root, cx);
                         Self::dsync_forget_state(old_id, cx);
-                        w.dsync_old_copy_sheet(old_id, cx);
+                        if delete {
+                            w.dsync_old_copy_sheet(old_id, cx);
+                        }
                     }
                     Ok(false) => {
                         let _ = prefs::update(|q| {
