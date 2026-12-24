@@ -3971,7 +3971,7 @@ impl Workspace {
                 self.dsync_recover_open(cx);
                 let ui = cx.global_mut::<SyncUi>();
                 let device =
-                    |byte: u8, name: Option<&str>, days: i64, can_stay| RecoverableDevice {
+                    |byte: u8, name: Option<&str>, days: i64, can_stay: bool| RecoverableDevice {
                         fingerprint: device_fingerprint_text(&[byte; 32]),
                         name: name.map(str::to_owned),
                         added_ms: grace_from_now() - super::model::GRACE_MS - days * 86_400_000,

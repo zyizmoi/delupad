@@ -88,7 +88,7 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
     delu_prefs(true, &root);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_origin = ORIGIN.into());
     open_page(&ws, cx, "sync", false);
-    let sheets: [(u8, &[&str]); 17] = [
+    let sheets: [(u8, &[&str]); 20] = [
         (0, &["Where is your server?", "Address", "Cancel", "Next"]),
         (
             1,

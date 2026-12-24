@@ -5153,6 +5153,7 @@ mod flow_tests {
             record: session_a.record.clone(),
             trust: session_a.trust.clone(),
             newer_missing: session_a.newer_missing,
+            recover: session_a.recover.clone(),
         };
         a.round(&h, &mut rng_a, session_a_for_round)
             .expect("a round");
