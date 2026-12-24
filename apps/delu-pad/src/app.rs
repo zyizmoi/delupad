@@ -1982,8 +1982,8 @@ impl Workspace {
                 if cx.try_global::<DataRemoved>().is_none()
                     && !this.store.file_task_busy()
                     && !this.flush(cx)
-                    && let Some(ed) = &this.editor
-                    && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc)
+                    && let (Some(id), Some(ed)) = (&this.current, &this.editor)
+                    && let Err(error) = this.store.recover_later_for(id, &ed.read(cx).core.doc)
                 {
                     crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
                 }
@@ -3259,6 +3259,11 @@ impl Workspace {
         // `bind_open_note`, once the note is the open one.
         let editor =
             cx.new(|cx| Editor::new(doc, crate::time::now(), Default::default(), window, cx));
+        // Its pictures and attachments go with the note, not with the library in front.
+        let (store, note) = (self.store.clone(), id.to_string());
+        editor.update(cx, |e, _| {
+            e.set_library(std::rc::Rc::new(move || store.library_of(&note)));
+        });
         // Reuse the live state, including unsaved edits and undo history: another window's, else
         // the history this window kept when it left the note.
         let kept = self.take_undo(id, &editor, cx);

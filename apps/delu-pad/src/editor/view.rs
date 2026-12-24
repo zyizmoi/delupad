@@ -1362,6 +1362,22 @@ impl Editor {
         cx.notify();
     }
 
+    /// Where this note's pictures and attachments are kept and looked for: the library it is in,
+    /// whichever library is in front.
+    pub(crate) fn set_library(&mut self, library: super::image::LibraryOf) {
+        self.img.library = library;
+    }
+
+    /// The folder of the library this note is in.
+    pub(crate) fn library(&self) -> std::path::PathBuf {
+        (self.img.library)()
+    }
+
+    /// The images and attachments folder of this note's library.
+    pub(super) fn assets(&self) -> std::path::PathBuf {
+        crate::store::Store::assets_in(&self.library())
+    }
+
     pub fn new(
         doc: Document,
         modified: u64,
@@ -2830,6 +2846,7 @@ impl Editor {
             super::image::MAX_BYTES,
             cx,
         );
+        let assets = self.assets();
         cx.spawn_in(window, async move |this, cx| {
             let Some(picked) = picked.await else { return };
             let Some(p) = picked.paths().first().cloned() else {
@@ -2843,7 +2860,6 @@ impl Editor {
             };
             // Checked (format, size) and copied off the UI thread: a
             // picked 6 GB video is refused by its size, never read (A01-01).
-            let assets = crate::store::Store::assets_dir();
             let b = cx
                 .background_executor()
                 .spawn(async move { super::image::image_block_from_file_in(&assets, &p) })
@@ -3932,7 +3948,7 @@ impl Editor {
             ..Default::default()
         };
         let xml = docxml::serialize(&doc);
-        crate::clipboard::write(text, xml, &doc.blocks, cx);
+        crate::clipboard::write(text, xml, &doc.blocks, &self.library(), cx);
         true
     }
 
@@ -3959,7 +3975,8 @@ impl Editor {
             blocks,
             ..Default::default()
         };
-        crate::clipboard::write(text, docxml::serialize(&doc), &doc.blocks, cx);
+        let xml = docxml::serialize(&doc);
+        crate::clipboard::write(text, xml, &doc.blocks, &self.library(), cx);
         true
     }
 
@@ -3976,7 +3993,7 @@ impl Editor {
         let (text, xml) = (doc.plain_text(), docxml::serialize(&doc));
         // Round 5: a picture over the parcel limit refuses with a message
         // (copied() would drop it and send only its alt text).
-        if crate::clipboard::picture_too_long(&text, &xml, &doc.blocks) {
+        if crate::clipboard::picture_too_long(&text, &xml, &doc.blocks, &self.library()) {
             self.toast_kind(
                 crate::editor_ui::ToastKind::Error,
                 crate::settings::tr("太长，无法在此复制。", "Too long to copy here."),
@@ -3992,7 +4009,7 @@ impl Editor {
             };
             return true;
         }
-        crate::clipboard::write(text, xml, &doc.blocks, cx);
+        crate::clipboard::write(text, xml, &doc.blocks, &self.library(), cx);
         true
     }
 
@@ -4028,7 +4045,7 @@ impl Editor {
         };
         // The whole note goes with its title; a selection stays the selection.
         let title = whole.then(|| self.core.doc.title.plain_text());
-        let text = crate::markdown::clipboard(None, &blocks, &crate::store::Store::active_dir());
+        let text = crate::markdown::clipboard(None, &blocks, &self.library());
         let left = crate::leaving::leaving(&text, &crate::leaving::alone);
         let text = match &title {
             Some(title) => crate::leaving::copied(&left.text, title),
@@ -4110,7 +4127,7 @@ impl Editor {
             return None;
         }
         let xml = crate::clipboard::recall(text, cx)?;
-        let blocks = without_gone_pictures(docxml::parse(&xml).ok()?.blocks);
+        let blocks = without_gone_pictures(&self.library(), docxml::parse(&xml).ok()?.blocks);
         Some(self.keepable_at(head, blocks))
     }
 
@@ -4209,7 +4226,7 @@ impl Editor {
             .and_then(|h| crate::paste::formatted_blocks(&h, text.as_deref()))
             .map(|b| {
                 let mut b = self.keepable_at(head, b);
-                super::image::localize_pasted_images(&mut b);
+                super::image::localize_images_in(&self.assets(), &mut b, None);
                 b
             });
         // (into code a copy from here goes the one way: what its chips say is in the blocks)
@@ -4231,9 +4248,10 @@ impl Editor {
             self.adopt_pasted(remote, cx);
         } else if let Some(images) = image.filter(|_| rich_target) {
             let mut blocks = Vec::new();
+            let assets = self.assets();
             for img in images {
                 match super::image::clipboard_image_data(img)
-                    .and_then(|(bytes, ext)| super::image::image_block_from(&bytes, ext))
+                    .and_then(|(bytes, ext)| super::image::image_block_from(&assets, &bytes, ext))
                 {
                     Ok(b) => blocks.push(b),
                     Err(msg) => self.toast(msg, cx),
@@ -4266,8 +4284,9 @@ impl Editor {
             };
             if let Some(files) = files {
                 let mut blocks = Vec::new();
+                let assets = self.assets();
                 for file in files {
-                    match super::image::image_block_from_file(&file) {
+                    match super::image::image_block_from_file_in(&assets, &file) {
                         Ok(b) => blocks.push(b),
                         Err(msg) => self.toast(msg, cx),
                     }
@@ -6325,13 +6344,13 @@ pub enum BlockAct {
 }
 
 /// `blocks` without the pictures whose files are gone: each leaves its caption.
-fn without_gone_pictures(blocks: Vec<Block>) -> Vec<Block> {
+fn without_gone_pictures(library: &std::path::Path, blocks: Vec<Block>) -> Vec<Block> {
     use delu_doc::vfs::PathExt as _;
     let gone = |src: &str| {
         let held = src.starts_with("data:") || src.contains("://") && !src.starts_with("file://");
         !held
             && !super::image::local_file(src)
-                .unwrap_or_else(|| crate::store::Store::active_dir().join(src))
+                .unwrap_or_else(|| library.join(src))
                 .fs_is_file()
     };
     blocks
@@ -6346,10 +6365,10 @@ fn without_gone_pictures(blocks: Vec<Block>) -> Vec<Block> {
                 }
                 b = Block::text(&caption);
             }
-            b.children = without_gone_pictures(std::mem::take(&mut b.children));
+            b.children = without_gone_pictures(library, std::mem::take(&mut b.children));
             if let BlockKind::Table(t) = &mut b.kind {
                 for cell in t.rows.iter_mut().flatten() {
-                    cell.blocks = without_gone_pictures(std::mem::take(&mut cell.blocks));
+                    cell.blocks = without_gone_pictures(library, std::mem::take(&mut cell.blocks));
                     if cell.blocks.is_empty() {
                         cell.blocks.push(Block::text(""));
                     }

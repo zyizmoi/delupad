@@ -1755,11 +1755,8 @@ fn save_json<T: Serialize>(path: &std::path::Path, v: &T) -> Result<()> {
     write_atomic(path, &bytes)
 }
 
-/// Image path for an image block source (only local files are displayed).
-pub fn image_path(src: &str) -> Option<PathBuf> {
-    image_path_in(&Store::active_dir(), src)
-}
-
+/// Image path for an image block source in the library at `root` (only local files are
+/// displayed).
 pub fn image_path_in(root: &Path, src: &str) -> Option<PathBuf> {
     // `file://` decoded, without the `?lastModify=…` Obsidian adds (`markdown::file_url`).
     let p = crate::markdown::file_url(src).unwrap_or_else(|| PathBuf::from(src));
@@ -1827,10 +1824,6 @@ fn in_assets(root: &Path, written: &str) -> Option<PathBuf> {
 }
 
 /// Export only files belonging to this library, including after symlink resolution.
-pub fn export_path(src: &str) -> Option<PathBuf> {
-    export_path_in(&Store::active_dir(), src)
-}
-
 pub fn export_path_in(root: &std::path::Path, src: &str) -> Option<PathBuf> {
     let root = root.fs_canonicalize().ok()?;
     let url = crate::markdown::file_url(src);
@@ -2678,13 +2671,6 @@ impl Store {
         }
         root_set(root);
         Ok(())
-    }
-
-    /// Where pasted / inserted images are copied to (`.assets/`).
-    pub fn assets_dir() -> PathBuf {
-        let d = Self::assets_in(&Self::active_dir());
-        let _ = crate::vfs::create_dir_all(&d);
-        d
     }
 
     /// The library builds before top-level folders used (`legacy_dir`), moved to the
@@ -7807,7 +7793,7 @@ impl Store {
             .map(|m| m.len())
             .unwrap_or(0);
         for src in doc.asset_sources() {
-            if let Some(p) = image_path(&src) {
+            if let Some(p) = image_path_in(&self.top_dir, &src) {
                 n += crate::vfs::metadata(p).map(|m| m.len()).unwrap_or(0);
             }
         }
