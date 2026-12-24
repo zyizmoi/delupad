@@ -5,6 +5,9 @@
 //! caller reaches without a valid device signature is throttled here,
 //! before any per-vault object or store is touched.
 
+use hmac::{Hmac, Mac as _};
+use sha2::Sha256;
+
 /// Adapter body cap in bytes: a 16 MiB sealed manifest envelope plus slack
 /// for the JSON control bodies. The core enforces the tighter per-route
 /// caps (2 MiB data blobs, 16 MiB manifests) inside [`crate::handle`]; this
@@ -288,6 +291,26 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
+/// The shortest secret the Worker takes: 128 random bits in URL-safe base64.
+const SETUP_SECRET_MIN_CHARS: usize = 22;
+/// The fewest different characters it holds. Random text of that length has
+/// more; a filler like `aaaa…` or `121212…` has fewer.
+const SETUP_SECRET_MIN_DISTINCT: usize = 8;
+
+/// The Worker has one secret, the setup password. This is the key it signs
+/// recovery challenges with: HMAC-SHA256 of a fixed label under that secret.
+/// `None` for a secret too weak to serve with.
+#[must_use]
+pub fn challenge_secret_from_setup(setup: &str) -> Option<[u8; 32]> {
+    let distinct: std::collections::BTreeSet<char> = setup.chars().collect();
+    if setup.len() < SETUP_SECRET_MIN_CHARS || distinct.len() < SETUP_SECRET_MIN_DISTINCT {
+        return None;
+    }
+    let mut mac = Hmac::<Sha256>::new_from_slice(setup.as_bytes()).ok()?;
+    mac.update(b"delu-sync-challenge-key-v1");
+    Some(mac.finalize().into_bytes().into())
+}
+
 /// Origins the adapters answer CORS for by default (slice 6): the local web
 /// dev ports on both loopback names, for pages served from a developer's
 /// machine. They are the ports of `just web` (8791) and `just web-demo`
@@ -391,6 +414,33 @@ mod tests {
         );
         assert_eq!(unauth_class("POST", "/v1/vaults"), None);
         assert_eq!(unauth_class("GET", "/nope"), None);
+    }
+
+    #[test]
+    fn a_weak_setup_secret_is_refused() {
+        for weak in [
+            "",
+            "hunter2",
+            "slice5-test-secret",
+            "abcdefghij0123456789x",
+            &"a".repeat(64),
+            &"0".repeat(32),
+            &"12".repeat(20),
+        ] {
+            assert_eq!(challenge_secret_from_setup(weak), None, "{weak:?}");
+        }
+    }
+
+    #[test]
+    fn the_challenge_key_follows_the_setup_secret() {
+        let first = challenge_secret_from_setup("0123456789abcdefABCDEF").expect("strong");
+        assert_eq!(
+            challenge_secret_from_setup("0123456789abcdefABCDEF"),
+            Some(first)
+        );
+        let other = challenge_secret_from_setup("0123456789abcdefABCDEG").expect("strong");
+        assert_ne!(first, other);
+        assert_ne!(first, [0u8; 32]);
     }
 
     #[test]

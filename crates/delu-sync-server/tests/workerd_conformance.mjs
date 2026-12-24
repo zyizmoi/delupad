@@ -7,13 +7,17 @@
 // delu-crypt signing); blob bodies are opaque envelopes (kind byte at
 // index 1) because the server never inspects beyond size/kind.
 
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 
 const PORT = Number(process.env.SYNC_PORT || 8841);
 const BASE = `http://127.0.0.1:${PORT}`;
 const ORIGIN = process.env.SYNC_ORIGIN || BASE;
-const CREATION_SECRET = "slice5-test-secret";
+// The script serves several secrets in turn: PHASE says what this run proves.
+const PHASE = process.env.SYNC_PHASE || "main";
+const CREATION_SECRET = process.env.SYNC_SECRET || "";
+const STATE_FILE = process.env.SYNC_STATE_FILE || "";
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 function encode128(bytes) {
   let value = BigInt("0x" + Buffer.from(bytes).toString("hex"));
@@ -108,6 +112,39 @@ function code(resp) {
   return resp.json?.error?.code ?? "";
 }
 
+function finish() {
+  console.log(`\nworkerd conformance (${PHASE}): ${passed} passed, ${failed} failed`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+// Enrols `device` with the recovery key: a challenge, then the signed answer.
+async function recover(vault, vaultBytes, recoveryKey, device) {
+  const issued = await call("GET", `/v1/vaults/${vault}/recovery-challenge`);
+  const challenge = Buffer.from(issued.json?.challenge ?? "", "base64url");
+  check("recovery challenge issued", issued.status === 200 && challenge.length === 32, JSON.stringify(issued.json));
+  const message = Buffer.concat([
+    Buffer.from("delu-enrol-v1"),
+    vaultBytes,
+    challenge,
+    device.edPub,
+    device.xPub,
+  ]);
+  const body = Buffer.from(
+    JSON.stringify({
+      ed_pub: b64url(device.edPub),
+      x25519_pub: b64url(device.xPub),
+      signature: b64url(sign(null, message, recoveryKey)),
+      expires_at_ms: issued.json?.expires_at_ms,
+    }),
+  );
+  const enrolled = await call("POST", `/v1/vaults/${vault}/devices/recovery`, { body });
+  check("recovery enrol 201", enrolled.status === 201, JSON.stringify(enrolled.json));
+  return body;
+}
+
+const creationCheck = (secret) =>
+  call("GET", "/v1/creation", { headers: { "X-Delu-Creation-Secret": b64url(Buffer.from(secret)) } });
+
 const vaultIdBytes = randomBytes(16);
 const vaultId = encode128(vaultIdBytes);
 const blobId = encode128(randomBytes(16));
@@ -136,6 +173,37 @@ const createBody = Buffer.from(
   }),
 );
 const vpath = (suffix) => `/v1/vaults/${vaultId}${suffix}`;
+
+// A missing or weak secret: every route refuses, unknown ones too.
+if (PHASE === "refused") {
+  for (const [method, path] of [
+    ["GET", "/nope"],
+    ["GET", "/v1/creation"],
+    ["POST", "/v1/vaults"],
+    ["GET", vpath("/slot")],
+    ["GET", vpath("/recovery-challenge")],
+    ["GET", vpath("/changes?since=0")],
+    ["PUT", vpath(`/blobs/${blobId}`)],
+    ["DELETE", vpath("")],
+  ]) {
+    const resp = await call(method, path);
+    check(`refused: ${method} ${path}`, resp.status === 500 && code(resp) === "internal_error", JSON.stringify(resp.json));
+  }
+  finish();
+}
+
+// The secret was changed over the same storage: the old one lets no library in,
+// and recovery still works.
+if (PHASE === "changed") {
+  const kept = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  const old = await creationCheck(kept.secret);
+  check("old secret refused", old.status === 403 && code(old) === "creation_closed", JSON.stringify(old.json));
+  const fresh = await creationCheck(CREATION_SECRET);
+  check("new secret let in", fresh.status === 204, JSON.stringify(fresh.status));
+  const bytes = Buffer.from(kept.vaultBytes, "base64url");
+  await recover(kept.vault, bytes, createPrivateKey(kept.recoveryKey), new Client());
+  finish();
+}
 
 // Unknown route is answered by the entry, no object involved.
 {
@@ -414,33 +482,21 @@ const device2 = new Client();
 // the full challenge -> enrol -> replay-refused flow runs over HTTP.
 {
   const { recoveryKey, recoveryDevice, vault3Bytes, vault3 } = recoveryCtx;
-  const challengeResp = await call("GET", `/v1/vaults/${vault3}/recovery-challenge`);
-  const challenge = Buffer.from(challengeResp.json?.challenge ?? "", "base64url");
-  const expires = challengeResp.json?.expires_at_ms;
-  check("recovery challenge issued", challengeResp.status === 200 && challenge.length === 32, JSON.stringify(challengeResp.json));
-  const message = Buffer.concat([
-    Buffer.from("delu-enrol-v1"),
-    vault3Bytes,
-    challenge,
-    recoveryDevice.edPub,
-    recoveryDevice.xPub,
-  ]);
-  const signature = sign(null, message, recoveryKey.privateKey);
-  const recoveryBody = Buffer.from(
-    JSON.stringify({
-      ed_pub: b64url(recoveryDevice.edPub),
-      x25519_pub: b64url(recoveryDevice.xPub),
-      signature: b64url(signature),
-      expires_at_ms: expires,
-    }),
-  );
-  const enrolled = await call("POST", `/v1/vaults/${vault3}/devices/recovery`, { body: recoveryBody });
-  check("recovery enrol 201", enrolled.status === 201, JSON.stringify(enrolled.json));
+  const recoveryBody = await recover(vault3, vault3Bytes, recoveryKey.privateKey, recoveryDevice);
   const replayed = await call("POST", `/v1/vaults/${vault3}/devices/recovery`, { body: recoveryBody });
   check("recovery replay refused", replayed.status === 401 && code(replayed) === "challenge_expired", JSON.stringify(replayed.json));
   const headers = recoveryDevice.signed("GET", `/v1/vaults/${vault3}/changes?since=0`, Buffer.alloc(0));
   const polled = await call("GET", `/v1/vaults/${vault3}/changes?since=0`, { headers });
   check("recovered device syncs 200", polled.status === 200, JSON.stringify(polled.status));
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({
+      vault: vault3,
+      vaultBytes: b64url(vault3Bytes),
+      recoveryKey: recoveryKey.privateKey.export({ type: "pkcs8", format: "pem" }),
+      secret: CREATION_SECRET,
+    }),
+  );
 }
 
 // N1: per-vault rate limits are enforced by the object across
@@ -627,5 +683,4 @@ const rawGet = (path, headers) =>
   const ownerStatus = await rawGet(vpath("/changes?since=0"), headers);
   check("owner passes after 600 bad sigs from one source", ownerStatus === 200, `status=${ownerStatus}`);
 }
-console.log(`\nworkerd conformance: ${passed} passed, ${failed} failed`);
-process.exit(failed === 0 ? 0 : 1);
+finish();

@@ -43,9 +43,10 @@ use worker::{
 
 use crate::adapter_support::{
     BAD_SIG_PER_SOURCE_PER_MIN, CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CORS_EXPOSE_HEADERS,
-    SourceClass, body_cap_for, canonical_vault_id, cors_allowed_origin, default_cors_origins,
-    header_value, is_creation, is_creation_check, known_route, parse_challenge_secret,
-    parse_cors_origins, signature_shape_ok, signed_route, source_key, unauth_class, vault_segment,
+    SourceClass, body_cap_for, canonical_vault_id, challenge_secret_from_setup,
+    cors_allowed_origin, default_cors_origins, header_value, is_creation, is_creation_check,
+    known_route, parse_cors_origins, signature_shape_ok, signed_route, source_key, unauth_class,
+    vault_segment,
 };
 use crate::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue, StagedBlob};
 use crate::{BlobState, CreationGate, Limits, ServerConfig, Store, VaultState, creation_allowed};
@@ -126,37 +127,30 @@ fn rate_limited_response() -> Response {
     response
 }
 
-/// Builds the core config from bindings. The challenge secret is required,
-/// 64 hex chars, non-zero (shared parser); a missing/invalid binding is a
-/// loud 500, never a silently generated per-instance secret. The secret
-/// value is never logged.
+/// Builds the core config from bindings. The Worker has one secret,
+/// `DELU_SYNC_CREATION_SECRET`: it lets a library be made, and the key that
+/// signs recovery challenges is derived from it. A missing or weak one is a
+/// loud 500, never a generated stand-in. The value is never logged.
 fn server_config(env: &Env, origin: String) -> std::result::Result<ServerConfig, Response> {
-    let secret_hex = env
-        .secret("DELU_SYNC_CHALLENGE_SECRET")
+    let secret = env
+        .secret("DELU_SYNC_CREATION_SECRET")
         .map_err(|_| config_error())?
         .to_string();
-    let challenge_secret = parse_challenge_secret(&secret_hex).map_err(|_| config_error())?;
-    let creation_gate = match env.secret("DELU_SYNC_CREATION_SECRET") {
-        Ok(secret) => {
-            let value = secret.to_string();
-            if value.is_empty() {
-                CreationGate::Closed
-            } else {
-                CreationGate::Secret(value)
-            }
-        }
-        Err(_) => CreationGate::Closed,
-    };
+    let challenge_secret = challenge_secret_from_setup(&secret).ok_or_else(config_error)?;
     Ok(ServerConfig {
         origin,
-        creation_gate,
+        creation_gate: CreationGate::Secret(secret),
         limits: Limits::default(),
         challenge_secret,
     })
 }
 
 fn config_error() -> Response {
-    json_response(500, "internal_error", "Server is misconfigured.")
+    json_response(
+        500,
+        "internal_error",
+        "The server's setup password is missing or too weak.",
+    )
 }
 
 /// One Rate Limiting binding call, fail-closed: a missing/misnamed
@@ -323,11 +317,17 @@ async fn fetch_inner(mut req: Request, env: &Env) -> Result<Response> {
         .get("cf-connecting-ip")?
         .map_or_else(|| "unknown".to_owned(), |ip| source_key(&ip));
 
+    // Before any route, unknown ones too: a server without its secret does
+    // nothing for anyone.
+    let config = match server_config(env, String::new()) {
+        Ok(config) => config,
+        Err(response) => return Ok(response),
+    };
     if is_creation(&method, &path) {
         return dispatch_creation(&mut req, env, &method, &source).await;
     }
     if is_creation_check(&method, &path) {
-        return creation_check(&req, env, &source).await;
+        return creation_check(&req, env, &config.creation_gate, &source).await;
     }
     let Some(segment) = vault_segment(&path) else {
         return Ok(json_response(404, "not_found", "Unknown route."));
@@ -443,18 +443,19 @@ async fn dispatch_creation(
 /// Says whether creation would be let in, at the entry: it names no vault, so
 /// no object is made or called. It spends the same per-source budget as
 /// creation.
-async fn creation_check(req: &Request, env: &Env, source: &str) -> Result<Response> {
+async fn creation_check(
+    req: &Request,
+    env: &Env,
+    gate: &CreationGate,
+    source: &str,
+) -> Result<Response> {
     if let LimiterGate::Answer(response) =
         limiter_gate(env, SIGNED_LIMITER, &format!("signed:{source}")).await
     {
         return Ok(response);
     }
-    let config = match server_config(env, String::new()) {
-        Ok(config) => config,
-        Err(response) => return Ok(response),
-    };
     let presented = req.headers().get("X-Delu-Creation-Secret")?;
-    if creation_allowed(&config.creation_gate, presented.as_deref()) {
+    if creation_allowed(gate, presented.as_deref()) {
         return Ok(Response::empty()?.with_status(204));
     }
     Ok(json_response(
