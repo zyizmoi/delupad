@@ -5181,13 +5181,16 @@ impl Workspace {
             .into_iter()
             .map(|(key, name, path, error)| {
                 let (k, n, p) = (key.clone(), name.clone(), path.clone());
-                let sub: SharedString = match error {
-                    Some(e) => format!("{} · {}", short(&path), diagnostic(&e)).into(),
-                    None => short(&path).into(),
+                // where a path means nothing, the folder's name above is all there is to say
+                let at = crate::local_folders::paths_readable().then(|| short(&path));
+                let sub: Option<SharedString> = match (at, error) {
+                    (Some(at), Some(e)) => Some(format!("{at} · {}", diagnostic(&e)).into()),
+                    (Some(at), None) => Some(at.into()),
+                    (None, e) => e.map(|e| diagnostic(&e).into()),
                 };
                 row(
                     name,
-                    Some(sub),
+                    sub,
                     div()
                         .flex_none()
                         .flex()
