@@ -10,7 +10,9 @@
 //!
 //! The library is every top-level folder the app has open
 //! (`TopFolders`, the same list in the same order), each a library of its
-//! own. Documents are found across them; ids are unique across top-level folders (W14).
+//! own. Documents are found across them. A file's id comes from its path, so two folders can
+//! hold one id: a document is named by its folder and its id (`EntryKey`,
+//! docs/spec/note-identity.md).
 //! Paths start with a top-level folder's name, then the path in it.
 //! `--library DIR` works on that folder alone, paths starting in it.
 
@@ -18,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use delu_doc::editor::core::{Core, DropPlace};
 use delu_doc::model::{Align, Block, BlockId, BlockKind, ColorName, Document, RichText};
-use delu_doc::store::{DocKind, Entry, Store};
+use delu_doc::store::{DocKind, Entry, EntryKey, Store};
 use delu_doc::top_folders::{TopFolderEntry, TopFolders};
 use serde_json::{Value, json};
 
@@ -80,29 +82,29 @@ pub(crate) enum Pending {
         folder: Option<String>,
     },
     Rename {
-        id: String,
+        key: EntryKey,
         title: String,
     },
     /// Into `folder` of top-level folder `top` (another one: the files go over), before
     /// sibling `before` (None: last); `placed`: a place was asked for.
     Move {
-        id: String,
+        key: EntryKey,
         top: String,
         folder: Option<String>,
         before: Option<String>,
         placed: bool,
     },
     Trash {
-        id: String,
+        key: EntryKey,
     },
     /// Pin / Unpin: the index only, the file stays.
     Pin {
-        id: String,
+        key: EntryKey,
         on: bool,
     },
     /// Duplicate: beside it, under `title`.
     Duplicate {
-        id: String,
+        key: EntryKey,
         title: String,
     },
     Untrash {
@@ -132,7 +134,7 @@ pub(crate) enum Pending {
         history_limit: Option<u32>,
     },
     Version {
-        id: String,
+        key: EntryKey,
         what: VersionOp,
     },
     /// Clean up unused pictures and files of `top`: these files out of its `.assets/`.
@@ -142,7 +144,7 @@ pub(crate) enum Pending {
     },
     /// What the index keeps of a document's look: page width, reading mode, outline, info row.
     Props {
-        id: String,
+        key: EntryKey,
         width: Option<delu_doc::store::PageWidth>,
         reading: Option<bool>,
         outline: Option<bool>,
@@ -150,7 +152,7 @@ pub(crate) enum Pending {
     },
     /// Convert to Markdown (`markdown`) / Convert to Delupad document.
     Convert {
-        id: String,
+        key: EntryKey,
         markdown: bool,
     },
 }
@@ -588,21 +590,8 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// The top-level folder that document or folder `id` is in.
-    pub(crate) fn top_of(&self, id: &str) -> R<String> {
-        self.entry_by_id(id)
-            .map(|e| e.top.clone())
-            .ok_or_else(|| fail("not_found", format!("no document or folder {id}")))
-    }
-
     pub(crate) fn lib(&mut self, key: &str) -> R<&mut Store> {
         lib_in(&mut self.tops, key)
-    }
-
-    /// The library `id` is in.
-    pub(crate) fn lib_of(&mut self, id: &str) -> R<&mut Store> {
-        let k = self.top_of(id)?;
-        self.lib(&k)
     }
 
     /// Where something new goes: into folder `spec` (a path, its top-level folder first) when
@@ -644,48 +633,52 @@ impl Session {
             .filter(|e| e.meta.folder.is_none() && !e.meta.local())
     }
 
-    pub(crate) fn entry_by_id(&self, id: &str) -> Option<&Entry> {
-        self.entries.iter().find(|e| e.id == id)
-    }
-
-    /// `e`'s id, for a command that was given `e`. Every command looks the id up again and finds the
-    /// first top-level folder's, so one that another folder holds before `e`'s is refused.
-    pub(crate) fn id_of(&self, e: &Entry) -> R<String> {
-        match self.entry_by_id(&e.id) {
-            Some(first) if first.top != e.top => Err(self.two_folders(&e.id)),
-            _ => Ok(e.id.clone()),
-        }
-    }
-
-    fn two_folders(&self, id: &str) -> crate::fail::Fail {
-        let list = self
-            .entries
+    /// The document or folder `key` names.
+    pub(crate) fn entry(&self, key: &EntryKey) -> Option<&Entry> {
+        self.entries
             .iter()
-            .filter(|e| e.id == id)
+            .find(|e| e.top == key.folder() && e.id == key.id())
+    }
+
+    /// `key`'s path, its top-level folder first; empty when it is gone.
+    pub(crate) fn path_of(&self, key: &EntryKey) -> String {
+        self.entry(key).map(|e| self.label(e)).unwrap_or_default()
+    }
+
+    /// What a document of top-level folder `top` means by `id`: its own folder's, else the only
+    /// one there is. Two folders holding it, neither the document's own: `None`.
+    fn mentioned(&self, id: &str, top: &str) -> Option<&Entry> {
+        let named = || self.all.iter().filter(|e| e.id == id);
+        named().find(|e| e.top == top).or_else(|| {
+            let mut all = named();
+            let first = all.next()?;
+            all.next().is_none().then_some(first)
+        })
+    }
+
+    /// `ambiguous` for an id two folders hold.
+    fn two_folders(&self, what: &[&Entry]) -> crate::fail::Fail {
+        let list = what
+            .iter()
             .map(|e| self.label(e))
             .collect::<Vec<_>>()
             .join(", ");
-        let f = fail("ambiguous", format!("this name is in two folders: {list}"));
-        // An agent over MCP cannot choose the folder.
-        if self.agent {
-            f
-        } else {
-            f.hint("pass --library <folder> to work on one of them")
-        }
+        fail("ambiguous", format!("this name is in two folders: {list}"))
+            .hint("pass the full path (the top-level folder first)")
     }
 
     /// A document by path (`Work/Weekly.xml`, with or without the extension) or title.
-    pub(crate) fn find_entry(&self, spec: &str) -> R<String> {
+    pub(crate) fn find_entry(&self, spec: &str) -> R<EntryKey> {
         // A path copied on Windows (Copy relative path there writes backslashes).
         let spec = &slashes(spec);
         let s = spec.trim().trim_start_matches("./").trim_start_matches('/');
         // An id finds its document in whichever top-level folder it is (W14).
-        if let Some(e) = self.docs_list().find(|e| e.id == s) {
+        let named: Vec<&Entry> = self.docs_list().filter(|e| e.id == s).collect();
+        match named.as_slice() {
+            [] => {}
+            [e] => return Ok(e.key()),
             // An id says no folder.
-            if self.docs_list().any(|o| o.id == s && o.top != e.top) {
-                return Err(self.two_folders(s));
-            }
-            return Ok(e.id.clone());
+            many => return Err(self.two_folders(many)),
         }
         // A full path: in that top-level folder.
         if let Some((k, rest)) = self.split_top(spec)? {
@@ -696,13 +689,13 @@ impl Session {
                 );
             }
             match match_docs(self.docs_list().filter(|e| e.top == k), &rest) {
-                Ok(Some(e)) => return self.id_of(e),
+                Ok(Some(e)) => return Ok(e.key()),
                 Err(many) => return Err(self.ambiguous("documents", s, &many)),
                 Ok(None) => {}
             }
         }
         match match_docs(self.docs_list(), s) {
-            Ok(Some(e)) => return self.id_of(e),
+            Ok(Some(e)) => return Ok(e.key()),
             Err(many) => return Err(self.ambiguous("documents", s, &many)),
             Ok(None) => {}
         }
@@ -725,29 +718,33 @@ impl Session {
 
     /// The document `[[spec]]` (or a link to a library file) in a document of
     /// top-level folder `top` points at. Every `[[…]]` the CLI reads goes through here.
-    /// An id anywhere; else a path or title in `top` itself (several there:
+    /// An id in `top`, or anywhere when only one folder holds it; else a path or title in `top` itself (several there:
     /// `ambiguous`, as ever); else in the other open top-level folders,
     /// where exactly one document may match: matches in several top-level folders, or
     /// several in one, are `ambiguous`, never picked.
-    pub(crate) fn find_linked(&self, spec: &str, top: &str) -> R<String> {
+    pub(crate) fn find_linked(&self, spec: &str, top: &str) -> R<EntryKey> {
         let s = spec.trim().trim_start_matches("./").trim_start_matches('/');
         let docs = || {
             self.all
                 .iter()
                 .filter(|e| e.meta.folder.is_none() && !e.meta.local())
         };
-        if let Some(e) = docs().find(|e| e.id == s) {
-            return Ok(e.id.clone());
+        let named: Vec<&Entry> = docs().filter(|e| e.id == s).collect();
+        match (named.iter().find(|e| e.top == top), named.as_slice()) {
+            (Some(e), _) => return Ok(e.key()),
+            (None, [e]) => return Ok(e.key()),
+            (None, []) => {}
+            (None, many) => return Err(self.two_folders(many)),
         }
         // A full path names its top-level folder.
         if let Ok(Some((k, rest))) = self.split_top(s)
             && !rest.is_empty()
             && let Ok(Some(e)) = match_docs(docs().filter(|e| e.top == k), &rest)
         {
-            return Ok(e.id.clone());
+            return Ok(e.key());
         }
         match match_docs(docs().filter(|e| e.top == top), s) {
-            Ok(Some(e)) => return Ok(e.id.clone()),
+            Ok(Some(e)) => return Ok(e.key()),
             Err(many) => return Err(self.ambiguous("documents", s, &many)),
             Ok(None) => {}
         }
@@ -763,7 +760,7 @@ impl Session {
         }
         match hits.as_slice() {
             [] => Err(fail("not_found", format!("[[{s}]]: no such document"))),
-            [e] => Ok(e.id.clone()),
+            [e] => Ok(e.key()),
             many => {
                 let list = many
                     .iter()
@@ -790,12 +787,12 @@ impl Session {
     /// the first of its path without the extension, its path, its id that
     /// `find_linked` takes back to it, so what is read out writes back the same.
     fn wiki_name(&self, id: &str, top: &str) -> Option<String> {
-        let e = self.all.iter().find(|e| e.id == id)?;
+        let e = self.mentioned(id, top)?;
         let rel = e.meta.rel.trim_end_matches('/');
         let stem = rel.rsplit_once('.').map_or(rel, |(a, _)| a);
         [stem, rel]
             .into_iter()
-            .find(|c| self.find_linked(c, top).is_ok_and(|x| x == id))
+            .find(|c| self.find_linked(c, top).is_ok_and(|x| x == e.key()))
             .map(str::to_string)
             .or_else(|| Some(id.to_string()))
     }
@@ -820,8 +817,8 @@ impl Session {
         }
     }
 
-    pub(crate) fn folder_rel(&self, id: Option<&str>) -> String {
-        id.and_then(|i| self.entry_by_id(i))
+    pub(crate) fn folder_rel(&self, top: &str, id: Option<&str>) -> String {
+        id.and_then(|i| self.entry(&EntryKey::new(top, i)))
             .map(|e| e.meta.rel.trim_end_matches('/').to_string())
             .unwrap_or_default()
     }
@@ -836,22 +833,28 @@ impl Session {
         {
             return Ok(i);
         }
-        let id = self.find_entry(spec)?;
+        let key = self.find_entry(spec)?;
+        self.doc_at(&key)
+    }
+
+    /// `key`'s document, read in on first use.
+    pub(crate) fn doc_at(&mut self, of: &EntryKey) -> R<usize> {
         if let Some(i) = self
             .docs
             .iter()
-            .position(|d| d.id.as_deref() == Some(id.as_str()))
+            .position(|d| d.top == of.folder() && d.id.as_deref() == Some(of.id()))
         {
             return Ok(i);
         }
+        let id = of.id().to_string();
         let e = self
-            .entry_by_id(&id)
-            .ok_or_else(|| fail("not_found", spec.to_string()))?;
+            .entry(of)
+            .ok_or_else(|| fail("not_found", of.id().to_string()))?;
         let (path, title, kind, top) = (self.label(e), e.title.clone(), kind_of(e), e.top.clone());
         let store = self.lib(&top)?;
         let file = store
             .file_path(&id)
-            .ok_or_else(|| fail("not_found", spec.to_string()))?;
+            .ok_or_else(|| fail("not_found", path.clone()))?;
         let disk = std::fs::read(&file)?;
         // As an editor would: the store then keeps the text a save replaces as a version.
         let doc = store
@@ -1121,13 +1124,16 @@ impl Session {
     fn disk_path(&mut self, a: &Value) -> R<Value> {
         let spec = need(a, "doc")?;
         let (top, id) = match self.find_entry(spec) {
-            Ok(id) => (self.top_of(&id)?, Some(id)),
+            Ok(k) => (k.folder().to_string(), Some(k.id().to_string())),
             Err(e) => match self.locate(Some(spec)) {
                 Ok(Some((k, f))) => (k, f),
                 _ => return Err(e),
             },
         };
-        let (label, rel) = match id.as_deref().and_then(|i| self.entry_by_id(i)) {
+        let (label, rel) = match id
+            .as_deref()
+            .and_then(|i| self.entry(&EntryKey::new(&top, i)))
+        {
             Some(e) => (self.label(e), e.meta.rel.trim_end_matches('/').to_string()),
             None => (self.full_path(&top, ""), String::new()),
         };
@@ -1148,8 +1154,9 @@ impl Session {
         Ok(v)
     }
 
-    pub(crate) fn saved_id(&self, i: usize) -> R<String> {
-        self.docs[i].id.clone().ok_or_else(|| {
+    pub(crate) fn saved_key(&self, i: usize) -> R<EntryKey> {
+        let top = &self.docs[i].top;
+        self.docs[i].id.as_deref().map(|id| EntryKey::new(top, id)).ok_or_else(|| {
             fail(
                 "not_yet",
                 "this document is created when the script ends; move or rename it in the next run",
@@ -1196,7 +1203,7 @@ impl Session {
             }
         }
         let (in_top, base) = match &at {
-            Some((k, f)) => (Some(k.clone()), self.folder_rel(f.as_deref())),
+            Some((k, f)) => (Some(k.clone()), self.folder_rel(k, f.as_deref())),
             None => (None, String::new()),
         };
         let mut out: Vec<&Entry> = self
@@ -1225,14 +1232,21 @@ impl Session {
         match sort {
             // As the sidebar lists them: each folder's children by `Meta::place`, a folder's before what follows it.
             "place" => {
-                let by_id: std::collections::HashMap<&str, &Entry> =
-                    self.entries.iter().map(|e| (e.id.as_str(), e)).collect();
+                let by_id: std::collections::HashMap<(&str, &str), &Entry> = self
+                    .entries
+                    .iter()
+                    .map(|e| ((e.top.as_str(), e.id.as_str()), e))
+                    .collect();
                 let key = |e: &Entry| {
                     let mut chain = vec![];
                     let mut at = Some(e);
                     while let Some(x) = at {
                         chain.push((x.meta.place(), x.id.clone()));
-                        at = x.meta.parent.as_deref().and_then(|p| by_id.get(p).copied());
+                        at = x
+                            .meta
+                            .parent
+                            .as_deref()
+                            .and_then(|p| by_id.get(&(x.top.as_str(), p)).copied());
                     }
                     chain.reverse();
                     chain
@@ -1286,11 +1300,14 @@ impl Session {
             return Err(fail("bad_args", "empty query"));
         }
         let (in_top, base) = match self.locate(arg(a, "folder"))? {
-            Some((k, f)) => (Some(k), self.folder_rel(f.as_deref())),
+            Some((k, f)) => {
+                let base = self.folder_rel(&k, f.as_deref());
+                (Some(k), base)
+            }
             None => (None, String::new()),
         };
         let limit = num(a, "limit").unwrap_or(20);
-        let mut hits: Vec<(usize, String, String)> = self
+        let mut hits: Vec<(usize, EntryKey, String)> = self
             .docs_list()
             .filter(|e| {
                 (base.is_empty() || e.meta.rel.starts_with(&format!("{base}/")))
@@ -1311,14 +1328,14 @@ impl Session {
                 } else {
                     1000
                 } + often;
-                Some((score, e.id.clone(), e.meta.rel.clone()))
+                Some((score, e.key(), e.meta.rel.clone()))
             })
             .collect();
         hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
         let total = hits.len();
         let mut out = vec![];
-        for (_, id, _) in hits.into_iter().take(limit) {
-            let i = match self.doc(&id) {
+        for (_, key, _) in hits.into_iter().take(limit) {
+            let i = match self.doc_at(&key) {
                 Ok(i) => i,
                 Err(_) => continue,
             };
@@ -1543,11 +1560,11 @@ impl Session {
         // is not a document stays a link; several that match is an error.
         let ambiguous = std::cell::RefCell::new(None);
         let missing = blocks::link_mentions(list, !markdown, &|t| match self.find_linked(t, top) {
-            Ok(id) => self
+            Ok(key) => self
                 .all
                 .iter()
-                .find(|e| e.id == id)
-                .map(|e| (id, e.title.clone())),
+                .find(|e| e.key() == key)
+                .map(|e| (e.id.clone(), e.title.clone())),
             Err(f) => {
                 if f.code == "ambiguous" {
                     ambiguous.borrow_mut().get_or_insert(f);
@@ -1888,9 +1905,14 @@ impl Session {
                 name,
                 folder: f,
             } if folder.as_deref().map(|s| s.trim_matches('/'))
-                == Some(&self.full_path(top, &join(&self.folder_rel(f.as_deref()), name))) =>
+                == Some(
+                    &self.full_path(top, &join(&self.folder_rel(&top, f.as_deref()), name)),
+                ) =>
             {
-                Some((top.clone(), join(&self.folder_rel(f.as_deref()), name)))
+                Some((
+                    top.clone(),
+                    join(&self.folder_rel(&top, f.as_deref()), name),
+                ))
             }
             _ => None,
         });
@@ -1913,7 +1935,7 @@ impl Session {
         };
         let (top, base) = match (made, &child_of) {
             (_, Some((top, id))) => {
-                let e = self.entry_by_id(id);
+                let e = self.entry(&EntryKey::new(top, id));
                 let rel = e
                     .map(|e| {
                         if e.meta.folder.is_some() {
@@ -1931,7 +1953,7 @@ impl Session {
             (Some((top, rel)), None) => (top, rel),
             (None, None) => {
                 let (top, f) = self.landing(folder.as_deref())?;
-                let base = self.folder_rel(f.as_deref());
+                let base = self.folder_rel(&top, f.as_deref());
                 (top, base)
             }
         };
@@ -1994,7 +2016,7 @@ impl Session {
         let path = self.full_path(
             &top,
             &join(
-                &self.folder_rel(f.as_deref()),
+                &self.folder_rel(&top, f.as_deref()),
                 &delu_doc::store::file_name_for(&name),
             ),
         );
@@ -2008,32 +2030,29 @@ impl Session {
 
     fn links(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
-        let id = self.docs[i].id.clone();
+        let key = self.saved_key(i).ok();
+        let top = self.docs[i].top.clone();
         let doc = &self.docs[i].doc;
         let mut out: Vec<Value> = doc
             .doc_links()
             .iter()
             .map(|l| {
-                let to = self
-                    .all
-                    .iter()
-                    .find(|e| e.id == l.target)
-                    .map(|e| self.label(e));
+                let to = self.mentioned(&l.target, &top).map(|e| self.label(e));
                 json!({ "to": to, "broken": to.is_none(), "text": line_text(&l.line) })
             })
             .collect();
         // `[[…]]` as a Markdown file keeps them: links by name.
-        let top = self.docs[i].top.clone();
         for (target, text) in blocks::wiki_links(doc) {
             let to = self
                 .find_linked(&target, &top)
                 .ok()
-                .and_then(|id| self.all.iter().find(|e| e.id == id))
+                .and_then(|k| self.all.iter().find(|e| e.key() == k))
                 .map(|e| self.label(e));
             out.push(json!({ "to": to, "broken": to.is_none(), "text": text }));
         }
-        let back: Vec<Value> = match &id {
-            Some(id) => self.docs_list().filter(|e| e.links.iter().any(|l| &l.target == id)).map(|e| json!({ "from": self.label(e), "title": e.title, "text": e.links.iter().filter(|l| &l.target == id).map(|l| line_text(&l.line)).collect::<Vec<_>>() })).collect(),
+        let back: Vec<Value> = match &key {
+            // A mention of this id from another folder that holds the id too is that folder's.
+            Some(key) => self.docs_list().filter(|e| e.links.iter().any(|l| l.target == key.id()) && self.mentioned(key.id(), &e.top).is_some_and(|t| t.key() == *key)).map(|e| json!({ "from": self.label(e), "title": e.title, "text": e.links.iter().filter(|l| l.target == key.id()).map(|l| line_text(&l.line)).collect::<Vec<_>>() })).collect(),
             None => vec![],
         };
         Ok(json!({ "path": self.docs[i].path, "out": out, "back": back }))
@@ -2263,8 +2282,7 @@ impl Session {
                         .and_then(|f| std::fs::read(f).ok())
                         .unwrap_or_default();
                     self.refresh();
-                    let e = self.entry_by_id(&id).cloned();
-                    let path = e.map(|e| self.label(&e));
+                    let path = self.entry(&EntryKey::new(&top, &id)).map(|e| self.label(e));
                     let d = &mut self.docs[i];
                     if let Some(p) = path {
                         d.path = p;
@@ -2276,33 +2294,24 @@ impl Session {
                 Pending::Mkdir { top, name, folder } => {
                     let id = self.lib(&top)?.create_folder(&name, folder.as_deref())?;
                     self.refresh();
-                    report.push(json!({ "path": self.full_path(&top, &self.folder_rel(Some(&id))), "action": "folder created" }));
+                    report.push(json!({ "path": self.full_path(&top, &self.folder_rel(&top, Some(&id))), "action": "folder created" }));
                 }
-                Pending::Rename { id, title } => {
-                    let from = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
-                    self.lib_of(&id)?.rename(&id, &title)?;
+                Pending::Rename { key, title } => {
+                    let from = self.path_of(&key);
+                    self.lib(key.folder())?.rename(key.id(), &title)?;
                     self.refresh();
-                    let path = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
+                    let path = self.path_of(&key);
                     report.push(json!({ "path": path, "action": "renamed", "from": from }));
                 }
                 Pending::Move {
-                    id,
+                    key,
                     top,
                     folder,
                     before,
                     placed,
                 } => {
-                    let from = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
-                    let src = self.top_of(&id)?;
+                    let from = self.path_of(&key);
+                    let (src, id) = (key.folder().to_string(), key.id().to_string());
                     if src == top {
                         self.lib(&top)?
                             .move_in_tree(&id, folder.as_deref(), before.as_deref())?;
@@ -2322,55 +2331,44 @@ impl Session {
                         self.tops.forget_owners();
                     }
                     self.refresh();
-                    let path = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
+                    let path = self.path_of(&EntryKey::new(&top, &id));
                     let mut r = json!({ "path": path, "action": if src != top { "moved across" } else if placed && path == from { "placed" } else { "moved" } });
                     if path != from {
                         r["from"] = json!(from);
                     }
                     report.push(r);
                 }
-                Pending::Trash { id } => {
-                    let from = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
-                    self.lib_of(&id)?.delete(&id, None)?;
+                Pending::Trash { key } => {
+                    let from = self.path_of(&key);
+                    self.lib(key.folder())?.delete(key.id(), None)?;
                     self.refresh();
                     report.push(json!({ "path": from, "action": "moved to trash" }));
                 }
-                Pending::Pin { id, on } => {
-                    let path = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
+                Pending::Pin { key, on } => {
+                    let path = self.path_of(&key);
                     // on top of Pinned, as the app pins (`delu_doc::pins`)
                     let pin = on.then(|| {
                         Some(delu_doc::pins::top_key(&delu_doc::pins::sorted(
                             &self.entries,
                         )))
                     });
-                    self.lib_of(&id)?
-                        .set_pin(&id, pin)
+                    self.lib(key.folder())?
+                        .set_pin(key.id(), pin)
                         .map_err(|e| fail("io", format!("{e:#}")))?;
                     self.refresh();
                     report.push(
                         json!({ "path": path, "action": if on { "pinned" } else { "unpinned" } }),
                     );
                 }
-                Pending::Duplicate { id, title } => {
-                    let from = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
+                Pending::Duplicate { key, title } => {
+                    let from = self.path_of(&key);
                     let made = self
-                        .lib_of(&id)?
-                        .duplicate(&id, &title)
+                        .lib(key.folder())?
+                        .duplicate(key.id(), &title)
                         .map_err(|e| fail("io", format!("{e:#}")))?;
                     self.refresh();
-                    report.push(json!({ "path": self.entry_by_id(&made).map(|e| self.label(e)).unwrap_or(title), "action": "duplicated", "source": from }));
+                    let made = EntryKey::new(key.folder(), &made);
+                    report.push(json!({ "path": self.entry(&made).map(|e| self.label(e)).unwrap_or(title), "action": "duplicated", "source": from }));
                 }
                 Pending::Untrash { top, id, title } => {
                     self.lib(&top)?
@@ -2378,7 +2376,7 @@ impl Session {
                         .map_err(|e| fail("not_found", format!("{title}: {e:#}")))?;
                     self.refresh();
                     let path = self
-                        .entry_by_id(&id)
+                        .entry(&EntryKey::new(&top, &id))
                         .map(|e| e.meta.rel.clone())
                         .unwrap_or(title);
                     report.push(json!({ "path": path, "action": "restored from trash" }));
@@ -2393,7 +2391,7 @@ impl Session {
                         parent.as_deref(),
                     )?;
                     self.refresh();
-                    let mut r = json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "imported", "source": path.display().to_string() });
+                    let mut r = json!({ "path": self.path_of(&EntryKey::new(&top, &id)), "action": "imported", "source": path.display().to_string() });
                     if let (Some(r), Some(m)) = (r.as_object_mut(), more.as_object()) {
                         r.extend(m.clone());
                     }
@@ -2405,7 +2403,7 @@ impl Session {
                         .import_welcome(delu_doc::welcome::FILES, delu_doc::welcome::FOLDER)
                         .map_err(|e| fail("io", format!("{e:#}")))?;
                     self.refresh();
-                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "imported the welcome notes" }));
+                    report.push(json!({ "path": self.path_of(&EntryKey::new(&top, &id)), "action": "imported the welcome notes" }));
                 }
                 Pending::Purge { top, id, title } => {
                     self.lib(&top)?
@@ -2431,12 +2429,10 @@ impl Session {
                         .map_err(|e| fail("io", format!("{e:#}")))?;
                     report.push(json!({ "path": self.top_name(&top), "action": "settings saved", "changes": [format!("trash days {}, versions kept {}", st.trash_days(), st.history_limit())] }));
                 }
-                Pending::Version { id, what } => {
-                    let path = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
-                    let store = self.lib_of(&id)?;
+                Pending::Version { key, what } => {
+                    let path = self.path_of(&key);
+                    let id = key.id().to_string();
+                    let store = self.lib(key.folder())?;
                     let io = |e: anyhow::Error| fail("io", format!("{e:#}"));
                     match what {
                         VersionOp::Save(label) => {
@@ -2475,7 +2471,8 @@ impl Session {
                                 .map_err(io)?
                             };
                             self.refresh();
-                            report.push(json!({ "path": self.entry_by_id(&made).map(|e| self.label(e)).unwrap_or(title), "action": "created from version", "source": format!("{path} {name}") }));
+                            let made = EntryKey::new(key.folder(), &made);
+                            report.push(json!({ "path": self.entry(&made).map(|e| self.label(e)).unwrap_or(title), "action": "created from version", "source": format!("{path} {name}") }));
                         }
                     }
                 }
@@ -2498,17 +2495,15 @@ impl Session {
                     report.push(json!({ "path": self.full_path(&top, delu_doc::store::ASSETS), "action": format!("moved {moved} unused file(s) out") }));
                 }
                 Pending::Props {
-                    id,
+                    key,
                     width,
                     reading,
                     outline,
                     info,
                 } => {
-                    let path = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
-                    let store = self.lib_of(&id)?;
+                    let path = self.path_of(&key);
+                    let id = key.id().to_string();
+                    let store = self.lib(key.folder())?;
                     if let Some(w) = width {
                         store.set_width(&id, w)?;
                     }
@@ -2527,16 +2522,13 @@ impl Session {
                     }
                     report.push(json!({ "path": path, "action": "settings saved" }));
                 }
-                Pending::Convert { id, markdown } => {
-                    let from = self
-                        .entry_by_id(&id)
-                        .map(|e| self.label(e))
-                        .unwrap_or_default();
-                    self.lib_of(&id)?
-                        .convert(&id, markdown)
+                Pending::Convert { key, markdown } => {
+                    let from = self.path_of(&key);
+                    self.lib(key.folder())?
+                        .convert(key.id(), markdown)
                         .map_err(|e| fail("io", format!("{from}: {e:#}")))?;
                     self.refresh();
-                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": if markdown { "converted to Markdown" } else { "converted to a Delupad document" }, "from": from }));
+                    report.push(json!({ "path": self.path_of(&key), "action": if markdown { "converted to Markdown" } else { "converted to a Delupad document" }, "from": from }));
                 }
             }
         }
@@ -2557,41 +2549,37 @@ impl Session {
     }
 
     fn describe(&self, p: &Pending) -> Option<Value> {
-        let rel = |id: &str| {
-            self.entry_by_id(id)
-                .map(|e| self.label(e))
-                .unwrap_or_default()
-        };
+        let rel = |key: &EntryKey| self.path_of(key);
         Some(match p {
             Pending::Create { .. } => return None,
             Pending::Mkdir { top, name, folder } => {
-                json!({ "path": self.full_path(top, &join(&self.folder_rel(folder.as_deref()), name)), "action": "would create folder" })
+                json!({ "path": self.full_path(top, &join(&self.folder_rel(top, folder.as_deref()), name)), "action": "would create folder" })
             }
-            Pending::Rename { id, title } => {
-                json!({ "path": rel(id), "action": "would rename", "to": title })
+            Pending::Rename { key, title } => {
+                json!({ "path": rel(key), "action": "would rename", "to": title })
             }
             Pending::Move {
-                id,
+                key,
                 top,
                 folder,
                 before,
                 ..
             } => {
-                let mut v = json!({ "path": rel(id), "action": "would move", "to": self.full_path(top, &self.folder_rel(folder.as_deref())) });
+                let mut v = json!({ "path": rel(key), "action": "would move", "to": self.full_path(top, &self.folder_rel(top, folder.as_deref())) });
                 if let Some(b) = before {
-                    v["before"] = json!(rel(b));
+                    v["before"] = json!(rel(&EntryKey::new(top, b)));
                 }
                 v
             }
-            Pending::Trash { id } => json!({ "path": rel(id), "action": "would move to trash" }),
+            Pending::Trash { key } => json!({ "path": rel(key), "action": "would move to trash" }),
             Pending::Untrash { title, .. } => {
                 json!({ "path": title, "action": "would restore from trash" })
             }
-            Pending::Pin { id, on } => {
-                json!({ "path": rel(id), "action": if *on { "would pin" } else { "would unpin" } })
+            Pending::Pin { key, on } => {
+                json!({ "path": rel(key), "action": if *on { "would pin" } else { "would unpin" } })
             }
-            Pending::Duplicate { id, title } => {
-                json!({ "path": rel(id), "action": "would duplicate", "to": title })
+            Pending::Duplicate { key, title } => {
+                json!({ "path": rel(key), "action": "would duplicate", "to": title })
             }
             Pending::Import { top, path, folder } => {
                 json!({ "path": path.display().to_string(), "action": "would import", "to": self.full_path(top, folder.as_deref().unwrap_or("")) })
@@ -2609,25 +2597,25 @@ impl Session {
             } => {
                 json!({ "path": self.top_name(top), "action": "would save settings", "changes": ([trash_days.map(|d| format!("trash days {d}")), history_limit.map(|n| format!("versions kept {n}"))].into_iter().flatten().collect::<Vec<_>>()) })
             }
-            Pending::Version { id, what } => match what {
+            Pending::Version { key, what } => match what {
                 VersionOp::Save(l) => {
-                    json!({ "path": rel(id), "action": "would save a version", "to": l })
+                    json!({ "path": rel(key), "action": "would save a version", "to": l })
                 }
                 VersionOp::Label(n, l) => {
-                    json!({ "path": rel(id), "action": "would name version", "to": format!("{n} “{}”", l.clone().unwrap_or_default()) })
+                    json!({ "path": rel(key), "action": "would name version", "to": format!("{n} “{}”", l.clone().unwrap_or_default()) })
                 }
                 VersionOp::Delete(n) => {
-                    json!({ "path": rel(id), "action": "would delete version", "to": n })
+                    json!({ "path": rel(key), "action": "would delete version", "to": n })
                 }
                 VersionOp::Copy(n, t) => {
-                    json!({ "path": t, "action": "would create from version", "source": format!("{} {n}", rel(id)) })
+                    json!({ "path": t, "action": "would create from version", "source": format!("{} {n}", rel(key)) })
                 }
             },
-            Pending::Props { id, .. } => {
-                json!({ "path": rel(id), "action": "would save settings" })
+            Pending::Props { key, .. } => {
+                json!({ "path": rel(key), "action": "would save settings" })
             }
-            Pending::Convert { id, markdown } => {
-                json!({ "path": rel(id), "action": if *markdown { "would convert to Markdown" } else { "would convert to a Delupad document" } })
+            Pending::Convert { key, markdown } => {
+                json!({ "path": rel(key), "action": if *markdown { "would convert to Markdown" } else { "would convert to a Delupad document" } })
             }
             Pending::CleanAssets { top, names } => {
                 json!({ "path": self.full_path(top, delu_doc::store::ASSETS), "action": format!("would move {} unused file(s) out", names.len()), "changes": names })
