@@ -51,13 +51,63 @@ impl Shared {
     /// The top-level folder `id` is in, for window `window`: the one its note was opened from,
     /// else wherever it is found.
     fn home(&mut self, window: usize, id: &str) -> Option<String> {
-        self.chosen
+        let chosen = self
+            .chosen
             .get(&(window, id.to_string()))
             .or_else(|| self.chosen_last.get(id))
             // A folder taken out of the sidebar is not where anything is.
             .filter(|k| self.tops.folder(k).is_some())
-            .cloned()
-            .or_else(|| self.tops.owner(id))
+            .cloned();
+        match chosen {
+            Some(from) => Some(self.moved_outside(id, &from).unwrap_or(from)),
+            None => self.tops.owner(id),
+        }
+    }
+    /// Where the note chosen in folder `from` went, when another program (the `delu` command)
+    /// moved it: what was chosen follows, and saves with it. Only when nothing can be mistaken:
+    /// `from` no longer has it, exactly one other folder holds the id, and the text there is the
+    /// one that was opened. With other holders of the id but no such match, `from` lets go of the
+    /// opened text: its save is refused rather than making the file again.
+    fn moved_outside(&mut self, id: &str, from: &str) -> Option<String> {
+        if self.tops.store(from).is_none_or(|s| s.has(id)) {
+            return None;
+        }
+        let others: Vec<String> = self
+            .tops
+            .folders
+            .iter()
+            .filter(|r| r.key != from && r.store.as_ref().is_some_and(|s| s.has(id)))
+            .map(|r| r.key.clone())
+            .collect();
+        if others.is_empty() {
+            return None;
+        }
+        let opened = self.tops.store(from)?.baseline_text(id)?;
+        let same = |new: &mut Store| match new.baseline_text(id) {
+            // A window has that folder's note open: only the very same text can be shared.
+            Some(held) => held == opened,
+            None => {
+                new.disk_text(id).is_ok_and(|t| t == opened) && new.load_for_edit(id, false).is_ok()
+            }
+        };
+        let to = match others.as_slice() {
+            [to] if self.tops.store(to).is_some_and(&same) => to,
+            _ => {
+                self.tops.store(from)?.forget_loaded(id);
+                return None;
+            }
+        };
+        for ((_, i), folder) in &mut self.chosen {
+            if i == id && folder == from {
+                folder.clone_from(to);
+            }
+        }
+        if let Some(folder) = self.chosen_last.get_mut(id)
+            && folder == from
+        {
+            folder.clone_from(to);
+        }
+        Some(to.clone())
     }
     /// The choices of notes that went from folder `from` to `to` follow them.
     fn retarget(&mut self, from: &str, to: &str) {
@@ -915,6 +965,12 @@ impl SharedStore {
     pub fn keep_unsaved(&self, id: &str, doc: &Document) {
         self.on(id, |s| s.keep_unsaved(id, doc));
     }
+    /// `f` on the library of top-level folder `key`.
+    pub fn with_top<R>(&self, key: &str, f: impl FnOnce(&mut Store) -> Result<R>) -> Result<R> {
+        let r = f(self.0.borrow_mut().tops.store(key).ok_or_else(no_folder)?);
+        self.follow();
+        r
+    }
     /// [`delu_doc::store::Store::load_with_text`] in `id`'s folder.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn load_with_text(&self, id: &str) -> Result<(String, Document)> {
@@ -1232,6 +1288,11 @@ impl SharedStore {
     pub fn tree_writer_at(&self, id: &str) -> Option<(String, u64, Store)> {
         self.follow();
         let key = self.top_of(id)?;
+        self.tree_writer_in(key)
+    }
+    /// [`Self::tree_writer_at`] for top-level folder `key`.
+    pub fn tree_writer_in(&self, key: String) -> Option<(String, u64, Store)> {
+        self.follow();
         let mut sh = self.0.borrow_mut();
         let s = sh.tops.store(&key)?;
         Some((key, s.writes(), s.tree_writer()))
@@ -1652,6 +1713,43 @@ mod tests {
         s.with(Some(&id), |st| st.save_editor(&id, &note)).unwrap();
         let moved = text(&dirs[1], "Only.md");
         assert!(moved.contains("typed after the move"), "{moved}");
+    }
+
+    /// The `delu` command moves the open note to another folder: its saves follow it, while the file
+    /// there is the one that was opened.
+    #[test]
+    fn a_note_moved_by_another_program_is_saved_where_it_went() {
+        for (there, follows) in [("from a\n", true), ("something else\n", false)] {
+            let root = delu_doc::test_dir::test_dir("delu-moved-outside");
+            let dirs = [root.join("a"), root.join("b")];
+            let mut tops = TopFolders::transient();
+            for d in &dirs {
+                delu_doc::vfs::create_dir_all(d).unwrap();
+                tops.add(d).unwrap();
+            }
+            delu_doc::vfs::write(dirs[0].join("Only.md"), "from a\n").unwrap();
+            let mut s = SharedStore::with_top_folders(tops);
+            let list = s.list();
+            let only = list.iter().find(|e| e.meta.rel == "Only.md").unwrap();
+            let id = only.id.clone();
+            s.choose(&only.key());
+            let mut note = s.load_for_edit(&id, false).unwrap();
+            delu_doc::vfs::remove_file(dirs[0].join("Only.md")).unwrap();
+            delu_doc::vfs::write(dirs[1].join("Only.md"), there).unwrap();
+            s.list();
+            note.blocks.push(Block::text("typed after the move"));
+            let saved = s.with(Some(&id), |st| st.save_editor(&id, &note));
+            assert_eq!(saved.is_ok(), follows);
+            let now = text(&dirs[1], "Only.md");
+            assert_eq!(now.contains("typed after the move"), follows, "{now}");
+            // Refused or followed, nothing is made again where the note was.
+            for gone in ["Only.md", "Only.xml"] {
+                assert!(
+                    !delu_doc::vfs::exists(dirs[0].join(gone)).unwrap(),
+                    "{gone}"
+                );
+            }
+        }
     }
 
     /// Outer holding Inner, both top-level folders, each with a page of its own and one shared (`inner/<name>`).

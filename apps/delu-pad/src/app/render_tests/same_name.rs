@@ -2,9 +2,12 @@
 //! that was clicked is the one opened, and only its file is written.
 
 use super::draw;
+use super::editor::recovery_files_with;
 use crate::app::Workspace;
 use crate::shared_store::{SharedStore, top_row};
 use crate::store::EntryKey;
+use delu_doc::editor::core::{Pos, Selection, TITLE};
+use delu_doc::model::{Block, Document, RichText};
 use gpui::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use std::path::PathBuf;
 
@@ -208,6 +211,40 @@ fn a_restored_version_stays_in_its_folder(cx: &mut TestAppContext) {
     assert!(file(&dirs[1]).contains("after"), "{}", file(&dirs[1]));
 }
 
+/// Two windows on a DocxXML page with words to save at a system quit: both save; neither is
+/// refused because the other let go of the opened text.
+#[gpui::test]
+fn a_quit_with_two_windows_on_a_page_saves_both(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |dir| {
+        if dir.ends_with("a") {
+            let mut s = delu_doc::store::Store::open_top_folder(dir).expect("library");
+            let page = Document {
+                title: RichText::plain("Paper"),
+                blocks: vec![Block::text("page")],
+                ..Default::default()
+            };
+            s.create_from(&page).expect("page");
+        }
+    });
+    let id = ws.read_with(cx, |w, _| {
+        let page = w.entries.iter().find(|e| e.title == "Paper");
+        page.expect("listed").id.clone()
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    let mut app = cx.cx.clone();
+    let (other, other_cx) = app.add_window_view(Workspace::new);
+    other_cx.run_until_parked();
+    other.update_in(other_cx, |w, window, cx| w.open(&id, window, cx));
+    other_cx.run_until_parked();
+    type_at_end(&ws, cx, " typed");
+    type_at_end(&other, other_cx, " typed");
+    ws.update(cx, |w, cx| w.before_quit(cx));
+    other.update(other_cx, |w, cx| w.before_quit(cx));
+    assert!(recovery_files_with("typed").is_empty());
+}
+
 /// Two folders' notes of one name in the Trash: one row's "Delete for good" cannot say which, so it
 /// deletes neither; emptying the Trash takes both.
 #[gpui::test]
@@ -229,4 +266,79 @@ fn delete_for_good_never_takes_a_namesake(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| w.empty_trash(cx));
     cx.run_until_parked();
     ws.update(cx, |w, _| assert_eq!(w.store.list_trash().len(), 0));
+}
+
+/// Lists again and forgets which folder each id was found in, one way and then the other: what
+/// the clicked note is saved to must not move with it.
+fn relist(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, _| {
+        w.store.list();
+        w.store.moved_across();
+    });
+}
+
+/// A background save that finds its own file changed outside merges it in the clicked note's
+/// folder, whatever was listed meanwhile.
+#[gpui::test]
+fn a_merge_after_a_background_save_stays_in_its_folder(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    type_at_end(&ws, cx, " typed");
+    ws.update(cx, |w, cx| {
+        w.autosave(cx);
+        assert!(w.autosave.is_some(), "the save is on its way");
+    });
+    relist(&ws, cx);
+    std::fs::write(dirs[1].join("Note 00.md"), "changed outside\n").expect("written");
+    cx.run_until_parked();
+    assert_eq!(file(&dirs[0]), "from a\n");
+    assert!(file(&dirs[1]).contains("outside"), "{}", file(&dirs[1]));
+}
+
+/// The rename a background save owes names the clicked note, not its namesake.
+#[gpui::test]
+fn a_rename_owed_by_a_background_save_never_names_the_namesake(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    let editor = ws.read_with(cx, |w, _| w.editor.clone().expect("open"));
+    editor.update_in(cx, |e, window, cx| {
+        let end = e.core.doc.title.text.len();
+        e.core.sel = Selection::caret(Pos::new(TITLE, end));
+        e.replace_text_in_range(None, " typed", window, cx);
+    });
+    ws.update(cx, |w, cx| {
+        w.finish_title(cx);
+        w.autosave(cx);
+        assert!(w.autosave.is_some(), "the save is on its way");
+    });
+    relist(&ws, cx);
+    cx.run_until_parked();
+    assert_eq!(
+        file(&dirs[0]),
+        "from a\n",
+        "the other folder's note keeps its name"
+    );
+    assert!(
+        !dirs[1].join("Note 00.md").exists(),
+        "the clicked one is renamed"
+    );
+}
+
+/// Going to the background may be the last a phone hears of the app: a save that fails there
+/// still leaves the typed words on disk.
+#[cfg(unix)]
+#[gpui::test]
+fn a_refused_save_going_to_the_background_leaves_a_recovery_copy(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    type_at_end(&ws, cx, " typed");
+    let mode = |m| std::fs::set_permissions(&dirs[1], std::fs::Permissions::from_mode(m));
+    mode(0o555).expect("read-only");
+    ws.update_in(cx, |w, window, cx| w.flush_on_window_inactive(window, cx));
+    mode(0o755).expect("writable again");
+    assert!(!recovery_files_with("typed").is_empty());
 }

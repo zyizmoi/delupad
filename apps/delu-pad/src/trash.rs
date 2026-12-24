@@ -1538,7 +1538,12 @@ impl Workspace {
             ),
             Confirm::SaveFailed => (
                 crate::settings::text("文档保存失败").to_string(),
-                crate::localized_format!("{}。可以重试或另存副本；重新载入将放弃未保存的修改并载入磁盘内容。", "{}. Retry or save a copy. Reload discards unsaved changes and loads the note from disk.", self.save_error()),
+                // Reload keeps the given-up words in History, except a file outside the library's.
+                if self.current_has_history() {
+                    crate::localized_format!("{}。可以重试或另存副本；重新载入将载入磁盘内容，未保存的修改保留在版本历史中。", "{}. Retry or save a copy. Reload loads the note from disk and keeps your unsaved words in History.", self.save_error())
+                } else {
+                    crate::localized_format!("{}。可以重试或另存副本；重新载入将放弃未保存的修改并载入磁盘内容。", "{}. Retry or save a copy. Reload discards unsaved changes and loads the note from disk.", self.save_error())
+                },
                 crate::settings::text("重试"),
                 false,
             ),

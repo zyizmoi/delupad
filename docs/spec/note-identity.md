@@ -44,7 +44,9 @@ An editor save must also have the text it opened. Without it the save is refused
 A rename or an earlier visit can leave opened text in the second folder too. So slice 1 also has the
 app remember which folder each open note was read from, and refuse a save, restore or re-read that
 would go to another. Slice 2 replaces that memory: each window keeps the folder of the row that
-was clicked, and its calls by id go there.
+was clicked, and its calls by id go there. When the `delu` command moves the open note, the window
+follows it once its folder has it no longer and exactly one other does. Saves go on only if the file
+there is the text that was opened; otherwise they are refused.
 
 Slice 2 is in as behaviour, not yet as types. `current` and `SharedStore` still take an id, so a
 forgotten place still compiles. Moving them to `&EntryKey` needs a compiler and comes with

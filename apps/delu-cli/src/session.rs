@@ -665,10 +665,13 @@ impl Session {
             .map(|e| self.label(e))
             .collect::<Vec<_>>()
             .join(", ");
-        fail(
-            "ambiguous",
-            format!("this name is in two folders: {list}; nothing was changed"),
-        )
+        let f = fail("ambiguous", format!("this name is in two folders: {list}"));
+        // An agent over MCP cannot choose the folder.
+        if self.agent {
+            f
+        } else {
+            f.hint("pass --library <folder> to work on one of them")
+        }
     }
 
     /// A document by path (`Work/Weekly.xml`, with or without the extension) or title.

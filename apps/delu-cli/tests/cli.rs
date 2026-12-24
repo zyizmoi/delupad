@@ -941,6 +941,7 @@ fn a_name_in_two_folders_is_never_written_through_the_other() {
         let said = String::from_utf8_lossy(&o.stderr);
         assert!(!o.status.success(), "delu {args:?}");
         assert!(said.contains("in two folders"), "{said}");
+        assert!(said.contains("--library"), "{said}");
         assert_eq!(text(&work), "from Work\n");
         assert_eq!(text(&personal), "from Personal\n");
     }
