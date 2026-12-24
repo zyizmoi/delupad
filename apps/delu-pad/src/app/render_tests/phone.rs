@@ -4644,7 +4644,7 @@ fn a_phone_rename_from_the_folder_page_opens_the_drawer_on_the_row(cx: &mut Test
     let (ws, cx, folder) = open_phone_folder(cx);
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     ws.update_in(cx, |w, window, cx| {
-        w.open_folder(&folder, window, cx);
+        w.open_folder(&w.store.key(&folder), window, cx);
     });
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));

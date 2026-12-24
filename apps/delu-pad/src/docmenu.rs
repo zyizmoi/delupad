@@ -194,14 +194,14 @@ impl Workspace {
     }
 
     /// ← → (↑ ↓) pick the width before or after, a radio group's arrows: the pick follows the keys.
-    fn page_width_key(&mut self, key: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn page_width_key(
+        &mut self,
+        key: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         const ORDER: [PageWidth; 3] = [PageWidth::Standard, PageWidth::Wide, PageWidth::Full];
-        let Some(current) = self
-            .entries
-            .iter()
-            .find(|e| Some(&e.id) == self.current.as_ref())
-            .map(|e| e.meta.width)
-        else {
+        let Some(current) = self.current_entry().map(|e| e.meta.width) else {
             return false;
         };
         let at = ORDER.iter().position(|w| *w == current).unwrap_or(0);
@@ -685,7 +685,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.current.clone() else {
+        let Some(note) = self.open_note_key() else {
             return;
         };
         self.close_doc_menu(cx);
@@ -693,9 +693,9 @@ impl Workspace {
         let main = self.frame == crate::quick_note::Frame::Main;
         cx.defer(move |cx| {
             if main {
-                crate::quick_note::open_document(Some(id), opener, cx)
+                crate::quick_note::open_document(Some(note), opener, cx)
             } else {
-                crate::quick_note::show_document(id, None, cx)
+                crate::quick_note::show_document(note, None, cx)
             }
         });
     }

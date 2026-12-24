@@ -44,6 +44,7 @@ struct Shared {
     /// The last such choice of any window, for a window that made none of its own.
     chosen_last: HashMap<String, String>,
     /// Each folder's library id, by folder key (`SharedStore::library_id_of`).
+    #[cfg(not(target_family = "wasm"))]
     libraries: HashMap<String, String>,
     /// Handles made by `for_window` so far.
     windows: usize,
@@ -204,6 +205,7 @@ impl SharedStore {
                 moved: vec![],
                 chosen: HashMap::new(),
                 chosen_last: HashMap::new(),
+                #[cfg(not(target_family = "wasm"))]
                 libraries: HashMap::new(),
                 windows: 0,
             })),
@@ -231,12 +233,6 @@ impl SharedStore {
         let mut sh = self.0.borrow_mut();
         let (id, folder) = (key.id().to_string(), key.folder().to_string());
         sh.chosen.insert((self.3, id.clone()), folder.clone());
-        sh.chosen_last.insert(id, folder);
-    }
-    /// The note the next window to ask for `key`'s id is given; this one's choice stands.
-    pub fn choose_next(&self, key: &EntryKey) {
-        let mut sh = self.0.borrow_mut();
-        let (id, folder) = (key.id().to_string(), key.folder().to_string());
         sh.chosen_last.insert(id, folder);
     }
     /// A handle for one row: under `key`'s id it reaches `key`'s folder and no other, whatever
@@ -631,34 +627,15 @@ impl SharedStore {
         let x = at(a, mine);
         x.is_some() && x == at(b, theirs)
     }
-    /// Whether `a` and `b` are one file: the same id, or the same file listed through two nested top-level folders.
-    pub fn same_file(&self, a: &EntryKey, b: &EntryKey) -> bool {
-        let (a, b) = (a.id(), b.id());
-        if a == b {
-            return true;
-        }
-        let mut sh = self.0.borrow_mut();
-        if top_of_row(a).is_some() || top_of_row(b).is_some() || !sh.tops.nests() {
-            return false;
-        }
-        let mut at = |id: &str| {
-            sh.tops
-                .store_of(id)
-                .and_then(|s| s.file_path(id))
-                .map(|p| delu_doc::top_folders::plain(p.fs_canonicalize().unwrap_or(p)))
-        };
-        let x = at(a);
-        x.is_some() && x == at(b)
-    }
-    /// The ids of `id`'s file in the other top-level folders nested with its own (none when none nest).
-    pub fn twin_ids(&self, key: &EntryKey) -> Vec<String> {
+    /// `key`'s file in the other top-level folders nested with its own (none when none nest). With
+    /// their folders: a third one can hold another note under a twin's id.
+    pub fn twin_keys(&self, key: &EntryKey) -> Vec<EntryKey> {
         let id = key.id();
         let mut sh = self.0.borrow_mut();
         if top_of_row(id).is_some() || !sh.tops.nests() {
             return vec![];
         }
-        let key = folder_of(key);
-        let Some(path) = key.and_then(|k| sh.tops.store(&k)?.file_path(id)) else {
+        let Some(path) = sh.tops.store(key.folder()).and_then(|s| s.file_path(id)) else {
             return vec![];
         };
         let path = delu_doc::top_folders::plain(path.fs_canonicalize().unwrap_or(path));
@@ -679,14 +656,19 @@ impl SharedStore {
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            out.extend(s.ids_at(&rel).into_iter().filter(|k| k != id));
+            let twins = s.ids_at(&rel).into_iter();
+            out.extend(
+                twins
+                    .map(|id| EntryKey::new(&r.key, &id))
+                    .filter(|twin| twin != key),
+            );
         }
         out
     }
-    /// `id` was just saved: its twins' editors (`twin_ids`) show the same text, so that file is their baseline now.
+    /// `key` was just saved: its twins' editors (`twin_keys`) show the same text, so that file is their baseline now.
     pub fn saved(&self, key: &EntryKey) {
-        for t in self.twin_ids(key) {
-            let _ = self.on(&self.key(&t), |s| s.follow_saved(&t));
+        for twin in self.twin_keys(key) {
+            let _ = self.on(&twin, |s| s.follow_saved(twin.id()));
         }
     }
     /// The open top-level folders inside folders `dirs` (deleted through the one holding them),
@@ -1927,10 +1909,11 @@ mod tests {
     fn alternate(name: &str, body: &str) {
         let (mut s, o) = nested(name, body);
         let (outer, inner) = ids(&mut s, name);
+        let (o_key, i_key) = (s.key(&outer), s.key(&inner));
         assert!(
-            s.same_file(&s.key(&outer), &s.key(&inner))
-                && s.twin_ids(&s.key(&outer)) == [inner.clone()]
-                && s.twin_ids(&s.key(&inner)) == [outer.clone()]
+            s.same_note(&o_key, &i_key)
+                && s.twin_keys(&o_key) == [i_key.clone()]
+                && s.twin_keys(&i_key) == [o_key.clone()]
         );
         let mut d = s.load_for_edit(&s.key(&outer), false).unwrap();
         s.load_for_edit(&s.key(&inner), false).unwrap();
@@ -1958,6 +1941,40 @@ mod tests {
     #[test]
     fn a_page_typed_into_through_both_keeps_everything() {
         alternate("Note.xml", "<title>Note</title>\n<p>first</p>\n");
+    }
+
+    /// A third folder's note has the id that the saved file has in the inner one: the save is not
+    /// its baseline, so a change made to it outside is still seen.
+    #[test]
+    fn a_save_through_nested_folders_never_vouches_for_a_third_note() {
+        let page = "<title>Note</title>\n<p>first</p>\n";
+        let (mut s, o) = nested("Note.xml", page);
+        let (outer, inner) = ids(&mut s, "Note.xml");
+        let (outer, inner) = (s.key(&outer), s.key(&inner));
+        let c = delu_doc::test_dir::test_dir("delu-shared-third");
+        let c = c.fs_canonicalize().unwrap();
+        delu_doc::vfs::write(c.join("Note.xml"), page).unwrap();
+        s.add_folder(&c).unwrap();
+        let third = s.list().iter().map(Entry::key).find(|k| {
+            let at = s.top_path(k.folder());
+            k.id() == inner.id() && at.as_deref() == Some(c.as_path())
+        });
+        let third = third.expect("one id in both");
+        // Read last, in another window.
+        s.choose(&third);
+        assert_eq!(s.twin_keys(&outer), [inner]);
+
+        let mut d = s.load_for_edit(&outer, false).unwrap();
+        s.load_for_edit(&third, false).unwrap();
+        delu_doc::vfs::write(c.join("Note.xml"), page.replace("first", "outside")).unwrap();
+        d.blocks
+            .push(Block::new(BlockKind::Text, RichText::plain("a")));
+        let save = |s: &SharedStore, key: &EntryKey| {
+            s.with(Some(key), |st| st.save_editor_naming_later(key.id(), &d))
+        };
+        save(&s, &outer).unwrap();
+        s.saved(&outer);
+        assert!(save(&s, &third).is_err(), "it would write over the change");
     }
 
     /// Without `saved` the second library's save of the same DocxXML text finds a file it did not load.

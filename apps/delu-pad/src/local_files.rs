@@ -115,14 +115,14 @@ impl Workspace {
         if let Some(id) = last {
             if outside {
                 // This window is being updated: the others are looked through once it is done.
-                let opener = self.opener(window);
+                let (opener, note) = (self.opener(window), self.store.key(&id));
                 cx.defer(move |cx| {
                     // The unseen window may show this page itself (the last one read, reopened):
                     // it is going, so the page gets a window of its own regardless.
                     if close.is_some() {
-                        crate::quick_note::open_document(Some(id), opener, cx)
+                        crate::quick_note::open_document(Some(note), opener, cx)
                     } else {
-                        crate::quick_note::show_document(id, opener, cx)
+                        crate::quick_note::show_document(note, opener, cx)
                     }
                     if let Some(h) = close {
                         let _ = h.update(cx, |_, window, _| window.remove_window());
@@ -148,8 +148,8 @@ impl Workspace {
                 self.entries.set(self.store.list());
                 self.sort();
                 // This window is being updated: the others are looked through once it is done.
-                let opener = self.opener(window);
-                cx.defer(move |cx| crate::quick_note::show_document(id, opener, cx));
+                let (opener, note) = (self.opener(window), self.store.key(&id));
+                cx.defer(move |cx| crate::quick_note::show_document(note, opener, cx));
             }
             Err(e) => self.show_toast_with(
                 crate::design::Toast::new(
@@ -236,14 +236,13 @@ impl Workspace {
                         cx,
                     );
                 }
-                let id = match folder {
+                let key = match folder {
                     Some(id)
                         if self
                             .entry_at(&EntryKey::new(&top, &id))
                             .is_some_and(|e| e.meta.folder.is_some()) =>
                     {
-                        self.store.choose(&EntryKey::new(&top, &id));
-                        id
+                        EntryKey::new(&top, &id)
                     }
                     Some(_) => {
                         return missing(
@@ -255,9 +254,9 @@ impl Workspace {
                             cx,
                         );
                     }
-                    None => crate::shared_store::top_row(&top),
+                    None => EntryKey::new(&top, &crate::shared_store::top_row(&top)),
                 };
-                self.open_folder(&id, window, cx);
+                self.open_folder(&key, window, cx);
             }
             Ok(Target::Trash) => self.show_view(crate::app::View::Trash, cx),
         }
@@ -335,8 +334,7 @@ impl Workspace {
             })
             .flatten();
         if let Some(key) = folder {
-            self.store.choose(&key);
-            self.open_folder(key.id(), window, cx);
+            self.open_folder(&key, window, cx);
             return;
         }
         let existing = self

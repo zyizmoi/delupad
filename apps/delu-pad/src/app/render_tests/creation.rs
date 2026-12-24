@@ -143,7 +143,9 @@ fn a_new_note_that_takes_a_deleted_notes_name_is_read(cx: &mut TestAppContext) {
     let ideas = id_of(&ws, cx, "Ideas.md");
     let parking = id_of(&ws, cx, "Parking.md");
     act(&ws, cx, |w, window, cx| w.open(&parking, window, cx));
-    act(&ws, cx, |w, window, cx| w.delete_docs(&[ideas], window, cx));
+    act(&ws, cx, |w, window, cx| {
+        w.delete_rows(&[w.store.key(&ideas)], window, cx)
+    });
     super::ai::pump_clock(cx, 20);
     act(&ws, cx, |w, window, cx| w.new_doc(window, cx));
     draw(cx, &ws, DESK);

@@ -651,7 +651,7 @@ impl Workspace {
                     m.child(
                         row("rr-window", "copy", crate::settings::text("在新窗口中打开")).on_click(
                             cx.listener(move |w, _, window, cx| {
-                                w.open_in_new_window(win.clone(), window, cx)
+                                w.open_row_in_new_window(&w.store.key(&win), window, cx)
                             }),
                         ),
                     )

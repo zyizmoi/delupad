@@ -140,6 +140,26 @@ fn the_clicked_note_is_the_one_opened_and_saved(cx: &mut TestAppContext) {
     );
 }
 
+/// A further window of the same app.
+fn another_window(cx: &VisualTestContext) -> (Entity<Workspace>, VisualTestContext) {
+    let mut app = cx.cx.clone();
+    let (ws, cx) = app.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    (ws, cx.clone())
+}
+
+/// The note each window has open, in the order the windows opened.
+fn open_notes(cx: &VisualTestContext) -> Vec<Option<EntryKey>> {
+    let mut app = cx.cx.clone();
+    app.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<Workspace>())
+            .filter_map(|w| w.update(cx, |w, _, _| w.open_note_key()).ok())
+            .collect()
+    })
+}
+
 /// A second window on the other folder's note, then a move of an unrelated note between folders:
 /// both keep saving to their own files.
 #[gpui::test]
@@ -155,10 +175,7 @@ fn a_second_window_and_a_move_leave_the_open_note_in_its_folder(cx: &mut TestApp
     click(&ws, cx, &b);
     type_at_end(&ws, cx, " one");
 
-    let mut app = cx.cx.clone();
-    let (ws2, cx2) = app.add_window_view(Workspace::new);
-    let mut cx2 = cx2.clone();
-    cx2.run_until_parked();
+    let (ws2, mut cx2) = another_window(cx);
     click(&ws2, &mut cx2, &a);
     type_at_end(&ws2, &mut cx2, " two");
     save(&ws2, &mut cx2);
@@ -709,12 +726,13 @@ fn a_tick_in_the_other_folder_never_takes_the_namesake(cx: &mut TestAppContext) 
     let (ws, cx, dirs) = two_folders(cx, |_| {});
     let a = row(&ws, cx, 0, "Note 00.md");
     let b = row(&ws, cx, 1, "Note 00.md");
+    let page = |note: &EntryKey| EntryKey::new(note.folder(), &top_row(note.folder()));
     // What "Batch manage" in a folder page's menu sets, and then the other folder's row.
     ws.update_in(cx, |w, window, cx| {
-        assert!(w.open_folder(&top_row(a.folder()), window, cx));
+        assert!(w.open_folder(&page(&a), window, cx));
         w.batch = Some(Vec::new());
         w.batch_top = Some(a.folder().to_string());
-        assert!(w.open_folder(&top_row(b.folder()), window, cx));
+        assert!(w.open_folder(&page(&b), window, cx));
     });
     cx.run_until_parked();
     draw(cx, &ws, DESK);
@@ -963,4 +981,252 @@ fn a_read_and_its_trouble_stay_with_their_note(cx: &mut TestAppContext) {
 
     click(&ws, cx, &a);
     assert_eq!(said(cx), (Some(why.to_owned()), true));
+}
+
+/// With one of the two open in each window, a keystroke in one neither shows in the other nor
+/// leaves it with something to save, and the message on the other's screen stays.
+#[gpui::test]
+fn typing_in_one_window_leaves_the_namesakes_window_alone(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    let (ws2, mut cx2) = another_window(cx);
+    click(&ws2, &mut cx2, &a);
+    ws2.update(&mut cx2, |w, _| w.restore_undo_up = true);
+
+    type_at_end(&ws, cx, " typed");
+    let text = shown(&ws2, &mut cx2);
+    assert!(text.contains("from a") && !text.contains("typed"), "{text}");
+    ws2.read_with(&cx2, |w, _| {
+        assert!(!w.unsaved, "nothing to save");
+        assert!(w.restore_undo_up, "its own Undo message");
+    });
+    save(&ws, cx);
+    assert_eq!(file(&dirs[0]), "from a\n");
+}
+
+/// One file open through two nested folders, and a third folder's note under the id it has in the
+/// inner one: a new title goes to the file's two rows and windows, not to the third.
+#[gpui::test]
+fn a_title_typed_through_nested_folders_never_names_a_third_note(cx: &mut TestAppContext) {
+    let (_, cx, dirs) = two_folders(cx, |dir| {
+        if dir.ends_with("a") {
+            std::fs::create_dir_all(dir.join("in")).expect("subfolder");
+            std::fs::write(dir.join("in").join("Note 00.md"), "inner\n").expect("note");
+        }
+    });
+    cx.update(|_, cx| {
+        let store = cx.global::<SharedStore>().clone();
+        store.add_folder(&dirs[0].join("in")).expect("added");
+    });
+    let (outer, mut outer_cx) = another_window(cx);
+    let (inner, mut inner_cx) = another_window(cx);
+    let (third, mut third_cx) = another_window(cx);
+    let through_outer = row(&outer, &mut outer_cx, 0, "in/Note 00.md");
+    let through_inner = outer.read_with(&outer_cx, |w, _| {
+        let in_inner = |top: &str| w.store.top_path(top).is_some_and(|p| p.ends_with("in"));
+        let entry = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel == "Note 00.md" && in_inner(&e.top));
+        entry.expect("listed").key()
+    });
+    let b = row(&third, &mut third_cx, 1, "Note 00.md");
+    assert_eq!(through_inner.id(), b.id(), "one id in both");
+    click(&inner, &mut inner_cx, &through_inner);
+    click(&third, &mut third_cx, &b);
+    click(&outer, &mut outer_cx, &through_outer);
+
+    let editor = outer.read_with(&outer_cx, |w, _| w.editor.clone().expect("open"));
+    editor.update_in(&mut outer_cx, |e, window, cx| {
+        let end = e.core.doc.title.text.len();
+        e.core.sel = Selection::caret(Pos::new(TITLE, end));
+        e.replace_text_in_range(None, " typed", window, cx);
+    });
+    outer_cx.run_until_parked();
+    let title = |w: &Workspace, key: &EntryKey| w.entry_at(key).expect("listed").title.to_string();
+    inner.read_with(&inner_cx, |w, _| {
+        assert_eq!(title(w, &through_inner), "Note 00 typed");
+        assert!(w.unsaved, "the same file");
+    });
+    third.read_with(&third_cx, |w, _| {
+        assert_eq!(title(w, &b), "Note 00");
+        assert!(!w.unsaved, "nothing to save");
+    });
+}
+
+/// A file of the first folder that is not text does not stop the second folder's note under the
+/// same id from being saved, and keeps its badge.
+#[gpui::test]
+fn a_namesake_that_is_not_text_never_stops_a_save(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |dir| {
+        if dir.ends_with("a") {
+            let bytes = [0xff, 0xfe, b'#', 0, b'x', 0];
+            std::fs::write(dir.join("Note 00.md"), bytes).expect("note");
+        }
+    });
+    let b = row(&ws, cx, 1, "Note 00.md");
+    ws.read_with(cx, |w, _| {
+        let refused: Vec<&str> = w.refused.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(refused, [b.id()], "the first folder's");
+    });
+    click(&ws, cx, &b);
+    type_at_end(&ws, cx, " typed");
+    save(&ws, cx);
+    assert!(
+        file(&dirs[1]).contains("from b typed"),
+        "{}",
+        file(&dirs[1])
+    );
+
+    // Changed outside and read in again: the other's file is still not text.
+    std::fs::write(dirs[1].join("Note 00.md"), "from b outside\n").expect("written");
+    ws.update(cx, |w, cx| w.refresh_external(None, cx));
+    cx.run_until_parked();
+    assert!(shown(&ws, cx).contains("outside"), "{}", shown(&ws, cx));
+    ws.read_with(cx, |w, _| assert_eq!(w.refused.len(), 1, "its badge"));
+}
+
+/// "Open in new window" opens the note this window shows, though its namesake was opened last in
+/// another window.
+#[gpui::test]
+fn a_window_of_its_own_shows_the_note_it_was_asked_from(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &a);
+    let (ws2, mut cx2) = another_window(cx);
+    click(&ws2, &mut cx2, &b);
+    ws.update_in(cx, |w, window, cx| w.open_current_in_new_window(window, cx));
+    cx.run_until_parked();
+    assert_eq!(open_notes(cx), [Some(a.clone()), Some(b), Some(a)]);
+}
+
+/// A note asked for by another part of the app gets its own window: the one showing its namesake
+/// does not come forward for it.
+#[gpui::test]
+fn a_note_asked_for_is_never_answered_with_its_namesakes_window(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &a);
+    let mut app = cx.cx.clone();
+    app.update(|cx| crate::quick_note::show_document(b.clone(), None, cx));
+    app.run_until_parked();
+    assert_eq!(open_notes(cx), [Some(a.clone()), Some(b.clone())]);
+    // Asked for again, that window is the one.
+    app.update(|cx| crate::quick_note::show_document(b.clone(), None, cx));
+    app.run_until_parked();
+    assert_eq!(open_notes(cx), [Some(a), Some(b)]);
+}
+
+/// The Dock's "last note" is the one that was read last, not its namesake.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn the_last_note_is_the_one_that_was_read(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &a);
+    let mut app = cx.cx.clone();
+    app.update(|cx| {
+        crate::quick_note::used(b.clone(), cx);
+        crate::quick_note::open_last(cx);
+    });
+    app.run_until_parked();
+    assert_eq!(open_notes(cx), [Some(a), Some(b)]);
+}
+
+/// A quick note's window that went on to an empty note of the same name in another folder does not
+/// take that one to the Trash as it closes.
+#[gpui::test]
+fn closing_a_quick_note_never_trashes_its_namesake(cx: &mut TestAppContext) {
+    let (_, cx, dirs) = two_folders(cx, |dir| {
+        if dir.ends_with("b") {
+            std::fs::write(dir.join("Same.md"), "").expect("note");
+        }
+    });
+    let mut prefs = crate::settings::prefs();
+    prefs.quick_note_drop_empty = true;
+    prefs.quick_note_name = "Same".into();
+    crate::settings::set_prefs_for_test(prefs);
+    let mut app = cx.cx.clone();
+    let (quick, cx) =
+        app.add_window_view(|window, cx| Workspace::new_document_window(None, None, window, cx));
+    cx.run_until_parked();
+    let made = quick.read_with(cx, |w, _| w.open_note_key().expect("a quick note"));
+    let b = row(&quick, cx, 1, "Same.md");
+    assert_eq!(made.id(), b.id(), "one id in both");
+    assert_ne!(made, b);
+
+    click(&quick, cx, &b);
+    quick.update(cx, |w, cx| w.drop_blank_quick_note(cx));
+    cx.run_until_parked();
+    assert_eq!(notes(&dirs[1]), ["Note 00.md", "Same.md"]);
+}
+
+/// Each folder's reminder is its own, whichever of the two notes is open.
+#[gpui::test]
+fn a_reminder_is_its_own_notes(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |dir| {
+        let at = if dir.ends_with("a") { 1000 } else { 2000 };
+        let text = format!(
+            "<title>Due</title>\n<p><time expire-time=\"9000\" notify-time=\"{at}\" should-notify=\"true\">x</time></p>\n"
+        );
+        std::fs::write(dir.join("Due.xml"), text).expect("note");
+    });
+    let a = row(&ws, cx, 0, "Due.xml");
+    let b = row(&ws, cx, 1, "Due.xml");
+    assert_eq!(a.id(), b.id(), "one id in both");
+    click(&ws, cx, &b);
+    cx.update(|_, cx| cx.set_app_identity("app.delu.test", "Delupad"));
+    ws.update(cx, |w, cx| w.check_reminders(0, 5000, cx));
+    let mut posted: Vec<String> = cx
+        .cx
+        .delivered_system_notifications()
+        .into_iter()
+        .map(|n| n.tag.to_string())
+        .collect();
+    let tag = |key: &EntryKey, at| format!("reminder:{}:{}:{at}", key.folder(), key.id());
+    let mut own = vec![tag(&a, 1000), tag(&b, 2000)];
+    posted.sort();
+    own.sort();
+    assert_eq!(posted, own);
+}
+
+/// The arrows in the page width menu start from the open note's width, not its namesake's.
+#[gpui::test]
+fn the_width_keys_start_from_the_open_notes_width(cx: &mut TestAppContext) {
+    use crate::store::PageWidth;
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    ws.update_in(cx, |w, window, cx| {
+        w.set_page_width(PageWidth::Wide, cx);
+        assert!(w.page_width_key("right", window, cx));
+        assert_eq!(w.entry_at(&b).expect("listed").meta.width, PageWidth::Full);
+    });
+}
+
+/// With the first folder's "Daily" on screen, a click on the second's opens that one: its folder
+/// comes to the front, where a new note goes.
+#[gpui::test]
+fn a_click_on_the_other_folders_subfolder_opens_it(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |dir| {
+        std::fs::create_dir_all(dir.join("Daily")).expect("subfolder");
+        std::fs::write(dir.join("Daily").join("Log.md"), "a day\n").expect("note");
+    });
+    let a = row(&ws, cx, 0, "Daily");
+    let b = row(&ws, cx, 1, "Daily");
+    assert_eq!(a.id(), b.id(), "one id in both");
+    for key in [&a, &b] {
+        ws.update_in(cx, |w, window, cx| w.sidebar_click_row(key, window, cx));
+        cx.run_until_parked();
+        ws.read_with(cx, |w, _| {
+            assert_eq!(w.folder_page_key().as_ref(), Some(key));
+            assert_eq!(w.store.active_top().as_deref(), Some(key.folder()));
+            assert_eq!(w.creation_parent().as_ref(), Some(key));
+        });
+    }
 }

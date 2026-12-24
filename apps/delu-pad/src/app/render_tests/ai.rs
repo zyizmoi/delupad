@@ -3065,7 +3065,7 @@ fn leaving_a_note_for_its_folder_page_clears_its_detached_list(cx: &mut TestAppC
             .expect("the library has a folder page")
     });
     cx.update(|window, cx| {
-        ws.update(cx, |w, cx| w.open_folder(&folder, window, cx));
+        ws.update(cx, |w, cx| w.open_folder(&w.store.key(&folder), window, cx));
     });
     cx.run_until_parked();
     let (detached, cards) =

@@ -24,7 +24,7 @@ fn open_empty_folder(
         w.new_folder(None, window, cx);
         w.rename = None;
         let id = w.folder_current.clone().expect("the new folder is open");
-        w.open_folder(&id, window, cx);
+        w.open_folder(&w.store.key(&id), window, cx);
         cx.notify();
     });
     cx.run_until_parked();

@@ -1018,13 +1018,6 @@ impl Workspace {
         )
     }
 
-    /// The Trash row of note `id`: the first, when two folders' Trash hold one.
-    pub(crate) fn restore_doc(&mut self, id: &str, cx: &mut Context<Self>) {
-        let row = self.trash.iter().find(|t| t.id == id).map(TrashEntry::key);
-        let row = row.unwrap_or_else(|| self.store.key(id));
-        self.restore_row(&row, cx)
-    }
-
     /// Restores exactly this Trash row, into its own folder.
     pub(crate) fn restore_row(&mut self, row: &EntryKey, cx: &mut Context<Self>) {
         if self.tab_refuses(cx) {

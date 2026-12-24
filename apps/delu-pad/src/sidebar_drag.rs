@@ -266,7 +266,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// `sidebar_click` on exactly this row: a namesake in another folder is not it.
+    /// A click on a row. A folder opens its page and unfolds, like a page does;
+    /// clicking the folder already shown only folds and unfolds it. Exactly this row's: a namesake
+    /// in another folder is not it.
     pub(crate) fn sidebar_click_row(
         &mut self,
         row: &EntryKey,
@@ -277,46 +279,27 @@ impl Workspace {
             self.seed_title(row.id(), &note, window);
             self.open_entry(&EntryKey::new(row.folder(), &note), window, cx);
         } else if self.entry_at(row).is_some_and(|e| e.meta.folder.is_some()) {
-            self.store.choose(row);
-            self.sidebar_click(row.id(), window, cx);
-        } else {
-            self.seed_title(row.id(), row.id(), window);
-            self.open_entry(row, window, cx);
-        }
-    }
-
-    /// A click on a row. A folder opens its page and unfolds, like a page does;
-    /// clicking the folder already shown only folds and unfolds it.
-    pub(crate) fn sidebar_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // A document with children opens its 正文.
-        if let Some(note) = self.listed(id).and_then(|e| e.note.clone()) {
-            self.seed_title(id, &note, window);
-            self.open(&note, window, cx);
-            return;
-        }
-        if self.listed(id).is_some_and(|e| e.meta.folder.is_some()) {
-            let shown =
-                self.view == crate::app::View::Folder && self.folder_current.as_deref() == Some(id);
-            let row = self.store.key(id);
+            let shown = self.view == crate::app::View::Folder
+                && self.folder_page_key().as_ref() == Some(row);
             if shown {
-                if self.expanded.remove(&row) {
+                if self.expanded.remove(row) {
                     // folded: nothing to release
                 } else {
                     // Unfolded again: what was opened in it moves to its latest visit (`HELD`).
-                    crate::folder_page::release_visits(Some(id));
-                    self.expanded.insert(row);
+                    crate::folder_page::release_visits(Some(row.id()));
+                    self.expanded.insert(row.clone());
                 }
-            } else if !self.open_folder(id, window, cx) {
+            } else if !self.open_folder(row, window, cx) {
                 return;
             }
             // Its own row clicked: opened and unfolded (opening a folder elsewhere leaves the tree, #556).
             else {
-                self.expanded.insert(self.store.key(id));
+                self.expanded.insert(row.clone());
             }
             cx.notify();
         } else {
-            self.seed_title(id, id, window);
-            self.open(id, window, cx);
+            self.seed_title(row.id(), row.id(), window);
+            self.open_entry(row, window, cx);
         }
     }
 }

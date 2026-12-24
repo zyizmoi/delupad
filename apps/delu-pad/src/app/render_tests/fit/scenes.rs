@@ -532,11 +532,15 @@ pub(super) fn screens() -> Vec<Scene> {
         view("empty trash", View::Trash).library(Library::Empty),
         Scene::new("folder page", |ws, cx, _| {
             let id = folder(ws, cx);
-            on_ws(ws, cx, |w, window, cx| w.open_folder(&id, window, cx));
+            on_ws(ws, cx, |w, window, cx| {
+                w.open_folder(&w.store.key(&id), window, cx)
+            });
         }),
         Scene::new("menu: folder page view", |ws, cx, size| {
             let id = folder(ws, cx);
-            on_ws(ws, cx, |w, window, cx| w.open_folder(&id, window, cx));
+            on_ws(ws, cx, |w, window, cx| {
+                w.open_folder(&w.store.key(&id), window, cx)
+            });
             draw(cx, ws, size);
             on_ws(ws, cx, |w, _, _| w.folder_page.view_menu = true);
         })
@@ -689,7 +693,9 @@ pub(super) fn menus() -> Vec<Scene> {
         .covers(&["trash-days-menu"]),
         Scene::new("menu: back history", |ws, cx, size| {
             let id = folder(ws, cx);
-            on_ws(ws, cx, |w, window, cx| w.open_folder(&id, window, cx));
+            on_ws(ws, cx, |w, window, cx| {
+                w.open_folder(&w.store.key(&id), window, cx)
+            });
             draw(cx, ws, size);
             on_ws(ws, cx, |w, _, _| {
                 w.nav_menu = Some(crate::nav_history::Dir::Back)

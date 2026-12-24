@@ -42,10 +42,13 @@ fn facts(f: &NotUtf8File) -> String {
 }
 
 impl Workspace {
-    /// The refusal for `id` when it is that file now: the status bar says `read only`.
+    /// The refusal for `id` when it is that file now: the status bar says `read only`. Another
+    /// folder's refused file under the same id is not this note's.
     pub(crate) fn open_refused_file(&self, id: &str) -> Option<&NotUtf8File> {
-        let f = self.refused.iter().find(|f| f.id == id)?;
-        Some(f).filter(|f| Some(&f.top) == self.store.top_of(id).as_ref())
+        let mut refused = self.refused.iter().filter(|f| f.id == id).peekable();
+        refused.peek()?;
+        let top = self.store.top_of(id)?;
+        refused.find(|f| f.top == top)
     }
 
     /// The window's snapshot of the library's refusals. Nothing else is done: no toast, no
@@ -243,21 +246,11 @@ impl Workspace {
     /// The file of `id` reads as text now (`refresh_external` took it in): its rows and its
     /// dialog go in this frame, before the library's next list drops them (§4.4).
     pub(crate) fn forget_refused(&mut self, id: &str) {
-        if self.refused.iter().all(|f| f.id != id) {
+        let Some(path) = self.open_refused_file(id).map(|f| f.path.clone()) else {
             return;
-        }
-        let paths: Vec<PathBuf> = self
-            .refused
-            .iter()
-            .filter(|f| f.id == id)
-            .map(|f| f.path.clone())
-            .collect();
-        self.refused.retain(|f| f.id != id);
-        if self
-            .refused_dialog
-            .as_ref()
-            .is_some_and(|p| paths.contains(p))
-        {
+        };
+        self.refused.retain(|f| f.path != path);
+        if self.refused_dialog.as_ref() == Some(&path) {
             self.refused_dialog = None;
         }
     }
@@ -268,7 +261,7 @@ impl Workspace {
         if self.refused_ro.as_deref() != Some(id) {
             return;
         }
-        if self.refused.iter().any(|f| f.id == id) {
+        if self.open_refused_file(id).is_some() {
             return;
         }
         self.refused_ro = None;

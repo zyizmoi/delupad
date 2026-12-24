@@ -1834,7 +1834,7 @@ fn the_folder_crumb_title_keeps_room_at_phone_widths(cx: &mut TestAppContext) {
             .expect("the subfolder")
     });
     ws.update_in(cx, |w, window, cx| {
-        w.open_folder(&sub, window, cx);
+        w.open_folder(&w.store.key(&sub), window, cx);
     });
     // The macOS test host reserves the traffic-light inset (92px) that the web build
     // does not, so these widths understate a phone's room; the regression guarded is
@@ -1866,7 +1866,7 @@ fn deleting_the_open_note_opens_a_neighbour_without_leftovers(cx: &mut TestAppCo
     draw(cx, &ws, (1360., 900.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id), window, cx)
+        w.delete_rows(&[w.store.key(&id)], window, cx)
     });
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));
@@ -1917,7 +1917,7 @@ fn a_root_notes_trash_row_names_the_library(cx: &mut TestAppContext) {
         "the library has a name of its own: {library:?}"
     );
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id), window, cx)
+        w.delete_rows(&[w.store.key(&id)], window, cx)
     });
     // The row goes at once; the Trash list is read back after the store's file task has moved the
     // file and synced the move. Wait for the list itself, not a count of parked passes or a wall

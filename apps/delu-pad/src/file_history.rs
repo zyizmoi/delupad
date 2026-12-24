@@ -354,7 +354,7 @@ impl Workspace {
         result
     }
 
-    /// Step `token` also took top-level folders `tops` off the sidebar (`delete_docs`).
+    /// Step `token` also took top-level folders `tops` off the sidebar (`delete_rows`).
     pub(crate) fn file_change_took_tops(
         &mut self,
         token: u64,

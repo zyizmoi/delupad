@@ -809,7 +809,7 @@ impl Run {
             .ok_or("no imported file")?;
         let file = self.file_of(&id)?;
         let i = id.clone();
-        self.ws(move |w, window, cx| w.delete_docs(std::slice::from_ref(&i), window, cx))?;
+        self.ws(move |w, window, cx| w.delete_rows(&[w.store.key(&i)], window, cx))?;
         let i = id.clone();
         self.until("the document in 回收站", 10, move |w, _, _| {
             w.trash.iter().any(|t| t.id == i) && !w.entries.iter().any(|e| e.id == i)
@@ -822,7 +822,12 @@ impl Run {
             ));
         }
         let i = id.clone();
-        self.ws(move |w, _, cx| w.restore_doc(&i, cx))?;
+        self.ws(move |w, _, cx| {
+            let row = w.trash.iter().find(|t| t.id == i);
+            if let Some(row) = row.map(crate::store::TrashEntry::key) {
+                w.restore_row(&row, cx);
+            }
+        })?;
         let i = id.clone();
         self.until("the restored document", 10, move |w, _, _| {
             w.entries.iter().any(|e| e.id == i) && !w.trash.iter().any(|t| t.id == i)

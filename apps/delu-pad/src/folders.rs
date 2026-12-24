@@ -156,20 +156,22 @@ impl Workspace {
         }
     }
 
+    /// The page of exactly this folder: two top-level folders can each have a subfolder of its id.
     pub(crate) fn open_folder(
         &mut self,
-        id: &str,
+        key: &EntryKey,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         #[cfg(feature = "perf-hud")]
         gpui::render_counts::set_trigger("folder:open");
         // A folder with a 正文 has no page of its own: it is that document (#357).
-        if let Some(note) = self.listed(id).and_then(|e| e.note.clone()) {
-            let note = EntryKey::new(self.store.key(id).folder(), &note);
+        if let Some(note) = self.entry_at(key).and_then(|e| e.note.clone()) {
+            let note = EntryKey::new(key.folder(), &note);
             return self.try_open_entry(&note, window, cx);
         }
-        let target = id.to_string();
+        let id = key.id();
+        let target = key.clone();
         if !self.save_before(cx, move |w, window, cx| {
             w.open_folder(&target, window, cx);
         }) {
@@ -207,11 +209,13 @@ impl Workspace {
                 self.forget_loaded(&previous, cx);
             }
         }
-        if self.folder_current.as_deref() != Some(id) {
+        if self.folder_page_key().as_ref() != Some(key) {
             self.reset_folder_scroll();
         }
+        // What is done on its page is done in this folder from here on.
+        self.store.choose(key);
         // A folder page of another library brings that library to the front, as its notes do.
-        if self.store.set_active(&self.store.key(id)) {
+        if self.store.set_active(key) {
             cx.defer(crate::settings::top_switched);
         }
         // Shown again: what was opened in it sorts by its latest visit; the folder itself holds its place.
@@ -219,7 +223,7 @@ impl Workspace {
         self.hold_visit(id);
         if let Some(meta) = {
             let _s = crate::devtools::span("folder-touch");
-            self.store.touch(&self.store.key(id))
+            self.store.touch(key)
         } && let Some(entry) = self.row_at(id).and_then(|i| self.entries.edit().get_mut(i))
         {
             entry.meta = meta;
@@ -236,7 +240,7 @@ impl Workspace {
         self.create_menu = None;
         self.doc_menu = false;
         self.outline_sheet = false;
-        // The sidebar's folders stay as they are (#556); a click on the folder's own row unfolds it (`sidebar_click`).
+        // The sidebar's folders stay as they are (#556); a click on the folder's own row unfolds it (`sidebar_click_row`).
         window.focus(&self.focus, cx);
         // An empty folder lands with its New note button focused:
         // creating is the page's one action, so the keys start there. Scheduled a frame on,
@@ -275,7 +279,7 @@ impl Workspace {
                 // Select and open the new folder (like 新建文档), then focus its name
                 // field. open_folder focuses the pane, so start_rename must follow it.
                 self.empty_focus_suppressed = true;
-                let opened = self.open_folder(&id, window, cx);
+                let opened = self.open_folder(&self.store.key(&id), window, cx);
                 self.empty_focus_suppressed = false;
                 if opened {
                     self.start_rename(&id, window, cx);

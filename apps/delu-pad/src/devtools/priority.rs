@@ -86,7 +86,7 @@ pub(super) fn step(
             );
         }
         "mirror" => {
-            let id = ws.current.clone().unwrap();
+            let id = ws.open_note_key().unwrap();
             cx.defer(move |cx| {
                 cx.open_window(
                     crate::devtools::parked(

@@ -37,7 +37,7 @@ pub struct EntryKey { folder: FolderKey, id: EntryId }
   in place of an id with a prefix.
 - **Files on disk do not change.** The ids, `.delu/`, History, Trash and the last-opened times are
   already kept in each folder. An id stays a function of the path alone.
-- One file seen through two nested folders is still two keys. `same_file` compares the paths, as today.
+- One file seen through two nested folders is still two keys. `same_note` compares the paths.
 
 An editor save must also have the text it opened. Without it the save is refused with the normal
 "Could not save" choices. This guards against any fault of this kind that is left.

@@ -2664,7 +2664,7 @@ impl Workspace {
             return;
         }
         if let Some(id) = self.current.as_deref()
-            && self.refused.iter().any(|f| f.id == id)
+            && self.open_refused_file(id).is_some()
         {
             return;
         }

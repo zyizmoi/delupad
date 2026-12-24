@@ -79,7 +79,7 @@ impl Workspace {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             return false;
         };
-        if self.refused.iter().any(|f| f.id == id) {
+        if self.open_refused_file(&id).is_some() {
             return false;
         }
         // A rename or move on its way lands first, as for `flush`.

@@ -696,7 +696,7 @@ fn a_new_note_after_a_deleted_one_gets_a_new_identity(cx: &mut TestAppContext) {
         "NOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n",
     );
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(&[entry_a], window, cx);
+        w.delete_rows(&[w.store.key(&entry_a)], window, cx);
     });
     cx.run_until_parked();
     let (rel_b, _, log_b) = make_noted_note(
@@ -1130,12 +1130,14 @@ fn new_note_goes_into_the_library_picked_in_the_sidebar(cx: &mut TestAppContext)
             .map(|e| e.id.clone())
             .expect("the second library's folder")
     });
+    // Its key: the first library has a "Sub" under the same id.
+    let folder = EntryKey::new(&y, &folder);
     ws.update(cx, |w, cx| w.pick_library(&x, cx));
     ws.update_in(cx, |w, window, cx| w.open_folder(&folder, window, cx));
     cx.run_until_parked();
     assert_eq!(
-        ws.read_with(cx, |w, _| w.creation_parent()),
-        Some(EntryKey::new(&y, &folder))
+        ws.read_with(cx, |w, _| w.creation_parent()).as_ref(),
+        Some(&folder)
     );
     assert_eq!(new_note_top(&ws, cx), y, "into the folder on screen");
     // The same page with the first library picked afterwards: the note goes there.
@@ -1839,7 +1841,7 @@ fn a_reply_after_a_delete_leaves_nothing_stuck(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id), window, cx)
+        w.delete_rows(&[w.store.key(&id)], window, cx)
     });
     cx.run_until_parked();
     gate.release("my words");
@@ -2340,7 +2342,7 @@ fn a_check_that_lands_after_a_delete_writes_nothing_to_another_note(cx: &mut Tes
         .advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id_a), window, cx)
+        w.delete_rows(&[w.store.key(&id_a)], window, cx)
     });
     for _ in 0..6 {
         cx.executor()
@@ -2779,7 +2781,12 @@ fn a_failed_call_that_the_engine_discards_still_says_so(cx: &mut TestAppContext)
         let key = w.reader.note_key().expect("a note key").to_owned();
         (key, run)
     });
-    assert_eq!(key, id_a, "the run belongs to the open note");
+    let top = ws.read_with(cx, |w, _| w.store.top_of(&id_a));
+    assert_eq!(
+        key,
+        crate::delu_reader::state::run_key(top.as_deref(), &id_a),
+        "the run belongs to the open note"
+    );
     ws.update(cx, |w, _| {
         let _ = w.reader.bridge.as_mut().expect("a bridge").finish(
             run.clone(),

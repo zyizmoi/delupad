@@ -191,7 +191,7 @@ fn undo_is_still_there_after_a_folder_page(cx: &mut TestAppContext) {
     cut(&ws, cx);
     let folder = id_of(&ws, cx, "Essays");
     ws.update_in(cx, |w, window, cx| {
-        w.open_folder(&folder, window, cx);
+        w.open_folder(&w.store.key(&folder), window, cx);
     });
     pause(cx);
     draw(cx, &ws, DESK);
@@ -208,7 +208,7 @@ fn nothing_is_kept_for_a_deleted_note(cx: &mut TestAppContext) {
     assert!(ws.read_with(cx, |w, _| w.closed_undo.bytes()) > 0, "kept");
     let id = id_of(&ws, cx, "Parking.md");
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id), window, cx)
+        w.delete_rows(&[w.store.key(&id)], window, cx)
     });
     pause(cx);
     assert_eq!(ws.read_with(cx, |w, _| w.closed_undo.bytes()), 0);

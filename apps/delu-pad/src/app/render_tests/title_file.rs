@@ -273,7 +273,7 @@ fn delete_plan(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestCo
     assert!(editor_focused(&ws, cx));
     let plan = id_of(&ws, cx, "Plan.md");
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&plan), window, cx)
+        w.delete_rows(&[w.store.key(&plan)], window, cx)
     });
     pause(cx);
     draw(cx, &ws, DESK);

@@ -3677,7 +3677,11 @@ mod restored_server {
             let (mut app, session, key, files) = ten_synced(cx);
             let (top, dir) = add_second_folder(&mut app, &[]);
             app.ws.update_in(app.cx, |w, window, cx| {
-                w.open_folder(&crate::shared_store::top_row(&top), window, cx);
+                w.open_folder(
+                    &w.store.key(&crate::shared_store::top_row(&top)),
+                    window,
+                    cx,
+                );
             });
             app.cx.run_until_parked();
             assert_eq!(app.ws.read_with(app.cx, |w, _| w.current.clone()), None);

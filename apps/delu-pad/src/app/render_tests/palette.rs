@@ -1165,7 +1165,7 @@ fn a_second_press_on_the_breadcrumb_and_trash_row_triggers_closes_them(cx: &mut 
     );
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| {
-            w.delete_docs(std::slice::from_ref(&other), window, cx)
+            w.delete_rows(&[w.store.key(&other)], window, cx)
         })
     });
     cx.run_until_parked();

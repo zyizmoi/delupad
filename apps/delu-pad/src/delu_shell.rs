@@ -933,7 +933,7 @@ impl Workspace {
                 }
                 if folder {
                     // A folder's name opens its page and unfolds it; its chevron (above) is the
-                    // fold (sidebar_drag::sidebar_click, navigation spec §14 Q1).
+                    // fold (sidebar_drag::sidebar_click_row, navigation spec §14 Q1).
                     w.sidebar_click_row(&open_key, window, cx);
                 } else if !special {
                     w.seed_title(&open_id, &open_id, window);
@@ -1744,7 +1744,7 @@ impl Workspace {
                                 }
                                 if r.folder {
                                     // The chevron folds and unfolds; the row's name opens the
-                                    // folder page and unfolds it (sidebar_click, navigation spec
+                                    // folder page and unfolds it (sidebar_click_row, navigation spec
                                     // §14 Q1: a click on a folder in the sidebar is a move).
                                     let (fold_top, fold_id) = (r.top.clone(), r.id.clone());
                                     let lead = div()
@@ -2356,7 +2356,8 @@ impl Workspace {
             _ => false,
         };
         if gives_way {
-            self.open_folder(&crate::shared_store::top_row(key), window, cx);
+            let page = EntryKey::new(key, &crate::shared_store::top_row(key));
+            self.open_folder(&page, window, cx);
         }
         self.pick_library(key, cx);
     }
