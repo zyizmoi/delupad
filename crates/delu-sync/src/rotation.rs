@@ -350,6 +350,20 @@ impl<R: RandomSource + Send> Client<'_, R> {
                             })
                             .map(|(_, ed)| ed),
                     );
+                    // While the change a Recover owes is not made, only a
+                    // kept device or this one hands out the next key (§7.2).
+                    if let Some(choice) = &session.recover {
+                        trusted = choice
+                            .stays
+                            .iter()
+                            .filter_map(signer_of)
+                            .filter(|(fingerprint, _)| {
+                                !removed.contains(fingerprint) && !barred.contains(fingerprint)
+                            })
+                            .map(|(_, ed)| ed)
+                            .chain([session.identity.ed_pub()])
+                            .collect();
+                    }
                     key = match record.open(vault_id, epoch, &trusted, &key, reader, secret) {
                         Ok(key) => key,
                         Err(delu_crypt::Error::BadSignature) if follow.rewind => {
@@ -364,6 +378,9 @@ impl<R: RandomSource + Send> Client<'_, R> {
                             } else {
                                 delu_crypt::Error::BadSignature.into()
                             });
+                        }
+                        Err(delu_crypt::Error::BadSignature) if session.recover.is_some() => {
+                            return Err(ClientError::RecoveredElsewhere);
                         }
                         Err(_) if recovering => {
                             newer_missing = true;
@@ -448,6 +465,11 @@ impl<R: RandomSource + Send> Client<'_, R> {
             })
             .collect();
         self.note_removed(session, names).await?;
+        // The next key ends what a Recover owes, in the same write.
+        let recover = session
+            .recover
+            .clone()
+            .filter(|choice| keys.epoch <= choice.from);
         self.save_keys(
             session.vault_id,
             &session.identity,
@@ -459,8 +481,10 @@ impl<R: RandomSource + Send> Client<'_, R> {
             keys.record.as_deref(),
             &keys.trust,
             keys.newer_missing,
+            recover.as_ref(),
         )
         .await?;
+        session.recover = recover;
         session.epoch = keys.epoch;
         session.vault_key = keys.key;
         session.links = keys.links;

@@ -423,7 +423,8 @@ fn a_server_that_lies_about_the_recovery_key_does_not_block_a_removal_for_ever()
     w.round(back).expect("joins");
     w.round(0).expect("hears of it");
     w.remove_as_shown(back, 2);
-    assert_eq!(w.server_epoch(), 2);
+    // The key the Recover owed, then the removal's.
+    assert_eq!(w.server_epoch(), 3);
     w.round(0).expect("follows");
     w.remove(0, 1).expect("the one that made the vault");
 }

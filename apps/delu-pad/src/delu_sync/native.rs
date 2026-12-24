@@ -239,6 +239,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let armed = this.update(cx, |w, cx| {
                 w.sync.native.wake = Some(tx);
+                w.dsync_change_owed_key(cx);
                 // A note in another library is a library to follow: look when the open note changes.
                 cx.observe(&cx.entity(), |w, _, _| {
                     if w.current != w.sync.native.seen_note {

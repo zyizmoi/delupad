@@ -1,9 +1,21 @@
 //! Recover with the recovery key, against a thief's device and against an
 //! attempt that stopped halfway.
 
-use delu_crypt::{BlobId, Kind, device_fingerprint};
+use std::collections::BTreeMap;
 
+use delu_crypt::{BlobId, Kind, Recipient, device_fingerprint, seal_key_record};
+use delu_sync::client::own_roster_entry;
+use delu_sync::engine::{KeyOwed, RoundReport};
+use delu_sync::manifest::{MANIFEST_VERSION, SnapshotManifest};
+use futures::executor::block_on;
+
+use super::super::server_restore::{Fuse, Fused};
 use super::*;
+
+/// A round, with what it has to say.
+fn report(w: &mut World, device: usize) -> Result<RoundReport, EngineError> {
+    w.with(device, |e| block_on(e.sync_round()))
+}
 
 /// A list signed by device `by`, sealed as under key `epoch`.
 fn signed_list(w: &mut World, by: usize, blob: BlobId, epoch: u16) -> Vec<u8> {
@@ -93,7 +105,7 @@ fn a_recover_that_never_reached_the_server_signs_nobody_out_later() {
     w.devices.push(kept);
     let joined = w.devices.len() - 1;
     w.round(joined).expect("the joined device syncs");
-    finish_recovery(&mut w, joined).expect("nothing to finish");
+    change_key(&mut w, joined).expect("nothing to finish");
 
     for device in 0..3 {
         w.round(device)
@@ -158,8 +170,8 @@ fn a_lost_reply_is_asked_again() {
     let held = w.keys_of(2);
     w.h.server.lock().unwrap().lose_recovery_reply = true;
     let new = w.recover_staying(&[1]).expect("recovered");
-    w.round(new).expect("reads");
-    finish_recovery(&mut w, new).expect("a new key");
+    w.round(new).expect("changes the key and reads");
+    change_key(&mut w, new).expect("a new key");
     assert_eq!(w.server_epoch(), 2);
     let since = w.last_seq();
     w.write(new, "a.md", "after\n");
@@ -177,31 +189,28 @@ fn a_device_the_server_hid_gets_no_new_key() {
     let thief_key = device_fingerprint(&w.session(2).identity.ed_pub());
     w.h.server.lock().unwrap().hidden_device = Some(thief.clone());
     let new = w.recover_staying(&[1]).expect("recovered");
-    w.round(new).expect("reads");
     {
         let mut server = w.h.server.lock().unwrap();
         server.hidden_device = None;
         server.extra_device = Some(thief);
     }
-    finish_recovery(&mut w, new).expect("a new key");
+    change_key(&mut w, new).expect("a new key");
     let records = w.server_records();
     let record = KeyRecord::parse(records.last().expect("a record")).expect("record");
     assert!(record.members().all(|member| member != thief_key));
 }
 
-/// A device approved here after the recovery, before the key changed, is one
-/// the person added: it gets the new key.
+/// A device approved here after the recovery is one the person added: it has
+/// the new key.
 #[test]
 fn a_device_approved_here_after_a_recovery_keeps_syncing() {
     let mut w = World::new(2);
     let new = w.recover().expect("recovered");
-    w.round(new).expect("reads");
+    w.round(new).expect("changes the key and reads");
     let added = w.add(new);
     w.round(added).expect("joins");
     w.round(new).expect("hears of it");
-    finish_recovery(&mut w, new).expect("a new key");
     assert_eq!(w.server_epoch(), 2);
-    w.round(added).expect("follows");
     assert_eq!(w.session(added).epoch, 2);
 }
 
@@ -264,37 +273,402 @@ fn a_thiefs_list_cannot_sign_out_a_kept_device() {
     w.round(2).expect("publishes its list");
 
     let new = w.recover_staying(&[1]).expect("recovered");
-    w.round(new).expect("reads");
-    finish_recovery(&mut w, new).expect("a new key");
+    change_key(&mut w, new).expect("a new key");
     w.round(1).expect("the person kept it");
 }
 
-/// The first sync after a Recover waits for a yes, and the key with it. A
-/// device a kept one adds meanwhile is the person's own.
+/// Until the key changes, a kept device is refused when it adds one. After it,
+/// the device is added.
 #[test]
-fn a_device_a_kept_one_added_before_the_new_key_keeps_syncing() {
+fn a_device_a_kept_one_adds_waits_for_the_new_key() {
     let mut w = World::new(2);
     let new = w.recover_staying(&[1]).expect("recovered");
+    let session = w.session(1);
+    let mut rng = w.rng();
+    let mut client = w.h.client(&w.devices[1].secrets, &mut rng, "Device");
+    let refused = block_on(client.open_pairing(&session)).expect_err("waits");
+    assert!(
+        matches!(&refused, ClientError::Rejected { code, .. } if code == "recover_waiting"),
+        "{refused:?}"
+    );
+    w.round(new).expect("changes the key");
+    w.round(1).expect("follows");
     let added = w.add(1);
-    w.round(added).expect("joins");
-    w.round(1).expect("hears of it");
-    w.round(new).expect("reads");
-    finish_recovery(&mut w, new).expect("a new key");
     w.round(added).expect("the person added it");
+    assert_eq!(w.session(added).epoch, 2);
 }
 
-/// A later Recover is the later choice. One left unfinished before it, here by
-/// a quit between the first round and the new key, must not undo it.
+/// A later Recover is the later choice. One whose key change is still owed
+/// does not undo it: it says to use the key again.
 #[test]
 fn an_unfinished_recover_does_not_sign_out_a_later_one() {
     let mut w = World::new(2);
     let first = w.recover().expect("recovered");
-    w.round(first).expect("reads");
+    // Its list and new copy arrive, and the key change itself does not.
+    w.h.server.lock().unwrap().refuse_removals = true;
+    w.round(first).expect("reads only");
+    w.h.server.lock().unwrap().refuse_removals = false;
     w.h.wait_a_minute();
     let second = w.recover_staying(&[first]).expect("recovered again");
-    w.round(second).expect("reads");
-    finish_recovery(&mut w, second).expect("a new key");
-    w.round(first).expect("kept by the second");
-    finish_recovery(&mut w, first).expect("nothing left to do");
+    let waiting = report(&mut w, first).expect("reads");
+    assert_eq!(waiting.key_owed, Some(KeyOwed::RecoveredElsewhere));
+    w.round(second).expect("changes the key");
+    let refused = w.round(first);
+    assert!(
+        matches!(
+            refused,
+            Err(EngineError::Client(ClientError::RecoveredElsewhere))
+        ),
+        "{refused:?}"
+    );
     w.round(second).expect("the later choice stands");
+}
+
+/// A record for the next key signed by device `signer`, wrapped to device
+/// `to`, on a server that helps.
+fn forge_for(w: &mut World, signer: usize, to: usize) {
+    let thief = w.session(signer);
+    let reader = w.session(to);
+    let mut rng = w.rng();
+    let new = VaultKey::generate(&mut rng).expect("key");
+    let recipient = Recipient {
+        fingerprint: reader.identity.fingerprint(),
+        x25519_public: reader.identity.x_pub(),
+    };
+    let record = seal_key_record(
+        &mut rng,
+        w.vault_id,
+        &thief.identity.signing,
+        &thief.vault_key,
+        &new,
+        2,
+        [0; 32],
+        &reader.recovery_public,
+        no_root(),
+        &[recipient],
+        &[],
+    )
+    .expect("record");
+    let mut server = w.h.server.lock().unwrap();
+    server
+        .store
+        .add_key_record(&w.vault_id, 2, record)
+        .expect("forged");
+}
+
+#[test]
+fn a_waiting_recover_takes_no_key_from_a_device_not_ticked() {
+    let mut w = World::new(2);
+    let new = w.recover_staying(&[0]).expect("recovered");
+    forge_for(&mut w, 1, new);
+    let refused = w.round(new);
+    assert!(
+        matches!(
+            refused,
+            Err(EngineError::Client(ClientError::RecoveredElsewhere))
+        ),
+        "{refused:?}"
+    );
+    let session = w.session(new);
+    assert_eq!(session.epoch, 1);
+    assert!(session.recover.is_some());
+}
+
+/// A server that ignores the shut door gains nothing by it.
+#[test]
+fn a_device_let_in_during_the_wait_gets_no_key() {
+    let mut w = World::new(2);
+    let new = w.recover_staying(&[1]).expect("recovered");
+    w.h.server
+        .lock()
+        .unwrap()
+        .store
+        .set_recovering(&w.vault_id, None)
+        .expect("opens");
+    let added = w.add(1);
+    let fingerprint = w.fingerprint(added);
+    let key = device_fingerprint(&w.session(added).identity.ed_pub());
+    let done = report(&mut w, new).expect("changes the key");
+    assert_eq!(done.signed_out, [fingerprint]);
+    let records = w.server_records();
+    let record = KeyRecord::parse(records.last().expect("a record")).expect("record");
+    assert!(record.members().all(|member| member != key));
+    assert!(is_revoked(&w.round(added)));
+}
+
+/// A removal wraps its key to whoever the server lists, so what a Recover
+/// owes is made first.
+#[test]
+fn a_removal_while_the_change_waits_makes_it_first() {
+    let mut w = World::new(2);
+    let new = w.recover_staying(&[1]).expect("recovered");
+    w.h.server.lock().unwrap().refuse_removals = true;
+    w.round(new).expect("reads only");
+    {
+        let mut server = w.h.server.lock().unwrap();
+        server.refuse_removals = false;
+        server
+            .store
+            .set_recovering(&w.vault_id, None)
+            .expect("opens");
+    }
+    let added = w.add(1);
+    w.round(added).expect("joins");
+    let key = device_fingerprint(&w.session(added).identity.ed_pub());
+    w.remove(new, 1).expect("removed");
+    for bytes in w.server_records() {
+        let record = KeyRecord::parse(&bytes).expect("record");
+        assert!(record.members().all(|member| member != key));
+    }
+}
+
+/// Whether the server is full or refuses the change every time, nothing of this
+/// device's is sent, and reading works.
+#[test]
+fn a_waiting_recover_sends_no_notes() {
+    for full in [true, false] {
+        let mut w = World::new(2);
+        w.write(1, "b.md", "theirs\n");
+        w.round(1).expect("sends");
+        let refuse = |w: &World, on: bool| {
+            if full {
+                w.h.set_full(on);
+            } else {
+                w.h.server.lock().unwrap().refuse_removals = on;
+            }
+        };
+        refuse(&w, true);
+        let new = w.recover_staying(&[1]).expect("recovered");
+        w.write(new, "a.md", "waits\n");
+        for _ in 0..2 {
+            let waiting = report(&mut w, new).expect("reads");
+            let why = if full {
+                KeyOwed::ServerFull
+            } else {
+                KeyOwed::NotMade
+            };
+            assert_eq!(waiting.key_owed, Some(why));
+            assert_eq!(waiting.published, None);
+        }
+        assert_eq!(w.read(new, "b.md"), "theirs\n");
+        refuse(&w, false);
+        w.round(1).expect("takes what there is");
+        assert!(!w.has(1, "a.md"), "full: {full}");
+        assert_eq!(w.server_epoch(), 1);
+        w.round(new).expect("changes the key and sends");
+        w.round(1).expect("follows");
+        assert_eq!(w.read(1, "a.md"), "waits\n");
+    }
+}
+
+#[test]
+fn a_thiefs_newer_version_does_not_stop_the_new_key() {
+    let mut w = World::new(3);
+    w.send_newer(2);
+    let new = w.recover_staying(&[1]).expect("recovered");
+    w.round(new).expect("changes the key");
+    assert_eq!(w.server_epoch(), 2);
+
+    // One from a kept device still does.
+    let mut w = World::new(3);
+    w.send_newer(1);
+    let new = w.recover_staying(&[1]).expect("recovered");
+    let waiting = report(&mut w, new).expect("reads");
+    assert_eq!(waiting.key_owed, Some(KeyOwed::NotMade));
+    assert_eq!(w.server_epoch(), 1);
+}
+
+/// More devices than one removal names: the change names as many as it may.
+#[test]
+fn a_list_of_a_hundred_devices_does_not_stop_the_new_key() {
+    let mut w = World::new(3);
+    let thief = w.session(2);
+    let roster = (100..200_u8)
+        .map(|n| {
+            let ghost = DeviceIdentity {
+                signing: ed25519_dalek::SigningKey::from_bytes(&[n; 32]),
+                x_secret: thief.identity.x_secret.clone(),
+            };
+            own_roster_entry(&ghost, "Ghost")
+        })
+        .collect();
+    let list = SnapshotManifest {
+        v: MANIFEST_VERSION,
+        key_epoch: 1,
+        at: 0,
+        device: w.fingerprint(2),
+        device_name: "Device".into(),
+        parents: Vec::new(),
+        parent_hashes: BTreeMap::new(),
+        files: BTreeMap::new(),
+        roster,
+        left_out: BTreeMap::new(),
+        extra: serde_json::Map::new(),
+    }
+    .encode();
+    let blob = BlobId::from_bytes([98; 16]);
+    let mut rng = w.rng();
+    let sealed = delu_crypt::seal(
+        &mut rng,
+        thief.vault_key.as_bytes(),
+        Kind::SnapshotManifest,
+        1,
+        w.vault_id,
+        blob,
+        &list,
+    )
+    .expect("seals");
+    let (sealed, _) =
+        delu_crypt::sign_change(&thief.identity.signing, w.vault_id, blob, sealed).expect("signs");
+    let now = *w.h.clock.now.lock().unwrap();
+    raw_put(&w.h, &thief.identity, w.vault_id, blob, &sealed, now);
+    w.h.wait_a_minute();
+
+    let new = w.recover_staying(&[1]).expect("recovered");
+    w.round(new).expect("changes the key");
+    assert_eq!(w.server_epoch(), 2);
+    let records = w.server_records();
+    let record = KeyRecord::parse(records.last().expect("a record")).expect("record");
+    assert_eq!(record.removed().len(), 64);
+}
+
+/// The key has changed by the time the person is asked about the first sync,
+/// and nothing of the folder was read for it or written.
+#[test]
+fn the_key_changes_before_the_first_sync_is_confirmed() {
+    let mut w = World::new(2);
+    w.write(0, "theirs.md", "synced\n");
+    w.round(0).expect("sends");
+    let new = w.recover_staying(&[0]).expect("recovered");
+    w.write(new, "mine.md", "local\n");
+    w.with(new, |e| block_on(e.join_preview()))
+        .expect("counted");
+    assert_eq!(w.server_epoch(), 2);
+    assert!(!w.has(new, "theirs.md"), "nothing was written");
+    let (_, root) = w.root(new);
+    assert!(root.files.contains_key("theirs.md"));
+    assert!(!root.files.contains_key("mine.md"));
+}
+
+#[test]
+fn the_key_changes_when_everyone_stays() {
+    let mut w = World::new(2);
+    let new = w.recover_staying(&[0, 1]).expect("recovered");
+    w.round(new).expect("changes the key");
+    assert_eq!(w.server_epoch(), 2);
+    for device in [0, 1] {
+        w.round(device).expect("stays");
+        assert_eq!(w.session(device).epoch, 2);
+    }
+}
+
+/// Recover and the key change on a device that was added, or on a new one,
+/// which dies after `steps` writes and requests and starts again. The person
+/// uses the key again where the device no longer opens. Says whether it died.
+fn recover_killed(enrolled: bool, steps: usize) -> bool {
+    let mut w = World::new(2);
+    w.write(0, "a.md", "kept\n");
+    w.round(0).expect("sends");
+    w.round(1).expect("takes");
+    let device = if enrolled {
+        0
+    } else {
+        w.devices.push(Kept::new());
+        w.devices.len() - 1
+    };
+    let ticked = w.fingerprint(1);
+
+    let died = {
+        let fuse = Fuse(Arc::new(Mutex::new(steps)));
+        let (mut rng, mut engine_rng) = (w.rng(), w.rng());
+        let http = Fused {
+            inner: &w.h.http,
+            fuse: fuse.clone(),
+        };
+        let secrets = Fused {
+            inner: &w.devices[device].secrets,
+            fuse: fuse.clone(),
+        };
+        let state = Fused {
+            inner: &w.devices[device].state,
+            fuse: fuse.clone(),
+        };
+        let config = ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Device".into(),
+            creation_secret: None,
+        };
+        let mut client = Client::try_new(&http, &secrets, &w.h.clock, config.clone(), &mut rng)
+            .expect("valid test origin");
+        let outcome = block_on(async {
+            let found = client.look(w.vault_id, &w.recovery).await?;
+            let stays: Vec<_> = found
+                .devices
+                .into_iter()
+                .flatten()
+                .filter(|found| found.fingerprint == ticked)
+                .filter_map(|found| found.entry)
+                .collect();
+            let session = client.recover(w.vault_id, &w.recovery, &stays).await?;
+            let mut engine = SyncEngine::new(
+                &http,
+                &secrets,
+                &w.devices[device].vault,
+                &state,
+                &w.h.clock,
+                &mut engine_rng,
+                w.devices[device].history.clone(),
+                config,
+                session,
+                false,
+            );
+            engine.change_key_after_recover().await.map(drop)
+        });
+        outcome.is_err() || fuse.blew()
+    };
+
+    w.h.wait_a_minute();
+    // As the person would: a round where this device opens, and the key again
+    // where it does not, or where nothing changed.
+    let opens = {
+        let mut rng = w.rng();
+        let mut client = w.h.client(&w.devices[device].secrets, &mut rng, "Device");
+        matches!(block_on(client.load_session(w.vault_id)), Ok(Some(_)))
+    };
+    let done = opens && w.round(device).is_ok() && w.server_epoch() == 2;
+    if !done {
+        w.h.wait_a_minute();
+        let kept = std::mem::replace(&mut w.devices[device], Kept::new());
+        recover_onto(&mut w, &kept, &[1]).expect("finishes at the first try");
+        w.devices[device] = kept;
+        w.round(device).expect("changes the key");
+    }
+
+    let session = w.session(device);
+    assert_eq!(
+        session.epoch, 2,
+        "enrolled: {enrolled}, killed after {steps}"
+    );
+    assert!(session.recover.is_none());
+    let devices = w.h.server.lock().unwrap().store.devices(&w.vault_id).len();
+    assert_eq!(devices, 2, "enrolled: {enrolled}, killed after {steps}");
+    w.round(1).expect("the kept one follows");
+    assert_eq!(w.session(1).epoch, 2);
+    w.write(device, "b.md", "after\n");
+    w.round(device).expect("sends");
+    w.round(1).expect("reads");
+    assert_eq!(w.read(1, "b.md"), "after\n");
+    assert_eq!(w.read(1, "a.md"), "kept\n");
+    died
+}
+
+#[test]
+fn recover_killed_at_every_write() {
+    for enrolled in [false, true] {
+        let mut steps = 0;
+        while recover_killed(enrolled, steps) {
+            steps += 1;
+        }
+        assert!(steps > 20, "only {steps} steps were cut");
+    }
 }

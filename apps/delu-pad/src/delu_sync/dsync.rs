@@ -1762,13 +1762,6 @@ pub(crate) async fn run_round(
     );
     engine.set_allow_mass_delete(allow_mass_deletes);
     let result = engine.sync_round().await;
-    // A recovery signs devices out; the key they hold changes once a round
-    // has listed this one. A refusal is tried again after the next round.
-    if result.is_ok()
-        && let Err(e) = engine.finish_recovery().await
-    {
-        crate::logging::write(&format!("[delu-sync] no new key yet: {e}"));
-    }
     // Post-round pass (sync-removed-notes §2.3, R3-B1): only when the
     // round landed. An errored or paused round (MassDeletePaused,
     // transport failure) applied nothing the hooks recorded as
@@ -1914,10 +1907,12 @@ pub(crate) enum EngineCall {
     /// Remove these devices and start a new key (mockup section 4b). Run a
     /// round first.
     Remove(Vec<RemovedDevice>),
+    /// Make the key change a Recover still owes.
+    ChangeKey,
 }
 
-/// Runs `call` and returns the devices it lists, or for `Merge` and `Remove`
-/// those the server signed out. A list by fingerprint, with no names.
+/// Runs `call` and returns the devices it lists, or for the others those the
+/// server signed out. A list by fingerprint, with no names.
 pub(crate) async fn engine_call(
     ports: &Ports,
     secrets: &(dyn SecretStore + Send + Sync),
@@ -1964,6 +1959,7 @@ pub(crate) async fn engine_call(
         EngineCall::Merge => engine.merge_with_server().await?,
         EngineCall::Unlisted(gone) => engine.unlisted_devices(&gone).await?,
         EngineCall::Remove(gone) => engine.remove_devices(&gone).await?,
+        EngineCall::ChangeKey => engine.change_key_after_recover().await?,
     };
     Ok(fingerprints
         .into_iter()
@@ -3785,16 +3781,24 @@ mod flow_tests {
         }
         let key = delu_crypt::RecoveryKey::parse(&recovery_text).expect("parse key");
         // alpha stays: it deletes the copy below.
-        let keep = futures::executor::block_on(
+        let alpha = futures::executor::block_on(
             a.client(&h, &mut rng_a, None, "alpha")
                 .load_session(vault_id),
         )
         .expect("load a")
-        .map(|s| vec![device_fingerprint_text(&s.identity.ed_pub())])
+        .map(|s| device_fingerprint_text(&s.identity.ed_pub()))
         .expect("a session");
         let session_c = {
             let mut client = c.client(&h, &mut rng_c, None, "charlie");
-            futures::executor::block_on(client.recover(vault_id, &key, &keep)).expect("recover")
+            let found = futures::executor::block_on(client.look(vault_id, &key)).expect("look");
+            let stays: Vec<_> = found
+                .devices
+                .into_iter()
+                .flatten()
+                .filter(|device| device.fingerprint == alpha)
+                .filter_map(|device| device.entry)
+                .collect();
+            futures::executor::block_on(client.recover(vault_id, &key, &stays)).expect("recover")
         };
         c.round(&h, &mut rng_c, session_c).expect("c first round");
         assert!(

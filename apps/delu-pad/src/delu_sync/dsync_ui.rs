@@ -268,7 +268,7 @@ fn keep_row(device: &RecoverableDevice, kept: bool, cx: &Context<Workspace>) -> 
         "{added} \u{b7} {}",
         super::dsync::fingerprint_display(&device.fingerprint)
     );
-    let note = if device.can_stay {
+    let note = if device.can_stay() {
         added
     } else {
         format!("{added} \u{b7} Cannot stay. Add it again afterwards.")
@@ -283,7 +283,7 @@ fn keep_row(device: &RecoverableDevice, kept: bool, cx: &Context<Workspace>) -> 
         .items_start()
         .gap(px(10.))
         .when(super::setup_ui::compact(), |d| d.min_h(px(44.)))
-        .child(Checkbox::new(kept).disabled(!device.can_stay).mt(px(1.)))
+        .child(Checkbox::new(kept).disabled(!device.can_stay()).mt(px(1.)))
         .child(
             div()
                 .flex_1()
@@ -293,7 +293,7 @@ fn keep_row(device: &RecoverableDevice, kept: bool, cx: &Context<Workspace>) -> 
                 .child(ink(name))
                 .child(dim(note)),
         );
-    if !device.can_stay {
+    if !device.can_stay() {
         return row.into_any_element();
     }
     let fingerprint = device.fingerprint.clone();
@@ -2848,6 +2848,49 @@ impl Workspace {
         .detach();
     }
 
+    /// At launch: makes the key change a Recover still owes. A quit before the
+    /// first-sync yes leaves no round to make it, and until it is made the
+    /// synced copy has its old key. It reads and writes no note.
+    pub(crate) fn dsync_change_owed_key(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        if !crate::web::storage::is_leader() {
+            return;
+        }
+        let p = prefs::get();
+        // 2 is the first-sync question of a Recover, still to be answered.
+        if p.delu_consent_pending != 2 || p.delu_root.is_empty() {
+            return;
+        }
+        let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
+            return;
+        };
+        let root = PathBuf::from(&p.delu_root);
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        cx.spawn(async move |this, cx| {
+            let result = off_ui!(cx, async move {
+                let state = super::dsync::platform_state_store();
+                super::dsync::engine_call(
+                    &ports,
+                    secrets.as_ref(),
+                    &state,
+                    &p,
+                    &root,
+                    vault_id,
+                    EngineCall::ChangeKey,
+                )
+                .await
+            })
+            .await;
+            let _ = this.update(cx, |w, cx| match result {
+                Ok(went) => w.dsync_say_signed_out(&went, &[], cx),
+                // The first-sync check and every round try again.
+                Err(e) => crate::logging::write(&format!("[delu-sync] no new key yet: {e}")),
+            });
+        })
+        .detach();
+    }
+
     /// H2: "Restore from the synced copy": write the base copies back over
     /// the local deletions a paused round refused, then sync normally.
     pub(crate) fn dsync_restore_mass(&mut self, cx: &mut Context<Self>) {
@@ -2994,6 +3037,19 @@ impl Workspace {
         at: u64,
         cx: &mut Context<Self>,
     ) {
+        // A round that changed the key after a Recover may have signed out
+        // one a server let in since.
+        if let Ok(report) = &result {
+            let went: Vec<RemovedDevice> = report
+                .signed_out
+                .iter()
+                .map(|fingerprint| RemovedDevice {
+                    fingerprint: fingerprint.clone(),
+                    name: String::new(),
+                })
+                .collect();
+            self.dsync_say_signed_out(&went, &[], cx);
+        }
         let n = &mut self.sync.native;
         n.delu_running = false;
         #[cfg(not(target_family = "wasm"))]
@@ -3919,7 +3975,15 @@ impl Workspace {
                         fingerprint: device_fingerprint_text(&[byte; 32]),
                         name: name.map(str::to_owned),
                         added_ms: grace_from_now() - super::model::GRACE_MS - days * 86_400_000,
-                        can_stay,
+                        entry: can_stay.then(|| delu_sync::manifest::RosterEntry {
+                            fingerprint: device_fingerprint_text(&[byte; 32]),
+                            ed_pub: String::new(),
+                            x25519_pub: String::new(),
+                            name: String::new(),
+                            scope: "admin".into(),
+                            wrap_sig: String::new(),
+                            extra: Default::default(),
+                        }),
                     };
                 ui.found = Some(Recoverable {
                     devices: Some(vec![
@@ -4268,7 +4332,16 @@ impl Workspace {
         ui.busy = true;
         ui.recover_phase = RecoverPhase::Working;
         ui.delu_error = None;
-        let keep: Vec<String> = ui.keep.iter().cloned().collect();
+        // The entries of the ticked devices: what the new key is wrapped to.
+        let stays: Vec<_> = ui
+            .found
+            .as_ref()
+            .and_then(|found| found.devices.as_ref())
+            .into_iter()
+            .flatten()
+            .filter(|device| ui.keep.contains(&device.fingerprint))
+            .filter_map(|device| device.entry.clone())
+            .collect();
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
@@ -4282,7 +4355,7 @@ impl Workspace {
                     config,
                     &mut rng,
                 )?;
-                client.recover(vault_id, &recovery_key, &keep).await
+                client.recover(vault_id, &recovery_key, &stays).await
             })
             .await;
             let _ = this.update(cx, |w, cx| match result {

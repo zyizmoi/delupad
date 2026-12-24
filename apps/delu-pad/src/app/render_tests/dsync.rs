@@ -1926,6 +1926,36 @@ mod restored_server {
             });
         }
 
+        /// A quit before the first-sync yes leaves no round to change the key:
+        /// the next launch does.
+        #[gpui::test]
+        fn a_key_change_owed_is_made_at_launch(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let secrets = app.secrets.clone();
+            let (session, key) = create_with_key(&app, &secrets);
+            let parsed = delu_crypt::RecoveryKey::parse(&key).expect("key");
+            tick(&app);
+            let owed = with_client(&app.http, &secrets, "Laptop", |c| {
+                block_on(c.recover(session.vault_id, &parsed, &[])).expect("recover")
+            });
+            assert!(owed.recover.is_some());
+            app.bind(session.vault_id);
+            let _ = prefs::update(|p| {
+                p.delu_enabled = false;
+                p.delu_consent_pending = 2;
+            });
+            app.ws.update(app.cx, |w, cx| w.dsync_change_owed_key(cx));
+            app.cx.run_until_parked();
+            let after = with_client(&app.http, &secrets, "Laptop", |c| {
+                block_on(c.load_session(session.vault_id))
+                    .expect("load")
+                    .expect("enrolled")
+            });
+            assert_eq!(after.epoch, session.epoch + 1);
+            assert!(after.recover.is_none());
+        }
+
         #[gpui::test]
         fn a_delete_from_the_first_step_goes_back_and_keeps_its_date(cx: &mut TestAppContext) {
             let _serial = serial_guard();

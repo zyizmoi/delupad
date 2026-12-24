@@ -11,6 +11,7 @@ use delu_crypt::{
 use delu_ports::{SecretStore, SecretValue};
 use delu_sync::client::{ClientError, RemovedDevice};
 use delu_sync::engine::EngineError;
+use delu_sync::manifest::RosterEntry;
 use delu_sync::{CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN};
 use proptest::prelude::*;
 
@@ -282,14 +283,8 @@ impl World {
 
     /// Recovers, keeping the named devices.
     fn recover_staying(&mut self, stay: &[usize]) -> Result<usize, ClientError> {
-        let keep: Vec<String> = stay
-            .iter()
-            .map(|device| self.fingerprint(*device))
-            .collect();
         let kept = Kept::new();
-        let mut rng = self.rng();
-        let mut client = self.h.client(&kept.secrets, &mut rng, "Recovered");
-        futures::executor::block_on(client.recover(self.vault_id, &self.recovery, &keep))?;
+        recover_onto(self, &kept, stay)?;
         self.devices.push(kept);
         Ok(self.devices.len() - 1)
     }
@@ -633,16 +628,34 @@ fn a_removed_device_cannot_help_the_server_make_up_a_later_record() {
     assert_eq!(w.session(0).epoch, 2);
 }
 
-/// Recovers onto `kept`, keeping the devices `stay`.
-fn recover_keeping(w: &mut World, kept: &Kept, stay: &[usize]) -> VaultSession {
-    let keep: Vec<String> = stay.iter().map(|device| w.fingerprint(*device)).collect();
+/// Recovers onto `kept` as the person does: looks, then ticks the devices
+/// `stay`.
+fn recover_onto(w: &mut World, kept: &Kept, stay: &[usize]) -> Result<VaultSession, ClientError> {
+    let ticks: Vec<String> = stay.iter().map(|device| w.fingerprint(*device)).collect();
     let mut rng = w.rng();
     let mut client = w.h.client(&kept.secrets, &mut rng, "Recovered");
-    futures::executor::block_on(client.recover(w.vault_id, &w.recovery, &keep)).expect("recovers")
+    let found = futures::executor::block_on(client.look(w.vault_id, &w.recovery))?;
+    let stays: Vec<RosterEntry> = found
+        .devices
+        .into_iter()
+        .flatten()
+        .filter(|device| ticks.contains(&device.fingerprint))
+        .filter_map(|device| device.entry)
+        .collect();
+    futures::executor::block_on(client.recover(w.vault_id, &w.recovery, &stays))
 }
 
-fn finish_recovery(w: &mut World, device: usize) -> Result<(), EngineError> {
-    w.with(device, |e| futures::executor::block_on(e.finish_recovery()))
+/// Recovers onto `kept`, keeping the devices `stay`.
+fn recover_keeping(w: &mut World, kept: &Kept, stay: &[usize]) -> VaultSession {
+    recover_onto(w, kept, stay).expect("recovers")
+}
+
+/// Makes the key change a Recover owes, as a round or a first-sync check does
+/// first.
+fn change_key(w: &mut World, device: usize) -> Result<(), EngineError> {
+    w.with(device, |e| {
+        futures::executor::block_on(e.change_key_after_recover()).map(drop)
+    })
 }
 
 #[test]
@@ -662,7 +675,7 @@ fn recover_keeps_only_the_devices_named() {
     assert_eq!(found.deleting, None);
     assert_eq!(devices.len(), 3);
     assert!(
-        devices.iter().all(|d| d.can_stay && d.name.is_some()),
+        devices.iter().all(|d| d.can_stay() && d.name.is_some()),
         "{devices:?}"
     );
     assert!(devices.is_sorted_by_key(|d| d.added_ms), "{devices:?}");
@@ -670,12 +683,12 @@ fn recover_keeps_only_the_devices_named() {
     recover_keeping(&mut w, &kept, &[1]);
     w.devices.push(kept);
     let new = w.devices.len() - 1;
-    // The others are signed out at once, and the key changes after a round.
+    // The others are signed out at once, and the key changes before anything
+    // is sent.
     assert!(is_revoked(&w.round(0)));
     assert!(is_revoked(&w.round(2)));
     assert_eq!(w.server_epoch(), 1);
-    w.round(new).expect("reads");
-    finish_recovery(&mut w, new).expect("a new key");
+    w.round(new).expect("changes the key and reads");
     assert_eq!(w.server_epoch(), 2);
     assert_eq!(w.read(new, "one.md"), "before\n");
     let since = w.last_seq();
@@ -693,11 +706,10 @@ fn recover_then_starts_a_new_key() {
     let mut w = World::new(2);
     let held = w.keys_of(1);
     let new = w.recover().expect("recovered");
-    w.round(new).expect("reads");
-    finish_recovery(&mut w, new).expect("a new key");
+    w.round(new).expect("changes the key and reads");
     assert_eq!(w.server_epoch(), 2);
     // Made once.
-    finish_recovery(&mut w, new).expect("nothing to do");
+    change_key(&mut w, new).expect("nothing to do");
     assert_eq!(w.server_epoch(), 2);
     let since = w.last_seq();
     w.write(new, "a.md", "after\n");
@@ -720,8 +732,7 @@ fn a_recovery_asked_twice_still_changes_the_key() {
     assert_eq!(first.identity.ed_pub(), again.identity.ed_pub());
     w.devices.push(kept);
     let new = w.devices.len() - 1;
-    w.round(new).expect("reads");
-    finish_recovery(&mut w, new).expect("a new key");
+    w.round(new).expect("changes the key and reads");
     assert_eq!(w.server_epoch(), 2);
     let since = w.last_seq();
     w.write(new, "a.md", "after\n");
@@ -757,7 +768,7 @@ fn recover_opens_the_library_up_to_the_last_good_record() {
         w.write(new, "mine.md", "stays here\n");
         w.round(new).expect("reads");
         assert_eq!(w.read(new, "one.md"), "kept\n", "huge {huge}");
-        finish_recovery(&mut w, new).expect("nothing to do");
+        change_key(&mut w, new).expect("nothing to do");
         assert_eq!(w.changes(), changes, "nothing is sent");
         assert_eq!(w.server_epoch(), 2, "huge {huge}");
     }

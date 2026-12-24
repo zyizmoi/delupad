@@ -491,12 +491,15 @@ fn a_key_delete_needs_no_device_and_no_device_cancels_it() {
     // Looking changes nothing; Recover takes the delete back.
     let found = block_on(c.look(vault_id, &created.recovery_key)).expect("looks");
     assert_eq!(found.deleting, Some(deleting));
-    assert_eq!(found.devices.map(|d| d.len()), Some(1));
+    let devices = found.devices.expect("listed");
+    assert_eq!(devices.len(), 1);
     assert_eq!(h.device_count(&vault_id), 1);
     // A challenge is the server's time signed, and each is used once.
     *h.clock.now.lock().unwrap() += 1;
-    block_on(c.recover(vault_id, &created.recovery_key, &[identity_text(identity)]))
-        .expect("recovers");
+    let stays: Vec<_> = devices.into_iter().filter_map(|d| d.entry).collect();
+    assert_eq!(stays.len(), 1);
+    assert_eq!(stays[0].fingerprint, identity_text(identity));
+    block_on(c.recover(vault_id, &created.recovery_key, &stays)).expect("recovers");
     assert_eq!(h.device_count(&vault_id), 2);
     block_on(a.list_devices(identity, vault_id)).expect("open again");
 }
