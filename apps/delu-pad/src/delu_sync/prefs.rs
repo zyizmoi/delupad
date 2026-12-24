@@ -205,21 +205,36 @@ impl SyncPrefs {
 
     /// The host of the Delu Sync server in use, for copy; empty when none is set up.
     pub(crate) fn delu_host(&self) -> String {
-        let origin = self.delu_server_origin();
-        origin
-            .split("://")
-            .nth(1)
-            .unwrap_or(&origin)
-            .split('/')
-            .next()
-            .unwrap_or(&origin)
-            .to_owned()
+        server_name(&self.delu_server_origin()).unwrap_or_default()
     }
 }
 
-/// A device name when the person has not given one: the system, as a word.
+/// What a server is called: the host and port of its address, without user info.
+/// The one rule for the words on screen and for what its creation secret is
+/// saved under, so two servers on one machine never share one.
+pub(crate) fn server_name(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '\\', '?', '#']).next()?;
+    let name = authority.rsplit('@').next()?;
+    (!name.is_empty()).then(|| name.to_ascii_lowercase())
+}
+
+/// A device name when the person has not given one: a plain word for the kind
+/// of device, never the computer's own name, which may hold its owner's.
 pub(crate) fn default_device() -> String {
-    std::env::consts::OS.to_owned()
+    if cfg!(target_family = "wasm") {
+        "Browser"
+    } else if cfg!(target_os = "macos") {
+        "Mac"
+    } else if cfg!(target_os = "windows") {
+        "Windows PC"
+    } else if cfg!(target_os = "android") {
+        "Android"
+    } else {
+        "Linux PC"
+    }
+    .to_owned()
 }
 
 fn path() -> std::path::PathBuf {
@@ -366,10 +381,37 @@ mod tests {
         assert!(!file.exists(), "nothing left to write over");
     }
 
+    proptest::proptest! {
+        /// A server is its host and port, however the address is written around them.
+        #[test]
+        fn a_server_is_named_by_host_and_port(
+            scheme in "https?",
+            user in proptest::option::of("[a-z]{1,6}"),
+            host in "[A-Za-z0-9][A-Za-z0-9.-]{0,20}",
+            port in proptest::option::of(1u16..),
+            path in "(/[a-z0-9/]{0,8})?",
+        ) {
+            let user = user.map(|u| format!("{u}@")).unwrap_or_default();
+            let port = port.map(|p| format!(":{p}")).unwrap_or_default();
+            let url = format!(" {scheme}://{user}{host}{port}{path} ");
+            proptest::prop_assert_eq!(
+                server_name(&url),
+                Some(format!("{host}{port}").to_ascii_lowercase())
+            );
+        }
+    }
+
     #[test]
     fn names_fall_back() {
         let mut p = SyncPrefs::default();
-        assert_eq!(p.device_name(), std::env::consts::OS);
+        let kind = if cfg!(target_os = "macos") {
+            "Mac"
+        } else if cfg!(target_os = "windows") {
+            "Windows PC"
+        } else {
+            "Linux PC"
+        };
+        assert_eq!(p.device_name(), kind);
         p.device = "  laptop ".into();
         p.user = "me".into();
         assert_eq!((p.device_name().as_str(), p.user_name()), ("laptop", "me"));

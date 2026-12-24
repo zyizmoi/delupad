@@ -23,8 +23,8 @@ pub(crate) struct PickedHere {
 impl Workspace {
     /// A document was opened: make sure the graph is built for its library. Cheap when it is.
     pub(crate) fn graph_open(&mut self, cx: &mut Context<Self>) {
-        // No note open yet (a reload that landed on the Graph): the library the window works in
-        let top = self.reader.top.clone().or_else(|| self.store.active_top());
+        // With no note open, the library in front: the one named above the sidebar.
+        let top = self.working_top();
         let Some(root) = top.as_deref().and_then(|t| self.store.top_path(t)) else {
             return;
         };

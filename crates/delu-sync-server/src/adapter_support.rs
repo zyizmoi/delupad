@@ -92,6 +92,14 @@ pub fn is_creation(method: &str, path: &str) -> bool {
     method == "POST" && segments_of(path).as_slice() == ["", "v1", "vaults"]
 }
 
+/// Whether this (method, path) asks if vault creation would be let in. No
+/// signature: there is no device yet. Adapters throttle it as they do
+/// creation.
+#[must_use]
+pub fn is_creation_check(method: &str, path: &str) -> bool {
+    method == "GET" && segments_of(path).as_slice() == ["", "v1", "creation"]
+}
+
 /// Whether this route requires a device (or creator) signature in the
 /// core — the mirror of the handler's signed route table. Adapters
 /// shape-check these before any store/object is touched.

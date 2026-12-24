@@ -330,13 +330,12 @@ impl Editor {
         )
     }
 
-    /// Whether the caret is in text the keyboard types into (the toolbar shows then).
+    /// Whether the caret is in text the keyboard types into (the toolbar shows then): the title,
+    /// which is no block and so has no kind, or a block that holds text.
     pub(crate) fn touch_caret_in_text(&self) -> bool {
+        let at = self.core.sel.head.block;
         !self.read_only
-            && self
-                .core
-                .kind_of(self.core.sel.head.block)
-                .is_some_and(|k| k.has_text())
+            && (at == core::TITLE || self.core.kind_of(at).is_some_and(|k| k.has_text()))
     }
 
     /// Whether the keyboard is typing into this note: the caret in its text, its focus.

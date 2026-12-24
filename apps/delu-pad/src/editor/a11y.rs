@@ -512,7 +512,7 @@ fn counted(n: usize, what: &str) -> String {
 
 /// A file's card: called by what it shows, with the buttons drawn on it under it.
 fn file_card(id: BlockId, file: &FileBlock, editor: &Editor) -> Spoken {
-    let path = super::file::local_path(file);
+    let path = super::file::local_path(&editor.library(), file);
     let size = path.as_ref().and_then(|p| editor.file.size(p));
     let preview = (file.view == FileView::Preview && size.is_some())
         .then(|| super::file::preview_of(&file.name))
@@ -1171,7 +1171,7 @@ impl Editor {
             Press::Inline(at) => self.press_inline(at, cx),
             Press::Open(id) => {
                 if let Some(BlockKind::File(file)) = self.core.kind_of(id) {
-                    let path = super::file::local_path(file);
+                    let path = super::file::local_path(&self.library(), file);
                     self.preview_file(path.as_deref(), cx);
                 }
             }
@@ -1209,7 +1209,7 @@ impl Editor {
 
     fn spoken_open(&mut self, id: BlockId, cx: &mut Context<Self>) {
         if let Some(BlockKind::File(file)) = self.core.kind_of(id) {
-            let path = super::file::local_path(file);
+            let path = super::file::local_path(&self.library(), file);
             self.open_file(path.as_deref(), cx);
         }
     }

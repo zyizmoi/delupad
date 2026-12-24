@@ -511,6 +511,52 @@ fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
         (403, "creation_closed")
     );
     assert!(empty.peek(|s, v| s.vault(&v)).is_none());
+
+    // The check before a recovery key is made answers as creation would,
+    // with no signature, and writes nothing.
+    for (gate, secret, want) in [
+        (CreationGate::Open, None, (204, "")),
+        (CreationGate::Closed, None, (403, "creation_closed")),
+        (
+            CreationGate::Secret("s3cret".into()),
+            None,
+            (403, "creation_closed"),
+        ),
+        (
+            CreationGate::Secret("s3cret".into()),
+            Some("wrong-secret"),
+            (403, "creation_closed"),
+        ),
+        (
+            CreationGate::Secret("s3cret".into()),
+            Some("s3cret"),
+            (204, ""),
+        ),
+        (
+            CreationGate::Secret(String::new()),
+            Some(""),
+            (403, "creation_closed"),
+        ),
+    ] {
+        let mut server = Harness::<S>::new(gate);
+        let mut req = Request {
+            method: "GET".into(),
+            path: "/v1/creation".into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        if let Some(secret) = secret {
+            req.headers
+                .push(("X-Delu-Creation-Secret".into(), b64(secret.as_bytes())));
+        }
+        let resp = server.call(&req);
+        assert_eq!(
+            (resp.status, error_code(&resp).as_str()),
+            want,
+            "{secret:?}"
+        );
+        assert!(server.peek(|s, v| s.vault(&v)).is_none());
+    }
 }
 
 fn create_vault_bad_signature_writes_nothing_impl<S: TestServer>() {

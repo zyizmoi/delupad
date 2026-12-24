@@ -54,7 +54,7 @@ pub mod worker;
 
 pub use handler::{
     BLOBS_ELSEWHERE, CreationGate, Limits, MAX_BLOBS_PER_READ, Request, Response, ServerConfig,
-    handle, purge_if_due, push_blob,
+    creation_allowed, handle, purge_if_due, push_blob,
 };
 pub use store::{
     BlobState, ChangeEntry, DeviceRecord, MemoryStore, PairingRecord, PairingState, PutOutcome,

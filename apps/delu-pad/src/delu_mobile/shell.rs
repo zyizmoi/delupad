@@ -14,6 +14,7 @@ use gpui::{
 
 use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use crate::app::{View, Workspace};
+use crate::delu_shell::LibraryList;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::HoldsFocus as _;
 use crate::design::motion;
@@ -906,6 +907,7 @@ impl Workspace {
         let mut row_y = 0.;
         let mut active_y = None;
         let mut in_notes = false;
+        let chosen = self.take_reveal(LibraryList::Pinned);
         for ix in 0..layout.len() {
             let item = layout.item(ix);
             match item {
@@ -921,6 +923,9 @@ impl Workspace {
                     });
                     if active {
                         active_y = Some(row_y);
+                    }
+                    if chosen == Some(k) {
+                        self.list_scroll.set_offset(gpui::point(px(0.), px(-row_y)));
                     }
                     row_y += m.height;
                 }
@@ -1230,6 +1235,12 @@ impl Workspace {
             // The refused group's rows may have arrived after `scroll_to_end` was called.
             state.scroll_to_end();
         }
+        if let Some(k) = self.take_reveal(LibraryList::Phone) {
+            state.scroll_to(gpui::ListOffset {
+                item_ix: layout.head() + k,
+                offset_in_item: px(0.),
+            });
+        }
         self.reveal_rename_row(&state, &rows, layout.head());
         let current = (self.view == View::Doc)
             .then(|| self.current.clone())
@@ -1324,6 +1335,13 @@ impl Workspace {
         // The pinned scroller's offset is not this list's: `mobile_drawer`'s opening scroll
         // must not set it from a stale `active_y` left by a pinned frame.
         self.mobile.active_y = None;
+        // A library just chosen: its row. A drawer drawn ahead of opening keeps it for the opening.
+        let chosen = self
+            .reveal_at(LibraryList::Drawer)
+            .map(|k| layout.head() + k);
+        if !self.mobile.drawer_prewarm {
+            self.take_reveal(LibraryList::Drawer);
+        }
         if self.mobile.opening || self.mobile.drawer_prewarm {
             // Opening keeps both ends reachable: when the current note already sits
             // within the first screen (`fit` items from the head), the drawer lands
@@ -1335,10 +1353,15 @@ impl Workspace {
             let target = match self.mobile.drawer_active_ix {
                 Some(ix) if ix < fit => 0,
                 Some(ix) => ix.saturating_sub(3),
-                None => 0,
+                None => chosen.unwrap_or(0),
             };
             state.scroll_to(gpui::ListOffset {
                 item_ix: target,
+                offset_in_item: px(0.),
+            });
+        } else if let Some(item_ix) = chosen {
+            state.scroll_to(gpui::ListOffset {
+                item_ix,
                 offset_in_item: px(0.),
             });
         }
@@ -1540,7 +1563,7 @@ impl Workspace {
         self.sync_sidebar_state(cx);
         let single = tops.len() <= 1;
         self.sync_sidebar_model(single);
-        let files = self.sidebar_model.files;
+        let files = self.front_files();
         let list = self.phone_library_list(window, cx);
         let head = div()
             .h(px(56.))
@@ -1694,7 +1717,7 @@ impl Workspace {
             .tree_focus
             .clone()
             .tab_stop(!self.sidebar_model.rows.is_empty() || !self.refused.is_empty());
-        let files = self.sidebar_model.files;
+        let files = self.front_files();
         let env = super::env(cx);
         let compact = env.layout == super::Layout::Compact;
         let m = if compact { PHONE } else { TABLET };

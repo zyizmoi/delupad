@@ -106,6 +106,39 @@ pub struct RosterEntry {
     pub extra: serde_json::Map<String, Value>,
 }
 
+/// The entry field saying when a device was added, in Unix milliseconds. It is
+/// in `extra`, so a build that does not know it carries it on.
+const ADDED: &str = "added";
+
+impl RosterEntry {
+    /// When the device was added to the vault, in Unix milliseconds; `None` in
+    /// an entry written before this was kept.
+    #[must_use]
+    pub fn added_ms(&self) -> Option<u64> {
+        self.extra.get(ADDED)?.as_u64()
+    }
+
+    /// Records when the device was added.
+    #[must_use]
+    pub(crate) fn added_at(mut self, now_ms: i64) -> Self {
+        self.extra.insert(ADDED.to_owned(), now_ms.into());
+        self
+    }
+
+    /// Takes `newer` in this entry's place. A device is added once, so the
+    /// earliest time either copy gives stays.
+    pub(crate) fn replace_with(&mut self, newer: Self) {
+        let added = [self.added_ms(), newer.added_ms()]
+            .into_iter()
+            .flatten()
+            .min();
+        *self = newer;
+        if let Some(added) = added {
+            self.extra.insert(ADDED.to_owned(), added.into());
+        }
+    }
+}
+
 /// A snapshot manifest: the full file map plus the full device roster
 /// (§7.4). Envelope kind 3. Snapshots reset the chain (no parents field).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

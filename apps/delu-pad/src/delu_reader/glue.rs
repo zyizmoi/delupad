@@ -920,18 +920,32 @@ impl Workspace {
     /// reload) had no tensions and fewer connections than the same library opened through a note (QA 31). The
     /// bridge covers the library the window works in; the first note opened after it finds it made.
     pub(crate) fn reader_open_library(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.reader.bridge.is_some() {
-            return;
-        }
-        let Some(top) = self.reader.top.clone().or_else(|| self.store.active_top()) else {
+        let Some(top) = self.working_top() else {
             return;
         };
+        if self.reader.bridge.is_some() {
+            if self.reader.top.as_ref() == Some(&top) {
+                return;
+            }
+            // Another library came to the front with no note open: its bridge takes over.
+            *self.reader.lib_ids.borrow_mut() = None;
+            self.reader.park_active();
+        }
         let Some(root) = self.store.top_path(&top) else {
             return;
         };
-        let notes = self.reader_siblings_in(&top, "");
         let settings = self.reader_bridge_settings();
-        match Bridge::open(&notes, Some(root), settings) {
+        let opened = match self.reader.take_parked(Some(&top)) {
+            Some(mut b) => {
+                b.apply_settings(settings);
+                Ok(b)
+            }
+            None => {
+                let notes = self.reader_siblings_in(&top, "");
+                Bridge::open(&notes, Some(root), settings)
+            }
+        };
+        match opened {
             Ok(b) => {
                 self.reader.read_only = b.access().is_read_only();
                 self.reader.bridge = Some(b);
@@ -943,6 +957,14 @@ impl Workspace {
             }
             Err(e) => self.reader_comments_failed(CommentsTrouble::NotOpened, e.friendly(), cx),
         }
+    }
+
+    /// The library the Graph and the bridge speak of: the open note's, else the one in front.
+    pub(crate) fn working_top(&self) -> Option<String> {
+        self.current
+            .as_ref()
+            .and(self.reader.top.clone())
+            .or_else(|| self.store.active_top())
     }
 
     /// Saves the open note's unsent texts (half-typed replies, and comments

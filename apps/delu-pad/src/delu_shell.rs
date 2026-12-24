@@ -40,11 +40,23 @@ pub(crate) struct Shell {
     listed_for: usize,
     /// The open folders as last restored or written to the preferences (`sidebar_model::open_key`).
     pub(crate) open_seen: Option<(usize, u64)>,
+    /// The lists that still have to bring the chosen library's row to their top ([`LibraryList`] bits).
+    reveal: u8,
     /// The library switcher's menu is open, and where its button is (the sidebar's name, the drawer's, the phone's).
     pub(crate) lib_open: bool,
     lib_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// When "Check me" was last pressed: the pear button hops from then (design/motion.md).
     pub(crate) check_at: std::cell::Cell<Option<web_time::Instant>>,
+}
+
+/// The lists that show the libraries: the sidebar, the tablet's pinned column, the drawer and the
+/// phone's library screen.
+#[derive(Clone, Copy)]
+pub(crate) enum LibraryList {
+    Sidebar = 1,
+    Pinned = 2,
+    Drawer = 4,
+    Phone = 8,
 }
 
 /// The sidebar's three quick lists. Each is a fixed row (the mockup's sidebar: Today
@@ -645,19 +657,34 @@ impl Workspace {
 
     /// The most recently edited note: what the window opens on.
     pub(crate) fn shell_latest(&self) -> Option<String> {
+        let start = self.start_filter();
         // a library can name its first note (`.web/home`, a path in the library); used until something has been opened
         if !self.entries.iter().any(|e| e.meta.opened > 0)
-            && let Some(top) = self.store.shown_tops().first()
-            && let Ok(rel) = delu_doc::vfs::read_to_string(top.2.join(".web/home"))
-            && let Some(e) = self.entries.iter().find(|e| e.meta.rel == rel.trim())
+            && let Some(top) = self
+                .store
+                .active_top()
+                .and_then(|k| self.store.top_path(&k))
+            && let Ok(rel) = delu_doc::vfs::read_to_string(top.join(".web/home"))
+            && let Some(e) = self
+                .entries
+                .iter()
+                .find(|e| start(e) && e.meta.rel == rel.trim())
         {
             return Some(e.id.clone());
         }
         self.entries
             .iter()
-            .filter(|e| self.shell_is_note(e))
+            .filter(|e| start(e) && self.shell_is_note(e))
             .max_by_key(|e| (e.meta.opened.max(e.meta.modified), e.id.clone()))
             .map(|e| e.id.clone())
+    }
+
+    /// The notes the start may land on: the library in front's and loose files; every note while
+    /// none is remembered (`settings::restore_front`).
+    pub(crate) fn start_filter(&self) -> impl Fn(&Entry) -> bool + use<> {
+        let remembered = !crate::settings::with_prefs(|p| p.front_library.is_empty());
+        let front = self.store.active_top().filter(|_| remembered);
+        move |e| front.as_ref().is_none_or(|k| e.top == *k || e.meta.local())
     }
 
     /// Notes that link to the open one with `[[its name]]`, newest first. From what the library's
@@ -1435,7 +1462,12 @@ impl Workspace {
         self.sync_sidebar_model(single);
         // the row the keys are on, while the keyboard moved last: its ring and its buttons
         self.tree_lit = self.tree_ring(window);
-        let files = self.sidebar_model.files;
+        if let Some(at) = self.take_reveal(LibraryList::Sidebar) {
+            self.sidebar_model
+                .scroll
+                .scroll_to_item_strict(at, ScrollStrategy::Top);
+        }
+        let files = self.front_files();
         let ink3 = c(Token::Ink3);
         let header = self.shell_sidebar_head(cx);
 
@@ -2265,10 +2297,59 @@ impl Workspace {
     /// A library picked from the sidebar's menu: it is the one in front from here on.
     pub(crate) fn pick_library(&mut self, key: &str, cx: &mut Context<Self>) {
         self.shell.lib_open = false;
-        if self.store.set_active_top(key) {
-            cx.defer(crate::settings::top_switched);
-        }
+        self.store.set_active_top(key);
+        // Also when it was in front already: the choice is remembered for the next start.
+        cx.defer(crate::settings::top_switched);
+        self.reveal_library();
         cx.notify();
+    }
+
+    /// The menu's choice: a page of another library gives way to the chosen one's own page (saved
+    /// first), so nothing on screen speaks for the library left behind.
+    pub(crate) fn choose_library(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let other = |id: &String| self.store.top_of(id).is_some_and(|t| t != key);
+        let gives_way = match self.view {
+            View::Doc => self.current.as_ref().is_some_and(other),
+            View::Folder => self.folder_current.as_ref().is_some_and(other),
+            // The Graph is one library's.
+            View::Graph => self.store.active_top().as_deref() != Some(key),
+            _ => false,
+        };
+        if gives_way {
+            self.open_folder(&crate::shared_store::top_row(key), window, cx);
+        }
+        self.pick_library(key, cx);
+    }
+
+    /// Every list brings the row of the library in front to its top when next drawn. With one
+    /// library there is no such row.
+    pub(crate) fn reveal_library(&mut self) {
+        if self.store.shown_tops().len() > 1 {
+            self.shell.reveal = u8::MAX;
+        }
+    }
+
+    /// The row `list` still has to bring to its top.
+    pub(crate) fn reveal_at(&self, list: LibraryList) -> Option<usize> {
+        if self.shell.reveal & list as u8 == 0 {
+            return None;
+        }
+        let row = crate::shared_store::top_row(&self.store.active_top()?);
+        self.sidebar_model.rows.iter().position(|r| r.id == row)
+    }
+
+    /// [`Self::reveal_at`], done with once the library is listed (a list still loading is short).
+    pub(crate) fn take_reveal(&mut self, list: LibraryList) -> Option<usize> {
+        let at = self.reveal_at(list)?;
+        if !self.store.loading() {
+            self.shell.reveal &= !(list as u8);
+        }
+        Some(at)
     }
 
     /// The library menu under the library name: the libraries (top-level folders) with the one in front
@@ -2313,8 +2394,8 @@ impl Workspace {
                     MenuItem::new(SharedString::from(format!("library-{key}")))
                         .label(label)
                         .checked(on)
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            w.pick_library(&key, cx);
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.choose_library(&key, window, cx);
                         })),
                 );
             }

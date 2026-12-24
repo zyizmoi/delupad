@@ -819,6 +819,24 @@ fn mass_delete(
     })
 }
 
+/// The device list as this device last read it, with each device's name and
+/// when it was added; empty before a first round. It reads the saved state and
+/// asks the server nothing.
+///
+/// # Errors
+/// [`EngineError::Port`] when the state store does not answer,
+/// [`EngineError::BadState`] for state that does not decode.
+pub async fn listed_devices(
+    state_store: &(dyn SyncStateStore + Send + Sync),
+    vault: delu_crypt::VaultId,
+) -> Result<Vec<RosterEntry>, EngineError> {
+    let Some(bytes) = state_store.get(&state_key(vault)).await? else {
+        return Ok(Vec::new());
+    };
+    let state: SyncState = serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState)?;
+    Ok(state.roster)
+}
+
 fn state_key(vault: delu_crypt::VaultId) -> String {
     format!("state/{vault}")
 }
@@ -3478,7 +3496,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .iter_mut()
                 .find(|r| r.fingerprint == entry.fingerprint)
             {
-                Some(existing) => *existing = entry.clone(),
+                Some(existing) => existing.replace_with(entry.clone()),
                 None => roster.push(entry.clone()),
             }
         }

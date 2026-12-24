@@ -39,6 +39,7 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::adapter_support::is_creation_check;
 use crate::store::{
     BlobState, ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass,
     Store, StoreError, VaultRecord, VaultState, is_manifest_kind,
@@ -772,6 +773,40 @@ fn device_json(record: &DeviceRecord) -> serde_json::Value {
     })
 }
 
+/// Whether `gate` lets a caller presenting `presented` (the
+/// `X-Delu-Creation-Secret` header's value) create a vault.
+#[must_use]
+pub fn creation_allowed(gate: &CreationGate, presented: Option<&str>) -> bool {
+    match gate {
+        CreationGate::Open => true,
+        CreationGate::Closed => false,
+        // An empty configured secret is a misconfiguration, never an open
+        // gate: refuse exactly like Closed (review M2).
+        CreationGate::Secret(secret) if secret.is_empty() => false,
+        CreationGate::Secret(secret) => {
+            let presented_bytes = crypt_b64_decode(presented.unwrap_or("")).unwrap_or_default();
+            // Compare SHA-256 digests of both secrets: the constant-time
+            // compare then runs over equal-length inputs whatever was
+            // presented, so its timing leaks no length (C02-03 review).
+            let presented_digest = Sha256::digest(&presented_bytes);
+            let secret_digest = Sha256::digest(secret.as_bytes());
+            ct_eq_bytes(&presented_digest, &secret_digest)
+        }
+    }
+}
+
+/// The one refusal of vault creation and of the check before it.
+fn check_creation_gate(cfg: &ServerConfig, req: &Request) -> ApiResult<()> {
+    if creation_allowed(&cfg.creation_gate, req.header("X-Delu-Creation-Secret")) {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        403,
+        "creation_closed",
+        "Vault creation is closed on this server.",
+    ))
+}
+
 fn create_vault_inner<S: Store>(
     store: &mut S,
     cfg: &ServerConfig,
@@ -811,36 +846,7 @@ fn create_vault_inner<S: Store>(
     .map_err(|_| bad_signature())?;
     verify_request(&ed_pub, &canonical, &signed.signature).map_err(|_| bad_signature())?;
     check_clock_skew(signed.timestamp, now_ms)?;
-    let closed = || {
-        ApiError::new(
-            403,
-            "creation_closed",
-            "Vault creation is closed on this server.",
-        )
-    };
-    match &cfg.creation_gate {
-        CreationGate::Open => {}
-        CreationGate::Closed => return Err(closed()),
-        // An empty configured secret is a misconfiguration, never an open
-        // gate: refuse exactly like Closed (review M2).
-        CreationGate::Secret(secret) if secret.is_empty() => return Err(closed()),
-        CreationGate::Secret(secret) => {
-            let presented = req.header("X-Delu-Creation-Secret").unwrap_or("");
-            let presented_bytes = crypt_b64_decode(presented).unwrap_or_default();
-            // Compare SHA-256 digests of both secrets: the constant-time
-            // compare then runs over equal-length inputs whatever was
-            // presented, so its timing leaks no length (C02-03 review).
-            let presented_digest = Sha256::digest(&presented_bytes);
-            let secret_digest = Sha256::digest(secret.as_bytes());
-            if !ct_eq_bytes(&presented_digest, &secret_digest) {
-                return Err(ApiError::new(
-                    403,
-                    "creation_closed",
-                    "Vault creation is closed on this server.",
-                ));
-            }
-        }
-    }
+    check_creation_gate(cfg, req)?;
     let record = VaultRecord {
         vault_id,
         slot,
@@ -905,6 +911,16 @@ fn handle_inner<S: Store, R: RandomSource>(
 ) -> ApiResult<Response> {
     let path = req.path_only();
     let segments: Vec<&str> = path.split('/').collect();
+    // Whether creation would be let in, asked before a recovery key is made.
+    // It reads and writes nothing.
+    if is_creation_check(&req.method, path) {
+        check_creation_gate(cfg, req)?;
+        return Ok(Response {
+            status: 204,
+            headers: Vec::new(),
+            body: Vec::new(),
+        });
+    }
     // ["", "v1", "vaults", ...]
     if segments.len() < 3 || segments[1] != "v1" || segments[2] != "vaults" {
         return Err(not_found());

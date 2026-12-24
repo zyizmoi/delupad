@@ -51,17 +51,12 @@ pub(crate) enum DeluSheet {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum AddPhase {
-    #[default]
-    ShowCode,
-    Approve,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum JoinPhase {
     #[default]
     Form,
-    Waiting,
+    /// Asked, and waiting to be approved: the fingerprint this device shows,
+    /// which the other one shows too.
+    Waiting([u8; 16]),
     Done,
 }
 
@@ -91,7 +86,6 @@ pub(crate) struct SyncUi {
     pub(crate) delu_delete: Entity<TextField>,
     pub(crate) advanced_open: bool,
     pub(crate) sheet: DeluSheet,
-    pub(crate) add_phase: AddPhase,
     pub(crate) join_phase: JoinPhase,
     pub(crate) recover_phase: RecoverPhase,
     pub(crate) kept_recovery: bool,
@@ -101,8 +95,6 @@ pub(crate) struct SyncUi {
     pub(crate) manual_code: String,
     pub(crate) pairing_id_text: String,
     pub(crate) invite: Option<delu_sync::qr::PairingInvite>,
-    pub(crate) joiner: Option<delu_sync::client::DeviceIdentity>,
-    pub(crate) manual_join: Option<delu_sync::client::ManualJoinProgress>,
     pub(crate) join_payload: Option<delu_crypt::JoinPayload>,
     pub(crate) manual_approver: Option<delu_sync::client::ManualApprover>,
     pub(crate) manual_ctx: Option<delu_crypt::PairContext>,
@@ -177,8 +169,8 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     );
     let delu_secret = make("Creation secret", "", true, true, cx);
     let delu_vault = make("Vault ID", "", true, false, cx);
-    let delu_pairing = make("Pairing ID", "", true, true, cx);
-    let delu_code = make("8 digits", "", true, true, cx);
+    let delu_pairing = make("Pairing ID", "", true, false, cx);
+    let delu_code = make("8 digits", "", true, false, cx);
     let delu_recovery = make(
         "Paste or type it with or without dashes",
         "",
@@ -235,9 +227,15 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             // Saved on Submit only (M3): a half-typed address must never become
             // the origin a round signs for. While a vault is bound the field
             // is not shown at all (read-only effective origin instead).
-            if matches!(ev, TextFieldEvent::Submit) {
+            if matches!(ev, TextFieldEvent::Changed) {
+                w.dsync_paste_pairing(&f, cx);
+            } else if matches!(ev, TextFieldEvent::Submit) {
                 let t = f.read(cx).text.trim().to_owned();
                 let _ = prefs::update(|p| p.delu_server_own = t);
+                // Joining and recovering make no new copy, so only Settings asks.
+                if cx.global::<SyncUi>().sheet == DeluSheet::None {
+                    w.dsync_ask_creation(None, |_, _| {}, cx);
+                }
                 w.sync_poke();
                 cx.notify();
             }
@@ -246,35 +244,13 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     subs.push(
         cx.subscribe(&delu_secret, |w, f, ev: &TextFieldEvent, cx| match ev {
             TextFieldEvent::Submit => {
-                let t = f.read(cx).text.trim().to_owned();
-                if !t.is_empty() {
-                    let prefs_now = prefs::get();
-                    // A creation secret belongs to one server's host: with no
-                    // server typed there is nothing to keep it for.
-                    if let Some(host) = super::dsync::host_of(&prefs_now.delu_server_origin()) {
-                        #[cfg(not(target_family = "wasm"))]
-                        {
-                            shared_secrets(cx).set_creation_secret(&host, &t);
-                        }
-                        #[cfg(target_family = "wasm")]
-                        {
-                            let secrets = w.dsync_secrets_arc(cx);
-                            let key = format!("delu-creation-secret:{host}");
-                            let value = t.clone();
-                            cx.spawn(async move |_, _| {
-                                let _ =
-                                    secrets.set(&key, delu_ports::SecretValue::new(value)).await;
-                            })
-                            .detach();
-                        }
-                        w.sync.native.delu_creation_saved.insert(host);
-                        w.show_toast("Creation secret saved for this server", cx);
-                    } else {
-                        w.show_toast("Type your server's address first", cx);
-                    }
+                if f.read(cx).text.trim().is_empty() {
+                    cx.global_mut::<SyncUi>().editing_secret = false;
+                } else if let Some(secret) = w.dsync_take_secret(cx) {
+                    w.dsync_ask_creation(Some(secret), |_, _| {}, cx);
+                } else {
+                    w.show_toast("Type your server's address first", cx);
                 }
-                f.update(cx, |f, cx| f.set_text("", cx));
-                cx.global_mut::<SyncUi>().editing_secret = false;
                 cx.notify();
             }
             TextFieldEvent::Cancel => {
@@ -285,6 +261,13 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             _ => {}
         }),
     );
+    for field in [&delu_vault, &delu_pairing, &delu_code] {
+        subs.push(cx.subscribe(field, |w, f, ev: &TextFieldEvent, cx| {
+            if matches!(ev, TextFieldEvent::Changed) {
+                w.dsync_paste_pairing(&f, cx);
+            }
+        }));
+    }
     subs.push(
         cx.subscribe(&delu_delete, |w, _f, ev: &TextFieldEvent, cx| {
             if matches!(ev, TextFieldEvent::Changed) {
@@ -308,7 +291,6 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         delu_delete,
         advanced_open: false,
         sheet: DeluSheet::None,
-        add_phase: AddPhase::ShowCode,
         join_phase: JoinPhase::Form,
         recover_phase: RecoverPhase::Form,
         kept_recovery: false,
@@ -317,8 +299,6 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         manual_code: String::new(),
         pairing_id_text: String::new(),
         invite: None,
-        joiner: None,
-        manual_join: None,
         join_payload: None,
         manual_approver: None,
         manual_ctx: None,
@@ -516,7 +496,7 @@ impl Workspace {
                     )
                 }
                 Some(h) => format!(
-                    "{h} \u{b7} the host receives this folder, including .delu/, when sync runs."
+                    "{h} \u{b7} the host receives this folder, with what Delu keeps about your notes, when sync runs."
                 ),
                 None => "No host yet. Nothing is sent.".to_owned(),
             };
@@ -569,10 +549,11 @@ impl Workspace {
                             .on_click(cx.listener(|w, _, window, cx| w.sync_choose_ssh_key(window, cx)))),
                 ));
             }
+            let in_sheet = cx.global::<SyncUi>().sheet == DeluSheet::Join;
             rows.push(row(
                 "This device's name",
-                "Names the copy kept when two devices change the same words. Sent with each sync.",
-                field("sync-device", &device, 160.),
+                super::dsync_ui::DEVICE_NAME_DESC,
+                super::dsync_ui::page_field("sync-device", &device, 160., in_sheet, cx),
             ));
             let line = match &self.sync.status {
                 Status::Failed(why) => why.clone(),
@@ -649,9 +630,9 @@ impl Workspace {
                 .text_size(px(12.))
                 .text_color(delu::color(Token::Ink3))
                 .child(if cfg!(feature = "voice") {
-                    "Sync copies .delu/ too: Delu's notes, the relation log and any kept voice transcripts."
+                    "Sync also copies what Delu keeps about your notes: its questions, your replies, links between notes and kept voice transcripts."
                 } else {
-                    "Sync copies .delu/ too: Delu's notes, the relation log and any voice transcripts left by older builds."
+                    "Sync also copies what Delu keeps about your notes: its questions, your replies, links between notes and any voice transcripts from older versions."
                 })
                 .into_any_element(),
         ];

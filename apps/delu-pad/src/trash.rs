@@ -1171,12 +1171,16 @@ impl Workspace {
     /// quick notes included — that the disk does not (unsaved text, the
     /// snapshots Undo can still bring back, those kept for notes left too),
     /// and the files opened on their own,
-    /// whose pasted pictures are copied into the library's assets too.
+    /// whose pasted pictures are copied into the library's assets too, and the other open libraries.
     pub(crate) fn sweep_inputs(
         &self,
         window: &Window,
         cx: &Context<Self>,
-    ) -> (Vec<String>, Vec<std::path::PathBuf>) {
+    ) -> (
+        Vec<String>,
+        Vec<std::path::PathBuf>,
+        Vec<std::path::PathBuf>,
+    ) {
         let mut live: Vec<String> = self
             .editor
             .as_ref()
@@ -1203,7 +1207,16 @@ impl Workspace {
             .iter()
             .filter_map(|e| e.meta.path.as_ref().map(std::path::PathBuf::from))
             .collect();
-        (live, outside)
+        // The other open libraries: their notes may point into this one (`unused_assets_at`).
+        let front = crate::store::Store::active_dir();
+        let others = self
+            .store
+            .shown_tops()
+            .into_iter()
+            .map(|t| t.2)
+            .filter(|path| *path != front)
+            .collect();
+        (live, outside, others)
     }
 
     pub(crate) fn sweep_failed(&mut self, e: &anyhow::Error, cx: &mut Context<Self>) {
@@ -1233,12 +1246,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let root = crate::store::Store::active_dir();
-        let (live, outside) = self.sweep_inputs(window, cx);
+        let (live, outside, others) = self.sweep_inputs(window, cx);
         cx.spawn(async move |this, cx| {
             let gone = cx
                 .background_executor()
                 .spawn(async move {
-                    let still = crate::store::Store::unused_assets_at(root.clone(), live, outside)?;
+                    let still =
+                        crate::store::Store::unused_assets_at(root.clone(), live, outside, others)?;
                     let names: Vec<String> = names
                         .into_iter()
                         .map(|(n, _)| n)

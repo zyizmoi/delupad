@@ -74,15 +74,17 @@ fn hold(text: &str, xml: String, cx: &mut gpui::App) {
 }
 
 /// Puts our copy of `blocks` on the system clipboard ([`copied`]) and holds it, so that a paste of
-/// the same text gives the blocks back where the clipboard kept the text alone.
+/// the same text gives the blocks back where the clipboard kept the text alone. `library`: the
+/// copied note's, where its pictures are.
 pub(crate) fn write(
     text: String,
     xml: String,
     blocks: &[delu_doc::model::Block],
+    library: &std::path::Path,
     cx: &mut gpui::App,
 ) {
     hold(&text, xml.clone(), cx);
-    cx.write_to_clipboard(copied(text, xml, blocks));
+    cx.write_to_clipboard(copied(text, xml, blocks, library));
 }
 
 /// Something else was copied.
@@ -252,9 +254,13 @@ pub(crate) fn picture_fits(text: &str, xml: &str, pic_len: usize, limit: Option<
 
 /// True when `blocks` copy as a picture whose bytes put the parcel over the
 /// limit (the copy_image path, which has no text fallback of its own).
-pub(crate) fn picture_too_long(text: &str, xml: &str, blocks: &[delu_doc::model::Block]) -> bool {
-    let dir = crate::store::Store::active_dir();
-    match delu_doc::clip_html::picture_only(blocks, &dir) {
+pub(crate) fn picture_too_long(
+    text: &str,
+    xml: &str,
+    blocks: &[delu_doc::model::Block],
+    library: &std::path::Path,
+) -> bool {
+    match delu_doc::clip_html::picture_only(blocks, library) {
         Some((bytes, _)) => !picture_fits(text, xml, bytes.len(), COPY_LIMIT),
         None => false,
     }
@@ -267,16 +273,20 @@ pub(crate) fn picture_too_long(text: &str, xml: &str, blocks: &[delu_doc::model:
 /// HTML: chat inputs (豆包, WorkBuddy) paste images, not HTML, and Feishu's
 /// chat input takes an HTML picture as nothing. Not with text: WeChat would
 /// send the picture and drop the text.
-pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> gpui::ClipboardItem {
-    let dir = crate::store::Store::active_dir();
+pub fn copied(
+    text: String,
+    xml: String,
+    blocks: &[delu_doc::model::Block],
+    library: &std::path::Path,
+) -> gpui::ClipboardItem {
     let text_len = parcel_units(&text);
     let xml_len = parcel_units(&xml);
     // Round 5, staged: the picture bytes count in the parcel. A picture that
     // does not fit is dropped and the copy continues with formatting (then
     // plain text), never sent over the limit to fail silently.
-    if let Some((bytes, mime)) = delu_doc::clip_html::picture_only(blocks, &dir) {
+    if let Some((bytes, mime)) = delu_doc::clip_html::picture_only(blocks, library) {
         if !picture_fits(&text, &xml, bytes.len(), COPY_LIMIT) {
-            return copied_rich(text, xml, blocks, text_len, xml_len);
+            return copied_rich(text, xml, blocks, library, text_len, xml_len);
         }
         let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
         let format = match mime {
@@ -292,18 +302,18 @@ pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> g
         ];
         return gpui::ClipboardItem { entries };
     }
-    copied_rich(text, xml, blocks, text_len, xml_len)
+    copied_rich(text, xml, blocks, library, text_len, xml_len)
 }
 
 fn copied_rich(
     text: String,
     xml: String,
     blocks: &[delu_doc::model::Block],
+    library: &std::path::Path,
     text_len: usize,
     xml_len: usize,
 ) -> gpui::ClipboardItem {
     use delu_doc::clip_html::{blocks_to_html, cf_html, html_page};
-    let dir = crate::store::Store::active_dir();
     // Text + DocxXML alone already over: the HTML only adds, so the plain
     // fallback is certain; skip building the (possibly multi-megabyte) HTML.
     if matches!(
@@ -312,7 +322,7 @@ fn copied_rich(
     ) {
         return gpui::ClipboardItem::new_string(text);
     }
-    let html = blocks_to_html(blocks, &dir);
+    let html = blocks_to_html(blocks, library);
     let html = if cfg!(target_os = "windows") {
         cf_html(&html)
     } else {

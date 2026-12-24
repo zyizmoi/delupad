@@ -770,6 +770,11 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         Ok(VaultKey::generate(self.rng)?)
     }
 
+    /// This device's entry as it is added to a vault now.
+    fn new_own_entry(&self, identity: &DeviceIdentity) -> crate::manifest::RosterEntry {
+        own_roster_entry(identity, &self.config.device_name).added_at(self.clock.now_ms())
+    }
+
     /// Persists the session's verified roster (`roster/<vault>`), so an
     /// approver's roster survives restart (verification N3).
     async fn save_roster(
@@ -1010,7 +1015,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             vault_id,
             epoch: 1,
             head_manifest_id: None,
-            roster: vec![own_roster_entry(&identity, &self.config.device_name)],
+            roster: vec![self.new_own_entry(&identity)],
             identity,
             vault_key,
             recovery_public: slot.recovery_public,
@@ -1218,7 +1223,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             vault_id,
             epoch,
             head_manifest_id: None,
-            roster: vec![own_roster_entry(&identity, &self.config.device_name)],
+            roster: vec![self.new_own_entry(&identity)],
             identity,
             vault_key,
             recovery_public: wrap_public_bytes(&recovery_secret),
@@ -1239,10 +1244,9 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             )
             .await?;
         // Nothing from an earlier enrolment: no anchor (recovery has none)
-        // and no device list. The keys are written last.
-        for part in ["head", "roster"] {
-            self.secrets.delete(&secret_key(vault_id, part)).await?;
-        }
+        // and no device list but this device. The keys are written last.
+        self.secrets.delete(&secret_key(vault_id, "head")).await?;
+        self.save_roster(vault_id, &session.roster).await?;
         self.adopt_keys(&mut session, keys).await?;
         Ok(session)
     }
@@ -1492,7 +1496,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             false,
         )
         .await?;
-        let entry = approved_roster_entry(joiner);
+        let entry = approved_roster_entry(joiner).added_at(self.clock.now_ms());
         if !session
             .roster
             .iter()
@@ -1636,7 +1640,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             false,
         )
         .await?;
-        let entry = approved_roster_entry(joiner);
+        let entry = approved_roster_entry(joiner).added_at(self.clock.now_ms());
         if !session
             .roster
             .iter()
