@@ -179,9 +179,12 @@ impl Workspace {
                 cx,
             ),
             Ok(Target::Doc { top, doc, block }) => {
-                // The folder the link names, else the only one that has the id.
-                let rows = match top {
-                    Some(top) => vec![EntryKey::new(&top, &doc)],
+                // The folder the link names while it has the note, else the only one with the id.
+                let named = top
+                    .map(|top| EntryKey::new(&top, &doc))
+                    .filter(|key| self.entry_at(key).is_some());
+                let rows = match named {
+                    Some(key) => vec![key],
                     None => self.rows_named(&doc),
                 };
                 let note = |k: &EntryKey| self.entry_at(k).is_some_and(|e| e.meta.folder.is_none());

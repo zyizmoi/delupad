@@ -607,6 +607,8 @@ fn restarted_after_reading(cx: &mut TestAppContext, read: usize) -> String {
     cx.update(|_, cx| {
         let tops = delu_doc::top_folders::TopFolders::open(folders.into(), true);
         cx.set_global(SharedStore::with_top_folders(tops));
+        // As a launch does: the folder last read in is in front again.
+        crate::settings::restore_front(cx);
     });
     let (ws, cx) = cx.add_window_view(Workspace::new);
     cx.run_until_parked();
@@ -849,6 +851,29 @@ fn a_delu_link_opens_the_folder_it_names(cx: &mut TestAppContext) {
     cx.run_until_parked();
     draw(cx, &ws, DESK);
     assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
+}
+
+/// A link whose folder no longer has the note opens it where it is, when one folder has it.
+#[gpui::test]
+fn a_delu_link_finds_a_note_its_folder_no_longer_has(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |dir| {
+        if dir.ends_with("a") {
+            std::fs::write(dir.join("Other.md"), "other a\n").expect("note");
+        }
+    });
+    let other = row(&ws, cx, 0, "Other.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    let url = delu_doc::app_url::Target::Doc {
+        top: Some(b.folder().to_owned()),
+        doc: other.id().to_owned(),
+        block: None,
+    }
+    .to_url();
+    ws.update_in(cx, |w, window, cx| w.open_link(&url, window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert!(shown(&ws, cx).contains("other a"), "{}", shown(&ws, cx));
 }
 
 /// An id with no folder that two folders have opens neither, from a link or a mention.
