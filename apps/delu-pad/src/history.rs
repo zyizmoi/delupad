@@ -1437,7 +1437,7 @@ impl Workspace {
         }
         if self.clash_other_snapshot_for(&id).is_some()
             && let Ok(live) = self.store.current_text(&id)
-            && let Some(pair) = delu_sync::find_clashes(&live).into_iter().next()
+            && let Some(pair) = delu_sync::find_whole_clashes(&live).into_iter().next()
         {
             self.open_clash_pick(pair, window, cx);
             return;
@@ -1561,7 +1561,7 @@ impl Workspace {
         if src_key != 0 && ed.read(cx).clash_info.src_key == src_key {
             return;
         }
-        let pairs = delu_sync::find_clashes(&live);
+        let pairs = delu_sync::find_whole_clashes(&live);
         let entries: Vec<ClashEntry> = internal
             .as_ref()
             .map_or_else(Vec::new, |root| clash_pair_entries(root, &id));
@@ -1729,7 +1729,7 @@ impl Workspace {
         let Ok(live) = self.store.current_text(&id) else {
             return;
         };
-        match delu_sync::find_clashes(&live).get(ordinal).cloned() {
+        match delu_sync::find_whole_clashes(&live).get(ordinal).cloned() {
             Some(pair) => self.open_clash_pick(pair, window, cx),
             None => self.refresh_clash_info(cx),
         }
@@ -1766,7 +1766,7 @@ impl Workspace {
         let Ok(live) = self.store.current_text(&id) else {
             return;
         };
-        let pairs = delu_sync::find_clashes(&live);
+        let pairs = delu_sync::find_whole_clashes(&live);
         let Some(pair) = pairs.get(ordinal) else {
             self.refresh_clash_info(cx);
             return;
@@ -1805,6 +1805,10 @@ impl Workspace {
             ),
         };
         let new_text = delu_sync::apply_clash_action(&live, pair, action, mine_first);
+        // Nothing to write, and nothing to say was done.
+        if new_text == live {
+            return self.refresh_clash_info(cx);
+        }
         match self.store.replace_text(&id, &new_text, &live) {
             Ok(doc) => {
                 if let Some(ed) = &self.editor {

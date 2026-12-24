@@ -405,6 +405,72 @@ fn nothing_goes_between_the_front_matter_and_a_propertys_clash() {
     assert!(broken.is_empty(), "{broken:#?}");
 }
 
+/// Two properties with two versions each, above the body.
+fn two_properties() -> String {
+    merged(
+        "---\nmood: flat\nsky: grey\n---\n\nEnd.\n",
+        "---\nmood: calm\nsky: clear\n---\n\nEnd.\n",
+        "---\nmood: bright\nsky: heavy\n---\n\nEnd.\n",
+    )
+}
+
+#[test]
+fn the_keys_on_a_propertys_clash_keep_every_one_of_them_first() {
+    let src = two_properties();
+    let head = &src[..src.find(pair_bytes(&src)).unwrap() + pair_bytes(&src).len()];
+    let edits: [(&str, Edit); 3] = [
+        ("Enter on the first one", |c| {
+            c.sel = Selection::caret(Pos::new(c.doc.blocks[0].id, 0));
+            c.enter();
+        }),
+        ("the first one moved down", |c| {
+            c.sel = Selection::caret(Pos::new(c.doc.blocks[0].id, 0));
+            c.move_lines(true);
+        }),
+        ("Enter at the end of the title", |c| {
+            c.sel = Selection::caret(Pos::new(TITLE, c.doc.title.text.len()));
+            c.enter();
+        }),
+    ];
+    for (what, edit) in edits {
+        let out = edited(&src, &edit);
+        assert!(out.starts_with(head), "{what}: {out:?}");
+        assert_eq!(page_and_file_agree(&out), (2, 2), "{what}: {out:?}");
+    }
+}
+
+#[test]
+fn deleting_the_body_leaves_a_propertys_clash() {
+    let (_, src, _) = forms().into_iter().find(|f| f.0 == "property").unwrap();
+    let head = &src[..src.find(pair_bytes(&src)).unwrap() + pair_bytes(&src).len()];
+    let edits: [(&str, Edit); 3] = [
+        ("select all, twice, then delete", |c| {
+            c.sel = Selection::caret(Pos::new(id_of(c, "End."), 0));
+            c.select_all();
+            c.select_all();
+            c.delete_selected_blocks();
+        }),
+        ("select all, twice, then copy", |c| {
+            c.sel = Selection::caret(Pos::new(id_of(c, "End."), 0));
+            c.select_all();
+            c.select_all();
+            let (text, _) = c.copied().expect("a selection");
+            assert!(!text.contains("bright"), "it is not in the body: {text:?}");
+        }),
+        ("a selection from the title over the body", |c| {
+            c.sel = Selection {
+                anchor: Pos::new(TITLE, 0),
+                head: Pos::new(id_of(c, "End."), 4),
+            };
+            c.delete_selection();
+        }),
+    ];
+    for (what, edit) in edits {
+        let out = edited(&src, &edit);
+        assert!(out.starts_with(head), "{what}: {out:?}");
+    }
+}
+
 #[test]
 fn a_clash_moved_at_a_table_cell_is_not_lost() {
     let src = format!("{}\n| h |\n| --- |\n| cell |\n", paragraph());
@@ -445,9 +511,42 @@ fn a_clashs_place_is_its_place_among_the_files_pairs() {
     });
     let (place, first) = found.expect("the whole pair is a clash");
     assert_eq!(
-        Some(delu_sync::find_clashes(&src)[place].first.clone()),
+        Some(delu_sync::find_whole_clashes(&src)[place].first.clone()),
         first.map(|f| f.trim_matches(['\r', '\n']).to_string())
     );
+}
+
+/// Opening a note counts its lines once, not once for every pair in it.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "compares two timings; test-only code, never in the wasm build"
+)]
+fn opening_a_note_of_many_pairs_grows_with_the_pairs() {
+    let note = |pairs: usize| {
+        (0..pairs)
+            .map(|i| {
+                format!(
+                    "<!-- delu-clash -->\nOurs {i}.\n<!-- delu-clash-also -->\nTheirs {i}.\n<!-- /delu-clash -->\n"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let took = |pairs: usize| {
+        let src = note(pairs);
+        (0..3)
+            .map(|_| {
+                let at = std::time::Instant::now();
+                assert_eq!(parse_file(&src, "Note", None).blocks.len(), pairs);
+                at.elapsed()
+            })
+            .min()
+            .unwrap_or_default()
+    };
+    let (small, large) = (took(400), took(3200));
+    // Eight times the pairs: about eight times the time, and sixty-four if each pair read the note.
+    assert!(large < small * 24, "400 pairs {small:?}, 3200 {large:?}");
 }
 
 #[test]

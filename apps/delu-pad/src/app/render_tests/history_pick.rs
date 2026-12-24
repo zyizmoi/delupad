@@ -1531,6 +1531,25 @@ fn property_clash_note(
     (ws, cx, id)
 }
 
+/// A pair whose divider was taken out by hand reads as words and takes no number: the choices of
+/// the clash under it act on that clash.
+#[gpui::test]
+fn a_choice_under_a_damaged_pair_settles_its_own_clash(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let damaged = "<!-- delu-clash -->\nLeft alone.\n<!-- /delu-clash -->\n\n";
+    let local = format!("{damaged}{CLASH_LOCAL}");
+    let other = format!("{damaged}{CLASH_OTHER}");
+    let live = format!("{damaged}{CLASH_LIVE}");
+    let (ws, cx, id, _v1) = clash_fixture_with(cx, &local, &live, &other, "phone", "laptop");
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    open_clash_menu(&ws, cx);
+    click_selector(cx, "clash-keep-mine");
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(stored(&ws, cx, &id), local);
+    set_test_level(None);
+}
+
 #[gpui::test]
 fn redoing_a_choice_does_not_say_both_versions_went(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));

@@ -5,7 +5,8 @@
 use std::ops::Range;
 
 use delu_sync::{
-    CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, ClashAction, apply_clash_action, find_clashes,
+    CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, ClashAction, ClashConflict, apply_clash_action,
+    find_clashes, has_one_divider,
 };
 
 use crate::model::{Block, BlockKind, Document, RichText};
@@ -62,7 +63,7 @@ impl Clash {
     /// assert!(Clash::read("Ours.<!-- delu-clash -->", false).is_none());
     /// ```
     pub fn read(raw: &str, property: bool) -> Option<Self> {
-        let found = find_clashes(raw);
+        let found = whole(raw, property);
         // Past the line breaks the pair puts round a version.
         let past = |at: usize| {
             raw.get(at..).map_or(at, |rest| {
@@ -125,6 +126,39 @@ impl Clash {
         self.pairs
     }
 
+    /// Whether it had two versions and neither stands in `note`, a note's Markdown, any more: both
+    /// were deleted, rather than one of them kept. False where one version is that there is
+    /// nothing.
+    ///
+    /// ```
+    /// use delu_doc::clash::Clash;
+    ///
+    /// let raw = "<!-- delu-clash -->Ours.<!-- delu-clash-also -->Theirs.<!-- /delu-clash -->";
+    /// let clash = Clash::read(raw, false).unwrap();
+    /// assert!(!clash.gone_from("Above.\n\nTheirs."));
+    /// assert!(clash.gone_from("Above."));
+    /// ```
+    pub fn gone_from(&self, note: &str) -> bool {
+        [false, true].into_iter().all(|second| {
+            // As the note's writer would write it, and without the marks a list renumbers.
+            let version = Document {
+                blocks: read_blocks(&self.side(second)),
+                ..Default::default()
+            };
+            let side = crate::markdown::export(&version, &Default::default()).text;
+            let mut lines = side
+                .lines()
+                .map(|line| {
+                    line.trim_start_matches(|c: char| {
+                        c.is_ascii_digit() || " \t.)-*+>#".contains(c)
+                    })
+                })
+                .filter(|line| !line.is_empty())
+                .peekable();
+            lines.peek().is_some() && !lines.all(|line| note.contains(line))
+        })
+    }
+
     /// Each outer pair's two versions, in the order of the file.
     pub fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
         let words = |r: &Range<usize>| self.raw.get(r.clone()).unwrap_or_default();
@@ -148,7 +182,7 @@ impl Clash {
     pub fn reading(&self, second: &dyn Fn(usize) -> bool) -> Reading {
         // The place of each outer pair: a nested one is counted, and read with the one round it.
         let mut end = 0;
-        let mut places = find_clashes(&self.raw)
+        let mut places = whole(&self.raw, self.property)
             .into_iter()
             .enumerate()
             .filter(|(_, pair)| {
@@ -274,6 +308,21 @@ fn action(second: bool) -> ClashAction {
     }
 }
 
+/// The pairs of `raw` a choice can settle, the ones delu-sync's `find_whole_clashes` numbers in
+/// the file. A property's bytes are its lines alone, with no front matter to place them.
+fn whole(raw: &str, property: bool) -> Vec<ClashConflict> {
+    find_clashes(raw)
+        .into_iter()
+        .filter(|p| {
+            has_one_divider(raw, p)
+                || property
+                    && !raw
+                        .get(p.range.clone())
+                        .is_some_and(|pair| pair.contains(CLASH_ALSO))
+        })
+        .collect()
+}
+
 /// `text` with `action` done to every pair in it.
 fn reduce(text: &str, action: ClashAction) -> String {
     let mut out = text.to_string();
@@ -325,28 +374,41 @@ pub(crate) fn gather(
     props: bool,
 ) {
     let text = lines.join("\n");
-    let line_of = |at: usize| text.get(..at).map_or(0, |t| t.matches('\n').count());
+    // Counted once, so that a note of many pairs is not read from the top for every one.
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    let line_of = |at: usize| {
+        starts
+            .partition_point(|&start| start <= at)
+            .saturating_sub(1)
+    };
     let mut groups: Vec<(usize, usize, bool)> = vec![];
-    let mut end = 0;
+    let (mut end, mut only_props) = (0, true);
     for pair in find_clashes(&text) {
         if pair.range.start < end {
             continue;
         }
-        let one_version = !text
-            .get(pair.range.clone())
-            .is_some_and(|pair| pair.contains(CLASH_ALSO));
+        let Some(marked) = text.get(pair.range.clone()) else {
+            continue;
+        };
+        let one_version = !marked.contains(CLASH_ALSO);
         // Only blank lines and other properties stand between the front matter and a property's.
         let at_head = props
+            && only_props
             && text
                 .get(end..pair.range.start)
-                .is_some_and(|between| between.trim().is_empty())
-            && groups.iter().all(|g| g.2);
-        if one_version && !at_head {
+                .is_some_and(|between| between.trim().is_empty());
+        if !(has_one_divider(&text, &pair) || one_version && at_head) {
             continue;
         }
         end = pair.range.end;
+        only_props &= one_version;
         let (open, close) = (line_of(pair.range.start), line_of(pair.range.end - 1));
-        let holds = |line: usize| spans.iter().position(|s| s.0 <= line && line < s.1);
+        let holds = |line: usize| {
+            let at = spans.partition_point(|s| s.1 <= line);
+            spans.get(at).filter(|s| s.0 <= line).map(|_| at)
+        };
         let (Some(i), Some(j)) = (holds(open), holds(close)) else {
             continue;
         };
@@ -365,17 +427,44 @@ pub(crate) fn gather(
             _ => groups.push((i, j, one_version)),
         }
     }
-    for (i, j, property) in groups.into_iter().rev() {
-        let (Some(&(from, _)), Some(&(_, to))) = (spans.get(i), spans.get(j)) else {
-            continue;
-        };
-        let raw = lines.get(from..to).unwrap_or_default().join("\n");
-        if let Some(clash) = Clash::read(raw.trim_end_matches('\n'), property) {
-            let block = Block::new(BlockKind::Clash(Box::new(clash)), RichText::default());
-            blocks.splice(i..=j, [block]);
-            spans.splice(i..=j, [(from, to)]);
+    if groups.is_empty() {
+        return;
+    }
+    let mut rest = std::mem::take(blocks).into_iter();
+    let mut rest_spans = std::mem::take(spans).into_iter();
+    let mut next = 0;
+    for (i, j, property) in groups {
+        blocks.extend(rest.by_ref().take(i - next));
+        spans.extend(rest_spans.by_ref().take(i - next));
+        let held: Vec<Block> = rest.by_ref().take(j + 1 - i).collect();
+        let held_spans: Vec<(usize, usize)> = rest_spans.by_ref().take(j + 1 - i).collect();
+        next = j + 1;
+        let clash = held_spans
+            .first()
+            .zip(held_spans.last())
+            .and_then(|(&(from, _), &(_, to))| {
+                let raw = lines.get(from..to).unwrap_or_default().join("\n");
+                Some((
+                    (from, to),
+                    Clash::read(raw.trim_end_matches('\n'), property)?,
+                ))
+            });
+        match clash {
+            Some((span, clash)) => {
+                blocks.push(Block::new(
+                    BlockKind::Clash(Box::new(clash)),
+                    RichText::default(),
+                ));
+                spans.push(span);
+            }
+            None => {
+                blocks.extend(held);
+                spans.extend(held_spans);
+            }
         }
     }
+    blocks.extend(rest);
+    spans.extend(rest_spans);
 }
 
 #[cfg(test)]

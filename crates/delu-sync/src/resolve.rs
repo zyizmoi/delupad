@@ -231,6 +231,38 @@ fn own_level_also_count(range_text: &str) -> usize {
     count
 }
 
+/// Whether `pair` of `text` holds two versions round one divider of its own. One whose divider was
+/// taken out, or doubled, by hand has not: no choice can settle it.
+///
+/// ```
+/// use delu_sync::{find_clashes, has_one_divider};
+///
+/// let text = "<!-- delu-clash -->Left alone.<!-- /delu-clash -->";
+/// assert!(!has_one_divider(text, &find_clashes(text)[0]));
+/// ```
+pub fn has_one_divider(text: &str, pair: &ClashConflict) -> bool {
+    text.get(pair.range.clone())
+        .is_some_and(|range| own_level_also_count(range) == 1)
+}
+
+/// The pairs of a note that a choice can settle, in order: what a page shows as clashes and the
+/// choices number. The other marks are words.
+///
+/// ```
+/// use delu_sync::find_whole_clashes;
+///
+/// let text = "<!-- delu-clash -->Left alone.<!-- /delu-clash -->\n\n\
+///     <!-- delu-clash -->Ours.<!-- delu-clash-also -->Theirs.<!-- /delu-clash -->";
+/// let found = find_whole_clashes(text);
+/// assert_eq!((found.len(), found[0].first.as_str()), (1, "Ours."));
+/// ```
+pub fn find_whole_clashes(text: &str) -> Vec<ClashConflict> {
+    find_clashes(text)
+        .into_iter()
+        .filter(|p| has_one_divider(text, p) || is_property_pair(text, p))
+        .collect()
+}
+
 /// Applies one label-menu choice to `pair` in `text`, returning the new note
 /// text byte-exactly (the caller snapshots to History before writing).
 /// `mine_first` says whether `pair.first` is this device's version (the

@@ -3729,14 +3729,19 @@ impl crate::editor::view::Editor {
             // A property pair draws here, in the properties area, not at the fence: this
             // device's value on its row, the other one hung under it (mockup-sync-clash
             // frame 7).
-            let said = |line: &str| {
-                let value = line.split_once(':').map_or(line, |(_, v)| v);
+            // Each value is read in the order of the screen, with whose it is.
+            let said = |id: &'static str, whose: &str, line: &str| {
+                let value = line.split_once(':').map_or(line, |(_, v)| v).trim();
                 div()
+                    .id(id)
+                    .role(Role::Label)
+                    .aria_label(format!("{}{whose}: {value}", prop.key))
                     .font_family(crate::editor_theme::body_font())
                     .text_size(px(16.5))
                     .line_height(px(25.))
-                    .child(value.trim().to_string())
+                    .child(value.to_string())
             };
+            let proven = self.clash_info.is_proven(prop.ordinal);
             let other = div()
                 .relative()
                 .mt(px(10.))
@@ -3749,7 +3754,7 @@ impl crate::editor::view::Editor {
                 .child(self.clash_label_el(
                     prop.ordinal,
                     &ids,
-                    if self.clash_info.is_proven(prop.ordinal) {
+                    if proven {
                         crate::editor::view::LabelWhich::Other
                     } else {
                         crate::editor::view::LabelWhich::VersionB
@@ -3757,7 +3762,10 @@ impl crate::editor::view::Editor {
                     ringed,
                     cx,
                 ))
-                .child(said(&prop.value).text_color(c(Token::Ink2)));
+                .child(
+                    said("clash-property-other", ", the other version", &prop.value)
+                        .text_color(c(Token::Ink2)),
+                );
             let key = div()
                 .flex_none()
                 .min_w(px(48.))
@@ -3772,9 +3780,13 @@ impl crate::editor::view::Editor {
                 .flex_1()
                 .min_w_0()
                 .child(
-                    said(&prop.own)
-                        .debug_selector(|| "clash-property-own".into())
-                        .text_color(c(Token::Ink)),
+                    said(
+                        "clash-property-own",
+                        if proven { ", yours" } else { "" },
+                        &prop.own,
+                    )
+                    .debug_selector(|| "clash-property-own".into())
+                    .text_color(c(Token::Ink)),
                 )
                 .child(other);
             col = col.child(

@@ -2402,10 +2402,30 @@ impl Core {
 
     // ---- primitive mutations (no checkpoint)
 
+    /// A property's clash is not in the body, so the body needs a block of its own.
     fn ensure_non_empty(&mut self) {
-        if self.doc.blocks.is_empty() {
+        if self.doc.blocks.iter().all(is_property_clash) {
             self.doc.blocks.push(Block::text(""));
         }
+    }
+
+    /// How many property clashes stand at the head of the note: where its body starts.
+    fn body_start(&self) -> usize {
+        self.doc
+            .blocks
+            .iter()
+            .take_while(|b| is_property_clash(b))
+            .count()
+    }
+
+    /// Whether moving `ids` to `target` would put a clash into a table cell, which is written
+    /// with words alone: the clash would be lost.
+    fn takes_clash_into_table(&self, ids: &[BlockId], target: BlockId) -> bool {
+        self.path(target)
+            .is_some_and(|p| p.iter().any(|seg| matches!(seg, Seg::Cell(..))))
+            && ids
+                .iter()
+                .any(|id| self.block(*id).is_some_and(holds_clash))
     }
 
     /// Remove a block; its children are lifted into its place.
@@ -2414,6 +2434,9 @@ impl Core {
         let Some((list, i)) = container_mut(&mut self.doc.blocks, &p) else {
             return;
         };
+        if list.get(i).is_some_and(is_property_clash) {
+            return;
+        }
         let b = list.remove(i);
         let kids = b.children;
         for (k, c) in kids.into_iter().enumerate() {
@@ -2445,15 +2468,22 @@ impl Core {
         e.offset > 0 && e.offset >= self.len_of(e.block)
     }
 
+    /// Takes `id` out to move or delete it with what surrounds it. A property's clash is not
+    /// taken: it stays where the file reads it, directly under the front matter.
     fn remove_subtree(&mut self, id: BlockId) -> Option<Block> {
         let p = self.path(id)?;
         let (list, i) = container_mut(&mut self.doc.blocks, &p)?;
+        if list.get(i).is_some_and(is_property_clash) {
+            return None;
+        }
         Some(list.remove(i))
     }
 
+    /// Puts `b` after `id`; after the title, or a property's clash, that is the top of the body.
     pub fn insert_after(&mut self, id: BlockId, b: Block) {
-        if id == TITLE {
-            self.doc.blocks.insert(0, b);
+        if id == TITLE || self.block(id).is_some_and(is_property_clash) {
+            let at = self.body_start();
+            self.doc.blocks.insert(at, b);
             return;
         }
         let Some(p) = self.path(id) else { return };
@@ -2481,13 +2511,15 @@ impl Core {
 
     /// Drop empty containers left behind after deletions/moves.
     fn normalize(&mut self) {
-        fn walk(list: &mut Vec<Block>, in_cell: bool) {
+        // A property's clash is read only as the first thing under the front matter, so whatever
+        // was put or moved before it goes after it.
+        fn walk(list: &mut Vec<Block>, in_cell: bool, props: &mut Vec<Block>) {
             for b in list.iter_mut() {
-                walk(&mut b.children, false);
+                walk(&mut b.children, false, props);
                 if let BlockKind::Table(t) = &mut b.kind {
                     for row in &mut t.rows {
                         for cell in row {
-                            walk(&mut cell.blocks, true);
+                            walk(&mut cell.blocks, true, props);
                             if cell.blocks.is_empty() && !cell.is_covered() {
                                 cell.blocks.push(Block::text(""));
                             }
@@ -2498,6 +2530,7 @@ impl Core {
                     drop_empty_columns(&mut b.children);
                 }
             }
+            props.extend(list.extract_if(.., |b| is_property_clash(b)));
             list.retain(|b| {
                 !(matches!(b.kind, BlockKind::Quote | BlockKind::Callout { .. })
                     && b.children.is_empty())
@@ -2518,7 +2551,9 @@ impl Core {
             }
             let _ = in_cell;
         }
-        walk(&mut self.doc.blocks, false);
+        let mut props = Vec::new();
+        walk(&mut self.doc.blocks, false, &mut props);
+        self.doc.blocks.splice(0..0, props);
         self.ensure_non_empty();
     }
 
@@ -2772,6 +2807,9 @@ impl Core {
         let i = self.unit_index(&us, id).unwrap_or(0);
         let p = self.path(id);
         let Some(p) = p else { return self.sel.head };
+        if self.block(id).is_some_and(is_property_clash) {
+            return self.sel.head;
+        }
         let in_scope = us[i].scope;
         let next = us
             .get(i + 1)
@@ -5243,7 +5281,7 @@ impl Core {
 
     /// The note's first block is a paragraph with nothing in or under it.
     fn starts_with_empty_paragraph(&self) -> bool {
-        self.doc.blocks.first().is_some_and(|b| {
+        self.doc.blocks.get(self.body_start()).is_some_and(|b| {
             matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
         })
     }
@@ -5252,11 +5290,13 @@ impl Core {
     /// a quote or another container. None when the note starts with a picture, a table or a
     /// divider, or has no block at all.
     pub fn writing_under_title(&self) -> Option<BlockId> {
-        let first = self.doc.blocks.first()?;
+        let head = self.body_start();
+        let first = self.doc.blocks.get(head)?;
         if !first.kind.has_text() && !first.kind.is_container() {
             return None;
         }
-        self.units().get(1).map(|u| u.id)
+        // The title, then one unit for each property clash, which holds nothing else.
+        self.units().get(1 + head).map(|u| u.id)
     }
 
     /// Enter.
@@ -5302,7 +5342,7 @@ impl Core {
             let (tail, tail_spaces) = take_leading_spaces(self.doc.title.split_off(p.offset));
             let head_spaces = trim_trailing_spaces(&mut self.doc.title);
             let head = self.doc.title.text.clone();
-            let first = self.doc.blocks.first().map(|b| b.id);
+            let first = self.doc.blocks.get(self.body_start()).map(|b| b.id);
             let first_empty = self.starts_with_empty_paragraph();
             let second = if tail.is_empty()
                 && first_empty
@@ -5321,7 +5361,7 @@ impl Core {
                 let tail_text = tail.text.clone();
                 let b = Block::new(BlockKind::Text, tail);
                 let id = b.id;
-                self.doc.blocks.insert(0, b);
+                self.insert_after(TITLE, b);
                 self.sel = Selection::caret(Pos::new(id, 0));
                 self.split_seam = Some(SplitSeam {
                     first: TITLE,
@@ -6985,7 +7025,12 @@ impl Core {
         self.checkpoint(EditKind::Other);
         let us = self.units();
         let i = self.unit_index(&us, id).unwrap_or(0);
-        self.remove_subtree(id);
+        // Asked for by name: a property's clash goes too.
+        if let Some(p) = self.path(id)
+            && let Some((list, k)) = container_mut(&mut self.doc.blocks, &p)
+        {
+            list.remove(k);
+        }
         self.normalize();
         let us2 = self.units();
         let target = us2
@@ -7035,6 +7080,9 @@ impl Core {
         if place == DropPlace::FirstChild && !self.holds_dropped(target) {
             return false;
         }
+        if self.takes_clash_into_table(ids, target) {
+            return false;
+        }
         let before = self.doc.blocks.clone();
         let blocks: Vec<Block> = ids
             .iter()
@@ -7052,6 +7100,8 @@ impl Core {
                 }
             }
         }
+        // Before the comparison: a move the clean-up takes back is no step.
+        self.normalize();
         if self.doc.blocks == before || first.is_none() {
             self.doc.blocks = before;
             return false;
@@ -7059,7 +7109,6 @@ impl Core {
         let after = std::mem::replace(&mut self.doc.blocks, before);
         self.checkpoint(EditKind::Other);
         self.doc.blocks = after;
-        self.normalize();
         self.fix_selection();
         // A selection reaching into the moved blocks may now cross into or out of a table.
         let us = self.units();
@@ -7650,7 +7699,10 @@ impl Core {
             }
             end += 1;
         }
-        self.topmost_in(&all[first..=end], &paths)
+        let mut ids = self.topmost_in(&all[first..=end], &paths);
+        // It is not in the body: nothing copies, cuts, turns or deletes it with the body.
+        ids.retain(|&id| !self.block(id).is_some_and(is_property_clash));
+        ids
     }
 
     /// ↑ / ↓ (and ⌃P / ⌃N) in block mode. `extend` is Shift.
@@ -7855,7 +7907,7 @@ impl Core {
         self.block_sel = None;
         match prev.copied() {
             Some(u) if u.id == TITLE => {
-                let first = self.doc.blocks[0].id;
+                let first = self.doc.blocks[self.body_start()].id;
                 self.caret_to_start(first);
             }
             Some(u) if u.text => self.sel = Selection::caret(Pos::new(u.id, self.len_of(u.id))),
@@ -7864,7 +7916,7 @@ impl Core {
                 self.select_block(u.id);
             }
             None => {
-                let first = self.doc.blocks[0].id;
+                let first = self.doc.blocks[self.body_start()].id;
                 self.caret_to_start(first);
             }
         }
@@ -9339,6 +9391,16 @@ fn ascii_marker(prefix: &str) -> String {
 /// others share its width in proportion.
 pub const MAX_COLUMNS: usize = 10;
 pub const MIN_COLUMN_RATIO: f32 = 1. / 24.;
+
+/// Whether `b` is a front matter property's clash, drawn among the properties.
+fn is_property_clash(b: &Block) -> bool {
+    matches!(&b.kind, BlockKind::Clash(c) if c.is_property())
+}
+
+/// Whether `b` is a clash or has one under it.
+fn holds_clash(b: &Block) -> bool {
+    matches!(b.kind, BlockKind::Clash(_)) || b.children.iter().any(holds_clash)
+}
 
 fn drop_empty_columns(cols: &mut Vec<Block>) {
     let ratio = |b: &Block| {
