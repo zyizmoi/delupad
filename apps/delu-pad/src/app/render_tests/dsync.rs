@@ -3271,26 +3271,43 @@ mod restored_server {
             (app, session, key, files)
         }
 
-        /// A folder of its own with these notes, shown in the window.
+        /// A second folder with these notes, added and then shown the way the app does both:
+        /// it is taken into the window, and one of its notes is opened. The sync page is
+        /// left open over it.
         fn another_folder(app: &mut App<'_>, holds: &[(String, String)]) -> std::path::PathBuf {
             let dir = delu_doc::test_dir::test_dir("delu-folder");
             std::fs::create_dir_all(&dir).expect("dir");
             for (name, text) in holds {
                 std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
             }
-            let first = app.ws.update(app.cx, |w, _| {
+            // By the key the add gives back: the list may spell the path another way.
+            let key = app.ws.update_in(app.cx, |w, window, cx| {
                 let key = w.store.add_folder(&dir).expect("added");
-                w.entries.set(w.store.list());
-                let note = w.entries.iter().find(|e| e.top == key);
-                note.expect("listed").id.clone()
+                w.folder_added(&key, window, cx);
+                key
             });
-            app.ws
-                .update_in(app.cx, |w, window, cx| w.open(&first, window, cx));
             app.cx.run_until_parked();
+            app.ws.update_in(app.cx, |w, window, cx| {
+                // The folder's own row has its key too, and opening it shows no other note.
+                let note = w
+                    .entries
+                    .iter()
+                    .find(|e| e.top == key && e.meta.rel.ends_with(".md"))
+                    .expect("a note of the second folder is listed")
+                    .id
+                    .clone();
+                w.open(&note, window, cx);
+            });
+            app.cx.run_until_parked();
+            let shown = app.ws.read_with(app.cx, |w, _| w.sync_library_root());
+            let shown = shown.expect("a folder is shown");
+            assert_eq!(
+                std::fs::canonicalize(&shown).expect("shown"),
+                std::fs::canonicalize(&dir).expect("added"),
+                "the second folder is not the one open"
+            );
             open_page(&app.ws, app.cx, "sync", false);
-            app.ws
-                .read_with(app.cx, |w, _| w.sync_library_root())
-                .expect("the folder shown")
+            shown
         }
 
         /// "Use key…" with the whole page, then "Start syncing".
@@ -3465,27 +3482,10 @@ mod restored_server {
             };
             other_round(&app);
 
-            // A second folder with six of the ten, shown in the window.
-            let dir = delu_doc::test_dir::test_dir("delu-second-folder");
-            std::fs::create_dir_all(&dir).expect("dir");
-            for (name, text) in files.iter().take(6) {
-                std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
-            }
-            std::fs::write(dir.join("Only second.md"), "new here\n").expect("note");
-            // By the key the add gives back: the list may spell the path another way.
-            let first = app.ws.update(app.cx, |w, _| {
-                let key = w.store.add_folder(&dir).expect("added");
-                w.entries.set(w.store.list());
-                let note = w.entries.iter().find(|e| e.top == key);
-                note.expect("listed").id.clone()
-            });
-            app.ws
-                .update_in(app.cx, |w, window, cx| w.open(&first, window, cx));
-            app.cx.run_until_parked();
-            let second = app.ws.read_with(app.cx, |w, _| w.sync_library_root());
-            let second = second.expect("a second library");
-            assert_ne!(second, app.root, "the folder did not change");
-            open_page(&app.ws, app.cx, "sync", false);
+            // A second folder with six of the ten and one of its own.
+            let mut holds = files[..6].to_vec();
+            holds.push(("Only second".to_owned(), "new here\n".to_owned()));
+            let second = another_folder(&mut app, &holds);
 
             app.press("delu-recover-open");
             let page = format!(
