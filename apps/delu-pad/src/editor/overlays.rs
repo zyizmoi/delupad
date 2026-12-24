@@ -50,20 +50,34 @@ const HANDLE_H: f32 = 26.;
 fn toolbar_widths(
     md: bool,
     format_open: bool,
+    from_plain: bool,
+    all_plain: bool,
     highlight: f32,
     note: f32,
     copy: f32,
     aa: f32,
 ) -> Vec<f32> {
     use crate::design::toolbar::w;
-    let mut v = vec![highlight, note, copy, aa];
+    let mut v = if all_plain {
+        vec![copy, aa]
+    } else {
+        vec![highlight, note, copy, aa]
+    };
     if format_open {
         v.extend([w::SEPARATOR, w::DROPDOWN]);
-        if !md {
+        if !md && !all_plain {
             v.extend([w::DROPDOWN, w::SEPARATOR])
         }
-        v.extend([w::TOGGLE; 8]);
-        if !md {
+        // bold, strike, italic, underline and code; then the two links and the equation
+        v.extend(std::iter::repeat_n(
+            w::TOGGLE,
+            if all_plain { 0 } else { 5 },
+        ));
+        v.extend(std::iter::repeat_n(
+            w::TOGGLE,
+            if from_plain { 0 } else { 3 },
+        ));
+        if !md && !all_plain {
             v.push(w::SPLIT)
         }
         v.extend([w::SEPARATOR, w::BUTTON]);
@@ -71,12 +85,10 @@ fn toolbar_widths(
     v
 }
 
-/// The x of the colour split in the open format group (a Markdown page draws none):
-/// after the primary row, turn-into, align and the eight marks.
-const COLOR_AT: usize = 16;
-
+/// The x of the colour split in the open format group (a Markdown page and plain text draw
+/// none): the third from the end, before the separator and the grid button.
 fn color_x(at_x: &[f32]) -> f32 {
-    at_x.get(COLOR_AT).copied().unwrap_or(0.)
+    at_x.iter().rev().nth(2).copied().unwrap_or(0.)
 }
 
 impl Editor {
@@ -2358,9 +2370,13 @@ impl Editor {
         let aa_w =
             10. + crate::delu_shell::bar_text_w(window, "Aa", g.text, FontWeight::BOLD) + 10.;
         let format_open = self.tb_format_open();
+        // A code block takes no formatting, link, highlight or note (the title draws no bar).
+        let (from_plain, all_plain) = (self.starts_in_plain_text(), self.in_plain_text());
         let (at_x, tw) = toolbar_layout(&toolbar_widths(
             self.markdown,
             format_open,
+            from_plain,
+            all_plain,
             hl_w,
             note_w,
             copy_w,
@@ -2485,10 +2501,13 @@ impl Editor {
         // Where the dropdowns' buttons start; the colour panel is wider than the
         // bar's right-hand section, so it is right-aligned inside the bar
         // instead of hanging past its edge (#95).
-        let x_turn = at_x.get(5).copied().unwrap_or(0.);
+        let x_turn = at_x
+            .get(if all_plain { 3 } else { 5 })
+            .copied()
+            .unwrap_or(0.);
         let x_align = at_x.get(6).copied().unwrap_or(0.);
-        // a Markdown page has no colour button (nor the ones before it): nothing to place
-        let x_color = if self.markdown {
+        // a Markdown page and plain text have no colour button: nothing to place
+        let x_color = if self.markdown || all_plain {
             0.
         } else {
             f32::min(color_x(&at_x), tw - CALLOUT_PANEL_W).max(0.)
@@ -2612,8 +2631,10 @@ impl Editor {
             );
         let mut bar = Toolbar::new("toolbar")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(reader_btn("tb-highlight", "Highlight", hl_w, true))
-            .child(reader_btn("tb-note", "Note", note_w, false))
+            .when(!all_plain, |d| {
+                d.child(reader_btn("tb-highlight", "Highlight", hl_w, true))
+                    .child(reader_btn("tb-note", "Note", note_w, false))
+            })
             .child(copy_btn)
             .child(aa_btn);
         if format_open {
@@ -2625,7 +2646,7 @@ impl Editor {
                 )
             });
             bar = bar
-                .when(!self.markdown, |d| {
+                .when(!self.markdown && !all_plain, |d| {
                     d.child(
                         trigger("tb-align", align_icon, Menu::Align)
                             .on_hover(hover(Menu::Align))
@@ -2633,100 +2654,108 @@ impl Editor {
                     )
                     .child(sep())
                 })
-                .child(mark_btn(
-                    "tb-b",
-                    "bold",
-                    crate::settings::text("粗体"),
-                    crate::shortcuts::hint("editor::Bold", "⌘ + B"),
-                    Some(crate::settings::text("**文本** 空格")),
-                    Mark::Bold,
-                    |m| m.bold,
-                ))
-                .child(mark_btn(
-                    "tb-s",
-                    "strikethrough",
-                    crate::settings::text("删除线"),
-                    crate::shortcuts::hint("editor::Strike", "⌘ + Shift + X"),
-                    Some(crate::settings::text("~~文本~~ 空格")),
-                    Mark::Strike,
-                    |m| m.strike,
-                ))
-                .child(mark_btn(
-                    "tb-i",
-                    "italic",
-                    crate::settings::text("斜体"),
-                    crate::shortcuts::hint("editor::Italic", "⌘ + I"),
-                    Some(crate::settings::text("*文本* 空格")),
-                    Mark::Italic,
-                    |m| m.italic,
-                ))
-                .child(mark_btn(
-                    "tb-u",
-                    "underline",
-                    crate::settings::text("下划线"),
-                    crate::shortcuts::hint("editor::Underline", "⌘ + U"),
-                    Some(crate::settings::text("~文本~ 空格")),
-                    Mark::Underline,
-                    |m| m.underline,
-                ))
-                .child(
-                    // 链接到笔记 opens the note picker (wrapping the selection as its
-                    // label); it makes one, so it is never pressed: a toggle for its size
-                    Toggle::new("tb-link")
-                        .debug_name("tb-link")
-                        .editor_icon("link")
-                        .tip_above(crate::settings::tr("链接到笔记", "Link to a note"), None)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|e, _, window, cx| {
-                                cx.stop_propagation();
-                                e.open_note_link(window, cx);
-                            }),
-                        ),
-                )
-                .child(
-                    // 链接到网站 makes a web link from the selection, as 链接 did
-                    Toggle::new("tb-web-link")
-                        .debug_name("tb-web-link")
-                        .editor_icon("globe")
-                        .tip_above(crate::settings::tr("链接到网站", "Link to a website"), None)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|e, _, window, cx| {
-                                cx.stop_propagation();
-                                e.link_from_selection(window, cx);
-                            }),
-                        ),
-                )
-                .child(mark_btn(
-                    "tb-code",
-                    "code",
-                    crate::settings::text("代码"),
-                    crate::shortcuts::hint("editor::InlineCode", "⌘ + Control + C"),
-                    Some(crate::settings::text("`代码`")),
-                    Mark::Code,
-                    |m| m.code,
-                ))
-                .child(
-                    // 转为公式 acts, it is never pressed; a toggle for its size, as 链接
-                    Toggle::new("tb-equation")
-                        .debug_name("tb-equation")
-                        .editor_icon("sigma")
-                        .tip_md(
-                            crate::settings::text("转为公式"),
-                            None,
-                            Some(crate::settings::text("$$文字$$")),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|e, _, window, cx| {
-                                cx.stop_propagation();
-                                e.menu = None;
-                                e.selection_to_equation(window, cx);
-                            }),
-                        ),
-                )
-                .when(!self.markdown, |d| {
+                .when(!all_plain, |d| {
+                    d.child(mark_btn(
+                        "tb-b",
+                        "bold",
+                        crate::settings::text("粗体"),
+                        crate::shortcuts::hint("editor::Bold", "⌘ + B"),
+                        Some(crate::settings::text("**文本** 空格")),
+                        Mark::Bold,
+                        |m| m.bold,
+                    ))
+                    .child(mark_btn(
+                        "tb-s",
+                        "strikethrough",
+                        crate::settings::text("删除线"),
+                        crate::shortcuts::hint("editor::Strike", "⌘ + Shift + X"),
+                        Some(crate::settings::text("~~文本~~ 空格")),
+                        Mark::Strike,
+                        |m| m.strike,
+                    ))
+                    .child(mark_btn(
+                        "tb-i",
+                        "italic",
+                        crate::settings::text("斜体"),
+                        crate::shortcuts::hint("editor::Italic", "⌘ + I"),
+                        Some(crate::settings::text("*文本* 空格")),
+                        Mark::Italic,
+                        |m| m.italic,
+                    ))
+                    .child(mark_btn(
+                        "tb-u",
+                        "underline",
+                        crate::settings::text("下划线"),
+                        crate::shortcuts::hint("editor::Underline", "⌘ + U"),
+                        Some(crate::settings::text("~文本~ 空格")),
+                        Mark::Underline,
+                        |m| m.underline,
+                    ))
+                })
+                .when(!from_plain, |d| {
+                    d.child(
+                        // 链接到笔记 opens the note picker (wrapping the selection as its
+                        // label); it makes one, so it is never pressed: a toggle for its size
+                        Toggle::new("tb-link")
+                            .debug_name("tb-link")
+                            .editor_icon("link")
+                            .tip_above(crate::settings::tr("链接到笔记", "Link to a note"), None)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|e, _, window, cx| {
+                                    cx.stop_propagation();
+                                    e.open_note_link(window, cx);
+                                }),
+                            ),
+                    )
+                    .child(
+                        // 链接到网站 makes a web link from the selection, as 链接 did
+                        Toggle::new("tb-web-link")
+                            .debug_name("tb-web-link")
+                            .editor_icon("globe")
+                            .tip_above(crate::settings::tr("链接到网站", "Link to a website"), None)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|e, _, window, cx| {
+                                    cx.stop_propagation();
+                                    e.link_from_selection(window, cx);
+                                }),
+                            ),
+                    )
+                })
+                .when(!all_plain, |d| {
+                    d.child(mark_btn(
+                        "tb-code",
+                        "code",
+                        crate::settings::text("代码"),
+                        crate::shortcuts::hint("editor::InlineCode", "⌘ + Control + C"),
+                        Some(crate::settings::text("`代码`")),
+                        Mark::Code,
+                        |m| m.code,
+                    ))
+                })
+                .when(!from_plain, |d| {
+                    d.child(
+                        // 转为公式 acts, it is never pressed; a toggle for its size, as 链接
+                        Toggle::new("tb-equation")
+                            .debug_name("tb-equation")
+                            .editor_icon("sigma")
+                            .tip_md(
+                                crate::settings::text("转为公式"),
+                                None,
+                                Some(crate::settings::text("$$文字$$")),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|e, _, window, cx| {
+                                    cx.stop_propagation();
+                                    e.menu = None;
+                                    e.selection_to_equation(window, cx);
+                                }),
+                            ),
+                    )
+                })
+                .when(!self.markdown && !all_plain, |d| {
                     d.child(self.color_split("tb-color", matches!(dropdown, Some(Menu::Color)), cx))
                 })
                 .child(sep())
@@ -3571,26 +3600,42 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{COLOR_AT, color_x, toolbar_widths};
+    use super::{color_x, toolbar_widths};
 
     /// The bar's slots: Highlight, Note, Copy and Aa form the primary row, and the
-    /// format group behind Aa keeps the colour split at `COLOR_AT` (Markdown open
+    /// format group behind Aa keeps the colour split third from the end (Markdown open
     /// draws no colour split; closed draws no format group at all).
     #[test]
     fn the_bar_has_a_colour_slot_after_the_format_group() {
         use crate::design::toolbar::w;
-        let closed = toolbar_widths(false, false, 100., 60., 70., 40.);
+        let closed = toolbar_widths(false, false, false, false, 100., 60., 70., 40.);
         assert_eq!(closed, vec![100., 60., 70., 40.]);
-        let md = toolbar_widths(true, true, 100., 60., 70., 40.);
-        let rich = toolbar_widths(false, true, 100., 60., 70., 40.);
+        let md = toolbar_widths(true, true, false, false, 100., 60., 70., 40.);
+        let rich = toolbar_widths(false, true, false, false, 100., 60., 70., 40.);
         assert_eq!(md.len(), 16);
         assert_eq!(rich.len(), 19);
         assert_eq!((rich[0], rich[1], rich[2], rich[3]), (100., 60., 70., 40.));
         assert_eq!(rich[5], w::DROPDOWN);
         assert_eq!(rich[6], w::DROPDOWN);
         let (at, _) = crate::design::toolbar::toolbar_layout(&rich);
-        assert_eq!(color_x(&at), at[COLOR_AT]);
-        assert_eq!(rich[COLOR_AT], w::SPLIT);
+        assert_eq!(color_x(&at), at[16]);
+        assert_eq!(rich[16], w::SPLIT);
         assert!(!md.contains(&w::SPLIT));
+    }
+
+    /// In a code block the bar keeps Copy, Aa, Turn into and the grid: nothing that cannot
+    /// work there has a slot.
+    #[test]
+    fn the_bar_has_no_slot_for_what_plain_text_cannot_take() {
+        use crate::design::toolbar::w;
+        let closed = toolbar_widths(false, false, true, true, 100., 60., 70., 40.);
+        assert_eq!(closed, vec![70., 40.]);
+        let open = toolbar_widths(false, true, true, true, 100., 60., 70., 40.);
+        let turn = [w::SEPARATOR, w::DROPDOWN, w::SEPARATOR, w::BUTTON];
+        assert_eq!(open, [&[70., 40.][..], &turn[..]].concat());
+        // from a code block into the text: formatting and colour stay, no link starts
+        let from = toolbar_widths(false, true, true, false, 100., 60., 70., 40.);
+        assert_eq!(from.len(), 16);
+        assert!(from.contains(&w::SPLIT));
     }
 }

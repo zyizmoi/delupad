@@ -122,19 +122,27 @@ pub(crate) fn fixed(mode: ToolbarMode) -> Vec<ToolKey> {
 }
 
 /// The keys that cannot act right now, drawn dimmed: Undo with nothing to undo, the link from a
-/// selection that starts in the title, and with the caret in the title every key that formats or
-/// moves a block (a title is plain words and stays where it is).
-pub(crate) fn dimmed(can_undo: bool, starts_in_title: bool, in_title: bool) -> Vec<ToolKey> {
+/// selection that starts in the title or a code block, the formatting keys with all of it in one
+/// of those (plain text), and in the title the keys that turn or move a block (a title stays
+/// where it is).
+pub(crate) fn dimmed(
+    can_undo: bool,
+    from_plain: bool,
+    all_plain: bool,
+    in_title: bool,
+) -> Vec<ToolKey> {
     use ToolKey::*;
     let mut dim = Vec::new();
     if !can_undo {
         dim.push(Undo);
     }
-    if starts_in_title {
+    if from_plain {
         dim.push(WikiLink);
     }
     if in_title {
         dim.extend([TurnInto, Bold, Italic, Todo, Unnest, Nest, MoveUp, MoveDown]);
+    } else if all_plain {
+        dim.extend([Bold, Italic]);
     }
     dim
 }
@@ -510,11 +518,16 @@ mod tests {
     #[test]
     fn a_title_dims_every_key_it_cannot_take() {
         use ToolKey::*;
-        assert_eq!(dimmed(true, false, false), Vec::<ToolKey>::new());
-        assert_eq!(dimmed(false, false, false), vec![Undo]);
-        // from the title into the body: the body takes formatting, no link starts in a title
-        assert_eq!(dimmed(true, true, false), vec![WikiLink]);
-        let dim = dimmed(true, true, true);
+        assert_eq!(dimmed(true, false, false, false), Vec::<ToolKey>::new());
+        assert_eq!(dimmed(false, false, false, false), vec![Undo]);
+        // from plain text into the body: the body takes formatting, no link starts in the title
+        assert_eq!(dimmed(true, true, false, false), vec![WikiLink]);
+        // a code block takes no link or bold, and is still turned and moved
+        assert_eq!(
+            dimmed(true, true, true, false),
+            vec![WikiLink, Bold, Italic]
+        );
+        let dim = dimmed(true, true, true, true);
         assert_eq!(
             dim,
             vec![

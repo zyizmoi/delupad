@@ -5541,6 +5541,11 @@ impl Core {
     }
 
     fn insert_object(&mut self, kind: InlineKind) -> Option<Pos> {
+        // Refused before the selection is taken out for it.
+        let start = self.ordered().0.block;
+        if self.is_code(start) || start == TITLE {
+            return None;
+        }
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
         let p = self.delete_selection_inner();
@@ -9555,6 +9560,13 @@ impl Core {
             }
             return out;
         }
+        // The title is no block: what is taken of it into the text is the first line.
+        if s.block == TITLE {
+            let words = self.doc.title.slice(s.offset..self.doc.title.len());
+            if !words.is_empty() {
+                out.push(Block::new(BlockKind::Text, words));
+            }
+        }
         let (si, ei) = (
             pos.get(&s.block).copied().unwrap_or(0),
             pos.get(&e.block).copied().unwrap_or(0),
@@ -11467,6 +11479,50 @@ mod tests {
         assert_ne!(t, b);
         assert_eq!(c.trailing_line(), t);
         assert!(xml(&c).ends_with("</pre>\n<p></p>\n"), "{}", xml(&c));
+    }
+
+    /// A copy from inside the title into the text: the blocks begin with the title's part, so
+    /// a paste that reads them has every word the text has.
+    #[test]
+    fn a_copy_from_the_title_has_its_words_in_the_blocks() {
+        let mut c = doc("<title>Green tea</title><p>Steep it.</p>");
+        let line = c.units()[1].id;
+        for (from, text, lines) in [
+            (6, "tea\nSteep", vec!["tea", "Steep"]),
+            (0, "Green tea\nSteep", vec!["Green tea", "Steep"]),
+            // at the title's end none of its words are taken
+            (9, "Steep", vec!["Steep"]),
+        ] {
+            c.sel = Selection {
+                anchor: Pos::new(TITLE, from),
+                head: Pos::new(line, 5),
+            };
+            let (copied, blocks) = c.copied().unwrap();
+            assert_eq!(copied, text);
+            let got: Vec<&str> = blocks.iter().map(|b| b.text.text.as_str()).collect();
+            assert_eq!(got, lines);
+        }
+    }
+
+    /// Nothing goes into code or the title that is no plain text, and asking takes nothing out.
+    #[test]
+    fn a_refused_insert_keeps_the_selected_words() {
+        let mut c = doc("<title>Tea</title><pre><code>let tea = 1;</code></pre>");
+        let code = c.units()[1].id;
+        for block in [code, TITLE] {
+            c.sel = Selection {
+                anchor: Pos::new(block, 0),
+                head: Pos::new(block, 3),
+            };
+            let before = c.doc.clone();
+            let link = InlineDocLink {
+                id: "a".into(),
+                title: "A".into(),
+            };
+            assert!(c.insert_doc_link(&link).is_none());
+            assert_eq!(c.doc, before);
+            assert!(!c.can_undo());
+        }
     }
 
     #[test]

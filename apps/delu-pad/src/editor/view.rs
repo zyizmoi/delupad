@@ -3185,6 +3185,39 @@ impl Editor {
         self.core.ordered().0.block == TITLE
     }
 
+    /// Whether `block` holds plain text only: the title or a code block.
+    fn is_plain_text(&self, block: BlockId) -> bool {
+        block == TITLE || self.core.is_code(block)
+    }
+
+    /// Whether the selection starts in plain text, where no link or reminder starts.
+    pub(crate) fn starts_in_plain_text(&self) -> bool {
+        self.is_plain_text(self.core.ordered().0.block)
+    }
+
+    /// Whether all that is selected is plain text: nothing there takes formatting, a colour,
+    /// an alignment, a highlight or a note.
+    pub(crate) fn in_plain_text(&self) -> bool {
+        let plain = |id: BlockId| self.is_plain_text(id);
+        if let Some(ids) = self.whole_blocks() {
+            return !ids.is_empty() && ids.into_iter().all(plain);
+        }
+        let (s, e) = self.core.ordered();
+        if !plain(s.block) || !plain(e.block) {
+            return false;
+        }
+        if s.block == e.block {
+            return true;
+        }
+        let units = self.core.units();
+        units
+            .iter()
+            .skip_while(|u| u.id != s.block)
+            .take_while(|u| u.id != e.block)
+            .filter(|u| u.text)
+            .all(|u| plain(u.id))
+    }
+
     pub fn turn(
         &mut self,
         kind: BlockKind,
@@ -3899,14 +3932,7 @@ impl Editor {
             ..Default::default()
         };
         let xml = docxml::serialize(&doc);
-        // From the title into the body the blocks leave the title's words out: hold nothing, so
-        // that where the clipboard keeps the text alone the paste still has every word.
-        if self.starts_in_title() && !self.in_title() {
-            crate::clipboard::forget(cx);
-            cx.write_to_clipboard(crate::clipboard::copied(text, xml, &doc.blocks));
-        } else {
-            crate::clipboard::write(text, xml, &doc.blocks, cx);
-        }
+        crate::clipboard::write(text, xml, &doc.blocks, cx);
         true
     }
 
@@ -4978,16 +5004,21 @@ impl Editor {
         .on_action(guard(cx, Self::on_undo))
         .on_action(guard(cx, Self::on_redo))
         .on_action(guard(cx, Self::on_save))
-        // macOS dims a menu-bar row that no listener takes, so what a title cannot take is not
-        // listened for there (Zed registers an action only where it applies). Elsewhere there is
-        // no menu bar, and an unclaimed chord would fall to the browser or the desktop.
-        .when(!(cfg!(target_os = "macos") && self.in_title()), |d| {
+        // macOS dims a menu-bar row that no listener takes, so what a title or a code block cannot
+        // take is not listened for there (Zed registers an action only where it applies). Elsewhere
+        // there is no menu bar, and an unclaimed chord would fall to the browser or the desktop.
+        .when(!(cfg!(target_os = "macos") && self.in_plain_text()), |d| {
             d.on_action(guard(cx, Self::on_bold))
                 .on_action(guard(cx, Self::on_italic))
                 .on_action(guard(cx, Self::on_underline))
                 .on_action(guard(cx, Self::on_strike))
                 .on_action(guard(cx, Self::on_inline_code))
-                .on_action(guard(cx, Self::on_turn_text))
+                .on_action(guard(cx, Self::on_align_left))
+                .on_action(guard(cx, Self::on_align_center))
+                .on_action(guard(cx, Self::on_align_right))
+        })
+        .when(!(cfg!(target_os = "macos") && self.in_title()), |d| {
+            d.on_action(guard(cx, Self::on_turn_text))
                 .on_action(guard(cx, Self::on_turn_h1))
                 .on_action(guard(cx, Self::on_turn_h2))
                 .on_action(guard(cx, Self::on_turn_h3))
@@ -4996,12 +5027,9 @@ impl Editor {
                 .on_action(guard(cx, Self::on_turn_todo))
                 .on_action(guard(cx, Self::on_turn_code))
                 .on_action(guard(cx, Self::on_turn_quote))
-                .on_action(guard(cx, Self::on_align_left))
-                .on_action(guard(cx, Self::on_align_center))
-                .on_action(guard(cx, Self::on_align_right))
         })
         .when(
-            !(cfg!(target_os = "macos") && self.starts_in_title()),
+            !(cfg!(target_os = "macos") && self.starts_in_plain_text()),
             |d| {
                 d.on_action(guard(cx, Self::on_link))
                     .on_action(guard(cx, Self::on_insert_reminder))

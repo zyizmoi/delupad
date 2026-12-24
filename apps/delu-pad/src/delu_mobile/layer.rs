@@ -1138,8 +1138,8 @@ impl Render for TouchLayer {
                 slots = selection::bar_slots(self.format_open, self.link_open, attach_armed, false);
             }
             let ed = self.ed.read(cx);
-            if ed.starts_in_title() {
-                slots = selection::for_title(slots, ed.in_title());
+            if ed.starts_in_plain_text() {
+                slots = selection::for_plain_text(slots, ed.in_plain_text());
             }
             let (w, tight) = selection::fit(&slots, vw);
             // The bar's bounds: the editor's own viewport (below the phone top bar,
@@ -1283,7 +1283,12 @@ impl Render for TouchLayer {
                 paint: Some(self.check.toolbar.clone()),
             };
             let ed = self.ed.read(cx);
-            let dim = toolbar::dimmed(ed.core.can_undo(), ed.starts_in_title(), ed.in_title());
+            let dim = toolbar::dimmed(
+                ed.core.can_undo(),
+                ed.starts_in_plain_text(),
+                ed.in_plain_text(),
+                ed.in_title(),
+            );
             let safe = super::insets::safe();
             root = root.child(
                 div()

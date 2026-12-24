@@ -361,6 +361,135 @@ fn a_title_takes_no_link_or_bold(cx: &mut TestAppContext) {
     assert_eq!(offered(true), (elsewhere, elsewhere));
 }
 
+/// Copied from inside the title into the text, a paste here has every word: the title's part
+/// first, then the text. The same from a clipboard that kept the text alone (Android, the web).
+#[gpui::test]
+fn a_copy_from_the_title_pastes_every_word(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection, TITLE};
+    use crate::editor::keymap as k;
+    let (ws, cx) = open_with_text(cx, "body line\n");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let lines = |cx: &mut VisualTestContext| {
+        ed.read_with(cx, |e, _| {
+            let mut lines = Vec::new();
+            e.core
+                .doc
+                .for_each_block(|b| lines.push(b.text.text.clone()));
+            lines
+        })
+    };
+    // "king" of the title "Parking" and "body" of the first line
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            window.focus(&e.focus_handle(cx), cx);
+            let first = e.core.doc.blocks[0].id;
+            e.core.sel = Selection {
+                anchor: Pos::new(TITLE, 3),
+                head: Pos::new(first, 4),
+            };
+            cx.notify();
+        })
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.dispatch_action(k::Copy);
+    let new_line = |cx: &mut VisualTestContext| {
+        ed.update(cx, |e, cx| {
+            let last = e.core.doc.blocks.last().expect("a last line").id;
+            e.core.caret_to_end_of(last);
+            cx.notify();
+        });
+        draw(cx, &ws, (1440., 900.));
+        cx.dispatch_action(k::Enter);
+    };
+    new_line(cx);
+    cx.dispatch_action(k::Paste);
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(lines(cx), ["body line", "king", "body"]);
+
+    let text = cx
+        .read_from_clipboard()
+        .and_then(|c| c.text())
+        .expect("the copy's text");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+    new_line(cx);
+    cx.dispatch_action(k::Paste);
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(lines(cx), ["body line", "king", "body", "king", "body"]);
+}
+
+/// With the caret in a code block the macOS menu bar dims what would do nothing there: Link,
+/// Bold and alignment. It can still be turned into a heading.
+#[gpui::test]
+fn a_code_block_takes_no_link_or_bold(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    use crate::editor::keymap as k;
+    let (ws, cx) = open_with_text(cx, "body\n\n```\ncode\n```\n\n```\nmore\n```\n");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let mut offered = |from: usize, to: usize| {
+        cx.update(|window, cx| {
+            ed.update(cx, |e, cx| {
+                window.focus(&e.focus_handle(cx), cx);
+                let (a, b) = (e.core.doc.blocks[from].id, e.core.doc.blocks[to].id);
+                e.core.sel = Selection {
+                    anchor: Pos::new(a, 0),
+                    head: Pos::new(b, 2),
+                };
+                cx.notify();
+            })
+        });
+        draw(cx, &ws, (1440., 900.));
+        cx.update(|window, cx| {
+            [
+                window.is_action_available(&k::Link, cx),
+                window.is_action_available(&k::Bold, cx),
+                window.is_action_available(&k::AlignLeft, cx),
+                window.is_action_available(&k::TurnH1, cx),
+            ]
+        })
+    };
+    let elsewhere = !cfg!(target_os = "macos");
+    assert_eq!(offered(0, 0), [true; 4]);
+    assert_eq!(offered(1, 1), [elsewhere, elsewhere, elsewhere, true]);
+    // two code blocks, all of it plain text; from the text into code, the text takes bold
+    assert_eq!(offered(1, 2), [elsewhere, elsewhere, elsewhere, true]);
+    assert_eq!(offered(0, 1), [true; 4]);
+}
+
+/// The bar over words selected in a code block has Copy, and Turn into behind Aa; nothing that
+/// would do nothing there.
+#[gpui::test]
+fn the_bar_in_a_code_block_offers_no_link_highlight_or_formatting(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(cx, "body\n\n```\nlet tea = 1;\n```\n");
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            window.focus(&e.focus_handle(cx), cx);
+            let code = e.core.doc.blocks[1].id;
+            e.core.sel = Selection {
+                anchor: Pos::new(code, 4),
+                head: Pos::new(code, 7),
+            };
+            cx.notify();
+        })
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("tb-copy").is_some(), "Copy stays");
+    for gone in ["tb-highlight", "tb-note"] {
+        assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+    let aa = cx.debug_bounds("tb-format").expect("Aa on the bar");
+    cx.simulate_click(aa.center(), Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("tb-turn").is_some(), "Turn into stays");
+    for gone in ["tb-b", "tb-link", "tb-web-link", "tb-code", "tb-equation"] {
+        assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+}
+
 /// Copy as Markdown leaves a picture's words, never its path; pasted back here, the picture.
 #[gpui::test]
 fn copy_as_markdown_brings_the_picture_back_here_only(cx: &mut TestAppContext) {

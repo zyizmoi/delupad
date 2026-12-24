@@ -552,6 +552,8 @@ pub(crate) enum CmdCtx {
     Note,
     /// A note with the caret in its title, which takes no link and is no block to turn.
     Title,
+    /// A note with the caret in a code block, which takes no link.
+    Code,
 }
 
 impl CmdCtx {
@@ -561,6 +563,7 @@ impl CmdCtx {
             CmdCtx::Always => c.ctx() == CmdCtx::Always,
             CmdCtx::Note => true,
             CmdCtx::Title => !matches!(c.act, Act::Link | Act::LinkNote | Act::TurnTodo),
+            CmdCtx::Code => !matches!(c.act, Act::Link | Act::LinkNote),
         }
     }
 }
@@ -1012,14 +1015,12 @@ impl Workspace {
     pub(crate) fn palette_ctx(&self, cx: &App) -> CmdCtx {
         if self.view != crate::app::View::Doc || self.current.is_none() {
             CmdCtx::Always
-        } else if self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).starts_in_title())
-        {
-            CmdCtx::Title
         } else {
-            CmdCtx::Note
+            match self.editor.as_ref().map(|e| e.read(cx)) {
+                Some(e) if e.starts_in_title() => CmdCtx::Title,
+                Some(e) if e.starts_in_plain_text() => CmdCtx::Code,
+                _ => CmdCtx::Note,
+            }
         }
     }
 
@@ -2600,6 +2601,21 @@ mod tests {
             titles(CmdCtx::Always),
             ["New note", "Focus mode", "Open graph", "Open settings"]
         );
+    }
+
+    /// A code block takes no link, and can still be turned into a to-do.
+    #[test]
+    fn a_code_block_lists_no_link() {
+        let titles = |ctx| -> Vec<&'static str> {
+            matching_commands_in("", ctx)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect()
+        };
+        let note = titles(CmdCtx::Note);
+        let code = titles(CmdCtx::Code);
+        let gone: Vec<_> = note.iter().filter(|t| !code.contains(t)).collect();
+        assert_eq!(gone, [&"Link to a note", &"Link to a website"]);
     }
 
     /// With the caret in the title, no command is listed that would do nothing there.
