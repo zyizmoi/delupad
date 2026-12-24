@@ -1,10 +1,10 @@
 use crate::{
     app::{View, Workspace},
     model::{BlockKind, Document},
-    store::{Entry, FileDelta, FileState},
+    store::{Entry, EntryKey, FileDelta, FileState},
 };
 use gpui::*;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Clone)]
 struct Record {
@@ -46,6 +46,21 @@ struct Across {
     before: FileState,
     after: FileState,
 }
+/// Whether `c` is a change of `e`: its id, in its top-level folder.
+fn is_of(c: &FileDelta, e: &Entry) -> bool {
+    e.id == c.id && e.top == c.top
+}
+
+/// The rows of a move by name: their id, with their folder too for an id two of them have.
+fn by_name(rows: Vec<Entry>, twice: &HashSet<String>) -> HashMap<(Option<String>, String), Entry> {
+    rows.into_iter()
+        .map(|e| {
+            let folder = twice.contains(&e.id).then(|| e.top.clone());
+            ((folder, e.id.clone()), e)
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub(crate) struct FileHistory {
     undo: Vec<Record>,
@@ -84,7 +99,7 @@ impl Workspace {
         changes
             .iter()
             .map(|c| {
-                let entry = self.entries.iter().find(|e| e.id == c.id).cloned();
+                let entry = self.entries.iter().find(|e| is_of(c, e)).cloned();
                 let make = |state: &FileState| {
                     let mut e = entry.clone().unwrap_or_else(|| Entry {
                         id: c.id.clone(),
@@ -95,7 +110,7 @@ impl Workspace {
                         reminders: vec![],
                         links: vec![],
                         note: None,
-                        top: String::new(),
+                        top: c.top.clone(),
                     });
                     e.title = state.title.clone();
                     e.meta.folder = state.folder.then(|| state.title.clone());
@@ -141,7 +156,10 @@ impl Workspace {
             return;
         };
         for delta in changes {
-            match merged.iter_mut().find(|c| c.id == delta.id) {
+            match merged
+                .iter_mut()
+                .find(|c| c.id == delta.id && c.top == delta.top)
+            {
                 Some(c) => c.after = delta.after,
                 None => merged.push(delta),
             }
@@ -181,7 +199,7 @@ impl Workspace {
             return;
         };
         let mut across = None;
-        merged.retain(|c| c.id != id);
+        merged.retain(|c| c.id != id || (c.top != from && c.top != to));
         for delta in changes {
             if delta.id == id {
                 if let (Some(before), Some(after)) = (delta.before, delta.after) {
@@ -195,7 +213,10 @@ impl Workspace {
                 }
                 continue;
             }
-            match merged.iter_mut().find(|c| c.id == delta.id) {
+            match merged
+                .iter_mut()
+                .find(|c| c.id == delta.id && c.top == delta.top)
+            {
                 Some(c) if rows_only(c) => *c = delta,
                 Some(c) => c.after = delta.after,
                 None => merged.push(delta),
@@ -221,26 +242,35 @@ impl Workspace {
     }
 
     pub(crate) fn remember_tree_move(&mut self, before: Vec<Entry>, label: &'static str) -> u64 {
-        let old: HashMap<_, _> = before.into_iter().map(|e| (e.id.clone(), e)).collect();
-        let new: HashMap<_, _> = self
-            .entries
-            .iter()
-            .map(|e| (e.id.clone(), e.clone()))
-            .collect();
-        let mut ids: Vec<_> = old.keys().chain(new.keys()).cloned().collect();
-        ids.sort();
-        ids.dedup();
+        // Two folders can hold one id: such rows are told apart by their folder.
+        let mut twice = HashSet::new();
+        for rows in [before.as_slice(), &self.entries] {
+            let mut seen = HashSet::new();
+            twice.extend(
+                rows.iter()
+                    .filter(|e| !seen.insert(e.id.as_str()))
+                    .map(|e| e.id.clone()),
+            );
+        }
+        let old = by_name(before, &twice);
+        let new = by_name(self.entries.to_vec(), &twice);
+        let mut names: Vec<_> = old.keys().chain(new.keys()).cloned().collect();
+        names.sort();
+        names.dedup();
         let mut changes = vec![];
         let mut entries = vec![];
-        for id in ids {
-            let a = old.get(&id).map(FileState::of);
-            let b = new.get(&id).map(FileState::of);
+        for name in names {
+            let (was, is) = (old.get(&name), new.get(&name));
+            let a = was.map(FileState::of);
+            let b = is.map(FileState::of);
             if a == b {
                 continue;
             }
-            entries.push((old.get(&id).cloned(), new.get(&id).cloned()));
+            let top = was.or(is).map(|e| e.top.clone()).unwrap_or_default();
+            entries.push((was.cloned(), is.cloned()));
             changes.push(FileDelta {
-                id,
+                top,
+                id: name.1,
                 before: a,
                 after: b,
             });
@@ -257,6 +287,7 @@ impl Workspace {
         label: &'static str,
     ) -> u64 {
         let change = FileDelta {
+            top: old.top.clone(),
             id: old.id.clone(),
             before: Some(FileState::of(&old)),
             after: new.as_ref().map(FileState::of),
@@ -477,13 +508,14 @@ impl Workspace {
                 return None;
             }
             // The open editor's buffer may be ahead of the file (a save still pending).
-            if self.current.as_deref() == Some(c.id.as_str())
+            let row = self.store.key(&c.id);
+            if self.is_open_key(&row)
                 && let Some(ed) = &self.editor
                 && note_has_writing(&ed.read(cx).core.doc, &after.title)
             {
                 return Some(after.title.clone());
             }
-            match self.store.load(&c.id) {
+            match self.store.at(&row).load(&c.id) {
                 Ok(doc) if !note_has_writing(&doc, &after.title) => None,
                 // A page that will not read is kept too: nothing proves it is the empty one made.
                 Ok(_) | Err(_) => Some(after.title.clone()),
@@ -605,7 +637,8 @@ impl Workspace {
                     .as_ref()
                     .zip(c.after.as_ref())
                     .is_some_and(|(a, b)| a.title != b.title);
-            if content && !self.document_peers(&c.id, window, cx).is_empty() {
+            let row = self.store.key(&c.id);
+            if content && !self.document_peers_of(&row, window, cx).is_empty() {
                 self.show_toast_kind(
                     crate::ui::ToastKind::Error,
                     crate::settings::tr(
@@ -620,12 +653,10 @@ impl Workspace {
         }
         self.file_history.busy = true;
         let previous = self.entries.to_vec();
-        for (a, b) in &record.entries {
+        for ((a, b), delta) in record.entries.iter().zip(&record.changes) {
             let target = if redo { b } else { a };
-            let id = a.as_ref().or(b.as_ref()).unwrap().id.clone();
             if let Some(target) = target {
-                if let Some(entry) = self.entries.edit().iter_mut().find(|e| e.id == id) {
-                    let delta = record.changes.iter().find(|c| c.id == id).unwrap();
+                if let Some(entry) = self.entries.edit().iter_mut().find(|e| is_of(delta, e)) {
                     let fields_changed = delta.before.as_ref().zip(delta.after.as_ref());
                     if fields_changed.is_some_and(|(a, b)| a.title != b.title) {
                         entry.title = target.title.clone();
@@ -646,22 +677,18 @@ impl Workspace {
                     self.expanded.insert(parent.clone());
                 }
             } else {
-                self.entries.edit().retain(|e| e.id != id);
+                self.entries.edit().retain(|e| !is_of(delta, e));
             }
         }
-        // Each change goes to the top-level folder holding its page now (one that holds none, to the
-        // first: it fails there as changed); a move between two, to both.
+        // Each change goes to the top-level folder it happened in (one that is no longer open, to
+        // the first: it fails there as changed); a move between two, to both.
         let mut groups: Vec<(String, Vec<FileDelta>)> = vec![];
-        let first = record.changes.iter().find_map(|c| {
-            self.store
-                .top_of(&c.id)
-                .or_else(|| self.store.trash_top(&c.id))
-        });
+        let open = |c: &&FileDelta| self.store.top_path(&c.top).is_some();
+        let first = record.changes.iter().find(open).map(|c| c.top.clone());
         for c in &record.changes {
-            let Some(k) = self
-                .store
-                .top_of(&c.id)
-                .or_else(|| self.store.trash_top(&c.id))
+            let Some(k) = Some(c)
+                .filter(open)
+                .map(|c| c.top.clone())
                 .or_else(|| first.clone())
             else {
                 continue;
@@ -790,7 +817,8 @@ impl Workspace {
                             w.file_history.redo.push(record.clone());
                         }
                         if let Some(id) = w.current.clone() {
-                            if let Some(entry) = w.entries.iter().find(|e| e.id == id) {
+                            let open = w.store.opened_key(&id);
+                            if let Some(entry) = w.entry_at(&open) {
                                 if w.editor.is_some() {
                                     let title = entry.title.clone();
                                     let _ = w.store.accept_file_title(&id, &title);
@@ -807,7 +835,7 @@ impl Workspace {
                         }
                         if w.folder_current
                             .as_ref()
-                            .is_some_and(|id| !w.entries.iter().any(|e| &e.id == id))
+                            .is_some_and(|id| w.entry_at(&w.store.opened_key(id)).is_none())
                         {
                             w.folder_current = None;
                             w.view = View::Default;

@@ -772,7 +772,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
-        let open_key = EntryKey::new(top, id);
+        let (open_key, menu_key) = (EntryKey::new(top, id), self.store.key(id));
         let refused_path = refused.map(|f| f.path.clone());
         let is_refused = refused.is_some();
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
@@ -783,18 +783,18 @@ impl Workspace {
             .then(|| {
                 self.rename
                     .as_ref()
-                    .filter(|r| r.id == id)
+                    .filter(|r| r.row.id() == id && r.row.folder() == top)
                     .map(|r| r.field.clone())
             })
             .flatten();
         // a library row (not Today, Graph or a Linked-here link) has the hover buttons
-        let group = SharedString::from(format!("dl-row-{key}-{id}"));
+        let group = SharedString::from(format!("dl-row-{key}-{}", self.row_tag(top, id)));
         let count_group = (key == "doc").then(|| group.clone());
         // the row the keys are on while the keyboard moved last (`tree_keys`)
-        let ringed = (key == "doc" || key == "refused") && self.tree_lit.as_deref() == Some(id);
+        let ringed = (key == "doc" || key == "refused") && self.tree_ringed(top, id);
         let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
-            .then(|| self.shell_row_buttons(group.clone(), id, key, &label, folder, cx));
+            .then(|| self.shell_row_buttons(group.clone(), &open_key, key, &label, folder, cx));
         // Title travels: this row's label box, recorded at prepaint for the seed.
         let label_box = (!is_refused && !special)
             .then(|| (self.title_labels.clone(), id.to_string(), label.to_string()));
@@ -919,7 +919,10 @@ impl Workspace {
                 d.debug_selector(|| "refused-row".into())
             })
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
-                if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
+                if w.rename
+                    .as_ref()
+                    .is_some_and(|r| r.row.id() == open_key.id())
+                {
                     return;
                 }
                 // A file the library cannot read opens its explanation, not a document
@@ -930,7 +933,7 @@ impl Workspace {
                 // the keys start from the row that was clicked; a folder keeps them (a note's
                 // page takes them)
                 if is_doc {
-                    w.tree_cursor = Some(open_id.clone());
+                    w.set_tree_cursor(open_key.folder(), &open_id);
                     if folder {
                         w.focus_tree(window, cx);
                     }
@@ -954,10 +957,11 @@ impl Workspace {
                     // Rows with no entry behind them (the quick rows, Graph, New
                     // note) have no menu to draw: setting the state would only
                     // steal the keys and draw nothing, as the touch row guards.
-                    if !w.entries.iter().any(|e| e.id == menu_id) {
+                    if w.entry_at(&menu_key).is_none() {
                         return;
                     }
                     w.row_menu = Some(RowMenu {
+                        top: menu_key.folder().to_string(),
                         id: menu_id.clone(),
                         pos: ev.position,
                         corner: Anchor::TopLeft,
@@ -976,20 +980,22 @@ impl Workspace {
     fn shell_row_buttons(
         &self,
         group: SharedString,
-        id: &str,
+        row: &EntryKey,
         key: &str,
         name: &str,
         folder: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         use crate::design::{Button, ButtonSize};
-        let lit = self.tree_lit.as_deref() == Some(id);
-        let from = format!("sidebar:{key}-{id}");
+        let (top, id) = (row.folder(), row.id());
+        let tag = self.row_tag(top, id);
+        let lit = self.tree_ringed(top, id);
+        let from = format!("sidebar:{key}-{tag}");
         let more_open = self
             .row_menu
             .as_ref()
-            .is_some_and(|m| m.id == id && m.from.as_ref() == Some(&from));
-        let add_slot = format!("add-{key}-{id}");
+            .is_some_and(|m| m.id == id && m.top == top && m.from.as_ref() == Some(&from));
+        let add_slot = format!("add-{key}-{tag}");
         let add_open = self
             .create_menu
             .as_ref()
@@ -1017,8 +1023,9 @@ impl Workspace {
         };
         let add = folder.then(|| {
             let (lookup, slot, fid) = (self.more_bounds.clone(), add_slot.clone(), id.to_string());
+            let folder_key = row.clone();
             reveal(
-                Button::ghost(SharedString::from(format!("dl-add-{key}-{id}")))
+                Button::ghost(SharedString::from(format!("dl-add-{key}-{tag}")))
                     .sized(ButtonSize::Xs)
                     .on_wash()
                     .pointer_only()
@@ -1053,12 +1060,13 @@ impl Workspace {
         let more = {
             let (lookup, slot, mid, mfrom) = (
                 self.more_bounds.clone(),
-                format!("{key}-{id}"),
+                format!("{key}-{tag}"),
                 id.to_string(),
                 from.clone(),
             );
+            let row = row.clone();
             reveal(
-                Button::ghost(SharedString::from(format!("dl-more-{key}-{id}")))
+                Button::ghost(SharedString::from(format!("dl-more-{key}-{tag}")))
                     .sized(ButtonSize::Xs)
                     .on_wash()
                     .pointer_only()
@@ -1081,12 +1089,13 @@ impl Workspace {
                             return;
                         };
                         let menu_h = crate::sidebar::row_menu_height(
-                            crate::sidebar::ROW_ITEMS + usize::from(w.takes_children(&mid)),
+                            crate::sidebar::ROW_ITEMS + usize::from(w.takes_children_at(&row)),
                             crate::sidebar::ROW_DIVIDERS,
                         );
                         let (pos, corner) =
                             crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
                         w.row_menu = Some(RowMenu {
+                            top: w.store.key(&mid).folder().to_string(),
                             id: mid.clone(),
                             pos,
                             corner,
@@ -1465,7 +1474,7 @@ impl Workspace {
         let single = tops.len() <= 1;
         self.sync_sidebar_model(single);
         // the row the keys are on, while the keyboard moved last: its ring and its buttons
-        self.tree_lit = self.tree_ring(window);
+        self.sync_tree_ring(window);
         if let Some(at) = self.take_reveal(LibraryList::Sidebar) {
             self.sidebar_model
                 .scroll
@@ -1713,7 +1722,7 @@ impl Workspace {
                                         .text_color(ink3)
                                         .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
                                         .child(format!("Show all {n}"))
-                                        .when(w.tree_lit.as_deref() == Some(r.id.as_str()), |d| {
+                                        .when(w.tree_ringed(&r.top, &r.id), |d| {
                                             d.relative().child(crate::design::focus::inset_ring(6.))
                                         })
                                         .on_click({
@@ -1729,7 +1738,7 @@ impl Workspace {
                                     // The chevron folds and unfolds; the row's name opens the
                                     // folder page and unfolds it (sidebar_click, navigation spec
                                     // §14 Q1: a click on a folder in the sidebar is a move).
-                                    let fold_id = r.id.clone();
+                                    let (fold_top, fold_id) = (r.top.clone(), r.id.clone());
                                     let lead = div()
                                         .id(SharedString::from(format!("fold-{}", r.id)))
                                         .aria_label(format!(
@@ -1752,7 +1761,7 @@ impl Workspace {
                                             if !w.expanded.remove(&fold_id) {
                                                 w.expanded.insert(fold_id.clone());
                                             }
-                                            w.tree_cursor = Some(fold_id.clone());
+                                            w.set_tree_cursor(&fold_top, &fold_id);
                                             w.focus_tree(window, cx);
                                             cx.notify();
                                         }))

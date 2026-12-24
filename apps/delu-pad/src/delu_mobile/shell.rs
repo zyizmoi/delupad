@@ -432,28 +432,28 @@ impl DrawerFlow {
 
 impl Workspace {
     /// The height of the row menu for `id` (what `design::hang` needs to pick a side).
-    fn row_menu_height_for(&self, id: &str) -> f32 {
+    fn row_menu_height_for(&self, row: &EntryKey) -> f32 {
         crate::sidebar::row_menu_height(
-            crate::sidebar::ROW_ITEMS + usize::from(self.takes_children(id)),
+            crate::sidebar::ROW_ITEMS + usize::from(self.takes_children_at(row)),
             crate::sidebar::ROW_DIVIDERS,
         )
     }
 
-    /// Whether `id` is a library row (a note or a folder) with a menu.
-    fn row_has_menu(&self, id: &str) -> bool {
-        self.entries.iter().any(|e| e.id == id)
+    /// Whether `row` is a library row (a note or a folder) with a menu.
+    fn row_has_menu(&self, row: &EntryKey) -> bool {
+        self.entry_at(row).is_some()
     }
 
-    /// Opens the row menu of `id` at `pos` (a long press, a right-click or its "...").
+    /// Opens the row menu of `row` at `pos` (a long press, a right-click or its "...").
     pub(crate) fn open_touch_row_menu(
         &mut self,
-        id: &str,
+        row: &EntryKey,
         pos: gpui::Point<gpui::Pixels>,
         corner: gpui::Anchor,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_touch_row_menu_at(id, pos, corner, true, window, cx);
+        self.open_touch_row_menu_at(row, pos, corner, true, window, cx);
     }
 
     /// The row's menu at `pos`; `focus` false leaves the keys where they were. The browser's
@@ -462,18 +462,19 @@ impl Workspace {
     /// redrew the app at a third of its logical width at DPR 3).
     pub(crate) fn open_touch_row_menu_at(
         &mut self,
-        id: &str,
+        row: &EntryKey,
         pos: gpui::Point<gpui::Pixels>,
         corner: gpui::Anchor,
         focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.row_has_menu(id) {
+        if !self.row_has_menu(row) {
             return;
         }
         self.row_menu = Some(crate::app::RowMenu {
-            id: id.to_string(),
+            top: row.folder().to_string(),
+            id: row.id().to_string(),
             pos,
             corner,
             sub: false,
@@ -506,8 +507,9 @@ impl Workspace {
         m: Rows,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (open_id, menu_id) = (id.to_string(), id.to_string());
+        let open_id = id.to_string();
         let open_key = EntryKey::new(top, id);
+        let menu_key = self.store.key(id);
         let refused_path = refused.map(|f| f.path.clone());
 
         let is_refused = refused.is_some();
@@ -517,7 +519,7 @@ impl Workspace {
             .then(|| {
                 self.rename
                     .as_ref()
-                    .filter(|r| r.id == id)
+                    .filter(|r| r.row.id() == id)
                     .map(|r| r.field.clone())
             })
             .flatten();
@@ -527,7 +529,7 @@ impl Workspace {
             let (slot, lookup, mid) = (
                 format!("touch-more-{id}"),
                 self.more_bounds.clone(),
-                menu_id.clone(),
+                menu_key.clone(),
             );
             let record = (slot.clone(), self.more_bounds.clone());
             let more = crate::design::focus::touch_target_close(div())
@@ -559,7 +561,8 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |w, _: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    if w.row_menu.as_ref().is_some_and(|r| r.id == mid) {
+                    let shown = |m: &crate::app::RowMenu| m.id == mid.id() && m.top == mid.folder();
+                    if w.row_menu.as_ref().is_some_and(shown) {
                         w.row_menu = None;
                         cx.notify();
                         return;
@@ -581,7 +584,7 @@ impl Workspace {
             // it records them: the library screen's and the pinned sidebar's rows would otherwise
             // pile up a box per row per frame, and a long press could pick a box from an old frame.
             let press = self.mobile.drawer.then(|| {
-                let lid = menu_id.clone();
+                let lid = menu_key.clone();
                 let rows = self.mobile.press_rows.clone();
                 canvas(
                     |b, _, _| b,
@@ -612,7 +615,7 @@ impl Workspace {
         });
         let words_probe = words.and_then(crate::devtools::row_probe);
         // the row the keys are on, while the keyboard moved last (`tree_keys`, the drawer's too)
-        let ringed = self.tree_lit.as_deref() == Some(id);
+        let ringed = self.tree_ringed(top, id);
         // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
         let hover = super::env(cx).input.hover();
         // Title travels: this row's label box, recorded at prepaint for the seed.
@@ -796,19 +799,22 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener({
-                    let id = id.to_string();
+                    let key = menu_key.clone();
                     move |w, ev: &gpui::MouseDownEvent, window, cx| {
                         // no row menu: every action in it would touch the file's name or bytes
-                        if is_refused || id.is_empty() || !w.row_has_menu(&id) {
+                        if is_refused || key.id().is_empty() || !w.row_has_menu(&key) {
                             return;
                         }
-                        w.open_touch_row_menu(&id, ev.position, gpui::Anchor::TopLeft, window, cx);
+                        w.open_touch_row_menu(&key, ev.position, gpui::Anchor::TopLeft, window, cx);
                     }
                 }),
             )
             .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| {
                 // a tap in the field places the caret; the row under it opens nothing
-                if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
+                if w.rename
+                    .as_ref()
+                    .is_some_and(|r| r.row.id() == open_key.id())
+                {
                     return;
                 }
                 // A file the library cannot read opens its explanation, not a document
@@ -1130,7 +1136,7 @@ impl Workspace {
                                     w.show_all_folders.insert(folder.clone());
                                     cx.notify();
                                 }))
-                                .when(self.tree_lit.as_deref() == Some(r.id.as_str()), |d| {
+                                .when(self.tree_ringed(&r.top, &r.id), |d| {
                                     d.relative()
                                         .child(crate::design::focus::inset_ring(m.radius))
                                 }),
@@ -1290,7 +1296,9 @@ impl Workspace {
         head: usize,
     ) {
         let Some(r) = &self.rename else { return };
-        if let Some(k) = rows.iter().position(|row| row.id == r.id)
+        if let Some(k) = rows
+            .iter()
+            .position(|row| row.id == r.row.id() && row.top == r.row.folder())
             && std::mem::take(&mut self.mobile.reveal_rename)
         {
             state.scroll_to(gpui::ListOffset {
@@ -1724,7 +1732,7 @@ impl Workspace {
         // the counts and the rows are the model's, rebuilt when their inputs move, not per frame
         self.sync_sidebar_model(tops.len() <= 1);
         // the row the keys are on, while the keyboard moved last (the drawer's too)
-        self.tree_lit = self.tree_ring(window);
+        self.sync_tree_ring(window);
         let tree_stop = self
             .tree_focus
             .clone()
@@ -2404,17 +2412,17 @@ impl Workspace {
                     {
                         return;
                     }
-                    let id = rows
+                    let key = rows
                         .borrow()
                         .iter()
                         .find(|(_, r)| r.contains(&ev.start_position))
-                        .map(|(id, _)| id.clone());
-                    let Some(id) = id else {
+                        .map(|(key, _)| key.clone());
+                    let Some(key) = key else {
                         return;
                     };
                     let at = ev.start_position;
                     ws.update(cx, |w, cx| {
-                        w.open_touch_row_menu(&id, at, gpui::Anchor::TopLeft, window, cx)
+                        w.open_touch_row_menu(&key, at, gpui::Anchor::TopLeft, window, cx)
                     });
                     window.prevent_default();
                     cx.stop_propagation();

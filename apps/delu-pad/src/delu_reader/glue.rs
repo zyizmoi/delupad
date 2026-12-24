@@ -456,7 +456,8 @@ impl Workspace {
                         .cursor_pointer()
                         .child("Convert to Markdown")
                         .on_click(cx.listener(move |w, _, window, cx| {
-                            w.ask_convert(&id, true, window, cx)
+                            let row = w.store.key(&id);
+                            w.ask_convert(&row, true, window, cx)
                         })),
                     6.,
                 ))

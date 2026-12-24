@@ -122,6 +122,16 @@ impl crate::app::Workspace {
 
     /// A row menu's 在新窗口中打开 (a page's, a folder's, a top-level folder's): `id` in a window of
     /// its own, sized and with the sidebar as this one (`opener`); a folder's shows its page.
+    /// `open_in_new_window` of exactly this row: a namesake in another folder is not it.
+    pub(crate) fn open_row_in_new_window(
+        &mut self,
+        row: &crate::store::EntryKey,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_in_new_window(row.id().to_string(), window, cx)
+    }
+
     pub(crate) fn open_in_new_window(
         &mut self,
         id: String,

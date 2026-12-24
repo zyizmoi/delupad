@@ -1001,6 +1001,7 @@ fn trash_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
         deleted: 0,
         parent: None,
         meta: crate::store::Meta::default(),
+        top: String::new(),
     };
     let controls = [
         "trash-close",

@@ -1720,12 +1720,13 @@ impl Workspace {
         t
     }
 
-    fn open_row_menu(&mut self, id: &str, key: &str, cx: &mut Context<Self>) {
+    fn open_row_menu(&mut self, row: &EntryKey, key: &str, cx: &mut Context<Self>) {
         let b = self.more_bounds.borrow().get(key).copied();
         let Some(b) = b else { return };
         let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
         self.row_menu = Some(RowMenu {
-            id: id.to_string(),
+            top: row.folder().to_string(),
+            id: row.id().to_string(),
             pos,
             corner,
             sub: false,
@@ -1741,7 +1742,7 @@ impl Workspace {
         key: String,
         cx: &mut Context<Self>,
     ) -> crate::design::Button {
-        let id = e.id.clone();
+        let row = self.store.key(&e.id);
         let (rec, k2) = (self.more_bounds.clone(), key.clone());
         let open = self
             .row_menu
@@ -1767,7 +1768,7 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |w, _, _, cx| {
                 cx.stop_propagation();
-                w.open_row_menu(&id, &k2, cx);
+                w.open_row_menu(&row, &k2, cx);
             }))
     }
 
@@ -1947,6 +1948,7 @@ impl Workspace {
                         .map(|i| {
                             let e = &entries[i];
                             let (id2, arm) = (e.id.clone(), e.id.clone());
+                            let top2 = ws.store.key(&e.id).folder().to_string();
                             let menu_on = ws.row_menu.as_ref().is_some_and(|m| m.id == e.id);
                             let check = ws.card_check(e);
                             let key = SharedString::from(format!("page-row-{}", e.id));
@@ -2016,6 +2018,7 @@ impl Workspace {
                                         MouseButton::Right,
                                         cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
                                             w.row_menu = Some(RowMenu {
+                                                top: top2.clone(),
                                                 id: id2.clone(),
                                                 pos: ev.position,
                                                 corner: Anchor::TopLeft,
@@ -2287,6 +2290,7 @@ impl Workspace {
     fn render_doc_card(&self, e: &Entry, card_h: f32, cx: &mut Context<Self>) -> AnyElement {
         const RING: f32 = 3.;
         let id2 = e.id.clone();
+        let top2 = self.store.key(&e.id).folder().to_string();
         let thumb = self.thumb(e);
         let radius = 32.;
         let menu_on = self.row_menu.as_ref().is_some_and(|m| m.id == e.id);
@@ -2356,6 +2360,7 @@ impl Workspace {
                     MouseButton::Right,
                     cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
                         w.row_menu = Some(RowMenu {
+                            top: top2.clone(),
                             id: id2.clone(),
                             pos: ev.position,
                             corner: Anchor::TopLeft,

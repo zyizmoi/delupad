@@ -118,7 +118,8 @@ impl Workspace {
             let id = ids[i].clone();
             match k.key.as_str() {
                 "enter" | "space" => {
-                    self.card_click(&id, window, cx);
+                    let row = self.shown_key(&id);
+                    self.card_click_entry(&row, window, cx);
                     if self.view == crate::app::View::Folder && self.batch.is_some() {
                         window.focus(&self.page_nav.handle, cx);
                     }
@@ -126,7 +127,8 @@ impl Workspace {
                     return true;
                 }
                 "f2" => {
-                    self.start_rename(&id, window, cx);
+                    let row = self.shown_key(&id);
+                    self.start_rename_row(&row, window, cx);
                     return true;
                 }
                 _ if menu => {
@@ -135,6 +137,7 @@ impl Workspace {
                         point(b.left() + px(16.), b.top() + px(16.))
                     });
                     self.row_menu = Some(RowMenu {
+                        top: self.shown_key(&id).folder().to_string(),
                         id,
                         pos,
                         corner: Anchor::TopLeft,

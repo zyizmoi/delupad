@@ -3129,7 +3129,7 @@ fn phone_surfaces_stay_inside_360(cx: &mut TestAppContext) {
     let note = ws.read_with(cx, |w, _| w.current.clone().unwrap_or_default());
     ws.update(cx, |w, cx| {
         w.confirm = Some(crate::app::Confirm::Delete {
-            ids: vec![note],
+            rows: vec![w.store.key(&note)],
             batch: false,
         });
         cx.notify();
@@ -3943,7 +3943,7 @@ fn move_dialog_makes_a_folder_and_selects_it(cx: &mut TestAppContext) {
         let folder = w
             .entries
             .iter()
-            .find(|e| e.id == new_id)
+            .find(|e| e.key() == new_id)
             .expect("the new folder is listed");
         assert!(
             folder.meta.folder.is_some(),

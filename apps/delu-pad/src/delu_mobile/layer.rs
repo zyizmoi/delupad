@@ -158,7 +158,7 @@ pub(crate) struct MobileUi {
     /// Each library row of the drawer as last painted: (row id, its box). The drawer's one long-press
     /// listener asks which row the finger is on, and the `__delu.longPress()` probe asks the same.
     pub(crate) press_rows:
-        std::rc::Rc<std::cell::RefCell<Vec<(String, gpui::Bounds<gpui::Pixels>)>>>,
+        std::rc::Rc<std::cell::RefCell<Vec<(crate::store::EntryKey, gpui::Bounds<gpui::Pixels>)>>>,
     /// Where each check control painted last frame (the dock's pear pill, the toolbar's Delu
     /// mark), with its hitbox: a layer over it takes the press.
     pub(crate) check_dock: super::TouchTarget,

@@ -12,6 +12,7 @@ use crate::design::{Toast, ToastTone};
 use crate::docmenu::DocSub;
 use crate::editor::view::{BlockSub, CtxKind, CtxSub, Editor, Menu};
 use crate::settings::{FontTarget, Page};
+use crate::store::EntryKey;
 use gpui::{Context, Entity, VisualTestContext, Window, point, px};
 
 /// The writer's own words in the test library, long ones: a text holding any of these may be
@@ -99,9 +100,10 @@ fn folder(ws: &Ws, cx: &mut VisualTestContext) -> String {
     })
 }
 
-fn row_menu(id: String, sub: bool, batch: bool) -> RowMenu {
+fn row_menu(row: EntryKey, sub: bool, batch: bool) -> RowMenu {
     RowMenu {
-        id,
+        top: row.folder().to_string(),
+        id: row.id().to_string(),
         pos: point(px(40.), px(160.)),
         corner: gpui::Anchor::TopLeft,
         sub,
@@ -336,13 +338,13 @@ fn confirms() -> Vec<Scene> {
     macro_rules! every {
         ($($pattern:pat => $sample:expr),+ $(,)?) => {{
             let _every = |c: &Confirm| match c { $($pattern => ()),+ };
-            vec![$((stringify!($pattern), $sample as fn(String) -> Confirm)),+]
+            vec![$((stringify!($pattern), $sample as fn(EntryKey) -> Confirm)),+]
         }};
     }
     use delu_doc::markdown::Loss;
     use delu_doc::shown::Survey;
     let samples = every![
-        Confirm::Delete { .. } => |id| Confirm::Delete { ids: vec![id], batch: false },
+        Confirm::Delete { .. } => |row| Confirm::Delete { rows: vec![row], batch: false },
         Confirm::Restore(_) => Confirm::Restore,
         Confirm::Purge(_) => Confirm::Purge,
         Confirm::EmptyTrash => |_| Confirm::EmptyTrash,
@@ -354,8 +356,8 @@ fn confirms() -> Vec<Scene> {
         Confirm::CommentSaveFailed => |_| Confirm::CommentSaveFailed,
         Confirm::Migrate(_) => |_| Confirm::Migrate(crate::store::ConsentReason::Restored),
         Confirm::RemoveFolder(_, _) => |_| Confirm::RemoveFolder("k".into(), super::scenes::FOLDER.into()),
-        Confirm::Convert { .. } => |id| Confirm::Convert {
-            id,
+        Confirm::Convert { .. } => |row| Confirm::Convert {
+            row,
             markdown: true,
             losses: vec![Loss::IconCover, Loss::Colors, Loss::Align, Loss::Grid, Loss::Table, Loss::Objects],
         },
@@ -391,7 +393,7 @@ fn confirms() -> Vec<Scene> {
                 .unwrap_or(pattern);
             Scene::new(format!("confirm: {name}"), move |ws, cx, _| {
                 let id = current(ws, cx);
-                on_ws(ws, cx, |w, _, _| w.confirm = Some(sample(id)));
+                on_ws(ws, cx, |w, _, _| w.confirm = Some(sample(w.store.key(&id))));
             })
             .root("dialog-card")
             .covers(&["confirm-dialog"])
@@ -601,7 +603,7 @@ pub(super) fn menus() -> Vec<Scene> {
             let id = current(ws, cx);
             draw(cx, ws, size);
             on_ws(ws, cx, |w, _, _| {
-                w.row_menu = Some(row_menu(id, sub, false))
+                w.row_menu = Some(row_menu(w.store.key(&id), sub, false))
             });
         })
         .covers(covers)
@@ -625,7 +627,7 @@ pub(super) fn menus() -> Vec<Scene> {
             let id = folder(ws, cx);
             draw(cx, ws, size);
             on_ws(ws, cx, |w, _, _| {
-                w.row_menu = Some(row_menu(id, false, false))
+                w.row_menu = Some(row_menu(w.store.key(&id), false, false))
             });
         })
         .covers(&["folder-row-menu"]),
@@ -635,7 +637,7 @@ pub(super) fn menus() -> Vec<Scene> {
             on_ws(ws, cx, |w, _, _| {
                 w.batch = Some(vec![id.clone()]);
                 w.batch_top = None;
-                w.row_menu = Some(row_menu(id, false, true));
+                w.row_menu = Some(row_menu(w.store.key(&id), false, true));
             });
         })
         .covers(&["batch-menu"]),
@@ -672,7 +674,7 @@ pub(super) fn menus() -> Vec<Scene> {
             draw(cx, ws, size);
             on_ws(ws, cx, |w, _, _| {
                 w.trash_menu = Some((
-                    "gone".to_owned(),
+                    EntryKey::new("", "gone"),
                     point(px(200.), px(200.)),
                     gpui::Anchor::TopLeft,
                 ));
@@ -751,7 +753,7 @@ pub(super) fn dialogs() -> Vec<Scene> {
         .covers(&["move-dialog"]),
         Scene::new("dialog: export Markdown", |ws, cx, _| {
             let id = current(ws, cx);
-            on_ws(ws, cx, |w, _, cx| w.open_export_md(&id, cx));
+            on_ws(ws, cx, |w, _, cx| w.open_export_md(&w.store.key(&id), cx));
         })
         .root("dialog-card")
         .covers(&["export-md"]),

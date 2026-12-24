@@ -1,5 +1,6 @@
 use crate::app::{View, Workspace};
 use crate::settings::{display_title, tr};
+use crate::store::EntryKey;
 use crate::ui::{TipExt, TitleBarExt, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 
@@ -921,14 +922,16 @@ impl Workspace {
         m: crate::app::RowMenu,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        // Exactly the row that was asked: two folders can hold one id.
+        let key = self.store.key(&m.id);
         let (doc, folder, rename, dup, mv, del, win) = (
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
         );
         let row = |id: &'static str, glyph: &'static str, label: &'static str| {
             crate::design::MenuItem::new(id).icon(glyph).label(label)
@@ -969,7 +972,6 @@ impl Workspace {
                                         .on_click(cx.listener(|w, _, _, cx| {
                                             w.row_menu = None;
                                             w.batch = Some(vec![]);
-                                            w.batch_top = None;
                                             w.folder_page.view_menu = false;
                                             cx.notify();
                                         })),
@@ -1006,7 +1008,7 @@ impl Workspace {
                                     row("fr-new-doc", "doc", tr("新建文档", "New note")).on_click(
                                         cx.listener(move |w, _, window, cx| {
                                             w.row_menu = None;
-                                            w.new_child(&doc, window, cx);
+                                            w.new_child_at(&doc, window, cx);
                                         }),
                                     ),
                                 )
@@ -1014,7 +1016,7 @@ impl Workspace {
                                     row("fr-new-folder", "folder", tr("新建文件夹", "New folder"))
                                         .on_click(cx.listener(move |w, _, window, cx| {
                                             w.row_menu = None;
-                                            w.new_folder(Some(folder.clone()), window, cx);
+                                            w.new_folder(Some(folder.id().to_string()), window, cx);
                                         })),
                                 )
                             })
@@ -1028,7 +1030,7 @@ impl Workspace {
                                     )
                                     .on_click(cx.listener(
                                         move |w, _, window, cx| {
-                                            w.open_in_new_window(win.clone(), window, cx)
+                                            w.open_row_in_new_window(&win, window, cx)
                                         },
                                     )),
                                 )
@@ -1036,7 +1038,7 @@ impl Workspace {
                             .child(
                                 row("fr-rename", "pen-line", tr("重命名", "Rename")).on_click(
                                     cx.listener(move |w, _, window, cx| {
-                                        w.start_rename(&rename, window, cx)
+                                        w.start_rename_row(&rename, window, cx)
                                     }),
                                 ),
                             )
@@ -1044,41 +1046,42 @@ impl Workspace {
                             .child(
                                 row("fr-copy", "copy", tr("创建副本", "Duplicate")).on_click(
                                     cx.listener(move |w, _, window, cx| {
-                                        w.duplicate_doc(&dup, window, cx)
+                                        w.duplicate_row(&dup, window, cx)
                                     }),
                                 ),
                             )
                             .child(
                                 row("fr-move", "folder-input", tr("移动到", "Move to")).on_click(
                                     cx.listener(move |w, _, window, cx| {
-                                        w.open_move(vec![mv.clone()], window, cx)
+                                        w.open_move_rows(vec![mv.clone()], window, cx)
                                     }),
                                 ),
                             )
                             .when(crate::local_folders::paths_readable(), |d| {
-                                d.when_some(self.store.folder_dir(Some(&m.id)), |d, dir| {
-                                    d.child(
-                                        row(
-                                            "fr-reveal",
-                                            "folder",
-                                            crate::local_folders::show_in_files(),
+                                d.when_some(
+                                    self.store.at(&key).folder_dir(Some(&m.id)),
+                                    |d, dir| {
+                                        d.child(
+                                            row(
+                                                "fr-reveal",
+                                                "folder",
+                                                crate::local_folders::show_in_files(),
+                                            )
+                                            .on_click(
+                                                cx.listener(move |w, _, _, cx| {
+                                                    w.row_menu = None;
+                                                    cx.reveal_path(&dir);
+                                                    cx.notify();
+                                                }),
+                                            ),
                                         )
-                                        .on_click(
-                                            cx.listener(move |w, _, _, cx| {
-                                                w.row_menu = None;
-                                                cx.reveal_path(&dir);
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                })
-                                .children(crate::copy_path::items(&m.id, true, cx))
+                                    },
+                                )
+                                .children(crate::copy_path::items(&key, true, cx))
                             })
-                            .child(
-                                row("fr-delete", "bin", tr("删除", "Delete")).on_click(
-                                    cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx)),
-                                ),
-                            ),
+                            .child(row("fr-delete", "bin", tr("删除", "Delete")).on_click(
+                                cx.listener(move |w, _, _, cx| w.ask_delete_row(&del, cx)),
+                            )),
                     ),
             )
             .with_priority(2)

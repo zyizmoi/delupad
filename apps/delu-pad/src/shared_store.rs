@@ -134,6 +134,8 @@ pub struct SharedStore(
     Arc<std::sync::Mutex<Vec<futures::channel::oneshot::Sender<()>>>>,
     /// Which window's handle this is (`for_window`); 0 for the app's own.
     usize,
+    /// The one note this handle is pinned to (`at`).
+    Option<Rc<EntryKey>>,
 );
 pub struct FileTaskGuard(
     Arc<AtomicBool>,
@@ -200,6 +202,7 @@ impl SharedStore {
             Arc::new(AtomicBool::new(false)),
             Arc::new(std::sync::Mutex::new(vec![])),
             0,
+            None,
         );
         if let Some(r) = s.0.borrow().tops.first() {
             Store::set_active_dir(&r.path);
@@ -221,6 +224,41 @@ impl SharedStore {
         let (id, folder) = (key.id().to_string(), key.folder().to_string());
         sh.chosen.insert((self.3, id.clone()), folder.clone());
         sh.chosen_last.insert(id, folder);
+    }
+    /// The note the next window to ask for `key`'s id is given; this one's choice stands.
+    pub fn choose_next(&self, key: &EntryKey) {
+        let mut sh = self.0.borrow_mut();
+        let (id, folder) = (key.id().to_string(), key.folder().to_string());
+        sh.chosen_last.insert(id, folder);
+    }
+    /// A handle for one row: under `key`'s id it reaches `key`'s folder and no other, whatever
+    /// note this window has open under that id. Other ids route as usual.
+    pub fn at(&self, key: &EntryKey) -> Self {
+        let mut s = self.clone();
+        s.4 = Some(Rc::new(key.clone()));
+        s
+    }
+    /// The folder and id of the note this window means by `id`.
+    pub fn key(&self, id: &str) -> EntryKey {
+        EntryKey::new(&self.top_of(id).unwrap_or_default(), id)
+    }
+    /// `key`, but of the folder the open note was taken from: not followed anywhere, for a note
+    /// whose file has just gone.
+    pub fn opened_key(&self, id: &str) -> EntryKey {
+        let chosen = {
+            let sh = self.0.borrow();
+            sh.chosen
+                .get(&(self.3, id.to_string()))
+                .or_else(|| sh.chosen_last.get(id))
+                .cloned()
+        };
+        chosen.map_or_else(|| self.key(id), |folder| EntryKey::new(&folder, id))
+    }
+    fn home(&self, sh: &mut Shared, id: &str) -> Option<String> {
+        match &self.4 {
+            Some(k) if k.id() == id => sh.tops.folder(k.folder()).map(|_| k.folder().to_string()),
+            _ => sh.home(self.3, id),
+        }
     }
     /// Notes went from folder `from` to `to`: what windows chose of them is there now.
     pub fn follow_across(&self, from: &str, to: &str) {
@@ -477,7 +515,7 @@ impl SharedStore {
         if let Some(k) = top_of_row(id) {
             return Some(k.to_string());
         }
-        self.0.borrow_mut().home(self.3, id)
+        self.home(&mut self.0.borrow_mut(), id)
     }
     /// The folder of the library note `id` is in, where its pictures are kept and looked for;
     /// the one in front for an id no library holds.
@@ -533,7 +571,7 @@ impl SharedStore {
     fn on<R>(&self, id: &str, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
         let r = {
             let mut sh = self.0.borrow_mut();
-            let key = sh.home(self.3, id);
+            let key = self.home(&mut sh, id);
             key.and_then(|k| sh.tops.store(&k).map(f))
         };
         self.follow();
@@ -612,7 +650,7 @@ impl SharedStore {
         if top_of_row(id).is_some() || !sh.tops.nests() {
             return vec![];
         }
-        let key = sh.home(self.3, id);
+        let key = self.home(&mut sh, id);
         let Some(path) = key.and_then(|k| sh.tops.store(&k)?.file_path(id)) else {
             return vec![];
         };
@@ -714,6 +752,19 @@ impl SharedStore {
         let s = key.and_then(|k| sh.tops.store(&k)).ok_or_else(no_folder)?;
         s.set_place_by_hand(by_hand);
         f(s, real)
+    }
+    /// The new entry `made` in `parent`'s folder is what this window means by its id, though
+    /// another folder may hold the same one.
+    fn chosen_new(&self, parent: Option<&str>, made: Result<String>) -> Result<String> {
+        let id = made?;
+        let folder = match parent {
+            Some(p) => top_of_row(p).map(str::to_string).or_else(|| self.top_of(p)),
+            None => self.active_top(),
+        };
+        if let Some(folder) = folder {
+            self.choose(&EntryKey::new(&folder, &id));
+        }
+        Ok(id)
     }
     /// Whether new pages get a hand-order number: only under 手动排序.
     pub fn set_place_by_hand(&self, on: bool) {
@@ -1057,12 +1108,15 @@ impl SharedStore {
         sh.trash = lists;
         out
     }
+    /// Restores `id` from the Trash that holds it: a handle `at` a row, from that row's only.
     pub fn restore(&mut self, id: &str) -> Result<bool> {
+        let only = self.4.as_ref().filter(|k| k.id() == id);
         let mut sh = self.0.borrow_mut();
         let s = sh
             .tops
             .folders
             .iter_mut()
+            .filter(|r| only.is_none_or(|k| k.folder() == r.key))
             .filter_map(|r| r.store.as_mut())
             .find_map(|s| s.trashed(id).then_some(s))
             .ok_or_else(|| {
@@ -1073,23 +1127,15 @@ impl SharedStore {
             })?;
         s.restore(id)
     }
-    /// The top-level folder whose 回收站 holds `id`.
+    /// The first top-level folder whose 回收站 holds `id`.
     pub fn trash_top(&self, id: &str) -> Option<String> {
-        self.trash_tops(id).into_iter().next()
-    }
-    /// Every top-level folder whose 回收站 holds `id`: two can, each with its own note of one name.
-    pub fn trash_tops(&self, id: &str) -> Vec<String> {
         let mut sh = self.0.borrow_mut();
-        sh.tops
-            .folders
-            .iter_mut()
-            .filter_map(|r| {
-                r.store
-                    .as_mut()
-                    .is_some_and(|s| s.trashed(id))
-                    .then(|| r.key.clone())
-            })
-            .collect()
+        sh.tops.folders.iter_mut().find_map(|r| {
+            r.store
+                .as_mut()
+                .is_some_and(|s| s.trashed(id))
+                .then(|| r.key.clone())
+        })
     }
     pub fn set_width(&mut self, id: &str, width: PageWidth) -> Result<()> {
         self.on_res(id, |s| s.set_width(id, width))
@@ -1229,7 +1275,8 @@ impl SharedStore {
             .map(|m| self.as_row(id, m))
     }
     pub fn create_folder(&mut self, title: &str, parent: Option<&str>) -> Result<String> {
-        self.put(parent, |s, parent| s.create_folder(title, parent))
+        let made = self.put(parent, |s, parent| s.create_folder(title, parent));
+        made
     }
     /// `Store::folder_at` in `parent`'s top-level folder; `parent` itself for an empty path.
     pub fn folder_at(&mut self, parent: Option<&str>, path: &[&str]) -> Result<Option<String>> {
@@ -1353,15 +1400,6 @@ impl SharedStore {
         let out = self.merge_entries(key, fresh);
         self.follow();
         out
-    }
-    /// The top-level folders a move of `id` into folder `parent` (as the window's rows have
-    /// it) goes from and to, when they differ. A top-level folder's own row never moves.
-    pub fn crossing(&self, id: &str, parent: Option<&str>) -> Option<(String, String)> {
-        if top_of_row(id).is_some() {
-            return None;
-        }
-        let (from, to) = (self.top_of(id)?, self.top_of(parent?)?);
-        (from != to).then_some((from, to))
     }
     /// `Store::move_across` on the window's thread: `id` from top-level folder `from` into folder
     /// `parent` of `to` (as that library sees it).
@@ -1553,11 +1591,13 @@ impl SharedStore {
         front: &str,
         parent: Option<&str>,
     ) -> Result<String> {
-        self.put(parent, |s, parent| s.create_markdown_in(doc, front, parent))
+        let made = self.put(parent, |s, parent| s.create_markdown_in(doc, front, parent));
+        made
     }
     /// A child page of document `id` (#357): `id` becomes its folder's 正文, in its own top-level folder.
     pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> {
-        self.on_res(id, |s| s.create_child(id, doc, true))
+        let made = self.on_res(id, |s| s.create_child(id, doc, true));
+        made
     }
     /// A top-level folder's own row is a folder, never a 正文: it takes no child page this way.
     pub fn can_have_children(&self, id: &str) -> bool {

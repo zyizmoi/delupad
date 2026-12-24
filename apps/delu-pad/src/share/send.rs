@@ -19,7 +19,7 @@ use super::beside::{Beside, Stamp, stamp};
 use super::{AppClock, Http, Sharing, now_ms, sharing, words};
 use crate::app::Workspace;
 use crate::model::{Block, BlockKind, Document};
-use crate::store::Entry;
+use crate::store::{Entry, EntryKey};
 
 /// Where a note id was found.
 enum Found {
@@ -668,7 +668,11 @@ impl Workspace {
 
     /// The notes that deleting `ids` takes with it which have a link, as (entry, link). A link
     /// is of the file it is on: deleting another file with the same id keeps it.
-    pub(crate) fn share_in(&self, ids: &[String], cx: &mut Context<Self>) -> Vec<(String, String)> {
+    pub(crate) fn share_in(
+        &self,
+        rows: &[EntryKey],
+        cx: &mut Context<Self>,
+    ) -> Vec<(EntryKey, String)> {
         let sharing = sharing(cx);
         let links: Vec<(String, String, String)> = sharing
             .read(cx)
@@ -679,24 +683,21 @@ impl Workspace {
         if links.is_empty() {
             return Vec::new();
         }
-        let tree = crate::tree::Tree::new(&self.entries);
-        let going: HashSet<String> = tree
-            .outermost(ids)
-            .iter()
-            .flat_map(|id| tree.subtree(id))
-            .collect();
+        let going: HashSet<EntryKey> = self.subtrees(rows).into_iter().map(|(k, _)| k).collect();
         // A folder that is also a top-level folder of its own takes its notes too.
-        let dirs: Vec<PathBuf> = self
-            .entries
+        let dirs: Vec<PathBuf> = going
             .iter()
-            .filter(|e| e.meta.folder.is_some() && going.contains(&e.id))
-            .filter_map(|e| self.store.folder_dir(Some(&e.id)))
+            .filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some()))
+            .filter_map(|k| self.store.at(k).folder_dir(Some(k.id())))
             .collect();
         let goes = |entry: &Entry| {
-            going.contains(&entry.id)
-                || going.iter().any(|g| self.store.same_file(g, &entry.id))
-                || self
-                    .store
+            let key = entry.key();
+            let store = self.store.at(&key);
+            going.contains(&key)
+                || going
+                    .iter()
+                    .any(|g| self.store.at(g).same_note(g.id(), &store, &entry.id))
+                || store
                     .file_path(&entry.id)
                     .is_some_and(|p| dirs.iter().any(|d| p.starts_with(d)))
         };
@@ -711,7 +712,7 @@ impl Workspace {
                     // The file is not where it was: any that carries the id may be the note.
                     None => self.share_carriers(&note).into_iter().find(|e| goes(e)),
                 };
-                Some((entry?.id.clone(), link))
+                Some((entry?.key(), link))
             })
             .collect()
     }
@@ -719,8 +720,8 @@ impl Workspace {
     /// Stops the links of the notes that did go, and sends again those that carried one.
     pub(crate) fn share_deleted(
         &mut self,
-        linked: &[(String, String)],
-        deleted: &[String],
+        linked: &[(EntryKey, String)],
+        deleted: &[EntryKey],
         cx: &mut Context<Self>,
     ) {
         let links: Vec<String> = linked
@@ -737,7 +738,9 @@ impl Workspace {
             .live()
             .filter(|k| {
                 let linked = k.extras.linked.iter().flatten();
-                linked.into_iter().any(|id| deleted.contains(id))
+                linked
+                    .into_iter()
+                    .any(|id| deleted.iter().any(|d| d.id() == id))
             })
             .map(|k| k.shared.link.clone())
             .collect();

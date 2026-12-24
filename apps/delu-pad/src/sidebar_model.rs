@@ -68,6 +68,9 @@ pub(crate) struct SidebarModel {
     /// order (B2-25). Rebuilt with the counts, so a frame only reads what it draws.
     pub quick: [Vec<usize>; 3],
     pub rows: Rc<Vec<TreeRow>>,
+    /// Ids two of `rows` have (notes of one name in two folders): their elements are named by
+    /// folder too.
+    pub twice: std::collections::HashSet<String>,
     /// The list's scroll position, kept across rebuilds.
     pub scroll: UniformListScrollHandle,
     /// Times the tree's rows were built (tests, devtools).
@@ -85,6 +88,7 @@ impl Default for SidebarModel {
             counts: Rc::default(),
             quick: Default::default(),
             rows: Rc::new(vec![]),
+            twice: Default::default(),
             scroll: UniformListScrollHandle::new(),
             rebuilds: 0,
             built: Default::default(),
@@ -257,9 +261,24 @@ impl Workspace {
         }
         let counts = self.sidebar_model.counts.clone();
         let rows = self.build_tree_rows(single, &counts);
+        let mut seen = std::collections::HashSet::new();
+        self.sidebar_model.twice = rows
+            .iter()
+            .filter(|r| !seen.insert(r.id.as_str()))
+            .map(|r| r.id.clone())
+            .collect();
         self.sidebar_model.rows = Rc::new(rows);
         self.sidebar_model.rows_key = Some(key);
         self.sidebar_model.rebuilds += 1;
+    }
+
+    /// The name of a row's elements: its id, and its folder too when another row has the id.
+    pub(crate) fn row_tag(&self, folder: &str, id: &str) -> String {
+        if self.sidebar_model.twice.contains(id) {
+            format!("{folder}-{id}")
+        } else {
+            id.to_string()
+        }
     }
 
     fn build_tree_rows(&self, single: bool, counts: &HashMap<String, usize>) -> Vec<TreeRow> {

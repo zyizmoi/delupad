@@ -8,7 +8,7 @@ use crate::design::{Button, ButtonSize, Dialog};
 use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover};
 use crate::search::doc_icon_named;
 use crate::settings::display_title;
-use crate::store::{TRASH_DAYS, TrashEntry};
+use crate::store::{EntryKey, TRASH_DAYS, TrashEntry};
 use crate::theme::{self, Theme};
 use crate::ui::{ROW_RADIUS, TipExt, TitleBarExt, icon, ui_text};
 pub(crate) use crate::ui::{ToastKind, list_header_text, row_hover, row_line};
@@ -52,11 +52,11 @@ fn purge_report(errors: &[String], warnings: &[String]) -> (Option<String>, Opti
 /// 自动删除's choices; 自定义 steps through the days between them.
 const DAY_CHOICES: [u64; 5] = [1, 3, 7, 14, 30];
 
-/// Which 回收站 menu a fading one was: a row's menu (its id, where it hung, its corner) or the
+/// Which 回收站 menu a fading one was: a row's menu (its row, where it hung, its corner) or the
 /// 自动删除 list. Kept so the menu can be drawn once more for its exit.
 #[derive(Clone)]
 pub(crate) enum TrashGhost {
-    Row(String, Point<Pixels>, Anchor),
+    Row(EntryKey, Point<Pixels>, Anchor),
     Days,
 }
 
@@ -330,8 +330,8 @@ impl Workspace {
         let parent = t
             .parent
             .as_ref()
-            .and_then(|p| self.entries.iter().find(|e| &e.id == p));
-        trash_location_name(parent, &self.front_top_name())
+            .and_then(|p| self.entry_at(&EntryKey::new(&t.top, p)));
+        trash_location_name(parent, &self.folder_name(&t.top))
     }
 
     pub(crate) fn render_trash(
@@ -551,14 +551,38 @@ impl Workspace {
                 .text_color(list_header_text())
                 .child(crate::settings::label(label))
         };
+        // The rows' element names: the note's id, and its folder too for one two rows have.
+        let mut seen = std::collections::HashSet::new();
+        let twice: std::collections::HashSet<&str> = self
+            .trash
+            .iter()
+            .filter(|t| !seen.insert(t.id.as_str()))
+            .map(|t| t.id.as_str())
+            .collect();
+        let tags: Vec<String> = self
+            .trash
+            .iter()
+            .map(|t| {
+                if twice.contains(t.id.as_str()) {
+                    format!("{}-{}", t.top, t.id)
+                } else {
+                    t.id.clone()
+                }
+            })
+            .collect();
+        let held = |t: &TrashEntry| {
+            self.trash_menu
+                .as_ref()
+                .is_some_and(|(m, _, _)| m.id() == t.id)
+        };
         // A row is lit while hovered or holding its menu; the lines touching it hide.
         let lit = |i: usize| {
             self.trash.get(i).is_some_and(|t| {
                 self.folder_page
                     .list_hover
                     .as_ref()
-                    .is_some_and(|h| *h == format!("trash-row-{}", t.id))
-                    || self.trash_menu.as_ref().is_some_and(|(m, _, _)| *m == t.id)
+                    .is_some_and(|h| *h == format!("trash-row-{}", tags[i]))
+                    || held(t)
             })
         };
         let table_header = div()
@@ -586,10 +610,11 @@ impl Workspace {
             .px(px(24.))
             .pb(px(crate::delu_mobile::insets::page_foot(24.)));
         for (i, t) in self.trash.iter().enumerate() {
-            let (id, id2) = (t.id.clone(), t.id.clone());
-            let menu_open = self.trash_menu.as_ref().is_some_and(|(m, _, _)| *m == t.id);
+            let row = self.trash_key(&t.id);
+            let row2 = row.clone();
+            let menu_open = held(t);
             let title = display_title(&t.title);
-            let slot = format!("trash-more-{}", t.id);
+            let slot = format!("trash-more-{}", tags[i]);
             let (record, lookup, slot2) = (
                 self.more_bounds.clone(),
                 self.more_bounds.clone(),
@@ -620,11 +645,11 @@ impl Workspace {
                     };
                     let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
                     // a second press on the same "…" closes its menu
-                    let same = w.trash_menu.as_ref().is_some_and(|(m, _, _)| *m == id);
-                    w.trash_menu = (!same).then(|| (id.clone(), pos, corner));
+                    let same = w.trash_menu.as_ref().is_some_and(|(m, _, _)| *m == row);
+                    w.trash_menu = (!same).then(|| (row.clone(), pos, corner));
                     cx.notify();
                 }));
-            let key = SharedString::from(format!("trash-row-{}", t.id));
+            let key = SharedString::from(format!("trash-row-{}", tags[i]));
             list = list.child(
                 div()
                     // tests/e2e right-clicks the row
@@ -649,7 +674,7 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                            w.trash_menu = Some((id2.clone(), ev.position, Anchor::TopLeft));
+                            w.trash_menu = Some((row2.clone(), ev.position, Anchor::TopLeft));
                             cx.notify();
                         }),
                     )
@@ -793,9 +818,9 @@ impl Workspace {
             return None;
         }
         crate::design::menu::while_leaving(exit, || {
-            let (id, pos, corner) = match m {
+            let (row, pos, corner) = match m {
                 TrashGhost::Days => return self.render_trash_days_menu(cx),
-                TrashGhost::Row(id, pos, corner) => (id, pos, corner),
+                TrashGhost::Row(row, pos, corner) => (row, pos, corner),
             };
             let item = |key: &'static str, ic: &'static str, label: &'static str, danger: bool| {
                 crate::design::MenuItem::new(key)
@@ -803,7 +828,14 @@ impl Workspace {
                     .label(crate::settings::label(label))
                     .destructive(danger)
             };
-            let (a, b) = (id.clone(), id);
+            // as the row's own "…" is named (`render_trash`)
+            let twice = self.trash.iter().filter(|t| t.id == row.id()).count() > 1;
+            let tag = if twice {
+                format!("{}-{}", row.folder(), row.id())
+            } else {
+                row.id().to_string()
+            };
+            let (a, b) = (row.clone(), row);
             let menu = crate::design::Popover::new("trash-menu")
                 .debug_selector("trash-menu")
                 .menu()
@@ -814,7 +846,7 @@ impl Workspace {
                     &[self
                         .more_bounds
                         .borrow()
-                        .get(&format!("trash-more-{a}"))
+                        .get(&format!("trash-more-{tag}"))
                         .copied()],
                     crate::docmenu::on_ws(cx, |w, cx| {
                         w.trash_menu = None;
@@ -987,7 +1019,23 @@ impl Workspace {
         )
     }
 
+    /// The Trash row of note `id`: the first, when two folders' Trash hold one.
     pub(crate) fn restore_doc(&mut self, id: &str, cx: &mut Context<Self>) {
+        let row = self
+            .trash
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| self.trash_key(&t.id));
+        let row = row.unwrap_or_else(|| self.store.key(id));
+        self.restore_row(&row, cx)
+    }
+
+    /// Restores exactly this Trash row, into its own folder.
+    fn trash_key(&self, id: &str) -> EntryKey {
+        EntryKey::new(&self.store.trash_top(id).unwrap_or_default(), id)
+    }
+
+    pub(crate) fn restore_row(&mut self, row: &EntryKey, cx: &mut Context<Self>) {
         if self.tab_refuses(cx) {
             return;
         }
@@ -996,12 +1044,12 @@ impl Workspace {
         if self.store.file_task_busy() || self.file_history.busy {
             return;
         }
-        let later = id.to_string();
-        if self.after_tree_writes(move |w, _, cx| w.restore_doc(&later, cx)) {
+        let later = row.clone();
+        if self.after_tree_writes(move |w, _, cx| w.restore_row(&later, cx)) {
             return;
         }
         let file_before = self.store.track_file_changes();
-        match self.store.restore(id) {
+        match self.store.at(row).restore(row.id()) {
             Ok(moved) => {
                 let t = crate::design::Toast::new(
                     crate::ui::ToastKind::Success,
@@ -1044,78 +1092,53 @@ impl Workspace {
         self.remember_files(file_before, crate::settings::tr("恢复", "Restore"));
     }
 
-    pub(crate) fn purge_doc(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn purge_row(&mut self, row: &EntryKey, cx: &mut Context<Self>) {
         let success = crate::settings::text("已彻底删除");
-        self.purge_trash(vec![id.to_string()], false, success, cx);
+        self.purge_trash(vec![row.clone()], success, cx);
     }
 
     /// 清空回收站: purges every trashed page; stops at the first failure.
     pub(crate) fn empty_trash(&mut self, cx: &mut Context<Self>) {
-        let mut ids: Vec<String> = self.trash.iter().map(|t| t.id.clone()).collect();
-        // Two folders' notes of one name have one id.
-        ids.sort_unstable();
-        ids.dedup();
+        let rows = self.trash.iter().map(|t| self.trash_key(&t.id)).collect();
         let success = crate::settings::text("已清空回收站");
-        self.purge_trash(ids, true, success, cx);
+        self.purge_trash(rows, success, cx);
     }
 
-    /// `everything`: the whole 回收站 goes, so an id in two folders' goes from both.
-    fn purge_trash(
-        &mut self,
-        ids: Vec<String>,
-        everything: bool,
-        success: &'static str,
-        cx: &mut Context<Self>,
-    ) {
+    fn purge_trash(&mut self, rows: Vec<EntryKey>, success: &'static str, cx: &mut Context<Self>) {
         if self.tab_refuses(cx) {
             return;
         }
-        if self.store.file_task_busy() || self.file_history.busy || ids.is_empty() {
+        if self.store.file_task_busy() || self.file_history.busy || rows.is_empty() {
             return;
         }
-        let later = ids.clone();
-        if self.after_tree_writes(move |w, _, cx| w.purge_trash(later, everything, success, cx)) {
+        let later = rows.clone();
+        if self.after_tree_writes(move |w, _, cx| w.purge_trash(later, success, cx)) {
             return;
         }
         let Some(task_guard) = self.store.begin_file_task() else {
             return;
         };
         // Each top-level folder's 回收站 is its own: one writer, and one write, per top-level folder.
-        // An id with no owner, or whose owner's writer cannot be made, is skipped:
-        // its row stays and the miss is reported, never a success for a page that
-        // was not deleted (A07-05).
+        // A row whose folder's writer cannot be made is skipped: it stays and the miss is
+        // reported, never a success for a page that was not deleted (A07-05).
         let mut writers: Vec<(String, crate::store::Store, Vec<String>)> = vec![];
         let mut skipped_count = 0usize;
-        let mut two_folders = false;
-        for id in &ids {
-            let keys = self.store.trash_tops(id);
-            if keys.is_empty() {
-                log::warn!("trash purge: {id}: no folder holds it");
-                skipped_count += 1;
+        let mut queued = std::collections::HashSet::new();
+        for row in rows {
+            let (key, id) = (row.folder().to_string(), row.id().to_string());
+            match writers.iter_mut().find(|(k, _, _)| *k == key) {
+                Some((_, _, v)) => v.push(id),
+                None => match self.store.top_writer(&key) {
+                    Some(w) => writers.push((key, w, vec![id])),
+                    None => {
+                        log::warn!("trash purge: {id}: its folder cannot be written");
+                        skipped_count += 1;
+                        continue;
+                    }
+                },
             }
-            // A row names its note by id alone: with two folders' in the 回收站 under it,
-            // which one was meant cannot be told, so neither goes.
-            if keys.len() > 1 && !everything {
-                two_folders = true;
-                continue;
-            }
-            for key in keys {
-                match writers.iter_mut().find(|(k, _, _)| *k == key) {
-                    Some((_, _, v)) => v.push(id.clone()),
-                    None => match self.store.top_writer(&key) {
-                        Some(w) => writers.push((key, w, vec![id.clone()])),
-                        None => {
-                            log::warn!("trash purge: {id}: its folder cannot be written");
-                            skipped_count += 1;
-                        }
-                    },
-                }
-            }
+            queued.insert(row);
         }
-        let queued: std::collections::HashSet<String> = writers
-            .iter()
-            .flat_map(|(_, _, v)| v.iter().cloned())
-            .collect();
         let skipped_msg = (skipped_count > 0).then(|| {
             crate::localized_count!(
                 skipped_count,
@@ -1123,13 +1146,6 @@ impl Workspace {
                 "{skipped_count} trash entry could not be found and was not deleted",
                 "{skipped_count} trash entries could not be found and were not deleted"
             )
-        });
-        let two_msg = two_folders.then(|| {
-            crate::settings::tr(
-                "两个文件夹的回收站里有同名笔记，没有删除。请先恢复其中一个。",
-                "Not deleted: two folders have a note with this name in Trash. Restore one first.",
-            )
-            .to_string()
         });
         let task = cx.background_executor().spawn(async move {
             let (mut errors, mut lists, mut warnings) = (vec![], vec![], vec![]);
@@ -1154,7 +1170,8 @@ impl Workspace {
         });
         // The queued rows go now; the 回收站 read back afterwards replaces this.
         // A skipped id's row stays until a later pass can delete it (A07-05).
-        self.trash.retain(|t| !queued.contains(&t.id));
+        self.trash
+            .retain(|t| !queued.iter().any(|k| k.id() == t.id));
         self.trash_menu = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1166,7 +1183,6 @@ impl Workspace {
                 }
                 let mut errors = done.errors;
                 errors.extend(skipped_msg);
-                errors.extend(two_msg);
                 let (failed, warned) = purge_report(&errors, &listed.warnings);
                 match (failed, warned) {
                     (None, None) => w.show_toast(success, cx),
@@ -1325,21 +1341,21 @@ impl Workspace {
     pub(crate) fn confirm_ok(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.confirm.take() else { return };
         match c {
-            Confirm::Delete { ids, batch } => {
+            Confirm::Delete { rows, batch } => {
                 if batch {
                     self.batch = None;
                 }
-                self.delete_docs(&ids, window, cx);
+                self.delete_rows(&rows, window, cx);
             }
-            Confirm::Restore(id) => self.restore_doc(&id, cx),
-            Confirm::Purge(id) => self.purge_doc(&id, cx),
+            Confirm::Restore(row) => self.restore_row(&row, cx),
+            Confirm::Purge(row) => self.purge_row(&row, cx),
             Confirm::EmptyTrash => self.empty_trash(cx),
             Confirm::RemoveUnused(files) => self.remove_unused_assets(files, window, cx),
             Confirm::SaveFailed => self.resolve_save_failed(true, window, cx),
             Confirm::CommentSaveFailed => self.resolve_comment_failed(true, window, cx),
             Confirm::Migrate(_) => self.migrate_library(window, cx),
             Confirm::RemoveFolder(key, _) => self.remove_folder(&key, window, cx),
-            Confirm::Convert { id, markdown, .. } => self.convert_doc(&id, markdown, window, cx),
+            Confirm::Convert { row, markdown, .. } => self.convert_doc(&row, markdown, window, cx),
             Confirm::AddFolder(ask) => self.add_asked_folder(ask, window, cx),
             #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
             Confirm::RemoveData(ask) => self.remove_data(ask, cx),
@@ -1400,23 +1416,15 @@ impl Workspace {
     /// 取消 and the action button on the right.
     pub(crate) fn render_confirm(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = self.confirm.as_ref()?;
-        let title_of = |id: &str| {
-            self.entries
-                .iter()
-                .find(|e| e.id == id)
+        let title_of = |row: &EntryKey| {
+            self.entry_at(row)
                 .map(|e| display_title(&e.title))
-                .or_else(|| {
-                    self.trash
-                        .iter()
-                        .find(|t| t.id == id)
-                        .map(|t| display_title(&t.title))
-                })
                 .unwrap_or_default()
         };
         // Links that a delete would stop, one each.
         let links = match c {
-            Confirm::Delete { ids, .. } => self
-                .share_in(ids, cx)
+            Confirm::Delete { rows, .. } => self
+                .share_in(rows, cx)
                 .into_iter()
                 .map(|(_, link)| link)
                 .collect::<std::collections::HashSet<_>>()
@@ -1424,20 +1432,20 @@ impl Workspace {
             _ => 0,
         };
         let (title, body, action, danger) = match c {
-            Confirm::Delete { ids, batch } => (
-                if *batch || ids.len() > 1 { crate::localized_count!(ids.len(), "是否删除所选的 {} 项？", "Delete the {} selected item?", "Delete the {} selected items?", ids.len()) } else { crate::localized_format!("是否删除： {}？", "Delete {}?", title_of(&ids[0])) },
+            Confirm::Delete { rows, batch } => (
+                if *batch || rows.len() > 1 { crate::localized_count!(rows.len(), "是否删除所选的 {} 项？", "Delete the {} selected item?", "Delete the {} selected items?", rows.len()) } else { crate::localized_format!("是否删除： {}？", "Delete {}?", title_of(&rows[0])) },
                 {
                     // A folder goes with what is in it: say how much (备忘录's 「其中的 N 条笔记也会删除」).
-                    let m = crate::tree::Tree::new(&self.entries).docs_inside(ids);
+                    let m: usize = rows.iter().map(|k| crate::tree::Tree::new(&self.entries_in(k.folder())).docs_inside(&[k.id().to_string()])).sum();
                     let days = self.store.trash_days();
                     let body = if m > 0 { crate::localized_count!(m, "包括其中的 {} 篇文档。删除的内容将进入回收站，{} 天后自动彻底删除", "This includes the {} note inside. Moved to Trash, then deleted for good after {} days.", "This includes the {} notes inside. Moved to Trash, then deleted for good after {} days.", m, days) }
                     else { crate::localized_format!("删除的内容将进入回收站，{} 天后自动彻底删除", "Moved to Trash, then deleted for good after {} days.", days) };
                     // A folder that is (or holds) a top-level folder of its own (workspaces.md 2.6): it leaves the sidebar too.
-                    let dirs: Vec<std::path::PathBuf> = ids.iter().filter(|id| self.entries.iter().any(|e| e.id == **id && e.meta.folder.is_some())).filter_map(|id| self.store.folder_dir(Some(id))).collect();
+                    let dirs: Vec<std::path::PathBuf> = rows.iter().filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some())).filter_map(|k| self.store.at(k).folder_dir(Some(k.id()))).collect();
                     // Said first: it is the part that Undo does not bring back.
                     let body = match links {
                         0 => body,
-                        1 if ids.len() == 1 && m == 0 => format!("This note has a link. Deleting it stops the link; if you are offline, it stops when you are online again. Undo brings the note back, not the link. {body}"),
+                        1 if rows.len() == 1 && m == 0 => format!("This note has a link. Deleting it stops the link; if you are offline, it stops when you are online again. Undo brings the note back, not the link. {body}"),
                         1 => format!("1 of these notes has a link. Deleting it stops the link; if you are offline, it stops when you are online again. Undo brings the note back, not the link. {body}"),
                         n => format!("{n} of these notes have links. Deleting them stops the links; if you are offline, they stop when you are online again. Undo brings the notes back, not the links. {body}"),
                     };
@@ -1846,6 +1854,7 @@ mod tests {
             deleted: 0,
             parent: None,
             meta,
+            top: String::new(),
         }
     }
 

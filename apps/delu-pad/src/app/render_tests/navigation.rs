@@ -2158,7 +2158,8 @@ fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppC
         "the drawer is open and has the keys"
     );
     ws.update_in(cx, |w, window, cx| {
-        w.open_touch_row_menu_at(&id, at, gpui::Anchor::TopLeft, false, window, cx);
+        let row = w.store.key(&id);
+        w.open_touch_row_menu_at(&row, at, gpui::Anchor::TopLeft, false, window, cx);
     });
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {

@@ -230,6 +230,7 @@ impl Workspace {
                             .as_ref()
                             .is_some_and(|m| m.from.as_deref() == Some(TB_MORE));
                         w.row_menu = (!open).then(|| crate::app::RowMenu {
+                            top: w.store.key(&id).folder().to_string(),
                             id: id.clone(),
                             pos,
                             corner,

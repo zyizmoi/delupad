@@ -254,15 +254,19 @@ fn delete_for_good_never_takes_a_namesake(cx: &mut TestAppContext) {
         let id = s.list()[0].id.clone();
         s.delete(&id, None).expect("to the Trash");
     });
-    let id = ws.update(cx, |w, _| {
+    let (first, second) = ws.update(cx, |w, _| {
         w.trash = w.store.list_trash();
         assert_eq!(w.trash.len(), 2);
         assert_eq!(w.trash[0].id, w.trash[1].id);
-        w.trash[0].id.clone()
+        (w.trash[0].key(), w.trash[1].key())
     });
-    ws.update(cx, |w, cx| w.purge_doc(&id, cx));
+    ws.update(cx, |w, cx| w.purge_row(&first, cx));
     cx.run_until_parked();
-    ws.update(cx, |w, _| assert_eq!(w.store.list_trash().len(), 2));
+    ws.update(cx, |w, _| {
+        let left = w.store.list_trash();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].key(), second, "the namesake is still there");
+    });
     ws.update(cx, |w, cx| w.empty_trash(cx));
     cx.run_until_parked();
     ws.update(cx, |w, _| assert_eq!(w.store.list_trash().len(), 0));

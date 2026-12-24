@@ -772,7 +772,9 @@ impl Workspace {
         let menu_on = self.row_menu.as_ref().is_some_and(|r| r.id == id);
         // The buttons come with hover only, not under a carried card.
         let reveal = if menu_on { 1. } else { (o - m).clamp(0., 1.) };
-        let (open_id, menu_id, new_id) = (id.clone(), id.clone(), id.clone());
+        // What the card opens and acts on: its own folder's, not a namesake's.
+        let (open_key, menu_id, new_id) = (e.key(), id.clone(), self.store.key(&id));
+        let menu_top = self.store.key(&id).folder().to_string();
         let hover_id = id.clone();
         let label = div()
             .absolute()
@@ -835,7 +837,7 @@ impl Workspace {
                         .on_click(cx.listener(
                             move |w, _, window, cx| {
                                 cx.stop_propagation();
-                                w.new_child(&new_id, window, cx);
+                                w.new_child_at(&new_id, window, cx);
                             },
                         )),
                     )
@@ -887,18 +889,15 @@ impl Workspace {
                     }
                 }),
             )
-            .on_click(cx.listener(move |w, _, window, cx| {
-                if w.batch.is_some() {
-                    w.card_click(&open_id, window, cx)
-                } else {
-                    w.try_open(&open_id, window, cx);
-                }
-            }))
+            .on_click(
+                cx.listener(move |w, _, window, cx| w.card_click_entry(&open_key, window, cx)),
+            )
             .when(self.batch.is_none(), |d| {
                 d.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
                         w.row_menu = Some(RowMenu {
+                            top: menu_top.clone(),
                             id: menu_id.clone(),
                             pos: ev.position,
                             corner: Anchor::TopLeft,

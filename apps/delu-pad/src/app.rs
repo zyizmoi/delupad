@@ -951,6 +951,8 @@ pub enum SaveStatus {
 #[derive(Clone, Debug)]
 pub struct RowMenu {
     pub id: String,
+    /// The key of the row's top-level folder: two folders can hold one id.
+    pub top: String,
     pub pos: Point<Pixels>,
     /// Which corner of the menu sits at `pos`.
     pub corner: Anchor,
@@ -1023,11 +1025,11 @@ impl gpui::Global for DataRemoved {}
 #[derive(Clone, Debug)]
 pub enum Confirm {
     /// 删除 (to the 回收站); `batch` for the 批量操作 selection.
-    Delete { ids: Vec<String>, batch: bool },
+    Delete { rows: Vec<EntryKey>, batch: bool },
     /// 回收站 → 恢复.
-    Restore(String),
+    Restore(EntryKey),
     /// 回收站 → 彻底删除.
-    Purge(String),
+    Purge(EntryKey),
     /// 回收站 → 清空回收站: every trashed page, permanently.
     EmptyTrash,
     /// 设置 › 文档库 → 清理未使用资源: the sweep's file names and sizes (#237).
@@ -1046,7 +1048,7 @@ pub enum Confirm {
     RemoveFolder(String, String),
     /// 转换为 Markdown / 转换为 Delupad 文档 when the other format drops something.
     Convert {
-        id: String,
+        row: EntryKey,
         markdown: bool,
         losses: Vec<crate::markdown::Loss>,
     },
@@ -1086,25 +1088,26 @@ struct ListedDocs {
 fn neighbour_after_delete(
     entries: &[crate::store::Entry],
     was_at: Option<usize>,
-) -> Option<String> {
+) -> Option<EntryKey> {
     let opens = |e: &&crate::store::Entry| e.meta.folder.is_none() || e.note.is_some();
     let at = was_at.unwrap_or(0).min(entries.len());
     entries[at..]
         .iter()
         .find(opens)
         .or_else(|| entries[..at].iter().rev().find(opens))
-        .map(|e| e.id.clone())
+        .map(crate::store::Entry::key)
 }
 
 struct DeletedDocs {
-    deleted: Vec<String>,
+    deleted: Vec<EntryKey>,
     errors: Vec<String>,
     changes: Vec<crate::store::FileDelta>,
 }
 
 /// Inline 重命名 of a sidebar row.
 pub struct Rename {
-    pub id: String,
+    /// The row being renamed: a namesake's row has no field.
+    pub row: EntryKey,
     pub field: Entity<TextField>,
     _subs: Vec<Subscription>,
 }
@@ -1414,6 +1417,9 @@ pub struct Workspace {
     /// The sidebar tree's keyboard cursor (`tree_keys`), and the row its ring is on this frame.
     pub(crate) tree_cursor: Option<String>,
     pub(crate) tree_lit: Option<String>,
+    /// The folders of `tree_cursor`'s and `tree_lit`'s rows: two folders can hold one id.
+    pub(crate) tree_cursor_top: Option<String>,
+    pub(crate) tree_lit_top: Option<String>,
     /// The sidebar tree's one focus, its Tab stop.
     pub(crate) tree_focus: FocusHandle,
     /// A folder page's items from the keyboard (`page_keys`).
@@ -1429,7 +1435,7 @@ pub struct Workspace {
     /// 回收站 rows, refreshed when the page opens or changes.
     pub trash: Vec<crate::store::TrashEntry>,
     /// A 回收站 row's menu: the page and where it opens.
-    pub trash_menu: Option<(String, Point<Pixels>, Anchor)>,
+    pub trash_menu: Option<(EntryKey, Point<Pixels>, Anchor)>,
     /// 回收站's 自动删除 dropdown is open.
     pub trash_days_menu: bool,
     /// Top-level folder folders folded shut in the sidebar, by key.
@@ -2139,6 +2145,8 @@ impl Workspace {
             parts: crate::regions::Parts::new(cx),
             tree_cursor: None,
             tree_lit: None,
+            tree_cursor_top: None,
+            tree_lit_top: None,
             tree_focus,
             page_nav: crate::page_keys::PageNav::new(cx),
             view: View::Doc,
@@ -3789,22 +3797,27 @@ impl Workspace {
 
     /// Ask before 删除: a confirmation, then the 回收站.
     pub fn ask_delete(&mut self, id: &str, cx: &mut Context<Self>) {
+        let row = self.store.key(id);
+        self.ask_delete_row(&row, cx)
+    }
+
+    pub(crate) fn ask_delete_row(&mut self, row: &EntryKey, cx: &mut Context<Self>) {
         self.row_menu = None;
         self.doc_menu = false;
         self.doc_sub = None;
         // The Trash keeps it for 30 days and the toast offers 撤销 (Apple Notes
         // asks nothing): no dialog. A document with children goes with them, folder and all.
-        let ids = vec![self.row_of(id)];
+        let rows = vec![self.row_of_key(row)];
         // A note with a link asks first: undo brings back the note, not the link.
-        if !self.share_in(&ids, cx).is_empty() {
-            self.confirm = Some(Confirm::Delete { ids, batch: false });
+        if !self.share_in(&rows, cx).is_empty() {
+            self.confirm = Some(Confirm::Delete { rows, batch: false });
             cx.notify();
             return;
         }
         let (window, me) = (self.window, cx.entity());
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
-                me.update(cx, |w, cx| w.delete_docs(&ids, window, cx))
+                me.update(cx, |w, cx| w.delete_rows(&rows, window, cx))
             });
         });
         cx.notify();
@@ -3812,6 +3825,17 @@ impl Workspace {
 
     /// Move documents to the trash; if the open one goes, open the next.
     pub fn delete_docs(&mut self, ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let rows: Vec<EntryKey> = ids.iter().map(|id| self.store.key(id)).collect();
+        self.delete_rows(&rows, window, cx)
+    }
+
+    /// `delete_docs` of exactly these rows: a namesake in another folder stays.
+    pub(crate) fn delete_rows(
+        &mut self,
+        rows: &[EntryKey],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.tab_refuses(cx) {
             return;
         }
@@ -3822,40 +3846,25 @@ impl Workspace {
         if self.finish_title(cx) {
             self.flush(cx);
         }
-        let later = ids.to_vec();
-        if self.after_tree_writes(move |w, window, cx| w.delete_docs(&later, window, cx)) {
+        let later = rows.to_vec();
+        if self.after_tree_writes(move |w, window, cx| w.delete_rows(&later, window, cx)) {
             return;
         }
         // A top-level folder's row is never deleted this way: it leaves the sidebar (从侧栏移除).
-        let ids: Vec<String> = ids
+        let rows: Vec<EntryKey> = rows
             .iter()
-            .filter(|id| crate::shared_store::top_of_row(id).is_none())
+            .filter(|k| crate::shared_store::top_of_row(k.id()).is_none())
             .cloned()
             .collect();
-        let ids = &ids[..];
         // A page goes with its child pages: each topmost page is
         // trashed as one item that carries its subtree.
-        let tree = crate::tree::Tree::new(&self.entries);
-        let mut all: Vec<(String, Option<String>)> = vec![];
-        for id in &tree.outermost(ids) {
-            for d in tree.subtree(id) {
-                if !all.iter().any(|(x, _)| *x == d) {
-                    let root = (d != *id).then(|| id.clone());
-                    all.push((d, root));
-                }
-            }
-        }
-        let groups = all;
-        let all: Vec<String> = groups.iter().map(|(d, _)| d.clone()).collect();
+        let groups = self.subtrees(&rows);
+        let all: Vec<EntryKey> = groups.iter().map(|(k, _)| k.clone()).collect();
         // A folder that is (or holds) a top-level folder of its own takes it off the sidebar.
         let dirs: Vec<std::path::PathBuf> = all
             .iter()
-            .filter(|id| {
-                self.entries
-                    .iter()
-                    .any(|e| e.id == **id && e.meta.folder.is_some())
-            })
-            .filter_map(|id| self.store.folder_dir(Some(id)))
+            .filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some()))
+            .filter_map(|k| self.store.at(k).folder_dir(Some(k.id())))
             .collect();
         let inner: Vec<String> = self
             .store
@@ -3864,9 +3873,12 @@ impl Workspace {
             .map(|(k, _)| k)
             .collect();
         let going = |ws: &Workspace, id: &String| {
-            all.contains(id)
-                || ws.store.top_of(id).is_some_and(|k| inner.contains(&k))
-                || all.iter().any(|a| ws.store.same_file(a, id))
+            inner
+                .iter()
+                .any(|k| ws.store.top_of(id).as_ref() == Some(k))
+                || all
+                    .iter()
+                    .any(|a| ws.store.at(a).same_note(a.id(), &ws.store, id))
         };
         for handle in cx
             .windows()
@@ -3889,13 +3901,13 @@ impl Workspace {
             }
         }
         if self.current.as_ref().is_some_and(|c| going(self, c)) {
-            let retry = ids.to_vec();
-            if !self.save_before(cx, move |w, window, cx| w.delete_docs(&retry, window, cx)) {
+            let retry = rows.clone();
+            if !self.save_before(cx, move |w, window, cx| w.delete_rows(&retry, window, cx)) {
                 return;
             }
         }
         // Asked while the files are still there to say which notes they are.
-        let linked = self.share_in(ids, cx);
+        let linked = self.share_in(&rows, cx);
         let Some(task_guard) = self.store.begin_file_task() else {
             return;
         };
@@ -3922,10 +3934,9 @@ impl Workspace {
         }
         // A selection may span top-level folders: one writer, and one write, per top-level folder.
         let mut writers: Vec<(String, crate::store::Store, Vec<(String, Option<String>)>)> = vec![];
-        for g in groups {
-            let Some(key) = self.store.top_of(&g.0) else {
-                continue;
-            };
+        for (row, root) in groups {
+            let key = row.folder().to_string();
+            let g = (row.id().to_string(), root);
             match writers.iter_mut().find(|(k, _, _)| *k == key) {
                 Some((_, _, v)) => v.push(g),
                 None => {
@@ -3949,7 +3960,8 @@ impl Workspace {
                 let journal = writer.track_file_changes();
                 // One write for all of them: each index write waits for the disk.
                 let (deleted, result) = writer.delete_many(&groups);
-                done.deleted.extend(deleted);
+                done.deleted
+                    .extend(deleted.iter().map(|id| EntryKey::new(&key, id)));
                 done.errors.extend(result.err().map(|e| {
                     crate::localized_format!(
                         "删除失败：{}",
@@ -3970,13 +3982,11 @@ impl Workspace {
         });
         // The rows go now; the list read back when the files have moved
         // replaces this, bringing back anything that could not go.
-        let all: std::collections::HashSet<String> = all.into_iter().collect();
+        let all: std::collections::HashSet<EntryKey> = all.into_iter().collect();
         // Where the open note sat, so a neighbour opens when it goes.
-        let was_at = self
-            .current
-            .as_ref()
-            .and_then(|c| self.entries.iter().position(|e| e.id == *c));
-        self.entries.edit().retain(|e| !all.contains(&e.id));
+        let was_at = self.current.as_deref().map(|c| self.store.key(c));
+        let was_at = was_at.and_then(|k| self.entries.iter().position(|e| e.key() == k));
+        self.entries.edit().retain(|e| !all.contains(&e.key()));
         self.batch = None;
         self.row_menu = None;
         cx.notify();
@@ -3999,7 +4009,10 @@ impl Workspace {
                     listed.trash = w.store.merge_trash(&l.root, l.trash);
                     listed.warnings.extend(l.warnings);
                 }
-                if w.current.as_ref().is_some_and(|c| done.deleted.contains(c)) {
+                if w.current
+                    .as_ref()
+                    .is_some_and(|c| done.deleted.contains(&w.store.opened_key(c)))
+                {
                     w.reader_submit_editing(cx);
                     w.save_task = None;
                     w.unsaved = false;
@@ -4013,7 +4026,7 @@ impl Workspace {
                 w.share_deleted(&linked, &done.deleted, cx);
                 if w.folder_current
                     .as_ref()
-                    .is_some_and(|id| done.deleted.contains(id))
+                    .is_some_and(|id| done.deleted.contains(&w.store.opened_key(id)))
                 {
                     w.folder_current = None;
                     if w.view == View::Folder {
@@ -4026,17 +4039,14 @@ impl Workspace {
                     match neighbour_after_delete(&w.entries, was_at) {
                         Some(next) => {
                             // Shown, never typed in: a tap or a click gives it the caret.
-                            w.open_unfocused = Some(
-                                w.entries
-                                    .iter()
-                                    .find(|e| e.id == next)
-                                    .and_then(|e| e.note.clone())
-                                    .unwrap_or_else(|| next.clone()),
-                            );
+                            w.open_unfocused = Some(w.note_key(&next).id().to_string());
                             if !keys {
                                 window.focus(&w.focus, cx);
                             }
-                            w.open_beside(&next, keys, window, cx);
+                            w.open_entry(&next, window, cx);
+                            if keys {
+                                w.focus_tree(window, cx);
+                            }
                             // Only a document keeps the view: a folder page opened by
                             // `open_beside` would be left blank under the doc view.
                             if w.view != View::Folder {
@@ -4098,17 +4108,25 @@ impl Workspace {
     }
 
     pub fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+        let row = self.store.key(id);
+        self.toggle_pin_row(&row, cx)
+    }
+
+    /// 置顶 on or off for exactly this row.
+    pub(crate) fn toggle_pin_row(&mut self, row: &EntryKey, cx: &mut Context<Self>) {
         if self.tab_refuses(cx) {
             return;
         }
         let mut on = false;
         // A new pin goes on top of 置顶 (`delu_doc::pins`).
         let key = delu_doc::pins::top_key(&delu_doc::pins::sorted(self.entries.iter()));
-        if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
+        let mut store = self.store.at(row);
+        let same = |e: &&mut Entry| e.id == row.id() && e.top == row.folder();
+        if let Some(e) = self.entries.edit().iter_mut().find(same) {
             e.meta.pinned = !e.meta.pinned;
             on = e.meta.pinned;
             e.meta.pin_order = on.then_some(key);
-            let _ = self.store.set_pin(id, on.then(|| e.meta.pin_order.clone()));
+            let _ = store.set_pin(row.id(), on.then(|| e.meta.pin_order.clone()));
         }
         self.sort();
         self.row_menu = None;
@@ -4304,6 +4322,17 @@ impl Workspace {
 
     /// 重命名: the row's title turns into an input; Enter or clicking away saves, Esc cancels.
     pub fn start_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let row = self.store.key(id);
+        self.start_rename_row(&row, window, cx)
+    }
+
+    pub(crate) fn start_rename_row(
+        &mut self,
+        row: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = row.id();
         if self.tab_refuses(cx) {
             return;
         }
@@ -4312,12 +4341,7 @@ impl Workspace {
         {
             return;
         }
-        let Some(title) = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.title.trim().to_string())
-        else {
+        let Some(title) = self.entry_at(row).map(|e| e.title.trim().to_string()) else {
             return;
         };
         let field = cx.new(|cx| {
@@ -4371,7 +4395,7 @@ impl Workspace {
             }),
         ];
         self.rename = Some(Rename {
-            id: id.to_string(),
+            row: row.clone(),
             field,
             _subs: subs,
         });
@@ -4391,14 +4415,10 @@ impl Workspace {
         let Some(r) = self.rename.take() else { return };
         let refocus = r.field.read(cx).is_focused(window);
         let title = r.field.read(cx).text.trim().to_string();
-        let old = self
-            .entries
-            .iter()
-            .find(|e| e.id == r.id)
-            .map(|e| e.title.trim().to_string());
+        let old = self.entry_at(&r.row).map(|e| e.title.trim().to_string());
         // An empty name renames nothing: the row keeps the one it had.
         let commit = commit && !title.is_empty();
-        if let Some(key) = crate::shared_store::top_of_row(&r.id) {
+        if let Some(key) = crate::shared_store::top_of_row(r.row.id()) {
             if commit && old.is_some_and(|o| o != title) {
                 self.rename_folder_top(key, &title, window, cx);
             }
@@ -4406,21 +4426,17 @@ impl Workspace {
             return;
         }
         // A document with children is renamed through its 正文, which renames the folder too.
-        let row = r.id.clone();
-        let r = Rename {
-            id: self.note_or(&r.id),
-            ..r
-        };
+        let note = self.note_key(&r.row);
         if commit && old.is_some_and(|o| o != title) {
-            if let Some(peer) = self.document_peers(&r.id, window, cx).first() {
+            if let Some(peer) = self.document_peers_of(&note, window, cx).first() {
                 peer.update(cx, |e, cx| e.set_title(&title, cx));
             } else {
                 // The open document's words are on disk before its file is written with the new title.
-                if self.current.as_deref() == Some(r.id.as_str()) && !self.flush(cx) {
+                if self.is_open_key(&note) && !self.flush(cx) {
                     return;
                 }
                 // Shown now, written off this thread (`tree_writes.rs`); a failure comes back to this field.
-                self.rename_ahead(&row, &r.id, &title, cx);
+                self.rename_row_ahead(&r.row, &note, &title, cx);
             }
         }
         // the keys back to the sidebar, as VS Code's Explorer keeps them: ⌘Z right away undoes the rename
@@ -4451,6 +4467,74 @@ impl Workspace {
     }
 
     /// Whether a sidebar row under the open note's id is the open one.
+    pub(crate) fn entry_at(&self, key: &EntryKey) -> Option<&Entry> {
+        self.entries
+            .iter()
+            .find(|e| e.id == key.id() && e.top == key.folder())
+    }
+
+    /// The listed entries of one top-level folder. Two folders can hold one id, so what is done
+    /// to a row is worked out within its own.
+    pub(crate) fn entries_in(&self, folder: &str) -> Vec<Entry> {
+        self.entries
+            .iter()
+            .filter(|e| e.top == folder)
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the note this window has open is `key`'s (or the same file, through nested folders).
+    pub(crate) fn is_open_key(&self, key: &EntryKey) -> bool {
+        self.current
+            .as_deref()
+            .is_some_and(|c| self.store.at(key).same_note(key.id(), &self.store, c))
+    }
+
+    /// Each of `rows` with everything under it, each within its own folder, and the topmost
+    /// picked one it goes with (none for that one itself).
+    pub(crate) fn subtrees(&self, rows: &[EntryKey]) -> Vec<(EntryKey, Option<String>)> {
+        let mut folders: Vec<&str> = vec![];
+        for row in rows {
+            if !folders.contains(&row.folder()) {
+                folders.push(row.folder());
+            }
+        }
+        let mut out: Vec<(EntryKey, Option<String>)> = vec![];
+        for folder in folders {
+            let entries = self.entries_in(folder);
+            let tree = crate::tree::Tree::new(&entries);
+            let ids: Vec<String> = rows
+                .iter()
+                .filter(|k| k.folder() == folder)
+                .map(|k| k.id().to_string())
+                .collect();
+            for id in &tree.outermost(&ids) {
+                for d in tree.subtree(id) {
+                    let key = EntryKey::new(folder, &d);
+                    if !out.iter().any(|(k, _)| *k == key) {
+                        out.push((key, (d != *id).then(|| id.clone())));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// `row_of` within the row's folder.
+    pub(crate) fn row_of_key(&self, key: &EntryKey) -> EntryKey {
+        self.entries
+            .iter()
+            .find(|e| e.top == key.folder() && e.note.as_deref() == Some(key.id()))
+            .map_or_else(|| key.clone(), Entry::key)
+    }
+
+    /// The document `key`'s row opens: a folder's 正文, or itself.
+    pub(crate) fn note_key(&self, key: &EntryKey) -> EntryKey {
+        self.entry_at(key)
+            .and_then(|e| e.note.as_deref())
+            .map_or_else(|| key.clone(), |n| EntryKey::new(key.folder(), n))
+    }
+
     pub(crate) fn is_open_row(&self, row: &crate::sidebar_model::TreeRow) -> bool {
         self.store.top_of(&row.id).as_deref() == Some(row.top.as_str())
     }
@@ -4472,6 +4556,17 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<Entity<Editor>> {
+        self.document_peers_of(&self.store.key(id), window, cx)
+    }
+
+    /// `document_peers` of exactly `key`'s note: a namesake open elsewhere is not it.
+    pub(crate) fn document_peers_of(
+        &self,
+        key: &EntryKey,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Entity<Editor>> {
+        let store = self.store.at(key);
         cx.windows()
             .into_iter()
             .filter(|w| w.window_id() != window.window_handle().window_id())
@@ -4482,7 +4577,7 @@ impl Workspace {
                     ws.current
                         .as_deref()
                         .is_some_and(|c| {
-                            ws.preview.is_none() && ws.store.same_note(c, &self.store, id)
+                            ws.preview.is_none() && ws.store.same_note(c, &store, key.id())
                         })
                         .then(|| ws.editor.clone())
                         .flatten()
@@ -8000,9 +8095,10 @@ mod delete_neighbour_tests {
     #[test]
     fn next_note_opens_skipping_bare_folders() {
         let l = [entry("a", false), entry("f", true), entry("b", false)];
-        assert_eq!(neighbour_after_delete(&l, Some(1)).as_deref(), Some("b"));
+        let at = |i| neighbour_after_delete(&l, i).map(|k| k.id().to_string());
+        assert_eq!(at(Some(1)).as_deref(), Some("b"));
         // nothing after it: the one before
-        assert_eq!(neighbour_after_delete(&l, Some(3)).as_deref(), Some("b"));
+        assert_eq!(at(Some(3)).as_deref(), Some("b"));
         let only_folder = [entry("f", true)];
         assert_eq!(neighbour_after_delete(&only_folder, Some(0)), None);
         assert_eq!(neighbour_after_delete(&[], None), None);

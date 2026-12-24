@@ -688,7 +688,8 @@ impl Workspace {
                 })
                 // the top-level folder itself: no path from it to copy
                 .when(paths_readable(), |menu| {
-                    menu.children(crate::copy_path::items(&m.id, false, cx))
+                    let row = crate::store::EntryKey::new(key, &m.id);
+                    menu.children(crate::copy_path::items(&row, false, cx))
                 })
                 .child(crate::design::MenuSeparator::new());
         }

@@ -1949,6 +1949,7 @@ fn a_phone_offers_no_path_to_show_or_copy(cx: &mut TestAppContext) {
         for (row, offers) in &menus {
             ws.update(cx, |w, cx| {
                 w.row_menu = Some(crate::app::RowMenu {
+                    top: w.store.key(row).folder().to_string(),
                     id: (*row).to_string(),
                     pos: point(px(300.), px(100.)),
                     corner: gpui::Anchor::TopLeft,

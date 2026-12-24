@@ -20,8 +20,10 @@ pub(super) fn step(
                     && actual.bottom() <= visible.bottom(),
                 "frame {actual:?} exceeds work area {visible:?}"
             );
+            let id = ws.current.clone().unwrap();
             ws.row_menu = Some(RowMenu {
-                id: ws.current.clone().unwrap(),
+                top: ws.store.key(&id).folder().to_string(),
+                id,
                 pos: point(px(20.), px(100.)),
                 corner: Anchor::TopLeft,
                 from: None,

@@ -1342,7 +1342,8 @@ impl Workspace {
                     Act::CopyMd => self.copy_as_markdown(cx),
                     Act::Print => {
                         if let Some(id) = self.current.clone() {
-                            self.print_doc(&id, window, cx);
+                            let row = self.store.key(&id);
+                            self.print_doc(&row, window, cx);
                         }
                     }
                     Act::Shortcuts => {
