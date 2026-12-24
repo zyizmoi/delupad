@@ -631,7 +631,7 @@ impl Workspace {
             Ok(()) => {
                 self.graph_paths_changed(cx);
                 self.cross_tree_history(m.history, from, to, &m.id, changes);
-                self.moved_open_document(&m.id, from, to);
+                self.moved_open_document(&m.id, from, to, cx);
             }
             Err(e) => {
                 self.forget_file_change(m.history);
@@ -647,17 +647,31 @@ impl Workspace {
     /// The open document went to another top-level folder with `id` (itself, or a folder
     /// it is in): its editor's baseline goes along, and the next look at the file
     /// (`refresh_external`) takes in what the move rewrote in it.
-    pub(crate) fn moved_open_document(&mut self, id: &str, from: &str, to: &str) {
-        let Some(open) = self.current.clone() else {
-            return;
-        };
-        if !crate::tree::Tree::new(&self.entries)
-            .subtree(id)
-            .contains(&self.row_of(&open))
-        {
-            return;
+    pub(crate) fn moved_open_document(
+        &mut self,
+        id: &str,
+        from: &str,
+        to: &str,
+        cx: &mut Context<Self>,
+    ) {
+        // Every window's note, not only this one's: without its text in `to`, another window's save
+        // would be refused.
+        let mut notes: Vec<(String, bool)> = Self::other_workspaces(cx)
+            .iter()
+            .filter_map(|w| {
+                let w = w.read(cx);
+                Some((w.current.clone()?, w.unsaved))
+            })
+            .collect();
+        notes.extend(self.current.clone().map(|c| (c, self.unsaved)));
+        // Those with edits first: the text handed over is taken once.
+        notes.sort_by_key(|(_, unsaved)| !unsaved);
+        let moved = crate::tree::Tree::new(&self.entries).subtree(id);
+        for (open, unsaved) in notes {
+            if moved.contains(&self.row_of(&open)) {
+                self.store.hand_loaded(from, to, &open, unsaved);
+            }
         }
-        self.store.hand_loaded(from, to, &open, self.unsaved);
     }
 
     fn tree_write_done(
@@ -834,7 +848,7 @@ impl Workspace {
                         if !changes.is_empty() {
                             self.cross_tree_history(m.history, &from, &to, &m.id, changes);
                         }
-                        self.moved_open_document(&m.id, &from, &to);
+                        self.moved_open_document(&m.id, &from, &to, cx);
                     }
                     Err(e) => {
                         self.forget_file_change(m.history);

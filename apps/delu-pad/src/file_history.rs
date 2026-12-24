@@ -759,7 +759,7 @@ impl Workspace {
                         } else {
                             (&a.to, &a.from)
                         };
-                        w.moved_open_document(&a.id, from, to);
+                        w.moved_open_document(&a.id, from, to, cx);
                     }
                 }
                 w.file_history.busy = false;

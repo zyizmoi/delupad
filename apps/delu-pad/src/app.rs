@@ -3173,15 +3173,9 @@ impl Workspace {
         }
         self.opening = None;
         // The baseline is the library's, by id: a twin through a nested top-level folder (another library) sets its own.
-        let shared = cx
-            .windows()
-            .into_iter()
-            .filter(|w| w.window_id() != window.window_handle().window_id())
-            .filter_map(|w| w.downcast::<Workspace>())
-            .any(|w| {
-                w.update(cx, |ws, _, _| ws.current.as_deref() == Some(id))
-                    .unwrap_or(false)
-            });
+        // Another window's is taken as it is; where this library holds none, this window's read makes one.
+        let shown = Self::shown_elsewhere(id, window, cx);
+        let shared = shown && self.store.holds_opened_text(id);
         let loaded = match preloaded {
             Some(r) => r.and_then(|read| self.store.finish_markdown_load(id, read, shared)),
             None => self.store.load_for_edit(id, shared),
@@ -3208,6 +3202,8 @@ impl Workspace {
                 return false;
             }
         };
+        // Saves of this note go to the folder it was just read from.
+        self.store.opened(id, shown);
         // What the file is named from, as another window showing the note has it. Letters typed past
         // it before the app was ended come back into the title.
         let title_was = Self::other_workspaces(cx)
@@ -3439,7 +3435,10 @@ impl Workspace {
             if let Some(left) = self.editor.clone() {
                 self.keep_undo(&previous, &left, cx);
             }
-            self.forget_loaded(&previous, cx);
+            // A window in History's preview of it still saves against what was opened.
+            if !Self::shown_elsewhere(&previous, window, cx) {
+                self.forget_loaded(&previous, cx);
+            }
         }
         self.drop_restore_undo(cx);
         self.title_was = title_was;
@@ -4355,6 +4354,18 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether another window is on `id`, its History preview counted.
+    pub(crate) fn shown_elsewhere(id: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        cx.windows()
+            .into_iter()
+            .filter(|w| w.window_id() != window.window_handle().window_id())
+            .filter_map(|w| w.downcast::<Workspace>())
+            .any(|w| {
+                w.update(cx, |ws, _, _| ws.current.as_deref() == Some(id))
+                    .unwrap_or(false)
+            })
+    }
+
     pub(crate) fn document_peers(
         &self,
         id: &str,
@@ -4720,7 +4731,7 @@ impl Workspace {
         if self.store.saving(&id) {
             return false;
         }
-        match self.store.with(Some(&id), |s| s.refresh_external(&id)) {
+        match self.store.with_opened(&id, |s| s.refresh_external(&id)) {
             Ok(Some(doc)) => {
                 self.adopt_external(&id, doc, cx);
                 true
@@ -4752,7 +4763,7 @@ impl Workspace {
         let id = self.current.clone().filter(|_| self.preview.is_none())?;
         let map = self
             .store
-            .with(Some(&id), |s| Ok(s.follow_relinks(&id)))
+            .with_opened(&id, |s| Ok(s.follow_relinks(&id)))
             .ok()
             .flatten()?;
         let relink = |w: &mut Self, cx: &mut Context<Self>| {
@@ -4840,10 +4851,7 @@ impl Workspace {
                         && let Some(ed) = w.editor.clone()
                     {
                         let doc = ed.read(cx).core.doc.clone();
-                        let _ = w.store.with(Some(id), |s| {
-                            s.keep_unsaved(id, &doc);
-                            Ok(())
-                        });
+                        w.store.with_home(id, |s| s.keep_unsaved(id, &doc));
                     }
                     install(w, cx);
                 });
@@ -5034,7 +5042,7 @@ impl Workspace {
         expected_written: String,
         cx: &mut Context<Self>,
     ) {
-        let done = self.store.with(Some(&id), |s| {
+        let done = self.store.with_opened(&id, |s| {
             let _ = s.adopt_merged(&id, &ours, &expected_written)?;
             s.load_for_edit(&id, false)
         });
@@ -5220,10 +5228,7 @@ impl Workspace {
                 && let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone())
             {
                 let doc = ed.read(cx).core.doc.clone();
-                let _ = self.store.with(Some(&id), |s| {
-                    s.keep_unsaved(&id, &doc);
-                    Ok(())
-                });
+                self.store.with_home(&id, |s| s.keep_unsaved(&id, &doc));
                 self.unsaved = false;
                 self.dirty_since = None;
             }
@@ -5265,7 +5270,7 @@ impl Workspace {
         let (was, typing) = (self.title_was.clone(), self.title_typing);
         match self
             .store
-            .with(Some(&id), |s| s.save_editor_titled(&id, doc, &was, typing))
+            .with_opened(&id, |s| s.save_editor_titled(&id, doc, &was, typing))
         {
             Ok((meta, name_due)) => {
                 if !typing {
@@ -5485,10 +5490,8 @@ impl Workspace {
             if self.unsaved
                 && let Some(ed) = &self.editor
             {
-                let _ = self.store.with(Some(&id), |s| {
-                    s.keep_unsaved(&id, &ed.read(cx).core.doc);
-                    Ok(())
-                });
+                self.store
+                    .with_home(&id, |s| s.keep_unsaved(&id, &ed.read(cx).core.doc));
             }
             match self.store.load_for_edit(&id, false) {
                 Ok(doc) => {
@@ -5502,6 +5505,8 @@ impl Workspace {
                         }
                         self.sync_document(window, cx);
                     }
+                    // The editor holds what the id answers now; the next save goes there.
+                    self.store.opened(&id, false);
                     self.save_task = None;
                     self.unsaved = false;
                     self.status = SaveStatus::Idle;

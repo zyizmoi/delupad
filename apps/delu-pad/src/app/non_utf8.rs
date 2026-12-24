@@ -203,10 +203,7 @@ impl Workspace {
             && let Some(ed) = &self.editor
         {
             let doc = ed.read(cx).core.doc.clone();
-            let _ = self.store.with(Some(id), |s| {
-                s.keep_unsaved(id, &doc);
-                Ok(())
-            });
+            self.store.with_home(id, |s| s.keep_unsaved(id, &doc));
             self.unsaved = false;
             self.dirty_since = None;
             self.save_task = None;

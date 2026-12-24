@@ -2019,6 +2019,20 @@ impl std::fmt::Display for ChangedOnDisk {
 
 impl std::error::Error for ChangedOnDisk {}
 
+/// An editor's save refused: this library holds no text that an editor opened for the id, so the save
+/// has nothing to be compared with. Another top-level folder's note of the same name has the same id;
+/// writing could replace a file nobody showed. Nothing was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotOpened;
+
+impl std::fmt::Display for NotOpened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this may not be the file you opened, so nothing was written")
+    }
+}
+
+impl std::error::Error for NotOpened {}
+
 impl Store {
     /// The top-level folder being worked in (each top-level folder is a library of its
     /// own): the one holding the document in front, which pasted images go to
@@ -6841,7 +6855,8 @@ impl Store {
         self.follow_relinks(id).map(|r| r.files)
     }
 
-    /// A live Markdown editor saves against the text it loaded, as every save does:
+    /// A live Markdown editor saves against the text it loaded, as every save does: with no text
+    /// loaded for `id` the save is refused ([`NotOpened`]).
     ///
     /// Saves of one file go one at a time and in the order their text was taken (`save_order`): one
     /// overtaken by a newer save, written by another window meanwhile, writes nothing and returns
@@ -6924,6 +6939,11 @@ impl Store {
         let _lock = self.begin_write()?;
         if overtaken() {
             return Err(Superseded.into());
+        }
+        // The check below is against the text the editor opened. Without one it would be skipped, and
+        // the file written over whatever it holds.
+        if !self.loaded.borrow().contains_key(id) {
+            return Err(NotOpened.into());
         }
         if !self.is_markdown(id) {
             return self.save_now(id, doc);

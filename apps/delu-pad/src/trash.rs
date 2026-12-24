@@ -1044,19 +1044,29 @@ impl Workspace {
         self.remember_files(file_before, crate::settings::tr("恢复", "Restore"));
     }
 
-    fn purge_doc(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn purge_doc(&mut self, id: &str, cx: &mut Context<Self>) {
         let success = crate::settings::text("已彻底删除");
-        self.purge_trash(vec![id.to_string()], success, cx);
+        self.purge_trash(vec![id.to_string()], false, success, cx);
     }
 
     /// 清空回收站: purges every trashed page; stops at the first failure.
-    fn empty_trash(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.trash.iter().map(|t| t.id.clone()).collect();
+    pub(crate) fn empty_trash(&mut self, cx: &mut Context<Self>) {
+        let mut ids: Vec<String> = self.trash.iter().map(|t| t.id.clone()).collect();
+        // Two folders' notes of one name have one id.
+        ids.sort_unstable();
+        ids.dedup();
         let success = crate::settings::text("已清空回收站");
-        self.purge_trash(ids, success, cx);
+        self.purge_trash(ids, true, success, cx);
     }
 
-    fn purge_trash(&mut self, ids: Vec<String>, success: &'static str, cx: &mut Context<Self>) {
+    /// `everything`: the whole 回收站 goes, so an id in two folders' goes from both.
+    fn purge_trash(
+        &mut self,
+        ids: Vec<String>,
+        everything: bool,
+        success: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         if self.tab_refuses(cx) {
             return;
         }
@@ -1064,7 +1074,7 @@ impl Workspace {
             return;
         }
         let later = ids.clone();
-        if self.after_tree_writes(move |w, _, cx| w.purge_trash(later, success, cx)) {
+        if self.after_tree_writes(move |w, _, cx| w.purge_trash(later, everything, success, cx)) {
             return;
         }
         let Some(task_guard) = self.store.begin_file_task() else {
@@ -1076,21 +1086,30 @@ impl Workspace {
         // was not deleted (A07-05).
         let mut writers: Vec<(String, crate::store::Store, Vec<String>)> = vec![];
         let mut skipped_count = 0usize;
+        let mut two_folders = false;
         for id in &ids {
-            let Some(key) = self.store.trash_top(id) else {
+            let keys = self.store.trash_tops(id);
+            if keys.is_empty() {
                 log::warn!("trash purge: {id}: no folder holds it");
                 skipped_count += 1;
+            }
+            // A row names its note by id alone: with two folders' in the 回收站 under it,
+            // which one was meant cannot be told, so neither goes.
+            if keys.len() > 1 && !everything {
+                two_folders = true;
                 continue;
-            };
-            match writers.iter_mut().find(|(k, _, _)| *k == key) {
-                Some((_, _, v)) => v.push(id.clone()),
-                None => match self.store.top_writer(&key) {
-                    Some(w) => writers.push((key, w, vec![id.clone()])),
-                    None => {
-                        log::warn!("trash purge: {id}: its folder cannot be written");
-                        skipped_count += 1;
-                    }
-                },
+            }
+            for key in keys {
+                match writers.iter_mut().find(|(k, _, _)| *k == key) {
+                    Some((_, _, v)) => v.push(id.clone()),
+                    None => match self.store.top_writer(&key) {
+                        Some(w) => writers.push((key, w, vec![id.clone()])),
+                        None => {
+                            log::warn!("trash purge: {id}: its folder cannot be written");
+                            skipped_count += 1;
+                        }
+                    },
+                }
             }
         }
         let queued: std::collections::HashSet<String> = writers
@@ -1104,6 +1123,13 @@ impl Workspace {
                 "{skipped_count} trash entry could not be found and was not deleted",
                 "{skipped_count} trash entries could not be found and were not deleted"
             )
+        });
+        let two_msg = two_folders.then(|| {
+            crate::settings::tr(
+                "两个文件夹的回收站里有同名笔记，没有删除。请先恢复其中一个。",
+                "Not deleted: two folders have a note with this name in Trash. Restore one first.",
+            )
+            .to_string()
         });
         let task = cx.background_executor().spawn(async move {
             let (mut errors, mut lists, mut warnings) = (vec![], vec![], vec![]);
@@ -1139,9 +1165,8 @@ impl Workspace {
                     w.trash = w.store.merge_trash(&key, trash);
                 }
                 let mut errors = done.errors;
-                if let Some(msg) = skipped_msg {
-                    errors.push(msg);
-                }
+                errors.extend(skipped_msg);
+                errors.extend(two_msg);
                 let (failed, warned) = purge_report(&errors, &listed.warnings);
                 match (failed, warned) {
                     (None, None) => w.show_toast(success, cx),

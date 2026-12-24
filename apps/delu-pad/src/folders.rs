@@ -179,7 +179,9 @@ impl Workspace {
             if let Some(left) = left {
                 self.keep_undo(&previous, &left, cx);
             }
-            self.forget_loaded(&previous, cx);
+            if !Self::shown_elsewhere(&previous, window, cx) {
+                self.forget_loaded(&previous, cx);
+            }
         }
         if self.folder_current.as_deref() != Some(id) {
             self.reset_folder_scroll();

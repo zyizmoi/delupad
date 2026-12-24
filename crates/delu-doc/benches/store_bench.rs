@@ -65,7 +65,7 @@ fn main() {
         .unwrap()
         .id
         .clone();
-    let mut doc = s.load(&id).unwrap();
+    let mut doc = s.load_for_edit(&id, false).unwrap();
     let mut bytes = vec![];
     let save: Vec<f64> = (0..n)
         .map(|i| {
