@@ -4477,6 +4477,12 @@ impl Workspace {
             .find(|e| e.id == key.id() && e.top == key.folder())
     }
 
+    /// The listed entry of the note this window has open: its own folder's, not a namesake's.
+    pub(crate) fn current_entry(&self) -> Option<&Entry> {
+        let key = self.store.key(self.current.as_deref()?);
+        self.entry_at(&key)
+    }
+
     /// The listed entries of one top-level folder. Two folders can hold one id, so what is done
     /// to a row is worked out within its own.
     pub(crate) fn entries_in(&self, folder: &str) -> Vec<Entry> {

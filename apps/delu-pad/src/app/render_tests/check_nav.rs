@@ -16,6 +16,8 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 pub(super) struct SeenCall {
     pub(super) note: String,
     pub(super) blocks: Vec<String>,
+    /// Every word sent.
+    pub(super) text: String,
 }
 
 /// The calls a test's reader made, in order.
@@ -52,7 +54,7 @@ impl RequestLog {
             blocks.push(rest[..end].to_owned());
             rest = &rest[end..];
         }
-        self.0.lock().unwrap().push(SeenCall { note, blocks });
+        self.0.lock().unwrap().push(SeenCall { note, blocks, text });
     }
 
     pub(super) fn calls(&self) -> Vec<SeenCall> {
@@ -144,7 +146,7 @@ pub(super) fn recording_fake_bridge(
 /// [`recording_bridge`] with the model's replies under the test's hand: a canned one that lands
 /// nothing, or an error, so a check's end (and where it is said) is predictable.
 #[cfg(not(target_family = "wasm"))]
-fn recording_bridge_with(
+pub(super) fn recording_bridge_with(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     inner: delu_ai::MockLlm,

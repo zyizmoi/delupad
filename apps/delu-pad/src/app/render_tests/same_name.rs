@@ -493,3 +493,57 @@ fn trash_takes_the_row_that_was_picked(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| assert_eq!(w.store.list_trash().len(), 0));
     assert_eq!(file(&dirs[1]), "from b\n");
 }
+
+/// Every byte kept under `dir`, comments and all, as text.
+fn kept(dir: &std::path::Path) -> String {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return std::fs::read(dir).map_or_else(
+            |_| String::new(),
+            |b| String::from_utf8_lossy(&b).into_owned(),
+        );
+    };
+    entries.flatten().map(|e| kept(&e.path())).collect()
+}
+
+/// With the second of two "Note 00.md" open after the first, a check sends the second folder's
+/// words and none of the first's, and a comment on it is kept in the second folder.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_check_and_a_comment_stay_in_the_rows_folder(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |dir| {
+        let mark = if dir.ends_with("a") { "ALPHA" } else { "BRAVO" };
+        let note = format!("The {mark} harbour plan costs too much.\n");
+        std::fs::write(dir.join("Note 00.md"), note).expect("note");
+        let other = format!("An earlier {mark} note about the harbour.\n");
+        std::fs::write(dir.join("Other.md"), other).expect("note");
+    });
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &a);
+    click(&ws, cx, &b);
+    let first = kept(&dirs[0]);
+
+    let log = super::check_nav::recording_bridge_with(&ws, cx, delu_ai::MockLlm::new());
+    ws.update(cx, |w, cx| {
+        w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+        w.reader_check_me(cx);
+    });
+    super::ai::pump_sync(cx);
+    let sent: Vec<String> = log.calls().into_iter().map(|c| c.text).collect();
+    assert!(
+        sent.iter().any(|t| t.contains("BRAVO harbour plan")),
+        "{sent:?}"
+    );
+    assert!(sent.iter().all(|t| !t.contains("ALPHA")), "{sent:?}");
+
+    draw(cx, &ws, (1440., 900.));
+    super::ai::own_comment_on(&ws, cx, "harbour");
+    super::ai::pump_sync(cx);
+    assert!(kept(&dirs[1]).contains("my own words"));
+    assert!(!kept(&dirs[0]).contains("my own words"));
+    assert_eq!(
+        kept(&dirs[0]).len(),
+        first.len(),
+        "nothing written in the other folder"
+    );
+}

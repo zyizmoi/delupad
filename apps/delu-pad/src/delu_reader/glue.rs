@@ -302,8 +302,9 @@ fn source_title(
 impl Workspace {
     /// The open note as the mirror knows it: its path and Markdown.
     pub(crate) fn reader_note(&self, cx: &gpui::App) -> Option<(String, String)> {
-        let (id, ed) = (self.current.as_ref()?, self.editor.as_ref()?);
-        let e = self.entries.iter().find(|e| &e.id == id)?;
+        let ed = self.editor.as_ref()?;
+        let e = self.current_entry()?;
+        let id = &e.id;
         if !e.meta.markdown || e.meta.local() || !e.meta.kind.is_doc() {
             return None;
         }
@@ -319,11 +320,7 @@ impl Workspace {
     /// Why Delu does not have the page on screen: the failed check, for the log, and the line
     /// that says it. Neither names a note or a file.
     fn reader_off_reason(&self) -> (&'static str, &'static str) {
-        let row = self
-            .current
-            .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id));
-        match row {
+        match self.current_entry() {
             _ if self.current.is_none() || self.editor.is_none() => {
                 ("no note is open", "Open a note, then press Check me.")
             }
@@ -364,10 +361,7 @@ impl Workspace {
         if self.view != crate::app::View::Doc || self.history.is_some() || self.focus_mode.on() {
             return None;
         }
-        let id = self.current.as_deref()?;
-        self.entries
-            .iter()
-            .find(|e| e.id == id)
+        self.current_entry()
             .filter(|e| !e.meta.markdown && !e.meta.local() && e.meta.kind.is_doc())
     }
 
@@ -481,10 +475,17 @@ impl Workspace {
         {
             return key.to_owned();
         }
+        self.entry_of_reader_path(path)
+            .map_or_else(|| path.to_owned(), |e| e.id.clone())
+    }
+
+    /// The note at `path` in the folder the reader works in: every folder can hold a file of
+    /// that name.
+    fn entry_of_reader_path(&self, path: &str) -> Option<&crate::store::Entry> {
+        let top = self.reader.top.as_ref();
         self.entries
             .iter()
-            .find(|e| reader_path(e) == path)
-            .map_or_else(|| path.to_owned(), |e| e.id.clone())
+            .find(|e| top.is_none_or(|t| *t == e.top) && reader_path(e) == path)
     }
 
     /// Whether the note with this id is the one on screen.
@@ -876,12 +877,7 @@ impl Workspace {
     /// The other Markdown notes of the open note's library folder, for earlier-note retrieval, the first
     /// `MIRROR_NOTES` by path.
     fn reader_siblings(&self, skip: &str) -> Vec<(String, String)> {
-        let Some(top) = self
-            .current
-            .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
-            .map(|e| e.top.clone())
-        else {
+        let Some(top) = self.current_entry().map(|e| e.top.clone()) else {
             return vec![];
         };
         self.reader_siblings_in(&top, skip)
@@ -907,7 +903,7 @@ impl Workspace {
         first_in_path_order(wanted, |e| e.meta.rel.as_str(), MIRROR_NOTES)
             .into_iter()
             .filter_map(|e| {
-                let p = self.store.file_path(&e.id)?;
+                let p = self.store.at(&e.key()).file_path(&e.id)?;
                 if delu_doc::vfs::metadata(&p).ok()?.len() > MIRROR_BYTES {
                     return None;
                 }
@@ -1165,12 +1161,21 @@ impl Workspace {
     /// annotation id under `path` starts here, so a late event from the
     /// note before can never touch the wrong note's sidecar.
     pub(crate) fn reader_switched(&mut self, cx: &mut gpui::App) -> bool {
-        if self.reader.doc.as_deref() != self.current.as_deref() {
+        if self.reader_holds_another() {
             self.reader_reset_note(cx);
             true
         } else {
             false
         }
+    }
+
+    /// Whether the reader's panel is another note's than the open one: a namesake in another
+    /// folder is another note.
+    fn reader_holds_another(&self) -> bool {
+        self.reader.doc != self.current
+            || self.current_entry().is_some_and(|e| {
+                self.reader.doc.is_some() && self.reader.top.as_ref() != Some(&e.top)
+            })
     }
 
     /// A document was opened: make sure the bridge covers its library folder, mirror the note,
@@ -1192,7 +1197,7 @@ impl Workspace {
         // Only another note starts its panel over. The note the panel already belongs to (a
         // retry, a re-sync, a late bind) keeps what the writer has open on it: the card, a reply
         // typed on it and the keys are theirs, and the refresh below re-derives the rest.
-        if self.reader.doc != self.current {
+        if self.reader_holds_another() {
             self.reader_reset_note(cx);
         }
         let Some((path, md)) = self.reader_note(cx) else {
@@ -1205,11 +1210,7 @@ impl Workspace {
             self.reader.margin = None;
             return;
         };
-        let top = self
-            .current
-            .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
-            .map(|e| e.top.clone());
+        let top = self.current_entry().map(|e| e.top.clone());
         if self.reader.bridge.is_none() || self.reader.top != top {
             // The library's titles by id are read once per library folder, not on every open: the
             // read covers every note of the folder (X04-01).
@@ -1319,7 +1320,7 @@ impl Workspace {
         // delu-id per top-folder note, from the parsed cache; an unparsed
         // note (new or just changed) is read once, here.
         let mut delu_ids: Vec<Option<delu_annot::NoteId>> = Vec::new();
-        let mut entry_of_path: std::collections::HashMap<String, String> =
+        let mut entry_of_path: std::collections::HashMap<String, crate::store::EntryKey> =
             std::collections::HashMap::new();
         let mut paths_in_order: Vec<String> = Vec::new();
         for e in &self.entries {
@@ -1334,12 +1335,12 @@ impl Workspace {
             if rp.starts_with(".delu/") {
                 continue;
             }
-            entry_of_path.insert(rp.clone(), e.id.clone());
+            entry_of_path.insert(rp.clone(), e.key());
             paths_in_order.push(rp);
-            match self.store.cached_note_id(&e.id) {
+            let store = self.store.at(&e.key());
+            match store.cached_note_id(&e.id) {
                 Some(v) => delu_ids.push(v.map(delu_annot::NoteId::new)),
-                None => match self
-                    .store
+                None => match store
                     .file_path(&e.id)
                     .and_then(|p| delu_doc::vfs::read_to_string(&p).ok())
                 {
@@ -1358,10 +1359,11 @@ impl Workspace {
             let Some(entry) = entry_of_path.get(path) else {
                 continue;
             };
-            if self.store.written_stamp_matches(entry) {
+            let store = self.store.at(entry);
+            if store.written_stamp_matches(entry.id()) {
                 continue;
             }
-            let Some(file) = self.store.file_path(entry) else {
+            let Some(file) = store.file_path(entry.id()) else {
                 continue;
             };
             let Ok(text) = delu_doc::vfs::read_to_string(&file) else {
@@ -1393,7 +1395,7 @@ impl Workspace {
                 let Some(entry) = entry_of_path.get(path) else {
                     continue;
                 };
-                if let Some(file) = self.store.file_path(entry)
+                if let Some(file) = self.store.at(entry).file_path(entry.id())
                     && let Ok(text) = delu_doc::vfs::read_to_string(&file)
                 {
                     let _ = b.sync_note(path, &text);
@@ -1491,7 +1493,7 @@ impl Workspace {
             if rp.starts_with(".delu/") {
                 continue;
             }
-            if let Some(p) = self.store.file_path(&e.id)
+            if let Some(p) = self.store.at(&e.key()).file_path(&e.id)
                 && let Ok(vp) = delu_ports::VaultPath::new(&rp)
             {
                 let mirror = b.text_of(&rp).map(str::to_owned);
@@ -1737,11 +1739,7 @@ impl Workspace {
     /// file goes by its id there, so an open one in a skipped folder is named too.
     fn reader_skipped(&self) -> Vec<String> {
         let mut folders = crate::settings::prefs().graph.ignore_folders;
-        let open = self
-            .current
-            .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id));
-        if let Some(e) = open
+        if let Some(e) = self.current_entry()
             && crate::delu_graph::prefs::in_folders(&folders, &e.meta.rel)
         {
             folders.push(reader_path(e));
@@ -2386,7 +2384,7 @@ impl Workspace {
         if self.current.as_deref() != Some(id) {
             return;
         }
-        let Some(path) = self.entries.iter().find(|e| e.id == id).map(reader_path) else {
+        let Some(path) = self.current_entry().map(reader_path) else {
             return;
         };
         self.reader_follow_rename(&path);
@@ -2411,6 +2409,7 @@ impl Workspace {
         let listed_elsewhere = self
             .entries
             .iter()
+            .filter(|e| self.reader.top.as_ref() == Some(&e.top))
             .any(|e| Some(&e.id) != self.current.as_ref() && reader_path(e) == path);
         let Some(b) = self.reader.bridge.as_mut() else {
             return false;
@@ -3735,7 +3734,10 @@ impl Workspace {
         };
         // A note deleted while its check was out has no line left and no result to store: the run
         // is settled as failed (nothing is written, no note file is made again).
-        let live = self.entries.iter().any(|e| e.id == key);
+        let live = self
+            .entries
+            .iter()
+            .any(|e| e.id == key && run_top.as_ref().is_none_or(|t| *t == e.top));
         if let Err(e) = &result {
             self.reader_note_model_refused(e, cx);
         }
@@ -5273,7 +5275,7 @@ impl Workspace {
                             && e.meta.kind.is_doc()
                     })
                     .filter_map(|e| {
-                        let p = self.store.file_path(&e.id)?;
+                        let p = self.store.at(&e.key()).file_path(&e.id)?;
                         if delu_doc::vfs::metadata(&p).ok()?.len() > MIRROR_BYTES {
                             return None;
                         }
@@ -5412,16 +5414,15 @@ impl Workspace {
             return;
         };
         for (path, id) in b.drain_id_writes() {
-            let Some(entry) = self
-                .entries
-                .iter()
-                .find(|e| reader_path(e) == path)
-                .map(|e| e.id.clone())
+            let Some(key) = self
+                .entry_of_reader_path(&path)
+                .map(crate::store::Entry::key)
             else {
                 continue;
             };
-            if let Err(e) = self.store.with(Some(&entry), |s| {
-                s.set_note_id(&entry, id.as_deref()).map(|_| ())
+            let entry = key.id();
+            if let Err(e) = self.store.at(&key).with(Some(entry), |s| {
+                s.set_note_id(entry, id.as_deref()).map(|_| ())
             }) {
                 crate::logging::write(&format!("Could not set the id of note {entry}: {e:#}"));
             }
