@@ -1,13 +1,14 @@
 //! Native `SqlStore` scenarios (slice-5 review C1/M1/I7): the same
 //! `SqlStore` the Worker runs, over in-memory SQLite via rusqlite,
-//! driven through the real handler. The harness emulates the Worker
-//! object's flush+commit step after each call (staged bytes "placed",
-//! then `commit_blob`), exactly as workerd will do with R2.
-//! `call_no_flush` exposes the pending window between stage and commit.
+//! driven through the real handler. File bytes are rows of that database, as
+//! on the Worker.
 #![cfg(not(target_arch = "wasm32"))]
 
 #[path = "common/mod.rs"]
 mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use base64::Engine as _;
 use common::RusqliteExec;
@@ -17,12 +18,14 @@ use delu_crypt::{
     signing_public_bytes, wrap_public_bytes,
 };
 use delu_ports::SequenceRandomSource;
-use delu_sync_server::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue};
+use delu_sync_server::adapter_support::BAD_SIG_PER_SOURCE_PER_MIN;
+use delu_sync_server::sql_store::{BLOB_PART_BYTES, SqlExec, SqlExecError, SqlStore, SqlValue};
 use delu_sync_server::{
-    BlobState, CreationGate, Limits, PutOutcome, RateClass, Request, Response, ServerConfig, Store,
-    VaultRecord, VaultState, handle, purge_if_due,
+    CreationGate, Limits, PutOutcome, ROOT_CEILING, RateClass, Request, Response, STORAGE_CEILING,
+    ServerConfig, Store, VaultRecord, VaultState, handle, purge_if_due,
 };
 use ed25519_dalek::SigningKey;
+use proptest::prelude::*;
 use x25519_dalek::StaticSecret;
 
 const ORIGIN: &str = "https://sync.example";
@@ -80,8 +83,55 @@ impl Client {
     }
 }
 
-struct Harness {
-    store: SqlStore<RusqliteExec>,
+/// Fails the third piece of a file, as a database with no room would.
+struct FailsThirdPiece(RusqliteExec);
+impl SqlExec for FailsThirdPiece {
+    fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError> {
+        if query.starts_with("INSERT INTO blob_parts") && params[2] == SqlValue::Integer(2) {
+            return Err(SqlExecError);
+        }
+        self.0.exec(query, params)
+    }
+}
+
+/// The file pieces in the database: how many rows, and the longest.
+fn parts(exec: &RusqliteExec) -> (i64, i64) {
+    let rows = exec
+        .exec(
+            "SELECT COUNT(*), COALESCE(MAX(LENGTH(bytes)), 0) FROM blob_parts",
+            &[],
+        )
+        .unwrap();
+    match rows[0].as_slice() {
+        [SqlValue::Integer(rows), SqlValue::Integer(longest)] => (*rows, *longest),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// How many pieces one blob has.
+fn parts_of(exec: &RusqliteExec, blob: BlobId) -> i64 {
+    let rows = exec
+        .exec(
+            "SELECT COUNT(*) FROM blob_parts WHERE blob_id = ?",
+            &[SqlValue::Text(blob.to_string())],
+        )
+        .unwrap();
+    match rows[0].as_slice() {
+        [SqlValue::Integer(rows)] => *rows,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// An envelope of `len` bytes with no two pieces alike.
+fn long_envelope(kind: u8, len: usize) -> Vec<u8> {
+    let mut bytes = vec![0, kind];
+    bytes.extend((0u32..).flat_map(u32::to_le_bytes).take(len - 2));
+    bytes
+}
+
+struct Harness<E: SqlExec = RusqliteExec> {
+    exec: RusqliteExec,
+    store: SqlStore<E>,
     config: ServerConfig,
     rng: SequenceRandomSource,
     vault_id: VaultId,
@@ -89,8 +139,17 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::over(|db| db)
+    }
+}
+
+impl<E: SqlExec> Harness<E> {
+    /// A store that reaches the database through `through`.
+    fn over(through: impl FnOnce(RusqliteExec) -> E) -> Self {
+        let exec = RusqliteExec::new();
         Self {
-            store: SqlStore::new(RusqliteExec::new()),
+            store: SqlStore::new(through(exec.clone())),
+            exec,
             config: ServerConfig {
                 origin: ORIGIN.into(),
                 creation_gate: CreationGate::Open,
@@ -103,15 +162,7 @@ impl Harness {
     }
 
     fn call(&mut self, req: &Request) -> Response {
-        self.call_inner(req, true)
-    }
-
-    fn call_no_flush(&mut self, req: &Request) -> Response {
-        self.call_inner(req, false)
-    }
-
-    fn call_inner(&mut self, req: &Request, flush: bool) -> Response {
-        let mut resp = handle(
+        let resp = handle(
             &mut self.store,
             &self.config,
             req.clone(),
@@ -119,17 +170,6 @@ impl Harness {
             &mut self.rng,
         );
         assert!(!self.store.has_error(), "SQL error flagged during call");
-        if flush && !self.store.staged().is_empty() {
-            let blob_id = self.store.staged()[0].blob_id;
-            let seq = self
-                .store
-                .commit_blob(&self.vault_id, &blob_id)
-                .expect("commit staged blob");
-            let mut value: serde_json::Value =
-                serde_json::from_slice(&resp.body).unwrap_or(serde_json::Value::Null);
-            value["seq"] = serde_json::json!(seq);
-            resp.body = serde_json::to_vec(&value).unwrap();
-        }
         resp
     }
 
@@ -225,42 +265,58 @@ fn unknown_vault_request_writes_no_schema() {
 }
 
 #[test]
-fn pending_blob_is_invisible_until_commit_then_roundtrips() {
+fn a_16_mib_change_list_is_kept_in_pieces_and_read_back_whole() {
     let mut h = Harness::new();
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let blob = BlobId::from_bytes([10; 16]);
-    let sealed = envelope(b"note text");
-    // Stage without the flush+commit step: pending must be invisible.
-    let path = h.vpath(&format!("/blobs/{blob}"));
-    let req = a.signed_at("PUT", &path, &sealed, NOW);
-    let resp = h.call_no_flush(&req);
-    assert_eq!(resp.status, 201);
-    assert_eq!(json(&resp)["seq"], 0, "placeholder seq before commit");
-    assert!(matches!(
-        h.store.blob_state(&h.vault_id, &blob),
-        Some(BlobState::Pending { .. })
-    ));
-    // Probes must not flush (harness call() would commit after handling).
-    let req = a.signed_at("GET", &path, b"", NOW);
-    let got = h.call_no_flush(&req);
-    assert_eq!(got.status, 404, "pending blob must not read");
-    let feed_path = h.vpath("/changes?since=0&limit=500");
-    let req = a.signed_at("GET", &feed_path, b"", NOW);
-    let feed = h.call_no_flush(&req);
-    assert_eq!(json(&feed)["changes"].as_array().unwrap().len(), 0);
-    // Commit (the adapter's post-flush step), then it round-trips.
-    assert_eq!(h.store.commit_blob(&h.vault_id, &blob), Some(1));
+    let sealed = long_envelope(2, 16 * 1024 * 1024);
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    let longest = i64::try_from(BLOB_PART_BYTES).unwrap();
+    assert_eq!(parts(&h.exec), (16, longest));
+    // The object wakes with nothing but its database.
+    h.store = SqlStore::new(h.exec.clone());
     let got = h.get_blob(&mut a, blob);
-    assert_eq!((got.status, got.body.as_slice()), (200, sealed.as_slice()));
-    let req = a.signed_at("GET", &feed_path, b"", NOW);
-    let feed = h.call(&req);
-    assert_eq!(json(&feed)["changes"][0]["blob_id"], blob.to_string());
-    assert_eq!(json(&feed)["next_cursor"], "1");
+    assert_eq!(got.status, 200);
+    assert!(got.body == sealed, "{} bytes came back", got.body.len());
 }
 
 #[test]
-fn bad_signature_put_writes_no_pending_row() {
+fn an_upload_that_fails_part_way_leaves_nothing() {
+    let mut h = Harness::new();
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([13; 16]);
+    let path = h.vpath(&format!("/blobs/{blob}"));
+    let req = a.signed_at("PUT", &path, &long_envelope(2, 4 * BLOB_PART_BYTES), NOW);
+    // One transaction around the request, as the Worker's object runs it.
+    h.exec.exec("BEGIN", &[]).unwrap();
+    let mut store = SqlStore::new(FailsThirdPiece(h.exec.clone()));
+    handle(&mut store, &h.config, req, NOW, &mut h.rng);
+    assert!(store.has_error(), "so the adapter rolls back");
+    h.exec.exec("ROLLBACK", &[]).unwrap();
+    assert_eq!(parts(&h.exec), (0, 0));
+    assert_eq!(h.store.blob_state(&h.vault_id, &blob), None);
+    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0.len(), 0);
+}
+
+#[test]
+fn a_stored_blob_with_a_piece_missing_is_a_fault_not_an_absence() {
+    let mut h = Harness::new();
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([14; 16]);
+    let sealed = long_envelope(1, BLOB_PART_BYTES + 10);
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    h.exec
+        .exec("DELETE FROM blob_parts WHERE part = 1", &[])
+        .unwrap();
+    assert_eq!(h.store.get_blob(&h.vault_id, &blob), None);
+    assert!(h.store.has_error());
+}
+
+#[test]
+fn bad_signature_put_writes_no_row_and_no_bytes() {
     let mut h = Harness::new();
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -271,35 +327,8 @@ fn bad_signature_put_writes_no_pending_row() {
     let resp = h.call(&req);
     assert_eq!(resp.status, 401);
     assert_eq!(h.store.blob_state(&h.vault_id, &blob), None);
-    assert_eq!(h.store.staged().len(), 0);
+    assert_eq!(parts(&h.exec), (0, 0));
 }
-#[test]
-fn pending_retry_same_bytes_and_conflict_on_different() {
-    let mut h = Harness::new();
-    let mut a = Client::new(1);
-    h.create_open(&mut a);
-    let blob = BlobId::from_bytes([12; 16]);
-    let path = h.vpath(&format!("/blobs/{blob}"));
-    let req = a.signed_at("PUT", &path, &envelope(b"one"), NOW);
-    assert_eq!(h.call_no_flush(&req).status, 201);
-    // Retry with different bytes while pending: conflict, still pending.
-    let req = a.signed_at("PUT", &path, &envelope(b"two"), NOW);
-    let resp = h.call_no_flush(&req);
-    assert_eq!(
-        (resp.status, error_code(&resp).as_str()),
-        (409, "blob_conflict")
-    );
-    // Retry with the same bytes: staged again (ExistsPending path).
-    let req = a.signed_at("PUT", &path, &envelope(b"one"), NOW);
-    assert_eq!(h.call_no_flush(&req).status, 201);
-    assert_eq!(h.store.commit_blob(&h.vault_id, &blob), Some(1));
-    // Stored now: same bytes 200 with the real seq, different 409.
-    let resp = h.put(&mut a, blob, &envelope(b"one"));
-    assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (200, Some(1)));
-    let resp = h.put(&mut a, blob, &envelope(b"two"));
-    assert_eq!(resp.status, 409);
-}
-
 #[test]
 fn changes_paging_uses_limit_plus_one() {
     let mut h = Harness::new();
@@ -448,79 +477,25 @@ fn rate_window_reloads_persisted_count_after_instance_reset() {
         })
         .expect("create vault");
     for _ in 0..35 {
-        assert!(first.rate_allow(&vault, RateClass::Changes, NOW, 1, 60));
+        assert!(first.rate_allow(&vault, &[7; 16], RateClass::Changes, NOW, 1, 60));
     }
     drop(first);
     let mut second = SqlStore::new(exec.clone());
     let mut allowed = 0;
-    while second.rate_allow(&vault, RateClass::Changes, NOW, 1, 60) {
+    while second.rate_allow(&vault, &[7; 16], RateClass::Changes, NOW, 1, 60) {
         allowed += 1;
         assert!(allowed <= 100, "runaway window");
     }
     assert_eq!(allowed, 27);
     let rows = exec
         .exec(
-            "SELECT bucket, count FROM rate_persist WHERE counter_key = 'changes'",
+            "SELECT bucket, count FROM rate_persist WHERE counter_key LIKE 'changes:%'",
             &[],
         )
         .expect("persisted row");
     assert_eq!(
         rows.first().and_then(|r| r.get(1)),
         Some(&SqlValue::Integer(57))
-    );
-}
-
-/// The Worker stores a manifest in two steps. One still between them when the
-/// key changes is dropped, so it never follows the removal into the feed.
-#[test]
-fn a_manifest_still_being_stored_when_the_key_changes_never_joins_the_feed() {
-    let mut h = Harness::new();
-    let mut a = Client::new(1);
-    let b = Client::new(2);
-    h.create_open(&mut a);
-    let enrol = serde_json::json!({ "ed_pub": b64(&b.ed_pub), "x25519_pub": b64(&b.x_pub) })
-        .to_string()
-        .into_bytes();
-    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol, NOW);
-    assert_eq!(h.call(&req).status, 201);
-    let blob = BlobId::from_bytes([80; 16]);
-    let sealed = delu_crypt::seal(
-        &mut SequenceRandomSource::new(vec![3; 64]),
-        &[1; 32],
-        delu_crypt::Kind::Manifest,
-        1,
-        h.vault_id,
-        blob,
-        b"not yet stored",
-    )
-    .unwrap();
-    let path = h.vpath(&format!("/blobs/{blob}"));
-    let put = a.signed_at("PUT", &path, &sealed, NOW);
-    assert!(h.call_no_flush(&put).status < 300);
-    // Its bytes are still on the way to the bucket.
-    assert_eq!(h.store.take_staged().len(), 1);
-    let root = BlobId::from_bytes([81; 16]);
-    let held = h.put(&mut a, root, &root_envelope(1));
-    assert_eq!(held.status, 201);
-    let body = serde_json::json!({
-        "epoch": 2,
-        "remove": [device_fingerprint_text(&b.ed_pub)],
-        "keep": [device_fingerprint_text(&a.ed_pub)],
-        "after": 0,
-        "record": b64(&[9; 40]),
-        "root": root.to_string(),
-    })
-    .to_string()
-    .into_bytes();
-    let removal = a.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
-    assert_eq!(h.call(&removal).status, 201);
-    assert_eq!(h.store.commit_blob(&h.vault_id, &blob), None, "dropped");
-    // Sent again, it is refused for its old key.
-    let again = a.signed_at("PUT", &path, &sealed, NOW);
-    let resp = h.call(&again);
-    assert_eq!(
-        (resp.status, error_code(&resp).as_str()),
-        (409, "stale_epoch")
     );
 }
 
@@ -532,50 +507,596 @@ fn root_envelope(payload: u8) -> Vec<u8> {
     bytes
 }
 
-/// On the Worker a root's bytes reach the bucket after the request that put
-/// it: a removal cannot name it before they are there, a retry writes nothing
-/// over them, and what is dropped is named for the Worker to delete.
+/// What a removal drops goes with its bytes, and so does a deleted vault.
 #[test]
-fn a_root_is_held_once_its_bytes_are_placed_and_named_when_dropped() {
+fn a_dropped_root_and_a_purged_vault_leave_no_piece() {
     let mut h = Harness::new();
     let mut a = Client::new(1);
-    let b = Client::new(2);
+    let mut b = Client::new(2);
     h.create_open(&mut a);
-    let [first, next] = [30, 31].map(|n| BlobId::from_bytes([n; 16]));
+    let enrol = serde_json::json!({ "ed_pub": b64(&b.ed_pub), "x25519_pub": b64(&b.x_pub) })
+        .to_string()
+        .into_bytes();
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol, NOW);
+    assert_eq!(h.call(&req).status, 201);
+    let data = BlobId::from_bytes([29; 16]);
+    let [first, next, theirs] = [30, 31, 32].map(|n| BlobId::from_bytes([n; 16]));
     let [stays, gone] = [&a, &b].map(|d| device_fingerprint_text(&d.ed_pub));
-    let path = h.vpath(&format!("/blobs/{first}"));
-    let put = a.signed_at("PUT", &path, &root_envelope(1), NOW);
-    assert_eq!(h.call_no_flush(&put).status, 201);
-    let body = |root: BlobId| {
+    let sealed = long_envelope(1, BLOB_PART_BYTES + 10);
+    assert_eq!(h.put(&mut a, data, &sealed).status, 201);
+    assert_eq!(h.put(&mut b, theirs, &root_envelope(3)).status, 201);
+    // A root is held: number 0, not in the feed, and put again it is the same.
+    for _ in 0..2 {
+        let resp = h.put(&mut a, first, &root_envelope(1));
+        assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (201, Some(0)));
+    }
+    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0.len(), 1);
+    assert_eq!(h.store.take_dropped().len(), 0);
+    // A device holds one root: the next takes its place.
+    assert_eq!(h.put(&mut a, next, &root_envelope(2)).status, 201);
+    assert_eq!(h.store.take_dropped(), [first]);
+    assert_eq!(parts_of(&h.exec, first), 0);
+    // The removal drops the root it does not name.
+    let body = serde_json::json!({
+        "epoch": 2,
+        "remove": [gone],
+        "keep": [stays],
+        "after": 1,
+        "record": b64(&[9; 40]),
+        "root": next.to_string(),
+    })
+    .to_string()
+    .into_bytes();
+    let removal = a.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+    assert_eq!(h.call(&removal).status, 201);
+    assert_eq!(h.store.take_dropped(), [theirs]);
+    assert_eq!(parts_of(&h.exec, theirs), 0);
+    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0[1].blob_id, next);
+    assert_eq!((parts_of(&h.exec, data), parts_of(&h.exec, next)), (2, 1));
+
+    h.store.purge_vault(&h.vault_id);
+    assert_eq!(parts(&h.exec), (0, 0));
+}
+
+/// Cloudflare's free plan stops a Durable Object's database at 10^9 bytes.
+const PLAN_LIMIT: u64 = 1_000_000_000;
+const MIB: usize = 1024 * 1024;
+
+/// A Durable Object's database by Cloudflare's documented rule: once full,
+/// INSERT and UPDATE fail, and reads and DELETE go on
+/// (<https://developers.cloudflare.com/durable-objects/platform/limits/>).
+/// The first write there is no room for makes it full. `filled` stands for
+/// what is in it already.
+#[derive(Clone)]
+struct FreePlan {
+    db: RusqliteExec,
+    filled: u64,
+    full: Arc<AtomicBool>,
+}
+
+impl SqlExec for FreePlan {
+    fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError> {
+        if query.starts_with("INSERT") || query.starts_with("UPDATE") {
+            let adding: usize = params
+                .iter()
+                .map(|param| match param {
+                    SqlValue::Blob(bytes) => bytes.len(),
+                    SqlValue::Text(text) => text.len(),
+                    SqlValue::Null | SqlValue::Integer(_) => 8,
+                })
+                .sum();
+            if self.database_size()? + adding as u64 > PLAN_LIMIT {
+                self.full.store(true, Ordering::SeqCst);
+            }
+            if self.full.load(Ordering::SeqCst) {
+                return Err(SqlExecError);
+            }
+        }
+        self.db.exec(query, params)
+    }
+
+    fn database_size(&self) -> Result<u64, SqlExecError> {
+        Ok(self.db.database_size()? + self.filled)
+    }
+}
+
+/// The largest root there is, sealed for key epoch 2.
+fn largest_root() -> Vec<u8> {
+    let mut bytes = root_envelope(1);
+    bytes.resize(16 * MIB, 1);
+    bytes
+}
+
+/// One enrolled device fills the database. Past the ceiling these still work:
+/// the root and the record of a removal, the removal itself, a delete, a
+/// cancelled delete, a new invite, another enrolment, and every read with the
+/// counter it keeps. A new file does not.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one full library, asked in turn")]
+fn a_full_library_can_still_be_cleaned_up() {
+    let filled = STORAGE_CEILING - 40 * MIB as u64;
+    let full_up = Arc::new(AtomicBool::new(false));
+    let plan = |db| FreePlan {
+        db,
+        filled,
+        full: full_up.clone(),
+    };
+    let mut h = Harness::over(plan);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    h.create_open(&mut a);
+    let enrol = serde_json::json!({ "ed_pub": b64(&b.ed_pub), "x25519_pub": b64(&b.x_pub) })
+        .to_string()
+        .into_bytes();
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol, NOW);
+    assert_eq!(h.call(&req).status, 201);
+
+    // The second device uploads until even a small file is refused.
+    let mut next = 100u8;
+    let mut last = None;
+    for (kind, len) in [(2, 16 * MIB), (1, 2 * MIB), (1, 64 * 1024), (1, 1024)] {
+        let file = long_envelope(kind, len);
+        loop {
+            next += 1;
+            let blob = BlobId::from_bytes([next; 16]);
+            let path = h.vpath(&format!("/blobs/{blob}"));
+            let req = b.signed_at("PUT", &path, &file, NOW);
+            let resp = handle(&mut h.store, &h.config, req, NOW, &mut h.rng);
+            if resp.status != 201 {
+                last = Some(resp);
+                break;
+            }
+        }
+    }
+    // A request on the Worker starts with a store of its own.
+    h.store = SqlStore::new(plan(h.exec.clone()));
+    let size = |h: &Harness<FreePlan>| h.exec.database_size().unwrap() + filled;
+    let at_refusal = size(&h);
+
+    // Delete and cancel.
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+    let req = a.signed_at("POST", &h.vpath("/cancel-delete"), b"{}", NOW);
+    assert_eq!(h.call(&req).status, 200);
+
+    // The upload was counted: the database stops at the ceiling.
+    let last = last.expect("refused");
+    assert_eq!(
+        (last.status, error_code(&last).as_str()),
+        (507, "storage_full")
+    );
+    assert!(at_refusal < STORAGE_CEILING + MIB as u64, "{at_refusal}");
+
+    // A new invite, joined, polled and ended.
+    let req = a.signed_at("POST", &h.vpath("/pairings"), b"{}", NOW);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 201);
+    let pairing = json(&resp)["pairing_id"].as_str().unwrap().to_owned();
+    let join = serde_json::json!({ "pake_msg_a": b64(&[4; 33]) })
+        .to_string()
+        .into_bytes();
+    let resp = h.call(&Request {
+        method: "POST".into(),
+        path: h.vpath(&format!("/pairings/{pairing}/join")),
+        headers: Vec::new(),
+        body: join,
+    });
+    assert_eq!(resp.status, 200);
+    let resp = h.call(&Request {
+        method: "GET".into(),
+        path: h.vpath(&format!("/pairings/{pairing}/join-status")),
+        headers: Vec::new(),
+        body: Vec::new(),
+    });
+    assert_eq!(resp.status, 200);
+    let req = a.signed_at(
+        "POST",
+        &h.vpath(&format!("/pairings/{pairing}/end")),
+        br#"{"reason":"refused"}"#,
+        NOW,
+    );
+    assert_eq!(h.call(&req).status, 200);
+
+    // Reads, past the quarter of a limit where a counter is written.
+    for _ in 0..200 {
+        let req = a.signed_at("GET", &h.vpath("/changes?since=0"), b"", NOW);
+        assert_eq!(h.call(&req).status, 200);
+    }
+    let req = a.signed_at("GET", &h.vpath("/devices"), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+    let stored = BlobId::from_bytes([101; 16]);
+    assert_eq!(h.get_blob(&mut a, stored).status, 200);
+    let resp = h.call(&Request {
+        method: "GET".into(),
+        path: h.vpath("/recovery-challenge"),
+        headers: Vec::new(),
+        body: Vec::new(),
+    });
+    assert_eq!(resp.status, 200);
+
+    // Bytes the server has keep answering; new ones do not get in.
+    assert_eq!(
+        h.put(&mut a, stored, &long_envelope(2, 16 * MIB)).status,
+        200
+    );
+    let refused = h.put(
+        &mut a,
+        BlobId::from_bytes([40; 16]),
+        &long_envelope(1, 2048),
+    );
+    assert_eq!(refused.status, 507);
+
+    // The removal. The device going out holds roots back first: however many,
+    // only the last is kept, and it goes for the root of the removal.
+    for n in 41..45 {
+        let held = h.put(&mut b, BlobId::from_bytes([n; 16]), &largest_root());
+        assert_eq!(held.status, 201);
+    }
+    let root = BlobId::from_bytes([50; 16]);
+    assert_eq!(h.put(&mut a, root, &largest_root()).status, 201);
+    // One root past the ceiling, not five, and short of the plan's limit.
+    assert!(size(&h) < STORAGE_CEILING + 18 * MIB as u64, "{}", size(&h));
+    const { assert!(ROOT_CEILING < PLAN_LIMIT) };
+    let body = serde_json::json!({
+        "epoch": 2,
+        "remove": [device_fingerprint_text(&b.ed_pub)],
+        "keep": [device_fingerprint_text(&a.ed_pub)],
+        "after": u64::from(u32::MAX),
+        "record": b64(&vec![9; 16 * 1024]),
+        "root": root.to_string(),
+    })
+    .to_string()
+    .into_bytes();
+    let req = a.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+    assert_eq!(h.call(&req).status, 201);
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+}
+
+/// A root's envelope of `len` bytes, sealed for key epoch `epoch`.
+fn root_for(epoch: u16, len: usize) -> Vec<u8> {
+    let mut bytes = vec![1, 5];
+    bytes.extend_from_slice(&epoch.to_be_bytes());
+    bytes.resize(len, 3);
+    bytes
+}
+
+/// One enrolled device fills the database and removes nobody until there is
+/// no room for another root, then makes a removal of the person that the
+/// server refuses. The person still deletes.
+#[test]
+fn removals_of_nobody_until_refused_leave_the_delete() {
+    let full = Arc::new(AtomicBool::new(false));
+    let plan = |db, filled| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    };
+    let mut h = Harness::over(|db| plan(db, 0));
+    let [mut a, mut thief, mut c] = [1, 2, 3].map(Client::new);
+    h.create_open(&mut a);
+    for other in [&thief, &c] {
+        let enrol = serde_json::json!({
+            "ed_pub": b64(&other.ed_pub), "x25519_pub": b64(&other.x_pub),
+        })
+        .to_string()
+        .into_bytes();
+        let req = a.signed_at("POST", &h.vpath("/devices"), &enrol, NOW);
+        assert_eq!(h.call(&req).status, 201);
+    }
+    let manifest = BlobId::from_bytes([10; 16]);
+    assert_eq!(h.put(&mut c, manifest, &long_envelope(2, 100)).status, 201);
+    h.store = SqlStore::new(plan(h.exec.clone(), ROOT_CEILING - 8 * MIB as u64));
+
+    let [person, one, other] = [&a, &thief, &c].map(|d| device_fingerprint_text(&d.ed_pub));
+    let removal = |epoch: u16, gone: &str, keep: &[&str], after: u64, root: BlobId| {
         serde_json::json!({
-            "epoch": 2,
+            "epoch": epoch,
             "remove": [gone],
-            "keep": [stays],
-            "after": 0,
-            "record": b64(&[9; 40]),
+            "keep": keep,
+            "after": after,
+            "record": b64(&[9; 1024]),
             "root": root.to_string(),
         })
         .to_string()
         .into_bytes()
     };
-    let early = a.signed_at("POST", &h.vpath("/epochs"), &body(first), NOW);
-    assert_eq!(error_code(&h.call_no_flush(&early)), "root_missing");
+    let mut epoch = 2u16;
+    loop {
+        assert!(epoch < 20, "never refused");
+        let root = BlobId::from_bytes([100 + u8::try_from(epoch).unwrap(); 16]);
+        let held = h.put(&mut thief, root, &root_for(epoch, MIB));
+        if held.status != 201 {
+            assert_eq!(error_code(&held), "storage_full");
+            break;
+        }
+        let gone = b64(&[u8::try_from(epoch).unwrap(); 16]);
+        let body = removal(epoch, &gone, &[&person, &one, &other], u64::MAX, root);
+        let req = thief.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+        assert_eq!(h.call(&req).status, 201);
+        epoch += 1;
+    }
+    assert!(epoch > 2, "no removal of nobody landed");
+    // A small root still fits.
+    let root = BlobId::from_bytes([99; 16]);
+    assert_eq!(h.put(&mut thief, root, &root_for(epoch, 60)).status, 201);
+    let body = removal(epoch, &person, &[&one, &other], 0, root);
+    let req = thief.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "changes_arrived")
+    );
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 200, "{}", error_code(&resp));
+}
 
-    assert_eq!(h.store.take_staged().len(), 1);
-    assert_eq!(h.store.commit_blob(&h.vault_id, &first), Some(0));
-    assert_eq!(h.store.commit_blob(&h.vault_id, &first), Some(0));
-    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0.len(), 0);
-    // Put again, nothing is staged to be written over the held bytes.
-    let again = a.signed_at("PUT", &path, &root_envelope(1), NOW);
-    assert_eq!(h.call_no_flush(&again).status, 201);
-    assert_eq!(h.store.staged().len(), 0);
+fn fingerprints(devices: &[&Client]) -> Vec<String> {
+    devices
+        .iter()
+        .map(|d| device_fingerprint_text(&d.ed_pub))
+        .collect()
+}
 
-    assert_eq!(h.store.take_dropped().len(), 0);
-    let resp = h.put(&mut a, next, &root_envelope(2));
-    assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (201, Some(0)));
-    assert_eq!(h.store.take_dropped(), [first]);
-    let removal = a.signed_at("POST", &h.vpath("/epochs"), &body(next), NOW);
-    assert_eq!(h.call(&removal).status, 201);
-    assert_eq!(h.store.take_dropped().len(), 0, "the named one stays");
-    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0[0].blob_id, next);
+fn enrol_body(device: &Client) -> Vec<u8> {
+    serde_json::json!({ "ed_pub": b64(&device.ed_pub), "x25519_pub": b64(&device.x_pub) })
+        .to_string()
+        .into_bytes()
+}
+
+/// A removal of `gone` with the largest record there is.
+fn removal_body(epoch: u16, gone: &[String], keep: &[String], root: BlobId) -> Vec<u8> {
+    serde_json::json!({
+        "epoch": epoch,
+        "remove": gone,
+        "keep": keep,
+        "after": u64::from(u32::MAX),
+        "record": b64(&vec![9; 16 * 1024]),
+        "root": root.to_string(),
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// A small file sealed for key epoch `epoch`.
+fn file_for(epoch: u16, payload: u8) -> Vec<u8> {
+    let mut bytes = vec![1, 1];
+    bytes.extend_from_slice(&epoch.to_be_bytes());
+    bytes.resize(64, payload);
+    bytes
+}
+
+/// The last 20 MB are for getting out: a device that adds devices and removes
+/// them is refused short of them, and the person still deletes.
+#[test]
+fn a_thief_cannot_use_the_last_slice() {
+    let full = Arc::new(AtomicBool::new(false));
+    let plan = |db, filled| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    };
+    let mut h = Harness::over(|db| plan(db, 0));
+    let [mut a, mut thief] = [1, 2].map(Client::new);
+    h.create_open(&mut a);
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol_body(&thief), NOW);
+    assert_eq!(h.call(&req).status, 201);
+    h.store = SqlStore::new(plan(h.exec.clone(), ROOT_CEILING - 3 * MIB as u64));
+
+    let keep = fingerprints(&[&a, &thief]);
+    let mut epoch = 2u16;
+    let refused = loop {
+        assert!(epoch < 10, "never refused");
+        let low = u8::try_from(epoch).unwrap();
+        let added = Client::new(10 + low);
+        let req = thief.signed_at("POST", &h.vpath("/devices"), &enrol_body(&added), NOW);
+        assert_eq!(h.call(&req).status, 201);
+        let root = BlobId::from_bytes([100 + low; 16]);
+        let held = h.put(&mut thief, root, &root_for(epoch, MIB));
+        if held.status != 201 {
+            break error_code(&held);
+        }
+        let body = removal_body(epoch, &fingerprints(&[&added]), &keep, root);
+        let req = thief.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+        assert_eq!(h.call(&req).status, 201);
+        epoch += 1;
+    };
+    assert_eq!(refused, "storage_full");
+    assert!(epoch > 2, "no removal landed");
+
+    // At the line, nothing that grows the library gets in.
+    let used = h.exec.database_size().unwrap();
+    h.store = SqlStore::new(plan(h.exec.clone(), ROOT_CEILING - used));
+    let root = BlobId::from_bytes([90; 16]);
+    let gone = [b64(&[0xee; 16])];
+    let asks: [(&str, String, Vec<u8>); 5] = [
+        ("POST", h.vpath("/devices"), enrol_body(&Client::new(40))),
+        ("POST", h.vpath("/pairings"), b"{}".to_vec()),
+        (
+            "POST",
+            h.vpath("/epochs"),
+            removal_body(epoch, &gone, &keep, root),
+        ),
+        (
+            "PUT",
+            h.vpath(&format!("/blobs/{root}")),
+            root_for(epoch, 60),
+        ),
+        (
+            "PUT",
+            h.vpath(&format!("/blobs/{}", BlobId::from_bytes([91; 16]))),
+            file_for(epoch - 1, 1),
+        ),
+    ];
+    for (method, path, body) in asks {
+        let before = h.exec.database_size().unwrap();
+        let req = thief.signed_at(method, &path, &body, NOW);
+        let resp = h.call(&req);
+        assert_eq!(
+            (resp.status, error_code(&resp).as_str()),
+            (507, "storage_full"),
+            "{method} {path}"
+        );
+        assert_eq!(h.exec.database_size().unwrap(), before, "{method} {path}");
+    }
+
+    // Delete, cancel and delete again, by the person.
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+    let req = a.signed_at("POST", &h.vpath("/cancel-delete"), b"{}", NOW);
+    assert_eq!(h.call(&req).status, 200);
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+}
+
+/// Counts the key records the database hands back.
+#[derive(Clone)]
+struct CountsRecords {
+    db: RusqliteExec,
+    read: Arc<AtomicUsize>,
+}
+
+impl SqlExec for CountsRecords {
+    fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError> {
+        let rows = self.db.exec(query, params)?;
+        if query.contains("record FROM key_records") {
+            self.read.fetch_add(rows.len(), Ordering::SeqCst);
+        }
+        Ok(rows)
+    }
+}
+
+/// A page of key records takes a page from the database, however many there
+/// are.
+#[test]
+fn a_page_of_records_reads_a_page() {
+    let read = Arc::new(AtomicUsize::new(0));
+    let mut h = Harness::over(|db| CountsRecords {
+        db,
+        read: read.clone(),
+    });
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    for epoch in 2..=101 {
+        h.store
+            .add_key_record(&h.vault_id, epoch, vec![1; 40])
+            .expect("added");
+    }
+    read.store(0, Ordering::SeqCst);
+    let req = a.signed_at("GET", &h.vpath("/epochs?since=0"), b"", NOW);
+    let reply = json(&h.call(&req));
+    assert_eq!(reply["records"].as_array().map(Vec::len), Some(16));
+    assert_eq!(reply["has_more"], true);
+    let read = read.load(Ordering::SeqCst);
+    assert!(read <= 17, "{read} records read for one page");
+}
+
+/// A count kept for a minute that has passed goes when the next is written.
+#[test]
+fn old_bad_signature_rows_go() {
+    let mut h = Harness::new();
+    h.create_open(&mut Client::new(1));
+    let counted = BAD_SIG_PER_SOURCE_PER_MIN / 4;
+    h.store.record_bad_sig("10.0.0.1", 100, counted);
+    h.store.record_bad_sig("10.0.0.2", 105, counted);
+    let rows = h
+        .exec
+        .exec(
+            "SELECT counter_key FROM rate_persist WHERE counter_key LIKE 'bad:%'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(rows, [[SqlValue::Text("bad:10.0.0.2".into())]]);
+}
+
+/// What one of the devices asks for, in any order.
+#[derive(Debug, Clone, Copy)]
+enum Asked {
+    File,
+    Root,
+    Add,
+    Invite,
+    Remove,
+    Delete,
+    Cancel,
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// Whatever the devices ask near the ceiling, nothing but a delete and its
+    /// cancel is written past it.
+    #[test]
+    fn only_getting_out_writes_past_the_ceiling(
+        room in 0u64..100_000,
+        asked in proptest::collection::vec(
+            (
+                prop_oneof![
+                    Just(Asked::File),
+                    Just(Asked::Root),
+                    Just(Asked::Add),
+                    Just(Asked::Invite),
+                    Just(Asked::Remove),
+                    Just(Asked::Delete),
+                    Just(Asked::Cancel),
+                ],
+                0usize..3,
+            ),
+            1..60,
+        ),
+    ) {
+        let full = Arc::new(AtomicBool::new(false));
+        let plan = |db, filled| FreePlan { db, filled, full: full.clone() };
+        let mut h = Harness::over(|db| plan(db, 0));
+        let mut devices = [1, 2, 3].map(Client::new);
+        h.create_open(&mut devices[0]);
+        for n in 1..3 {
+            let body = enrol_body(&devices[n]);
+            let req = devices[0].signed_at("POST", &h.vpath("/devices"), &body, NOW);
+            prop_assert_eq!(h.call(&req).status, 201);
+        }
+        let used = h.exec.database_size().unwrap();
+        let filled = ROOT_CEILING - used - room;
+        h.store = SqlStore::new(plan(h.exec.clone(), filled));
+        let keep = fingerprints(&[&devices[0], &devices[1], &devices[2]]);
+        let mut epoch = 2u16;
+        for (n, (ask, by)) in asked.into_iter().enumerate() {
+            let low = u8::try_from(n).unwrap();
+            let blob = BlobId::from_bytes([low + 100; 16]);
+            let (method, path, body) = match ask {
+                Asked::File => ("PUT", h.vpath(&format!("/blobs/{blob}")), file_for(epoch - 1, low)),
+                Asked::Root => ("PUT", h.vpath(&format!("/blobs/{blob}")), root_for(epoch, 4096)),
+                Asked::Add => ("POST", h.vpath("/devices"), enrol_body(&Client::new(low + 10))),
+                Asked::Invite => ("POST", h.vpath("/pairings"), b"{}".to_vec()),
+                Asked::Remove => {
+                    let root = h.put(&mut devices[by], blob, &root_for(epoch, 60));
+                    if root.status != 201 {
+                        continue;
+                    }
+                    let gone = [b64(&[low; 16])];
+                    ("POST", h.vpath("/epochs"), removal_body(epoch, &gone, &keep, blob))
+                }
+                Asked::Delete => ("DELETE", h.vpath(""), Vec::new()),
+                Asked::Cancel => ("POST", h.vpath("/cancel-delete"), b"{}".to_vec()),
+            };
+            let before = h.exec.database_size().unwrap() + filled;
+            let req = devices[by].signed_at(method, &path, &body, NOW);
+            let resp = h.call(&req);
+            let after = h.exec.database_size().unwrap() + filled;
+            if matches!(ask, Asked::Delete | Asked::Cancel) {
+                prop_assert_ne!(resp.status, 507, "{:?}", ask);
+            } else if !matches!(ask, Asked::Root) && before + body.len() as u64 > ROOT_CEILING {
+                // A root may drop the held ones first, so what it finds is
+                // judged by what it leaves, below.
+                prop_assert!(resp.status >= 400, "{:?} got {}", ask, resp.status);
+                prop_assert_eq!(after, before, "{:?} wrote", ask);
+            }
+            // Page overhead, and the rows of the calls that get out.
+            prop_assert!(after <= ROOT_CEILING + 128 * 1024, "{:?} left {}", ask, after);
+            if matches!(ask, Asked::Remove) && resp.status == 201 {
+                epoch += 1;
+            }
+        }
+    }
 }

@@ -133,6 +133,9 @@ pub struct DataDir {
     counters: HashMap<VaultId, SharedCounters>,
     /// `(vault, source) -> (minute, bad signatures)`, likewise.
     bad_signatures: HashMap<(VaultId, String), (i64, u32)>,
+    /// The database takes no more writes.
+    #[cfg(test)]
+    no_room: bool,
 }
 
 impl DataDir {
@@ -189,6 +192,8 @@ impl DataDir {
             _lock: lock,
             counters: HashMap::new(),
             bad_signatures: HashMap::new(),
+            #[cfg(test)]
+            no_room: false,
         };
         data.remove_leftovers()?;
         Ok(data)
@@ -309,6 +314,10 @@ impl DataDir {
         let dir = self.vault_dir(vault);
         let fault = Fault::default();
         let exec = SqliteExec::new(self.database(vault), fault.clone());
+        #[cfg(test)]
+        if self.no_room {
+            exec.run_out_of_room();
+        }
         let counters = self.counters.get(&vault).cloned().unwrap_or_default();
         let written = Rc::new(RefCell::new(Vec::new()));
         let mut store = SqlStore::with_shared_counters(exec.clone(), counters.clone())
@@ -571,4 +580,97 @@ fn sync_dir(path: &Path) -> io::Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use delu_crypt::{
+        canonical_request, device_fingerprint_text, nonce_text, sign_request, signing_public_bytes,
+    };
+    use delu_ports::SequenceRandomSource;
+    use ed25519_dalek::SigningKey;
+
+    use super::*;
+    use crate::{CreationGate, Limits};
+
+    const NOW: i64 = 1_700_000_000_000;
+    const ORIGIN: &str = "https://sync.example";
+
+    fn b64(bytes: &[u8]) -> String {
+        delu_crypt::b64_encode(bytes)
+    }
+
+    /// A request signed by the one device of these tests.
+    fn signed(method: &str, path: &str, body: &[u8], nonce: u8) -> Request {
+        let key = SigningKey::from_bytes(&[5; 32]);
+        let fingerprint = device_fingerprint_text(&signing_public_bytes(&key));
+        let nonce = [nonce; 16];
+        let canonical =
+            canonical_request(method, ORIGIN, path, body, NOW, &nonce, &fingerprint).unwrap();
+        Request {
+            method: method.into(),
+            path: path.into(),
+            headers: vec![
+                ("X-Delu-Device".into(), fingerprint),
+                ("X-Delu-Timestamp".into(), NOW.to_string()),
+                ("X-Delu-Nonce".into(), nonce_text(&nonce)),
+                (
+                    "X-Delu-Signature".into(),
+                    b64(&sign_request(&key, &canonical)),
+                ),
+            ],
+            body: body.to_vec(),
+        }
+    }
+
+    /// A delete writes rows. With no room for them it says so and changes
+    /// nothing, and works once the owner has freed space.
+    #[test]
+    fn a_delete_on_a_full_disk_says_the_server_has_no_room() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut data = DataDir::open(folder.path()).unwrap();
+        let config = ServerConfig {
+            origin: ORIGIN.into(),
+            creation_gate: CreationGate::Open,
+            limits: Limits::default(),
+            challenge_secret: [7; 32],
+        };
+        let mut rng = SequenceRandomSource::new(vec![9; 64]);
+        let mut ask = |data: &mut DataDir, request: Request| {
+            data.handle(&config, request, None, NOW, &mut rng)
+        };
+        let vault = VaultId::from_bytes([1; 16]);
+        let ed_pub = signing_public_bytes(&SigningKey::from_bytes(&[5; 32]));
+        let body = serde_json::json!({
+            "vault_id": vault.to_string(),
+            "ed_pub": b64(&ed_pub),
+            "x25519_pub": b64(&[2; 32]),
+            "slot": b64(&[7; 104]),
+            "enrol_pub": b64(&[3; 32]),
+            "recovery_pub": b64(&[4; 32]),
+        })
+        .to_string();
+        let created = ask(&mut data, signed("POST", "/v1/vaults", body.as_bytes(), 1));
+        assert_eq!(created.status, 201);
+
+        let path = format!("/v1/vaults/{vault}");
+        let slot = Request {
+            method: "GET".into(),
+            path: format!("{path}/slot"),
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        data.no_room = true;
+        let refused = ask(&mut data, signed("DELETE", &path, b"", 2));
+        let told: serde_json::Value = serde_json::from_slice(&refused.body).unwrap();
+        assert_eq!(
+            (refused.status, told["error"]["code"].as_str()),
+            (507, Some("storage_full"))
+        );
+        assert_eq!(ask(&mut data, slot.clone()).status, 200);
+
+        data.no_room = false;
+        assert_eq!(ask(&mut data, signed("DELETE", &path, b"", 3)).status, 200);
+        assert_eq!(ask(&mut data, slot).status, 410);
+    }
 }

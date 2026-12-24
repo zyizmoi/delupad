@@ -394,17 +394,16 @@ impl<R: RandomSource + Send> Client<'_, R> {
     }
 
     /// Posts the record that removes `remove` and starts the epoch after
-    /// `session`'s, under `key` wrapped to `recipients`; `left` are
-    /// devices that stay without it. `root` is the first manifest of the new
+    /// `session`'s, under `key` wrapped to `recipients`, which are the devices
+    /// that stay: the server signs out every other one. `root` is the first manifest of the new
     /// history, sealed under `key` and already sent. `after` is the feed
     /// number the caller had read when it built the root. Returns the keys to
-    /// adopt.
+    /// adopt and the fingerprints of the devices the server signed out.
     ///
     /// # Errors
     /// [`ClientError::Rejected`] with `stale_epoch` when another record got
-    /// there first, `changes_arrived` when the feed holds newer changes than
-    /// `after` and `devices_changed` when the server has a device neither
-    /// removed nor given the key; transport errors.
+    /// there first, `changes_arrived` when a device that stays sent changes
+    /// after `after`; transport errors.
     // Reason: the parts of one record.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn post_key_record(
@@ -414,9 +413,8 @@ impl<R: RandomSource + Send> Client<'_, R> {
         root: HistoryRoot,
         recipients: &[Recipient],
         remove: &[[u8; 16]],
-        left: &[String],
         after: u64,
-    ) -> Result<Keys, ClientError> {
+    ) -> Result<(Keys, Vec<String>), ClientError> {
         let epoch = session
             .epoch
             .checked_add(1)
@@ -440,7 +438,6 @@ impl<R: RandomSource + Send> Client<'_, R> {
         let keep: Vec<String> = recipients
             .iter()
             .map(|r| b64_encode(&r.fingerprint))
-            .chain(left.iter().cloned())
             .collect();
         let body = serde_json::json!({
             "epoch": epoch,
@@ -453,20 +450,26 @@ impl<R: RandomSource + Send> Client<'_, R> {
         .to_string()
         .into_bytes();
         let path = format!("/v1/vaults/{}/epochs", session.vault_id);
-        self.call_for_engine(
-            HttpMethod::Post,
-            &path,
-            &body,
-            Some(&session.identity),
-            false,
-        )
-        .await?;
+        let reply = self
+            .call_for_engine(
+                HttpMethod::Post,
+                &path,
+                &body,
+                Some(&session.identity),
+                false,
+            )
+            .await?;
+        // The removal is made: a reply that cannot be read must not lose the key.
+        let signed_out = serde_json::from_slice::<serde_json::Value>(&reply.body)
+            .ok()
+            .and_then(|reply| serde_json::from_value(reply["removed"].clone()).ok())
+            .unwrap_or_default();
         let parsed = KeyRecord::parse(&record)?;
         let mut links = session.links.clone();
         links.push(parsed.link().clone());
         let mut trust = session.trust.clone();
         trust.take(&parsed, session.vault_id, &session.identity.ed_pub());
-        Ok(Keys {
+        let keys = Keys {
             epoch,
             key,
             links,
@@ -475,7 +478,8 @@ impl<R: RandomSource + Send> Client<'_, R> {
             listed: Vec::new(),
             trust,
             retracted: Vec::new(),
-        })
+        };
+        Ok((keys, signed_out))
     }
 
     /// The server's copy of the recovery public key, as the device that made
