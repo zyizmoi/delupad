@@ -1342,6 +1342,7 @@ impl Workspace {
     /// drawn as a sheet and the Graph's Find field while it holds the caret.
     fn back_layer_open(&self, window: &Window, cx: &App) -> bool {
         self.layer_open(false)
+            || self.dsync_sheet_is_open(cx)
             || self.connections_sheet_up(window)
             || self.gx_find_focused(window, cx)
     }
@@ -1355,6 +1356,8 @@ impl Workspace {
             BackLayer::Guide
         } else if self.confirm.is_some() {
             BackLayer::Confirm
+        } else if self.dsync_sheet_is_open(cx) {
+            BackLayer::SyncSheet
         } else if self.export_md.is_some() || self.import_apps.is_some() {
             BackLayer::Transfer
         } else if self.move_dlg.is_some() {
@@ -1432,6 +1435,8 @@ impl Workspace {
         match layer {
             BackLayer::Guide => self.guide = None,
             BackLayer::Confirm => self.dismiss_confirm(cx),
+            // What its way out does, which may be nothing: the press is spent either way.
+            BackLayer::SyncSheet => self.dsync_dismiss(cx),
             BackLayer::Transfer => {
                 self.export_md = None;
                 self.import_apps = None;
@@ -1483,6 +1488,7 @@ impl Workspace {
 pub(crate) enum BackLayer {
     Guide,
     Confirm,
+    SyncSheet,
     Transfer,
     MoveDialog,
     ShellMenu,
@@ -1518,6 +1524,7 @@ pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
         Page::General => "general",
         Page::Appearance => "appearance",
         Page::Reader => "delu",
+        Page::Sync => "sync",
         #[cfg(feature = "voice")]
         Page::Voice => "voice",
         Page::Shortcuts => "shortcuts",
@@ -1577,6 +1584,7 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
         Some("appearance") => Page::Appearance,
         // The Connections and graph page is part of Delu AI now: its old address lands there.
         Some("delu" | "graph") => Page::Reader,
+        Some("sync") => Page::Sync,
         #[cfg(feature = "voice")]
         Some("voice") => Page::Voice,
         // a page for a keyboard: a phone has none, and its address lands on General
@@ -1933,6 +1941,7 @@ impl Workspace {
     pub(crate) fn android_back_step(&self, window: &Window, cx: &App) -> BackStep {
         back_step(
             self.nav_layer_open()
+                || self.dsync_sheet_is_open(cx)
                 || self.connections_sheet_up(window)
                 || self.gx_find_focused(window, cx),
             self.settings_page_open(cx),
