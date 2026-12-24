@@ -2409,6 +2409,36 @@ mod tests {
         assert_eq!(la.read("日/甲.md"), format!("[乙]({to})\ntyped\n"));
     }
 
+    /// A folder that went but for one file that changed says so, not that nothing moved.
+    #[test]
+    fn a_folder_that_moved_but_for_one_file_says_which_stayed() {
+        for also in [false, true] {
+            let (la, lb) = (Lib::new("part-a"), Lib::new("part-b"));
+            put_file(&la, "日/甲.md", "a\n");
+            put_file(&la, "日/乙.md", "b\n");
+            put_file(&la, "日/丙.md", "c\n");
+            let (mut a, mut b) = (la.open(), lb.open());
+            let was = entry_at(&mut a, "日");
+            let _ = b.list();
+            let out = la.0.join(".delu/library/leaving");
+            let _meanwhile = Meanwhile::at("compare", move || {
+                let token = std::fs::read_dir(&out).unwrap().next().unwrap().unwrap();
+                assert!(append(&token.path().join("日/甲.md"), "typed\n"));
+                if also {
+                    assert!(append(&token.path().join("日/乙.md"), "typed\n"));
+                }
+            });
+            let said = over(&mut a, &mut b, &was, true).unwrap_err().to_string();
+            let top = la.0.file_name().unwrap().to_string_lossy();
+            let expected = if also {
+                format!("Moved, except 2 files that changed while moving. They are still in {top}.")
+            } else {
+                format!("Moved, except “甲”: it changed while it was moving and is still in {top}.")
+            };
+            assert_eq!(said, expected);
+        }
+    }
+
     /// `path` as a file in folder `from` writes it.
     fn written(path: &Path, from: &Path) -> String {
         crate::paths::portable(path, from).unwrap()
