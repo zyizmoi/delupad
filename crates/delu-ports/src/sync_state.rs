@@ -10,6 +10,8 @@
 //!   seal-once resend and manifest-graph refolds.
 //! - `base/<vault_id>/<hex sha256 of path>` — last-synced file texts (the
 //!   merge base), so merges run offline.
+//! - `folder-mark-name` — this device's name for the mark it leaves in a
+//!   synced folder.
 
 use crate::{PortError, PortFuture};
 

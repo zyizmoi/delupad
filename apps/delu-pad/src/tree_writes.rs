@@ -43,6 +43,9 @@ pub(crate) struct PendingRename {
     /// 重命名 in the sidebar: what to go back to when it fails. `None`: a
     /// title typed in the editor and saved already, whose file name follows.
     pub gesture: Option<RenameGesture>,
+    /// A typed title's: the top-level folder its note was read from, so that another folder's
+    /// note with the same id is never renamed. `None` (重命名): wherever the id answers.
+    pub top: Option<String>,
 }
 
 #[derive(Clone)]
@@ -294,7 +297,10 @@ impl Workspace {
     pub(crate) fn queue_tree_write(&mut self, write: TreeWrite, cx: &mut Context<Self>) {
         // A title typed on: only the last name is worth following.
         if let TreeWrite::Rename(PendingRename {
-            id, gesture: None, ..
+            id,
+            gesture: None,
+            top,
+            ..
         }) = &write
         {
             let first = usize::from(self.tree_writes.saving);
@@ -302,7 +308,7 @@ impl Workspace {
             self.tree_writes.pending.retain(|w| {
                 i += 1;
                 i <= first
-                    || !matches!(w, TreeWrite::Rename(r) if r.gesture.is_none() && r.id == *id)
+                    || !matches!(w, TreeWrite::Rename(r) if r.gesture.is_none() && r.id == *id && r.top == *top)
             });
         }
         self.tree_writes.pending.push_back(write);
@@ -326,6 +332,7 @@ impl Workspace {
             id: id.to_string(),
             title: title.to_string(),
             gesture: None,
+            top: None,
         };
         self.apply_tree_rename(&rename);
         let new = self.entries.iter().find(|e| e.id == id).cloned();
@@ -402,7 +409,12 @@ impl Workspace {
         if r.gesture.is_none() && self.current.as_deref() == Some(r.id.as_str()) {
             return;
         }
-        let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == r.id) else {
+        let Some(e) = self
+            .entries
+            .edit()
+            .iter_mut()
+            .find(|e| e.id == r.id && r.top.as_ref().is_none_or(|top| e.top == *top))
+        else {
             return;
         };
         if e.title != r.title {
@@ -464,7 +476,13 @@ impl Workspace {
         {
             return self.save_cross_write(m.clone(), from, to, cx);
         }
-        let Some((key, n, mut writer)) = self.store.tree_writer_at(write.id()) else {
+        let writer = match &write {
+            TreeWrite::Rename(PendingRename { top: Some(top), .. }) => {
+                self.store.tree_writer_in(top.clone())
+            }
+            _ => self.store.tree_writer_at(write.id()),
+        };
+        let Some((key, n, mut writer)) = writer else {
             self.tree_writes.pending.pop_front();
             return self.save_next_tree_write(cx);
         };
@@ -631,7 +649,7 @@ impl Workspace {
             Ok(()) => {
                 self.graph_paths_changed(cx);
                 self.cross_tree_history(m.history, from, to, &m.id, changes);
-                self.moved_open_document(&m.id, from, to);
+                self.moved_open_document(&m.id, from, to, cx);
             }
             Err(e) => {
                 self.forget_file_change(m.history);
@@ -647,17 +665,32 @@ impl Workspace {
     /// The open document went to another top-level folder with `id` (itself, or a folder
     /// it is in): its editor's baseline goes along, and the next look at the file
     /// (`refresh_external`) takes in what the move rewrote in it.
-    pub(crate) fn moved_open_document(&mut self, id: &str, from: &str, to: &str) {
-        let Some(open) = self.current.clone() else {
-            return;
-        };
-        if !crate::tree::Tree::new(&self.entries)
-            .subtree(id)
-            .contains(&self.row_of(&open))
-        {
-            return;
+    pub(crate) fn moved_open_document(
+        &mut self,
+        id: &str,
+        from: &str,
+        to: &str,
+        cx: &mut Context<Self>,
+    ) {
+        // Every window's note, not only this one's: without its text in `to`, another window's save
+        // would be refused. Notes no window shows are found in `to` from here on too.
+        let mut notes: Vec<(String, bool)> = Self::other_workspaces(cx)
+            .iter()
+            .filter_map(|w| {
+                let w = w.read(cx);
+                Some((w.current.clone()?, w.unsaved))
+            })
+            .collect();
+        notes.extend(self.current.clone().map(|c| (c, self.unsaved)));
+        self.store.follow_across(from, to);
+        // Those with edits first: the text handed over is taken once.
+        notes.sort_by_key(|(_, unsaved)| !unsaved);
+        let moved = crate::tree::Tree::new(&self.entries).subtree(id);
+        for (open, unsaved) in notes {
+            if moved.contains(&self.row_of(&open)) {
+                self.store.hand_loaded(from, to, &open, unsaved);
+            }
         }
-        self.store.hand_loaded(from, to, &open, self.unsaved);
     }
 
     fn tree_write_done(
@@ -834,7 +867,7 @@ impl Workspace {
                         if !changes.is_empty() {
                             self.cross_tree_history(m.history, &from, &to, &m.id, changes);
                         }
-                        self.moved_open_document(&m.id, &from, &to);
+                        self.moved_open_document(&m.id, &from, &to, cx);
                     }
                     Err(e) => {
                         self.forget_file_change(m.history);
@@ -845,9 +878,15 @@ impl Workspace {
                 continue;
             }
             let result = self.tree_write_place(&write).and_then(|(parent, before)| {
-                self.store.with(Some(write.id()), |s| {
+                let made = |s: &mut Store| {
                     Self::write_tree(s, &write, parent.as_deref(), before.as_deref())
-                })
+                };
+                match &write {
+                    TreeWrite::Rename(PendingRename { top: Some(top), .. }) => {
+                        self.store.with_top(top, made)
+                    }
+                    _ => self.store.with(Some(write.id()), made),
+                }
             });
             let changes = journal.take();
             match (result, &write) {

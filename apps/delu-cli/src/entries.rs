@@ -64,11 +64,15 @@ impl Session {
             }
             Some(Err(e)) if !matches!(e.code.as_ref(), "not_found" | "not_a_document") => Err(e),
             doc => match self.locate(Some(s.trim_end_matches('/'))) {
-                Ok(Some((_, Some(id)))) => {
+                Ok(Some((k, Some(id)))) => {
                     let e = self
-                        .entry_by_id(&id)
+                        .entries
+                        .iter()
+                        .find(|e| e.id == id && e.top == k)
                         .cloned()
                         .ok_or_else(|| fail("not_found", format!("no folder {s:?}")))?;
+                    // Folders of one name have one id too.
+                    self.id_of(&e)?;
                     Ok(self.item_of(&e))
                 }
                 Ok(Some((k, None))) => Err(fail(

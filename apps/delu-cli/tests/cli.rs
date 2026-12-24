@@ -920,6 +920,38 @@ fn two_folders(work: &[(&str, &str)], personal: &[(&str, &str)]) -> (PathBuf, Pa
     (dirs.remove(0), dirs.remove(0), file)
 }
 
+/// Two folders with a note of one name give it one id, and every command looks a note up by its
+/// id: what names the second folder's is refused, and neither file is written.
+#[test]
+fn a_name_in_two_folders_is_never_written_through_the_other() {
+    // A library of its own for each command: what one run records may give the second an id of its own.
+    let fresh = || {
+        let (work, personal, file) = two_folders(&[], &[]);
+        std::fs::write(work.join("Note 00.md"), "from Work\n").unwrap();
+        std::fs::write(personal.join("Note 00.md"), "from Personal\n").unwrap();
+        (work, personal, file)
+    };
+    let text = |d: &Path| std::fs::read_to_string(d.join("Note 00.md")).unwrap();
+    for args in [
+        &["insert", "Personal/Note 00.md", "--md", "typed"][..],
+        &["rm", "Personal/Note 00.md"],
+    ] {
+        let (work, personal, file) = fresh();
+        let o = folders_run(&file, args);
+        let said = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success(), "delu {args:?}");
+        assert!(said.contains("in two folders"), "{said}");
+        assert!(said.contains("--library"), "{said}");
+        assert_eq!(text(&work), "from Work\n");
+        assert_eq!(text(&personal), "from Personal\n");
+    }
+    // The first folder's is the one an id finds: its path writes it.
+    let (work, personal, file) = fresh();
+    folders_ok(&file, &["insert", "Work/Note 00.md", "--md", "typed"]);
+    assert!(text(&work).contains("typed"));
+    assert_eq!(text(&personal), "from Personal\n");
+}
+
 /// Top-level folders named and filled as given, in that order, and their `folders.json`.
 fn top_folders(list: &[(&str, &[(&str, &str)])]) -> (Vec<PathBuf>, PathBuf) {
     let base = library(&[]).with_extension("folders");

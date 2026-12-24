@@ -1871,6 +1871,52 @@ mod tests {
         );
     }
 
+    /// Two folders with a "Note 00.md" give it one id. It is opened in one, a listing turns the id
+    /// to the other, and the save is refused: neither file is written.
+    #[test]
+    fn a_save_through_a_folder_that_never_opened_the_note_is_refused() {
+        let (a, b) = (dir("same-a"), dir("same-b"));
+        crate::vfs::write(a.join("Note 00.md"), "from A\n").unwrap();
+        crate::vfs::write(b.join("Note 00.md"), "from B\n").unwrap();
+        let mut tops = TopFolders {
+            fixed: true,
+            ..Default::default()
+        };
+        let ka = tops.add(&a).unwrap();
+        let kb = tops.add(&b).unwrap();
+        let id = id_at(&mut tops, &ka, "Note 00.md").unwrap();
+        assert_eq!(id_at(&mut tops, &kb, "Note 00.md"), Some(id.clone()));
+        let mut note = tops.store(&ka).unwrap().load_for_edit(&id, false).unwrap();
+        note.blocks.push(crate::model::Block::text("typed in A"));
+        tops.list();
+        assert_eq!(tops.owner(&id), Some(kb), "the guess has changed");
+        let err = tops.store_of(&id).unwrap().save_editor(&id, &note);
+        let err = err.unwrap_err();
+        assert!(
+            err.downcast_ref::<crate::store::NotOpened>().is_some(),
+            "{err:?}"
+        );
+        let text = |d: &Path| crate::vfs::read_to_string(d.join("Note 00.md")).unwrap();
+        assert_eq!(
+            (text(&a).as_str(), text(&b).as_str()),
+            ("from A\n", "from B\n")
+        );
+        // Where it was opened, it saves; so does a second window there, and a reopened note.
+        let a_store = tops.store(&ka).unwrap();
+        a_store.save_editor(&id, &note).unwrap();
+        let second = a_store.load_for_edit(&id, true).unwrap();
+        a_store.save_editor(&id, &second).unwrap();
+        a_store.forget_loaded(&id);
+        let reopened = a_store.load_for_edit(&id, false).unwrap();
+        a_store.save_editor(&id, &reopened).unwrap();
+        assert!(text(&a).contains("typed in A"));
+        assert_eq!(text(&b), "from B\n");
+        // A new note saves too.
+        let new = a_store.create_markdown_in(&doc("New"), "", None).unwrap();
+        let fresh = a_store.load_for_edit(&new, false).unwrap();
+        a_store.save_editor(&new, &fresh).unwrap();
+    }
+
     /// The same page open for editing through both: a save through one that finds the
     /// file changed by the other refuses to write over it (DocxXML pages).
     #[test]
