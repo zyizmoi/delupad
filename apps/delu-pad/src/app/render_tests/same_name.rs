@@ -666,3 +666,69 @@ fn a_link_stays_in_its_notes_folder(cx: &mut TestAppContext) {
     draw(cx, &ws, DESK);
     assert!(shown(&ws, cx).contains("other b"), "{}", shown(&ws, cx));
 }
+
+/// Rows are being ticked on the first folder's page and the second folder's page is opened: its
+/// note has the same id, and ticking it must not reach the first folder's.
+#[gpui::test]
+fn a_tick_in_the_other_folder_never_takes_the_namesake(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    // What "Batch manage" in a folder page's menu sets, and then the other folder's row.
+    ws.update_in(cx, |w, window, cx| {
+        assert!(w.open_folder(&top_row(a.folder()), window, cx));
+        w.batch = Some(Vec::new());
+        w.batch_top = Some(a.folder().to_string());
+        assert!(w.open_folder(&top_row(b.folder()), window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+
+    ws.update_in(cx, |w, window, cx| {
+        w.card_click_entry(&b, window, cx);
+        w.ask_batch_delete(cx);
+        w.confirm_ok(window, cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        notes(&dirs[0]),
+        ["Note 00.md"],
+        "the first folder's note was never ticked"
+    );
+}
+
+/// The earlier note named on a card opens from the folder of the note that carries the card.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_cards_earlier_note_opens_in_its_own_folder(cx: &mut TestAppContext) {
+    let (ws, cx, _dirs) = two_folders(cx, |dir| {
+        let mark = if dir.ends_with("a") { "ALPHA" } else { "BRAVO" };
+        let other = format!("An earlier {mark} note about the harbour.\n");
+        std::fs::write(dir.join("Other.md"), other).expect("note");
+    });
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    super::check_nav::recording_bridge_with(&ws, cx, delu_ai::MockLlm::new());
+    ws.update(cx, |w, cx| {
+        w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+        w.reader_check_me(cx);
+    });
+    super::ai::pump_sync(cx);
+    ws.read_with(cx, |w, _| {
+        let bridge = w.reader.bridge.as_ref().expect("the reader's mirror");
+        let source = delu_annot::NoteId::new("Other.md");
+        assert_eq!(bridge.note_path(&source).as_deref(), Some("Other.md"));
+    });
+
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_open_source("Other.md", "harbour", window, cx);
+    });
+    cx.run_until_parked();
+
+    let shown = ws.read_with(cx, |w, cx| {
+        let editor = w.editor.as_ref().expect("open").read(cx);
+        editor.core.doc.plain_text()
+    });
+    assert!(shown.contains("BRAVO"), "{shown}");
+}
