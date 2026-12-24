@@ -329,7 +329,8 @@ impl Phone for Tree<'_> {
 
     fn trash(&mut self, rel: &str) -> bool {
         if self.library.is_none() {
-            self.library = Store::open_top_folder(self.mirror)
+            // Beside the window's own library on this folder: recovery copies stay for it.
+            self.library = Store::open_for_tools(self.mirror.to_path_buf())
                 .inspect_err(|e| log::warn!("android: cannot open a mirror's library: {e:#}"))
                 .ok();
         }
