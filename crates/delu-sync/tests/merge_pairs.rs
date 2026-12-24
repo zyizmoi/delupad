@@ -811,6 +811,96 @@ fn a_pasted_copy_of_a_moved_block_stays() {
     assert_eq!(out.text.matches("| one | two |").count(), 2, "{}", out.text);
 }
 
+/// Both devices took the same merge before, by different ways: what it brought
+/// is in both additions, in the middle of one.
+#[test]
+fn what_both_sides_added_stands_once_wherever_it_is() {
+    let base = paragraphs(&["one"]);
+    let longer = paragraphs(&["one", "two", "three", "four"]);
+    let out = merge_markdown(&base, &paragraphs(&["one", "three"]), &longer, NAMES);
+    assert_eq!(out.text, longer);
+    let mine = paragraphs(&["one", "three", "mine"]);
+    let out = merge_markdown(&base, &mine, &longer, NAMES);
+    assert_eq!(
+        out.text,
+        paragraphs(&["one", "two", "three", "mine", "four"])
+    );
+
+    let out = merge_markdown(
+        "- one\n",
+        "- one\n- milk\n- eggs\n",
+        "- one\n- bread\n- milk\n",
+        NAMES,
+    );
+    assert_eq!(out.text, "- one\n- bread\n- milk\n- eggs\n");
+}
+
+/// A heading or a rule in both is no sign that they are one text.
+#[test]
+fn two_new_sections_with_the_same_headings_stay_whole() {
+    let day =
+        |name: &str| format!("## {name}\n\n### Notes\n\n{name} went well.\n\n---\n\n{name} ended.");
+    let (monday, friday) = (day("Monday"), day("Friday"));
+    let out = merge_markdown(
+        &paragraphs(&["one"]),
+        &paragraphs(&["one", &monday]),
+        &paragraphs(&["one", &friday]),
+        NAMES,
+    );
+    assert_eq!(out.text, paragraphs(&["one", &monday, &friday]));
+}
+
+/// One side has the other's new paragraph in a pair already.
+#[test]
+fn a_paragraph_added_beside_a_pair_that_holds_it_goes_into_a_version() {
+    let out = merge_markdown(
+        "two\n",
+        &format!("{}\n\nthree\n", block("one", "two")),
+        &format!("{}\n", block("two\n\nthree", "four")),
+        NAMES,
+    );
+    assert_eq!(
+        out.text,
+        format!("{}\n", block("one\n\ntwo\n\nthree", "two\n\nthree\n\nfour"))
+    );
+}
+
+/// The same where the pair is new too, at the same place.
+#[test]
+fn a_paragraph_added_where_a_pair_that_holds_it_came_goes_into_a_version() {
+    let out = merge_markdown(
+        "one\n",
+        "one\n\nthree\n",
+        &format!("one\n\n{}\n", block("two\n\nthree", "four")),
+        NAMES,
+    );
+    assert_eq!(
+        out.text,
+        format!("one\n\n{}\n", block("three", "two\n\nthree\n\nfour"))
+    );
+}
+
+/// The two versions of an old pair both have the first paragraphs.
+#[test]
+fn a_pair_that_goes_into_a_version_says_what_its_versions_share_once() {
+    let out = merge_markdown(
+        "one\n\ntwo\n",
+        &format!("{}\n", block("one\n\ntwo", "three")),
+        &format!(
+            "{}\n\nsix\n",
+            block("one\n\ntwo\n\nthree", "one\n\ntwo\n\nfive")
+        ),
+        NAMES,
+    );
+    assert_eq!(
+        out.text,
+        format!(
+            "{}\n\nsix\n",
+            block("one\n\ntwo\n\nthree", "one\n\ntwo\n\nthree\n\nfive")
+        )
+    );
+}
+
 #[test]
 fn many_old_pairs_merge_in_time() {
     let pairs: Vec<String> = (0..1_500)

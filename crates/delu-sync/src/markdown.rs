@@ -1,9 +1,9 @@
 //! Block-aware three-way merge of a note.
 
-use crate::diff3::merge_words;
+use crate::diff3::{anchor_pairs, merge_words};
 use crate::frontmatter::{self, Fm, KeyConflict};
 use crate::resolve::{
-    CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, check_clash_pairs, find_clashes, mark_sequence,
+    CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, blocks_of, check_clash_pairs, find_clashes, mark_sequence,
     open_fence, without_marks,
 };
 use delu_md::{Eol, NoteLayout, locate};
@@ -1334,7 +1334,7 @@ struct Merge<'a, 'b> {
     out: Out,
 }
 
-impl Merge<'_, '_> {
+impl<'a> Merge<'a, '_> {
     /// Writes one side's units at `r`, after `gap`.
     fn take(&mut self, side: &Units<'_>, gap: &str, r: &Range<usize>) {
         if !r.is_empty() {
@@ -1497,6 +1497,26 @@ impl Merge<'_, '_> {
         }
     }
 
+    /// The units both sides added at one place, in the order both have them:
+    /// a merge one side already took brought them there. Headings, rules and
+    /// lines of code are no sign of that: two new sections often share those.
+    fn both_added(&self, o: &Range<usize>, t: &Range<usize>) -> Vec<(usize, usize)> {
+        if self.out.level == Level::Line {
+            return Vec::new();
+        }
+        let says = |side: &Units<'a>, r: &Range<usize>| -> (Vec<usize>, Vec<&'a str>) {
+            r.clone()
+                .filter_map(|n| Some((n, *side.keys.get(n)?)))
+                .filter(|(_, key)| !key.starts_with('#') && key.contains(char::is_alphanumeric))
+                .unzip()
+        };
+        let ((at_o, ours), (at_t, theirs)) = (says(self.ours, o), says(self.theirs, t));
+        anchor_pairs(&ours, &theirs)
+            .into_iter()
+            .filter_map(|(j, k)| Some((*at_o.get(j)?, *at_t.get(k)?)))
+            .collect()
+    }
+
     /// What both sides added at one place: shared units once, then both, ours
     /// first. Blocks added where there was no base text pair instead (§5).
     /// Text is shared only if it came from one place: what one side moved here
@@ -1529,7 +1549,26 @@ impl Merge<'_, '_> {
             crate::diff3::tokens(theirs.span(&tm)),
         );
         let unlike = !om.is_empty() && !tm.is_empty();
-        if unlike && self.out.level == Level::Block && self.base.bodies.is_empty() {
+        if unlike && one_place && !self.base.bodies.is_empty() {
+            let both = self.both_added(&om, &tm);
+            if !both.is_empty() {
+                let mut from = (om.start, tm.start);
+                for (at_o, at_t) in both {
+                    self.added(b, from.0..at_o, from.1..at_t);
+                    self.out.room = self.out.level.breaks();
+                    self.take(ours, ours.gap(at_o), &(at_o..at_o + 1));
+                    self.out.room = self.out.level.breaks();
+                    from = (at_o + 1, at_t + 1);
+                }
+                self.added(b, from.0..om.end, from.1..tm.end);
+                self.take(ours, ours.gap(om.end), &(om.end..o.end));
+                return;
+            }
+        }
+        let in_a_pair = unlike
+            && (self.adds_one_of(ours, &om, &self.in_new_pairs(theirs, &tm))
+                || self.adds_one_of(theirs, &tm, &self.in_new_pairs(ours, &om)));
+        if unlike && self.out.level == Level::Block && self.base.bodies.is_empty() || in_a_pair {
             self.pair(ours.gap(om.start), "", ours.span(&om), theirs.span(&tm));
         } else if one_place && !om.is_empty() && !ot.is_empty() && tt.starts_with(&ot) {
             self.take(theirs, theirs.gap(tm.start), &tm);
@@ -1678,6 +1717,85 @@ impl Merge<'_, '_> {
         }
     }
 
+    /// What the pairs that `side` wrote among its units at `r` hold, version by
+    /// version. A pair the base has too says nothing new.
+    fn in_new_pairs(&self, side: &Units<'_>, r: &Range<usize>) -> HashSet<String> {
+        let mut held = HashSet::new();
+        for body in side.bodies.get(r.clone()).unwrap_or_default() {
+            if !body.contains(CLASH_OPEN) || self.base.bodies.contains(body) {
+                continue;
+            }
+            for pair in find_clashes(body) {
+                for version in [&pair.first, &pair.second] {
+                    let blocks = if self.out.level == Level::Line {
+                        version.lines().filter(|l| !l.trim().is_empty()).collect()
+                    } else {
+                        blocks_of(version)
+                    };
+                    held.extend(blocks.into_iter().map(str::to_string));
+                }
+            }
+        }
+        held
+    }
+
+    /// Whether `side` added a unit at `r` that is in `held`.
+    fn adds_one_of(&self, side: &Units<'_>, r: &Range<usize>, held: &HashSet<String>) -> bool {
+        !held.is_empty()
+            && side
+                .bodies
+                .get(r.clone())
+                .unwrap_or_default()
+                .iter()
+                .any(|body| held.contains(*body) && !self.base.bodies.contains(body))
+    }
+
+    /// Where one side added a unit that a pair the other side wrote holds too
+    /// (both had merged the same change before), all from the one to the other
+    /// is one stretch: the unit would stand in the pair and beside it.
+    fn taken_in(&self, regions: Vec<Region>) -> Vec<Region> {
+        let held: Vec<_> = regions
+            .iter()
+            .map(|(_, o, t)| {
+                (
+                    self.in_new_pairs(self.ours, o),
+                    self.in_new_pairs(self.theirs, t),
+                )
+            })
+            .collect();
+        if held.iter().all(|(o, t)| o.is_empty() && t.is_empty()) {
+            return regions;
+        }
+        // The last region each one is run together with.
+        let mut last: Vec<usize> = (0..regions.len()).collect();
+        for (at, (b, o, t)) in regions.iter().enumerate() {
+            if !b.is_empty() {
+                continue;
+            }
+            for (pair, (in_ours, in_theirs)) in held.iter().enumerate() {
+                if self.adds_one_of(self.ours, o, in_theirs)
+                    || self.adds_one_of(self.theirs, t, in_ours)
+                {
+                    let first = at.min(pair);
+                    last[first] = last[first].max(at.max(pair));
+                }
+            }
+        }
+        let mut out: Vec<Region> = Vec::with_capacity(regions.len());
+        let mut to = 0;
+        for (n, region) in regions.into_iter().enumerate() {
+            match out.last_mut() {
+                Some(open) if n > 0 && n <= to => {
+                    (open.0.end, open.1.end, open.2.end) =
+                        (region.0.end, region.1.end, region.2.end);
+                }
+                _ => out.push(region),
+            }
+            to = to.max(last[n]);
+        }
+        out
+    }
+
     /// Where one side deleted a unit the other kept, and beside it edited a unit
     /// the other deleted, taking words of the first into it, the two were run
     /// into one: a version is not empty where its side kept text of them.
@@ -1785,7 +1903,7 @@ fn merge_units(
             regions.push((p..p, o, t));
         }
     }
-    for region in merge.widened(regions) {
+    for region in merge.taken_in(merge.widened(regions)) {
         merge.region(region, sub);
     }
     let mut out = merge.out;
@@ -1918,6 +2036,17 @@ fn submerge_block(
     let marked = [base, ours, theirs]
         .iter()
         .any(|s| !mark_sequence(s).is_empty());
+    // Item by item first: the word merge does not see an item both sides added.
+    let items = if marked {
+        None
+    } else {
+        list_item_merge(base, ours, theirs, names)
+    };
+    if let Some((merged, clashes)) = &items
+        && clashes.is_empty()
+    {
+        return (merged.clone(), Vec::new());
+    }
     let alike = marked
         || (crate::diff3::word_overlap(base, ours) && crate::diff3::word_overlap(base, theirs));
     if alike && let Some(merged) = merge_words_whole(base, ours, theirs, names) {
@@ -1926,7 +2055,7 @@ fn submerge_block(
     if let Some(done) = sentence_merge(base, ours, theirs) {
         return done;
     }
-    if !marked && let Some(done) = list_item_merge(base, ours, theirs, names) {
+    if let Some(done) = items {
         return done;
     }
     let (ours, theirs) = (version(ours), version(theirs));

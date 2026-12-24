@@ -3,6 +3,7 @@
 //! The app's merge view shows both versions of each callout and lets the person keep one or
 //! both. Nothing here touches a file: text in, text out.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// What the person keeps from one conflict callout.
@@ -630,8 +631,8 @@ pub(crate) fn mark_sequence(text: &str) -> Vec<&'static str> {
 }
 
 /// `text` with no clash mark left and every version kept, each pair as Keep
-/// both would leave it. A version of a new pair goes through this, so that a
-/// pair never holds another.
+/// both would leave it, but with a block both versions have written once. A
+/// version of a new pair goes through this, so that a pair never holds another.
 pub(crate) fn without_marks(text: &str) -> String {
     // Each pair is taken off in a piece of its own, from the line it opens on
     // to the next such line, so a note of many pairs is not read again for
@@ -655,10 +656,52 @@ pub(crate) fn without_marks(text: &str) -> String {
         .collect()
 }
 
+/// The blocks of a note's text, without the line breaks around them.
+pub(crate) fn blocks_of(text: &str) -> Vec<&str> {
+    let doc = delu_md::parse(text);
+    doc.blocks()
+        .iter()
+        .filter_map(|block| text.get(block.range.clone()))
+        .map(|block| block.trim_matches(['\r', '\n']))
+        .filter(|block| !block.is_empty())
+        .collect()
+}
+
+/// `version` without the blocks `other` has too, each as often as it is there.
+/// The text as it is where nothing is shared.
+fn blocks_not_in(version: &str, other: &str) -> String {
+    let mut there: HashMap<&str, usize> = HashMap::new();
+    for block in blocks_of(other) {
+        *there.entry(block).or_default() += 1;
+    }
+    let blocks = blocks_of(version);
+    let own: Vec<&str> = blocks
+        .iter()
+        .copied()
+        .filter(|block| match there.get_mut(block) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect();
+    if own.len() == blocks.len() {
+        return version.to_string();
+    }
+    let eol = if version.contains("\r\n") {
+        "\r\n\r\n"
+    } else {
+        "\n\n"
+    };
+    own.join(eol)
+}
+
 /// [`without_marks`] for one piece.
 fn keep_both_in(text: &str) -> String {
     let mut out = text.to_string();
-    while let Some(pair) = find_clashes(&out).into_iter().next() {
+    while let Some(mut pair) = find_clashes(&out).into_iter().next() {
+        pair.second = blocks_not_in(&pair.second, &pair.first);
         let next = apply_clash_action(&out, &pair, ClashAction::KeepBoth, true);
         if next.len() >= out.len() {
             break;

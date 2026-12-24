@@ -50,7 +50,7 @@ fn merges(ours: &str, theirs: &str, merged: &str) {
 
 #[test]
 fn a_line_reworded_in_a_note_sent_again_is_no_clash() {
-    let reworded = LOST.replace("second", "second, in other words");
+    let reworded = LOST.replace("second", "in other words, a second");
     merges(LOST, &reworded, &reworded);
 }
 
@@ -63,8 +63,8 @@ fn a_line_cut_from_a_note_sent_again_stays_cut() {
 fn a_note_sent_again_and_changed_on_both_sides_has_each_change_once() {
     merges(
         "# Plan\n\nmine\n\nfirst\n\nsecond\n",
-        "# Plan\n\nfirst\n\nsecond, in other words\n",
-        "# Plan\n\nmine\n\nfirst\n\nsecond, in other words\n",
+        "# Plan\n\nfirst\n\nin other words, a second\n",
+        "# Plan\n\nmine\n\nfirst\n\nin other words, a second\n",
     );
 }
 
@@ -136,4 +136,87 @@ fn with_no_shared_state_an_older_version_put_back_is_kept_too() {
         text.contains("written first") && text.contains("changed later"),
         "{text}"
     );
+}
+
+/// Adds a line at the end of the note, as a person types.
+fn add_line(w: &World, device: usize, line: &str) {
+    let text = format!("{}\n{line}\n", w.read(device, NOTE));
+    w.write(device, NOTE, &text);
+}
+
+/// Every device ends with the same note, and each of `lines` once in what a
+/// person reads of it: a pair's versions are read one at a time.
+fn ends_with_each_once(w: &mut World, lines: &[&str]) {
+    let all: Vec<usize> = (0..w.devices.len()).collect();
+    w.settle(&all).expect("settled");
+    for device in all {
+        let text = w.read(device, NOTE);
+        assert_eq!(doubled(&text), None, "{device}: {text}");
+        assert_eq!(text, w.read(0, NOTE), "{device}");
+        for line in lines {
+            assert!(text.contains(line), "{device} lost {line}: {text}");
+        }
+    }
+}
+
+/// A round that is cut takes the other device's line and sends nothing, so
+/// what this device sends later does not name what it was made from.
+#[test]
+fn a_line_taken_in_a_cut_round_stands_once() {
+    let mut w = World::new(3);
+    add_line(&w, 2, "one");
+    add_line(&w, 0, "two");
+    for line in [None, Some("three")] {
+        if let Some(line) = line {
+            add_line(&w, 0, line);
+        }
+        w.round(0).expect("sent");
+        w.h.arm_manifest_failure();
+        let _ = w.round(2);
+        w.h.disarm_manifest_failure();
+    }
+    add_line(&w, 1, "four");
+    ends_with_each_once(&mut w, &["one", "two", "three", "four"]);
+}
+
+/// A restore after which two devices each merge what is left, and then each
+/// other's: the pairs they wrote meet.
+#[test]
+fn two_pairs_made_after_a_restore_say_each_line_once() {
+    let mut w = World::new(3);
+    add_line(&w, 0, "one");
+    add_line(&w, 0, "two");
+    w.round(0).expect("sent");
+    add_line(&w, 1, "three");
+    let backup = w.h.backup();
+    w.round(1).expect("sent");
+    add_line(&w, 0, "four");
+    w.round(0).expect("sent");
+    let new = w.add(0);
+    w.round(new).expect("read");
+    add_line(&w, 2, "five");
+    w.h.restore(&backup);
+    w.round(2).expect("sent");
+    ends_with_each_once(&mut w, &["one", "two", "three", "four", "five"]);
+}
+
+/// The device that was added holds a line the backup does not, and gets it
+/// again between two others that were added there.
+#[test]
+fn a_line_that_comes_back_between_two_others_stands_once() {
+    let mut w = World::new(3);
+    add_line(&w, 1, "one");
+    w.round(1).expect("sent");
+    w.round(0).expect("read");
+    add_line(&w, 1, "two");
+    let backup = w.h.backup();
+    w.round(2).expect("read");
+    add_line(&w, 0, "three");
+    w.round(0).expect("sent");
+    let new = w.add(0);
+    w.round(new).expect("read");
+    add_line(&w, 2, "four");
+    w.h.restore(&backup);
+    w.round(1).expect("sent");
+    ends_with_each_once(&mut w, &["one", "two", "three", "four"]);
 }
