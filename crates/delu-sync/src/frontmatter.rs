@@ -35,10 +35,7 @@ pub(crate) fn entries(raw: &str, open_eol: Eol) -> Vec<Entry<'_>> {
     let mut key = "";
     let mut pos = 0;
     for line in raw.split_inclusive('\n') {
-        let first = line.chars().next();
-        let is_key =
-            first.is_some_and(|c| !c.is_whitespace() && c != '-' && c != '#') && line.contains(':');
-        if is_key {
+        if is_key_line(line) {
             if pos > start {
                 out.push(Entry {
                     key,
@@ -59,6 +56,12 @@ pub(crate) fn entries(raw: &str, open_eol: Eol) -> Vec<Entry<'_>> {
         });
     }
     out
+}
+
+/// Whether `line` of a front matter block starts a property.
+pub(crate) fn is_key_line(line: &str) -> bool {
+    let first = line.chars().next();
+    first.is_some_and(|c| !c.is_whitespace() && c != '-' && c != '#') && line.contains(':')
 }
 
 /// The EOL of the line ending just before `start`, else the block's opening EOL.

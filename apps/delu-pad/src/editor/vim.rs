@@ -313,6 +313,9 @@ impl Editor {
             VimViewCmd::ToggleShortcuts => {
                 window.dispatch_action(Box::new(crate::modes::ToggleShortcuts), cx)
             }
+            VimViewCmd::ClashChoices => {
+                self.open_clash_choices(cx);
+            }
         }
         true
     }

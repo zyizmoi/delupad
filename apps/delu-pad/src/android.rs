@@ -111,6 +111,8 @@ fn set_environment(files: &Path, cache: &Path, library: &Path) {
         // The folders the user opens (a shared folder's mirror) are remembered in this list, the
         // app's own library first.
         std::env::set_var("DELU_FOLDERS", files.join("config").join("folders.json"));
+        // A picked folder's mirror lives under here and keeps its name.
+        std::env::set_var("DELU_SHARED_MIRRORS", files.join("shared"));
         std::env::set_var("DELU_LOG_DIR", files.join("logs"));
     }
 }
@@ -184,13 +186,12 @@ fn trust_system_cas() {
     );
 }
 
-/// Where the picked shared folders are listed: one `tree URI<TAB>mirror<TAB>manifest` per line.
+/// Where the picked shared folders are listed: one `tree URI<TAB>mirror` per line.
 fn trees_file() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME").map(|c| PathBuf::from(c).join("shared-trees.txt"))
 }
 
-/// The remembered shared folders. A list from before mirrors were keyed per tree is moved apart
-/// and saved again (`mirror::parse_trees`).
+/// The remembered shared folders. A list in an older form is saved again (`mirror::parse_trees`).
 fn saved_trees() -> Vec<mirror::Entry> {
     let Some(file) = trees_file() else {
         return Vec::new();
@@ -216,14 +217,14 @@ fn files_dir() -> PathBuf {
 }
 
 /// One rescan at a time across the lifecycle rescans and a folder just picked: two runs on one
-/// mirror would pull twice and lose a manifest write.
+/// mirror would pull twice and lose a record write.
 static SCAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn rescan_one(e: &mirror::Entry) -> anyhow::Result<saf::Report> {
     let _held = SCAN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    saf::rescan(&e.tree, &e.mirror, &e.manifest)
+    saf::rescan(&e.tree, &e.mirror)
 }
 
 /// Brings every shared folder and its mirror together (BRIEF section 4: rescanned when the app
@@ -247,6 +248,34 @@ pub(crate) fn rescan_shared() {
             }
         }
         RUNNING.store(false, Ordering::Release);
+    });
+}
+
+/// Copies what changed in the mirrors out to their shared folders, off the UI thread. The library
+/// watcher calls it for what changes in them, so a saved note is in its file while the app is in
+/// front. Calls made while one waits for its turn are folded into it.
+pub(crate) fn write_back() {
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    if WAITING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let _held = SCAN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // What changes from here on is for the next call.
+        WAITING.store(false, Ordering::Release);
+        for (i, e) in saved_trees().iter().enumerate() {
+            let started = std::time::Instant::now();
+            match saf::write_back(&e.tree, &e.mirror) {
+                Ok(r) if r == saf::Report::default() => {}
+                Ok(r) => log::info!(
+                    "android: shared folder {i} written back in {} ms: {r:?}",
+                    started.elapsed().as_millis()
+                ),
+                Err(e) => log::warn!("android: shared folder {i}: {e:#}"),
+            }
+        }
     });
 }
 
@@ -283,11 +312,9 @@ pub(crate) fn resolve_picked(paths: Vec<PathBuf>) -> Vec<PathBuf> {
             Some(e) => e.clone(),
             None => {
                 let name = saf::name(&tree).unwrap_or_else(|_| "Shared folder".to_owned());
-                let (mirror, manifest) = mirror::mirror_paths(&files_dir(), &tree, &name);
                 mirror::Entry {
                     tree: tree.clone(),
-                    mirror,
-                    manifest,
+                    mirror: mirror::mirror_path(&files_dir(), &tree, &name),
                 }
             }
         };
@@ -400,8 +427,8 @@ fn android_main(app: AndroidApp) {
             }
         })
         .detach();
-        // Shared folders cannot be watched: rescan when the app opens and comes back, and write
-        // edits back when it leaves.
+        // Shared folders cannot be watched: rescan when the app opens, comes back and leaves.
+        // Edits go out as they are saved (`write_back`).
         rescan_shared();
         cx.on_app_lifecycle(|phase, _| {
             if matches!(

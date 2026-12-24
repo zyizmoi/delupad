@@ -9,7 +9,7 @@
 use super::super::core::{self, Pos, TITLE};
 use super::super::file::{format_size, local_path};
 use super::super::link::link_at;
-use super::super::render::{clash_token, raw_note};
+use super::super::render::raw_note;
 use super::super::view::Editor;
 use super::{Run, cell_words, column_header, counted};
 use crate::model::*;
@@ -385,7 +385,8 @@ fn place_of(editor: &Editor, at: Pos) -> Option<Place> {
         )),
         BlockKind::Countdown(countdown) => What::Named(countdown_called(countdown)),
         BlockKind::File(file) => What::Named(format!("{}, file", file_name(file, editor, false))),
-        BlockKind::Raw { xml, .. } if clash_token(xml).is_some() => return None,
+        BlockKind::Clash(clash) if clash.is_property() => return None,
+        BlockKind::Clash(clash) => What::Named(super::clash_called(clash)),
         BlockKind::Raw { tag, .. } => What::Named(raw_note(tag)),
         BlockKind::Quote
         | BlockKind::Callout { .. }
