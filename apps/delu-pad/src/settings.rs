@@ -1738,6 +1738,27 @@ pub(crate) fn row(
     row_named(title, desc, control, "settings-row-title")
 }
 
+/// A row whose control is a text box: on a phone the box goes under the words, and the box's
+/// own width fills the row.
+pub(crate) fn row_field(
+    title: impl Into<SharedString>,
+    desc: Option<SharedString>,
+    control: impl IntoElement,
+    selector: &'static str,
+) -> Div {
+    let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+    div().w_full().child(
+        crate::design::Item::new(title)
+            .title_debug_selector(selector)
+            .description_with_key_hints(desc)
+            .stacked(compact)
+            .px(px(0.))
+            .py(px(7.))
+            .min_h(px(44.))
+            .child(control),
+    )
+}
+
 /// The same row with an addressable title, for tests that compare left edges across row helpers.
 pub(crate) fn row_named(
     title: impl Into<SharedString>,
@@ -1775,7 +1796,8 @@ pub(crate) fn row_off(
             .px(px(0.))
             .py(px(7.))
             .min_h(px(44.))
-            .when(compact, |i| i.flex_wrap())
+            // Beside a badge and a switch, a phone would squeeze the words into a column.
+            .stacked(compact)
             .child(control),
     )
 }

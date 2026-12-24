@@ -3000,6 +3000,90 @@ fn the_device_name_stands_once_on_the_sync_page(cx: &mut TestAppContext) {
     }
 }
 
+/// On a phone a row with a text box puts the box under its words, as wide as the row.
+#[gpui::test]
+fn on_a_phone_a_rows_text_box_is_under_its_words_and_fills_the_width(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    // On, with the server's box bound, and then off, with the server still to be typed.
+    for on in [true, false] {
+        if !on {
+            delu_prefs(false, &root);
+            ws.update(cx, |_, cx| cx.notify());
+        }
+        for width in [390., 320.] {
+            draw(cx, &ws, (width, TALL));
+            let toggle = bounds(cx, "delu-sync-enabled");
+            let row = bounds(cx, "sync-device-name");
+            for name in ["box-delu-server", "box-delu-device"] {
+                let at = bounds(cx, name);
+                // The box starts where the rows do, so it is not beside its words, and ends
+                // where the switch of the row above does.
+                assert!(
+                    (at.left() - row.left()).abs() <= gpui::px(1.)
+                        && (at.right() - toggle.right()).abs() <= gpui::px(1.),
+                    "{name}, on {on}, at {width}: {at:?} in {row:?}"
+                );
+            }
+        }
+    }
+}
+
+/// On a phone a row with two buttons puts them under its words, not beside them.
+#[gpui::test]
+fn on_a_phone_a_rows_two_buttons_are_under_its_words(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    // Git sync on for the same library: the page asks which of the two should pause.
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.enabled = true;
+        p.root = root.to_string_lossy().into_owned();
+        p.remote = "https://github.com/you/notes.git".into();
+    });
+    ws.update(cx, |_, cx| cx.notify());
+    for width in [390., 320.] {
+        draw(cx, &ws, (width, TALL));
+        let row = bounds(cx, "sync-device-name");
+        let keep = bounds(cx, "delu-keep-both");
+        let pause = bounds(cx, "delu-pause-here");
+        for at in [keep, pause] {
+            assert!(
+                (at.left() - row.left()).abs() <= gpui::px(1.),
+                "at {width}: {at:?} in {row:?}"
+            );
+        }
+        assert!(
+            keep.bottom() <= pause.top(),
+            "at {width}: {keep:?} {pause:?}"
+        );
+    }
+}
+
+/// On a phone the "Coming soon" row puts its badge and switch under its words, not beside them.
+#[gpui::test]
+fn on_a_phone_the_coming_soon_badge_is_under_the_rows_words(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    crate::delu_sync::gate::set_for_test(Some(true));
+    for width in [390., 320.] {
+        draw(cx, &ws, (width, TALL));
+        let title = bounds(cx, "settings-row-title");
+        let badge = bounds(cx, "sync-coming-soon");
+        assert!(
+            (badge.left() - title.left()).abs() <= gpui::px(1.),
+            "at {width}: {badge:?} beside {title:?}"
+        );
+        assert!(badge.top() > title.bottom(), "at {width}: {badge:?}");
+    }
+    crate::delu_sync::gate::set_for_test(None);
+}
+
 /// Draws the open sheet at `size`, arrived: a draw moves the test's clock by one frame, and a
 /// sheet slides the last of its way in over the first ten.
 fn draw_arrived(cx: &mut VisualTestContext, ws: &Entity<Workspace>, size: (f32, f32)) {

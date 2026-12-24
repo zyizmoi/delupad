@@ -25,7 +25,7 @@ use super::model::{CardLine, Item, ItemKind, Status};
 use super::native::{shared_secrets, shared_secrets_if_opened};
 use super::prefs;
 use super::sheet::{SheetContent, WayOut, labelled, sheet_box};
-use super::ui::{DeluSheet, JoinPhase, RecoverPhase, SyncUi, field};
+use super::ui::{DeluSheet, JoinPhase, RecoverPhase, SyncUi, field, row_box};
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, ButtonSize};
@@ -201,8 +201,8 @@ pub(crate) fn page_field(
     cx: &App,
 ) -> AnyElement {
     if in_sheet {
-        text_control(&shared.read(cx).text)
-            .w(px(width))
+        row_box(id, width)
+            .child(text_control(&shared.read(cx).text).w_full())
             .into_any_element()
     } else {
         field(id, shared, width).into_any_element()
@@ -217,8 +217,8 @@ fn dsync_server_control(ui: &SyncUi, id: &'static str, width: f32) -> AnyElement
     if p.delu_vault_origin.trim().is_empty() {
         field(id, &ui.delu_server_own, width).into_any_element()
     } else {
-        text_control(&p.delu_server_origin())
-            .w(px(width))
+        row_box(id, width)
+            .child(text_control(&p.delu_server_origin()).w_full())
             .into_any_element()
     }
 }
@@ -315,10 +315,9 @@ fn add_again_button(cx: &mut Context<Workspace>) -> AnyElement {
         .into_any_element()
 }
 
-/// A row saying why syncing stopped, with what to press. A phone puts the
-/// buttons under the text: beside it, they would squeeze the message into a
-/// narrow column.
-fn stop_row(title: String, desc: Option<SharedString>, buttons: Vec<AnyElement>) -> AnyElement {
+/// A row with more than one thing to press, or one that says why syncing stopped. A phone puts
+/// the buttons under the text: beside it, they would squeeze the words into a narrow column.
+fn buttons_row(title: String, desc: Option<SharedString>, buttons: Vec<AnyElement>) -> AnyElement {
     let column = div().flex().flex_col().gap(px(6.)).children(buttons);
     let row = |control: Div| crate::settings::row_named(title, desc, control, "sync-row-title");
     if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
@@ -498,8 +497,9 @@ impl Workspace {
     pub(crate) fn dsync_group(&self, cx: &mut Context<Self>) -> AnyElement {
         if super::gate::sync_off() {
             // No live control is built while the gate holds.
-            let row = super::ui::coming_soon_row("Delu Sync", super::ui::DELU_SYNC_OFF_DESC);
-            return crate::settings::group("group-delu-sync", None, vec![row]).into_any_element();
+            let row = super::ui::coming_soon_row("Delu Sync", super::ui::DELU_SYNC_SOON_DESC);
+            return crate::settings::group("group-delu-sync", Some("Delu Sync"), vec![row])
+                .into_any_element();
         }
         let p = prefs::get();
         let root = self.sync_library_root();
@@ -594,7 +594,7 @@ impl Workspace {
         } else {
             dsync_server_control(ui, "delu-server", 280.)
         };
-        rows.push(super::ui::row_pub(
+        rows.push(super::ui::box_row(
             "Delu Sync server",
             server_desc,
             server_control,
@@ -624,7 +624,7 @@ impl Workspace {
             let off = crate::settings::button("delu-lost-off", "Turn Delu Sync off on this device")
                 .debug_name("delu-lost-off")
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_off(cx)));
-            let row = stop_row(
+            let row = buttons_row(
                 DeluFailure::KeyLost.sentence(&host),
                 None,
                 vec![
@@ -677,7 +677,7 @@ impl Workspace {
                         crate::settings::button("delu-start-over-finish", "Finish starting over")
                             .debug_name("delu-start-over-finish")
                             .on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_open(cx)));
-                    stop_row(
+                    buttons_row(
                         "Start over did not finish. Your notes are unchanged.".to_owned(),
                         None,
                         vec![finish.into_any_element()],
@@ -692,36 +692,33 @@ impl Workspace {
                     why @ (DeluFailure::UnknownDevice
                     | DeluFailure::LeftOut
                     | DeluFailure::NewSigner),
-                ) => stop_row(why.sentence(&host), None, vec![add_again_button(cx)]),
-                _ => super::ui::row_pub(
-                    "Sync now",
-                    line,
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_end()
-                        .gap(px(6.))
-                        .child(
-                            Button::outline("delu-sync-now")
-                                .debug_name("delu-sync-now")
-                                .sized(ButtonSize::Sm)
-                                .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
-                                .disabled(busy || p.delu_paused)
-                                .on_click(cx.listener(|w, _, _, cx| {
-                                    // An unchecked key or copy stops the rounds
-                                    // Delupad starts itself; the person may have seen
-                                    // to the server.
-                                    if matches!(
-                                        w.dsync_stop(),
-                                        Some(DeluFailure::UncheckedKey | DeluFailure::RootRefused)
-                                    ) {
-                                        w.sync.native.delu_stopped = false;
-                                    }
-                                    w.dsync_run(cx);
-                                })),
-                        )
-                        .children(extra),
-                ),
+                ) => buttons_row(why.sentence(&host), None, vec![add_again_button(cx)]),
+                _ => {
+                    let now = Button::outline("delu-sync-now")
+                        .debug_name("delu-sync-now")
+                        .sized(ButtonSize::Sm)
+                        .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
+                        .disabled(busy || p.delu_paused)
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            // An unchecked key or copy stops the rounds
+                            // Delupad starts itself; the person may have seen
+                            // to the server.
+                            if matches!(
+                                w.dsync_stop(),
+                                Some(DeluFailure::UncheckedKey | DeluFailure::RootRefused)
+                            ) {
+                                w.sync.native.delu_stopped = false;
+                            }
+                            w.dsync_run(cx);
+                        }))
+                        .into_any_element();
+                    match extra {
+                        Some(extra) => {
+                            buttons_row("Sync now".to_owned(), Some(line.into()), vec![now, extra])
+                        }
+                        None => super::ui::row_pub("Sync now", line, now),
+                    }
+                }
             };
             // A removed device's own row, above, is the one the sign goes to.
             rows.push(match &stop {
@@ -736,15 +733,18 @@ impl Workspace {
                 } else {
                     format!("{gone} synced files are")
                 };
-                rows.push(super::ui::row_pub(
-                    "Delu Sync paused",
-                    format!("{files} gone from this folder. Nothing was deleted anywhere. Restore the synced copies, or confirm the deletions are intended."),
-                    div().flex().flex_col().gap(px(6.)).items_end()
-                        .child(crate::settings::button("delu-mass-intended", "These deletions are intended").on_click(cx.listener(|w, _, _, cx| {
+                rows.push(buttons_row(
+                    "Delu Sync paused".to_owned(),
+                    Some(format!("{files} gone from this folder. Nothing was deleted anywhere. Restore the synced copies, or confirm the deletions are intended.").into()),
+                    vec![
+                        crate::settings::button("delu-mass-intended", "These deletions are intended").debug_name("delu-mass-intended").on_click(cx.listener(|w, _, _, cx| {
                             w.sync.native.delu_allow_mass_next = true;
                             w.dsync_run(cx);
-                        })))
-                        .child(crate::settings::button("delu-mass-restore", "Restore from the synced copy").on_click(cx.listener(|w, _, _, cx| w.dsync_restore_mass(cx)))),
+                        }))
+                            .into_any_element(),
+                        crate::settings::button("delu-mass-restore", "Restore from the synced copy").debug_name("delu-mass-restore").on_click(cx.listener(|w, _, _, cx| w.dsync_restore_mass(cx)))
+                            .into_any_element(),
+                    ],
                 ));
             }
             if p.delu_paused {
@@ -765,21 +765,24 @@ impl Workspace {
                     )),
                 ));
             } else if git_also_on && !p.delu_keep_both {
-                rows.push(super::ui::row_pub(
-                    "Git sync is also on",
-                    "Git sync and Delu Sync would both write to this library. Two syncs writing one folder can hurt notes, so one should pause here.",
-                    div().flex().flex_col().gap(px(6.)).items_end()
-                        .child(crate::settings::button("delu-keep-both", "Keep both on").on_click(cx.listener(|w, _, _, cx| {
+                rows.push(buttons_row(
+                    "Git sync is also on".to_owned(),
+                    Some("Git sync and Delu Sync would both write to this library. Two syncs writing one folder can hurt notes, so one should pause here.".into()),
+                    vec![
+                        crate::settings::button("delu-keep-both", "Keep both on").debug_name("delu-keep-both").on_click(cx.listener(|w, _, _, cx| {
                             let _ = prefs::update(|q| q.delu_keep_both = true);
                             w.sync.native.delu_debounce.edited(crate::time::now_ms());
                             w.dsync_arm_retry(cx);
                             w.sync_poke();
                             cx.notify();
-                        })))
-                        .child(crate::settings::button("delu-pause-here", "Pause Delu Sync here").on_click(cx.listener(|_w, _, _, cx| {
+                        }))
+                            .into_any_element(),
+                        crate::settings::button("delu-pause-here", "Pause Delu Sync here").debug_name("delu-pause-here").on_click(cx.listener(|_w, _, _, cx| {
                             let _ = prefs::update(|q| q.delu_paused = true);
                             cx.notify();
-                        }))),
+                        }))
+                            .into_any_element(),
+                    ],
                 ));
             } else if !external.is_empty() {
                 let words = external
@@ -787,18 +790,21 @@ impl Workspace {
                     .map(|s| s.words())
                     .collect::<Vec<_>>()
                     .join("; ");
-                rows.push(super::ui::row_pub(
-                    "Another sync tool uses this folder",
-                    format!("{words}. Delu Sync would also write to this library. Two syncs writing one folder can hurt notes, so one should pause here."),
-                    div().flex().flex_col().gap(px(6.)).items_end()
-                        .child(crate::settings::button("delu-keep-external", "Keep both on").on_click(cx.listener(|_w, _, _, cx| {
+                rows.push(buttons_row(
+                    "Another sync tool uses this folder".to_owned(),
+                    Some(format!("{words}. Delu Sync would also write to this library. Two syncs writing one folder can hurt notes, so one should pause here.").into()),
+                    vec![
+                        crate::settings::button("delu-keep-external", "Keep both on").debug_name("delu-keep-external").on_click(cx.listener(|_w, _, _, cx| {
                             let _ = prefs::update(|q| q.delu_keep_external = true);
                             cx.notify();
-                        })))
-                        .child(crate::settings::button("delu-pause-here", "Pause Delu Sync here").on_click(cx.listener(|_w, _, _, cx| {
+                        }))
+                            .into_any_element(),
+                        crate::settings::button("delu-pause-here", "Pause Delu Sync here").debug_name("delu-pause-here").on_click(cx.listener(|_w, _, _, cx| {
                             let _ = prefs::update(|q| q.delu_paused = true);
                             cx.notify();
-                        }))),
+                        }))
+                            .into_any_element(),
+                    ],
                 ));
             }
             rows.push(
@@ -885,7 +891,7 @@ impl Workspace {
                     crate::settings::button("delu-gone-off", "Turn Delu Sync off on this device")
                         .debug_name("delu-gone-off")
                         .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_off(cx)));
-                let row = stop_row(
+                let row = buttons_row(
                     DeluFailure::VaultGone.sentence(&host),
                     None,
                     vec![add_again_button(cx), off.into_any_element()],
@@ -896,6 +902,7 @@ impl Workspace {
                 "Add this device\u{2026}",
                 "Join a library that is already on Delu Sync, by typed code.",
                 crate::settings::button("delu-join-open", "Add this device\u{2026}")
+                    .debug_name("delu-join-open")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_join_open(cx))),
             ));
             rows.push(super::ui::row_pub(
@@ -908,6 +915,7 @@ impl Workspace {
                 "Turn on Delu Sync",
                 "Nothing is uploaded until you turn this on.",
                 crate::settings::button("delu-turn-on", "Turn on Delu Sync")
+                    .debug_name("delu-turn-on")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_on_begin(cx))),
             ));
         }
@@ -916,6 +924,7 @@ impl Workspace {
             "Advanced",
             "The creation secret, for a server that asks for one.",
             crate::settings::button("delu-advanced", if advanced_open { "Hide" } else { "Show" })
+                .debug_name("delu-advanced")
                 .on_click(cx.listener(|_w, _, _, cx| {
                     cx.global_mut::<SyncUi>().advanced_open = !cx.global::<SyncUi>().advanced_open;
                     cx.notify();
@@ -941,7 +950,9 @@ impl Workspace {
                     })))
                     .into_any_element()
             };
-            rows.push(super::ui::row_pub(
+            // A box while it is typed, else what is saved and its button.
+            rows.push(super::ui::box_row_if(
+                editing_secret,
                 "Creation secret",
                 format!(
                     "Only for a server that asks for one. {} for {}; sent only to that server.",
@@ -1009,7 +1020,7 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        stop_row(
+        buttons_row(
             DeluFailure::ServerWentBack.sentence(""),
             Some(
                 format!(

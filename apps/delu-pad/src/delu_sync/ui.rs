@@ -332,10 +332,48 @@ fn row(
 }
 
 pub(crate) fn field(id: &'static str, f: &Entity<TextField>, w: f32) -> impl IntoElement {
-    Field::new(id)
-        .sized(FieldSize::Sm)
-        .w(px(w))
-        .child(div().flex_1().min_w_0().child(f.clone()))
+    row_box(id, w).child(
+        Field::new(id)
+            .sized(FieldSize::Sm)
+            .w_full()
+            .child(div().flex_1().min_w_0().child(f.clone())),
+    )
+}
+
+/// The place of a box in a Settings row: `width` wide, and on a phone as wide as the row
+/// ([`box_row`] puts it under the words there).
+pub(super) fn row_box(id: &'static str, width: f32) -> Div {
+    let phone = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+    let place = div().debug_selector(move || format!("box-{id}"));
+    if phone {
+        place.w_full()
+    } else {
+        place.w(px(width))
+    }
+}
+
+/// [`box_row`] while the row's control is a box, else [`row_pub`].
+pub(crate) fn box_row_if(
+    boxed: bool,
+    title: impl Into<SharedString>,
+    desc: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> AnyElement {
+    if boxed {
+        box_row(title, desc, control)
+    } else {
+        row_pub(title, desc, control)
+    }
+}
+
+/// A Settings row that holds a text box.
+pub(crate) fn box_row(
+    title: impl Into<SharedString>,
+    desc: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> AnyElement {
+    crate::settings::row_field(title, Some(desc.into()), control, "sync-row-title")
+        .into_any_element()
 }
 
 /// A settings row with owned title/description text (Delu Sync device rows).
@@ -348,8 +386,9 @@ pub(crate) fn row_pub(
         .into_any_element()
 }
 
-/// The Delu Sync row's words while the gate holds, shared by every gated caller.
-pub(crate) const DELU_SYNC_OFF_DESC: &str = "Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.";
+/// The "Coming soon" row's words for Delu Sync: nothing is under it to point at.
+pub(crate) const DELU_SYNC_SOON_DESC: &str =
+    "Your notes, locked on this device first, then copied to your own server.";
 
 /// A greyed-out sync row for a build that cannot sync (beta, and Delu Sync on
 /// the web): the live row's words in the disabled ink, a small trailing
@@ -383,7 +422,7 @@ pub(crate) fn device_name_row(id: &'static str, cx: &App) -> AnyElement {
     div()
         .w_full()
         .debug_selector(|| "sync-device-name".into())
-        .child(row_pub(
+        .child(box_row(
             "This device's name",
             super::dsync_ui::DEVICE_NAME_DESC,
             super::dsync_ui::page_field(id, &ui.device, 160., ui.sheet == DeluSheet::Join, cx),
@@ -549,12 +588,12 @@ impl Workspace {
                 ),
                 None => "No host yet. Nothing is sent.".to_owned(),
             };
-            rows.push(row(
+            rows.push(box_row(
                 "Remote address",
                 remote_note,
                 field("sync-remote", &remote, 280.),
             ));
-            rows.push(row(
+            rows.push(box_row(
                 "User name",
                 "Sent with the token. Most hosts accept anything.",
                 field("sync-user", &user, 160.),
@@ -573,7 +612,9 @@ impl Workspace {
                     })))
                     .into_any_element()
             };
-            rows.push(row(
+            // A box while it is typed, else what is saved and its button.
+            rows.push(box_row_if(
+                editing,
                 "Access token",
                 format!("For HTTPS remotes. Sent to {token_host} over HTTPS.{keychain_note}"),
                 token_control,
