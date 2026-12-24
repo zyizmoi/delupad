@@ -136,7 +136,7 @@ impl HttpClient for FakeHttp {
                     );
                     return Ok(HttpResponse {
                         status: 200,
-                        headers: vec![],
+                        headers: vec![("X-Delu-Sync-Version".into(), "1".into())],
                         body: body.into_bytes(),
                     });
                 }

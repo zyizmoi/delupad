@@ -794,20 +794,23 @@ impl Workspace {
                         .into_any_element()
                 } else {
                     let target = dev.clone();
-                    crate::settings::button(
-                        format!("delu-remove-device-{}", dev.fingerprint),
-                        "Remove\u{2026}",
-                    )
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        let ui2 = cx.global_mut::<SyncUi>();
-                        ui2.remove_target = Some(target.clone());
-                        ui2.remove_unlisted = None;
-                        ui2.sheet = DeluSheet::RemoveDevice;
-                        ui2.delu_error = None;
-                        w.dsync_remove_check(cx);
-                        cx.notify();
-                    }))
-                    .into_any_element()
+                    let name = format!("delu-remove-device-{}", dev.fingerprint);
+                    let button = crate::settings::button(name.clone(), "Remove\u{2026}").on_click(
+                        cx.listener(move |w, _, _, cx| {
+                            let ui2 = cx.global_mut::<SyncUi>();
+                            ui2.remove_target = Some(target.clone());
+                            ui2.remove_unlisted = None;
+                            ui2.sheet = DeluSheet::RemoveDevice;
+                            ui2.delu_error = None;
+                            w.dsync_remove_check(cx);
+                            cx.notify();
+                        }),
+                    );
+                    // One name a row, so a test can press the one it means.
+                    div()
+                        .debug_selector(move || name)
+                        .child(button)
+                        .into_any_element()
                 };
                 rows.push(super::ui::row_pub(label, device_detail(&dev), control));
             }
@@ -2443,11 +2446,16 @@ impl Workspace {
                     return;
                 }
                 match result {
-                    Ok(_) if merging => {
-                        n.delu_returned.clear();
+                    Ok(went) if merging => {
+                        // Those the card named are expected to go.
+                        let named: Vec<String> = std::mem::take(&mut n.delu_returned)
+                            .into_iter()
+                            .map(|d| d.fingerprint)
+                            .collect();
                         n.delu_stopped = false;
                         n.delu_failures = 0;
                         w.dsync_set_stop(None, cx);
+                        w.dsync_say_signed_out(&went, &named, cx);
                         w.dsync_run(cx);
                     }
                     Ok(returned) => n.delu_returned = returned,
@@ -2465,6 +2473,23 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Says how many devices the server signed out besides the `chosen` ones.
+    fn dsync_say_signed_out(
+        &mut self,
+        went: &[RemovedDevice],
+        chosen: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let others = went
+            .iter()
+            .filter(|d| !chosen.contains(&d.fingerprint))
+            .count();
+        if let Some(sentence) = super::model::signed_out_too_sentence(others) {
+            let toast = crate::design::Toast::new(crate::ui::ToastKind::Info, sentence);
+            self.show_toast_with(toast.lingering(), cx);
+        }
     }
 
     /// Brings the device list to the top of the settings page.
@@ -3735,6 +3760,7 @@ impl Workspace {
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let at = super::ui::now_secs_pub();
+        let chosen = target.fingerprint.clone();
         // The device asked for, and those the sheet named with it.
         let mut gone = vec![RemovedDevice {
             fingerprint: target.fingerprint,
@@ -3774,9 +3800,10 @@ impl Workspace {
                 let ui = cx.global_mut::<SyncUi>();
                 ui.busy = false;
                 match removed {
-                    Ok(_) => {
+                    Ok(went) => {
                         ui.sheet = DeluSheet::None;
                         ui.remove_target = None;
+                        w.dsync_say_signed_out(&went, &[chosen], cx);
                         w.dsync_refresh_devices(cx);
                         // Publishes the list without it, under the new key.
                         w.dsync_run(cx);
@@ -3784,11 +3811,6 @@ impl Workspace {
                     Err(e) => {
                         let f = super::dsync::failure_of_engine(&e);
                         ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                        // Name the device that turned up before the next press.
-                        if matches!(e, delu_sync::engine::EngineError::UnnamedDevices) {
-                            ui.remove_unlisted = None;
-                            w.dsync_remove_check(cx);
-                        }
                     }
                 }
                 cx.notify();

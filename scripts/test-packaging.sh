@@ -283,7 +283,7 @@ esac
 
 # Every packaging script remaps, scans what it hands out, or both; a script that stops doing so fails here.
 for script in scripts/release.sh scripts/mac-app.sh scripts/linux-build.sh scripts/linux-flatpak.sh scripts/android-build.sh \
-  platforms/web/build.sh platforms/linux/package-appimage.sh scripts/linux-release-container.sh; do
+  platforms/web/build.sh platforms/linux/package-appimage.sh scripts/linux-release-container.sh scripts/sync-worker-build.sh; do
   case $script in
     scripts/linux-build.sh | scripts/linux-flatpak.sh | platforms/linux/package-appimage.sh) want='delu_build_paths_scan' ;;
     scripts/linux-release-container.sh) want='delu_remap_paths' ;;

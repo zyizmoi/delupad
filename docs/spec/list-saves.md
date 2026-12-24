@@ -1,25 +1,29 @@
 # How a save keeps the lines of a list
 
-Status: design, 24 December 2026. Nothing here is built. A trial was measured; its numbers are below.
+Status: built, 24 December 2026, in `crates/delu-doc/src/list_lines.rs`.
 
 Typing in one list item must not change the spacing, indents or markers of the items around it.
-Today it does: a save keeps or rewrites a top-level block with everything under it, so one word in
+Without this rule it does: a save keeps or rewrites a top-level block with everything under it, so one word in
 a nested item writes that whole item again with 4 spaces and "-".
 
 ## The rule
 
-1. **Words or a tick changed:** the new words go into that item's own line. Every other line keeps
-   its bytes.
+1. **Words or a tick changed:** the new characters go into that item's own line. The rest of that
+   line, and every other line, keeps its bytes. A new character gets a backslash only where Delupad
+   would read it as something else without one.
 2. **One plain item came, went, or moved a level:** it takes the indent, marker and spacing of the
    nearest item of its kind at its new level. Later numbers count on. No such item: rule 3.
 3. **Anything else:** the block is saved as today. Old and new indents never mix in one list.
 
 "Plain" means one line with nothing under it. Moving an item past others, Backspace on an item with
-sub-items, "turn into" and pasting several items fall under rule 3.
+sub-items, and pasting several items fall under rule 3. So does "turn into", but for a bullet made
+a to-do or back: that is a change in its own line.
 
-Two blank lines are part of rules 1 and 2, because Markdown needs them. An item left empty right
-under its parent's words gets a blank line above it (without one, other apps read a heading). An
-item left empty loses the blank line between it and what it holds.
+Two blank lines are part of rules 1 and 2, because Markdown needs them. An item left empty under a
+paragraph of its parent gets a blank line above it, as the writer gives it one (without it, other
+apps read no item there). Right under its parent's first words it gets none, as before this rule:
+Undo could not tell that line from the author's. An item left empty loses the blank line between it
+and what it holds.
 
 ## How
 
@@ -30,10 +34,18 @@ lines, the list as the writer gives it before the edit, and the same after it.
    marker or quote depth: rule 3.
 2. Compare "before" with "after" from both ends. What is left is the edit. If it is not new words,
    a tick or one plain item: rule 3.
-3. Write the file's lines with only that edit in them. Two spaces at a line's end stay.
+3. Write the file's lines with only that edit in them. In the edited line, what "before" and
+   "after" have in common stays as the file spells it. Two spaces at a line's end stay.
 4. **Accept only if both readings agree.** Delupad reads the whole file as the note. And a strict
-   CommonMark reading of the list has the same items, quotes, headings, code and words as the list
-   written fresh, with a blank line where CommonMark needs one. If not: rule 3.
+   CommonMark reading of the list finds each line's words in the same item, quote or code as it does
+   when those same words stand in the writer's markers, indents and spacing, with a blank line where
+   CommonMark needs one. If not: rule 3.
+
+The strict reading judges where words are, never what they say. The writer puts a backslash before
+all that could be markup, because Delupad shows it as words: `<http://x.y>`, `# ` in an item,
+`~x~`. To other apps the file's own `<http://x.y>` is a link. The first build compared the file's
+line with the writer's escaped words, so the file as it was looked wrong and the line with new
+backslashes looked right: links and headings in an edited line died.
 
 Step 4 is what makes the rule safe. Without the strict reading, 45 test notes in 100,000 are saved
 wrong while open and 147 after a reopen; with it, none. It uses `pulldown-cmark`, which `delu-doc`
@@ -55,6 +67,8 @@ own words "not exact".
 - In a numbered list, Enter on an item with sub-items can still restyle, when the new item has no
   neighbour of its kind or the file's numbers do not count up.
 - A list other apps already misread is often still rewritten, as today.
+- Undo after a save that joined two lists, changed bullets to numbers or emptied the note's first
+  item can leave a blank line or a space at a line's end different. The words are the same.
 - Faults of today's writer stay: a numbered list from 2 or an empty item right under words, items
   under a number of three digits or more, and a list whose first item was set in under a paragraph.
 
@@ -84,11 +98,17 @@ In `list_lines.rs`:
 - `a_new_item_counts_the_numbers_on`, `a_list_of_only_ones_stays_so`
 - `nine_to_ten_with_a_quote_inside_is_written_new`
 - `an_emptied_item_keeps_what_it_holds`
-- `an_empty_first_sub_item_is_no_heading`
+- `an_emptied_sub_item_gets_a_blank_line_only_under_a_paragraph`,
+  `an_emptied_item_given_its_words_back_is_as_it_was`
 - `an_item_moved_past_another_is_written_new`
 - `a_list_right_above_other_text_gets_no_new_item`
 - `a_two_space_break_stays`
 - `a_list_other_apps_misread_is_written_new`
+- `a_list_under_other_text_gains_no_backslash`, `a_heading_in_an_item_stays_a_heading`,
+  `a_ticked_item_keeps_its_link`, `an_edited_line_keeps_its_own_characters`,
+  `new_words_take_only_the_escapes_they_need`, `a_moved_line_keeps_the_escape_the_file_gave_it`
+- `undo_after_a_save_gives_the_bytes_back`, `an_item_made_a_to_do_and_back_keeps_its_bullet`
+- `a_list_counts_on_beside_a_list_of_only_ones`
 
 In `tests/save_meaning`:
 
@@ -96,6 +116,10 @@ In `tests/save_meaning`:
 - `only_the_edited_lines_change_where_the_list_is_kept`
 - `named_examples_from_the_reviews`: Backspace then Undo in a quoted list; Tab, reopen, Tab; a
   quote line without its ">"; a to-do whose words start with "# "
+- `a_save_adds_no_escape_and_undo_gives_the_bytes_back`: words full of `<url>`, `[x][ref]`, `\*`,
+  `~x~` and `# `, in every file and not only those both readers read alike. A save has no more
+  backslashes than the file or the save without the rule; Undo gives the old bytes back wherever the
+  save without the rule does, and always after typing or a tick that changed one line
 
 ## Acceptance
 
@@ -104,6 +128,7 @@ In `tests/save_meaning`:
   the first judge: that judge misreads it.
 - The 306 common files: typing and ticking change no other line (0 of 2,142 and 0 of 504). Enter
   changes another line in at most 158 of 2,142 (today 1,134).
-- At most 450 lines of code outside tests, no new dependency, no change to the reader.
+- At most 530 lines of code outside tests (comments not counted), no new dependency, no change to the
+  reader. Keeping an edited line's own characters took about 150 of them.
 - A list of 5,000 items saves within 5 ms of today on the same machine.
 - A `changes/` note: typing in a list keeps the rest of the list as you wrote it.
