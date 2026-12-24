@@ -2035,12 +2035,21 @@ mod restored_server {
                 (at.top(), at.left())
             });
             assert!(lefts.is_sorted(), "{lefts:?}");
-            // On a phone the button that wraps starts where the first one does.
+            // On a phone the first button of the next line starts where the first one does; which
+            // one that is depends on the font.
             draw(app.cx, &app.ws, (390., 844.));
-            let first = app.cx.debug_bounds("delu-add-again").expect("join");
-            let last = app.cx.debug_bounds("delu-stop-off").expect("off");
-            assert!(last.top() > first.top(), "{last:?}");
-            assert_eq!(last.left(), first.left());
+            let phone = [
+                "delu-add-again",
+                "delu-lost-recover",
+                "delu-key-start-over",
+                "delu-stop-off",
+            ]
+            .map(|name| app.cx.debug_bounds(name).expect(name));
+            let wrapped = phone
+                .iter()
+                .find(|b| b.top() > phone[0].top())
+                .expect("the four take a second line");
+            assert_eq!(wrapped.left(), phone[0].left(), "{phone:?}");
             app.press("delu-lost-recover");
             assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Form));
             // The server and the library are known: only the key is asked for.
