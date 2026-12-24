@@ -830,6 +830,10 @@ pub struct Editor {
     pub clash_info: ClashInfo,
     /// Painted clash label bounds by pair ordinal (popover anchoring).
     pub clash_bounds: ClashBoundsMap,
+    /// The open phone sheet: its pair and its painted top.
+    pub(super) clash_sheet: std::rc::Rc<std::cell::Cell<Option<(usize, Pixels)>>>,
+    /// The sheet the page has made way for.
+    pub(super) clash_sheet_seen: Option<(usize, Pixels)>,
     /// Per-pair label focus handles, created lazily during render so Tab can
     /// reach each label (mockup-sync-clash: keyboard & reader).
     pub(super) clash_focus: RefCell<HashMap<usize, FocusHandle>>,
@@ -993,12 +997,11 @@ impl Editor {
     /// version, "Two versions ⌄" over the clash where whose is not known,
     /// mockup-sync-clash frames 1 and 7): a real focusable button
     /// with button role and expanded state (round-1 review M3) — Tab
-    /// reaches it, Enter opens the menu, in focus mode it fades until
-    /// hover, focus, or a caret in the pair brings it back (frame 8, L2).
+    /// reaches it, Enter opens the menu. In focus mode it fades with its
+    /// paragraph, never on top of that (frame 8).
     pub(crate) fn clash_label_el(
         &self,
         ordinal: usize,
-        pair_ids: &[BlockId],
         ringed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1009,10 +1012,7 @@ impl Editor {
             .entry(ordinal)
             .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone();
-        let caret_in = pair_ids.contains(&self.core.sel.head.block);
-        let hover_in = self.handle_block().is_some_and(|h| pair_ids.contains(&h));
         let menu_open = matches!(&self.menu, Some(Menu::Clash { ordinal: o, .. }) if *o == ordinal);
-        let faded = self.focus_mode && !caret_in && !hover_in && !menu_open;
         let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
         let ink = crate::delu_theme::color(crate::delu_theme::Token::Ink);
         let bounds = self.clash_bounds.clone();
@@ -1040,7 +1040,6 @@ impl Editor {
             .font_weight(gpui::FontWeight(600.))
             .text_color(ink3)
             .when(menu_open || ringed, |d| d.text_color(ink))
-            .when(faded, |d| d.opacity(0.32).hover(|s| s.opacity(1.)))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
@@ -1440,6 +1439,8 @@ impl Editor {
             delu_props: Default::default(),
             clash_info: ClashInfo::default(),
             clash_bounds: Default::default(),
+            clash_sheet: Default::default(),
+            clash_sheet_seen: None,
             clash_focus: Default::default(),
             phone: false,
             clashes: Default::default(),

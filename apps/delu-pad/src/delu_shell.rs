@@ -3741,7 +3741,6 @@ impl crate::editor::view::Editor {
         let mut col = div().flex().flex_col().w_full().child(chips);
         if let Some(prop) = &property {
             let block = self.property_clash().map(|(id, _)| id);
-            let ids: Vec<_> = block.into_iter().collect();
             let ringed = block.is_some_and(|id| self.clash_ringed(id));
             // A property pair draws here, in the properties area, not at the fence: this
             // device's value on its row, the other one hung under it (mockup-sync-clash
@@ -3760,7 +3759,7 @@ impl crate::editor::view::Editor {
             };
             // Whose value comes first is not known: one label over both, as in the body.
             let known = self.clash_info.pair(prop.ordinal).known();
-            let label = self.clash_label_el(prop.ordinal, &ids, ringed, cx);
+            let label = self.clash_label_el(prop.ordinal, ringed, cx);
             let (top, over) = if known {
                 (None, Some(label))
             } else {

@@ -3,7 +3,7 @@
 //! own bytes and drawn as a still copy: nothing in them takes a caret or a press.
 
 use super::core::{Pos, Selection};
-use super::render::{Env, R};
+use super::render::{Env, R, Reveal};
 use super::text::LayoutCache;
 use super::view::{Deleted, Editor, Menu};
 use crate::feishu_theme::Theme;
@@ -109,6 +109,36 @@ impl Editor {
         self.clashes.places.get(&id).copied()
     }
 
+    /// The clash block pair `ordinal` is in, where it is on the page: a property's is not.
+    pub(super) fn clash_block_of(&self, ordinal: usize) -> Option<BlockId> {
+        let (id, _) = self
+            .clashes
+            .places
+            .iter()
+            .filter(|(_, place)| **place <= ordinal)
+            .max_by_key(|(_, place)| **place)?;
+        let property = matches!(self.core.block(*id).map(|b| &b.kind), Some(BlockKind::Clash(c)) if c.is_property());
+        (!property).then_some(*id)
+    }
+
+    /// Once the phone's sheet is painted, scrolls its pair into view above it: nobody chooses
+    /// between versions they cannot see.
+    pub(super) fn make_way_for_clash_sheet(&mut self) {
+        let sheet = match self.menu {
+            Some(Menu::Clash { ordinal, .. }) if self.phone => {
+                self.clash_sheet.get().filter(|(of, _)| *of == ordinal)
+            }
+            _ => None,
+        };
+        if sheet == self.clash_sheet_seen {
+            return;
+        }
+        self.clash_sheet_seen = sheet;
+        if let Some(id) = sheet.and_then(|(ordinal, _)| self.clash_block_of(ordinal)) {
+            self.reveal = Some((Reveal::Above(id), 0));
+        }
+    }
+
     /// Whether the property clash `id` wears the ring.
     pub(crate) fn clash_ringed(&self, id: BlockId) -> bool {
         self.clash_ringed_while(id, self.frame.focused)
@@ -172,13 +202,7 @@ impl Editor {
     /// caret at the end of what was kept: the line that as many lines follow as followed the clash.
     pub(crate) fn settle_clash(&mut self, ordinal: usize, doc: Document, cx: &mut Context<Self>) {
         self.refresh_clashes();
-        let clash = self
-            .clashes
-            .places
-            .iter()
-            .filter(|(_, place)| **place <= ordinal)
-            .max_by_key(|(_, place)| **place)
-            .map(|(id, _)| *id);
+        let clash = self.clash_block_of(ordinal);
         let units = self.core.units();
         // None for a property's clash, which is no line of the page.
         let after = units
@@ -323,7 +347,7 @@ impl R<'_> {
             .map(|(place, _)| *place)
             .filter(|place| !info.pair(*place).known());
         if let Some(place) = top {
-            col = col.child(ed.clash_label_el(place, &[id], ringed, cx));
+            col = col.child(ed.clash_label_el(place, ringed, cx));
         }
         col = if !drawn.words.is_empty() {
             col.child(still.blocks(&drawn.words, mine, cx))
@@ -346,7 +370,7 @@ impl R<'_> {
             under = if top == Some(*place) {
                 under.pt(px(2.))
             } else {
-                under.child(ed.clash_label_el(*place, &[id], ringed, cx))
+                under.child(ed.clash_label_el(*place, ringed, cx))
             };
             col = col.child(if !other.is_empty() {
                 under.child(still.blocks(other, theirs, cx))

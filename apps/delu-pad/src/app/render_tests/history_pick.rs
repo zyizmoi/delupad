@@ -651,6 +651,70 @@ fn stored_in(w: &crate::app::Workspace, id: &str) -> String {
     w.store.current_text(id).unwrap()
 }
 
+/// The phone's sheet covers the foot of the screen, so the page scrolls the pair up clear of
+/// it: nobody chooses between versions they cannot see.
+#[gpui::test]
+fn the_phone_sheet_leaves_the_pair_in_sight(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let intro =
+        "A paragraph that stands before the two versions and takes its room on a phone.\n\n"
+            .repeat(3);
+    let low = |text: &str| text.replacen("# Title\n\n", &format!("# Title\n\n{intro}"), 1);
+    let (ws, cx, _id, _v1, _v2) = two_versions(cx, &low(CLASH_LOCAL), &low(CLASH_LIVE));
+    leave_fixture_preview(&ws, cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (390., 844.));
+    click_selector(cx, "clash-label-0");
+    draw(cx, &ws, (390., 844.));
+    let sheet = cx.debug_bounds("clash-sheet").expect("the sheet");
+    let pair = cx.debug_bounds("clash").expect("the pair");
+    assert!(pair.bottom() <= sheet.top(), "{pair:?} under {sheet:?}");
+    set_test_level(None);
+}
+
+/// On a desktop the choices open below the pair where there is room, covering neither version.
+#[gpui::test]
+fn the_choices_open_below_the_pair(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id) = drawn_clash_fixture(cx);
+    open_clash_menu(&ws, cx);
+    let pair = cx.debug_bounds("clash").expect("the pair");
+    let row = cx.debug_bounds("clash-keep-mine").expect("the first row");
+    assert!(row.top() >= pair.bottom(), "{row:?} over {pair:?}");
+    set_test_level(None);
+}
+
+/// Where whose is not known, each row says which version it keeps by its first words.
+#[gpui::test]
+fn a_row_says_which_version_it_keeps(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let zeta = "# Title\n\nZeta words for the middle paragraph.\n\nTail paragraph stays.\n";
+    let live = "# Title\n\n<!-- delu-clash -->\n**Alpha** words for the middle paragraph.\n<!-- delu-clash-also -->\nZeta words for the middle paragraph.\n<!-- /delu-clash -->\n\nTail paragraph stays.\n";
+    let (ws, cx, _id, _v1, _v2) = two_versions(cx, zeta, live);
+    leave_fixture_preview(&ws, cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    for size in [(1280., 800.), (390., 844.)] {
+        draw(cx, &ws, size);
+        click_selector(cx, "clash-label-0");
+        draw(cx, &ws, size);
+        let painted = cx.update(|window, cx| {
+            window.debug_record_paint();
+            window.draw(cx).clear(cx);
+            window.debug_paint_records().to_vec()
+        });
+        for (row, words) in [("clash-keep-first", "Alpha"), ("clash-keep-second", "Zeta")] {
+            assert!(
+                painted.iter().any(|r| r.path.iter().any(|p| p == row)
+                    && matches!(&r.what, gpui::Painted::Text { text, .. } if text.starts_with(words))),
+                "{row} at {size:?}"
+            );
+        }
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    set_test_level(None);
+}
+
 /// Review needs no snapshot: the pair holds both texts.
 #[gpui::test]
 fn review_opens_from_the_pair_alone(cx: &mut TestAppContext) {
