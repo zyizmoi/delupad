@@ -268,6 +268,9 @@ pub(crate) fn retarget(
 pub struct Relinks {
     /// Plain links to files: each as it was, as it is now.
     pub files: HashMap<String, String>,
+    /// Pictures written inside a line, which stay words (`Document::inline_pictures`): the
+    /// destination as it was, as it is now.
+    pub pictures: HashMap<String, String>,
     /// `[[…]]` links and `![[…]]` embeds: the page and path as written (before `#heading` or `|alias`),
     /// as it was, as it is now.
     pub wikis: HashMap<String, String>,
@@ -282,7 +285,7 @@ fn wiki_split(raw: &str) -> (&str, &str) {
 impl Relinks {
     /// Whether nothing is to follow.
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.wikis.is_empty()
+        self.files.is_empty() && self.pictures.is_empty() && self.wikis.is_empty()
     }
 
     /// A link as the editor reads it (the URL of a link, `delu-wiki:page#heading|alias` for `[[…]]`), as it
@@ -302,6 +305,11 @@ impl Relinks {
     /// Whether `doc` has a link this changes.
     pub fn touches(&self, doc: &Document) -> bool {
         doc.links().iter().any(|l| self.url(l).is_some())
+            || (!self.pictures.is_empty()
+                && doc
+                    .inline_pictures()
+                    .iter()
+                    .any(|p| self.pictures.contains_key(p)))
             || (!self.wikis.is_empty()
                 && wiki_embeds(&doc.blocks)
                     .iter()
@@ -314,6 +322,9 @@ impl Relinks {
         let mut changed = false;
         if !self.files.is_empty() {
             changed |= doc.map_links(&mut |l| self.files.get(l).cloned());
+        }
+        if !self.pictures.is_empty() {
+            changed |= doc.map_inline_pictures(&mut |p| self.pictures.get(p).cloned());
         }
         if !self.wikis.is_empty() {
             changed |= retarget_wiki(&mut doc.blocks, &mut |t| self.wikis.get(t.trim()).cloned());
@@ -343,6 +354,7 @@ impl Relinks {
             into.retain(|old, new| !same(old.as_str(), new.as_str()));
         }
         chain(&mut self.files, later.files, |a, b| a == b);
+        chain(&mut self.pictures, later.pictures, |a, b| a == b);
         chain(&mut self.wikis, later.wikis, |a, b| {
             a.to_lowercase() == b.to_lowercase()
         });
@@ -371,6 +383,7 @@ impl Relinks {
                 _ => return None,
             }
         }
+        out.note_pictures(was, now)?;
         let (x, y) = (wiki_embeds(&was.blocks), wiki_embeds(&now.blocks));
         if x.len() != y.len() {
             return None;
@@ -387,6 +400,21 @@ impl Relinks {
             blank_mentions(d);
         }
         (crate::docxml::serialize(&was) == crate::docxml::serialize(&now)).then_some(out)
+    }
+
+    /// The pictures inside lines as they were and as they are; None when one was added or
+    /// removed, or one destination now reads two ways.
+    fn note_pictures(&mut self, was: &Document, now: &Document) -> Option<()> {
+        let (a, b) = (was.inline_pictures(), now.inline_pictures());
+        if a.len() != b.len() {
+            return None;
+        }
+        for (x, y) in a.into_iter().zip(b) {
+            if x != y && self.pictures.entry(x).or_insert_with(|| y.clone()) != &y {
+                return None;
+            }
+        }
+        Some(())
     }
 
     /// One `[[…]]` as it was and as it is; None when more than its page changed.
@@ -930,6 +958,24 @@ impl Store {
                 }
             }
             links |= relinked;
+            // A picture inside a line stays words: followed when its file was there.
+            let mut pictured = false;
+            if markdown {
+                let was_pictures = doc.inline_pictures();
+                pictured = doc.map_inline_pictures(&mut |h| {
+                    let at = self.abs(&layout::link_path(was_dir, h)?);
+                    if !self.path_after(&at, Some(job)).fs_exists() {
+                        return None;
+                    }
+                    layout::rebase_link(was_dir, &dir, h, &|p| job.moved(p))
+                });
+                for (x, y) in was_pictures.into_iter().zip(doc.inline_pictures()) {
+                    if x != y {
+                        relinks.pictures.entry(x).or_insert(y);
+                    }
+                }
+                links |= pictured;
+            }
             // Pictures and attachments were read as paths on disk: what moved is elsewhere
             // now. A Markdown file writes them relative to itself, a DocxXML page to the library.
             let (from, to, mut resourced) = (self.abs(was_dir), self.abs(&dir), false);
@@ -956,7 +1002,7 @@ impl Store {
                             != layout::relative(&dir, &t.rel)
                     })
                 });
-            if relinked || resourced || mentioned {
+            if relinked || pictured || resourced || mentioned {
                 // A refused serialization leaves this file alone entirely and
                 // says so in the warnings (review "later"); the move itself
                 // has already happened elsewhere.
@@ -1583,7 +1629,7 @@ mod tests {
             );
             assert_eq!(
                 std::fs::read_to_string(dir.join("My Art/in.md")).unwrap(),
-                "see ![p](p.png) and ![up](<../My Art/p.png>) here\n",
+                "see ![p](p.png) and ![up](p.png) here\n",
                 "held: {held}"
             );
             let _ = std::fs::remove_dir_all(&dir);

@@ -905,7 +905,7 @@ impl ParsedMap {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 12;
+const PARSED_CACHE: u32 = 13;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {
@@ -4161,6 +4161,13 @@ impl Store {
     fn file_refs(&self, id: &str, doc: &Document) -> Vec<String> {
         let mut out = file_links(doc);
         let (dir, markdown) = (self.doc_dir(id), self.is_markdown(id));
+        if markdown {
+            out.extend(
+                doc.inline_pictures()
+                    .into_iter()
+                    .filter(|h| layout::file_link(h)),
+            );
+        }
         for src in doc.asset_sources() {
             let Some(rel) = crate::paths::portable_in(Path::new(&src), &self.top_dir) else {
                 continue;
