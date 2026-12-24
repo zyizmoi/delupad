@@ -4,7 +4,7 @@
 //! Card::new("prefs").child(row).child(Separator::new()).child(row)
 //! ```
 
-use super::base::{element, label, under};
+use super::base::{element, icon, label, under};
 use super::{color, geo, shadow};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -91,6 +91,7 @@ pub struct Item {
     title_selector: Option<&'static str>,
     description: Option<SharedString>,
     description_key_hints: bool,
+    warning: bool,
     code: Option<SharedString>,
     disabled: bool,
     stacked: bool,
@@ -114,6 +115,7 @@ impl Item {
             title_selector: None,
             description: None,
             description_key_hints: false,
+            warning: false,
             code: None,
             disabled: false,
             stacked: false,
@@ -135,6 +137,12 @@ impl Item {
     pub fn description_with_key_hints(mut self, s: Option<impl Into<SharedString>>) -> Self {
         self.description = s.map(Into::into);
         self.description_key_hints = true;
+        self
+    }
+
+    /// Something needs the person: the title is bold, after a warning sign.
+    pub fn warning(mut self, on: bool) -> Self {
+        self.warning = on;
         self
     }
 
@@ -167,6 +175,7 @@ impl RenderOnce for Item {
             title_selector,
             description,
             description_key_hints,
+            warning,
             code,
             disabled,
             stacked,
@@ -186,9 +195,20 @@ impl RenderOnce for Item {
         let title_row = div()
             .text_size(px(g.text))
             .line_height(px(g.text * 1.375))
-            .text_color(words)
-            // wraps between words: a long title at a large text size stays on the screen
-            .child(label(title).wrap());
+            .text_color(words);
+        // wraps between words: a long title at a large text size stays on the screen
+        let title = label(title).wrap();
+        let title_row = if warning {
+            title_row
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .font_weight(FontWeight::BOLD)
+                .child(icon("triangle-alert", 14., words))
+                .child(div().min_w_0().child(title))
+        } else {
+            title_row.child(title)
+        };
         let title_row = match title_selector {
             Some(selector) => title_row.debug_selector(move || selector.into()),
             None => title_row,

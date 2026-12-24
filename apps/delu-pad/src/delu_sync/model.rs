@@ -153,10 +153,6 @@ pub(crate) fn outcome_sentence(
     parts.join(" ")
 }
 
-/// Under "Syncing stopped" when the server went back in time, before the
-/// press that carries on from it.
-pub(crate) const MERGE_EXPLAINED: &str = "Nothing gets deleted. Notes changed in two places keep both versions, and deleted notes may come back. If you did not restore the server, check it first.";
-
 /// The sync card's one line about what a round had to say. Saved until the
 /// person closes it; a newer one takes its place.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -225,12 +221,12 @@ fn name_list(names: &[&str]) -> String {
     }
 }
 
-/// What that screen says about removed devices: a restore from before the
-/// removal lets them back in. `back` holds the names of those the server
-/// lists again, which Merge and sync removes.
-pub(crate) fn removed_back_sentence(back: &[&str]) -> String {
-    match back.len() {
-        0 => "A device you removed may be back.".to_owned(),
+/// What a restored server's row says about removed devices: a restore from before the
+/// removal lets them back in. `back` holds the names of those the server lists again, which
+/// Merge and sync removes; none are named when there are none.
+pub(crate) fn removed_back_sentence(back: &[&str]) -> Option<String> {
+    Some(match back.len() {
+        0 => return None,
         1 => format!(
             "{} was removed, but this older server let it back in. Merge and sync removes it again.",
             name_list(back)
@@ -239,7 +235,7 @@ pub(crate) fn removed_back_sentence(back: &[&str]) -> String {
             "{} were removed, but this older server let them back in. Merge and sync removes them again.",
             name_list(back)
         ),
-    }
+    })
 }
 
 /// The Remove sheet's first line.
@@ -328,17 +324,18 @@ mod tests {
 
     #[test]
     fn removed_devices_that_are_back_are_named() {
+        assert_eq!(removed_back_sentence(&[]), None);
         assert_eq!(
-            removed_back_sentence(&[]),
-            "A device you removed may be back."
+            removed_back_sentence(&["Pixel"]).as_deref(),
+            Some(
+                "Pixel was removed, but this older server let it back in. Merge and sync removes it again."
+            )
         );
         assert_eq!(
-            removed_back_sentence(&["Pixel"]),
-            "Pixel was removed, but this older server let it back in. Merge and sync removes it again."
-        );
-        assert_eq!(
-            removed_back_sentence(&["Pixel", "", "Studio"]),
-            "Pixel, A device and Studio were removed, but this older server let them back in. Merge and sync removes them again."
+            removed_back_sentence(&["Pixel", "", "Studio"]).as_deref(),
+            Some(
+                "Pixel, A device and Studio were removed, but this older server let them back in. Merge and sync removes them again."
+            )
         );
     }
 

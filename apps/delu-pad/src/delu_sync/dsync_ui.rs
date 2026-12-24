@@ -25,6 +25,7 @@ use super::invite_ui::Doing;
 use super::model::{CardLine, Item, ItemKind, Status};
 #[cfg(not(target_family = "wasm"))]
 use super::native::shared_secrets;
+use super::not_syncing::said;
 use super::prefs;
 use super::setup_ui::{box_label, pair};
 use super::sheet::{SheetContent, WayOut, labelled, sheet_box};
@@ -971,6 +972,7 @@ impl Workspace {
             p.delu_line = None;
         });
         self.sync.native.delu_failed = None;
+        self.sync.native.delu_busy = 0;
         self.sync.native.delu_stopped = false;
         self.sync.native.delu_returned.clear();
         self.sync.native.delu_failures = 0;
@@ -1839,14 +1841,17 @@ impl Workspace {
             })
             .await;
             let _ = this.update(cx, |w, cx| match restored {
-                Ok(_) => w.dsync_run(cx),
+                Ok(_) => {
+                    // The restore held the running flag, which would turn its own round away.
+                    w.sync.native.delu_running = false;
+                    w.dsync_run(cx);
+                }
                 Err(e) => {
                     crate::logging::write(&format!("Delu Sync restore failed: {e}"));
                     let f = super::dsync::failure_of_engine(&e);
                     w.sync.native.delu_running = false;
-                    w.sync.native.delu_failed = Some(f.sentence(&prefs::get().delu_host()));
-                    w.sync.status =
-                        Status::Failed(w.sync.native.delu_failed.clone().unwrap_or_default());
+                    w.sync.status = Status::Failed(said(&f, &[]));
+                    w.sync.native.delu_failed = Some(f);
                     cx.notify();
                 }
             });
@@ -1856,7 +1861,7 @@ impl Workspace {
 
     /// Runs one of the two calls of a device whose server went back. A merge
     /// that lands lets rounds run again; the next one sends what is new here.
-    fn dsync_server_went_back(&mut self, call: EngineCall, cx: &mut Context<Self>) {
+    pub(super) fn dsync_server_went_back(&mut self, call: EngineCall, cx: &mut Context<Self>) {
         let merging = call == EngineCall::Merge;
         if merging && (self.sync.native.delu_running || !self.flush(cx)) {
             return;
@@ -1922,15 +1927,6 @@ impl Workspace {
             });
         })
         .detach();
-    }
-
-    /// Brings the device list to the top of the settings page.
-    fn dsync_show_devices(&mut self, cx: &mut Context<Self>) {
-        self.dsync_refresh_devices(cx);
-        let Some(row) = cx.global::<SyncUi>().devices_row.get() else {
-            return;
-        };
-        self.scroll_settings_to(row.top(), cx);
     }
 
     pub(crate) fn dsync_round_done(
@@ -2040,7 +2036,17 @@ impl Workspace {
                 let held = matches!(told, Some(DeluFailure::RateLimited { .. }));
                 n.delu_waiting = held;
                 // A resend that is told to wait has no count: the last one stands.
+                let sent = n.delu_progress.map(|p| p.done);
                 n.delu_progress = held.then(|| report.upload.or(n.delu_progress)).flatten();
+                // Said once the wait has outlasted a retry that sent nothing more.
+                n.delu_busy = match held {
+                    false => 0,
+                    true if n.delu_progress.map(|p| p.done) != sent => 1,
+                    true => n.delu_busy.saturating_add(1),
+                };
+                if let Some(DeluFailure::Other(why)) = &told {
+                    crate::logging::write(&format!("Delu Sync was refused: {why}"));
+                }
                 if let Some(why) = &waiting {
                     let (next, failures) = super::dsync::retry_edit_at(
                         why,
@@ -2061,16 +2067,14 @@ impl Workspace {
                 // round that went through ends any other stop.
                 n.delu_stopped = unknown;
                 n.delu_failed = if unknown {
-                    Some(DeluFailure::UpdateNeeded.sentence(""))
+                    Some(DeluFailure::UpdateNeeded)
                 } else {
-                    told.as_ref()
-                        .filter(|_| !held)
-                        .map(|why| why.sentence(&prefs::get().delu_host()))
+                    told.clone().filter(|_| !held || n.delu_busy > 1)
                 };
-                if let Some(why) = n.delu_failed.clone().filter(|_| told.is_some()) {
-                    self.sync.status = Status::Failed(why);
-                } else if held && !unknown {
+                if held && !unknown {
                     self.sync.status = Status::Syncing;
+                } else if let Some(why) = n.delu_failed.as_ref().filter(|_| told.is_some()) {
+                    self.sync.status = Status::Failed(said(why, &[]));
                 } else if !unknown {
                     let _ = prefs::update(|q| q.delu_last_sync_secs = at);
                     self.sync.status = Status::Synced(at);
@@ -2090,12 +2094,14 @@ impl Workspace {
                 let f = DeluFailure::from(&e);
                 n.delu_waiting = matches!(f, DeluFailure::RateLimited { .. });
                 if n.delu_waiting {
-                    n.delu_failed = None;
+                    n.delu_busy = n.delu_busy.saturating_add(1);
+                    n.delu_failed = (n.delu_busy > 1).then(|| f.clone());
                     self.sync.status = Status::Syncing;
                 } else {
+                    n.delu_busy = 0;
                     n.delu_progress = None;
-                    n.delu_failed = Some(f.sentence(&prefs::get().delu_host()));
-                    self.sync.status = Status::Failed(n.delu_failed.clone().unwrap_or_default());
+                    self.sync.status = Status::Failed(said(&f, &[]));
+                    n.delu_failed = Some(f.clone());
                 }
                 // Before a dead vault's binding is cleared below.
                 self.dsync_after_failed_round(&f, cx);

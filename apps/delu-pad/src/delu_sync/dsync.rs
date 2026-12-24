@@ -1344,7 +1344,7 @@ impl DeluFailure {
                     .to_owned()
             }
             Self::AlreadyActive => {
-                "That vault is already active on the server.".to_owned()
+                "The synced copy is already in use on the server.".to_owned()
             }
             Self::RateLimited { .. } => {
                 "The server is busy. Wait a moment, then try again.".to_owned()
@@ -1477,7 +1477,7 @@ pub(crate) fn failure_of_client(
 
 /// For what the server sends that cannot be made sense of: the reason is in the
 /// log, not on the screen.
-const UNREADABLE: &str = "Your sync server sent something Delupad could not read. Your notes are unchanged. Try again, or ask whoever runs the server.";
+pub(super) const UNREADABLE: &str = "Your sync server sent something Delupad could not read. Your notes are unchanged. Try again, or ask whoever runs the server.";
 
 pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluFailure {
     use delu_sync::engine::EngineError;
@@ -2194,16 +2194,16 @@ fn bare_id(text: &str) -> String {
 /// Parses a typed vault id (Crockford text in either case; spaces and hyphens
 /// are dropped).
 pub(crate) fn parse_vault_id(text: &str) -> Result<VaultId, DeluFailure> {
-    bare_id(text)
-        .parse::<VaultId>()
-        .map_err(|_| DeluFailure::Other("That vault id doesn't look right. Copy it again.".into()))
+    bare_id(text).parse::<VaultId>().map_err(|_| {
+        DeluFailure::Other("That Library ID doesn't look right. Copy it again.".into())
+    })
 }
 
 /// Parses a pairing id the same way.
 pub(crate) fn parse_pairing_id(text: &str) -> Result<delu_crypt::PairingId, DeluFailure> {
-    bare_id(text).parse::<delu_crypt::PairingId>().map_err(|_| {
-        DeluFailure::Other("That pairing id doesn't look right. Copy it again.".into())
-    })
+    bare_id(text)
+        .parse::<delu_crypt::PairingId>()
+        .map_err(|_| DeluFailure::Other("That Invite ID doesn't look right. Copy it again.".into()))
 }
 
 /// What is wrong with an ID typed by hand, for the line under its box. One

@@ -331,7 +331,13 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
     assert_says(
         cx,
         &ws,
-        &["This device was removed, Turn Delu Sync off on this device"],
+        &[
+            "Not syncing",
+            "Another device removed this one. Your notes here are unchanged.",
+            "Not syncing, Join\u{2026}",
+            "Not syncing, Use key\u{2026}",
+            "Not syncing, Turn off",
+        ],
     );
 }
 
@@ -437,13 +443,28 @@ fn a_restored_server_stop_says_why_and_what_to_press(cx: &mut TestAppContext) {
         fingerprint: "abc".into(),
         name: "Pixel 9".into(),
     };
-    for (why, returned, press) in [
-        (DeluFailure::ServerWentBack, Vec::new(), "Merge and sync"),
-        (DeluFailure::ServerWentBack, vec![back], "Merge and sync"),
+    let merge = "The server is older than what this device last saw, as after a restored backup. Nothing is deleted: notes changed in two places keep both versions, and deleted notes may come back. If you did not restore it, check the server first.";
+    let named = format!(
+        "{merge} Pixel 9 was removed, but this older server let it back in. Merge and sync removes it again."
+    );
+    for (why, returned, words, press) in [
+        (
+            DeluFailure::ServerWentBack,
+            Vec::new(),
+            merge,
+            "Merge and sync",
+        ),
+        (
+            DeluFailure::ServerWentBack,
+            vec![back],
+            named.as_str(),
+            "Merge and sync",
+        ),
         (
             DeluFailure::UnknownDevice,
             Vec::new(),
-            "Add this device again",
+            "The server does not know this device any more. Your notes here are unchanged.",
+            "Join\u{2026}",
         ),
     ] {
         set_stop(Some(why.clone()), &root);
@@ -451,8 +472,9 @@ fn a_restored_server_stop_says_why_and_what_to_press(cx: &mut TestAppContext) {
             w.sync.native.delu_returned = returned.clone();
             cx.notify();
         });
-        assert_says(cx, &ws, &[why.sentence("").as_str()]);
-        // Its button is under the text on a phone and beside it on a desktop.
+        // The reason names the device the server let back in, when there is one.
+        assert_says(cx, &ws, &["Not syncing", words]);
+        // Its button is beside the text on a phone and on a desktop.
         for size in [(1100., TALL), (390., TALL)] {
             listen(cx, &ws, size);
             let tree = said(cx);
@@ -462,51 +484,7 @@ fn a_restored_server_stop_says_why_and_what_to_press(cx: &mut TestAppContext) {
                 "{press} at {size:?}: {tree:#?}"
             );
         }
-        // The device the server let back in is named.
-        let named = said(cx).iter().any(|node| node.name.contains("Pixel 9"));
-        assert_eq!(named, !returned.is_empty(), "{why:?}");
     }
-    // "Check the device list" brings the Devices row up the page.
-    set_stop(Some(DeluFailure::ServerWentBack), &root);
-    ws.update(cx, |w: &mut Workspace, cx| {
-        w.sync.native.delu_returned.clear();
-        cx.notify();
-    });
-    draw(cx, &ws, (1100., 820.));
-    // Down until the link is on screen, as a person reading the message is.
-    let below = cx
-        .debug_bounds("delu-see-devices")
-        .expect("the link is drawn")
-        .top()
-        - gpui::px(600.);
-    ws.update(cx, |w: &mut Workspace, cx| {
-        let offset = w.settings_scroll.offset();
-        w.settings_scroll
-            .set_offset(gpui::point(offset.x, offset.y - below));
-        cx.notify();
-    });
-    draw(cx, &ws, (1100., 820.));
-    let devices_top = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            cx.global::<crate::delu_sync::ui::SyncUi>()
-                .devices_row
-                .get()
-        })
-        .expect("the Devices row is drawn")
-        .top()
-    };
-    let before = devices_top(cx);
-    let link = cx
-        .debug_bounds("delu-see-devices")
-        .expect("the link is drawn");
-    cx.simulate_click(link.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (1100., 820.));
-    let after = devices_top(cx);
-    assert!(
-        after < before,
-        "Devices row moved from {before:?} to {after:?}, link at {link:?}"
-    );
 }
 
 /// The format-version raise prompt (mockup-epoch-raise): behind the real
@@ -914,8 +892,8 @@ mod restored_server {
         let (why, stopped, status) = done(&mut app, true);
         assert_eq!(why, Some(DeluFailure::NothingReadable));
         assert!(!stopped, "rounds go on");
-        let sentence = DeluFailure::NothingReadable.sentence("sync.example.com");
-        assert_eq!(status, Status::Failed(sentence));
+        let sentence = "Your server sent something none of your devices made, or that can\u{2019}t be read. Your notes here are unchanged. Check the address, or ask whoever runs the server.";
+        assert_eq!(status, Status::Failed(sentence.to_owned()));
         assert_eq!(crate::delu_sync::prefs::get().delu_line, None, "said once");
         draw(app.cx, &app.ws, (1100., 820.));
         assert!(app.cx.debug_bounds("delu-sync-now").is_some());
@@ -1297,6 +1275,35 @@ mod restored_server {
         assert_all_searched(&app);
     }
 
+    /// "Restore them" brings the files back and syncs: the round after the restore runs.
+    #[gpui::test]
+    fn restore_them_brings_the_files_back_and_syncs(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.write("Other.md", "a note to lose\n");
+        app.sync();
+        app.assert_synced();
+        for name in ["Plan.md", "Other.md"] {
+            std::fs::remove_file(app.root.join(name)).expect("delete");
+        }
+        app.sync();
+        assert!(matches!(
+            app.ws.read_with(app.cx, |w, _| w.dsync_stop()),
+            Some(DeluFailure::MassDeletePaused(2))
+        ));
+        app.ws.update(app.cx, |w, cx| {
+            w.open_settings(crate::settings::Page::Sync, cx)
+        });
+        app.press("delu-mass-restore");
+        for name in ["Plan.md", "Other.md"] {
+            assert!(app.root.join(name).exists(), "{name}");
+        }
+        app.assert_synced();
+        assert_eq!(app.ws.read_with(app.cx, |w, _| w.dsync_stop()), None);
+    }
+
     /// A change the server would not take is never shown as synced.
     #[gpui::test]
     fn a_refused_change_is_not_shown_as_synced(cx: &mut TestAppContext) {
@@ -1305,7 +1312,8 @@ mod restored_server {
         let session = create(&app.http, &app.secrets);
         app.bind(session.vault_id);
         let code = "internal_error";
-        let why = "Your sync server refused the request (internal_error). Your notes are unchanged. Try again later, or ask whoever runs the server.";
+        // The server's own words are for the log.
+        let why = "Something went wrong while syncing, and your notes here are unchanged.";
         app.write("Other.md", "a note to delete\n");
         app.sync();
         app.assert_synced();
@@ -1333,8 +1341,9 @@ mod restored_server {
         app.assert_synced();
         app.write("Other.md", "another note\n");
         app.http.server.lock().unwrap().refuse_manifests = Some((429, "rate_limited"));
-        // The send is refused, then the waiting change is refused again.
-        for _ in 0..2 {
+        // The send is refused, then the waiting change is refused again: a wait that has
+        // outlasted its retry says so, and is still syncing.
+        for round in 1..=2 {
             app.sync();
             assert_eq!(app.status(), Status::Syncing);
             let (failed, progress) = app.ws.read_with(app.cx, |w, _| {
@@ -1343,9 +1352,28 @@ mod restored_server {
                     w.sync.native.delu_progress,
                 )
             });
-            assert_eq!(failed, None);
+            assert_eq!(
+                matches!(failed, Some(DeluFailure::RateLimited { .. })),
+                round == 2,
+                "round {round}: {failed:?}"
+            );
             let progress = progress.expect("a count");
             assert_eq!((progress.done, progress.total), (1, 1));
+            app.ws.update(app.cx, |w, cx| {
+                w.open_settings(crate::settings::Page::Sync, cx)
+            });
+            draw(app.cx, &app.ws, (1100., 820.));
+            assert_eq!(
+                app.cx.debug_bounds("sync-stop-row").is_none(),
+                app.cx.debug_bounds("delu-sync-now").is_some(),
+                "one row or the other"
+            );
+            listen(app.cx, &app.ws, (1100., TALL));
+            let busy = said(app.cx).iter().any(|node| {
+                node.name
+                    == "Your server is busy. Your changes are kept here. Trying again within a minute."
+            });
+            assert_eq!(busy, round == 2, "round {round}");
         }
         app.http.server.lock().unwrap().refuse_manifests = None;
         app.sync();
@@ -1481,7 +1509,10 @@ mod restored_server {
         assert_eq!(stop(&app), Some(DeluFailure::VaultDeleting));
         assert_eq!(
             app.status(),
-            Status::Failed(DeluFailure::VaultDeleting.sentence("sync.example.com"))
+            Status::Failed(
+                "Another device deleted the synced copy. Your notes here are unchanged. If you made a new copy there, join it."
+                    .to_owned()
+            )
         );
         app.http
             .server
@@ -1503,7 +1534,7 @@ mod restored_server {
         app.ws.update(app.cx, |w, cx| {
             w.open_settings(crate::settings::Page::Sync, cx)
         });
-        app.press("delu-gone-off");
+        app.press("delu-stop-off");
         assert_eq!(stop(&app), None);
         assert!(!sign_drawn(&mut app));
     }
@@ -1525,7 +1556,7 @@ mod restored_server {
         app.ws.update(app.cx, |w, cx| {
             w.open_settings(crate::settings::Page::Sync, cx)
         });
-        app.press("delu-removed-off");
+        app.press("delu-stop-off");
         assert_eq!(stop(&app), None);
         assert!(!sign_drawn(&mut app));
     }
@@ -1579,11 +1610,12 @@ mod restored_server {
                     w.open_settings(crate::settings::Page::Sync, cx)
                 });
                 for size in [(1100., 820.), (390., 844.)] {
-                    draw(app.cx, &app.ws, size);
+                    listen(app.cx, &app.ws, (size.0, TALL));
+                    let names: Vec<String> =
+                        said(app.cx).into_iter().map(|node| node.name).collect();
                     assert!(
-                        why == DeluFailure::VaultGone
-                            || app.cx.debug_bounds("sync-stop-row").is_some(),
-                        "{why:?}: no row in Settings"
+                        names.iter().any(|name| name == "Not syncing"),
+                        "{why:?} at {size:?}: no row in Settings: {names:#?}"
                     );
                 }
             }
@@ -1803,7 +1835,7 @@ mod restored_server {
         use delu_sync::client::{ClientError, DeviceIdentity, InviteEnd, VaultSession};
         use delu_sync_server::{CreationGate, VaultState};
         use futures::executor::block_on;
-        use gpui::{Entity, Focusable as _, Role, TestAppContext, Toggled};
+        use gpui::{Entity, Focusable as _, Role, TestAppContext};
 
         use super::{App, create, pair, serial_guard, with_client};
         use crate::app::Workspace;
@@ -2221,13 +2253,20 @@ mod restored_server {
             );
             listen(app.cx, &app.ws, (1100., TALL));
             let tree = said(app.cx);
-            let switch = tree
-                .iter()
-                .find(|node| node.role == Role::Switch && node.name == "Delu Sync")
-                .expect("the switch");
-            assert_eq!(switch.toggled, Some(Toggled::False), "{switch:?}");
+            assert!(
+                !tree
+                    .iter()
+                    .any(|node| node.role == Role::Switch && node.name == "Sync this library"),
+                "nothing here can be on"
+            );
+            assert!(tree.iter().any(|node| node.name == "Get back in"));
             draw(app.cx, &app.ws, (1100., TALL));
-            for button in ["delu-add-again", "delu-lost-recover", "delu-lost-off"] {
+            for button in [
+                "delu-try-again",
+                "delu-add-again",
+                "delu-lost-recover",
+                "delu-stop-off",
+            ] {
                 assert!(app.cx.debug_bounds(button).is_some(), "{button}");
             }
             assert!(app.cx.debug_bounds("delu-sync-now").is_none());
