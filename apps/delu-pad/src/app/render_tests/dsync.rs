@@ -164,7 +164,7 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
             ],
         ),
         (25, &["Use your recovery key", "Cancel", "Start over"]),
-        (10, &["Opening the synced copy\u{2026}", "Cancel"]),
+        (10, &["Checking your recovery key\u{2026}", "Cancel"]),
         (12, &["Remove Pixel 9?", "Cancel", "Remove device"]),
         (
             13,

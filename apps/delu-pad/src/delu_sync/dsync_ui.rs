@@ -18,6 +18,7 @@ use delu_crypt::{PairContext, RecoveryKey, VaultId, device_fingerprint};
 use delu_sync::client::{
     Client, ClientConfig, DeviceIdentity, Recoverable, RecoverableDevice, RemovedDevice,
 };
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
 use super::dsync::{
@@ -223,7 +224,6 @@ enum AfterDelete {
     Failed(DeluFailure),
 }
 
-/// The way back in for a device whose synced copy went: it joins with a code, like any other.
 /// The day the delete this device knows of purges the copy.
 fn delete_day(p: &prefs::SyncPrefs) -> String {
     let at = if p.delu_delete_at > 0 {
@@ -243,7 +243,7 @@ fn grace_from_now() -> i64 {
 
 /// The way round a removal that cannot be made: a new copy, the old one
 /// deleted with the recovery key.
-fn use_key_button(cx: &mut Context<Workspace>) -> AnyElement {
+fn use_key_button(cx: &Context<Workspace>) -> AnyElement {
     crate::settings::button("delu-use-key", "Use recovery key\u{2026}")
         .debug_name("delu-use-key")
         .on_click(cx.listener(|w, _, _, cx| w.dsync_key_start_over_open(cx)))
@@ -251,7 +251,7 @@ fn use_key_button(cx: &mut Context<Workspace>) -> AnyElement {
 }
 
 /// A device the recovery key found: ticked, it stays through Recover.
-fn keep_row(device: &RecoverableDevice, kept: bool, cx: &mut Context<Workspace>) -> AnyElement {
+fn keep_row(device: &RecoverableDevice, kept: bool, cx: &Context<Workspace>) -> AnyElement {
     let name = device
         .name
         .clone()
@@ -310,6 +310,7 @@ fn recovery_page_of(cx: &App) -> [String; 7] {
     )
 }
 
+/// The way back in for a device whose synced copy went: it joins with a code, like any other.
 fn add_again_button(cx: &mut Context<Workspace>) -> AnyElement {
     crate::settings::button("delu-add-again", "Add this device again")
         .debug_name("delu-add-again")
