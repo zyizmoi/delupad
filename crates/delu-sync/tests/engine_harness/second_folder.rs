@@ -404,3 +404,34 @@ fn a_mark_another_device_brought_is_left_alone() {
     p.laptop(&p.s.vault_a).unwrap();
     assert_eq!(read(&p.s.vault_a, &p.names[0]), None, "the delete arrived");
 }
+
+/// Review 3: the original renamed away or unplugged, a copy thinned by hand
+/// afterwards cannot be told from the folder moved. It is opened on purpose,
+/// and the other device keeps every note.
+#[test]
+fn review_a_thinned_copy_whose_original_is_away_deletes_nothing() {
+    let p = paired();
+    let original = &p.s.vault_a;
+    p.laptop(&Placed {
+        inner: original,
+        place: "a",
+        others: &[],
+    })
+    .unwrap();
+    p.phone();
+
+    let copy = copy_of(original);
+    for path in &p.names[..4] {
+        remove(&copy, path);
+    }
+    seed(&copy, &p.names[4], b"an older text\n");
+    // Nothing is at "a" any more.
+    p.laptop(&Placed {
+        inner: &copy,
+        place: "b",
+        others: &[],
+    })
+    .unwrap();
+    p.phone();
+    p.assert_the_phone_lost_nothing();
+}
