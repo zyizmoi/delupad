@@ -3364,19 +3364,29 @@ mod restored_server {
             app: &mut App<'_>,
             holds: &[(String, String)],
         ) -> (String, std::path::PathBuf) {
+            let dir = folder_of(holds);
+            (add_folder(app, &dir), dir)
+        }
+
+        /// A folder on disk with these notes, not yet added.
+        fn folder_of(holds: &[(String, String)]) -> std::path::PathBuf {
             let dir = delu_doc::test_dir::test_dir("delu-folder");
             std::fs::create_dir_all(&dir).expect("dir");
             for (name, text) in holds {
                 std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
             }
-            // By the key the add gives back: the list may spell the path another way.
+            dir
+        }
+
+        /// Adds `dir` to the window and gives its key: the list may spell the path another way.
+        fn add_folder(app: &mut App<'_>, dir: &std::path::Path) -> String {
             let key = app.ws.update_in(app.cx, |w, window, cx| {
-                let key = w.store.add_folder(&dir).expect("added");
+                let key = w.store.add_folder(dir).expect("added");
                 w.folder_added(&key, window, cx);
                 key
             });
             app.cx.run_until_parked();
-            (key, dir)
+            key
         }
 
         /// Checks that `dir` is the folder the window shows, and leaves the sync page open
@@ -3393,15 +3403,20 @@ mod restored_server {
             shown
         }
 
-        /// A second folder with these notes, one of them open.
+        /// A second folder with these notes and one of its own, which is open. A name that
+        /// two folders hold is one id, so opening such a note can show the other folder's.
         fn another_folder(app: &mut App<'_>, holds: &[(String, String)]) -> std::path::PathBuf {
-            let (key, dir) = add_second_folder(app, holds);
+            let own = format!("Own {}", uuid::Uuid::new_v4().simple());
+            let mut holds = holds.to_vec();
+            holds.push((own.clone(), "only here\n".to_owned()));
+            let (key, dir) = add_second_folder(app, &holds);
+            let own = format!("{own}.md");
             app.ws.update_in(app.cx, |w, window, cx| {
                 // The folder's own row has its key too, and opening it shows no other note.
                 let note = w
                     .entries
                     .iter()
-                    .find(|e| e.top == key && e.meta.rel.ends_with(".md"))
+                    .find(|e| e.top == key && e.meta.rel == own)
                     .expect("a note of the second folder is listed")
                     .id
                     .clone();
@@ -3409,6 +3424,47 @@ mod restored_server {
             });
             app.cx.run_until_parked();
             sync_page_over(app, &dir)
+        }
+
+        /// The folder that syncs is the one whose note is on the screen, also when another
+        /// folder has a newer note of the same name.
+        #[gpui::test]
+        fn the_same_name_in_two_folders_syncs_the_note_on_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, _, _, files) = ten_synced(cx);
+            let theirs: Vec<(String, String)> = files
+                .iter()
+                .map(|(name, text)| (name.clone(), format!("elsewhere, {text}")))
+                .collect();
+            let dir = folder_of(&theirs);
+            for (name, _) in &theirs {
+                let name = format!("{name}.md");
+                let first = std::fs::metadata(app.root.join(&name)).expect("first");
+                let later =
+                    first.modified().expect("modified") + std::time::Duration::from_secs(60);
+                std::fs::File::options()
+                    .write(true)
+                    .open(dir.join(&name))
+                    .and_then(|file| file.set_modified(later))
+                    .expect("newer");
+            }
+            add_folder(&mut app, &dir);
+            let (name, shown, root) = app.ws.read_with(app.cx, |w, cx| {
+                let id = w.current.clone().expect("a note is open");
+                let row = w.entries.iter().find(|e| e.id == id).expect("its row");
+                let editor = w.editor.as_ref().expect("an editor").read(cx);
+                (
+                    row.meta.rel.clone(),
+                    editor.core.doc.plain_text(),
+                    w.sync_library_root().expect("a folder is shown"),
+                )
+            });
+            let held = std::fs::read_to_string(root.join(&name)).expect("the note there");
+            assert!(!shown.trim().is_empty());
+            assert!(
+                held.contains(shown.trim()),
+                "on screen: {shown:?}; in the folder that syncs: {held:?}"
+            );
         }
 
         /// With a folder's page on the screen and no note open, that folder is the one that
