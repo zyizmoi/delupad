@@ -1089,7 +1089,7 @@ mod restored_server {
         app.ws.update(app.cx, |w, cx| w.dsync_turn_on_begin(cx));
         app.cx.run_until_parked();
         listen(app.cx, &app.ws, (1100., 820.));
-        let sentence = "3 notes here are also in the synced copy. 2 are the same and stay as they are. 1 differs: the first sync keeps both versions inside the note, and you choose.";
+        let sentence = "3 notes here are also in the synced copy. 2 are the same and stay as they are. 1 differs. The first sync merges it, and keeps both versions where it cannot choose for you.";
         let tree = said(app.cx);
         assert!(tree.iter().any(|node| node.name == sentence), "{tree:#?}");
         let _ = crate::delu_sync::prefs::update(|p| p.delu_consent_pending = 0);
