@@ -1400,7 +1400,7 @@ pub struct Workspace {
     /// Last-frame bounds of the row menu's 下载 submenu.
     pub row_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// 批量操作 mode: the checked docs of 我的文档, in check order.
-    pub batch: Option<Vec<String>>,
+    pub batch: Option<Vec<EntryKey>>,
     /// The top-level folder 批量管理 was entered from (its heading's "…"): only its rows check.
     /// None: every row (a folder page's 批量管理, Shift-click outside any).
     pub batch_top: Option<String>,
@@ -3030,9 +3030,7 @@ impl Workspace {
     fn opening_placeholder(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.opening.as_deref()?;
         let title = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
+            .listed(id)
             .map(|e| e.title.to_string())
             .filter(|t| !t.is_empty())
             .unwrap_or_default();
@@ -3113,6 +3111,7 @@ impl Workspace {
         let Some(previous) = self.current.clone() else {
             return;
         };
+        self.share_left(&previous, cx);
         if self.document_peers(&previous, window, cx).is_empty() {
             if let Some(left) = self.editor.clone() {
                 self.keep_undo(&previous, &left, cx);
@@ -3172,13 +3171,14 @@ impl Workspace {
         if (self.current.as_deref() != Some(id) || namesake) && self.finish_title(cx) {
             self.autosave(cx);
         }
+        let (note, folder) = top
+            .as_deref()
+            .and_then(|top| self.entry_at(&EntryKey::new(top, id)))
+            .or_else(|| self.listed(id))
+            .map(|e| (e.note.clone(), e.meta.folder.is_some()))
+            .unwrap_or_default();
         // A folder with a 正文 opens as that document (#357).
-        if let Some(note) = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.note.clone())
-        {
+        if let Some(note) = note {
             if self.picked.is_some()
                 && let Some(top) = &top
             {
@@ -3186,11 +3186,7 @@ impl Workspace {
             }
             return self.try_open_at(&note, launch_restore, window, cx);
         }
-        if self
-            .entries
-            .iter()
-            .any(|e| e.id == id && e.meta.folder.is_some())
-        {
+        if folder {
             // What is done on its page is done in the folder of the row that was clicked.
             if let Some(top) = &top {
                 self.store.choose(&EntryKey::new(top, id));
@@ -3504,7 +3500,10 @@ impl Workspace {
                 }
                 EditorEvent::Catalogue(pinned) => {
                     if let Some(id) = this.current.clone() {
-                        if let Some(e) = this.entries.edit().iter_mut().find(|e| e.id == id) {
+                        if let Some(e) = this
+                            .row_at(&id)
+                            .and_then(|i| this.entries.edit().get_mut(i))
+                        {
                             e.meta.catalogue_closed = !pinned;
                         }
                         let _ = this.store.set_catalogue(&id, *pinned);
@@ -4582,6 +4581,10 @@ impl Workspace {
 
     /// The listed row of note `id` as this window has it: of two folders' notes under one id, the
     /// one it opened.
+    pub(crate) fn listed(&self, id: &str) -> Option<&Entry> {
+        self.row_at(id).and_then(|i| self.entries.get(i))
+    }
+
     pub(crate) fn row_at(&self, id: &str) -> Option<usize> {
         let top = self.store.top_of(id);
         let named = |e: &Entry| e.id == id;

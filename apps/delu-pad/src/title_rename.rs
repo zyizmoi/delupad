@@ -75,9 +75,9 @@ impl Workspace {
         if let Some(ed) = &self.editor {
             ed.update(cx, |e, cx| e.receive_file_title(title, cx));
         }
-        if let Some(id) = &self.current
-            && self.entries.iter().any(|e| &e.id == id && e.title != title)
-            && let Some(e) = self.entries.edit().iter_mut().find(|e| &e.id == id)
+        if let Some(i) = self.current.as_deref().and_then(|id| self.row_at(id))
+            && self.entries.get(i).is_some_and(|e| e.title != title)
+            && let Some(e) = self.entries.edit().get_mut(i)
         {
             e.title = title.to_string();
         }

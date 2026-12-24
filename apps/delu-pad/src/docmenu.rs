@@ -224,7 +224,10 @@ impl Workspace {
         let Some(id) = self.current.clone() else {
             return;
         };
-        if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
+        if let Some(e) = self
+            .row_at(&id)
+            .and_then(|i| self.entries.edit().get_mut(i))
+        {
             e.meta.width = width;
         }
         if self.store.set_width(&id, width).is_err() {
@@ -891,7 +894,7 @@ impl Workspace {
         let Some(id) = self.current.clone() else {
             return vec![];
         };
-        let entry = self.entries.iter().find(|e| e.id == id);
+        let entry = self.listed(&id);
         let width = entry.map(|e| e.meta.width).unwrap_or_default();
         let preset = self.view_preset();
         let on_top = self.on_top;

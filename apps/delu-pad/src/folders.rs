@@ -120,7 +120,7 @@ impl Workspace {
             self.current
                 .as_ref()
                 .map(|id| self.row_of(id))
-                .and_then(|id| self.entries.iter().find(|e| e.id == id))
+                .and_then(|id| self.listed(&id))
                 .and_then(|e| e.meta.parent.clone())
         } else {
             None
@@ -137,12 +137,7 @@ impl Workspace {
         #[cfg(feature = "perf-hud")]
         gpui::render_counts::set_trigger("folder:open");
         // A folder with a 正文 has no page of its own: it is that document (#357).
-        if let Some(note) = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.note.clone())
-        {
+        if let Some(note) = self.listed(id).and_then(|e| e.note.clone()) {
             return self.try_open(&note, window, cx);
         }
         let target = id.to_string();
@@ -197,7 +192,7 @@ impl Workspace {
         if let Some(meta) = {
             let _s = crate::devtools::span("folder-touch");
             self.store.touch(id)
-        } && let Some(entry) = self.entries.edit().iter_mut().find(|e| e.id == id)
+        } && let Some(entry) = self.row_at(id).and_then(|i| self.entries.edit().get_mut(i))
         {
             entry.meta = meta;
         }
@@ -474,9 +469,7 @@ impl Workspace {
     pub(crate) fn folder_crumbs(&self, id: &str, fold: bool, cx: &mut Context<Self>) -> Div {
         let id = id.to_string();
         let title = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
+            .listed(&id)
             .map(|e| display_title(&e.title))
             .unwrap_or_else(|| tr("文件夹", "Folder").to_string());
         // 我的文档 › … › parent › this folder; a long path folds its middle into "…".
@@ -541,12 +534,7 @@ impl Workspace {
             }))
         };
         // The path starts at its top-level folder, by that folder's name (W5).
-        let root = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.top.clone())
-            .unwrap_or_default();
+        let root = self.listed(&id).map(|e| e.top.clone()).unwrap_or_default();
         // The path starts at its top-level folder (W5).
         let first =
             link("top".into(), self.folder_name(&root), self.top_crumb(&root)).into_any_element();
@@ -836,13 +824,7 @@ impl Workspace {
         let rel = match crate::shared_store::top_of_row(folder) {
             // a top-level folder's own page: its files are at its top level
             Some(_) => String::new(),
-            None => self
-                .entries
-                .iter()
-                .find(|e| e.id == folder)?
-                .meta
-                .rel
-                .clone(),
+            None => self.listed(folder)?.meta.rel.clone(),
         };
         let here: Vec<&delu_doc::not_utf8::NotUtf8File> = self
             .refused

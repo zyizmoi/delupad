@@ -43,6 +43,8 @@ struct Shared {
     chosen: HashMap<(usize, String), String>,
     /// The last such choice of any window, for a window that made none of its own.
     chosen_last: HashMap<String, String>,
+    /// Each folder's library id, by folder key (`SharedStore::library_id_of`).
+    libraries: HashMap<String, String>,
     /// Handles made by `for_window` so far.
     windows: usize,
 }
@@ -197,6 +199,7 @@ impl SharedStore {
                 moved: vec![],
                 chosen: HashMap::new(),
                 chosen_last: HashMap::new(),
+                libraries: HashMap::new(),
                 windows: 0,
             })),
             Arc::new(AtomicBool::new(false)),
@@ -1033,9 +1036,35 @@ impl SharedStore {
         self.on(id, |s| s.may_carry_note_id(id, note))
             .unwrap_or(false)
     }
-    /// Whether entry `id` is in the 回收站 of one of the open top-level folders.
+    /// The library id of top-level folder `key`, read once: it goes with the folder when it is
+    /// moved, and a copy of the folder gets its own.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn trashed(&self, id: &str) -> bool {
+    pub(crate) fn library_id_of(&self, key: &str) -> String {
+        let mut sh = self.0.borrow_mut();
+        if let Some(id) = sh.libraries.get(key) {
+            return id.clone();
+        }
+        let id = sh.tops.store(key).map(|s| s.library_id());
+        let Some(id) = id else {
+            return String::new();
+        };
+        // An empty one is asked for again: the file that names it may still be in the cloud.
+        if !id.is_empty() {
+            sh.libraries.insert(key.to_string(), id.clone());
+        }
+        id
+    }
+    /// Whether a folder with the library id `library` is open.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn has_library(&self, library: &str) -> bool {
+        let sh = self.0.borrow();
+        let mut open = sh.tops.folders.iter().filter_map(|r| r.store.as_ref());
+        open.any(|s| s.library_id() == library)
+    }
+    /// Whether entry `id` is in the 回收站 of the open folder whose library is `library`, or of
+    /// any when that is empty.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn trashed(&self, library: &str, id: &str) -> bool {
         !id.is_empty()
             && self
                 .0
@@ -1044,17 +1073,20 @@ impl SharedStore {
                 .folders
                 .iter_mut()
                 .filter_map(|r| r.store.as_mut())
+                .filter(|s| library.is_empty() || s.library_id() == library)
                 .any(|s| s.trashed(id))
     }
-    /// Whether the 回收站 of any open top-level folder holds the note with note id `note`.
+    /// Whether the 回收站 of the open folder whose library is `library` (of any when that is
+    /// empty) holds the note with note id `note`.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn note_in_trash(&self, note: &str) -> bool {
+    pub(crate) fn note_in_trash(&self, library: &str, note: &str) -> bool {
         self.0
             .borrow()
             .tops
             .folders
             .iter()
             .filter_map(|r| r.store.as_ref())
+            .filter(|s| library.is_empty() || s.library_id() == library)
             .any(|s| s.note_in_trash(note))
     }
     pub fn markdown_load(&self, id: &str) -> Option<crate::store::MarkdownLoad> {

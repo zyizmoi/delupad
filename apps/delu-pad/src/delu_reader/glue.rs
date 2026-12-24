@@ -756,16 +756,15 @@ impl Workspace {
         else {
             return;
         };
-        let Some(id) = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel == path)
-            .map(|e| e.id.clone())
-        else {
+        // The card's own folder first, as with links: another may hold the same path.
+        let home = self.current_entry().map(|e| e.top.clone());
+        let mut named = self.entries.iter().filter(|e| e.meta.rel == path);
+        let first = named.clone().find(|e| Some(&e.top) == home.as_ref());
+        let Some(key) = first.or_else(|| named.next()).map(crate::store::Entry::key) else {
             return;
         };
         self.reader.jump_to = Some(quote.to_owned());
-        self.open(&id, window, cx);
+        self.open_entry(&key, window, cx);
     }
 
     /// After a note opened for a clicked source: scrolls to the block that holds the quote.

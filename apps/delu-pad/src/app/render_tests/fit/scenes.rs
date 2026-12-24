@@ -635,7 +635,7 @@ pub(super) fn menus() -> Vec<Scene> {
             let id = current(ws, cx);
             draw(cx, ws, size);
             on_ws(ws, cx, |w, _, _| {
-                w.batch = Some(vec![id.clone()]);
+                w.batch = Some(vec![w.store.key(&id)]);
                 w.batch_top = None;
                 w.row_menu = Some(row_menu(w.store.key(&id), false, true));
             });

@@ -58,12 +58,7 @@ impl Workspace {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             return;
         };
-        let Some(meta) = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.meta.clone())
-        else {
+        let Some(meta) = self.listed(&id).map(|e| e.meta.clone()) else {
             return;
         };
         let doc = &ed.read(cx).core.doc;
@@ -81,9 +76,7 @@ impl Workspace {
             shown: self.shown_path(&id, crate::local_folders::paths_readable()),
             local: meta.local(),
             place: self
-                .entries
-                .iter()
-                .find(|e| e.id == id)
+                .listed(&id)
                 .map(|e| self.folder_name(&e.top))
                 .unwrap_or_default(),
         };

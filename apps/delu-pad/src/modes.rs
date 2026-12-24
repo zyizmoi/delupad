@@ -326,7 +326,7 @@ impl Workspace {
     pub fn reading(&self) -> bool {
         self.current
             .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
+            .and_then(|id| self.listed(id))
             .is_some_and(|e| e.meta.reading)
     }
 
@@ -349,7 +349,10 @@ impl Workspace {
         if !self.save_before(cx, move |w, window, cx| w.set_mode(reading, window, cx)) {
             return;
         }
-        if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
+        if let Some(e) = self
+            .row_at(&id)
+            .and_then(|i| self.entries.edit().get_mut(i))
+        {
             e.meta.reading = reading;
         }
         let _ = self.store.update_meta(&id, |m| m.reading = reading);
@@ -378,7 +381,10 @@ impl Workspace {
         let Some(id) = self.current.clone() else {
             return;
         };
-        if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
+        if let Some(e) = self
+            .row_at(&id)
+            .and_then(|i| self.entries.edit().get_mut(i))
+        {
             e.meta.info = info;
         }
         let _ = self.store.update_meta(&id, |m| m.info = info);

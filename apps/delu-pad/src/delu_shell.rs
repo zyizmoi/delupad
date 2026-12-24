@@ -1316,9 +1316,7 @@ impl Workspace {
     /// from a note in a folder is never a surprise folder.
     pub(crate) fn new_note_folder(&self) -> Option<String> {
         let parent = self.creation_parent()?;
-        self.entries
-            .iter()
-            .find(|e| e.id == parent)
+        self.listed(&parent)
             .map(|e| crate::settings::display_title(&e.title))
     }
 
@@ -3442,7 +3440,7 @@ impl Workspace {
 
     /// The file of note `id` when it was opened where it is, outside every library.
     fn outside_file(&self, id: &str) -> Option<&std::path::Path> {
-        let entry = self.entries.iter().find(|e| e.id == id)?;
+        let entry = self.listed(id)?;
         entry.meta.path.as_deref().map(std::path::Path::new)
     }
 

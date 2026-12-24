@@ -1382,17 +1382,10 @@ impl Workspace {
         if self.batch.is_none() {
             return self.open_entry(key, window, cx);
         }
-        self.card_click(key.id(), window, cx);
-    }
-
-    pub(crate) fn card_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.batch.is_none() {
-            return self.open(id, window, cx);
-        }
-        if !self.in_batch_scope(id) {
+        if !self.in_batch_scope(key) {
             return;
         }
-        if !self.toggle_check(id) {
+        if !self.toggle_check(key) {
             self.show_toast_kind(
                 crate::ui::ToastKind::Error,
                 &crate::localized_format!(
@@ -1409,8 +1402,9 @@ impl Workspace {
     /// The row's / card's checkbox while 批量管理 is on.
     pub(crate) fn card_check(&self, e: &Entry) -> Option<crate::design::Checkbox> {
         use crate::sidebar::{BATCH_LIMIT, Check, checkbox};
-        let sel = self.batch.as_ref().filter(|_| self.in_batch_scope(&e.id))?;
-        let on = sel.contains(&e.id);
+        let key = e.key();
+        let sel = self.batch.as_ref().filter(|_| self.in_batch_scope(&key))?;
+        let on = sel.contains(&key);
         Some(checkbox(
             if on { Check::On } else { Check::Off },
             !on && sel.len() >= BATCH_LIMIT,
@@ -1492,7 +1486,7 @@ impl Workspace {
         if self.folder_page.sort != PageSort::Visited {
             return;
         }
-        if let Some(e) = self.entries.iter().find(|e| e.id == id) {
+        if let Some(e) = self.listed(id) {
             hold(e)
         }
     }

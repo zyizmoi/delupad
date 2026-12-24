@@ -396,7 +396,7 @@ fn a_checked_row_deletes_its_own_folders_note(cx: &mut TestAppContext) {
     let b = row(&ws, cx, 1, "Note 00.md");
     click(&ws, cx, &a);
     ws.update_in(cx, |w, window, cx| {
-        w.batch = Some(vec![b.id().to_string()]);
+        w.batch = Some(vec![b.clone()]);
         w.batch_top = Some(b.folder().to_string());
         w.ask_batch_delete(cx);
         w.confirm_ok(window, cx);

@@ -236,47 +236,43 @@ impl Workspace {
     /// Check or uncheck a 我的文档 row (entering 批量操作 if needed); false
     /// when the 50-page limit blocks it.
     /// A row 批量管理 can check: not a heading, and in the top-level folder it was entered from.
-    pub(crate) fn in_batch_scope(&self, id: &str) -> bool {
-        if crate::shared_store::top_of_row(id).is_some() {
+    pub(crate) fn in_batch_scope(&self, row: &EntryKey) -> bool {
+        if crate::shared_store::top_of_row(row.id()).is_some() {
             return false;
         }
         if self.batch.is_none() {
             return true;
         }
-        self.batch_top
-            .as_ref()
-            .is_none_or(|k| self.entries.iter().any(|e| e.id == id && &e.top == k))
+        self.batch_top.as_ref().is_none_or(|k| row.folder() == k)
     }
 
-    pub(crate) fn toggle_check(&mut self, id: &str) -> bool {
-        if crate::shared_store::top_of_row(id).is_some() {
+    pub(crate) fn toggle_check(&mut self, row: &EntryKey) -> bool {
+        if crate::shared_store::top_of_row(row.id()).is_some() {
             return false;
         }
         if self.batch.is_none() {
             self.batch_top = None;
         }
         let sel = self.batch.get_or_insert_with(Vec::new);
-        if let Some(i) = sel.iter().position(|x| x == id) {
+        if let Some(i) = sel.iter().position(|x| x == row) {
             sel.remove(i);
         } else if sel.len() < BATCH_LIMIT {
-            sel.push(id.to_string());
+            sel.push(row.clone());
         } else {
             return false;
         }
         true
     }
 
-    /// The checked rows, in list order: of the folder 批量管理 was entered from, never a
-    /// namesake's in another.
+    /// The checked rows, in list order, of the folder 批量管理 was entered from.
     fn checked(&self) -> Vec<EntryKey> {
         let Some(sel) = &self.batch else {
             return vec![];
         };
         self.entries
             .iter()
-            .filter(|e| sel.contains(&e.id))
-            .filter(|e| self.batch_top.as_ref().is_none_or(|k| &e.top == k))
             .map(Entry::key)
+            .filter(|k| sel.contains(k) && self.in_batch_scope(k))
             .collect()
     }
 
