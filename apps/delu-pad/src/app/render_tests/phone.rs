@@ -4891,6 +4891,20 @@ fn phone_a_reply_has_its_bar_and_the_keys_act_on_the_reply(cx: &mut TestAppConte
         sheet.bottom() <= bar.top() + px(1.),
         "the sheet stands on the bar: {sheet:?} {bar:?}"
     );
+    // and its shadow does not fall on it: the bar is painted after the sheet
+    let done = cx.debug_bounds("tb-done").expect("with Done");
+    let painted = cx.update(|window, cx| {
+        window.debug_record_paint();
+        window.draw(cx).clear(cx);
+        window.debug_paint_records().to_vec()
+    });
+    let at = |b: gpui::Bounds<gpui::Pixels>| painted.iter().position(|r| r.bounds == b);
+    assert!(
+        at(sheet).is_some() && at(done) > at(sheet),
+        "Done {:?} is painted after the sheet {:?}",
+        at(done),
+        at(sheet)
+    );
     cx.simulate_input("seats matter");
     cx.run_until_parked();
     let reply = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {

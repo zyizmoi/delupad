@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, EntityId, Focusable, InteractiveElement,
     IntoElement, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Point, Render, StatefulInteractiveElement, Styled, Subscription,
-    TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, div, point, px,
+    TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, deferred, div, point, px,
 };
 
 use super::selection::{self, BarItem, BarSlot, BarTight};
@@ -1366,21 +1366,24 @@ impl Render for TouchLayer {
                 None => vec![ToolKey::Undo],
             };
             let safe = super::insets::safe();
-            root = root.child(
-                div()
-                    .absolute()
-                    .left(content.left())
-                    .w(content.size.width)
-                    .top(px(toolbar::top_for(bottom_y)))
-                    .child(toolbar::toolbar(
-                        mode,
-                        f32::from(content.size.width) - safe.left - safe.right,
-                        &dim,
-                        check,
-                        press,
-                        self.kb_toolbar_scroll.clone(),
-                    )),
-            );
+            let bar = div()
+                .absolute()
+                .left(content.left())
+                .w(content.size.width)
+                .top(px(toolbar::top_for(bottom_y)))
+                .child(toolbar::toolbar(
+                    mode,
+                    f32::from(content.size.width) - safe.left - safe.right,
+                    &dim,
+                    check,
+                    press,
+                    self.kb_toolbar_scroll.clone(),
+                ));
+            root = match mode {
+                // over the reply's sheet, which is drawn above this layer and would shade it
+                ToolbarMode::Reduced => root.child(deferred(bar).with_priority(6)),
+                ToolbarMode::Full => root.child(bar),
+            };
         }
         root
     }
