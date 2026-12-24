@@ -58,8 +58,7 @@ struct RowsKey {
 pub(crate) struct SidebarModel {
     stats: Option<StatsKey>,
     rows_key: Option<RowsKey>,
-    /// Notes in the library (the footer's count).
-    /// Notes per library (`Entry::top`).
+    /// Notes per library (`Entry::top`), for the footer's count.
     files: HashMap<String, usize>,
     /// Documents under each folder, by folder id.
     pub counts: Rc<HashMap<String, usize>>,
