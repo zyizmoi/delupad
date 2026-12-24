@@ -565,7 +565,8 @@ impl Entry {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EntryKey {
-    folder: String,
+    /// Shared: a key is copied into every row set and history entry.
+    folder: std::sync::Arc<str>,
     id: String,
 }
 
@@ -574,7 +575,7 @@ impl EntryKey {
     #[must_use]
     pub fn new(folder: &str, id: &str) -> Self {
         Self {
-            folder: folder.to_string(),
+            folder: folder.into(),
             id: id.to_string(),
         }
     }

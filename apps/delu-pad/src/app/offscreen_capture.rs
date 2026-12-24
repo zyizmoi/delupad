@@ -861,8 +861,10 @@ fn note_page_offscreen() {
 /// Delu Sync native-frame captures for side-by-side mockup comparisons
 /// (review M4: evidence from the real native screens, not the web preview).
 /// macOS only, inert unless `DSYNC_SHOT` names a PNG. Env: `DSYNC_SCREEN`
-/// (off, on, git-warning, removed, went-back,
-/// went-back-removed, unknown-device, server-full, mass-paused, vault-gone,
+/// (off, on, turned-off, paused, git-warning, removed, went-back,
+/// went-back-removed, unknown-device, server-full, mass-paused, vault-gone, lost,
+/// unchecked, new-signer, unreachable and busy (what the last round ran into), unfinished (a
+/// new copy), deleting,
 /// sign and sign-library (the "Not syncing" sign on a note, and on a phone's
 /// library), server,
 /// server-password, sends, recovery (the three steps of set-up),
@@ -983,7 +985,7 @@ fn dsync_offscreen() {
                 | "recover-pasted-shown"
                 | "recover-by-hand"
         );
-    let on = !unbound && screen != "vault-gone";
+    let on = !unbound && !matches!(screen.as_str(), "vault-gone" | "turned-off");
     // What waits for the person, as a round would have saved it.
     let stop = {
         use crate::delu_sync::dsync::{DeluFailure, DeluStop};
@@ -992,6 +994,9 @@ fn dsync_offscreen() {
             "mass-paused" => Some(DeluFailure::MassDeletePaused(12)),
             "went-back" | "went-back-removed" => Some(DeluFailure::ServerWentBack),
             "unknown-device" => Some(DeluFailure::UnknownDevice),
+            "lost" => Some(DeluFailure::KeyLost),
+            "unchecked" => Some(DeluFailure::UncheckedKey),
+            "new-signer" => Some(DeluFailure::NewSigner),
             "server-full" | "sign" | "sign-library" => Some(DeluFailure::ServerFull),
             "vault-gone" => Some(DeluFailure::VaultGone),
             _ => None,
@@ -1023,9 +1028,14 @@ fn dsync_offscreen() {
             p.delu_vault_origin = "https://sync.example.com".into();
         }
         p.delu_last_sync_secs = crate::time::now_ms() / 1000 - 180;
-        p.delu_paused = false;
+        p.delu_paused = screen == "paused";
         p.delu_keep_both = false;
-        p.delu_deleting = screen == "delete";
+        p.delu_deleting = screen == "deleting";
+        p.delu_starting_over = if screen == "unfinished" {
+            "7K2Q4M9X8T3A6BPDK5R92W7C9H".into()
+        } else {
+            String::new()
+        };
         p.delu_server_own = if setting_up {
             "https://sync.example.com".into()
         } else {
@@ -1061,6 +1071,17 @@ fn dsync_offscreen() {
             cx.run_until_parked();
         }
     }
+    // What the last round ran into, which is not saved.
+    ws.update(&mut cx, |w, _| {
+        use crate::delu_sync::dsync::DeluFailure;
+        w.sync.native.delu_failed = match screen.as_str() {
+            "unreachable" => Some(DeluFailure::Unreachable),
+            "busy" => Some(DeluFailure::RateLimited {
+                retry_after_secs: None,
+            }),
+            _ => None,
+        };
+    });
     ws.update(&mut cx, |w, cx| {
         match screen.as_str() {
             "sign" => {}
@@ -1108,6 +1129,17 @@ fn dsync_offscreen() {
             | "unknown-device"
             | "server-full"
             | "vault-gone"
+            | "turned-off"
+            | "paused"
+            | "lost"
+            | "unchecked"
+            | "new-signer"
+            | "unreachable"
+            | "busy"
+            | "unfinished"
+            | "deleting"
+            | "remove"
+            | "delete"
     ) {
         ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, 17));
         cx.run_until_parked();

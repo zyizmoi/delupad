@@ -573,25 +573,54 @@ fn back_and_forward_return_to_the_right_one_of_two(cx: &mut TestAppContext) {
     assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
 }
 
-/// A restart opens the note that was read last, not the first one of its id.
-#[gpui::test]
-fn a_restart_opens_the_one_read_last(cx: &mut TestAppContext) {
-    let (ws, cx, dirs) = two_folders(cx, |_| {});
-    let b = row(&ws, cx, 1, "Note 00.md");
-    click(&ws, cx, &b);
+/// Reads only the note of folder `read` (0: "a", 1: "b"), quits and launches again: what is
+/// on screen then.
+fn restarted_after_reading(cx: &mut TestAppContext, read: usize) -> String {
+    // The first launch opens no note, so the one clicked is the only one with a time on it.
+    let start_on_folders = |start_folder| {
+        let mut prefs = crate::settings::prefs();
+        prefs.start_folder = start_folder;
+        crate::settings::set_prefs_for_test(prefs);
+    };
+    let (ws, cx, _) = two_folders(cx, |_| start_on_folders(true));
+    let rows = [0, 1].map(|folder| row(&ws, cx, folder, "Note 00.md"));
+    click(&ws, cx, &rows[read]);
     save(&ws, cx);
 
+    // Quit writes when the note was read, and the next launch opens the folders under the
+    // same keys.
+    let folders = ws.update(cx, |w, cx| {
+        assert!(w.flush_view_state(cx), "written");
+        rows.each_ref()
+            .map(|key| delu_doc::top_folders::TopFolderEntry {
+                key: key.folder().to_owned(),
+                path: w.store.top_path(key.folder()).expect("open"),
+                bookmark: None,
+                added: 0,
+            })
+    });
+    start_on_folders(false);
     cx.update(|_, cx| {
-        let store = SharedStore::with_top_folders(delu_doc::top_folders::TopFolders::transient());
-        for dir in &dirs {
-            store.add_folder(dir).expect("added");
-        }
-        cx.set_global(store);
+        let tops = delu_doc::top_folders::TopFolders::open(folders.into(), true);
+        cx.set_global(SharedStore::with_top_folders(tops));
     });
     let (ws, cx) = cx.add_window_view(Workspace::new);
     cx.run_until_parked();
     draw(cx, &ws, DESK);
-    assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
+    shown(&ws, cx)
+}
+
+/// A restart opens the note that was read last, in whichever of the two folders it is.
+#[gpui::test]
+fn a_restart_opens_the_one_read_last(cx: &mut TestAppContext) {
+    let shown = restarted_after_reading(cx, 1);
+    assert!(shown.contains("from b"), "{shown}");
+}
+
+#[gpui::test]
+fn a_restart_opens_the_first_folders_note_when_that_was_read(cx: &mut TestAppContext) {
+    let shown = restarted_after_reading(cx, 0);
+    assert!(shown.contains("from a"), "{shown}");
 }
 
 /// Two subfolders of one name each unfold alone, and each page shows its own notes.
