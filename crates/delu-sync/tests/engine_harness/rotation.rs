@@ -428,7 +428,7 @@ fn what_is_written_after_a_removal_opens_with_no_key_the_removed_device_has() {
     // Nor is it given the new key: the record holds no wrap for it.
     let record = {
         let server = w.h.server.lock().unwrap();
-        server.store.key_records(&w.vault_id, 0)[0].1.clone()
+        server.store.key_records(&w.vault_id, 0, 1)[0].1.clone()
     };
     let refused = KeyRecord::parse(&record).expect("record").open(
         w.vault_id,

@@ -233,7 +233,7 @@ impl BlobState {
         }
     }
 }
-/// Rate-limit classes with per-vault fixed windows (§7.5).
+/// Rate-limit classes, each with a fixed window per device (§7.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RateClass {
@@ -243,10 +243,13 @@ pub enum RateClass {
     GetBlob,
     /// Bytes read by blob GETs (1 GiB/min).
     GetBytes,
-    /// Change-feed polls (60/min).
+    /// Change-feed polls (600/min).
     Changes,
     /// Pairing-session creation (10/min hosted default).
     Pairing,
+    /// Calls that change who is in, or delete the library or take that back
+    /// (30/min).
+    Admin,
 }
 
 /// Persistence operations the handler needs, and nothing else.
@@ -299,8 +302,8 @@ pub trait Store {
     /// The current key epoch: 1, plus one for every key record.
     fn epoch(&self, vault_id: &VaultId) -> u16;
     /// The key records that start epochs after `since`, oldest first, as
-    /// `(epoch, bytes)`.
-    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)>;
+    /// `(epoch, bytes)`, and no more than `limit` of them.
+    fn key_records(&self, vault_id: &VaultId, since: u16, limit: usize) -> Vec<(u16, Vec<u8>)>;
     /// Stores the record that starts `epoch`, the one after the current.
     ///
     /// # Errors
@@ -398,6 +401,8 @@ pub trait Store {
     fn update_pairing(&mut self, record: PairingRecord) -> Result<(), StoreError>;
     /// Deletes a pairing session (expiry, or after the wrap is collected).
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId);
+    /// Deletes the pairing sessions still open: not approved, and not ended.
+    fn close_open_pairings(&mut self, vault_id: &VaultId);
     /// Deletes this vault's pairing sessions whose expiry has passed
     /// (`now_ms > expires_at_ms`, the same boundary the handler's
     /// live-session check uses), including their poll counters.
@@ -448,12 +453,13 @@ pub trait Store {
         now_ms: i64,
     );
 
-    /// Counts `cost` (one hit, or a number of bytes) in the current fixed
-    /// window for `class`; returns false (and does not count further) when
+    /// Counts `cost` (one hit, or a number of bytes) in `device`'s current
+    /// fixed window for `class`; returns false (and does not count further) when
     /// `limit` is already reached. The last cost allowed may pass it.
     fn rate_allow(
         &mut self,
         vault_id: &VaultId,
+        device: &[u8; 16],
         class: RateClass,
         now_ms: i64,
         cost: u32,
@@ -491,7 +497,7 @@ pub struct MemoryStore {
     pairings: HashMap<(VaultId, PairingId), PairingRecord>,
     used_challenges: HashMap<(VaultId, [u8; 32]), i64>,
     replay: ReplayLog,
-    rate: HashMap<(VaultId, RateClass, i64), u32>,
+    rate: HashMap<(VaultId, [u8; 16], RateClass, i64), u32>,
     /// The root each device holds back.
     roots: HashMap<(VaultId, [u8; 16]), BlobId>,
     pairing_polls: HashMap<(VaultId, PairingId, i64), u32>,
@@ -566,7 +572,7 @@ impl Store for MemoryStore {
         self.pairings.retain(|(v, _), _| v != vault_id);
         self.used_challenges.retain(|(v, _), _| v != vault_id);
         self.replay.retain(|(v, _), _| v != vault_id);
-        self.rate.retain(|(v, _, _), _| v != vault_id);
+        self.rate.retain(|(v, _, _, _), _| v != vault_id);
         self.roots.retain(|(v, _), _| v != vault_id);
         self.pairing_polls.retain(|(v, _, _), _| v != vault_id);
     }
@@ -620,13 +626,14 @@ impl Store for MemoryStore {
         u16::try_from(records).map_or(u16::MAX, |n| n.saturating_add(1))
     }
 
-    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)> {
+    fn key_records(&self, vault_id: &VaultId, since: u16, limit: usize) -> Vec<(u16, Vec<u8>)> {
         let Some(records) = self.key_records.get(vault_id) else {
             return Vec::new();
         };
         (2u16..)
             .zip(records)
             .filter(|(epoch, _)| *epoch > since)
+            .take(limit)
             .map(|(epoch, record)| (epoch, record.clone()))
             .collect()
     }
@@ -838,6 +845,15 @@ impl Store for MemoryStore {
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId) {
         self.pairings.remove(&(*vault_id, *pairing_id));
     }
+    fn close_open_pairings(&mut self, vault_id: &VaultId) {
+        self.pairings.retain(|(v, _), record| {
+            v != vault_id
+                || !matches!(
+                    record.state,
+                    PairingState::Open | PairingState::PakeStarted | PairingState::Joined
+                )
+        });
+    }
     fn prune_expired_pairings(&mut self, vault_id: &VaultId, now_ms: i64) -> usize {
         let mut removed: Vec<PairingId> = Vec::new();
         self.pairings.retain(|(v, p), record| {
@@ -928,6 +944,7 @@ impl Store for MemoryStore {
     fn rate_allow(
         &mut self,
         vault_id: &VaultId,
+        device: &[u8; 16],
         class: RateClass,
         now_ms: i64,
         cost: u32,
@@ -935,11 +952,11 @@ impl Store for MemoryStore {
     ) -> bool {
         let bucket = now_ms.div_euclid(MINUTE_MS);
         // Keep the map bounded by the live windows plus the previous one.
-        self.rate.retain(|(_, _, b), _| *b + 1 >= bucket);
+        self.rate.retain(|(_, _, _, b), _| *b + 1 >= bucket);
         if limit == 0 {
             return false;
         }
-        let key = (*vault_id, class, bucket);
+        let key = (*vault_id, *device, class, bucket);
         let count = self.rate.entry(key).or_insert(0);
         if *count >= limit {
             return false;
@@ -1137,10 +1154,12 @@ mod tests {
     fn rate_windows_roll() {
         let mut store = MemoryStore::new();
         let vid = VaultId::from_bytes([1; 16]);
-        assert!(store.rate_allow(&vid, RateClass::Put, 0, 1, 2));
-        assert!(store.rate_allow(&vid, RateClass::Put, 1_000, 1, 2));
-        assert!(!store.rate_allow(&vid, RateClass::Put, 2_000, 1, 2));
-        assert!(store.rate_allow(&vid, RateClass::Put, 60_000, 1, 2));
+        assert!(store.rate_allow(&vid, &[1; 16], RateClass::Put, 0, 1, 2));
+        assert!(store.rate_allow(&vid, &[1; 16], RateClass::Put, 1_000, 1, 2));
+        assert!(!store.rate_allow(&vid, &[1; 16], RateClass::Put, 2_000, 1, 2));
+        // Another device has its own count in the same minute.
+        assert!(store.rate_allow(&vid, &[2; 16], RateClass::Put, 2_000, 1, 2));
+        assert!(store.rate_allow(&vid, &[1; 16], RateClass::Put, 60_000, 1, 2));
         // Per-pairing poll budgets are independent of the vault's (N1).
         let pairing = PairingId::from_bytes([3; 16]);
         assert!(store.pairing_poll_allow(&vid, &pairing, 0, 1));

@@ -86,7 +86,7 @@ impl World {
                     .expect("removed");
             }
         }
-        for (epoch, record) in real.key_records(&vault, shown.epoch(&vault)) {
+        for (epoch, record) in real.key_records(&vault, shown.epoch(&vault), usize::MAX) {
             shown.add_key_record(&vault, epoch, record).expect("record");
         }
         for row in real.changes(&vault, 0, 10_000).0 {

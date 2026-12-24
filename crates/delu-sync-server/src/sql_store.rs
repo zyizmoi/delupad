@@ -189,8 +189,8 @@ pub trait BlobFiles {
 /// most that much, which the protocol records honestly (§7.5).
 #[derive(Clone, Default)]
 pub struct SharedCounters {
-    /// `(class, minute bucket) -> count`.
-    pub rate: Arc<Mutex<HashMap<(RateClass, i64), u32>>>,
+    /// The count in each window.
+    pub rate: Arc<Mutex<HashMap<RateWindow, u32>>>,
     /// `(pairing id, minute bucket) -> count`.
     pub pairing_polls: Arc<Mutex<HashMap<(PairingId, i64), u32>>>,
     loaded: Arc<Mutex<std::collections::HashSet<String>>>,
@@ -203,6 +203,9 @@ impl SharedCounters {
         Self::default()
     }
 }
+
+/// One device's fixed window for one class: `(device, class, minute bucket)`.
+pub type RateWindow = ([u8; 16], RateClass, i64);
 
 /// [`Store`] over any [`SqlExec`].
 pub struct SqlStore<E: SqlExec> {
@@ -313,6 +316,11 @@ impl<E: SqlExec> SqlStore<E> {
         if before >= threshold && (before - threshold) / step == (count - threshold) / step {
             return;
         }
+        // A count of a minute that has passed is never read again.
+        let _ = self.run(
+            "DELETE FROM rate_persist WHERE bucket < ?",
+            vec![int(bucket)],
+        );
         let _ = self.run(
             "INSERT INTO rate_persist (counter_key, bucket, count) VALUES (?, ?, ?) \
              ON CONFLICT(counter_key) DO UPDATE SET bucket = excluded.bucket, count = excluded.count",
@@ -720,13 +728,18 @@ impl<E: SqlExec> Store for SqlStore<E> {
         .unwrap_or(1)
     }
 
-    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)> {
+    fn key_records(&self, vault_id: &VaultId, since: u16, limit: usize) -> Vec<(u16, Vec<u8>)> {
         if !self.schema_ready.get() {
             return Vec::new();
         }
         self.run(
-            "SELECT epoch, record FROM key_records WHERE vault_id = ? AND epoch > ? ORDER BY epoch",
-            vec![text(&vault_id.to_string()), int(i64::from(since))],
+            "SELECT epoch, record FROM key_records WHERE vault_id = ? AND epoch > ? \
+             ORDER BY epoch LIMIT ?",
+            vec![
+                text(&vault_id.to_string()),
+                int(i64::from(since)),
+                int(i64::try_from(limit).unwrap_or(i64::MAX)),
+            ],
         )
         .unwrap_or_default()
         .iter()
@@ -1064,6 +1077,25 @@ impl<E: SqlExec> Store for SqlStore<E> {
         self.write_pairing(&record)
     }
 
+    fn close_open_pairings(&mut self, vault_id: &VaultId) {
+        if !self.schema_ready.get() {
+            return;
+        }
+        let rows = self
+            .run(
+                "SELECT pairing_id FROM pairings WHERE vault_id = ? \
+                 AND state IN ('open', 'pake_started', 'joined')",
+                vec![text(&vault_id.to_string())],
+            )
+            .unwrap_or_default();
+        for id in rows
+            .iter()
+            .filter_map(|row| as_text(row.first()?)?.parse().ok())
+        {
+            self.delete_pairing(vault_id, &id);
+        }
+    }
+
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId) {
         if self.schema_ready.get() {
             let _ = self.run(
@@ -1238,28 +1270,32 @@ impl<E: SqlExec> Store for SqlStore<E> {
     fn rate_allow(
         &mut self,
         vault_id: &VaultId,
+        device: &[u8; 16],
         class: RateClass,
         now_ms: i64,
         cost: u32,
         limit: u32,
     ) -> bool {
+        // One database holds one vault.
         let _ = vault_id;
         if limit == 0 {
             return false;
         }
         let bucket = now_ms.div_euclid(MINUTE_MS);
-        let key = match class {
+        let name = match class {
             RateClass::Put => "put",
             RateClass::GetBlob => "get_blob",
             RateClass::GetBytes => "get_bytes",
             RateClass::Changes => "changes",
             RateClass::Pairing => "pairing",
+            RateClass::Admin => "admin",
         };
-        let stored = self.stored_count(key, bucket);
+        let key = format!("{name}:{:032x}", u128::from_be_bytes(*device));
+        let stored = self.stored_count(&key, bucket);
         let (before, current) = {
             let mut rate = lock(&self.counters.rate);
-            rate.retain(|(_, b), _| *b + 1 >= bucket);
-            let count = rate.entry((class, bucket)).or_insert(0);
+            rate.retain(|(_, _, b), _| *b + 1 >= bucket);
+            let count = rate.entry((*device, class, bucket)).or_insert(0);
             *count = (*count).max(stored);
             if *count >= limit {
                 return false;
@@ -1268,7 +1304,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             *count = count.saturating_add(cost);
             (before, *count)
         };
-        self.persist_count(key, bucket, before, current, limit);
+        self.persist_count(&key, bucket, before, current, limit);
         true
     }
 }

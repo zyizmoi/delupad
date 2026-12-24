@@ -13,7 +13,7 @@ const REMOVED_AT: usize = 1 + 2 + 32 + 32 + 75 + 203 + 1 + 2;
 impl World {
     pub(super) fn server_records(&self) -> Vec<Vec<u8>> {
         let server = self.h.server.lock().unwrap();
-        let records = server.store.key_records(&self.vault_id, 0);
+        let records = server.store.key_records(&self.vault_id, 0, usize::MAX);
         records.into_iter().map(|(_, bytes)| bytes).collect()
     }
 
