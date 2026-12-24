@@ -105,7 +105,7 @@ fn frontmatter_close_end(text: &str) -> Option<usize> {
 
 /// Whether `pair` (found in `text`) is a frontmatter property pair (§3.6):
 /// no divider, and the pair sits directly after the frontmatter closing
-/// fence (only blank lines between). A dividerless pair anywhere else is
+/// fence (only blank lines and other property pairs between). A dividerless pair anywhere else is
 /// malformed (its divider was deleted): never a property pair.
 pub fn is_property_pair(text: &str, pair: &ClashConflict) -> bool {
     if !pair.second.is_empty() || pair.first.is_empty() {
@@ -114,16 +114,7 @@ pub fn is_property_pair(text: &str, pair: &ClashConflict) -> bool {
     let Some(range_text) = text.get(pair.range.clone()) else {
         return false;
     };
-    if range_text.contains(CLASH_ALSO) {
-        return false;
-    }
-    let Some(fence_end) = frontmatter_close_end(text) else {
-        return false;
-    };
-    fence_end <= pair.range.start
-        && text
-            .get(fence_end..pair.range.start)
-            .is_some_and(|gap| gap.chars().all(|c| matches!(c, '\r' | '\n' | ' ' | '\t')))
+    !range_text.contains(CLASH_ALSO) && in_property_place(text, pair.range.start)
 }
 
 /// The head entry line for `key` inside `head` (the frontmatter block before
@@ -226,34 +217,16 @@ fn is_list_marker_prefix(prefix: &str) -> bool {
 /// range text (code excluded, like `find_clashes`): 1 is well-formed, 0 is
 /// a deleted divider and 2+ is a lone divider that joined the pair.
 fn own_level_also_count(range_text: &str) -> usize {
-    let exclusions = code_exclusions(range_text);
     let mut depth = 0usize;
     let mut count = 0usize;
-    let mut from = 0;
-    while let Some(rel) = range_text.get(from..).and_then(|r| r.find("<!--")) {
-        let at = from + rel;
-        if let Some(excluded) = exclusions.iter().find(|r| at >= r.start && at < r.end) {
-            from = excluded.end;
-            continue;
-        }
-        let Some(token) = [CLASH_OPEN, CLASH_ALSO, CLASH_CLOSE]
-            .iter()
-            .find(|tok| range_text.get(at..).is_some_and(|r| r.starts_with(**tok)))
-            .copied()
-        else {
-            from = at + 4;
-            continue;
-        };
+    for (_, token) in marks(range_text) {
         if token == CLASH_OPEN {
             depth += 1;
         } else if token == CLASH_ALSO {
-            if depth == 1 {
-                count += 1;
-            }
+            count += usize::from(depth == 1);
         } else {
             depth = depth.saturating_sub(1);
         }
-        from = at + token.len();
     }
     count
 }
@@ -501,23 +474,35 @@ pub fn resolve_conflict(text: &str, conflict: &CalloutConflict, keep: Keep) -> S
     out
 }
 
+/// The fence character and length a line starts with, if it is a code fence.
+fn fence_run(line: &str) -> Option<(u8, usize)> {
+    let b = line.trim_start_matches([' ', '\t']).as_bytes();
+    let first = *b.first().filter(|&&c| c == b'`' || c == b'~')?;
+    let n = b.iter().take_while(|&&c| c == first).count();
+    (n >= 3).then_some((first, n))
+}
+
+/// The line that would close a code fence `text` leaves open.
+pub(crate) fn open_fence(text: &str) -> Option<String> {
+    let mut fence: Option<(u8, usize)> = None;
+    for line in text.lines() {
+        match (fence, fence_run(line)) {
+            (None, run) => fence = run,
+            (Some((mark, len)), Some((m, l))) if m == mark && l >= len => fence = None,
+            _ => {}
+        }
+    }
+    fence.map(|(mark, len)| std::iter::repeat_n(char::from(mark), len).collect())
+}
+
 /// Byte ranges of code in `text` (fenced blocks and inline code spans):
 /// clash tokens inside code are documentation, not pairs (round-1 review L5).
 fn code_exclusions(text: &str) -> Vec<Range<usize>> {
-    fn fence_run(trimmed: &str) -> Option<(u8, usize)> {
-        let b = trimmed.as_bytes();
-        if b.len() < 3 || (b[0] != b'`' && b[0] != b'~') {
-            return None;
-        }
-        let n = b.iter().take_while(|&&c| c == b[0]).count();
-        (n >= 3).then_some((b[0], n))
-    }
     let mut ranges: Vec<Range<usize>> = Vec::new();
     let mut fence: Option<(u8, usize, usize)> = None;
     let mut at = 0usize;
     for line in text.split_inclusive('\n') {
-        let body = line.trim_end_matches(['\r', '\n']);
-        let run = fence_run(body.trim_start_matches([' ', '\t']));
+        let run = fence_run(line.trim_end_matches(['\r', '\n']));
         match fence {
             None => {
                 if let Some((m, l)) = run {
@@ -548,7 +533,9 @@ fn code_exclusions(text: &str) -> Vec<Range<usize>> {
     if cur < text.len() {
         gaps.push(cur..text.len());
     }
-    for gap in gaps {
+    // A code span stays inside its block, so a lone backtick in one paragraph
+    // must not pair with one further down and hide the marks between them.
+    for gap in gaps.into_iter().flat_map(|g| blocks_in(text, g)) {
         let seg = text.get(gap.clone()).unwrap_or_default();
         let bytes = seg.as_bytes();
         let mut pos = 0;
@@ -592,6 +579,182 @@ fn code_exclusions(text: &str) -> Vec<Range<usize>> {
     ranges
 }
 
+/// `range` cut where a new block must start: after a blank line, and before a
+/// line that opens an HTML comment (it interrupts a paragraph).
+fn blocks_in(text: &str, range: Range<usize>) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let (mut start, mut at) = (range.start, range.start);
+    for line in text
+        .get(range.clone())
+        .unwrap_or_default()
+        .split_inclusive('\n')
+    {
+        if line.trim().is_empty() || line.trim_start().starts_with("<!--") {
+            out.push(start..at);
+            start = at;
+        }
+        at += line.len();
+    }
+    out.push(start..range.end);
+    out
+}
+
+/// Every clash mark outside code, in order: its byte offset and which token.
+fn marks(text: &str) -> Vec<(usize, &'static str)> {
+    let mut found = Vec::new();
+    if !text.contains("delu-clash") {
+        return found;
+    }
+    let exclusions = code_exclusions(text);
+    let mut from = 0;
+    while let Some(rel) = text.get(from..).and_then(|r| r.find("<!--")) {
+        let at = from + rel;
+        if let Some(excluded) = exclusions.iter().find(|r| at >= r.start && at < r.end) {
+            from = excluded.end;
+            continue;
+        }
+        let token = [CLASH_OPEN, CLASH_ALSO, CLASH_CLOSE]
+            .into_iter()
+            .find(|tok| text.get(at..).is_some_and(|r| r.starts_with(*tok)));
+        if let Some(token) = token {
+            found.push((at, token));
+        }
+        from = at + token.map_or(4, str::len);
+    }
+    found
+}
+
+/// The clash tokens of `text` in order, without their places.
+pub(crate) fn mark_sequence(text: &str) -> Vec<&'static str> {
+    marks(text).into_iter().map(|(_, token)| token).collect()
+}
+
+/// `text` with no clash mark left and every version kept, each pair as Keep
+/// both would leave it. A version of a new pair goes through this, so that a
+/// pair never holds another.
+pub(crate) fn without_marks(text: &str) -> String {
+    let mut out = text.to_string();
+    while let Some(pair) = find_clashes(&out).into_iter().next() {
+        let next = apply_clash_action(&out, &pair, ClashAction::KeepBoth, true);
+        if next.len() >= out.len() {
+            break;
+        }
+        out = next;
+    }
+    // Lone marks: only the token goes.
+    for (at, token) in marks(&out).into_iter().rev() {
+        out.replace_range(at..at + token.len(), "");
+    }
+    out
+}
+
+/// What is wrong with a note's clash marks, and the byte offset of the mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ClashFault {
+    /// A divider or close mark with no open mark before it, or a second divider.
+    #[error("clash mark out of order at byte {0}")]
+    OutOfOrder(usize),
+    /// A pair opened inside another.
+    #[error("clash pair inside a clash pair at byte {0}")]
+    Nested(usize),
+    /// A pair with no close mark.
+    #[error("clash pair left open at byte {0}")]
+    Unclosed(usize),
+    /// A body pair with no divider.
+    #[error("clash pair without a divider at byte {0}")]
+    NoDivider(usize),
+    /// A block pair with a mark that shares its line, or a pair inside a
+    /// paragraph that runs past it.
+    #[error("clash mark in the wrong place at byte {0}")]
+    Placement(usize),
+}
+
+/// Whether `token` at `at` is all there is on its line.
+fn alone_on_line(text: &str, at: usize, token: &str) -> bool {
+    let before = text.get(..at).unwrap_or_default();
+    let after = text.get(at + token.len()..).unwrap_or_default();
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    before
+        .get(line_start..)
+        .is_some_and(|s| s.trim().is_empty())
+        && after.lines().next().is_none_or(|s| s.trim().is_empty())
+}
+
+/// Checks that every clash mark in `text` belongs to a whole pair, as the sync
+/// protocol (section 3) defines it:
+///
+/// * outside code, the marks come as open, divider, close, pair after pair, and
+///   no pair starts before the one before it has closed;
+/// * a block pair has each of its three marks on a line of its own;
+/// * a pair inside a paragraph has no mark on a line of its own and no blank
+///   line between open and close;
+/// * only a frontmatter property pair, straight after the closing fence, has no
+///   divider.
+///
+/// # Errors
+///
+/// The first [`ClashFault`] in the text.
+///
+/// ```
+/// use delu_sync::{ClashFault, check_clash_pairs, merge_markdown};
+///
+/// let out = merge_markdown("One.\n", "Two!\n", "Three?\n", ("laptop", "phone"));
+/// assert_eq!(check_clash_pairs(&out.text), Ok(()));
+/// let lone = "<!-- /delu-clash -->\n";
+/// assert_eq!(check_clash_pairs(lone), Err(ClashFault::OutOfOrder(0)));
+/// ```
+pub fn check_clash_pairs(text: &str) -> Result<(), ClashFault> {
+    let mut open: Option<(usize, bool, bool)> = None; // at, block form, divider seen
+    for (at, token) in marks(text) {
+        let alone = alone_on_line(text, at, token);
+        open = match (open, token) {
+            (None, CLASH_OPEN) => Some((at, alone, false)),
+            (Some(_), CLASH_OPEN) => return Err(ClashFault::Nested(at)),
+            (Some((start, block, false)), CLASH_ALSO) if alone == block => {
+                Some((start, block, true))
+            }
+            (Some((start, block, divided)), CLASH_CLOSE) if alone == block => {
+                let pair = text.get(start..at).unwrap_or_default();
+                if !block && pair.lines().any(|line| line.trim().is_empty()) {
+                    return Err(ClashFault::Placement(at));
+                }
+                if !divided && !in_property_place(text, start) {
+                    return Err(ClashFault::NoDivider(start));
+                }
+                None
+            }
+            (Some((_, _, false)), CLASH_ALSO) | (Some(_), CLASH_CLOSE) => {
+                return Err(ClashFault::Placement(at));
+            }
+            _ => return Err(ClashFault::OutOfOrder(at)),
+        };
+    }
+    match open {
+        Some((at, ..)) => Err(ClashFault::Unclosed(at)),
+        None => Ok(()),
+    }
+}
+
+/// Whether only blank lines and other property pairs stand between the
+/// frontmatter's closing fence and `start`.
+fn in_property_place(text: &str, start: usize) -> bool {
+    let Some(between) = frontmatter_close_end(text).and_then(|end| text.get(end..start)) else {
+        return false;
+    };
+    let mut rest = between.trim_start();
+    while let Some(pair) = rest.strip_prefix(CLASH_OPEN) {
+        let Some((entry, after)) = pair.split_once(CLASH_CLOSE) else {
+            return false;
+        };
+        if entry.contains(CLASH_ALSO) {
+            return false;
+        }
+        rest = after.trim_start();
+    }
+    rest.is_empty()
+}
+
 /// Every clash pair in `text`, in order: block form, inline (sentence) form and
 /// the frontmatter-property form without a divider. Matching is nesting-aware:
 /// a merge that edits inside an existing pair wraps it in a new pair, and each
@@ -625,22 +788,7 @@ pub fn find_clashes(text: &str) -> Vec<ClashConflict> {
     };
     let mut found: Vec<ClashConflict> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
-    let mut from = 0;
-    let exclusions = code_exclusions(text);
-    while let Some(rel) = text.get(from..).and_then(|r| r.find("<!--")) {
-        let at = from + rel;
-        if let Some(excluded) = exclusions.iter().find(|r| at >= r.start && at < r.end) {
-            from = excluded.end;
-            continue;
-        }
-        let Some(token) = [CLASH_OPEN, CLASH_ALSO, CLASH_CLOSE]
-            .iter()
-            .find(|tok| text.get(at..).is_some_and(|r| r.starts_with(**tok)))
-            .copied()
-        else {
-            from = at + 4;
-            continue;
-        };
+    for (at, token) in marks(text) {
         if token == CLASH_OPEN {
             stack.push(Frame {
                 open_at: at,
@@ -665,7 +813,6 @@ pub fn find_clashes(text: &str) -> Vec<ClashConflict> {
                 range: frame.open_at..at + token.len(),
             });
         }
-        from = at + token.len();
     }
     found.sort_by_key(|c| c.range.start);
     found

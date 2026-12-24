@@ -73,8 +73,9 @@ pub use error::Error;
 pub use markdown::{ConflictLocation, ConflictRegion, MergeOutcome, merge_markdown};
 pub use pick::{Grain, Hunk, HunkId, Hunks, Piece, Side, compose, hunks, render};
 pub use resolve::{
-    CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, CalloutConflict, ClashAction, ClashConflict, Keep,
-    apply_clash_action, find_clashes, find_conflicts, is_property_pair, resolve_conflict,
+    CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, CalloutConflict, ClashAction, ClashConflict, ClashFault,
+    Keep, apply_clash_action, check_clash_pairs, find_clashes, find_conflicts, is_property_pair,
+    resolve_conflict,
 };
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
 pub use words::{MAX_TOKENS, WordKind, WordOp, word_diff, word_token_ranges};

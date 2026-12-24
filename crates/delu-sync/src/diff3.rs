@@ -1,6 +1,7 @@
 //! Generic three-way merge over sequences of string pieces (blocks or words).
 
-use similar::{Algorithm, DiffTag, capture_diff_slices};
+use similar::algorithms::{self, Capture, Replace};
+use similar::{Algorithm, DiffOp, DiffTag, capture_diff_slices};
 use std::ops::Range;
 
 /// A stretch of merged output.
@@ -48,30 +49,18 @@ fn trimmed_ends(base: &[&str], side: &[&str]) -> (usize, usize) {
     (prefix, suffix)
 }
 
-/// How one side's units align to the base units, from their pairwise diff
-/// (fallback spec §4 step 5): never by counting. Ranges, not per-unit vecs:
-/// alignment is contiguous, and per-unit allocation was the R4-M3 hot spot.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Alignment {
-    /// Per base unit index: the side unit index range aligned to it
-    /// (`usize::MAX..usize::MAX` when the side deleted it).
-    pub map: Vec<Range<usize>>,
-    /// Per base position (`0..=base.len()`): side unit indices inserted there.
-    pub inserts: Vec<Range<usize>>,
-}
-
-/// The empty alignment range sentinel.
-const NO_UNITS: Range<usize> = usize::MAX..usize::MAX;
-
-/// Aligns `side` units to `base` units by diff: equal stretches pair 1:1,
-/// equal-length replaces zip, deletes map empty, inserts collect at their
-/// base position. Past the cell bound the trimmed middle is anchored on
-/// unique units (patience style) and narrowed between anchors; a middle with
-/// no anchors degrades to per-unit pairs over its overlap, never one unequal
-/// replace mapped onto a single base unit (fallback spec §4, review R3-H1).
-pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
-    let mut map = vec![NO_UNITS.clone(); base.len()];
-    let mut inserts = vec![NO_UNITS.clone(); base.len() + 1];
+/// For each base unit, the side unit that is the same, from the pairwise diff
+/// (fallback spec §4 step 5): never by counting. Past the cell bound the
+/// trimmed middle is anchored on unique units (patience style) and narrowed
+/// between anchors; a middle with too few anchors matches nothing, so its units
+/// are never treated as edits of each other (review R3-H1, R5-H1).
+pub(crate) fn align(base: &[&str], side: &[&str]) -> Vec<Option<usize>> {
+    let mut map = vec![None; base.len()];
+    let mut same = |b: usize, s: usize| {
+        if let Some(m) = map.get_mut(b) {
+            *m = Some(s);
+        }
+    };
     let mut stack = vec![(0, base.len(), 0, side.len())];
     while let Some((b0, b1, s0, s1)) = stack.pop() {
         let (mb, ms) = (
@@ -80,64 +69,47 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
         );
         let (pre, suf) = trimmed_ends(mb, ms);
         for k in 0..pre {
-            if let Some(m) = map.get_mut(b0 + k) {
-                *m = s0 + k..s0 + k + 1;
-            }
+            same(b0 + k, s0 + k);
         }
         let (mb0, mb1, ms0, ms1) = (b0 + pre, b1 - suf, s0 + pre, s1 - suf);
         for k in 0..suf {
-            if let Some(m) = map.get_mut(mb1 + k) {
-                *m = ms1 + k..ms1 + k + 1;
-            }
+            same(mb1 + k, ms1 + k);
         }
-        if mb0 >= mb1 && ms0 >= ms1 {
+        if mb0 >= mb1 || ms0 >= ms1 {
             continue;
         }
-        let (blen, nlen) = (mb1 - mb0, ms1 - ms0);
-        if blen.saturating_mul(nlen) <= MAX_DIFF_CELLS {
-            let (base_part, side_part) = (
-                base.get(mb0..mb1).unwrap_or_default(),
-                side.get(ms0..ms1).unwrap_or_default(),
-            );
-            let hs = hunks(base_part, side_part);
-            apply_hunks(
-                &hs,
-                mb0,
-                ms0,
-                blen,
-                base_part,
-                side_part,
-                &mut map,
-                &mut inserts,
-            );
-            continue;
-        }
-        let anchors = anchor_pairs(
+        let (base_part, side_part) = (
             base.get(mb0..mb1).unwrap_or_default(),
             side.get(ms0..ms1).unwrap_or_default(),
         );
-        if anchors.is_empty() || anchors.len() * 20 < blen {
-            // No usable anchors (R5-H1): emit the span as delete-plus-insert.
-            // Unanchored units are never treated as edits of each other, so
-            // nothing is invented or dropped; both sides' texts are kept.
-            if let Some(slot) = inserts.get_mut(mb0) {
-                *slot = ms0..ms1;
+        if base_part.len().saturating_mul(side_part.len()) <= MAX_DIFF_CELLS {
+            let (mut b, mut s) = (0, 0);
+            for h in hunks(base_part, side_part) {
+                for k in 0..h.base.start - b {
+                    same(mb0 + b + k, ms0 + s + k);
+                }
+                (b, s) = (h.base.end, h.new.end);
             }
+            for k in 0..base_part.len() - b {
+                same(mb0 + b + k, ms0 + s + k);
+            }
+            continue;
+        }
+        let anchors = anchor_pairs(base_part, side_part);
+        if anchors.is_empty() || anchors.len() * 20 < base_part.len() {
             continue;
         }
         let (mut pb, mut ps) = (mb0, ms0);
         for (ab, as_) in anchors {
             let (ab, as_) = (mb0 + ab, ms0 + as_);
-            if let Some(m) = map.get_mut(ab) {
-                *m = as_..as_ + 1;
-            }
+            same(ab, as_);
             stack.push((pb, ab, ps, as_));
             pb = ab + 1;
             ps = as_ + 1;
         }
         stack.push((pb, mb1, ps, ms1));
     }
-    Alignment { map, inserts }
+    map
 }
 
 /// Alphanumeric merge tokens: the units the word merge itself sees (CJK text
@@ -193,63 +165,6 @@ pub(crate) fn word_overlap(base: &str, side: &str) -> bool {
     // block) also evidences correspondence. Bounded work for huge blocks.
     let (bl, sl): (Vec<&str>, Vec<&str>) = (base.lines().collect(), side.lines().collect());
     bl.len() <= 64 && sl.len() <= 64 && bl.iter().any(|l| !l.trim().is_empty() && sl.contains(l))
-}
-
-// Reason: hunk application needs the diff, both offsets, the tally and both output maps; bundling them would obscure the call.
-#[allow(clippy::too_many_arguments)]
-/// Applies diff hunks of trimmed middles (at `b_off`/`s_off` in the full
-/// sequences) to `map`/`inserts`.
-fn apply_hunks(
-    hs: &[Hunk],
-    b_off: usize,
-    s_off: usize,
-    base_mid_len: usize,
-    base_mid: &[&str],
-    side_mid: &[&str],
-    map: &mut [Range<usize>],
-    inserts: &mut [Range<usize>],
-) {
-    let (mut bpos, mut spos) = (0, 0);
-    for h in hs {
-        for k in 0..(h.base.start - bpos) {
-            if let Some(m) = map.get_mut(b_off + bpos + k) {
-                *m = s_off + spos + k..s_off + spos + k + 1;
-            }
-        }
-        let blen = h.base.end - h.base.start;
-        let nlen = h.new.end - h.new.start;
-        let moved = blen > 1
-            && (0..blen).any(|k| {
-                let st = side_mid.get(h.new.start + k).copied().unwrap_or_default();
-                !st.is_empty()
-                    && (0..blen)
-                        .any(|j| j != k && base_mid.get(h.base.start + j).copied() == Some(st))
-            });
-        if blen == nlen && blen > 0 && !moved {
-            // Equal-length replace with no unit moved inside it: units pair by
-            // position as counterparts (submerge decides compose vs pair by
-            // content overlap). Moved units fall to delete-plus-insert below.
-            for k in 0..blen {
-                if let Some(m) = map.get_mut(b_off + h.base.start + k) {
-                    let at = s_off + h.new.start + k;
-                    *m = at..at + 1;
-                }
-            }
-        } else if nlen > 0 {
-            // Any other replace: never pair its units as edits of each other
-            // — base units stay deleted, side units insert at the range start.
-            if let Some(slot) = inserts.get_mut(b_off + h.base.start) {
-                *slot = s_off + h.new.start..s_off + h.new.end;
-            }
-        }
-        bpos = h.base.end;
-        spos = h.new.end;
-    }
-    for k in 0..(base_mid_len - bpos) {
-        if let Some(m) = map.get_mut(b_off + bpos + k) {
-            *m = s_off + spos + k..s_off + spos + k + 1;
-        }
-    }
 }
 
 /// Anchor pairs for patience-style narrowing: occurrence-rank matches (the
@@ -311,14 +226,38 @@ pub(crate) fn hunks(base: &[&str], new: &[&str]) -> Vec<Hunk> {
             new: prefix..nend,
         }];
     }
+    let whole = |out: Vec<Hunk>| consistent(base, new, &out).then_some(out);
+    whole(joined(
+        capture_diff_slices(Algorithm::Myers, mid_b, mid_n),
+        prefix,
+    ))
+    // `similar`'s tidying pass can shift one change over another where
+    // items repeat (blank lines, spaces): take Myers as it comes then.
+    .or_else(|| {
+        let mut ops = Replace::new(Capture::new());
+        let (b, n) = (0..mid_b.len(), 0..mid_n.len());
+        let done = algorithms::diff(Algorithm::Myers, &mut ops, mid_b, b, mid_n, n);
+        done.ok()
+            .and_then(|()| whole(joined(ops.into_inner().into_ops(), prefix)))
+    })
+    .unwrap_or_else(|| {
+        vec![Hunk {
+            base: prefix..bend,
+            new: prefix..nend,
+        }]
+    })
+}
+
+/// The changes among `ops`, neighbours joined, moved along by `offset`.
+fn joined(ops: Vec<DiffOp>, offset: usize) -> Vec<Hunk> {
     let mut out: Vec<Hunk> = Vec::new();
-    for op in capture_diff_slices(Algorithm::Myers, mid_b, mid_n) {
+    for op in ops {
         if op.tag() == DiffTag::Equal {
             continue;
         }
         let (b, n) = (
-            op.old_range().start + prefix..op.old_range().end + prefix,
-            op.new_range().start + prefix..op.new_range().end + prefix,
+            op.old_range().start + offset..op.old_range().end + offset,
+            op.new_range().start + offset..op.new_range().end + offset,
         );
         match out.last_mut() {
             Some(last) if last.base.end == b.start => {
@@ -329,6 +268,20 @@ pub(crate) fn hunks(base: &[&str], new: &[&str]) -> Vec<Hunk> {
         }
     }
     out
+}
+
+/// Whether the changes are in order and what lies between them is the same on
+/// both sides.
+fn consistent(base: &[&str], new: &[&str], hunks: &[Hunk]) -> bool {
+    let (mut b, mut n) = (0, 0);
+    for h in hunks {
+        let same = base.get(b..h.base.start);
+        if same.is_none() || same != new.get(n..h.new.start) {
+            return false;
+        }
+        (b, n) = (h.base.end, h.new.end);
+    }
+    base.get(b..).is_some() && base.get(b..) == new.get(n..)
 }
 
 fn slice<'a, 'b>(v: &'b [&'a str], r: Range<usize>) -> &'b [&'a str] {
@@ -585,6 +538,16 @@ mod tests {
             assert_eq!(tokens(s).concat(), s);
         }
         assert_eq!(tokens("a, b"), ["a", ",", " ", "b"]);
+    }
+
+    /// With repeated items `similar` returns a deletion and an insertion inside
+    /// it; the changes must come out in order all the same.
+    #[test]
+    fn changes_stay_in_order_where_items_repeat() {
+        let base = ["a", "b", "", "c", "d"];
+        let new = ["", "", "c"];
+        assert!(consistent(&base, &new, &hunks(&base, &new)));
+        assert_eq!(align(&base, &new).len(), base.len());
     }
 
     #[test]
