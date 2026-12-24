@@ -566,6 +566,8 @@ impl Writer<'_> {
         } else {
             hold_end(text)
         };
+        // (an item's children stay under it; a paragraph's or a heading's are read back beside it)
+        let item = b.kind.is_list();
         let nested = |w: &mut Self, head: String| -> String {
             // (children written as nothing, a 电子表格 alone, add no line)
             let kids = if b.children.is_empty() {
@@ -575,6 +577,11 @@ impl Writer<'_> {
             };
             if kids.is_empty() {
                 return head;
+            }
+            // Right under a paragraph or a heading an empty item (`-`, `1.`) is no item, only
+            // more words: it stands apart, as a paragraph of its own would.
+            if !item && bare_marker(kids.split('\n').next().unwrap_or_default()) {
+                return format!("{head}\n\n{kids}");
             }
             format!("{head}\n{}", indent(&kids, "    "))
         };
@@ -3619,6 +3626,15 @@ fn indent(s: &str, prefix: &str) -> String {
 /// as a blank line everywhere (Obsidian, Typora, GitHub) written this way.
 pub const BLANK: &str = "&nbsp;";
 
+/// Whether `line` is a list marker with nothing after it.
+fn bare_marker(line: &str) -> bool {
+    let line = line.trim_end();
+    line == "-"
+        || line
+            .strip_suffix('.')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// `text` with each formula of several lines written on one.
 fn one_line_equations(text: &RichText) -> std::borrow::Cow<'_, RichText> {
     let long: Vec<_> = text
@@ -5514,6 +5530,25 @@ mod tests {
             write_file_with(&doc, "", &opts).text,
             src.replace("end\n", "the end\n")
         );
+    }
+
+    /// An empty item indented under a paragraph or a heading is written apart from it: right
+    /// under the words it is more of them, and a `-` or `1.` appears.
+    #[test]
+    fn an_empty_item_under_a_paragraph_stays_an_item() {
+        for (xml, md) in [
+            ("<p>a<ul><li></li></ul></p>", "a\n\n-\n"),
+            ("<p><ul><li></li></ul></p>", "&nbsp;\n\n-\n"),
+            ("<h1>h<ol><li></li></ol></h1>", "# h\n\n1.\n"),
+        ] {
+            let doc = crate::docxml::parse(&format!("<title></title>{xml}")).unwrap();
+            assert_eq!(write_file(&doc, "", None), md);
+            let back = parse_file(md, "", None).blocks;
+            assert!(
+                back.len() == 2 && back[1].kind.is_list() && back[1].text.is_empty(),
+                "{back:?}"
+            );
+        }
     }
 
     /// A picture in a cell reads back as the picture it was, with its width, and turns no other
