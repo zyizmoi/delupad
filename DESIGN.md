@@ -326,7 +326,7 @@ Anatomy: optional 16 px icon, label 12.5/600, optional key cap. Height 28, paddi
 | Pear | `--hl` fill, `--hl-edge` border, `--hl-ink` text 650; hover `--hl-edge` | *Check me* only |
 | Ghost (`Button::ghost`) | No fill or border, `--ink-2` text 500 | Top-bar dropdowns, "Keep as is" |
 | Icon | 28 square | Pin, more, sidebar toggle |
-| Link (`Button::link`) | Text only | "Undo" beside "Dismissed" |
+| Link (`Button::link`) | Text only, underlined, flush with the text around it | "Undo" beside "Dismissed" |
 
 Sizes: 28 in bars, 26 in note actions, 24 in dense strips, 44 on touch (48 in the dock and sheet).
 

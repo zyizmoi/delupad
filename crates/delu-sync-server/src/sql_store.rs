@@ -27,8 +27,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use delu_crypt::{BlobId, PairingId, VaultId, content_hash};
 
 use crate::{
-    BlobState, ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass,
-    Store, StoreError, VaultRecord, VaultState,
+    BlobState, ChangeEntry, DeviceRecord, PairingEnd, PairingRecord, PairingState, PutOutcome,
+    RateClass, Store, StoreError, VaultRecord, VaultState,
 };
 
 /// One SQL value (the subset these tables use).
@@ -1281,6 +1281,9 @@ fn pairing_from_row(vault_id: VaultId, pairing_id: PairingId, row: &Row) -> Opti
         "pake_started" => PairingState::PakeStarted,
         "joined" => PairingState::Joined,
         "approved" => PairingState::Approved,
+        "ended_digits" => PairingState::Ended(PairingEnd::Digits),
+        "ended_refused" => PairingState::Ended(PairingEnd::Refused),
+        "ended_stopped" => PairingState::Ended(PairingEnd::Stopped),
         _ => PairingState::Open,
     };
     Some(PairingRecord {
@@ -1306,6 +1309,9 @@ impl<E: SqlExec> SqlStore<E> {
             PairingState::PakeStarted => "pake_started",
             PairingState::Joined => "joined",
             PairingState::Approved => "approved",
+            PairingState::Ended(PairingEnd::Digits) => "ended_digits",
+            PairingState::Ended(PairingEnd::Refused) => "ended_refused",
+            PairingState::Ended(PairingEnd::Stopped) => "ended_stopped",
         };
         self.run(
             "INSERT INTO pairings (vault_id, pairing_id, expires_ms, join_sealed, wrap_sealed, hello, pake_msg_a, state) \

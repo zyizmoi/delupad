@@ -152,19 +152,6 @@ impl Secrets {
     pub(crate) fn store_arc(&self) -> std::sync::Arc<dyn SecretStore + Send + Sync> {
         self.store.clone()
     }
-
-    /// A Delu Sync secret by key (synchronous; the store's futures are ready).
-    pub(crate) fn dsync_get(&self, key: &str) -> Option<String> {
-        drive(self.store.get(key))?
-            .ok()?
-            .map(|v| v.expose().to_owned())
-    }
-
-    /// The creation secret saved for `server` (Advanced; mockup section 8).
-    pub(crate) fn creation_secret(&self, server: &str) -> Option<String> {
-        self.dsync_get(&super::dsync::creation_secret_key(server))
-            .filter(|s| !s.is_empty())
-    }
 }
 
 /// How long the timer may sleep: until the next commit is due, or `None` for "until woken".

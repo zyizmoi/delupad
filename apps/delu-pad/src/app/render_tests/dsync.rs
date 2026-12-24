@@ -88,57 +88,57 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
     delu_prefs(true, &root);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_origin = ORIGIN.into());
     open_page(&ws, cx, "sync", false);
-    let sheets: [(u8, &[&str]); 13] = [
-        (0, &["Delu Sync", "Not now", "Turn on Delu Sync"]),
+    let sheets: [(u8, &[&str]); 16] = [
+        (0, &["Where is your server?", "Address", "Cancel", "Next"]),
         (
             1,
             &[
-                "Keep this recovery key",
-                "I kept this recovery key somewhere safe",
+                "Keep your recovery key",
+                "Save as file\u{2026}",
+                "I have kept it somewhere safe, and not only on this device",
                 "Not now",
-                "Finish",
+                "Turn on sync",
             ],
         ),
         (
             3,
             &[
                 "Add a device",
+                "Copy invite",
+                "Can\u{2019}t paste there?",
                 "4829 1357",
-                "Pairing ID 3F8A9H3F7K2Q4M9X8T3A",
+                "Waiting for the new device\u{2026}",
                 "Cancel",
             ],
         ),
         (
             4,
             &[
-                "Pixel 9 wants to join",
-                "Approve only if the new device shows the same fingerprint.",
-                "Not now",
-                "Approve Pixel 9",
+                "Do both screens show this code?",
+                "Pixel 9 wants to join. Once added, it can read and change every note in this library.",
+                "They differ",
+                "Same code, add it",
             ],
         ),
         (
             5,
             &[
-                "Join a Delu Sync library",
-                "Pairing code \u{b7} 8 digits",
+                "Join from another device",
+                "Invite",
+                "Paste",
+                "8 digits",
                 "Cancel",
-                "Join",
+                "Ask to join",
             ],
         ),
+        (6, &["Server address", "Library ID", "Invite ID"]),
         (
             7,
             &[
-                "Waiting for approval",
-                "The other device hasn't approved this device yet. Keep this screen open.",
+                "Do both screens show this code?",
+                "Look at your other device. If its code is the same, press Same code, add it there. If it is different, press Cancel here.",
+                "Waiting for your other device\u{2026}",
                 "Cancel",
-            ],
-        ),
-        (
-            8,
-            &[
-                "This device now syncs with sync.example.com. Notes already here stay; the first sync merges them with the synced copy.",
-                "Open library",
             ],
         ),
         (
@@ -151,7 +151,6 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
             ],
         ),
         (10, &["Opening the synced copy\u{2026}", "Cancel"]),
-        (11, &["Library recovered", "Open library"]),
         (12, &["Remove Pixel 9?", "Cancel", "Remove device"]),
         (
             13,
@@ -162,7 +161,40 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
                 "Delete vault",
             ],
         ),
-        (16, &["Advanced", "Advanced, Hide", "Creation secret, Add"]),
+        (
+            14,
+            &[
+                "Start syncing on this device?",
+                "12 notes here are in the synced copy too.",
+                "are the same and stay as they are",
+                "differ: where both changed, both versions stay in the note and you choose",
+                "Sent",
+                "It never gets",
+                "Not now",
+                "Start syncing",
+            ],
+        ),
+        (16, &["Where is your server?", "Setup password"]),
+        (
+            20,
+            &[
+                "7K2Q 4M9X 8T3A 6BPD K5R9 2W7C 9H",
+                "3F8A 0DVN YQ51 HZ6E 4RTC W9KJ 2G",
+            ],
+        ),
+        (
+            21,
+            &["The digits typed there didn\u{2019}t match.", "New invite"],
+        ),
+        (
+            19,
+            &[
+                "What sync.example.com gets",
+                "None of your notes are sent until the last step.",
+                "Not now",
+                "Next",
+            ],
+        ),
     ];
     for (which, words) in sheets {
         show(&ws, cx, which);
@@ -172,8 +204,9 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
     // A joined device's consent sheet while it counts the notes.
     show(&ws, cx, 15);
     cx.update(|_, cx| {
-        cx.global_mut::<crate::delu_sync::ui::SyncUi>()
-            .join_checking = true
+        let ui = cx.global_mut::<crate::delu_sync::ui::SyncUi>();
+        ui.join_preview = None;
+        ui.join_checking = true;
     });
     ws.update(cx, |_, cx| cx.notify());
     assert_says(
@@ -181,6 +214,51 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         &ws,
         &["Comparing the notes here with the synced copy\u{2026}"],
     );
+}
+
+/// Slice 6: both devices break the safety code into the same lines, four
+/// groups and then three, in the same columns, at every width.
+#[gpui::test]
+fn the_safety_code_breaks_in_the_same_places_on_both_devices(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    const GROUPS: [&str; 7] = [
+        "delu-code-0",
+        "delu-code-1",
+        "delu-code-2",
+        "delu-code-3",
+        "delu-code-4",
+        "delu-code-5",
+        "delu-code-6",
+    ];
+    for size in [(320., 640.), (390., 844.), (1280., 800.)] {
+        // The adding device, then the new one.
+        for which in [4, 7] {
+            show(&ws, cx, which);
+            draw_arrived(cx, &ws, size);
+            let groups = GROUPS.map(|name| bounds(cx, name));
+            let code = bounds(cx, "delu-safety-code");
+            for (i, group) in groups.iter().enumerate() {
+                assert_eq!(
+                    group.top(),
+                    groups[i / 4 * 4].top(),
+                    "{which} at {size:?}: {i}"
+                );
+                assert_eq!(
+                    group.left(),
+                    groups[i % 4].left(),
+                    "{which} at {size:?}: {i}"
+                );
+                assert!(
+                    group.left() >= code.left() && group.right() <= code.right(),
+                    "{which} at {size:?}: {group:?} leaves {code:?}"
+                );
+            }
+            assert!(groups[4].top() >= groups[0].bottom(), "{which} at {size:?}");
+            assert!(groups[3].left() > groups[2].right(), "{which} at {size:?}");
+            close(&ws, cx);
+        }
+    }
 }
 
 /// The Settings rows say what sync is doing: off, on, paused, beside git sync,
@@ -233,10 +311,10 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
     );
 }
 
-/// With no server typed, Turn on stops at the empty field: Delu has no server
+/// With no server typed, set-up waits in its first step: Delupad has no server
 /// of its own.
 #[gpui::test]
-fn turn_on_with_no_server_typed_opens_no_sheet(cx: &mut TestAppContext) {
+fn turn_on_with_no_server_typed_waits_in_step_1(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
@@ -249,23 +327,17 @@ fn turn_on_with_no_server_typed_opens_no_sheet(cx: &mut TestAppContext) {
     draw(cx, &ws, (1100., 820.));
     ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
     cx.run_until_parked();
-    let (sheet, error) = cx.update(|_, app| {
-        let ui = app.global::<crate::delu_sync::ui::SyncUi>();
-        (ui.sheet, ui.delu_error.clone())
-    });
-    assert_eq!(sheet, crate::delu_sync::ui::DeluSheet::None);
-    assert_eq!(
-        error.as_deref(),
-        Some("Type your server's https address first.")
-    );
+    press(cx, &ws, "delu-setup-next");
+    assert_eq!(open_sheet(cx), crate::delu_sync::ui::DeluSheet::Server);
     assert!(!crate::delu_sync::prefs::get().delu_has_server());
+    close(&ws, cx);
 }
 
 /// H1 regression: after Delete vault on server, Turn on must not dead-end —
 /// with no session to cancel with (purge already final), it clears the dead
-/// vault binding and reaches the consent sheet for a fresh vault.
+/// vault binding and reaches set-up for a fresh one.
 #[gpui::test]
-fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
+fn delete_then_turn_on_reaches_set_up(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
@@ -294,7 +366,7 @@ fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
         "turning on after delete must clear the deleting state (vault binding kept: {:?})",
         after.delu_vault_id
     );
-    assert_says(cx, &ws, &["Turn on Delu Sync", "Not now"]);
+    assert_says(cx, &ws, &["Where is your server?", "Cancel"]);
     close(&ws, cx);
 }
 
@@ -1088,9 +1160,19 @@ mod restored_server {
         app.ws.update(app.cx, |w, cx| w.dsync_turn_on_begin(cx));
         app.cx.run_until_parked();
         listen(app.cx, &app.ws, (1100., 820.));
-        let sentence = "3 notes here are also in the synced copy. 2 are the same and stay as they are. 1 differs. The first sync merges it, and keeps both versions where it cannot choose for you.";
-        let tree = said(app.cx);
-        assert!(tree.iter().any(|node| node.name == sentence), "{tree:#?}");
+        // Read in this order, each count with what happens to those notes.
+        let counted = [
+            "3 notes here are in the synced copy too.",
+            "2",
+            "are the same and stay as they are",
+            "1",
+            "differs: where both changed, both versions stay in the note and you choose",
+        ];
+        let names: Vec<String> = said(app.cx).into_iter().map(|node| node.name).collect();
+        assert!(
+            names.windows(counted.len()).any(|run| run == counted),
+            "{names:#?}"
+        );
         let _ = crate::delu_sync::prefs::update(|p| p.delu_consent_pending = 0);
     }
 
@@ -1694,8 +1776,8 @@ mod restored_server {
 
         use delu_crypt::{PairContext, PairingId, VaultId, device_fingerprint};
         use delu_ports::{MemorySecretStore, SecretStore as _};
-        use delu_sync::client::VaultSession;
-        use delu_sync_server::CreationGate;
+        use delu_sync::client::{ClientError, DeviceIdentity, InviteEnd, VaultSession};
+        use delu_sync_server::{CreationGate, VaultState};
         use futures::executor::block_on;
         use gpui::{Entity, Focusable as _, Role, TestAppContext, Toggled};
 
@@ -1704,9 +1786,9 @@ mod restored_server {
         use crate::app::render_tests::dsync::{TALL, delu_prefs};
         use crate::app::render_tests::{draw, open_page};
         use crate::delu_sync::dsync::test_server::ORIGIN;
-        use crate::delu_sync::dsync::{DeluFailure, format_fingerprint};
+        use crate::delu_sync::dsync::{DeluFailure, format_fingerprint, platform_random};
         use crate::delu_sync::prefs;
-        use crate::delu_sync::ui::{DeluSheet, SyncUi};
+        use crate::delu_sync::ui::{DeluSheet, JoinPhase, SyncUi};
         use crate::input::{TextField, TextFieldEvent};
 
         /// A window on Settings whose library is not on Delu Sync.
@@ -1843,9 +1925,15 @@ mod restored_server {
                     .map(|field| field.read(cx).text.clone())
                 })
             };
+            let fours = crate::delu_sync::dsync::format_fingerprint;
             assert_eq!(
                 filled(&mut app),
-                [ORIGIN.to_owned(), vault, pairing, "11112222".to_owned()]
+                [
+                    ORIGIN.to_owned(),
+                    fours(&[7; 16]),
+                    fours(&[8; 16]),
+                    "11112222".to_owned()
+                ]
             );
             app.ws.update(app.cx, |w, cx| w.dsync_join_open(cx));
             app.cx.run_until_parked();
@@ -1875,7 +1963,7 @@ mod restored_server {
             });
             let before = heard(&mut app);
             assert!(
-                !before.iter().any(|name| name.starts_with("Approve ")),
+                !before.iter().any(|name| name == "Same code, add it"),
                 "{before:#?}"
             );
             app.cx
@@ -1944,6 +2032,7 @@ mod restored_server {
             focus(&mut app, |ui| &ui.device);
             app.ws.update(app.cx, |w, cx| w.dsync_join_open(cx));
             app.cx.run_until_parked();
+            app.press("delu-join-by-hand");
             focus(&mut app, |ui| &ui.delu_server_own);
             focus(&mut app, |ui| &ui.device);
             app.cx.update(|_, cx| {
@@ -1992,64 +2081,1026 @@ mod restored_server {
             assert_eq!(vault, session.vault_id.to_string());
         }
 
-        /// A secret entered before the server is named stays where it was typed,
-        /// and Turn on keeps it, under the server's name with its port, which the
-        /// row then says.
-        #[gpui::test]
-        fn a_creation_secret_is_never_dropped(cx: &mut TestAppContext) {
-            let _serial = serial_guard();
-            let mut app = unset(cx);
-            type_into(&mut app, |ui| &ui.delu_secret, "made-up", true);
-            let held = app
-                .cx
-                .update(|_, cx| cx.global::<SyncUi>().delu_secret.read(cx).text.clone());
-            assert_eq!(held, "made-up", "the field was emptied with no server");
-
-            type_into(
-                &mut app,
-                |ui| &ui.delu_server_own,
-                "https://sync.example.com:8443",
-                false,
-            );
-            turn_on(&mut app);
-            assert!(saved(&app, "sync.example.com:8443"));
-            app.cx
-                .update(|_, cx| cx.global_mut::<SyncUi>().advanced_open = true);
-            app.cx.update(|_, cx| {
-                cx.global_mut::<SyncUi>().sheet = DeluSheet::None;
-            });
-            let heard = heard(&mut app);
-            let row = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} saved";
-            assert!(heard.iter().any(|name| name == row), "{heard:#?}");
+        /// An invite another device has open, as it would copy it, and that
+        /// device's half of the digit exchange.
+        struct Invite {
+            secrets: MemorySecretStore,
+            session: VaultSession,
+            ctx: PairContext,
+            approver: Option<delu_sync::client::ManualApprover>,
         }
 
-        /// That the server wants a secret is said when its address is entered and
-        /// again at Turn on, before the consent and any recovery key.
+        const CODE: &str = "48291357";
+
+        impl Invite {
+            fn open(app: &App<'_>) -> Self {
+                let secrets = MemorySecretStore::new();
+                let session = create(&app.http, &secrets);
+                let mut invite = Self {
+                    secrets,
+                    ctx: PairContext {
+                        vault_id: session.vault_id,
+                        pairing_id: PairingId::from_bytes([0; 16]),
+                    },
+                    session,
+                    approver: None,
+                };
+                invite.again(app);
+                invite
+            }
+
+            /// A new invite of the same library.
+            fn again(&mut self, app: &App<'_>) {
+                let head = self.session.head_manifest_id.expect("head");
+                let open = with_client(&app.http, &self.secrets, "Laptop", |a| {
+                    block_on(a.open_pairing(&self.session)).expect("pairing")
+                });
+                let (_hello, approver) = with_client(&app.http, &self.secrets, "Laptop", |a| {
+                    block_on(a.start_manual_approver(&self.session, open.pairing_id, head, CODE))
+                        .expect("hello")
+                });
+                self.ctx.pairing_id = open.pairing_id;
+                self.approver = Some(approver);
+            }
+
+            fn line(&self) -> String {
+                format!(
+                    "delupad-pair {ORIGIN} {} {}",
+                    self.ctx.vault_id, self.ctx.pairing_id
+                )
+            }
+
+            /// The other device compares the codes and adds this one.
+            fn approve(&mut self, app: &App<'_>) {
+                let approver = self.approver.take().expect("not read yet");
+                let head = self.session.head_manifest_id.expect("head");
+                with_client(&app.http, &self.secrets, "Laptop", |a| {
+                    let msg = block_on(a.poll_manual_msg_a(&self.session, self.ctx)).expect("msg");
+                    let key = approver.finish(&msg).expect("pake");
+                    let payload =
+                        block_on(a.poll_manual_join(&self.session, self.ctx, &key)).expect("asked");
+                    block_on(a.approve_manual(&mut self.session, self.ctx, &key, &payload, head))
+                        .expect("approve");
+                });
+            }
+
+            /// The other device reads what was sent; wrong digits end the
+            /// invite there, as in the app.
+            fn read(&mut self, app: &App<'_>) {
+                let approver = self.approver.take().expect("not read yet");
+                with_client(&app.http, &self.secrets, "Laptop", |a| {
+                    let msg = block_on(a.poll_manual_msg_a(&self.session, self.ctx)).expect("msg");
+                    let key = approver.finish(&msg).expect("pake");
+                    if block_on(a.poll_manual_join(&self.session, self.ctx, &key)).is_err() {
+                        block_on(a.end_wrong_digits(&self.session, self.ctx)).expect("end");
+                    }
+                });
+            }
+        }
+
+        fn copy(app: &mut App<'_>, text: &str) {
+            app.cx
+                .write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        }
+
+        fn join_open(app: &mut App<'_>) {
+            app.ws.update(app.cx, |w, cx| w.dsync_join_open(cx));
+            app.cx.run_until_parked();
+        }
+
+        fn phase(app: &mut App<'_>) -> JoinPhase {
+            app.cx.update(|_, cx| cx.global::<SyncUi>().join_phase)
+        }
+
+        /// Lets the waits between two looks at the server pass.
+        fn pass(app: &mut App<'_>) {
+            for _ in 0..4 {
+                app.cx
+                    .executor()
+                    .advance_clock(std::time::Duration::from_secs(3));
+                app.cx.run_until_parked();
+            }
+        }
+
+        /// Slice 5: after a paste only the digits are left to type, and the
+        /// server's name is on screen.
         #[gpui::test]
-        fn a_server_that_wants_a_secret_says_so_before_the_consent(cx: &mut TestAppContext) {
+        fn after_a_paste_only_the_digits_are_left_and_the_server_is_named(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let invite = Invite::open(&app);
+            join_open(&mut app);
+            copy(&mut app, "shopping list");
+            app.press("delu-invite-paste");
+            assert_eq!(
+                sheet(&mut app).1.as_deref(),
+                Some("That is not an invite. On the other device press Add, then Copy invite.")
+            );
+
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            assert_eq!(sheet(&mut app), (DeluSheet::Join, None));
+            let said = heard(&mut app);
+            assert!(said.iter().any(|n| n == "sync.example.com"), "{said:#?}");
+            assert!(!said.iter().any(|n| n == "Library ID"), "{said:#?}");
+
+            app.press("delu-join-go");
+            assert_eq!(phase(&mut app), JoinPhase::Form, "asked with no digits");
+            type_into(&mut app, |ui| &ui.delu_code, "4829 1357", false);
+            app.press("delu-join-go");
+            assert!(matches!(phase(&mut app), JoinPhase::Waiting(_)));
+        }
+
+        /// Slice 5: IDs are shown in fours, and accepted by hand with spaces,
+        /// hyphens and small letters; a short one says so under its box.
+        #[gpui::test]
+        fn ids_typed_by_hand_are_accepted_in_fours_and_small_letters(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let invite = Invite::open(&app);
+            join_open(&mut app);
+            app.press("delu-join-by-hand");
+            let typed = |id: String| {
+                id.as_bytes()
+                    .chunks(4)
+                    .map(String::from_utf8_lossy)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase()
+                    .replacen(' ', "-", 2)
+            };
+            let vault = typed(invite.ctx.vault_id.to_string());
+            let pairing = typed(invite.ctx.pairing_id.to_string());
+            type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, false);
+            type_into(
+                &mut app,
+                |ui| &ui.delu_vault,
+                &vault[..vault.len() - 1],
+                false,
+            );
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            let said = heard(&mut app);
+            let short = "One character is missing. It has 26.";
+            assert!(said.iter().any(|n| n == short), "{said:#?}");
+
+            type_into(&mut app, |ui| &ui.delu_vault, &vault, false);
+            type_into(&mut app, |ui| &ui.delu_pairing, &pairing, false);
+            app.press("delu-join-go");
+            assert!(
+                matches!(phase(&mut app), JoinPhase::Waiting(_)),
+                "{:?}",
+                sheet(&mut app)
+            );
+        }
+
+        /// Slice 5: a wrong invite, wrong digits and an invite out of time each
+        /// have their own sentence, and nothing else is said as one of them.
+        #[gpui::test]
+        fn a_wrong_invite_wrong_digits_and_a_late_one_each_say_so(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let mut invite = Invite::open(&app);
+            let ask = |app: &mut App<'_>, line: &str, code: &str| {
+                join_open(app);
+                copy(app, line);
+                app.press("delu-invite-paste");
+                type_into(app, |ui| &ui.delu_code, code, false);
+                app.press("delu-join-go");
+                sheet(app).1
+            };
+            let unknown = format!(
+                "delupad-pair {ORIGIN} {} {}",
+                invite.ctx.vault_id,
+                PairingId::from_bytes([3; 16])
+            );
+            assert_eq!(
+                ask(&mut app, &unknown, CODE).as_deref(),
+                Some(
+                    "The server does not know this invite. Press Add a device on the other one again."
+                )
+            );
+
+            // Wrong digits show once the other device has tried them.
+            assert_eq!(ask(&mut app, &invite.line(), "99999999"), None);
+            invite.read(&app);
+            pass(&mut app);
+            assert_eq!(phase(&mut app), JoinPhase::Form);
+            assert_eq!(
+                sheet(&mut app).1.as_deref(),
+                Some("Those digits don\u{2019}t match. Check them on the other device.")
+            );
+            // That invite is spent, so it is not left in the box.
+            assert!(
+                app.cx
+                    .update(|_, cx| cx.global::<SyncUi>().join_host.is_none())
+            );
+
+            invite.again(&app);
+            assert_eq!(ask(&mut app, &invite.line(), CODE), None);
+            with_client(&app.http, &invite.secrets, "Laptop", |a| {
+                block_on(a.refuse_invite(&invite.session, invite.ctx)).expect("refuse");
+            });
+            pass(&mut app);
+            assert_eq!(
+                sheet(&mut app).1.as_deref(),
+                Some("The other device did not add this one.")
+            );
+
+            // A failure that is not about the invite or the digits says itself.
+            invite.again(&app);
+            app.http.server.lock().unwrap().net.refuse = Some((507, "storage_full"));
+            assert_eq!(
+                ask(&mut app, &invite.line(), CODE).as_deref(),
+                Some("Your sync server is full.")
+            );
+            app.http.server.lock().unwrap().net.refuse = None;
+
+            *app.http.server.lock().unwrap().now.lock().unwrap() += 11 * 60 * 1000;
+            assert_eq!(
+                ask(&mut app, &invite.line(), CODE).as_deref(),
+                Some("That invite has run out. Press Add on the other device again.")
+            );
+        }
+
+        /// Slice 5: the adding device says why its invite is over, and offers
+        /// a new one.
+        #[gpui::test]
+        fn a_spent_invite_says_why_and_offers_a_new_one(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+
+            // The new device, with whatever it types, as far as asking.
+            let ask = |app: &mut App<'_>, code: &str| {
+                let (pairing, end) = app.cx.update(|_, cx| {
+                    let ui = cx.global::<SyncUi>();
+                    (ui.pairing_id_text.clone(), ui.add_end)
+                });
+                assert_eq!(end, None);
+                let phone = MemorySecretStore::new();
+                let identity = DeviceIdentity::generate(&mut platform_random()).expect("identity");
+                let progress = with_client(&app.http, &phone, "Phone", |b| {
+                    block_on(b.join_manual(
+                        session.vault_id,
+                        pairing.parse().expect("pairing id"),
+                        code,
+                        &identity,
+                        "Phone",
+                    ))
+                    .expect("join")
+                });
+                (phone, identity, progress)
+            };
+            let shown = |app: &mut App<'_>| {
+                app.cx
+                    .update(|_, cx| cx.global::<SyncUi>().manual_code.replace(' ', ""))
+            };
+            let assert_says_end = |app: &mut App<'_>, why: &str| {
+                let said = heard(app);
+                assert!(said.iter().any(|n| n == why), "{said:#?}");
+                assert!(said.iter().any(|n| n == "New invite"), "{said:#?}");
+            };
+
+            let wrong = if shown(&mut app) == "99999999" {
+                "11111111"
+            } else {
+                "99999999"
+            };
+            let (phone, identity, progress) = ask(&mut app, wrong);
+            pass(&mut app);
+            assert_says_end(&mut app, "The digits typed there didn\u{2019}t match.");
+            let told = with_client(&app.http, &phone, "Phone", |b| {
+                block_on(b.collect_manual(&progress, &identity))
+            });
+            assert!(
+                matches!(told, Err(ClientError::Ended(InviteEnd::Digits))),
+                "the new device is not told"
+            );
+
+            app.press("delu-add-new");
+            let code = shown(&mut app);
+            let (phone, _, progress) = ask(&mut app, &code);
+            with_client(&app.http, &phone, "Phone", |b| {
+                block_on(b.leave_invite(&progress)).expect("leave");
+            });
+            pass(&mut app);
+            assert_says_end(&mut app, "The new device stopped.");
+
+            app.press("delu-add-new");
+            app.cx
+                .update(|_, cx| cx.global_mut::<SyncUi>().pairing_expiry_ms = 1);
+            pass(&mut app);
+            assert_says_end(&mut app, "Time is up.");
+
+            // The last second still counts, and the end of it is said before
+            // the next look at the server.
+            app.press("delu-add-new");
+            let ends_in = |app: &mut App<'_>, ms: i64| {
+                app.cx.update(|_, cx| {
+                    cx.global_mut::<SyncUi>().pairing_expiry_ms = crate::time::now_ms() as i64 + ms;
+                });
+                app.ws.update(app.cx, |_, cx| cx.notify());
+            };
+            ends_in(&mut app, 500);
+            let said = heard(&mut app);
+            assert!(said.iter().any(|n| n == "Good for 0:01"), "{said:#?}");
+            ends_in(&mut app, 0);
+            assert_says_end(&mut app, "Time is up.");
+            let said = heard(&mut app);
+            assert!(!said.iter().any(|n| n.starts_with("Good for")), "{said:#?}");
+        }
+
+        /// The new device's side of an invite the app has on screen.
+        struct Phone {
+            secrets: MemorySecretStore,
+            identity: DeviceIdentity,
+            progress: delu_sync::client::ManualJoinProgress,
+        }
+
+        impl Phone {
+            /// Types what the app shows and asks, then lets the app see it.
+            fn ask(app: &mut App<'_>, vault: VaultId) -> Self {
+                let (pairing, code) = app.cx.update(|_, cx| {
+                    let ui = cx.global::<SyncUi>();
+                    (ui.pairing_id_text.clone(), ui.manual_code.replace(' ', ""))
+                });
+                let secrets = MemorySecretStore::new();
+                let identity = DeviceIdentity::generate(&mut platform_random()).expect("identity");
+                let progress = with_client(&app.http, &secrets, "Phone", |b| {
+                    block_on(b.join_manual(
+                        vault,
+                        pairing.parse().expect("pairing id"),
+                        &code,
+                        &identity,
+                        "Phone",
+                    ))
+                    .expect("join")
+                });
+                pass(app);
+                Self {
+                    secrets,
+                    identity,
+                    progress,
+                }
+            }
+
+            fn leave(&self, app: &App<'_>) {
+                with_client(&app.http, &self.secrets, "Phone", |b| {
+                    block_on(b.leave_invite(&self.progress)).expect("leave");
+                });
+            }
+
+            fn told(&self, app: &App<'_>) -> Result<VaultSession, ClientError> {
+                with_client(&app.http, &self.secrets, "Phone", |b| {
+                    block_on(b.collect_manual(&self.progress, &self.identity))
+                })
+            }
+        }
+
+        /// How many approvals the server was sent.
+        fn approvals(app: &App<'_>) -> usize {
+            let server = app.http.server.lock().unwrap();
+            let asked = server.net.asked.iter();
+            asked.filter(|r| r.ends_with("/approve")).count()
+        }
+
+        /// Slice 6: "They differ", and Cancel on either device, end the invite
+        /// for both, and no key is sent.
+        #[gpui::test]
+        fn they_differ_and_cancel_end_the_invite_and_send_no_key(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            let vault = session.vault_id;
+            app.bind(vault);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+
+            app.press("delu-add-device");
+            let phone = Phone::ask(&mut app, vault);
+            app.press("delu-approve-differ");
+            app.cx.run_until_parked();
+            assert_eq!(sheet(&mut app).0, DeluSheet::None);
+            assert!(matches!(
+                phone.told(&app),
+                Err(ClientError::Ended(InviteEnd::Refused))
+            ));
+
+            // The new device stops while the code is compared here.
+            app.press("delu-add-device");
+            let phone = Phone::ask(&mut app, vault);
+            phone.leave(&app);
+            pass(&mut app);
+            let said = heard(&mut app);
+            assert!(
+                said.iter().any(|n| n == "The new device stopped."),
+                "{said:#?}"
+            );
+            assert!(!said.iter().any(|n| n == "Same code, add it"), "{said:#?}");
+
+            assert_eq!(approvals(&app), 0);
+
+            // It stops just before the press.
+            app.press("delu-add-new");
+            let phone = Phone::ask(&mut app, vault);
+            phone.leave(&app);
+            app.press("delu-approve-go");
+            app.cx.run_until_parked();
+            let said = heard(&mut app);
+            assert!(
+                said.iter().any(|n| n == "The new device stopped."),
+                "{said:#?}"
+            );
+            assert!(matches!(
+                phone.told(&app),
+                Err(ClientError::Ended(InviteEnd::Stopped))
+            ));
+
+            // Cancel before anyone asked leaves no invite to ask on.
+            app.press("delu-add-new");
+            let pairing = app
+                .cx
+                .update(|_, cx| cx.global::<SyncUi>().pairing_id_text.clone());
+            app.press("delu-add-cancel");
+            app.cx.run_until_parked();
+            let secrets = MemorySecretStore::new();
+            let identity = DeviceIdentity::generate(&mut platform_random()).expect("identity");
+            let late = with_client(&app.http, &secrets, "Phone", |b| {
+                block_on(b.join_manual(
+                    vault,
+                    pairing.parse().expect("pairing id"),
+                    CODE,
+                    &identity,
+                    "Phone",
+                ))
+                .map(|_| ())
+            });
+            assert!(late.is_err());
+            // The one approval sent is the press the server turned down.
+            assert_eq!(approvals(&app), 1);
+        }
+
+        /// Slice 6: Cancel on the new device ends the invite for the adding one.
+        #[gpui::test]
+        fn cancel_on_the_new_device_ends_the_invite(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let invite = Invite::open(&app);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            assert!(matches!(phase(&mut app), JoinPhase::Waiting(_)));
+
+            app.press("delu-join-cancel2");
+            pass(&mut app);
+            assert_eq!(sheet(&mut app).0, DeluSheet::None);
+            let told = with_client(&app.http, &invite.secrets, "Laptop", |a| {
+                block_on(a.poll_manual_msg_a(&invite.session, invite.ctx))
+            });
+            assert!(
+                matches!(told, Err(ClientError::Ended(InviteEnd::Stopped))),
+                "{told:?}"
+            );
+            assert_eq!(approvals(&app), 0);
+        }
+
+        /// Slice 6: a new device reads the last step before it sends anything,
+        /// "Not now" leaves it so, and no further sheet follows "Start
+        /// syncing".
+        #[gpui::test]
+        fn nothing_is_uploaded_before_start_syncing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let mut invite = Invite::open(&app);
+            // What the server was asked to keep since the invite was opened:
+            // reads, and the two devices' talk about the invite, aside.
+            let before = app.http.server.lock().unwrap().net.asked.len();
+            let sent = |app: &App<'_>| {
+                let server = app.http.server.lock().unwrap();
+                server.net.asked[before..]
+                    .iter()
+                    .filter(|r| {
+                        !r.starts_with("GET ")
+                            && !r.contains("/pairings/")
+                            && !r.ends_with("/blobs:get")
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            invite.approve(&app);
+            pass(&mut app);
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            assert_eq!(sent(&app), Vec::<String>::new());
+
+            app.press("delu-not-now");
+            pass(&mut app);
+            assert_eq!(sent(&app), Vec::<String>::new());
+
+            turn_on(&mut app);
+            pass(&mut app);
+            assert_eq!(sent(&app), Vec::<String>::new());
+            app.press("delu-consent-yes");
+            pass(&mut app);
+            assert_eq!(sheet(&mut app).0, DeluSheet::None);
+            assert!(!sent(&app).is_empty(), "nothing was sent after");
+        }
+
+        /// Set-up opened, with `address` typed and entered in step 1.
+        fn ask(app: &mut App<'_>, address: &str) {
+            turn_on(app);
+            type_into(app, |ui| &ui.delu_server_own, address, true);
+        }
+
+        /// No sync copy was asked for: every request was the question of step 1.
+        fn assert_only_asked(app: &App<'_>) {
+            let server = app.http.server.lock().unwrap();
+            assert!(
+                server.net.asked.iter().all(|r| r == "GET /v1/creation"),
+                "{:?}",
+                server.net.asked
+            );
+        }
+
+        fn key_shown(app: &mut App<'_>) -> String {
+            app.cx
+                .update(|_, cx| cx.global::<SyncUi>().recovery_text.clone())
+        }
+
+        fn keep(app: &mut App<'_>) {
+            app.cx
+                .update(|_, cx| cx.global_mut::<SyncUi>().kept_recovery = true);
+            app.ws.update(app.cx, |_, cx| cx.notify());
+        }
+
+        /// Slice 3: a wrong address or a server that will not make a copy is
+        /// said in step 1, before there is a key.
+        #[gpui::test]
+        fn a_wrong_address_or_a_closed_server_is_said_in_step_1(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let nothing =
+                "Nothing answers at that address. Check it, and that the server is running.";
+            for (address, says) in [
+                (
+                    "http://sync.example.com",
+                    "The address must start with https://.",
+                ),
+                ("sync.example.com", "The address must start with https://."),
+                ("https://sync.example.com/notes", nothing),
+            ] {
+                ask(&mut app, address);
+                assert_eq!(
+                    sheet(&mut app),
+                    (DeluSheet::Server, Some(says.to_owned())),
+                    "{address}"
+                );
+                let heard = heard(&mut app);
+                assert!(heard.iter().any(|name| name == says), "{heard:#?}");
+            }
+            app.http.server.lock().unwrap().net.offline = true;
+            ask(&mut app, ORIGIN);
+            assert_eq!(
+                sheet(&mut app),
+                (DeluSheet::Server, Some(nothing.to_owned()))
+            );
+            app.http.server.lock().unwrap().net.offline = false;
+
+            app.http.server.lock().unwrap().config.creation_gate = CreationGate::Closed;
+            ask(&mut app, ORIGIN);
+            let closed = "This server does not take new copies.";
+            assert_eq!(
+                sheet(&mut app),
+                (DeluSheet::Server, Some(closed.to_owned()))
+            );
+            // It has no setup password to ask for.
+            assert!(!app.cx.update(|_, cx| cx.global::<SyncUi>().secret_wanted));
+            let heard = heard(&mut app);
+            assert!(heard.iter().any(|name| name == closed), "{heard:#?}");
+            assert!(key_shown(&mut app).is_empty(), "a key was made for nothing");
+            assert_only_asked(&app);
+        }
+
+        /// The password box appears in step 1, a wrong password is said under
+        /// it, and only one the server takes is kept.
+        #[gpui::test]
+        fn a_server_that_wants_a_password_asks_for_it_in_step_1(cx: &mut TestAppContext) {
             let _serial = serial_guard();
             let mut app = unset(cx);
             app.http.server.lock().unwrap().config.creation_gate =
                 CreationGate::Secret("right".to_owned());
-            let asks = "sync.example.com asks for a creation secret. Add it under Advanced, then turn Delu Sync on again.";
-
-            type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, true);
-            assert_eq!(sheet(&mut app), (DeluSheet::None, Some(asks.to_owned())));
-            turn_on(&mut app);
-            assert_eq!(sheet(&mut app), (DeluSheet::None, Some(asks.to_owned())));
-            assert!(app.cx.update(|_, cx| cx.global::<SyncUi>().advanced_open));
+            ask(&mut app, ORIGIN);
+            assert_eq!(sheet(&mut app), (DeluSheet::Server, None));
+            let asked = heard(&mut app);
+            assert!(
+                asked.iter().any(|name| name == "Setup password"),
+                "{asked:#?}"
+            );
 
             type_into(&mut app, |ui| &ui.delu_secret, "wrong", true);
             assert_eq!(
-                sheet(&mut app).1.as_deref(),
-                Some(
-                    "sync.example.com did not accept the creation secret. Check it under Advanced."
+                sheet(&mut app),
+                (
+                    DeluSheet::Server,
+                    Some("That is not this server\u{2019}s setup password.".to_owned())
                 )
             );
+            assert!(!saved(&app, "sync.example.com"));
+
             type_into(&mut app, |ui| &ui.delu_secret, "right", true);
+            assert_eq!(sheet(&mut app), (DeluSheet::Sends, None));
+            assert!(saved(&app, "sync.example.com"));
+            assert_only_asked(&app);
+        }
+
+        /// Slice 3: a server without the question of step 1 still works.
+        #[gpui::test]
+        fn a_server_without_the_question_still_works(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            app.http.server.lock().unwrap().net.no_creation_route = true;
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
+            keep(&mut app);
+            app.press("delu-rec-finish");
             assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            app.assert_synced();
+        }
+
+        /// Slice 3: leaving at any step leaves nothing on the server.
+        #[gpui::test]
+        fn not_now_at_any_step_leaves_nothing_on_the_server(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            for (step, way_out) in [
+                (1, "delu-setup-cancel"),
+                (2, "delu-sends-not-now"),
+                (3, "delu-rec-not-now"),
+            ] {
+                turn_on(&mut app);
+                if step > 1 {
+                    type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, true);
+                }
+                if step > 2 {
+                    app.press("delu-sends-next");
+                    assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
+                }
+                app.press(way_out);
+                assert_eq!(sheet(&mut app).0, DeluSheet::None, "step {step}");
+                assert!(key_shown(&mut app).is_empty(), "step {step}");
+                let p = prefs::get();
+                assert!(!p.delu_enabled && p.delu_vault_id.is_empty(), "step {step}");
+            }
+            assert_only_asked(&app);
+        }
+
+        /// Slice 3: step 3 shows the Library ID of the copy the key opens, in fours.
+        /// "Turn on sync" does nothing until the tick is set.
+        #[gpui::test]
+        fn turn_on_sync_waits_for_the_tick(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            app.press("delu-rec-finish");
+            assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
+            assert!(prefs::get().delu_vault_id.is_empty());
+            assert_only_asked(&app);
+            let shown = heard(&mut app);
+
+            keep(&mut app);
+            app.press("delu-rec-finish");
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            let library = prefs::get().delu_vault_id;
+            let fours = library
+                .as_bytes()
+                .chunks(4)
+                .map(String::from_utf8_lossy)
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(!library.is_empty());
+            assert!(shown.contains(&fours), "{fours}: {shown:#?}");
+        }
+
+        // -- review of the set-up, add, join and compare sheets --------------------
+
+        /// What a person keeps, reads across or types is on the screen after
+        /// the real path, not only after the picture hook. The tick is pressed.
+        #[gpui::test]
+        fn review_what_a_person_keeps_or_types_is_on_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let fours = |id: &str| {
+                id.as_bytes()
+                    .chunks(4)
+                    .map(String::from_utf8_lossy)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let mut app = unset(cx);
+            let has = |app: &mut App<'_>, what: &str| {
+                let said = heard(app);
+                assert!(said.iter().any(|n| n == what), "no {what} in {said:#?}");
+            };
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            let key = key_shown(&mut app);
+            assert!(!key.is_empty());
+            has(&mut app, ORIGIN);
+            has(&mut app, &key);
+            app.press("delu-kept");
+            app.press("delu-rec-finish");
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            app.assert_synced();
+
+            let vault = prefs::get().delu_vault_id;
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            let (code, pairing) = app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                (ui.manual_code.clone(), ui.pairing_id_text.clone())
+            });
+            has(&mut app, &code);
+            app.press("delu-add-copy");
+            let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(
+                copied,
+                Some(format!("delupad-pair {ORIGIN} {vault} {pairing}"))
+            );
+            app.press("delu-add-by-hand");
+            has(&mut app, ORIGIN);
+            has(&mut app, &fours(&vault));
+            has(&mut app, &fours(&pairing));
+
+            let phone = Phone::ask(&mut app, vault.parse().expect("library id"));
+            let theirs = format_fingerprint(&device_fingerprint(&phone.identity.ed_pub()));
+            has(&mut app, &theirs);
+        }
+
+        /// The recovery step names the library the key opens.
+        #[gpui::test]
+        fn review_the_key_step_shows_the_library_id(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            let id = app.cx.update(|_, cx| {
+                let prepared = cx.global::<SyncUi>().prepared.as_ref();
+                prepared.expect("prepared").session.vault_id.as_bytes()
+            });
+            let shown = format_fingerprint(&id);
+            let said = heard(&mut app);
+            assert!(said.contains(&shown), "no {shown} in {said:#?}");
+        }
+
+        /// "New invite" with the server gone leaves the spent invite spent.
+        #[gpui::test]
+        fn review_a_new_invite_that_never_came_is_not_shown_as_live(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            let phone = Phone::ask(&mut app, session.vault_id);
+            phone.leave(&app);
+            pass(&mut app);
+            app.http.server.lock().unwrap().net.offline = true;
+            app.press("delu-add-new");
+            app.cx.run_until_parked();
+            let said = heard(&mut app);
+            assert!(
+                !said
+                    .iter()
+                    .any(|n| n == "Waiting for the new device\u{2026}"),
+                "{said:#?}"
+            );
+        }
+
+        /// One answer lost while the new device waits does not end its wait
+        /// while the other device can still add it.
+        #[gpui::test]
+        fn review_one_lost_answer_does_not_end_the_wait(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let mut invite = Invite::open(&app);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            app.http.server.lock().unwrap().net.cut_at = Some(("GET", "", false));
+            pass(&mut app);
+            app.http.server.lock().unwrap().net.offline = false;
+            // The other device was told nothing, so this still works there.
+            invite.approve(&app);
+            pass(&mut app);
+            let now = sheet(&mut app);
+            assert_eq!(now.0, DeluSheet::Consent, "{now:?}");
+        }
+
+        /// The counts are read before sync can start.
+        #[gpui::test]
+        fn review_counts_that_cannot_be_read_do_not_let_sync_start(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let mut invite = Invite::open(&app);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            invite.approve(&app);
+            app.http.server.lock().unwrap().net.cut_at = Some(("POST", "/ack", false));
+            pass(&mut app);
+            assert_eq!(sheet(&mut app).0, DeluSheet::Consent);
+            app.press("delu-consent-yes");
+            assert!(!prefs::get().delu_enabled, "sync started with no counts");
+        }
+
+        /// An invite another device has used is not one that ran out.
+        #[gpui::test]
+        fn review_a_used_invite_is_not_called_run_out(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let invite = Invite::open(&app);
+            let other = MemorySecretStore::new();
+            let identity = DeviceIdentity::generate(&mut platform_random()).expect("identity");
+            with_client(&app.http, &other, "Other", |b| {
+                block_on(b.join_manual(
+                    invite.ctx.vault_id,
+                    invite.ctx.pairing_id,
+                    CODE,
+                    &identity,
+                    "Other",
+                ))
+                .map(|_| ())
+                .expect("first")
+            });
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            assert_ne!(
+                sheet(&mut app).1.as_deref(),
+                Some("That invite has run out. Press Add on the other device again.")
+            );
+        }
+
+        /// A mistyped Library ID does not say the synced copy is gone.
+        #[gpui::test]
+        fn review_a_mistyped_library_id_is_not_called_gone(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let invite = Invite::open(&app);
+            join_open(&mut app);
+            app.press("delu-join-by-hand");
+            type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, false);
+            let wrong = VaultId::from_bytes([9; 16]).to_string();
+            type_into(&mut app, |ui| &ui.delu_vault, &wrong, false);
+            let pairing = invite.ctx.pairing_id.to_string();
+            type_into(&mut app, |ui| &ui.delu_pairing, &pairing, false);
+            type_into(&mut app, |ui| &ui.delu_code, CODE, false);
+            app.press("delu-join-go");
+            let said = sheet(&mut app).1.unwrap_or_default();
+            assert!(!said.starts_with("The synced copy is gone"), "{said}");
+        }
+
+        /// A "Turn on sync" that got halfway, then "Not now", leaves nothing on
+        /// the server.
+        #[gpui::test]
+        fn review_not_now_after_a_half_done_turn_on_leaves_nothing(cx: &mut TestAppContext) {
+            use delu_sync_server::Store as _;
+
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            let id = app.cx.update(|_, cx| {
+                let prepared = cx.global::<SyncUi>().prepared.as_ref();
+                prepared.expect("prepared").session.vault_id
+            });
+            keep(&mut app);
+            app.http.server.lock().unwrap().net.cut_at = Some(("PUT", "", false));
+            app.press("delu-rec-finish");
+            app.http.server.lock().unwrap().net.offline = false;
+            app.press("delu-rec-not-now");
+            pass(&mut app);
+            // Gone, or marked for deletion: the server's own delete has a grace.
+            let server = app.http.server.lock().unwrap();
+            let left = server.store.vault(&id).map(|v| v.state);
+            assert!(
+                matches!(left, None | Some(VaultState::Deleting { .. })),
+                "a synced copy is left on the server: {left:?}"
+            );
+        }
+
+        /// A setup password typed for one server is gone once set-up is left.
+        #[gpui::test]
+        fn review_a_setup_password_is_forgotten_on_cancel(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            app.http.server.lock().unwrap().config.creation_gate =
+                CreationGate::Secret("right".to_owned());
+            ask(&mut app, ORIGIN);
+            type_into(&mut app, |ui| &ui.delu_secret, "wrong", true);
+            app.press("delu-setup-cancel");
             turn_on(&mut app);
-            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            let kept = app
+                .cx
+                .update(|_, cx| cx.global::<SyncUi>().delu_secret.read(cx).text.clone());
+            assert_eq!(kept, "");
+        }
+
+        /// A server that fails the question is said in step 1, before a key.
+        #[gpui::test]
+        fn review_a_failing_server_is_said_in_step_1(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            app.http.server.lock().unwrap().net.refuse = Some((500, "internal_error"));
+            ask(&mut app, ORIGIN);
+            assert_eq!(sheet(&mut app).0, DeluSheet::Server);
+        }
+
+        /// The other device's answer to "Same code, add it" is lost, and the
+        /// person then leaves: the sheet must not end as if nothing was added.
+        #[gpui::test]
+        fn review_a_lost_approval_is_not_left_as_not_added(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            let phone = Phone::ask(&mut app, session.vault_id);
+            app.http.server.lock().unwrap().net.cut_at = Some(("POST", "/approve", true));
+            app.press("delu-approve-go");
+            app.cx.run_until_parked();
+            app.http.server.lock().unwrap().net.offline = false;
+            app.press("delu-approve-differ");
+            app.cx.run_until_parked();
+            assert!(
+                phone.told(&app).is_err() || sheet(&mut app).0 != DeluSheet::None,
+                "the device was added and the sheet closed without a word"
+            );
+        }
+
+        /// Nothing is being waited for while the server cannot be asked.
+        #[gpui::test]
+        fn the_waiting_line_goes_while_the_server_is_away(cx: &mut TestAppContext) {
+            const WAITING: &str = "Waiting for the new device\u{2026}";
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            app.http.server.lock().unwrap().net.offline = true;
+            pass(&mut app);
+            assert!(sheet(&mut app).1.is_some(), "nothing says why");
+            assert!(!heard(&mut app).iter().any(|n| n == WAITING));
+            app.http.server.lock().unwrap().net.offline = false;
+            pass(&mut app);
+            assert_eq!(sheet(&mut app), (DeluSheet::AddDevice, None));
+            assert!(heard(&mut app).iter().any(|n| n == WAITING));
+        }
+
+        /// A sheet left while its invite was being made does not stay busy.
+        #[gpui::test]
+        fn an_invite_nobody_waited_for_leaves_nothing_busy(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.ws.update(app.cx, |w, cx| {
+                w.dsync_add_begin(cx);
+                w.dsync_close_sheet(cx);
+            });
+            app.cx.run_until_parked();
+            assert!(!app.cx.update(|_, cx| cx.global::<SyncUi>().busy));
+            assert_eq!(sheet(&mut app).0, DeluSheet::None);
         }
     }
 
@@ -2246,7 +3297,10 @@ mod restored_server {
             open_page(&app.ws, app.cx, "sync", false);
             draw(app.cx, &app.ws, (1100., 820.));
 
-            // The server's address and secret, typed and entered as a person does.
+            // The server's address and then its password, typed and entered in
+            // step 1 as a person does.
+            app.ws.update(app.cx, |w, cx| w.dsync_turn_on_begin(cx));
+            app.cx.run_until_parked();
             for (secret, text) in [(false, ORIGIN), (true, SERVER_SECRET)] {
                 app.ws.update(app.cx, |_, cx| {
                     let ui = cx.global::<SyncUi>();
@@ -2262,15 +3316,9 @@ mod restored_server {
                 });
                 app.cx.run_until_parked();
             }
-            app.ws.read_with(app.cx, |w, _| {
-                let saved = &w.sync.native.delu_creation_saved;
-                assert!(saved.contains("sync.example.com"), "{saved:?}");
-            });
 
-            // Turn on, keep the recovery key, finish.
-            app.ws.update(app.cx, |w, cx| w.dsync_turn_on_begin(cx));
-            app.cx.run_until_parked();
-            app.press("delu-consent-yes");
+            // Keep the recovery key, finish.
+            app.press("delu-sends-next");
             assert_eq!(
                 sheet(&mut app).0,
                 DeluSheet::Recovery,
@@ -2314,7 +3362,7 @@ mod restored_server {
                 .cx
                 .update(|_, cx| cx.global::<SyncUi>().manual_key.clone());
             leaks.bytes("the pairing key", &key.expect("a pairing key"));
-            say(&mut app, "Approve Pixel 9");
+            say(&mut app, "Same code, add it");
             let joined = with_client(&app.http, &phone, "Pixel 9", |c| {
                 block_on(c.collect_manual(&progress, &identity)).expect("collect")
             });
@@ -2541,12 +3589,10 @@ mod restored_server {
                 CreationGate::Secret("not saved here".into());
             keep_and_finish(&mut app);
             let (open, error) = sheet(&mut app);
-            assert_eq!(open, DeluSheet::None);
+            assert_eq!(open, DeluSheet::StartOver);
             assert_eq!(
                 error.as_deref(),
-                Some(
-                    "sync.example.com asks for a creation secret. Add it under Advanced, then start over again. The synced copy is as it was."
-                )
+                Some("sync.example.com asks for a setup password. The synced copy is as it was.")
             );
             assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
             assert!(prefs::get().delu_starting_over.is_empty());
@@ -2563,16 +3609,24 @@ mod restored_server {
             app.press("delu-start-over");
             app.press("delu-start-over-go");
             let (open, error) = sheet(&mut app);
-            assert_eq!(open, DeluSheet::None);
+            assert_eq!(open, DeluSheet::StartOver);
             assert!(
-                error
-                    .is_some_and(|e| e.starts_with("sync.example.com asks for a creation secret."))
+                error.is_some_and(|e| e.starts_with("sync.example.com asks for a setup password."))
             );
             let key = app
                 .cx
                 .update(|_, cx| cx.global::<SyncUi>().recovery_text.clone());
             assert!(key.is_empty(), "a recovery key was made for nothing");
             assert_eq!(old_state(&app, session.vault_id), Some(VaultState::Active));
+
+            // The sheet takes the password, and goes on with it.
+            app.ws.update(app.cx, |_, cx| {
+                let field = cx.global::<SyncUi>().delu_secret.clone();
+                field.update(cx, |f, cx| f.set_text("not saved here", cx));
+            });
+            app.cx.run_until_parked();
+            app.press("delu-start-over-go");
+            assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
         }
 
         /// Another device of this library, which can delete the synced copy.
@@ -2800,7 +3854,9 @@ mod restored_server {
 }
 
 /// Every sheet, by the number `dsync_show_for_test` knows it by.
-const SHEETS: [u8; 15] = [0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18];
+const SHEETS: [u8; 18] = [
+    0, 1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21,
+];
 
 /// A window on Settings, Sync, with Delu Sync on, its server and its secrets in memory.
 fn on_the_sync_page(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -2894,7 +3950,7 @@ fn general_has_no_sync_row(cx: &mut TestAppContext) {
             "sync-coming-soon",
             "delu-sync-enabled",
             "delu-sync-now",
-            "delu-advanced",
+            "delu-set-up",
         ] {
             assert!(cx.debug_bounds(row).is_none(), "{row} is in General");
         }
@@ -2910,7 +3966,7 @@ fn git_sync_is_the_sync_pages_last_group(cx: &mut TestAppContext) {
     for size in [(1100., TALL), (390., TALL)] {
         draw(cx, &ws, size);
         let git = bounds(cx, "sync-enabled");
-        for row in ["delu-sync-now", "sync-device-name", "delu-advanced"] {
+        for row in ["delu-sync-now", "sync-device-name"] {
             assert!(bounds(cx, row).bottom() <= git.top(), "{row} at {size:?}");
         }
     }
@@ -2936,7 +3992,7 @@ fn with_sync_off_the_sync_page_shows_git_sync_and_coming_soon(cx: &mut TestAppCo
         "sync-enabled",
         "delu-sync-enabled",
         "delu-sync-now",
-        "delu-advanced",
+        "delu-set-up",
         "delu-turn-on",
         "delu-join-open",
     ] {
@@ -3237,6 +4293,15 @@ fn a_long_sync_sheet_scrolls_its_body_and_keeps_its_buttons(cx: &mut TestAppCont
     assert!(
         bounds(cx, "sync-sheet-content").size.height > bounds(cx, "sync-sheet-body").size.height
     );
+    // The tick the action waits on is never scrolled out of sight.
+    for size in [(320., 640.), (320., 480.)] {
+        draw_arrived(cx, &ws, size);
+        let (tick, foot) = (bounds(cx, "delu-kept"), bounds(cx, "sync-sheet-foot"));
+        assert!(
+            tick.top() >= foot.top() && tick.bottom() <= bounds(cx, "delu-rec-finish").top(),
+            "at {size:?}: {tick:?} in {foot:?}"
+        );
+    }
 }
 
 /// Slice 2: on a desktop the buttons stand at the right, the way out first; on a phone they

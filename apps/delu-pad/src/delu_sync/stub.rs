@@ -150,9 +150,8 @@ async fn load_web_model(
 }
 
 impl Workspace {
-    /// Web start (slice 6): the shared Delu Sync UI state, the creation-secret
-    /// mirror seeded from the wrapped store, and the page lifecycle listeners
-    /// the spec names — hidden flushes, visible/focus/online catch up. No
+    /// Web start (slice 6): the shared Delu Sync UI state and the page
+    /// lifecycle listeners the spec names — hidden flushes, visible/focus/online catch up. No
     /// timer runs at rest: the workspace is woken by the events themselves
     /// (and by the storage saver's change tick, via `web::vfs_changed`).
     pub(crate) fn sync_start(cx: &mut Context<Self>) {
@@ -163,33 +162,6 @@ impl Workspace {
         })
         .detach();
         super::web::note_workspace(cx.weak_entity(), cx.to_async());
-        // Seed the "creation secret saved" mirror from the wrapped store, so
-        // the creation-secret check after a reload reads the same answer as
-        // desktop's keychain cache.
-        cx.spawn(async move |this, cx| {
-            let seeded = this.update(cx, |w, cx| {
-                let secrets = w.dsync_secrets_arc(cx);
-                let origin = crate::delu_sync::prefs::get().delu_server_origin();
-                let known = crate::delu_sync::prefs::server_name(&origin)
-                    .is_some_and(|host| w.sync.native.delu_creation_saved.contains(&host));
-                (secrets, origin, known)
-            });
-            let Ok((secrets, origin, known)) = seeded else {
-                return;
-            };
-            if known || origin.is_empty() {
-                return;
-            }
-            if let Some(secret) = super::dsync::creation_secret_for(secrets.as_ref(), &origin).await
-                && !secret.is_empty()
-                && let Some(host) = crate::delu_sync::prefs::server_name(&origin)
-            {
-                let _ = this.update(cx, |w, _cx| {
-                    w.sync.native.delu_creation_saved.insert(host);
-                });
-            }
-        })
-        .detach();
         super::web::install_lifecycle(cx.weak_entity(), cx.to_async());
     }
 
@@ -406,21 +378,23 @@ impl Workspace {
     #[cfg(feature = "debug-api")]
     pub(crate) fn dsync_qa_open(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
         let which = match name {
-            "consent" => 0,
+            "server" => 0,
+            "server-password" => 16,
+            "sends" => 19,
             "recovery" => 1,
             "add" => 3,
+            "add-by-hand" => 20,
+            "add-wrong-digits" => 21,
+            "join-pasted" => 22,
+            "join-by-hand" => 6,
             "approve" => 4,
             "join" => 5,
             "join-waiting" => 7,
-            "join-done" => 8,
             "recover" => 9,
             "recover-working" => 10,
-            "recover-done" => 11,
             "remove" => 12,
             "delete" => 13,
-            "on-advanced" => 16,
-            "on" => 17,
-            "off" => 16,
+            "on" | "off" => 17,
             _ => return false,
         };
         self.dsync_show_for_test(cx, which);
