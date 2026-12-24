@@ -672,6 +672,10 @@ fn decode32_zeroizing(text: &str) -> Result<Zeroizing<[u8; 32]>, ClientError> {
     Ok(out)
 }
 
+/// What the recovery key signs over a challenge, for one route.
+type SignByKey =
+    fn(&RecoveryWrappingKey, VaultId, &[u8; 32]) -> Result<[u8; 64], delu_crypt::Error>;
+
 /// The ceremony client: one device's view of one server, over ports. The
 /// RNG is generic (not a trait object) because `delu-crypt`'s generators
 /// are generic over `R: RandomSource`; concrete adapters pass directly.
@@ -1705,12 +1709,11 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             })
             .to_string()
             .into_bytes();
-            let error = match self
+            let Err(error) = self
                 .call_json(HttpMethod::Post, &path, &body, None, false)
                 .await
-            {
-                Ok(_) => return Ok(()),
-                Err(error) => error,
+            else {
+                return Ok(());
             };
             // Removed before its enrolment reply arrived: these keys stay
             // out, so the next try makes new ones.
@@ -1818,7 +1821,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         vault_id: VaultId,
         wrapping: &RecoveryWrappingKey,
         route: &str,
-        sign: fn(&RecoveryWrappingKey, VaultId, &[u8; 32]) -> Result<[u8; 64], delu_crypt::Error>,
+        sign: SignByKey,
     ) -> Result<serde_json::Value, ClientError> {
         let (challenge, expires_at_ms) = self.recovery_challenge(vault_id).await?;
         let signature = sign(wrapping, vault_id, &challenge)?;
