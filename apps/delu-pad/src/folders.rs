@@ -1052,7 +1052,7 @@ impl Workspace {
                                     }),
                                 ),
                             )
-                            .when(crate::local_folders::PATHS_ON_DISK, |d| {
+                            .when(crate::local_folders::paths_readable(), |d| {
                                 d.when_some(self.store.folder_dir(Some(&m.id)), |d, dir| {
                                     d.child(
                                         row(

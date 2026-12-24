@@ -1920,3 +1920,72 @@ fn a_phone_names_a_note_by_its_library_and_file(cx: &mut TestAppContext) {
         assert_eq!(w.shown_path(id, true), crate::ui::tilde(&file));
     });
 }
+
+/// 24 Dec, on the phone: row menus still offered Show in File Manager and Copy Path. Where a
+/// path means nothing to a person, no row menu, shortcut or Settings row offers either.
+#[gpui::test]
+fn a_phone_offers_no_path_to_show_or_copy(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    cx.update(|_, cx| crate::shortcuts::init(cx));
+    let (note, folder, top) = ws.read_with(cx, |w, _| {
+        let note = w.current.clone().expect("the note is open");
+        let folder = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.note.is_none())
+            .map(|e| e.id.clone())
+            .expect("the Essays folder");
+        let top = crate::shared_store::top_row(&w.store.top_of(&note).expect("its library"));
+        (note, folder, top)
+    });
+    // a note's menu, a folder's and the library's own, with what each offers on a computer
+    let menus: [(&str, &[&str]); 3] = [
+        (&note, &["rm-reveal", "rm-copy-path", "rm-copy-rel"]),
+        (&folder, &["fr-reveal", "rm-copy-path", "rm-copy-rel"]),
+        (&top, &["rr-reveal", "rm-copy-path"]),
+    ];
+    for phone in [false, true] {
+        crate::local_folders::hide_paths_for_test(phone);
+        for (row, offers) in &menus {
+            ws.update(cx, |w, cx| {
+                w.row_menu = Some(crate::app::RowMenu {
+                    id: (*row).to_string(),
+                    pos: point(px(300.), px(100.)),
+                    corner: gpui::Anchor::TopLeft,
+                    sub: false,
+                    batch: false,
+                    from: None,
+                });
+                cx.notify();
+            });
+            draw(cx, &ws, (1200., 800.));
+            for item in *offers {
+                assert_eq!(
+                    cx.debug_bounds(item).is_some(),
+                    !phone,
+                    "{item} in the menu of {row}, on a phone: {phone}"
+                );
+            }
+        }
+        ws.update(cx, |w, cx| {
+            w.row_menu = None;
+            cx.notify();
+        });
+        let listed = cx.update(|_, cx| {
+            crate::shortcuts::rows(cx)
+                .iter()
+                .any(|(id, ..)| id.ends_with("::CopyPath"))
+        });
+        assert_eq!(listed, !phone, "Copy path in Settings, on a phone: {phone}");
+        cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".into())));
+        cx.dispatch_action(crate::copy_path::CopyPath);
+        cx.run_until_parked();
+        let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(
+            clipboard.as_deref() == Some("kept"),
+            phone,
+            "the shortcut, on a phone: {phone}"
+        );
+    }
+    crate::local_folders::hide_paths_for_test(false);
+}

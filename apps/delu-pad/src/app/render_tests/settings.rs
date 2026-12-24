@@ -3,8 +3,8 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    SIZES, consent_open, draw, editor_focused, long_note, note_place, open_files, open_with_note,
-    open_with_text, ready_remote, set_note_place,
+    SIZES, consent_open, draw, editor_focused, long_note, note_place, open_files,
+    open_in_subfolder, open_with_note, open_with_text, ready_remote, set_note_place,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -4787,4 +4787,66 @@ fn replace_key_on_a_phone_shows_the_field_it_opens(cx: &mut TestAppContext) {
         field.top() >= page.top() && field.bottom() <= page.bottom(),
         "{field:?} in {page:?}"
     );
+}
+
+/// 24 Dec, at 360 px: Text size's five choices ran off the screen. They take a second line, and
+/// the control still starts under its name, at the row's left edge (DESIGN.md §7).
+#[gpui::test]
+fn settings_text_size_wraps_under_its_name_on_a_phone(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    let phone = (360., 780.);
+    draw(cx, &ws, phone);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, phone);
+    }
+    let group = cx.debug_bounds("settings-group").expect("a group of rows");
+    let track = cx.debug_bounds("doc-size").expect("the Text size choices");
+    let first = cx.debug_bounds("doc-size-0").expect("the first choice");
+    let last = cx.debug_bounds("doc-size-4").expect("the last choice");
+    assert!(
+        last.top() >= first.bottom(),
+        "on a second line: {first:?} {last:?}"
+    );
+    assert!(
+        track.right() <= group.right() + px(0.5),
+        "inside the row: {track:?} in {group:?}"
+    );
+    assert!(
+        (track.left() - group.left()).abs() <= px(0.5),
+        "under its name: {track:?} in {group:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// 24 Dec: a phone's Settings listed its library with the app's private path under the name.
+#[gpui::test]
+fn a_phone_lists_a_library_by_its_name_alone(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = open_in_subfolder(cx);
+    let tail = dir
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    for phone in [false, true] {
+        crate::local_folders::hide_paths_for_test(phone);
+        ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+        draw(cx, &ws, (1200., 2400.));
+        let painted = cx.update(|window, cx| {
+            window.debug_record_paint();
+            window.draw(cx).clear(cx);
+            window.debug_paint_records().to_vec()
+        });
+        // the path ends in the library's own folder, after a separator
+        let shows_path = painted.iter().any(|r| {
+            matches!(&r.what, gpui::Painted::Text { text, .. }
+                if text.contains(&format!("{}{tail}", std::path::MAIN_SEPARATOR)))
+        });
+        assert_eq!(
+            shows_path, !phone,
+            "the library's path, on a phone: {phone}"
+        );
+    }
+    crate::local_folders::hide_paths_for_test(false);
 }

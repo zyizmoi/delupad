@@ -363,7 +363,14 @@ impl TextField {
     }
 
     /// ⌘Z (`back`) or ⌘⇧Z: false with nothing to go to.
-    fn step(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
+    /// Whether there is a step to take back, and one to put again: what a bar's keys dim by.
+    pub(crate) fn history_ends(&self) -> (bool, bool) {
+        (!self.history.undo.is_empty(), !self.history.redo.is_empty())
+    }
+
+    /// Takes one of the field's own steps, back or again. False with none that way. Never goes on
+    /// to whatever is behind the field, as the chord does.
+    pub(crate) fn step(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
         let now = self.snapshot();
         let Some(to) = self.history.step(back, now) else {
             return false;

@@ -1096,14 +1096,16 @@ pub fn key_of(cx: &App, id: &str) -> String {
         .map(|s| stored(&s.custom, id, &default_key(s, id)))
         .unwrap_or_default()
 }
-/// Window and app keys a browser tab has no use for (it owns them): closing the window,
-/// full screen, hiding, minimising, the second note window.
-fn web_hidden(name: &str) -> bool {
-    cfg!(target_family = "wasm")
-        && matches!(
-            name.rsplit("::").next().unwrap_or(name),
-            "CloseWindow" | "ToggleFullScreen" | "HideApp" | "Minimize" | "QuickNew"
-        )
+/// Keys Settings leaves out: the window and app keys a browser tab has no use for (it owns
+/// them), and Copy path where a path means nothing (`local_folders::paths_readable`).
+fn hidden(name: &str) -> bool {
+    match name.rsplit("::").next().unwrap_or(name) {
+        "CloseWindow" | "ToggleFullScreen" | "HideApp" | "Minimize" | "QuickNew" => {
+            cfg!(target_family = "wasm")
+        }
+        "CopyPath" | "CopyRelativePath" => !crate::local_folders::paths_readable(),
+        _ => false,
+    }
 }
 /// (action, label, key) of the shortcuts the user can change, in settings order (the global one first).
 pub fn rows(cx: &App) -> Vec<(String, String, String)> {
@@ -1118,7 +1120,7 @@ pub fn rows(cx: &App) -> Vec<(String, String, String)> {
     let mut names: Vec<&str> = s.base.iter().map(|b| b.action().name()).collect();
     names.sort_by_key(|n| !mine(n));
     for name in names {
-        if web_hidden(name) {
+        if hidden(name) {
             continue;
         }
         if let Some(title) = label(name) {

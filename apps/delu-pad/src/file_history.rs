@@ -360,18 +360,10 @@ impl Workspace {
         ) {
             return (UndoTarget::Files, doc_keys);
         }
-        let field_holds = self
-            .reader
-            .reply_field
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window)
-            || self
-                .reader
-                .note_field
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window);
+        let field_holds = matches!(
+            self.writing(window, cx),
+            Some(crate::delu_reader::Writing::OwnNote | crate::delu_reader::Writing::Reply)
+        );
         if self.view == View::Doc && margin_holds && !editor_holds && !field_holds {
             (UndoTarget::Document, doc_keys)
         } else {
