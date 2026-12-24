@@ -117,6 +117,10 @@ evals *args:
 sync-worker port="8841":
     sh crates/delu-sync-server/scripts/workerd-conformance.sh {{port}}
 
+# The finished Cloudflare sync server and its SHA-256, in crates/delu-sync-server/build (no deploy, no account).
+sync-worker-build:
+    scripts/sync-worker-build.sh
+
 # Everything .github/workflows/ci.yml checks, in its order (needs cargo-nextest and cargo-deny; left out: the app's tests, 'just test -p delu-pad', and the Windows cross-check, 'cargo xtask windows-clippy', about 3 minutes).
 check:
     cargo xtask fmt --check

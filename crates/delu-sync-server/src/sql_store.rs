@@ -4,13 +4,11 @@
 //! [`SqlExec`] trait so the same store runs the protocol natively over
 //! SQLite and in workerd over the Durable Object storage API.
 //!
-//! Blob *bytes* never enter SQL on the Worker: `put_blob` stages them
-//! (pending row, no sequence number, no change row — slice-5 review C2)
-//! and the object flushes the staged bytes to R2 before
-//! [`Store::commit_blob`] marks the blob stored and sequences it. The
-//! staged bytes are also kept in a per-instance map so a native store
-//! (no object store behind it) can serve `get_blob` itself; the Worker
-//! never reads that map (it streams from R2 after authorisation).
+//! Blob bytes go into the database (the Worker) or into files
+//! ([`BlobFiles`], the self-host server). In the database they are rows of
+//! at most [`BLOB_PART_BYTES`], written by the request that stores the
+//! blob, inside its one transaction: an upload that does not finish leaves
+//! nothing, and whatever drops a blob's row drops its pieces too.
 //!
 //! Schema is created lazily by `create_vault` only — after the handler
 //! has verified the creator signature and the creation gate — so an
@@ -60,6 +58,25 @@ pub trait SqlExec {
     /// # Errors
     /// [`SqlExecError`] on any SQL failure.
     fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError>;
+
+    /// The bytes the database has in use, freed pages aside, which is what
+    /// Cloudflare's `sql.databaseSize` counts.
+    ///
+    /// # Errors
+    /// [`SqlExecError`] if the database cannot say.
+    fn database_size(&self) -> Result<u64, SqlExecError> {
+        let rows = self.exec(
+            "SELECT (page_count - freelist_count) * page_size \
+             FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
+            &[],
+        )?;
+        match rows.first().and_then(|row| row.first()) {
+            Some(SqlValue::Integer(size)) => u64::try_from(*size).map_err(|_| SqlExecError),
+            // No database yet.
+            None => Ok(0),
+            Some(_) => Err(SqlExecError),
+        }
+    }
 }
 
 type Row = Vec<SqlValue>;
@@ -109,15 +126,17 @@ fn col(row: &Row, index: usize) -> Option<&SqlValue> {
     row.get(index)
 }
 
-/// DDL for the per-vault database, `WITHOUT ROWID` throughout (the
-/// tables are keyed by their primary keys; a rowid index per table is
+/// DDL for the per-vault database, `WITHOUT ROWID` but for the file pieces
+/// (the tables are keyed by their primary keys; a rowid index per table is
 /// pure write overhead — slice-5 review I7). Run lazily, once per
 /// database, from `create_vault` (see module docs).
 const KEY_RECORDS_TABLE: &str = "CREATE TABLE IF NOT EXISTS key_records (vault_id TEXT NOT NULL, epoch INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY (vault_id, epoch)) WITHOUT ROWID";
 
 const RECOVERY_KEYS_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovery_keys (vault_id TEXT PRIMARY KEY, recovery_pub BLOB NOT NULL) WITHOUT ROWID";
 
-const HELD_TABLE: &str = "CREATE TABLE IF NOT EXISTS held (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID";
+/// A blob's bytes in pieces. A table with rowids, as SQLite advises for
+/// rows this large (<https://sqlite.org/withoutrowid.html>).
+const PARTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS blob_parts (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (vault_id, blob_id, part))";
 
 /// The root each device holds back; the key lets it have only one.
 const ROOTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS roots (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, blob_id TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID";
@@ -128,10 +147,10 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS revoked (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
     KEY_RECORDS_TABLE,
     RECOVERY_KEYS_TABLE,
-    HELD_TABLE,
     ROOTS_TABLE,
+    PARTS_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
-    "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, sender BLOB NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS seq_counter (vault_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS pairings (vault_id TEXT NOT NULL, pairing_id TEXT NOT NULL, expires_ms INTEGER NOT NULL, join_sealed BLOB, wrap_sealed BLOB, hello BLOB, pake_msg_a BLOB, state TEXT NOT NULL, PRIMARY KEY (vault_id, pairing_id)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS used_challenges (vault_id TEXT NOT NULL, challenge BLOB NOT NULL, expires_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, challenge)) WITHOUT ROWID",
@@ -141,9 +160,12 @@ const SCHEMA: &[&str] = &[
 
 const MINUTE_MS: i64 = 60_000;
 
-/// Blob bytes a store keeps itself, outside the database (the self-host
-/// server's files). Without one, `put_blob` stages the bytes for the
-/// adapter to place (the Worker's R2).
+/// The most of a blob one row holds: well under the largest value Cloudflare
+/// takes in a Durable Object's database.
+pub const BLOB_PART_BYTES: usize = 1 << 20;
+
+/// Blob bytes kept outside the database (the self-host server's files).
+/// Without one, they are kept in the database.
 pub trait BlobFiles {
     /// Writes the bytes so that they survive a power cut, before returning.
     ///
@@ -158,21 +180,6 @@ pub trait BlobFiles {
     fn read(&self, blob_id: &BlobId, size: u64) -> Result<Vec<u8>, SqlExecError>;
 }
 
-/// Bytes staged by `put_blob` in this request, awaiting the adapter's
-/// external flush + [`Store::commit_blob`] (Worker: one blob per PUT).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedBlob {
-    /// The blob being stored.
-    pub blob_id: BlobId,
-    /// Envelope bytes (the hash below is over exactly these).
-    pub bytes: Vec<u8>,
-    /// Raw SHA-256 of `bytes` — the hash the object places in R2's
-    /// `sha256` put option (it guards the object→R2 hop; the client's
-    /// bytes are covered by the request signature, M3).
-    pub sha256: [u8; 32],
-    /// Envelope kind byte.
-    pub kind: u8,
-}
 /// Shared per-vault counters, owned by the Durable Object (one
 /// instance per vault) and lent to each request's store, so windows
 /// survive across requests (N1). Past a quarter of a limit the count
@@ -182,8 +189,8 @@ pub struct StagedBlob {
 /// most that much, which the protocol records honestly (§7.5).
 #[derive(Clone, Default)]
 pub struct SharedCounters {
-    /// `(class, minute bucket) -> count`.
-    pub rate: Arc<Mutex<HashMap<(RateClass, i64), u32>>>,
+    /// The count in each window.
+    pub rate: Arc<Mutex<HashMap<RateWindow, u32>>>,
     /// `(pairing id, minute bucket) -> count`.
     pub pairing_polls: Arc<Mutex<HashMap<(PairingId, i64), u32>>>,
     loaded: Arc<Mutex<std::collections::HashSet<String>>>,
@@ -197,15 +204,16 @@ impl SharedCounters {
     }
 }
 
-/// [`Store`] over any [`SqlExec`], plus the per-request staging maps.
+/// One device's fixed window for one class: `(device, class, minute bucket)`.
+pub type RateWindow = ([u8; 16], RateClass, i64);
+
+/// [`Store`] over any [`SqlExec`].
 pub struct SqlStore<E: SqlExec> {
     exec: E,
     schema_ready: Cell<bool>,
     error: Cell<bool>,
-    staged: Vec<StagedBlob>,
-    /// Blobs whose rows this request dropped: their bytes are to go too.
+    /// Blobs whose rows this request dropped: their files are to go too.
     dropped: Vec<BlobId>,
-    local_bytes: HashMap<BlobId, Vec<u8>>,
     purge_requested: Cell<bool>,
     defer_purge: bool,
     counters: SharedCounters,
@@ -228,8 +236,8 @@ impl<E: SqlExec> SqlStore<E> {
             [
                 KEY_RECORDS_TABLE,
                 RECOVERY_KEYS_TABLE,
-                HELD_TABLE,
                 ROOTS_TABLE,
+                PARTS_TABLE,
             ]
             .iter()
             .any(|table| exec.exec(table, &[]).is_err())
@@ -241,9 +249,7 @@ impl<E: SqlExec> SqlStore<E> {
             exec,
             schema_ready: Cell::new(ready),
             error: Cell::new(error),
-            staged: Vec::new(),
             dropped: Vec::new(),
-            local_bytes: HashMap::new(),
             purge_requested: Cell::new(false),
             defer_purge: false,
             counters: SharedCounters::new(),
@@ -251,8 +257,7 @@ impl<E: SqlExec> SqlStore<E> {
         }
     }
 
-    /// Keeps blob bytes in `files`: `put_blob` writes them there and the
-    /// handler commits at once, with no external flush.
+    /// Keeps blob bytes in `files` instead of the database.
     #[must_use]
     pub fn with_blob_files(mut self, files: Box<dyn BlobFiles>) -> Self {
         self.files = Some(files);
@@ -311,6 +316,11 @@ impl<E: SqlExec> SqlStore<E> {
         if before >= threshold && (before - threshold) / step == (count - threshold) / step {
             return;
         }
+        // A count of a minute that has passed is never read again.
+        let _ = self.run(
+            "DELETE FROM rate_persist WHERE bucket < ?",
+            vec![int(bucket)],
+        );
         let _ = self.run(
             "INSERT INTO rate_persist (counter_key, bucket, count) VALUES (?, ?, ?) \
              ON CONFLICT(counter_key) DO UPDATE SET bucket = excluded.bucket, count = excluded.count",
@@ -351,32 +361,14 @@ impl<E: SqlExec> SqlStore<E> {
             crate::adapter_support::BAD_SIG_PER_SOURCE_PER_MIN,
         );
     }
-    /// Defers `purge_vault` row deletions (records the request instead)
-    /// until the adapter has removed the vault's external bytes (I1).
+    /// Defers `purge_vault`: records the request and leaves the rows, for an
+    /// adapter that removes the vault's files and database itself.
     pub fn set_defer_purge(&mut self, defer: bool) {
         self.defer_purge = defer;
     }
 
-    /// Performs a deferred purge now (adapter: after R2 cleanup).
-    pub fn purge_now(&mut self, vault_id: &VaultId) {
-        self.defer_purge = false;
-        self.purge_vault(vault_id);
-    }
-
-    /// Bytes staged by this request's `put_blob`, awaiting flush.
-    #[must_use]
-    pub fn staged(&self) -> &[StagedBlob] {
-        &self.staged
-    }
-
-    /// Drains the staged bytes (the Worker flushes them to R2, then
-    /// commits; a failed flush leaves the pending row for a retry).
-    pub fn take_staged(&mut self) -> Vec<StagedBlob> {
-        std::mem::take(&mut self.staged)
-    }
-
     /// The blobs whose rows this request dropped. The adapter deletes their
-    /// bytes once the request's writes are kept, never before.
+    /// files once the request's writes are kept, never before.
     pub fn take_dropped(&mut self) -> Vec<BlobId> {
         std::mem::take(&mut self.dropped)
     }
@@ -425,14 +417,18 @@ impl<E: SqlExec> SqlStore<E> {
         .is_some()
     }
 
-    /// Deletes one blob's row unless it is in the feed, and notes its bytes.
+    /// Deletes one blob's row and bytes unless it is in the feed.
     fn drop_unsent_blob(&mut self, vault: &str, blob_id: BlobId) -> Result<(), StoreError> {
+        let id = blob_id.to_string();
+        self.run(
+            "DELETE FROM blob_parts WHERE vault_id = ? AND blob_id IN \
+             (SELECT blob_id FROM blobs WHERE vault_id = ? AND blob_id = ? AND state != 'stored')",
+            vec![text(vault), text(vault), text(&id)],
+        )?;
         self.run(
             "DELETE FROM blobs WHERE vault_id = ? AND blob_id = ? AND state != 'stored'",
-            vec![text(vault), text(&blob_id.to_string())],
+            vec![text(vault), text(&id)],
         )?;
-        self.staged.retain(|staged| staged.blob_id != blob_id);
-        self.local_bytes.remove(&blob_id);
         self.dropped.push(blob_id);
         Ok(())
     }
@@ -446,28 +442,65 @@ impl<E: SqlExec> SqlStore<E> {
         .is_some()
     }
 
-    /// Native serving: staged bytes stay with this instance.
-    fn keep_staged(&mut self, blob_id: &BlobId) {
-        if let Some(pos) = self.staged.iter().position(|s| s.blob_id == *blob_id) {
-            let staged = self.staged.remove(pos);
-            self.local_bytes.insert(*blob_id, staged.bytes);
-        }
-    }
-
-    fn stage(&mut self, blob_id: BlobId, bytes: Vec<u8>, sha256: [u8; 32], kind: u8) {
+    /// Writes a blob's bytes where this store keeps them. A failure is
+    /// recorded, so the request is rolled back.
+    fn write_bytes(&mut self, vault: &str, blob_id: BlobId, bytes: &[u8]) {
         if let Some(files) = &self.files {
-            if files.write(&blob_id, &bytes).is_err() {
+            if files.write(&blob_id, bytes).is_err() {
                 self.error.set(true);
             }
             return;
         }
-        self.staged.retain(|s| s.blob_id != blob_id);
-        self.staged.push(StagedBlob {
-            blob_id,
-            bytes,
-            sha256,
-            kind,
-        });
+        let id = blob_id.to_string();
+        // A blob sent again is written afresh.
+        if self
+            .run(
+                "DELETE FROM blob_parts WHERE vault_id = ? AND blob_id = ?",
+                vec![text(vault), text(&id)],
+            )
+            .is_err()
+        {
+            return;
+        }
+        for (part, piece) in (0i64..).zip(bytes.chunks(BLOB_PART_BYTES)) {
+            if self
+                .run(
+                    "INSERT INTO blob_parts (vault_id, blob_id, part, bytes) VALUES (?, ?, ?, ?)",
+                    vec![text(vault), text(&id), int(part), blob(piece)],
+                )
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+
+    /// Joins a blob's pieces, one row at a time, so a large one is held only
+    /// once.
+    fn read_parts(
+        &self,
+        vault_id: &VaultId,
+        blob_id: &BlobId,
+        size: u64,
+    ) -> Result<Vec<u8>, SqlExecError> {
+        let size = usize::try_from(size).map_err(|_| SqlExecError)?;
+        let (vault, id) = (vault_id.to_string(), blob_id.to_string());
+        let mut bytes = Vec::with_capacity(size);
+        for part in (0i64..).take(size.div_ceil(BLOB_PART_BYTES)) {
+            let piece = self
+                .one(
+                    "SELECT bytes FROM blob_parts WHERE vault_id = ? AND blob_id = ? AND part = ?",
+                    vec![text(&vault), text(&id), int(part)],
+                )
+                .and_then(|row| as_bytes(col(&row, 0)?))
+                .ok_or(SqlExecError)?;
+            bytes.extend_from_slice(&piece);
+        }
+        if bytes.len() == size {
+            Ok(bytes)
+        } else {
+            Err(SqlExecError)
+        }
     }
 }
 
@@ -587,9 +620,9 @@ impl<E: SqlExec> Store for SqlStore<E> {
             "devices",
             "revoked",
             "key_records",
-            "held",
             "roots",
             "blobs",
+            "blob_parts",
             "changes",
             "seq_counter",
             "pairings",
@@ -599,8 +632,6 @@ impl<E: SqlExec> Store for SqlStore<E> {
             let query = format!("DELETE FROM {table} WHERE vault_id = ?");
             let _ = self.run(&query, vec![text(&vault)]);
         }
-        self.staged.clear();
-        self.local_bytes.clear();
         let _ = self.run("DELETE FROM rate_persist", Vec::new());
         lock(&self.counters.rate).clear();
         lock(&self.counters.pairing_polls).clear();
@@ -697,13 +728,18 @@ impl<E: SqlExec> Store for SqlStore<E> {
         .unwrap_or(1)
     }
 
-    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)> {
+    fn key_records(&self, vault_id: &VaultId, since: u16, limit: usize) -> Vec<(u16, Vec<u8>)> {
         if !self.schema_ready.get() {
             return Vec::new();
         }
         self.run(
-            "SELECT epoch, record FROM key_records WHERE vault_id = ? AND epoch > ? ORDER BY epoch",
-            vec![text(&vault_id.to_string()), int(i64::from(since))],
+            "SELECT epoch, record FROM key_records WHERE vault_id = ? AND epoch > ? \
+             ORDER BY epoch LIMIT ?",
+            vec![
+                text(&vault_id.to_string()),
+                int(i64::from(since)),
+                int(i64::try_from(limit).unwrap_or(i64::MAX)),
+            ],
         )
         .unwrap_or_default()
         .iter()
@@ -737,46 +773,21 @@ impl<E: SqlExec> Store for SqlStore<E> {
         Ok(())
     }
 
-    fn latest_manifest(&self, vault_id: &VaultId) -> u64 {
+    fn manifest_senders(&self, vault_id: &VaultId, after: u64) -> Vec<[u8; 16]> {
         if !self.schema_ready.get() {
-            return 0;
+            return Vec::new();
         }
-        self.one(
-            "SELECT MAX(seq) FROM changes WHERE vault_id = ? AND kind IN (2, 3, 5)",
-            vec![text(&vault_id.to_string())],
-        )
-        .and_then(|row| row.first().and_then(as_int))
-        .and_then(|seq| u64::try_from(seq).ok())
-        .unwrap_or(0)
-    }
-
-    fn hold_device(
-        &mut self,
-        vault_id: &VaultId,
-        fingerprint: &[u8; 16],
-        until_ms: i64,
-    ) -> Result<(), StoreError> {
         self.run(
-            "INSERT INTO held (vault_id, fingerprint, until_ms) VALUES (?, ?, ?) \
-             ON CONFLICT(vault_id, fingerprint) DO UPDATE SET until_ms = excluded.until_ms",
+            "SELECT DISTINCT sender FROM changes WHERE vault_id = ? AND seq > ? AND kind IN (2, 3, 5)",
             vec![
                 text(&vault_id.to_string()),
-                blob(fingerprint),
-                int(until_ms),
+                int(i64::try_from(after).unwrap_or(i64::MAX)),
             ],
-        )?;
-        Ok(())
-    }
-
-    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64> {
-        if !self.schema_ready.get() {
-            return None;
-        }
-        self.one(
-            "SELECT until_ms FROM held WHERE vault_id = ? AND fingerprint = ?",
-            vec![text(&vault_id.to_string()), blob(fingerprint)],
         )
-        .and_then(|row| row.first().and_then(as_int))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| as_bytes(col(row, 0)?)?.try_into().ok())
+        .collect()
     }
 
     fn drop_unsent_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
@@ -838,7 +849,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             vec![text(&vault_id.to_string()), blob(fingerprint)],
         )
         .ok()?;
-        self.commit_blob(vault_id, &blob_id)
+        self.commit_blob(vault_id, &blob_id, fingerprint)
     }
 
     fn put_blob(
@@ -867,7 +878,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 // A held root's bytes are not written over: a request that
                 // then failed would take them with it.
                 if !self.is_placed(vault_id, &blob_id) {
-                    self.stage(blob_id, bytes, hash, kind_byte);
+                    self.write_bytes(&vault_id.to_string(), blob_id, &bytes);
                 }
                 return PutOutcome::ExistsPending;
             }
@@ -887,13 +898,20 @@ impl<E: SqlExec> Store for SqlStore<E> {
         );
         match inserted {
             Ok(_) => {
-                self.stage(blob_id, bytes, hash, kind_byte);
+                self.write_bytes(&vault, blob_id, &bytes);
                 PutOutcome::CreatedPending
             }
             // Error recorded in has_error(); the adapter rolls back and
             // answers 500 — never a 409 for a storage fault (M1).
             Err(_) => PutOutcome::Conflict,
         }
+    }
+
+    fn database_size(&self) -> u64 {
+        self.exec.database_size().unwrap_or_else(|SqlExecError| {
+            self.error.set(true);
+            u64::MAX
+        })
     }
 
     fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState> {
@@ -919,7 +937,12 @@ impl<E: SqlExec> Store for SqlStore<E> {
         }
     }
 
-    fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64> {
+    fn commit_blob(
+        &mut self,
+        vault_id: &VaultId,
+        blob_id: &BlobId,
+        sender: &[u8; 16],
+    ) -> Option<u64> {
         match self.blob_state(vault_id, blob_id) {
             None => None,
             Some(BlobState::Stored { seq, .. }) => Some(seq),
@@ -937,7 +960,6 @@ impl<E: SqlExec> Store for SqlStore<E> {
                         vec![text(&vault), text(&blob_id.to_string())],
                     )
                     .ok()?;
-                    self.keep_staged(blob_id);
                     return Some(0);
                 }
                 let prior = self
@@ -954,13 +976,14 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 )
                 .ok()?;
                 self.run(
-                    "INSERT INTO changes (vault_id, seq, blob_id, size, kind) VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO changes (vault_id, seq, blob_id, size, kind, sender) VALUES (?, ?, ?, ?, ?, ?)",
                     vec![
                         text(&vault),
                         int(seq),
                         text(&blob_id.to_string()),
                         int(i64::try_from(size).unwrap_or(i64::MAX)),
                         int(i64::from(kind)),
+                        blob(sender),
                     ],
                 )
                 .ok()?;
@@ -969,14 +992,9 @@ impl<E: SqlExec> Store for SqlStore<E> {
                     vec![int(seq), text(&vault)],
                 )
                 .ok()?;
-                self.keep_staged(blob_id);
                 Some(u64::try_from(seq).unwrap_or(0))
             }
         }
-    }
-
-    fn needs_external_flush(&self) -> bool {
-        self.files.is_none()
     }
 
     fn has_error(&self) -> bool {
@@ -988,23 +1006,15 @@ impl<E: SqlExec> Store for SqlStore<E> {
     }
 
     fn get_blob(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>> {
-        let Some(files) = &self.files else {
-            // Empty on the Worker, so it asks nothing more there.
-            let bytes = self.local_bytes.get(blob_id)?;
-            let stored = matches!(
-                self.blob_state(vault_id, blob_id),
-                Some(BlobState::Stored { .. })
-            );
-            return stored.then(|| bytes.clone());
-        };
         let Some(BlobState::Stored { size, .. }) = self.blob_state(vault_id, blob_id) else {
             return None;
         };
+        let bytes = match &self.files {
+            Some(files) => files.read(blob_id, size),
+            None => self.read_parts(vault_id, blob_id, size),
+        };
         // A stored row whose bytes are gone is a fault, never "not found".
-        files
-            .read(blob_id, size)
-            .map_err(|_| self.error.set(true))
-            .ok()
+        bytes.map_err(|_| self.error.set(true)).ok()
     }
 
     fn changes(&self, vault_id: &VaultId, since: u64, limit: usize) -> (Vec<ChangeEntry>, bool) {
@@ -1065,6 +1075,25 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return Err(StoreError::PairingNotFound);
         }
         self.write_pairing(&record)
+    }
+
+    fn close_open_pairings(&mut self, vault_id: &VaultId) {
+        if !self.schema_ready.get() {
+            return;
+        }
+        let rows = self
+            .run(
+                "SELECT pairing_id FROM pairings WHERE vault_id = ? \
+                 AND state IN ('open', 'pake_started', 'joined')",
+                vec![text(&vault_id.to_string())],
+            )
+            .unwrap_or_default();
+        for id in rows
+            .iter()
+            .filter_map(|row| as_text(row.first()?)?.parse().ok())
+        {
+            self.delete_pairing(vault_id, &id);
+        }
     }
 
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId) {
@@ -1241,28 +1270,32 @@ impl<E: SqlExec> Store for SqlStore<E> {
     fn rate_allow(
         &mut self,
         vault_id: &VaultId,
+        device: &[u8; 16],
         class: RateClass,
         now_ms: i64,
         cost: u32,
         limit: u32,
     ) -> bool {
+        // One database holds one vault.
         let _ = vault_id;
         if limit == 0 {
             return false;
         }
         let bucket = now_ms.div_euclid(MINUTE_MS);
-        let key = match class {
+        let name = match class {
             RateClass::Put => "put",
             RateClass::GetBlob => "get_blob",
             RateClass::GetBytes => "get_bytes",
             RateClass::Changes => "changes",
             RateClass::Pairing => "pairing",
+            RateClass::Admin => "admin",
         };
-        let stored = self.stored_count(key, bucket);
+        let key = format!("{name}:{:032x}", u128::from_be_bytes(*device));
+        let stored = self.stored_count(&key, bucket);
         let (before, current) = {
             let mut rate = lock(&self.counters.rate);
-            rate.retain(|(_, b), _| *b + 1 >= bucket);
-            let count = rate.entry((class, bucket)).or_insert(0);
+            rate.retain(|(_, _, b), _| *b + 1 >= bucket);
+            let count = rate.entry((*device, class, bucket)).or_insert(0);
             *count = (*count).max(stored);
             if *count >= limit {
                 return false;
@@ -1271,7 +1304,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             *count = count.saturating_add(cost);
             (before, *count)
         };
-        self.persist_count(key, bucket, before, current, limit);
+        self.persist_count(&key, bucket, before, current, limit);
         true
     }
 }

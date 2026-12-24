@@ -168,7 +168,7 @@ impl World {
         let gone = self.removed(gone);
         self.round(by)?;
         self.with(by, |e| {
-            futures::executor::block_on(e.remove_devices(&[gone]))
+            futures::executor::block_on(e.remove_devices(&[gone])).map(drop)
         })
     }
 
@@ -428,7 +428,7 @@ fn what_is_written_after_a_removal_opens_with_no_key_the_removed_device_has() {
     // Nor is it given the new key: the record holds no wrap for it.
     let record = {
         let server = w.h.server.lock().unwrap();
-        server.store.key_records(&w.vault_id, 0)[0].1.clone()
+        server.store.key_records(&w.vault_id, 0, 1)[0].1.clone()
     };
     let refused = KeyRecord::parse(&record).expect("record").open(
         w.vault_id,
@@ -764,27 +764,25 @@ fn a_removal_made_by_a_device_either_of_two_lists_names_is_followed() {
 }
 
 #[test]
-fn a_device_left_out_of_a_key_change_is_told_so() {
+fn a_device_merge_and_sync_cannot_give_the_key_is_signed_out_and_said() {
     let mut w = World::new(3);
     let backup = w.h.backup();
+    let phone = w.fingerprint(1);
     w.remove(0, 1).expect("removed");
     w.h.restore(&backup);
     // Added to the restored server by the third device, which the one that
     // merges has not heard from.
     let new = w.add(2);
+    let added = w.fingerprint(new);
     assert!(matches!(w.round(0), Err(EngineError::Rollback)));
-    w.with(0, |e| futures::executor::block_on(e.merge_with_server()))
+    let mut went = w
+        .with(0, |e| futures::executor::block_on(e.merge_with_server()))
         .expect("merge");
-    let left_out = w.round(new);
-    assert!(
-        matches!(
-            left_out,
-            Err(EngineError::Client(ClientError::Crypto(
-                delu_crypt::Error::NotWrapped
-            )))
-        ),
-        "{left_out:?}"
-    );
+    went.sort();
+    let mut both = [phone, added];
+    both.sort();
+    assert_eq!(went, both);
+    assert!(is_revoked(&w.round(new)));
 }
 
 #[test]
@@ -962,7 +960,9 @@ impl World {
             fingerprint,
             name: String::new(),
         }));
-        self.with(by, |e| futures::executor::block_on(e.remove_devices(&all)))
+        self.with(by, |e| {
+            futures::executor::block_on(e.remove_devices(&all)).map(drop)
+        })
     }
 }
 
@@ -1129,6 +1129,58 @@ proptest! {
         for d in removed {
             let result = w.round(d);
             prop_assert!(result.is_err(), "a removed device synced");
+        }
+    }
+}
+
+/// What a leaving device sends after the remover's last read is not in the new
+/// history, and no device loses it: whoever has the words keeps them, and they
+/// reach the others from there.
+#[test]
+fn what_a_leaving_device_sent_last_is_never_deleted_elsewhere() {
+    const NEW: &str = "sent at the last moment";
+    const ADDED: &str = "a line typed on the phone";
+    // Whether the third device had taken it before the removal.
+    for taken in [false, true] {
+        let mut w = World::new(3);
+        w.write(0, "old.md", "first\n");
+        for device in [0, 1, 2] {
+            w.round(device).expect("shared");
+        }
+        let fork = w.h.backup();
+        let rows = w.pass_on(&fork, |w| {
+            w.write(1, "just.md", &format!("{NEW}\n"));
+            w.write(1, "old.md", &format!("first\n\n{ADDED}\n"));
+            w.round(1).expect("sends");
+            if taken {
+                w.round(2).expect("takes it");
+            }
+        });
+        let vault = w.vault_id;
+        w.before_removal(move |store| signed::inject_into(store, vault, &rows));
+        w.remove(0, 1).expect("removed");
+        assert!(
+            !files_in(&w.devices[0].vault).contains(&"just.md".to_string()),
+            "the removal waited for it"
+        );
+        let holds = |w: &World, device: usize| {
+            assert!(w.read(device, "just.md").contains(NEW), "{taken} {device}");
+            assert!(w.read(device, "old.md").contains(ADDED), "{taken} {device}");
+        };
+        for device in [2, 0, 2, 0] {
+            w.round(device).expect("in step");
+        }
+        holds(&w, 1);
+        if taken {
+            holds(&w, 2);
+            holds(&w, 0);
+        }
+        w.add_again(1, &[0, 2]);
+        for device in [1, 0, 2, 1, 0, 2] {
+            w.round(device).expect("in step");
+        }
+        for device in [0, 1, 2] {
+            holds(&w, device);
         }
     }
 }

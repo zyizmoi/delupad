@@ -3,8 +3,8 @@
 //! The handler core (see `handler`) holds all protocol logic — sequencing,
 //! authorisation order, rate limits, pairing state machines, error codes —
 //! and asks the store only for persistence-shaped operations. Adapters
-//! (SQLite/filesystem for self-hosting, Durable Object + R2 for the hosted
-//! Worker) implement the same trait later without touching the handler.
+//! (SQLite and files for self-hosting, a Durable Object's database for the
+//! Cloudflare Worker) implement the same trait without touching the handler.
 //!
 //! Two store behaviours carry protocol weight and are worth naming:
 //!
@@ -175,18 +175,16 @@ pub struct PairingRecord {
     pub state: PairingState,
 }
 
-/// Outcome of a create-only blob put (§7.5). Blob bytes are **staged**
-/// first (`CreatedPending`/`ExistsPending`) and become visible only at
-/// [`Store::commit_blob`], which assigns the sequence number — so a
-/// row never exists without its bytes for good, and a sequence number
-/// is handed out exactly once (slice-5 review C2).
+/// Outcome of a create-only blob put (§7.5). A new blob is **pending**
+/// (`CreatedPending`/`ExistsPending`) until [`Store::commit_blob`], which
+/// assigns the sequence number exactly once; the handler calls it in the
+/// same request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PutOutcome {
-    /// Staged as pending; the adapter must place the bytes, then commit.
+    /// Kept as pending, to be committed.
     CreatedPending,
-    /// The same id and bytes were already staged and are still pending;
-    /// staging them again (a retry) must flush and commit.
+    /// The same id and bytes are already pending (a root held back).
     ExistsPending,
     /// The same id and same bytes were already stored; no new sequence row.
     ExistsSame {
@@ -199,21 +197,21 @@ pub enum PutOutcome {
     VaultNotFound,
 }
 
-/// What the store holds for one blob id: staged-but-invisible, or
+/// What the store holds for one blob id: kept but invisible, or
 /// stored and sequenced. Pending rows answer nothing to readers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BlobState {
-    /// Bytes are not (yet) placed; feed and GET ignore this blob.
+    /// Not in the feed yet; feed and GET ignore this blob.
     Pending {
-        /// SHA-256 of the staged envelope bytes.
+        /// SHA-256 of the envelope bytes.
         sha256: [u8; 32],
         /// Envelope size in bytes.
         size: u64,
         /// Envelope kind byte (`header[1]`).
         kind: u8,
     },
-    /// Bytes placed and sequenced in the change feed.
+    /// Sequenced in the change feed.
     Stored {
         /// The sequence number assigned at commit.
         seq: u64,
@@ -235,7 +233,7 @@ impl BlobState {
         }
     }
 }
-/// Rate-limit classes with per-vault fixed windows (§7.5).
+/// Rate-limit classes, each with a fixed window per device (§7.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RateClass {
@@ -245,10 +243,13 @@ pub enum RateClass {
     GetBlob,
     /// Bytes read by blob GETs (1 GiB/min).
     GetBytes,
-    /// Change-feed polls (60/min).
+    /// Change-feed polls (600/min).
     Changes,
     /// Pairing-session creation (10/min hosted default).
     Pairing,
+    /// Calls that change who is in, or delete the library or take that back
+    /// (30/min).
+    Admin,
 }
 
 /// Persistence operations the handler needs, and nothing else.
@@ -301,8 +302,8 @@ pub trait Store {
     /// The current key epoch: 1, plus one for every key record.
     fn epoch(&self, vault_id: &VaultId) -> u16;
     /// The key records that start epochs after `since`, oldest first, as
-    /// `(epoch, bytes)`.
-    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)>;
+    /// `(epoch, bytes)`, and no more than `limit` of them.
+    fn key_records(&self, vault_id: &VaultId, since: u16, limit: usize) -> Vec<(u16, Vec<u8>)>;
     /// Stores the record that starts `epoch`, the one after the current.
     ///
     /// # Errors
@@ -315,21 +316,8 @@ pub trait Store {
         record: Vec<u8>,
     ) -> Result<(), StoreError>;
 
-    /// The number of the newest manifest in the change feed, 0 with none.
-    fn latest_manifest(&self, vault_id: &VaultId) -> u64;
-    /// Takes no write from `fingerprint` until `until_ms`: a removal of it is
-    /// under way.
-    ///
-    /// # Errors
-    /// [`StoreError`] on a storage failure.
-    fn hold_device(
-        &mut self,
-        vault_id: &VaultId,
-        fingerprint: &[u8; 16],
-        until_ms: i64,
-    ) -> Result<(), StoreError>;
-    /// Until when `fingerprint` is held, if it ever was.
-    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64>;
+    /// Who sent the manifests in the change feed after `after`.
+    fn manifest_senders(&self, vault_id: &VaultId, after: u64) -> Vec<[u8; 16]>;
     /// Forgets every manifest not in the feed, uploads under way and roots
     /// held back, so that none sealed before a key change joins the feed
     /// after it.
@@ -365,6 +353,9 @@ pub trait Store {
         bytes: Vec<u8>,
         kind_byte: u8,
     ) -> PutOutcome;
+    /// The bytes the vault's database has in use: what a new file is weighed
+    /// against.
+    fn database_size(&self) -> u64;
     /// Stored envelope bytes, if present.
     fn get_blob(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>>;
     /// One page of the change feed after `since`, plus whether more follow.
@@ -373,15 +364,15 @@ pub trait Store {
     fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState>;
     /// Marks a pending blob stored: assigns the next sequence number
     /// (exactly once) and appends its change row. Returns the sequence
-    /// number; re-committing a stored blob returns its existing number. A
+    /// number; re-committing a stored blob returns its existing number.
+    /// `sender` is the device that signed the request, kept with the row. A
     /// root held back ([`Store::hold_root`]) gets no number yet: 0.
-    fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64>;
-    /// Whether the adapter must place staged bytes outside the handler
-    /// (Worker: R2) and call [`Store::commit_blob`] afterwards, instead
-    /// of the handler committing immediately (in-memory store).
-    fn needs_external_flush(&self) -> bool {
-        false
-    }
+    fn commit_blob(
+        &mut self,
+        vault_id: &VaultId,
+        blob_id: &BlobId,
+        sender: &[u8; 16],
+    ) -> Option<u64>;
     /// Whether any store operation recorded a storage failure during
     /// this request. Adapters roll the whole request back and answer
     /// 500 when true — a storage fault must never read as a protocol
@@ -390,8 +381,8 @@ pub trait Store {
         false
     }
     /// Whether the handler asked to purge this vault during this
-    /// request (lazy purge on access). The Worker defers the row
-    /// deletion until its R2 objects are gone (I1).
+    /// request (lazy purge on access), so the adapter can give back what it
+    /// holds for the vault.
     fn purge_requested(&self) -> bool {
         false
     }
@@ -410,6 +401,8 @@ pub trait Store {
     fn update_pairing(&mut self, record: PairingRecord) -> Result<(), StoreError>;
     /// Deletes a pairing session (expiry, or after the wrap is collected).
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId);
+    /// Deletes the pairing sessions still open: not approved, and not ended.
+    fn close_open_pairings(&mut self, vault_id: &VaultId);
     /// Deletes this vault's pairing sessions whose expiry has passed
     /// (`now_ms > expires_at_ms`, the same boundary the handler's
     /// live-session check uses), including their poll counters.
@@ -460,12 +453,13 @@ pub trait Store {
         now_ms: i64,
     );
 
-    /// Counts `cost` (one hit, or a number of bytes) in the current fixed
-    /// window for `class`; returns false (and does not count further) when
+    /// Counts `cost` (one hit, or a number of bytes) in `device`'s current
+    /// fixed window for `class`; returns false (and does not count further) when
     /// `limit` is already reached. The last cost allowed may pass it.
     fn rate_allow(
         &mut self,
         vault_id: &VaultId,
+        device: &[u8; 16],
         class: RateClass,
         now_ms: i64,
         cost: u32,
@@ -499,12 +493,11 @@ pub struct MemoryStore {
     key_records: HashMap<VaultId, Vec<Vec<u8>>>,
     blobs: HashMap<(VaultId, BlobId), BlobRecord>,
     last_seq: HashMap<VaultId, u64>,
-    changes: HashMap<VaultId, Vec<ChangeEntry>>,
+    changes: HashMap<VaultId, Vec<(ChangeEntry, [u8; 16])>>,
     pairings: HashMap<(VaultId, PairingId), PairingRecord>,
     used_challenges: HashMap<(VaultId, [u8; 32]), i64>,
     replay: ReplayLog,
-    rate: HashMap<(VaultId, RateClass, i64), u32>,
-    held: HashMap<(VaultId, [u8; 16]), i64>,
+    rate: HashMap<(VaultId, [u8; 16], RateClass, i64), u32>,
     /// The root each device holds back.
     roots: HashMap<(VaultId, [u8; 16]), BlobId>,
     pairing_polls: HashMap<(VaultId, PairingId, i64), u32>,
@@ -579,8 +572,7 @@ impl Store for MemoryStore {
         self.pairings.retain(|(v, _), _| v != vault_id);
         self.used_challenges.retain(|(v, _), _| v != vault_id);
         self.replay.retain(|(v, _), _| v != vault_id);
-        self.rate.retain(|(v, _, _), _| v != vault_id);
-        self.held.retain(|(v, _), _| v != vault_id);
+        self.rate.retain(|(v, _, _, _), _| v != vault_id);
         self.roots.retain(|(v, _), _| v != vault_id);
         self.pairing_polls.retain(|(v, _, _), _| v != vault_id);
     }
@@ -634,13 +626,14 @@ impl Store for MemoryStore {
         u16::try_from(records).map_or(u16::MAX, |n| n.saturating_add(1))
     }
 
-    fn key_records(&self, vault_id: &VaultId, since: u16) -> Vec<(u16, Vec<u8>)> {
+    fn key_records(&self, vault_id: &VaultId, since: u16, limit: usize) -> Vec<(u16, Vec<u8>)> {
         let Some(records) = self.key_records.get(vault_id) else {
             return Vec::new();
         };
         (2u16..)
             .zip(records)
             .filter(|(epoch, _)| *epoch > since)
+            .take(limit)
             .map(|(epoch, record)| (epoch, record.clone()))
             .collect()
     }
@@ -661,25 +654,11 @@ impl Store for MemoryStore {
         Ok(())
     }
 
-    fn latest_manifest(&self, vault_id: &VaultId) -> u64 {
-        self.changes
-            .get(vault_id)
-            .and_then(|rows| rows.iter().rev().find(|row| is_manifest_kind(row.kind)))
-            .map_or(0, |row| row.seq)
-    }
-
-    fn hold_device(
-        &mut self,
-        vault_id: &VaultId,
-        fingerprint: &[u8; 16],
-        until_ms: i64,
-    ) -> Result<(), StoreError> {
-        self.held.insert((*vault_id, *fingerprint), until_ms);
-        Ok(())
-    }
-
-    fn held_until(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<i64> {
-        self.held.get(&(*vault_id, *fingerprint)).copied()
+    fn manifest_senders(&self, vault_id: &VaultId, after: u64) -> Vec<[u8; 16]> {
+        let rows = self.changes.get(vault_id).into_iter().flatten();
+        rows.filter(|(row, _)| row.seq > after && is_manifest_kind(row.kind))
+            .map(|(_, sender)| *sender)
+            .collect()
     }
 
     fn drop_unsent_manifests(&mut self, vault_id: &VaultId) -> Result<(), StoreError> {
@@ -715,7 +694,7 @@ impl Store for MemoryStore {
     fn release_root(&mut self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<u64> {
         let blob_id = self.held_root(vault_id, fingerprint)?;
         self.roots.remove(&(*vault_id, *fingerprint));
-        self.commit_blob(vault_id, &blob_id)
+        self.commit_blob(vault_id, &blob_id, fingerprint)
     }
 
     fn put_blob(
@@ -754,6 +733,13 @@ impl Store for MemoryStore {
         PutOutcome::CreatedPending
     }
 
+    fn database_size(&self) -> u64 {
+        self.blobs
+            .values()
+            .map(|record| u64::try_from(record.bytes.len()).unwrap_or(u64::MAX))
+            .fold(0, u64::saturating_add)
+    }
+
     fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState> {
         let record = self.blobs.get(&(*vault_id, *blob_id))?;
         let size = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
@@ -773,7 +759,12 @@ impl Store for MemoryStore {
         }
     }
 
-    fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64> {
+    fn commit_blob(
+        &mut self,
+        vault_id: &VaultId,
+        blob_id: &BlobId,
+        sender: &[u8; 16],
+    ) -> Option<u64> {
         let key = (*vault_id, *blob_id);
         let root = self
             .roots
@@ -792,15 +783,15 @@ impl Store for MemoryStore {
         record.seq = seq;
         record.stored = true;
         let size = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
-        self.changes
-            .entry(*vault_id)
-            .or_default()
-            .push(ChangeEntry {
+        self.changes.entry(*vault_id).or_default().push((
+            ChangeEntry {
                 seq,
                 blob_id: *blob_id,
                 size,
                 kind: record.kind,
-            });
+            },
+            *sender,
+        ));
         Some(seq)
     }
 
@@ -818,9 +809,9 @@ impl Store for MemoryStore {
         // Ask for limit+1 rows: has_more without counting the feed (I7).
         let mut page: Vec<ChangeEntry> = rows
             .iter()
+            .map(|(row, _)| *row)
             .filter(|row| row.seq > since)
             .take(limit + 1)
-            .copied()
             .collect();
         let has_more = page.len() > limit;
         page.truncate(limit);
@@ -853,6 +844,15 @@ impl Store for MemoryStore {
 
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId) {
         self.pairings.remove(&(*vault_id, *pairing_id));
+    }
+    fn close_open_pairings(&mut self, vault_id: &VaultId) {
+        self.pairings.retain(|(v, _), record| {
+            v != vault_id
+                || !matches!(
+                    record.state,
+                    PairingState::Open | PairingState::PakeStarted | PairingState::Joined
+                )
+        });
     }
     fn prune_expired_pairings(&mut self, vault_id: &VaultId, now_ms: i64) -> usize {
         let mut removed: Vec<PairingId> = Vec::new();
@@ -944,6 +944,7 @@ impl Store for MemoryStore {
     fn rate_allow(
         &mut self,
         vault_id: &VaultId,
+        device: &[u8; 16],
         class: RateClass,
         now_ms: i64,
         cost: u32,
@@ -951,11 +952,11 @@ impl Store for MemoryStore {
     ) -> bool {
         let bucket = now_ms.div_euclid(MINUTE_MS);
         // Keep the map bounded by the live windows plus the previous one.
-        self.rate.retain(|(_, _, b), _| *b + 1 >= bucket);
+        self.rate.retain(|(_, _, _, b), _| *b + 1 >= bucket);
         if limit == 0 {
             return false;
         }
-        let key = (*vault_id, class, bucket);
+        let key = (*vault_id, *device, class, bucket);
         let count = self.rate.entry(key).or_insert(0);
         if *count >= limit {
             return false;
@@ -1007,8 +1008,8 @@ mod tests {
             PutOutcome::Conflict
         );
         // Commit assigns the sequence number exactly once.
-        assert_eq!(store.commit_blob(&vid, &blob), Some(1));
-        assert_eq!(store.commit_blob(&vid, &blob), Some(1));
+        assert_eq!(store.commit_blob(&vid, &blob, &[0; 16]), Some(1));
+        assert_eq!(store.commit_blob(&vid, &blob, &[0; 16]), Some(1));
         assert_eq!(store.change_count(&vid), 1);
         assert_eq!(
             store.put_blob(&vid, blob, b"one".to_vec(), 1),
@@ -1027,7 +1028,7 @@ mod tests {
             store.put_blob(&vid, blob2, b"x".to_vec(), 2),
             PutOutcome::CreatedPending
         );
-        assert_eq!(store.commit_blob(&vid, &blob2), Some(2));
+        assert_eq!(store.commit_blob(&vid, &blob2, &[0; 16]), Some(2));
         // Feed paging via limit+1: has_more without counting.
         let (page, more) = store.changes(&vid, 0, 1);
         assert_eq!(page.len(), 1);
@@ -1047,9 +1048,9 @@ mod tests {
         let blob_a = BlobId::from_bytes([1; 16]);
         let blob_b = BlobId::from_bytes([1; 16]);
         store.put_blob(&aid, blob_a, b"x".to_vec(), 1);
-        store.commit_blob(&aid, &blob_a);
+        store.commit_blob(&aid, &blob_a, &[0; 16]);
         store.put_blob(&bid, blob_b, b"y".to_vec(), 1);
-        store.commit_blob(&bid, &blob_b);
+        store.commit_blob(&bid, &blob_b, &[0; 16]);
         // A pending (uncommitted) blob too: purge must not leave its bytes.
         let pending_a = BlobId::from_bytes([2; 16]);
         store.put_blob(&aid, pending_a, b"p".to_vec(), 1);
@@ -1153,10 +1154,12 @@ mod tests {
     fn rate_windows_roll() {
         let mut store = MemoryStore::new();
         let vid = VaultId::from_bytes([1; 16]);
-        assert!(store.rate_allow(&vid, RateClass::Put, 0, 1, 2));
-        assert!(store.rate_allow(&vid, RateClass::Put, 1_000, 1, 2));
-        assert!(!store.rate_allow(&vid, RateClass::Put, 2_000, 1, 2));
-        assert!(store.rate_allow(&vid, RateClass::Put, 60_000, 1, 2));
+        assert!(store.rate_allow(&vid, &[1; 16], RateClass::Put, 0, 1, 2));
+        assert!(store.rate_allow(&vid, &[1; 16], RateClass::Put, 1_000, 1, 2));
+        assert!(!store.rate_allow(&vid, &[1; 16], RateClass::Put, 2_000, 1, 2));
+        // Another device has its own count in the same minute.
+        assert!(store.rate_allow(&vid, &[2; 16], RateClass::Put, 2_000, 1, 2));
+        assert!(store.rate_allow(&vid, &[1; 16], RateClass::Put, 60_000, 1, 2));
         // Per-pairing poll budgets are independent of the vault's (N1).
         let pairing = PairingId::from_bytes([3; 16]);
         assert!(store.pairing_poll_allow(&vid, &pairing, 0, 1));
