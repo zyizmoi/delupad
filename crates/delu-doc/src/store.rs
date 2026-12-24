@@ -2375,10 +2375,14 @@ impl Store {
     /// yet, an outside folder on a disk not attached — makes the sweep fail:
     /// nothing is offered rather than something in use taken away.
     /// Standalone so it can run off the UI thread.
+    ///
+    /// `others` are the other open libraries. Released versions could save a note's picture in one
+    /// of them, so a path through this folder (absolute or `../`) on their pages is a use too.
     pub fn unused_assets_at(
         root: PathBuf,
         live: Vec<String>,
         outside: Vec<PathBuf>,
+        others: Vec<PathBuf>,
     ) -> Result<Vec<(String, u64)>> {
         /// Every file under `dir`: a trashed folder keeps its pages inside it.
         fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
@@ -2418,47 +2422,59 @@ impl Store {
             );
             Ok(())
         }
-        let flat = Self::flat_at(&root);
-        let internal = if flat {
-            root.clone()
-        } else {
-            root.join(INTERNAL)
-        };
-        let docs = if flat {
-            root.join("docs")
-        } else {
-            root.clone()
-        };
-        let (mut pages, mut dirs): (Vec<PathBuf>, Vec<PathBuf>) = (vec![], vec![]);
-        scan(&docs, &mut pages, &mut dirs)?;
-        pages.extend(pages.clone().iter().map(|p| with_suffix(p, ".bak")));
-        walk(
-            &if flat {
-                root.join("trash")
+        /// Everything of one library that can hold a reference: its pages and their `.bak`
+        /// copies, its 回收站 and history. The folders the pages are in go to `dirs`.
+        fn library_pages(
+            root: &Path,
+            out: &mut Vec<PathBuf>,
+            dirs: &mut Vec<PathBuf>,
+        ) -> Result<()> {
+            let flat = Store::flat_at(root);
+            let internal = if flat {
+                root.to_path_buf()
             } else {
-                internal.join("trash")
-            },
-            &mut pages,
-        )?;
-        walk(&internal.join("history"), &mut pages)?;
-        walk(&internal.join("history-trash"), &mut pages)?;
+                root.join(INTERNAL)
+            };
+            let mut docs = vec![];
+            scan(
+                &if flat {
+                    root.join("docs")
+                } else {
+                    root.to_path_buf()
+                },
+                &mut docs,
+                dirs,
+            )?;
+            out.extend(docs.iter().map(|p| with_suffix(p, ".bak")));
+            out.append(&mut docs);
+            walk(&internal.join("trash"), out)?;
+            walk(&internal.join("history"), out)?;
+            walk(&internal.join("history-trash"), out)
+        }
+        let flat = Self::flat_at(&root);
+        let (mut pages, mut dirs): (Vec<PathBuf>, Vec<PathBuf>) = (vec![], vec![]);
+        library_pages(&root, &mut pages, &mut dirs)?;
+        let mut theirs: Vec<PathBuf> = vec![];
+        for lib in &others {
+            library_pages(lib, &mut theirs, &mut vec![])?;
+        }
         // A top-level folder nested in this one, or holding it, shares pages with it (workspaces.md
         // 2.6): a page deleted or saved through that one has its copy in that one's 回收站 and history.
         let library = |d: &Path| d.join(INTERNAL).join("format.json").fs_is_file();
-        let mut others: Vec<PathBuf> = if flat {
+        let mut nested: Vec<PathBuf> = if flat {
             vec![]
         } else {
             dirs.drain(..).filter(|d| library(d)).collect()
         };
         if !flat {
-            others.extend(
+            nested.extend(
                 root.ancestors()
                     .skip(1)
                     .filter(|d| library(d))
                     .map(Path::to_path_buf),
             );
         }
-        for lib in &others {
+        for lib in &nested {
             for sub in ["trash", "history", "history-trash"] {
                 walk(&lib.join(INTERNAL).join(sub), &mut pages)?;
             }
@@ -2497,7 +2513,11 @@ impl Store {
             sizes.push((name, meta.len()));
         }
         // Read, one still only in iCloud would be downloaded (#406).
-        if let Some(p) = pages.iter().find(|p| crate::vfs::is_dataless(p)) {
+        if let Some(p) = pages
+            .iter()
+            .chain(&theirs)
+            .find(|p| crate::vfs::is_dataless(p))
+        {
             anyhow::bail!("{} is not downloaded from iCloud", p.display())
         }
         let mut used = std::collections::HashSet::new();
@@ -2507,8 +2527,6 @@ impl Store {
             use unicode_normalization::UnicodeNormalization as _;
             s.nfc().collect::<String>().to_lowercase()
         }
-        let folded: HashMap<&str, String> =
-            sizes.iter().map(|(n, _)| (n.as_str(), fold(n))).collect();
         let mut live_folded: HashSet<String> = HashSet::new();
         // An open editor's sources are paths (`.assets/a b.png`), already in the
         // form the block holds them; a name is what the asset folder lists.
@@ -2526,16 +2544,37 @@ impl Store {
         // decoded copy made, once per page. Bytes that are not UTF-8 (a stray
         // `.DS_Store`) are replaced, which cannot hide a name that is.
         for (name, _) in &sizes {
-            if folded
-                .get(name.as_str())
-                .is_some_and(|f| live_folded.contains(f))
-            {
+            if live_folded.contains(&fold(name)) {
                 used.insert(name.clone());
             }
         }
         pages.sort();
         pages.dedup();
-        for page in &pages {
+        // What a page has to hold to use the file: its name, or, on another library's page, the
+        // path to it through this folder.
+        let through = match (
+            root.file_name().and_then(|n| n.to_str()),
+            Self::assets_in(&root).file_name().and_then(|n| n.to_str()),
+        ) {
+            (Some(lib), Some(assets)) => format!("{lib}/{assets}/"),
+            _ => String::new(),
+        };
+        let needles = |before: &str| -> Vec<(String, String, String)> {
+            sizes
+                .iter()
+                .map(|(name, _)| {
+                    let written = format!("{before}{name}");
+                    let folded = fold(&written);
+                    (name.clone(), written, folded)
+                })
+                .collect()
+        };
+        let (own, far) = (needles(""), needles(&through));
+        for (page, needles) in pages
+            .iter()
+            .map(|p| (p, &own))
+            .chain(theirs.iter().map(|p| (p, &far)))
+        {
             if sizes.iter().all(|(name, _)| used.contains(name)) {
                 break;
             }
@@ -2552,17 +2591,15 @@ impl Store {
                 crate::vfs::read(page).with_context(|| format!("reading {}", page.display()))?;
             let text = String::from_utf8_lossy(&bytes).into_owned();
             let mut loose: Option<String> = None;
-            for (name, _) in &sizes {
-                if used.contains(name) || text.contains(name.as_str()) {
+            for (name, written, folded) in needles {
+                if used.contains(name) || text.contains(written.as_str()) {
                     used.insert(name.clone());
                     continue;
                 }
                 // Decoded, then case- and form-folded: one copy per page, made only when needed.
-                let loose = loose.get_or_insert_with(|| fold(&decoded(&text)));
-                if folded
-                    .get(name.as_str())
-                    .is_some_and(|f| loose.contains(f.as_str()))
-                {
+                // A Windows path's separators read as the others do.
+                let loose = loose.get_or_insert_with(|| fold(&decoded(&text)).replace('\\', "/"));
+                if loose.contains(folded.as_str()) {
                     used.insert(name.clone());
                 }
             }
@@ -11001,7 +11038,7 @@ mod tests {
         std::fs::write(d.join("assets/trash-only.png"), b"123").unwrap();
         std::fs::write(d.join("assets/lonely.png"), b"1234567").unwrap();
         std::fs::write(d.join("assets/.hidden.png"), b"1").unwrap();
-        let unused = Store::unused_assets_at(d.clone(), vec![], vec![]).unwrap();
+        let unused = Store::unused_assets_at(d.clone(), vec![], vec![], vec![]).unwrap();
         assert_eq!(unused, vec![("lonely.png".to_string(), 7)]);
         assert_eq!(
             Store::remove_unused_assets(
@@ -19862,8 +19899,42 @@ mod tests {
         crate::vfs::write(&p, body).unwrap();
     }
 
+    /// Released versions could save a note's picture in another library than the note's, which
+    /// then names it by a path through this one.
+    #[test]
+    fn unused_assets_keep_what_a_note_of_another_library_points_to() {
+        let root = crate::test_dir::test_dir("fdl-test-sweep-across");
+        let (mine, theirs) = (Lib(root.join("Mine")), Lib(root.join("Theirs")));
+        for name in ["up a.png", "trashed.png", "spare.png"] {
+            asset(&mine, name);
+        }
+        let whole = asset(&mine, "whole.png");
+        page_at(&theirs, "up.md", "![](../Mine/.assets/up%20a.png)");
+        page_at(
+            &theirs,
+            "sub/whole.md",
+            &format!("![]({})", whole.display()),
+        );
+        page_at(
+            &theirs,
+            ".delu/library/trash/old.md",
+            "![](../../../../Mine/.assets/trashed.png)",
+        );
+        // The other library's own file of the same name is no use of this one.
+        page_at(&theirs, "own.md", "![](.assets/spare.png)");
+        let spare = |others| -> Vec<String> {
+            Store::unused_assets_at(mine.0.clone(), vec![], vec![], others)
+                .unwrap()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect()
+        };
+        assert_eq!(spare(vec![theirs.0.clone()]), ["spare.png"]);
+        assert_eq!(spare(vec![]).len(), 4);
+    }
+
     fn spare_assets(lib: &Lib, live: Vec<String>) -> Vec<String> {
-        Store::unused_assets_at(lib.0.clone(), live, vec![])
+        Store::unused_assets_at(lib.0.clone(), live, vec![], vec![])
             .unwrap()
             .into_iter()
             .map(|(name, _)| name)
@@ -19894,7 +19965,7 @@ mod tests {
             "[百度](https://www.baidu.com/s?wd=%C4%E3)\n\n![](.assets/c%20d.png) ![](.assets/e\\_f.png)",
         );
         assert_eq!(
-            Store::unused_assets_at(lib.0.clone(), vec![], vec![]).unwrap(),
+            Store::unused_assets_at(lib.0.clone(), vec![], vec![], vec![]).unwrap(),
             vec![("spare.png".to_string(), 3)]
         );
     }
@@ -19993,7 +20064,7 @@ mod tests {
         .unwrap();
         assert_eq!(spare_assets(&lib, vec![]), ["a.png"]);
         page_at(&lib, "sub/.cloud.md.icloud", "bplist00");
-        assert!(Store::unused_assets_at(lib.0.clone(), vec![], vec![]).is_err());
+        assert!(Store::unused_assets_at(lib.0.clone(), vec![], vec![], vec![]).is_err());
     }
 
     /// A picture pasted into a 本机文件 or a note in a 本机文件夹 is copied into
@@ -20013,12 +20084,17 @@ mod tests {
             out.0.join("deleted.md"),
         ];
         assert_eq!(
-            Store::unused_assets_at(lib.0.clone(), vec![], outside).unwrap(),
+            Store::unused_assets_at(lib.0.clone(), vec![], outside, vec![]).unwrap(),
             vec![("spare.png".to_string(), 3)]
         );
         assert!(
-            Store::unused_assets_at(lib.0.clone(), vec![], vec![out.0.join("unplugged/n.md")])
-                .is_err()
+            Store::unused_assets_at(
+                lib.0.clone(),
+                vec![],
+                vec![out.0.join("unplugged/n.md")],
+                vec![]
+            )
+            .is_err()
         );
     }
 
