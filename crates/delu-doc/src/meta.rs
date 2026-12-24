@@ -624,7 +624,7 @@ impl Merged {
     pub fn trash(&self) -> BTreeMap<String, Value> {
         self.items
             .iter()
-            .filter(|(_, f)| !f.get("purged").is_some_and(|w| !w.v.is_null()))
+            .filter(|(_, f)| purged(f).is_none())
             .filter_map(|(id, f)| {
                 Some((
                     id.clone(),
@@ -674,15 +674,25 @@ impl Merged {
     }
 }
 
+/// The `purged` mark (彻底删除) of item `fields`, while it stands. A page trashed again after it (a
+/// file made again has the id its path gives it) is in the 回收站, not purged.
+fn purged(fields: &BTreeMap<String, Won>) -> Option<&Won> {
+    let p = fields.get("purged").filter(|w| !w.v.is_null())?;
+    let again = fields
+        .get("trashed")
+        .is_some_and(|t| !t.v.is_null() && (t.ts, &t.dev) > (p.ts, &p.dev));
+    (!again).then_some(p)
+}
+
 /// The tombstone that has item `fields` deleted: the later of `purged` (彻底删除)
 /// and `gone` (deleted outside the app), when the latest `path` is earlier
 /// or `null` (`gone` comes with one). A `path` written after it brings the
 /// item back.
 fn tomb(fields: &BTreeMap<String, Won>) -> Option<&Won> {
-    let t = ["purged", "gone"]
-        .iter()
-        .filter_map(|k| fields.get(*k))
-        .filter(|w| !w.v.is_null())
+    let gone = fields.get("gone").filter(|w| !w.v.is_null());
+    let t = [purged(fields), gone]
+        .into_iter()
+        .flatten()
         .max_by(|a, b| (a.ts, &a.dev).cmp(&(b.ts, &b.dev)))?;
     fields
         .get("path")
@@ -1219,10 +1229,7 @@ fn write_whole(root: &Path, me: &Device, merged: &mut Merged) -> Result<()> {
     // so this device's fields about it are dropped (others drop their own).
     let expired = now_ms().saturating_sub(PURGED_KEPT_MS);
     for fields in merged.items.values_mut() {
-        if fields
-            .get("purged")
-            .is_some_and(|w| w.dev == me.id && !w.v.is_null() && w.ts < expired)
-        {
+        if purged(fields).is_some_and(|w| w.dev == me.id && w.ts < expired) {
             fields.retain(|_, w| w.dev != me.id);
         }
     }
