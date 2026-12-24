@@ -1199,32 +1199,54 @@ mod restored_server {
         let mut app = App::open(cx);
         let session = create(&app.http, &app.secrets);
         app.bind(session.vault_id);
-        for (status, code, why) in [
-            (
-                429,
-                "rate_limited",
-                "The server is busy. Wait a moment, then try again.",
-            ),
-            (
-                500,
-                "internal_error",
-                "Your sync server refused the request (internal_error). Your notes are unchanged. Try again later, or ask whoever runs the server.",
-            ),
-        ] {
-            app.write("Other.md", "a note to delete\n");
+        let code = "internal_error";
+        let why = "Your sync server refused the request (internal_error). Your notes are unchanged. Try again later, or ask whoever runs the server.";
+        app.write("Other.md", "a note to delete\n");
+        app.sync();
+        app.assert_synced();
+        app.http.server.lock().unwrap().refuse_manifests = Some((500, code));
+        std::fs::remove_file(app.root.join("Other.md")).expect("delete");
+        // The send fails, then the waiting change is refused again.
+        for _ in 0..2 {
             app.sync();
-            app.assert_synced();
-            app.http.server.lock().unwrap().refuse_manifests = Some((status, code));
-            std::fs::remove_file(app.root.join("Other.md")).expect("delete");
-            // The send fails, then the waiting change is refused again.
-            for _ in 0..2 {
-                app.sync();
-                assert_eq!(app.status(), Status::Failed(why.to_owned()), "{code}");
-            }
-            app.http.server.lock().unwrap().refuse_manifests = None;
-            app.sync();
-            app.assert_synced();
+            assert_eq!(app.status(), Status::Failed(why.to_owned()), "{code}");
         }
+        app.http.server.lock().unwrap().refuse_manifests = None;
+        app.sync();
+        app.assert_synced();
+    }
+
+    /// Being told to slow down is still syncing, not a failure, and the count
+    /// of files sent is there for the screen.
+    #[gpui::test]
+    fn a_server_that_says_slow_down_leaves_sync_going(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        app.write("Other.md", "another note\n");
+        app.http.server.lock().unwrap().refuse_manifests = Some((429, "rate_limited"));
+        // The send is refused, then the waiting change is refused again.
+        for _ in 0..2 {
+            app.sync();
+            assert_eq!(app.status(), Status::Syncing);
+            let (failed, progress) = app.ws.read_with(app.cx, |w, _| {
+                (
+                    w.sync.native.delu_failed.clone(),
+                    w.sync.native.delu_progress,
+                )
+            });
+            assert_eq!(failed, None);
+            let progress = progress.expect("a count");
+            assert_eq!((progress.done, progress.total), (1, 1));
+        }
+        app.http.server.lock().unwrap().refuse_manifests = None;
+        app.sync();
+        app.assert_synced();
+        let progress = app.ws.read_with(app.cx, |w, _| w.sync.native.delu_progress);
+        assert_eq!(progress, None);
     }
 
     /// Rounds that fail while the server cannot be reached, then the wait left

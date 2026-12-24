@@ -180,6 +180,13 @@ pub(crate) struct Native {
     pub(crate) delu_running: bool,
     /// Delu Sync's last failure sentence, shown in the shared status line.
     pub(crate) delu_failed: Option<String>,
+    /// The server asked for a pause (429): the sync is still going on, and
+    /// the next round runs when the pause is over.
+    pub(crate) delu_waiting: bool,
+    /// While it waits: how many files of how many are uploaded, when the
+    /// pause came during an upload.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the sync screens read it next"))]
+    pub(crate) delu_progress: Option<delu_sync::engine::UploadProgress>,
     /// The ports a Delu Sync round reuses (built on first use).
     pub(crate) delu_ports: Option<dsync::Ports>,
     /// The library Delu Sync already opened a round for this run.

@@ -686,7 +686,7 @@ impl Workspace {
         let delu_on = self.dsync_effective_root().is_some();
         // One status line for both syncs (section 7.6): a running round wins, then
         // a Delu failure, then git's ladder, with Delu's own facts when git is off.
-        let next = if n.running || n.delu_running {
+        let next = if n.running || n.delu_running || (delu_on && n.delu_waiting) {
             Status::Syncing
         } else if delu_on && let Some(why) = &n.delu_failed {
             Status::Failed(why.clone())

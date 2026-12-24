@@ -1233,6 +1233,44 @@ fn the_apps_own_state_in_the_library_is_never_uploaded() {
     assert_eq!(round(&mut pair.a).published, None);
 }
 
+/// A first upload larger than the server's per-minute limit: being told to slow
+/// down is a wait with a count that goes on, not a failed round.
+#[test]
+fn an_upload_past_the_servers_rate_waits_and_counts_on() {
+    let h = Harness::new();
+    let mut s = Stores::new();
+    let mut pair = synced_pair(&h, &mut s, &["a.md"]);
+    let names = notes(10);
+    for path in &names {
+        seed(pair.vault_a, path, format!("the note {path}\n").as_bytes());
+    }
+    h.wait_a_minute();
+    h.server.lock().unwrap().config.limits.put_per_min = 4;
+    let mut done = 0;
+    let mut waits = 0;
+    loop {
+        let report = round(&mut pair.a);
+        let upload = report.upload.expect("files to send");
+        assert_eq!(upload.total, names.len(), "the total stays");
+        if !report.pending_push {
+            assert_eq!(upload.done, names.len());
+            break;
+        }
+        let refusal = report.refusal.expect("why it waits");
+        assert_eq!(refusal.status, 429);
+        assert!(refusal.retry_after_secs.is_some());
+        assert!(upload.done > done, "no progress: {upload:?}");
+        done = upload.done;
+        waits += 1;
+        h.wait_a_minute();
+    }
+    assert!(waits >= 2, "the limit never ran out");
+    round(&mut pair.b);
+    for path in &names {
+        assert_eq!(read(pair.vault_b, path), read(pair.vault_a, path), "{path}");
+    }
+}
+
 fn remove(vault: &MemoryVault, path: &str) {
     futures::executor::block_on(vault.remove(&VaultPath::new(path).unwrap())).expect("remove");
 }

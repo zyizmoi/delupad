@@ -2940,6 +2940,11 @@ impl Workspace {
                     Some(why) if why.needs_you() => waiting.clone(),
                     _ => unreadable.or_else(|| waiting.clone()),
                 };
+                // "Slow down" is not a failure: the sync goes on after the pause.
+                let held = matches!(told, Some(DeluFailure::RateLimited { .. }));
+                n.delu_waiting = held;
+                // A resend that is told to wait has no count: the last one stands.
+                n.delu_progress = held.then(|| report.upload.or(n.delu_progress)).flatten();
                 if let Some(why) = &waiting {
                     let (next, failures) = super::dsync::retry_edit_at(
                         why,
@@ -2963,10 +2968,13 @@ impl Workspace {
                     Some(DeluFailure::UpdateNeeded.sentence(""))
                 } else {
                     told.as_ref()
+                        .filter(|_| !held)
                         .map(|why| why.sentence(&prefs::get().delu_host()))
                 };
                 if let Some(why) = n.delu_failed.clone().filter(|_| told.is_some()) {
                     self.sync.status = Status::Failed(why);
+                } else if held && !unknown {
+                    self.sync.status = Status::Syncing;
                 } else if !unknown {
                     let _ = prefs::update(|q| q.delu_last_sync_secs = at);
                     self.sync.status = Status::Synced(at);
@@ -2984,8 +2992,15 @@ impl Workspace {
             Err(e) => {
                 crate::logging::write(&format!("Delu Sync failed: {e}"));
                 let f = super::dsync::failure_of_engine(&e);
-                n.delu_failed = Some(f.sentence(&prefs::get().delu_host()));
-                self.sync.status = Status::Failed(n.delu_failed.clone().unwrap_or_default());
+                n.delu_waiting = matches!(f, DeluFailure::RateLimited { .. });
+                if n.delu_waiting {
+                    n.delu_failed = None;
+                    self.sync.status = Status::Syncing;
+                } else {
+                    n.delu_progress = None;
+                    n.delu_failed = Some(f.sentence(&prefs::get().delu_host()));
+                    self.sync.status = Status::Failed(n.delu_failed.clone().unwrap_or_default());
+                }
                 // Before a dead vault's binding is cleared below.
                 self.dsync_after_failed_round(&f, cx);
                 let n = &mut self.sync.native;
@@ -3067,7 +3082,10 @@ impl Workspace {
         if cx.try_global::<crate::app::DataRemoved>().is_some() {
             return;
         }
-        if self.sync.native.delu_debounce.pending() && self.dsync_effective_root().is_some() {
+        if self.sync.native.delu_debounce.pending()
+            && !self.sync.native.delu_waiting
+            && self.dsync_effective_root().is_some()
+        {
             self.dsync_run(cx);
         }
     }

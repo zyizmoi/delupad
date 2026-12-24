@@ -663,6 +663,16 @@ pub struct Refusal {
     pub retry_after_secs: Option<u64>,
 }
 
+/// How far a round's upload got. A later round counts the files an earlier
+/// one sent as done, so `done` of `total` goes on rather than starting again.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct UploadProgress {
+    /// Files on the server.
+    pub done: usize,
+    /// Files this round set out to have there.
+    pub total: usize,
+}
+
 /// What one sync round did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 #[allow(
@@ -672,6 +682,8 @@ pub struct Refusal {
 pub struct RoundReport {
     /// Change-feed rows processed this round.
     pub pulled: usize,
+    /// The files this round set out to upload, when there were any.
+    pub upload: Option<UploadProgress>,
     /// The manifest this round published (or resent), when it published.
     pub published: Option<BlobId>,
     /// Conflicts from the merge planner.
@@ -3955,6 +3967,32 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         report
     }
 
+    /// Ends a push the server refused. "Slow down" (429) is a wait, not a
+    /// failure: what was pulled stands, what was uploaded is in the journal,
+    /// and the next round goes on from there.
+    fn held_back(
+        &mut self,
+        error: EngineError,
+        mut report: RoundReport,
+        state: &SyncState,
+    ) -> Result<RoundReport, EngineError> {
+        match error {
+            EngineError::Client(ClientError::Rejected {
+                status: 429,
+                code,
+                retry_after_secs,
+            }) => {
+                report.refusal = Some(Refusal {
+                    status: 429,
+                    code,
+                    retry_after_secs,
+                });
+                Ok(self.cut_short(report, state))
+            }
+            error => Err(error),
+        }
+    }
+
     /// One sync round: resend pending, pull, merge, apply, pull commit,
     /// push, push commit (§7.4 round transaction revision).
     ///
@@ -5126,16 +5164,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             intended.insert(path.clone(), entry.clone());
         }
         let mut changed: BTreeMap<String, ManifestEntry> = BTreeMap::new();
-        for (path, file) in &post_local {
-            if skipped.contains(path.as_str()) {
-                continue;
-            }
-            let already = intended
-                .get(path)
-                .is_some_and(|e| e.h == file.hash && !e.b.is_empty());
-            if already {
-                continue;
-            }
+        let to_send: Vec<&String> = post_local
+            .iter()
+            .filter(|(path, file)| {
+                !skipped.contains(path.as_str())
+                    && !intended
+                        .get(*path)
+                        .is_some_and(|e| e.h == file.hash && !e.b.is_empty())
+            })
+            .map(|(path, _)| path)
+            .collect();
+        report.upload = (!to_send.is_empty()).then_some(UploadProgress {
+            done: 0,
+            total: to_send.len(),
+        });
+        for path in to_send {
             let bytes = match self.local_bytes(path).await {
                 Ok(bytes) => bytes,
                 Err(EngineError::Port(PortError::NotFound(_))) => {
@@ -5154,12 +5197,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(error) if is_stale_epoch(&error) => {
                     return Ok(self.cut_short(report, &state));
                 }
-                other => other?,
+                Err(error) => return self.held_back(error, report, &state),
+                Ok(entry) => entry,
             };
             // No base text yet (RC2): it is stored only at the push
             // commit, after the manifest PUT succeeds.
             intended.insert(path.clone(), entry.clone());
             changed.insert(path.clone(), entry);
+            if let Some(upload) = &mut report.upload {
+                upload.done += 1;
+            }
         }
         let deleted: Vec<String> = intended
             .keys()
@@ -5285,7 +5332,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(error) if is_stale_epoch(&error) => {
                     return Ok(self.cut_short(report, &state));
                 }
-                other => other?,
+                Err(error) => return self.held_back(error, report, &state),
+                Ok(published) => published,
             };
             report.published = Some(published);
             // Push commit (RC2): only now, after the manifest PUT
