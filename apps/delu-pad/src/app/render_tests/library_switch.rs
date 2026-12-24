@@ -100,8 +100,11 @@ fn choosing_a_library_brings_it_to_the_top_of_the_sidebar(cx: &mut TestAppContex
 fn choosing_a_library_on_the_phone_brings_it_to_the_top(cx: &mut TestAppContext) {
     let (ws, cx, _, y) = two_libraries(cx);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    // The phone's width before its library screen: a wider window reopens a note there.
+    draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, cx| w.show_view(View::Default, cx));
     draw(cx, &ws, (390., 844.));
+    assert!(matches!(ws.read_with(cx, |w, _| w.view), View::Default));
     choose(&ws, cx, &y);
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
