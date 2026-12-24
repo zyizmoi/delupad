@@ -267,6 +267,14 @@ enum StartOver {
     Refused(bool),
 }
 
+/// A server that would not make a copy: the sheet closes, because what it asks
+/// for is added under Advanced, on the page behind it, and the page says so.
+fn close_for_refusal(ui: &mut SyncUi, sentence: String) {
+    ui.sheet = DeluSheet::None;
+    ui.advanced_open = true;
+    ui.delu_error = Some(sentence);
+}
+
 /// Start over, on a server that will not make the new copy with what this
 /// device has for it.
 fn refused_start_over(old_deleting: bool) -> String {
@@ -2453,9 +2461,7 @@ impl Workspace {
                             ui.prepared = None;
                             ui.recovery_text.clear();
                             ui.kept_recovery = false;
-                            ui.sheet = DeluSheet::None;
-                            ui.advanced_open = true;
-                            ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
+                            close_for_refusal(ui, f.sentence(&prefs::get().delu_host()));
                             w.dsync_discard_prepared(vid, cx);
                         } else {
                             ui.prepared = Some(prepared);
@@ -2644,8 +2650,7 @@ impl Workspace {
                     }
                     Ok(StartOver::Overtaken) => w.dsync_leave_for_join(cx),
                     Ok(StartOver::Refused(old_deleting)) => {
-                        ui.advanced_open = true;
-                        ui.delu_error = Some(refused_start_over(old_deleting));
+                        close_for_refusal(ui, refused_start_over(old_deleting));
                     }
                     Err(why) => {
                         ui.delu_error = Some(why.sentence(&prefs::get().delu_host()));
@@ -2755,9 +2760,7 @@ impl Workspace {
                             ui.recovery_text.clear();
                             ui.kept_recovery = false;
                             ui.starting_over = false;
-                            ui.sheet = DeluSheet::None;
-                            ui.advanced_open = true;
-                            ui.delu_error = Some(refused_start_over(old_deleting));
+                            close_for_refusal(ui, refused_start_over(old_deleting));
                             w.dsync_discard_prepared(new_id, cx);
                         } else {
                             // Finish tries again with the same key.
