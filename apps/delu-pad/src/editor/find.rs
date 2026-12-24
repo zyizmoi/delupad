@@ -26,15 +26,25 @@ pub struct Find {
     pub current: Option<usize>,
 }
 
-/// Whether a find hit at `r` in block `id` sits inside a clash pair
-/// (atomic pairs are invisible to find/replace, round-2 owner decision).
-fn hit_in_pair(core: &Core, id: BlockId, r: &Range<usize>) -> bool {
-    core.in_clash_pair_block(id)
-        && (core.inline_pair_ranges(id).is_empty()
-            || core
-                .inline_pair_ranges(id)
-                .iter()
-                .any(|pr| pr.start < r.end && r.start < pr.end))
+/// Whether either version of the clash block `id` holds a match. A clash is one match, the whole
+/// of it: it has no words of its own for a caret or a replace to reach.
+fn clash_says(core: &Core, id: BlockId, q: &str, re: Option<&Regex>) -> bool {
+    let Some(BlockKind::Clash(clash)) = core.block(id).map(|b| &b.kind) else {
+        return false;
+    };
+    let mut found = false;
+    let versions = Document {
+        blocks: clash.blocks(),
+        ..Default::default()
+    };
+    versions.for_each_block(|b| {
+        found = found
+            || match re {
+                Some(re) => !find_re(&b.text, re, 1).is_empty(),
+                None => !find_in(&b.text, q).is_empty(),
+            };
+    });
+    found
 }
 
 /// The matching and replacing itself: `delu_doc::find`, which `delu replace-text` uses too.
@@ -45,12 +55,13 @@ pub use delu_doc::find::{MAX_HITS, compile, expand_all, find_in, find_re, replac
 pub fn first_body_hit(core: &Core, q: &str) -> Option<(BlockId, Range<usize>)> {
     units_with_folds_open(&core.doc)
         .iter()
-        .filter(|u| u.text && u.id != TITLE)
+        .filter(|u| u.id != TITLE)
         .find_map(|u| {
-            find_in(core.text_of(u.id)?, q)
-                .into_iter()
-                .find(|r| !hit_in_pair(core, u.id, r))
-                .map(|r| (u.id, r))
+            if !u.text {
+                return clash_says(core, u.id, q, None).then_some((u.id, 0..0));
+            }
+            let r = find_in(core.text_of(u.id)?, q).into_iter().next()?;
+            Some((u.id, r))
         })
 }
 
@@ -188,21 +199,22 @@ impl Editor {
         let invalid = re.is_err();
         let re = re.ok().flatten();
         let mut matches = vec![];
-        for u in units.iter().filter(|u| u.text) {
+        for u in &units {
             if matches.len() > MAX_HITS {
                 break;
             }
-            if let Some(t) = self.core.text_of(u.id) {
+            if let Some(t) = self.core.text_of(u.id).filter(|_| u.text) {
                 let hits = match &re {
                     Some(re) => find_re(t, re, MAX_HITS + 1 - matches.len()),
                     None if old.regex => vec![],
                     None => find_in(t, &q),
                 };
-                matches.extend(
-                    hits.into_iter()
-                        .filter(|r| !hit_in_pair(&self.core, u.id, r))
-                        .map(|r| (u.id, r)),
-                );
+                matches.extend(hits.into_iter().map(|r| (u.id, r)));
+            } else if (!old.regex || re.is_some())
+                && !q.is_empty()
+                && clash_says(&self.core, u.id, &q, re.as_ref())
+            {
+                matches.push((u.id, 0..0));
             }
         }
         let capped = matches.len() > MAX_HITS;
@@ -343,24 +355,22 @@ impl Editor {
             None
         };
         let mut out = vec![];
-        for u in units_with_folds_open(&self.core.doc)
-            .iter()
-            .filter(|u| u.text)
-        {
+        for u in &units_with_folds_open(&self.core.doc) {
             if out.len() >= limit {
                 break;
             }
-            if let Some(t) = self.core.text_of(u.id) {
+            if let Some(t) = self.core.text_of(u.id).filter(|_| u.text) {
                 let hits = match &re {
                     Some(re) => find_re(t, re, limit - out.len()),
                     None if regex => vec![],
                     None => find_in(t, q),
                 };
-                out.extend(
-                    hits.into_iter()
-                        .filter(|r| !hit_in_pair(&self.core, u.id, r))
-                        .map(|r| (u.id, r)),
-                );
+                out.extend(hits.into_iter().map(|r| (u.id, r)));
+            } else if (!regex || re.is_some())
+                && !q.is_empty()
+                && clash_says(&self.core, u.id, q, re.as_ref())
+            {
+                out.push((u.id, 0..0));
             }
         }
         out.truncate(limit);
@@ -379,6 +389,10 @@ impl Editor {
         else {
             return;
         };
+        // A clash is found, never replaced in: on to the next.
+        if self.core.is_clash(id) {
+            return self.step_find(true, window, cx);
+        }
         let with = self.replace_field.read(cx).text.clone();
         let with = self
             .replacements(id, std::slice::from_ref(&r), &with, cx)
@@ -415,6 +429,13 @@ impl Editor {
         } else {
             f.matches.clone()
         };
+        let matches: Vec<_> = matches
+            .into_iter()
+            .filter(|(id, _)| !self.core.is_clash(*id))
+            .collect();
+        if matches.is_empty() {
+            return;
+        }
         let with = self.replace_field.read(cx).text.clone();
         // Fill in every hit's groups before the text changes.
         let mut edits = vec![];

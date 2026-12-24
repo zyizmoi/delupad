@@ -21,9 +21,7 @@ use place::{
 
 use super::core::{self, Pos, TITLE};
 use super::link::link_at;
-use super::render::{
-    Item, block_at_path, clash_token, folded_away, raw_note, shown_children, shown_in_callout,
-};
+use super::render::{Item, block_at_path, folded_away, raw_note, shown_children, shown_in_callout};
 use super::view::{Editor, EditorEvent};
 use crate::delu_reader::marks::Mark;
 use crate::model::*;
@@ -827,8 +825,12 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
             out.push(Spoken::new(id, Part::Main, node).on(Action::Click, Press::Caret(id)));
         }
         BlockKind::File(file) => out.push(file_card(id, file, at.editor)),
-        // A sync clash's markers are never shown.
-        BlockKind::Raw { xml, .. } if clash_token(xml).is_some() => {}
+        // A property's is among the properties.
+        BlockKind::Clash(clash) if clash.is_property() => {}
+        BlockKind::Clash(clash) => {
+            let node = words_node(clash_called(clash));
+            out.push(Spoken::new(id, Part::Main, node).on(Action::Click, Press::Caret(id)));
+        }
         BlockKind::Raw { tag, .. } => {
             let node = words_node(raw_note(tag));
             out.push(Spoken::new(id, Part::Main, node).on(Action::Click, Press::Caret(id)));
@@ -842,6 +844,15 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
         };
         walk(shown_children(b), inside, out);
     }
+}
+
+/// What a screen reader hears for a clash: both of its readings.
+pub(super) fn clash_called(clash: &delu_doc::clash::Clash) -> String {
+    format!(
+        "Two versions. {} Or: {}",
+        clash.side(false),
+        clash.side(true)
+    )
 }
 
 /// Where the blocks are, to place their nodes by.

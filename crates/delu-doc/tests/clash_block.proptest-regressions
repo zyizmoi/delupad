@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b92eb3712e477049ed9df53e12b0d5d03724357dca97745c12be51c69affc82c # shrinks to front = true, property = false, pieces = [Words, LooksLikeProperty], edits = [(Index(0), true)], rename_at = None

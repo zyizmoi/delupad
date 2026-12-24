@@ -151,6 +151,7 @@ fn block(b: &Block, dir: &Path, out: &mut String) {
             let _ = write!(out, "<p>{}</p>", esc(&f.name));
         }
         BlockKind::Countdown(_) | BlockKind::SubPageList => {}
+        BlockKind::Clash(c) => write_blocks(&c.blocks(), dir, out),
         BlockKind::Raw { xml, .. } => match crate::docxml::raw_summary(xml) {
             (text, Some(link)) if crate::paste::link_ok(&link) => {
                 let _ = write!(

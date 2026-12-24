@@ -134,9 +134,43 @@ fn controls() -> Div {
         .max_w(px(320.))
 }
 
-/// The "Not syncing" row: the title with its warning sign, the reason, and what to press.
-fn warning_row(words: String, control: Div) -> AnyElement {
+/// The "Not syncing" row: the title with its warning sign, the reason, what to press, and the
+/// switch, which keeps the top right whatever else is in the row. A phone puts the buttons
+/// under the words, which beside them would be a narrow column, and the switch then ends the
+/// title's line.
+fn warning_row(words: String, buttons: Vec<AnyElement>, switch: Option<AnyElement>) -> AnyElement {
     let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+    let buttons = (!buttons.is_empty()).then(|| {
+        controls()
+            .min_w_0()
+            .when(compact, |c| c.justify_start())
+            .children(buttons)
+    });
+    let under = compact && buttons.is_some();
+    let (on_title, at_end) = if compact {
+        (switch, None)
+    } else {
+        (None, switch)
+    };
+    // Beside the buttons, not among them, and as tall as one of them: when they wrap, the
+    // switch stays on their first line.
+    let at_end = at_end.map(|switch| {
+        div()
+            .flex_none()
+            .h(px(crate::design::geo().button_sm_h))
+            .flex()
+            .items_center()
+            .child(switch)
+    });
+    let end = (buttons.is_some() || at_end.is_some()).then(|| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .max_w_full()
+            .children(buttons)
+            .children(at_end)
+    });
     div()
         .w_full()
         .child(
@@ -147,8 +181,9 @@ fn warning_row(words: String, control: Div) -> AnyElement {
                 .px(px(0.))
                 .py(px(7.))
                 .min_h(px(44.))
-                .when(compact, |i| i.flex_wrap())
-                .child(control),
+                .title_end(on_title)
+                .stacked(under)
+                .children(end),
         )
         .into_any_element()
 }
@@ -400,10 +435,7 @@ impl Workspace {
             .iter()
             .map(|&step| self.dsync_step_button(step, cx))
             .collect();
-        let control = controls()
-            .children(buttons)
-            .children(switch.map(|on| Self::dsync_switch(on, cx)));
-        warning_row(words, control)
+        warning_row(words, buttons, switch.map(|on| Self::dsync_switch(on, cx)))
     }
 
     /// A new copy that was started and not finished.
@@ -425,7 +457,8 @@ impl Workspace {
         };
         let row = warning_row(
             words.to_owned(),
-            controls().child(next).child(Self::dsync_switch(true, cx)),
+            vec![next],
+            Some(Self::dsync_switch(true, cx)),
         );
         if stopped {
             self.dsync_stop_anchor(row, cx)
