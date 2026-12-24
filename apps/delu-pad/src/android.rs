@@ -250,6 +250,34 @@ pub(crate) fn rescan_shared() {
     });
 }
 
+/// Copies what changed in the mirrors out to their shared folders, off the UI thread. The library
+/// watcher calls it for what changes in them, so a saved note is in its file while the app is in
+/// front. Calls made while one waits for its turn are folded into it.
+pub(crate) fn write_back() {
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    if WAITING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let _held = SCAN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // What changes from here on is for the next call.
+        WAITING.store(false, Ordering::Release);
+        for (i, e) in saved_trees().iter().enumerate() {
+            let started = std::time::Instant::now();
+            match saf::write_back(&e.tree, &e.mirror, &e.manifest) {
+                Ok(r) if r == saf::Report::default() => {}
+                Ok(r) => log::info!(
+                    "android: shared folder {i} written back in {} ms: {r:?}",
+                    started.elapsed().as_millis()
+                ),
+                Err(e) => log::warn!("android: shared folder {i}: {e:#}"),
+            }
+        }
+    });
+}
+
 /// Fills the document the system save screen made with a file (`save`): the name it was given.
 pub(crate) fn save_to_document(document: &str, file: &Path) -> anyhow::Result<String> {
     saf::save(document, file)
@@ -400,8 +428,8 @@ fn android_main(app: AndroidApp) {
             }
         })
         .detach();
-        // Shared folders cannot be watched: rescan when the app opens and comes back, and write
-        // edits back when it leaves.
+        // Shared folders cannot be watched: rescan when the app opens, comes back and leaves.
+        // Edits go out as they are saved (`write_back`).
         rescan_shared();
         cx.on_app_lifecycle(|phase, _| {
             if matches!(

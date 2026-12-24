@@ -225,59 +225,104 @@ final class Saf {
         return tmp.renameTo(out) || (out.delete() && tmp.renameTo(out));
     }
 
+    /** A document as a folder's listing shows it: what a change to it is checked against. */
+    private static final class Doc {
+        final String id, name;
+        final long modified, size;
+
+        private Doc(Cursor q) {
+            id = q.getString(0);
+            name = q.getString(1);
+            modified = q.isNull(3) ? 0 : q.getLong(3);
+            size = q.isNull(4) ? 0 : q.getLong(4);
+        }
+
+        boolean is(long wantModified, long wantSize) {
+            return modified == wantModified && size == wantSize;
+        }
+    }
+
+    /** The document at {@code doc} now, or null when the provider will not say. */
+    private static Doc stat(ContentResolver r, Uri doc) {
+        try (Cursor q = r.query(doc, COLS, null, null, null)) {
+            return q != null && q.moveToFirst() ? new Doc(q) : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** The answer of a push that left the shared file alone: it is not the one last seen. */
+    private static final String KEPT = "kept";
+
     /**
      * Copies a file into the tree at a relative path, creating folders and the document as needed.
-     * The bytes land in a sibling "&lt;name&gt;.delu-part" document first (M1): the real document is
-     * only replaced once that copy is whole (target deleted, temp renamed onto its name where
-     * the provider supports renameDocument), so a crash or provider failure mid-push never
-     * leaves the shared copy cut short. A failed copy removes the temp; a failure after it
+     * A file that is there is replaced only while it was modified at {@code overModified} and holds
+     * {@code overSize} bytes (-1: there should be none), looked at again right before it goes:
+     * another app may have written it. Returns {@link #KEPT} then; "modified TAB size" of the file
+     * as it is after a push; null when the push failed.
+     *
+     * <p>The bytes land in a sibling "&lt;name&gt;.delu-part" document first (M1): the real
+     * document is only replaced once that copy is whole (target deleted, temp renamed onto its
+     * name where the provider supports renameDocument), so a crash or provider failure mid-push
+     * never leaves the shared copy cut short. A failed copy removes the temp; a failure after it
      * leaves it for the next push to overwrite (listings skip ".delu-part" either way).
      */
-    static boolean push(Context c, String treeUri, String rel, String src) {
+    static String push(Context c, String treeUri, String rel, String src, long overModified, long overSize) {
         try {
             ContentResolver r = c.getContentResolver();
             Uri tree = Uri.parse(treeUri);
             String parent = DocumentsContract.getTreeDocumentId(tree);
             String[] parts = rel.split("/");
             for (int i = 0; i < parts.length - 1; i++) {
-                String id = child(r, tree, parent, parts[i]);
-                if (id == null) {
+                Doc dir = child(r, tree, parent, parts[i])[0];
+                if (dir == null) {
                     Uri made = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, parent),
                         DocumentsContract.Document.MIME_TYPE_DIR, parts[i]);
-                    if (made == null) return false;
-                    id = DocumentsContract.getDocumentId(made);
+                    if (made == null) return null;
+                    parent = DocumentsContract.getDocumentId(made);
+                } else {
+                    parent = dir.id;
                 }
-                parent = id;
             }
             String name = parts[parts.length - 1];
             String tmpName = name + ".delu-part";
-            String tmpId = child(r, tree, parent, tmpName);
+            Doc[] found = child(r, tree, parent, name, tmpName);
+            Doc target = found[0], left = found[1];
+            if (target != null && !target.is(overModified, overSize)) return KEPT;
             Uri tmp;
-            if (tmpId == null) {
+            if (left == null) {
                 // octet-stream: providers keep the name as given instead of appending an extension.
                 tmp = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, parent),
                     "application/octet-stream", tmpName);
-                if (tmp == null) return false;
+                if (tmp == null) return null;
             } else {
-                tmp = DocumentsContract.buildDocumentUriUsingTree(tree, tmpId);
+                tmp = DocumentsContract.buildDocumentUriUsingTree(tree, left.id);
             }
             long want = new File(src).length();
             try (InputStream in = new FileInputStream(src); OutputStream o = r.openOutputStream(tmp, "wt")) {
                 if (o == null) {
                     deleteBestEffort(r, tmp);
-                    return false;
+                    return null;
                 }
                 copy(in, o);
             } catch (Exception e) {
                 deleteBestEffort(r, tmp);
-                return false;
+                return null;
             }
             long got = docSize(r, tmp);
             if (got >= 0 && got != want) {
                 deleteBestEffort(r, tmp);
-                return false;
+                return null;
             }
-            String id = child(r, tree, parent, name);
+            String id = target == null ? null : target.id;
+            if (id != null) {
+                // The look that counts, with the copy made and nothing left to wait for.
+                Doc now = stat(r, DocumentsContract.buildDocumentUriUsingTree(tree, id));
+                if (now == null || !now.is(overModified, overSize)) {
+                    deleteBestEffort(r, tmp);
+                    return KEPT;
+                }
+            }
             // Replace whole where the provider allows it (M1 review): only
             // delete the target when a rename is supported, and catch a
             // rename (or delete) that throws — the verified temp is then
@@ -285,6 +330,7 @@ final class Saf {
             // deleted with only the hidden temp behind. Without rename
             // support (or below API 29) the copy below truncates in place:
             // the temp survives such a failure for the next push's retry.
+            Uri doc = null;
             if (Build.VERSION.SDK_INT >= 29 && (id == null || supportsRename(r, tree, id))) {
                 boolean cleared = true;
                 if (id != null) {
@@ -295,32 +341,49 @@ final class Saf {
                     }
                 }
                 if (cleared) {
-                    Uri renamed = null;
                     try {
-                        renamed = DocumentsContract.renameDocument(r, tmp, name);
+                        doc = DocumentsContract.renameDocument(r, tmp, name);
                     } catch (Exception ignored) {
                     }
-                    if (renamed != null) return true;
                     id = null;
                 }
             }
-            Uri doc;
-            if (id == null) {
-                doc = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, parent),
-                    "application/octet-stream", name);
-                if (doc == null) return false;
-            } else {
-                doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+            if (doc == null) {
+                boolean made = id == null;
+                doc = made
+                    ? DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, parent),
+                        "application/octet-stream", name)
+                    : DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                if (doc == null) return null;
+                boolean whole = false;
+                try (InputStream in = r.openInputStream(tmp); OutputStream o = r.openOutputStream(doc, "wt")) {
+                    if (in != null && o != null) {
+                        copy(in, o);
+                        whole = true;
+                    }
+                } catch (Exception ignored) {
+                }
+                long size = docSize(r, doc);
+                if (!whole || size >= 0 && size != want) {
+                    // A file made here and not filled is taken away again: a short note must
+                    // not stand under the name. The temp still holds the whole text.
+                    if (made) deleteBestEffort(r, doc);
+                    return null;
+                }
+                deleteBestEffort(r, tmp);
             }
-            try (InputStream in = r.openInputStream(tmp); OutputStream o = r.openOutputStream(doc, "wt")) {
-                if (in == null || o == null) return false;
-                copy(in, o);
+            Doc landed = stat(r, doc);
+            if (landed == null) return null;
+            if (!name.equals(landed.name)) {
+                // The provider gave it another name: something else holds this one, in another
+                // case perhaps. A copy that replaced nothing is taken away, or every save would
+                // leave one more.
+                if (target == null) deleteBestEffort(r, doc);
+                return null;
             }
-            long landed = docSize(r, doc);
-            deleteBestEffort(r, tmp);
-            return landed < 0 || landed == want;
+            return landed.modified + "\t" + landed.size;
         } catch (Exception e) {
-            return false;
+            return null;
         }
     }
 
@@ -352,22 +415,50 @@ final class Saf {
         }
     }
 
-    static boolean remove(Context c, String treeUri, String docId) {
+    /**
+     * Removes the file at {@code rel} while it was modified at {@code modified} and holds
+     * {@code size} bytes. True when the folder no longer holds it.
+     */
+    static boolean remove(Context c, String treeUri, String rel, long modified, long size) {
         try {
-            return DocumentsContract.deleteDocument(c.getContentResolver(),
-                DocumentsContract.buildDocumentUriUsingTree(Uri.parse(treeUri), docId));
+            ContentResolver r = c.getContentResolver();
+            Uri tree = Uri.parse(treeUri);
+            String parent = DocumentsContract.getTreeDocumentId(tree);
+            String[] parts = rel.split("/");
+            for (int i = 0; i < parts.length - 1; i++) {
+                Doc dir = child(r, tree, parent, parts[i])[0];
+                if (dir == null) return true;
+                parent = dir.id;
+            }
+            Doc target = child(r, tree, parent, parts[parts.length - 1])[0];
+            if (target == null) return true;
+            return target.is(modified, size)
+                && DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, target.id));
         } catch (Exception e) {
             return false;
         }
     }
 
-    private static String child(ContentResolver r, Uri tree, String parentId, String name) {
+    /**
+     * The documents of these names in a folder, null where there is none, from one listing. Throws
+     * when the folder could not be listed: that must not read as "no such file".
+     */
+    private static Doc[] child(ContentResolver r, Uri tree, String parentId, String... names) {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
+        Doc[] found = new Doc[names.length];
         try (Cursor q = r.query(children, COLS, null, null, null)) {
-            if (q == null) return null;
-            while (q.moveToNext()) if (name.equals(q.getString(1))) return q.getString(0);
+            if (q == null) throw new IllegalStateException("no listing");
+            android.os.Bundle extras = q.getExtras();
+            if (extras != null && extras.getBoolean(DocumentsContract.EXTRA_LOADING, false)) {
+                throw new IllegalStateException("listing still loading");
+            }
+            while (q.moveToNext()) {
+                for (int i = 0; i < names.length; i++) {
+                    if (names[i].equals(q.getString(1))) found[i] = new Doc(q);
+                }
+            }
         }
-        return null;
+        return found;
     }
 
     private static void copy(InputStream in, OutputStream out) throws java.io.IOException {
