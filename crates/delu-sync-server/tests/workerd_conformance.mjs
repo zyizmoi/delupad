@@ -7,8 +7,9 @@
 // delu-crypt signing); blob bodies are opaque envelopes (kind byte at
 // index 1) because the server never inspects beyond size/kind.
 
+import { Database } from "bun:sqlite";
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 
 const PORT = Number(process.env.SYNC_PORT || 8841);
@@ -18,6 +19,9 @@ const ORIGIN = process.env.SYNC_ORIGIN || BASE;
 const PHASE = process.env.SYNC_PHASE || "main";
 const CREATION_SECRET = process.env.SYNC_SECRET || "";
 const STATE_FILE = process.env.SYNC_STATE_FILE || "";
+const PERSIST_DIR = process.env.SYNC_PERSIST_DIR || "";
+// What one phase leaves for the later ones.
+const kept = {};
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 function encode128(bytes) {
   let value = BigInt("0x" + Buffer.from(bytes).toString("hex"));
@@ -142,6 +146,27 @@ async function recover(vault, vaultBytes, recoveryKey, device) {
   return body;
 }
 
+// The vaults' own databases, as local workerd keeps them. Read only while the
+// server is stopped.
+function databaseOf(vault) {
+  for (const entry of readdirSync(PERSIST_DIR, { recursive: true })) {
+    if (!String(entry).endsWith(".sqlite")) continue;
+    const db = new Database(`${PERSIST_DIR}/${entry}`);
+    try {
+      if (db.query("SELECT 1 FROM vaults WHERE vault_id = ?").get(vault)) return db;
+    } catch {}
+    db.close();
+  }
+  return null;
+}
+
+// How many rows of `table` a vault holds, for one blob or for all.
+function rows(db, table, vault, blob) {
+  const only = blob ? " AND blob_id = ?" : "";
+  const args = blob ? [vault, blob] : [vault];
+  return db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE vault_id = ?${only}`).get(...args).n;
+}
+
 const creationCheck = (secret) =>
   call("GET", "/v1/creation", { headers: { "X-Delu-Creation-Secret": b64url(Buffer.from(secret)) } });
 
@@ -192,10 +217,48 @@ if (PHASE === "refused") {
   finish();
 }
 
+// Server stopped: what the main run left in the databases. Then the deleted
+// vault is made to look past its grace, for the next run to find.
+if (PHASE === "stored") {
+  const left = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  const db = databaseOf(left.main);
+  check("the main vault has its database", db !== null);
+  for (const [name, blob, pieces] of left.pieces) {
+    const found = rows(db, "blob_parts", left.main, blob);
+    check(`${name}: ${pieces} pieces`, found === pieces, `found ${found}`);
+  }
+  check("cut-off upload left no row", rows(db, "blobs", left.main, left.cut) === 0);
+  db.close();
+  const doomed = databaseOf(left.doomed);
+  check("the deleted vault still holds its files in the grace", rows(doomed, "blob_parts", left.doomed) > 0);
+  doomed.query("UPDATE vaults SET since_ms = 0 WHERE vault_id = ?").run(left.doomed);
+  doomed.close();
+  finish();
+}
+
+// Server stopped: after the purge nothing of the deleted vault is anywhere.
+if (PHASE === "gone") {
+  const { doomed } = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  check("no database holds the deleted vault", databaseOf(doomed) === null);
+  let pieces = 0;
+  for (const entry of readdirSync(PERSIST_DIR, { recursive: true })) {
+    if (!String(entry).endsWith(".sqlite")) continue;
+    const db = new Database(`${PERSIST_DIR}/${entry}`);
+    try {
+      pieces += rows(db, "blob_parts", doomed);
+    } catch {}
+    db.close();
+  }
+  check("no piece of the deleted vault is left", pieces === 0, `found ${pieces}`);
+  finish();
+}
+
 // The secret was changed over the same storage: the old one lets no library in,
-// and recovery still works.
+// recovery still works, and a vault past its grace goes.
 if (PHASE === "changed") {
   const kept = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  const purged = await call("GET", `/v1/vaults/${kept.doomed}/slot`);
+  check("vault past its grace is purged", purged.status === 404 && code(purged) === "vault_not_found", JSON.stringify(purged.json));
   const old = await creationCheck(kept.secret);
   check("old secret refused", old.status === 403 && code(old) === "creation_closed", JSON.stringify(old.json));
   const fresh = await creationCheck(CREATION_SECRET);
@@ -275,7 +338,7 @@ const sealed = envelope("note text");
   check("bad-signature PUT stored nothing", got.status === 404, JSON.stringify(got));
 }
 
-// Signed PUT round-trips through R2: 201 seq 1, re-PUT 200, conflict 409.
+// Signed PUT round-trips: 201 seq 1, re-PUT 200, conflict 409.
 {
   const headers = creator.signed("PUT", vpath(`/blobs/${blobId}`), sealed);
   const resp = await call("PUT", vpath(`/blobs/${blobId}`), { headers, body: sealed });
@@ -322,6 +385,43 @@ const sealed = envelope("note text");
       resp.json?.has_more === false,
     JSON.stringify(resp.json),
   );
+}
+
+// A change list of the largest size goes in and comes back whole.
+const listId = encode128(randomBytes(16));
+{
+  const list = randomBytes(16 * 1024 * 1024);
+  list[0] = 0;
+  list[1] = 2;
+  const path = vpath(`/blobs/${listId}`);
+  const put = await call("PUT", path, { headers: creator.signed("PUT", path, list), body: list });
+  check("16 MiB change list 201", put.status === 201, JSON.stringify(put.json));
+  const got = await fetch(BASE + path, { headers: creator.signed("GET", path, Buffer.alloc(0)) });
+  const bytes = Buffer.from(await got.arrayBuffer());
+  check(
+    "16 MiB change list comes back whole",
+    got.status === 200 && bytes.length === list.length && sha256hex(bytes) === sha256hex(list),
+    `status=${got.status} bytes=${bytes.length}`,
+  );
+}
+
+// An upload cut off half-way leaves nothing readable.
+const cutId = encode128(randomBytes(16));
+{
+  const whole = randomBytes(3 * 1024 * 1024);
+  whole[0] = 0;
+  whole[1] = 2;
+  const path = vpath(`/blobs/${cutId}`);
+  const headers = { ...creator.signed("PUT", path, whole), "Content-Length": whole.length };
+  await new Promise((resolve) => {
+    const req = http.request({ host: "127.0.0.1", port: PORT, path, method: "PUT", headers });
+    req.on("error", () => {});
+    req.on("close", resolve);
+    req.write(whole.subarray(0, 2 * 1024 * 1024), () => req.destroy());
+  });
+  await new Promise((r) => setTimeout(r, 1000));
+  const got = await call("GET", path, { headers: creator.signed("GET", path, Buffer.alloc(0)) });
+  check("cut-off upload reads as absent", got.status === 404 && code(got) === "not_found", JSON.stringify(got.json));
 }
 
 // Oversized body on the blob route is refused at the cap. (A real
@@ -435,8 +535,23 @@ const device2 = new Client();
   );
 }
 {
+  const replacedId = encode128(randomBytes(16));
+  const theirsId = encode128(randomBytes(16));
+  for (const [by, id] of [[creator, replacedId], [device2, theirsId]]) {
+    const bytes = rootEnvelope(2);
+    const path = vpath(`/blobs/${id}`);
+    const resp = await call("PUT", path, { headers: by.signed("PUT", path, bytes), body: bytes });
+    check("earlier root held 201", resp.status === 201, JSON.stringify(resp.json));
+  }
   const rootId = encode128(randomBytes(16));
   const root = rootEnvelope(2);
+  kept.pieces = [
+    ["a change list", listId, 16],
+    ["the cut-off upload", cutId, 0],
+    ["a root another took the place of", replacedId, 0],
+    ["a root the removal did not name", theirsId, 0],
+    ["the named root", rootId, 1],
+  ];
   const rootHeaders = creator.signed("PUT", vpath(`/blobs/${rootId}`), root);
   const held = await call("PUT", vpath(`/blobs/${rootId}`), { headers: rootHeaders, body: root });
   check("root is held back 201", held.status === 201 && held.json?.seq === 0, JSON.stringify(held.json));
@@ -524,15 +639,12 @@ const device2 = new Client();
   const headers = recoveryDevice.signed("GET", `/v1/vaults/${vault3}/changes?since=0`, Buffer.alloc(0));
   const polled = await call("GET", `/v1/vaults/${vault3}/changes?since=0`, { headers });
   check("recovered device syncs 200", polled.status === 200, JSON.stringify(polled.status));
-  writeFileSync(
-    STATE_FILE,
-    JSON.stringify({
-      vault: vault3,
-      vaultBytes: b64url(vault3Bytes),
-      recoveryKey: recoveryKey.privateKey.export({ type: "pkcs8", format: "pem" }),
-      secret: CREATION_SECRET,
-    }),
-  );
+  Object.assign(kept, {
+    vault: vault3,
+    vaultBytes: b64url(vault3Bytes),
+    recoveryKey: recoveryKey.privateKey.export({ type: "pkcs8", format: "pem" }),
+    secret: CREATION_SECRET,
+  });
 }
 
 // N1: per-vault rate limits are enforced by the object across
@@ -607,8 +719,7 @@ const device2 = new Client();
   }
 }
 
-// A batched read: the object authorises and counts it, the Worker builds the
-// reply from R2.
+// A batched read: several blobs from the database in one reply.
 {
   const { vault2, creator2 } = rateCtx;
   const blobId = encode128(randomBytes(16));
@@ -656,6 +767,15 @@ const device2 = new Client();
 {
   const resp = await call("GET", vpath("/slot"));
   check("slot after cancel 200", resp.status === 200, JSON.stringify(resp.status));
+}
+
+// A vault left deleting, for the later runs to purge.
+{
+  const { vault2, creator2 } = rateCtx;
+  const path = `/v1/vaults/${vault2}`;
+  const resp = await call("DELETE", path, { headers: creator2.signed("DELETE", path, Buffer.alloc(0)) });
+  check("second vault deleting", resp.status === 200, JSON.stringify(resp.json));
+  Object.assign(kept, { main: vaultId, cut: cutId, doomed: vault2 });
 }
 
 const rawGet = (path, headers) =>
@@ -719,4 +839,5 @@ const rawGet = (path, headers) =>
   const ownerStatus = await rawGet(vpath("/changes?since=0"), headers);
   check("owner passes after 600 bad sigs from one source", ownerStatus === 200, `status=${ownerStatus}`);
 }
+writeFileSync(STATE_FILE, JSON.stringify(kept));
 finish();

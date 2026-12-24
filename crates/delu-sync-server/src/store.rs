@@ -3,8 +3,8 @@
 //! The handler core (see `handler`) holds all protocol logic — sequencing,
 //! authorisation order, rate limits, pairing state machines, error codes —
 //! and asks the store only for persistence-shaped operations. Adapters
-//! (SQLite/filesystem for self-hosting, Durable Object + R2 for the hosted
-//! Worker) implement the same trait later without touching the handler.
+//! (SQLite and files for self-hosting, a Durable Object's database for the
+//! Cloudflare Worker) implement the same trait without touching the handler.
 //!
 //! Two store behaviours carry protocol weight and are worth naming:
 //!
@@ -175,18 +175,16 @@ pub struct PairingRecord {
     pub state: PairingState,
 }
 
-/// Outcome of a create-only blob put (§7.5). Blob bytes are **staged**
-/// first (`CreatedPending`/`ExistsPending`) and become visible only at
-/// [`Store::commit_blob`], which assigns the sequence number — so a
-/// row never exists without its bytes for good, and a sequence number
-/// is handed out exactly once (slice-5 review C2).
+/// Outcome of a create-only blob put (§7.5). A new blob is **pending**
+/// (`CreatedPending`/`ExistsPending`) until [`Store::commit_blob`], which
+/// assigns the sequence number exactly once; the handler calls it in the
+/// same request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PutOutcome {
-    /// Staged as pending; the adapter must place the bytes, then commit.
+    /// Kept as pending, to be committed.
     CreatedPending,
-    /// The same id and bytes were already staged and are still pending;
-    /// staging them again (a retry) must flush and commit.
+    /// The same id and bytes are already pending (a root held back).
     ExistsPending,
     /// The same id and same bytes were already stored; no new sequence row.
     ExistsSame {
@@ -199,21 +197,21 @@ pub enum PutOutcome {
     VaultNotFound,
 }
 
-/// What the store holds for one blob id: staged-but-invisible, or
+/// What the store holds for one blob id: kept but invisible, or
 /// stored and sequenced. Pending rows answer nothing to readers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BlobState {
-    /// Bytes are not (yet) placed; feed and GET ignore this blob.
+    /// Not in the feed yet; feed and GET ignore this blob.
     Pending {
-        /// SHA-256 of the staged envelope bytes.
+        /// SHA-256 of the envelope bytes.
         sha256: [u8; 32],
         /// Envelope size in bytes.
         size: u64,
         /// Envelope kind byte (`header[1]`).
         kind: u8,
     },
-    /// Bytes placed and sequenced in the change feed.
+    /// Sequenced in the change feed.
     Stored {
         /// The sequence number assigned at commit.
         seq: u64,
@@ -376,12 +374,6 @@ pub trait Store {
     /// number; re-committing a stored blob returns its existing number. A
     /// root held back ([`Store::hold_root`]) gets no number yet: 0.
     fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64>;
-    /// Whether the adapter must place staged bytes outside the handler
-    /// (Worker: R2) and call [`Store::commit_blob`] afterwards, instead
-    /// of the handler committing immediately (in-memory store).
-    fn needs_external_flush(&self) -> bool {
-        false
-    }
     /// Whether any store operation recorded a storage failure during
     /// this request. Adapters roll the whole request back and answer
     /// 500 when true — a storage fault must never read as a protocol
@@ -390,8 +382,8 @@ pub trait Store {
         false
     }
     /// Whether the handler asked to purge this vault during this
-    /// request (lazy purge on access). The Worker defers the row
-    /// deletion until its R2 objects are gone (I1).
+    /// request (lazy purge on access), so the adapter can give back what it
+    /// holds for the vault.
     fn purge_requested(&self) -> bool {
         false
     }

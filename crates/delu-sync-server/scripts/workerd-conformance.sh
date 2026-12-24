@@ -113,7 +113,7 @@ stop() {
 # client PHASE SECRET: one run of the conformance client.
 client() {
   SYNC_PHASE="$1" SYNC_SECRET="$2" SYNC_STATE_FILE="$STATE_FILE" \
-    SYNC_PORT="$PORT" SYNC_ORIGIN="http://127.0.0.1:$PORT" \
+    SYNC_PERSIST_DIR="$PERSIST_DIR" SYNC_PORT="$PORT" SYNC_ORIGIN="http://127.0.0.1:$PORT" \
     bun run tests/workerd_conformance.mjs
 }
 
@@ -158,6 +158,9 @@ echo "workerd CORS: preflight + DO response carry allow-origin"
 
 client main "$SECRET"
 stop
+client stored "$SECRET"
 
 serve "$NEW_SECRET"
 client changed "$NEW_SECRET"
+stop
+client gone "$NEW_SECRET"

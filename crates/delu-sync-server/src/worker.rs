@@ -1,14 +1,9 @@
 //! Cloudflare Worker adapter: a thin fetch entry
 //! routes each request to the per-vault Durable Object (SQLite-backed,
-//! [`crate::sql_store::SqlStore`]) before any blob bytes are written or
-//! read beyond routing; the object runs the core [`crate::handle`] in
-//! one `transactionSync` (roll­ing back on any recorded SQL error or a
-//! 5xx core answer), stages blob bytes as pending rows, places them in
-//! R2 with a conditional put (`etagDoesNotMatch *`) plus the `sha256`
-//! integrity option over the bytes the object received, and only then
-//! commits the blob (sequence number + change row) in a second
-//! transaction. A blob GET is authorised by the handler first; only
-//! then are R2 bytes streamed to the client.
+//! [`crate::sql_store::SqlStore`]); the object runs the core
+//! [`crate::handle`] in one `transactionSync` (rolling back on any recorded
+//! SQL error or a 5xx core answer). File bytes are rows in the same database,
+//! so a request's writes are all kept or none are.
 //!
 //! Slice-5 review fixes carried here: no request body is ever set on
 //! GET/HEAD rebuilds (C1); transactions use `storage.transactionSync`,
@@ -19,8 +14,11 @@
 //! second per-vault limiter bounding unauthenticated + creation load
 //! (I2); the object creates its schema only on the creation path after
 //! signature + gate pass, and sets an alarm only when a vault enters
-//! `Deleting` (C3); purge deletes R2 objects, then rows, then releases
-//! the object (`deleteAlarm` + `deleteAll`) (I1).
+//! `Deleting` (C3); a purge releases the object (`deleteAlarm` +
+//! `deleteAll`), which drops its whole database.
+//!
+//! A database at its size limit and a spent daily allowance are answered as
+//! [`StorageRefusal`]s, not as a fault.
 //!
 //! Nothing deploys from this module by itself: no resource is created
 //! until the maintainer approves the first deploy (wrangler config in the
@@ -29,10 +27,10 @@
 // (constructor glue) that warn at this module's lint level.
 #![allow(missing_docs)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use delu_crypt::{BlobId, VaultId};
+use delu_crypt::VaultId;
 use delu_ports::{PortError, RandomSource};
 use futures::StreamExt as _;
 use wasm_bindgen::JsCast;
@@ -43,16 +41,14 @@ use worker::{
 
 use crate::adapter_support::{
     BAD_SIG_PER_SOURCE_PER_MIN, CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CORS_EXPOSE_HEADERS,
-    SourceClass, body_cap_for, canonical_vault_id, challenge_secret_from_setup,
-    cors_allowed_origin, default_cors_origins, header_value, is_creation, is_creation_check,
-    known_route, parse_cors_origins, signature_shape_ok, signed_route, source_key, unauth_class,
-    vault_segment,
+    SourceClass, StorageRefusal, body_cap_for, canonical_vault_id, challenge_secret_from_setup,
+    cors_allowed_origin, default_cors_origins, header_value, is_bad_signature, is_creation,
+    is_creation_check, known_route, parse_cors_origins, signature_shape_ok, signed_route,
+    source_key, unauth_class, vault_segment,
 };
-use crate::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue, StagedBlob};
-use crate::{BlobState, CreationGate, Limits, ServerConfig, Store, VaultState, creation_allowed};
+use crate::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue};
+use crate::{CreationGate, Limits, ServerConfig, Store, VaultState, creation_allowed};
 
-/// R2 binding name (wrangler config).
-const BLOBS_BUCKET: &str = "BLOBS";
 /// Durable Object namespace binding name (wrangler config).
 const VAULTS_OBJECT: &str = "VAULTS";
 /// Rate Limiting bindings (wrangler config): per-source slot/pairing,
@@ -64,8 +60,7 @@ const VAULT_LIMITER: &str = "VAULT_LIMITER";
 /// Soft-delete grace, mirroring the handler's (7 days): the alarm is
 /// set for `since_ms + grace`, as an offset from scheduling time.
 const DELETE_GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// Retry delay while an R2 purge is incomplete (alarm reschedules
-/// itself until the prefix is empty, I1).
+/// Retry delay while releasing a purged vault's storage fails.
 const PURGE_RETRY_MS: i64 = 60_000;
 /// Pairing-sweep delay, mirroring the handler's pairing TTL (10 minutes)
 /// plus slack: a created session arms the alarm for this long from now
@@ -480,7 +475,14 @@ async fn forward(
     rebuilt.headers_mut()?.set("x-delu-source", source)?;
     let namespace = env.durable_object(VAULTS_OBJECT)?;
     let stub = namespace.id_from_name(vault_text)?.get_stub()?;
-    stub.fetch_with_request(rebuilt).await
+    // With the day's allowance spent an object cannot even start.
+    match stub.fetch_with_request(rebuilt).await {
+        Ok(response) => Ok(response),
+        Err(error) => match StorageRefusal::of(&error.to_string()) {
+            Some(refusal) => Ok(to_worker_response(refusal.response(now_ms()))),
+            None => Err(error),
+        },
+    }
 }
 /// Rebuilds the (already measured) request for the stub fetch. GET and
 /// HEAD never carry a body — the runtime refuses one (C1).
@@ -505,9 +507,25 @@ fn rebuild_request(req: &Request, body: &[u8]) -> Result<Request> {
     Request::new_with_init(url.as_ref(), &init)
 }
 
+/// Where a refusal by Cloudflare's storage is noted for the request under
+/// way, so that it is answered as one.
+type Refused = Rc<Cell<Option<StorageRefusal>>>;
+
 /// `SqlExec` over the Durable Object SQLite storage API.
 #[derive(Clone)]
-struct WorkerdExec(worker::SqlStorage);
+struct WorkerdExec {
+    sql: worker::SqlStorage,
+    refused: Refused,
+}
+
+impl WorkerdExec {
+    fn failed(&self, error: &worker::Error) -> SqlExecError {
+        if let Some(refusal) = StorageRefusal::of(&error.to_string()) {
+            self.refused.set(Some(refusal));
+        }
+        SqlExecError
+    }
+}
 
 impl SqlExec for WorkerdExec {
     fn exec(
@@ -524,10 +542,13 @@ impl SqlExec for WorkerdExec {
                 SqlValue::Blob(b) => worker::SqlStorageValue::Blob(b.clone()),
             })
             .collect();
-        let cursor = self.0.exec(query, Some(values)).map_err(|_| SqlExecError)?;
+        let cursor = self
+            .sql
+            .exec(query, Some(values))
+            .map_err(|error| self.failed(&error))?;
         let mut rows = Vec::new();
         for row in cursor.raw() {
-            let row = row.map_err(|_| SqlExecError)?;
+            let row = row.map_err(|error| self.failed(&error))?;
             rows.push(
                 row.into_iter()
                     .map(|value| match value {
@@ -548,8 +569,8 @@ impl SqlExec for WorkerdExec {
 type SharedStore = Rc<RefCell<SqlStore<WorkerdExec>>>;
 
 /// One Durable Object per vault (SQLite storage, wrangler export
-/// `VaultObject`): authorises every call, owns sequencing, stages blob
-/// bytes to R2, and purges tombstones from its alarm.
+/// `VaultObject`): authorises every call, owns sequencing, keeps the file
+/// bytes, and purges tombstones from its alarm.
 #[allow(missing_docs)]
 #[durable_object]
 pub struct VaultObject {
@@ -566,6 +587,9 @@ pub struct VaultObject {
     // request's store (N1); past a quarter of their limits they
     // persist lazily to SQL and reload on wake (V2).
     counters: crate::sql_store::SharedCounters,
+    // Why the storage refused the request under way, if it did. The object
+    // awaits nothing between a transaction and the read of this.
+    refused: Refused,
 }
 impl VaultObject {
     fn vault_id(&self) -> Option<VaultId> {
@@ -575,13 +599,12 @@ impl VaultObject {
             .and_then(|name| canonical_vault_id(&name))
     }
 
-    fn blob_key(vault_id: &VaultId, blob_id: &BlobId) -> String {
-        format!("{vault_id}/{blob_id}")
-    }
-
     fn make_store(&self) -> SharedStore {
         Rc::new(RefCell::new(SqlStore::with_shared_counters(
-            WorkerdExec(self.state.storage().sql()),
+            WorkerdExec {
+                sql: self.state.storage().sql(),
+                refused: self.refused.clone(),
+            },
             self.counters.clone(),
         )))
     }
@@ -590,7 +613,8 @@ impl VaultObject {
     /// the synchronous stretch atomically and rolls everything back if
     /// the callback throws — which it does when the store recorded an
     /// SQL error or `fail` says the result is a failure (C1, M1).
-    /// Returns `None` on rollback (the caller answers 500).
+    /// Returns `None` on rollback (the caller answers 500, or the storage's
+    /// own refusal).
     fn run_tx<R, F, P>(&self, store: &SharedStore, f: F, fail: P) -> Option<R>
     where
         F: FnOnce(&mut SqlStore<WorkerdExec>) -> R + 'static,
@@ -623,8 +647,22 @@ impl VaultObject {
         let callback_js: &wasm_bindgen::JsValue = callback.as_ref();
         let result = func.call1(&storage_js, callback_js);
         drop(callback);
+        // The commit itself can be refused.
+        if let Err(error) = &result
+            && let Some(refusal) = StorageRefusal::of(&format!("{error:?}"))
+        {
+            self.refused.set(Some(refusal));
+        }
         result.ok()?;
         out.borrow_mut().take()
+    }
+
+    /// The answer to a request whose writes were rolled back.
+    fn failure(&self) -> Response {
+        match self.refused.take() {
+            Some(refusal) => to_worker_response(refusal.response(now_ms())),
+            None => json_response(500, "internal_error", "Something went wrong on the server."),
+        }
     }
 
     fn storage_js_value(&self) -> Option<wasm_bindgen::JsValue> {
@@ -711,88 +749,6 @@ impl VaultObject {
         );
     }
 
-    /// Places staged blob bytes in R2 (conditional put + `sha256` over
-    /// the received bytes). A put that stored but whose answer was lost
-    /// (`Ok(None)` on the retry) is accepted when a `head` shows the
-    /// matching SHA-256 checksum (C2). Bytes move by value, once.
-    async fn flush_blobs(
-        &self,
-        staged: Vec<StagedBlob>,
-        vault_id: &VaultId,
-    ) -> std::result::Result<(), ()> {
-        if staged.is_empty() {
-            return Ok(());
-        }
-        let bucket = self.env.bucket(BLOBS_BUCKET).map_err(|_| ())?;
-        for blob in staged {
-            let key = Self::blob_key(vault_id, &blob.blob_id);
-            let put = bucket
-                .put(key.clone(), blob.bytes)
-                .only_if(worker::Conditional {
-                    etag_matches: None,
-                    etag_does_not_match: Some("*".to_owned()),
-                    ..Default::default()
-                })
-                .sha256(blob.sha256.to_vec())
-                .execute()
-                .await;
-            match put {
-                Ok(Some(_)) => {}
-                Ok(None) => {
-                    let head = bucket.head(key).await.map_err(|_| ())?;
-                    let Some(object) = head else {
-                        return Err(());
-                    };
-                    if object.checksum().sha256.as_deref() != Some(&blob.sha256[..]) {
-                        return Err(());
-                    }
-                }
-                Err(_) => return Err(()),
-            }
-        }
-        Ok(())
-    }
-
-    /// Deletes the R2 objects of rows the committed request dropped. A
-    /// failure leaves them until the vault is deleted.
-    async fn delete_blobs(&self, vault_id: &VaultId, dropped: &[BlobId]) {
-        if dropped.is_empty() {
-            return;
-        }
-        let keys: Vec<String> = dropped
-            .iter()
-            .map(|blob_id| Self::blob_key(vault_id, blob_id))
-            .collect();
-        if let Ok(bucket) = self.env.bucket(BLOBS_BUCKET) {
-            // The most one call takes.
-            for chunk in keys.chunks(1000) {
-                let _ = bucket.delete_multiple(chunk.to_vec()).await;
-            }
-        }
-    }
-
-    /// Deletes every R2 object under the vault prefix, in pages,
-    /// restarting the listing until a page comes back empty (I1).
-    async fn purge_r2_prefix(&self, vault_id: &VaultId) -> std::result::Result<(), ()> {
-        let bucket = self.env.bucket(BLOBS_BUCKET).map_err(|_| ())?;
-        let prefix = format!("{vault_id}/");
-        for _ in 0..10_000 {
-            let page = bucket
-                .list()
-                .prefix(prefix.clone())
-                .limit(1000)
-                .execute()
-                .await
-                .map_err(|_| ())?;
-            let keys: Vec<String> = page.objects().iter().map(worker::Object::key).collect();
-            if keys.is_empty() {
-                return Ok(());
-            }
-            bucket.delete_multiple(keys).await.map_err(|_| ())?;
-        }
-        Err(())
-    }
-
     /// Sets/clears the purge alarm to match the vault's state. The
     /// alarm exists only while a deletion is pending (C3): an Active
     /// vault has none, a Deleting one fires at `since + grace`.
@@ -815,19 +771,6 @@ impl VaultObject {
             let _ = storage.delete_alarm().await;
         }
     }
-
-    /// Rewrites the placeholder seq (0) in a blob-PUT response with the
-    /// committed sequence number (handler phase one cannot know it yet).
-    fn rewrite_seq(response: &mut crate::Response, seq: u64) {
-        if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&response.body)
-            && value.get("seq").is_some()
-        {
-            value["seq"] = serde_json::json!(seq);
-            if let Ok(bytes) = serde_json::to_vec(&value) {
-                response.body = bytes;
-            }
-        }
-    }
 }
 
 #[allow(missing_docs)]
@@ -839,16 +782,16 @@ impl DurableObject for VaultObject {
             bad_sig: RefCell::new(std::collections::HashMap::new()),
             bad_loaded: RefCell::new(std::collections::HashSet::new()),
             counters: crate::sql_store::SharedCounters::new(),
+            refused: Refused::default(),
         }
     }
 
     async fn fetch(&self, req: Request) -> Result<Response> {
         match self.fetch_inner(req).await {
             Ok(response) => Ok(response),
-            Err(_) => Ok(json_response(
-                500,
-                "internal_error",
-                "Something went wrong on the server.",
+            Err(error) => Ok(StorageRefusal::of(&error.to_string()).map_or_else(
+                || json_response(500, "internal_error", "Something went wrong on the server."),
+                |refusal| to_worker_response(refusal.response(now_ms())),
             )),
         }
     }
@@ -899,12 +842,12 @@ impl VaultObject {
         let source = header_value(&headers, "x-delu-source")
             .unwrap_or("unknown")
             .to_owned();
+        self.refused.set(None);
         let store = self.make_store();
         self.load_bad_sig(&store, &source, now_ms());
         if signed_route(&method, &path) && self.bad_sig_exceeded(&source, now_ms()) {
             return Ok(rate_limited_response());
         }
-        let is_blob_get = method == "GET" && blob_id_from_path(&path).is_some();
         let core_request = crate::Request {
             method: method.clone(),
             path: path_and_query.clone(),
@@ -913,7 +856,7 @@ impl VaultObject {
         };
         store.borrow_mut().set_defer_purge(true);
         let request_for_tx = core_request;
-        let Some(mut response) = self.run_tx(
+        let Some(response) = self.run_tx(
             &store,
             move |s| {
                 let mut rng = CryptoRandomSource;
@@ -921,28 +864,13 @@ impl VaultObject {
             },
             |response: &crate::Response, _| response.status >= 500,
         ) else {
-            return Ok(json_response(
-                500,
-                "internal_error",
-                "Something went wrong on the server.",
-            ));
+            return Ok(self.failure());
         };
         self.note_bad_sig_and_persist(&store, &source, &response);
-        let dropped = store.borrow_mut().take_dropped();
-        self.delete_blobs(&vault_id, &dropped).await;
-        if let Some(read) = self
-            .read_from_r2(&store, &vault_id, is_blob_get, &path, &response)
-            .await
-        {
-            return Ok(read);
-        }
-        match self
-            .finish_after_handle(&store, &vault_id, &mut response)
-            .await
-        {
-            Ok(true) => return Ok(to_worker_response(response)),
-            Ok(false) => {}
-            Err(response) => return Ok(response),
+        // The handler purged this vault on access: nothing is left to keep.
+        if store.borrow().purge_requested() {
+            self.release().await;
+            return Ok(to_worker_response(response));
         }
         // Only delete transitions change what sync_alarm decides (m4):
         // skip the extra vault read + getAlarm on every other request.
@@ -976,158 +904,15 @@ impl VaultObject {
         }
     }
 
-    /// After a committed handler phase one: place staged bytes in R2
-    /// and commit them (assigning sequence numbers), then — if the
-    /// handler asked for a lazy purge — delete R2 objects, rows, and
-    /// this object. `Ok(true)` means the object is gone and the caller
-    /// must answer with the already-built response as-is.
-    async fn finish_after_handle(
-        &self,
-        store: &SharedStore,
-        vault_id: &VaultId,
-        response: &mut crate::Response,
-    ) -> std::result::Result<bool, Response> {
-        let vault_id = *vault_id;
-        let staged = store.borrow_mut().take_staged();
-        if !staged.is_empty() {
-            let single = (staged.len() == 1).then(|| staged[0].blob_id);
-            if self.flush_blobs(staged, &vault_id).await.is_err() {
-                return Err(json_response(
-                    500,
-                    "internal_error",
-                    "Blob store unavailable; nothing was stored.",
-                ));
-            }
-            if let Some(blob_id) = single {
-                let seq = self.run_tx(
-                    store,
-                    move |s| s.commit_blob(&vault_id, &blob_id),
-                    |_, _| false,
-                );
-                match seq {
-                    Some(Some(seq)) => Self::rewrite_seq(response, seq),
-                    _ => {
-                        return Err(json_response(
-                            500,
-                            "internal_error",
-                            "Something went wrong on the server.",
-                        ));
-                    }
-                }
-            }
+    /// Drops everything this object holds: the alarm and the whole database,
+    /// the vault's rows and file pieces with it. A failure is tried again
+    /// from the alarm.
+    async fn release(&self) {
+        let storage = self.state.storage();
+        let _ = storage.delete_alarm().await;
+        if storage.delete_all().await.is_err() {
+            let _ = storage.set_alarm(PURGE_RETRY_MS).await;
         }
-        if store.borrow().purge_requested() {
-            match self.purge_r2_prefix(&vault_id).await {
-                Ok(()) => {
-                    let _ = self.run_tx(store, move |s| s.purge_now(&vault_id), |&(), _| false);
-                    let storage = self.state.storage();
-                    let _ = storage.delete_alarm().await;
-                    if storage.delete_all().await.is_err() {
-                        let _ = storage.set_alarm(PURGE_RETRY_MS).await;
-                    }
-                }
-                Err(()) => {
-                    let _ = self.state.storage().set_alarm(PURGE_RETRY_MS).await;
-                }
-            }
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    /// The answer to a read that phase one authorised and counted (every
-    /// refusal is already answered, with its own code) but cannot serve: the
-    /// bytes are in R2. `None` for any other request.
-    async fn read_from_r2(
-        &self,
-        store: &SharedStore,
-        vault_id: &VaultId,
-        is_blob_get: bool,
-        path: &str,
-        response: &crate::Response,
-    ) -> Option<Response> {
-        let read = if response
-            .headers
-            .iter()
-            .any(|(name, _)| name == crate::BLOBS_ELSEWHERE)
-        {
-            self.batch_blobs(vault_id, &response.body).await
-        } else if is_blob_get
-            && response.status == 404
-            && is_error_code(&response.body, "not_found")
-            && let Some(blob_id) = blob_id_from_path(path)
-            && matches!(
-                store.borrow().blob_state(vault_id, &blob_id),
-                Some(BlobState::Stored { .. })
-            )
-        {
-            // Only now touch R2, and stream it (I3).
-            self.stream_blob(vault_id, &blob_id).await
-        } else {
-            return None;
-        };
-        Some(
-            read.unwrap_or_else(|_| {
-                json_response(503, "internal_error", "Blob store unavailable.")
-            }),
-        )
-    }
-
-    /// Builds the reply to an authorised batched read from R2, six at a time
-    /// (the Workers limit on open connections). One object missing there is
-    /// answered as not there, and the read of it alone says what is wrong.
-    async fn batch_blobs(&self, vault_id: &VaultId, plan: &[u8]) -> Result<Response> {
-        let plan: Vec<(String, bool)> = serde_json::from_slice(plan)?;
-        let bucket = self.env.bucket(BLOBS_BUCKET)?;
-        let reads = plan.into_iter().map(|(id, stored)| {
-            let bucket = &bucket;
-            async move {
-                let blob_id: BlobId = id
-                    .parse()
-                    .map_err(|_| worker::Error::RustError("bad blob id".into()))?;
-                let object = if stored {
-                    bucket
-                        .get(Self::blob_key(vault_id, &blob_id))
-                        .execute()
-                        .await?
-                } else {
-                    None
-                };
-                let bytes = match object.as_ref().and_then(worker::Object::body) {
-                    Some(body) => Some(body.bytes().await?),
-                    None => None,
-                };
-                Ok::<_, worker::Error>((blob_id, bytes))
-            }
-        });
-        let mut reply = Vec::new();
-        let mut reads = futures::stream::iter(reads).buffered(6);
-        while let Some(read) = reads.next().await {
-            let (blob_id, bytes) = read?;
-            crate::push_blob(&mut reply, blob_id, bytes.as_deref());
-        }
-        let headers = Headers::new();
-        headers.set("Content-Type", "application/octet-stream")?;
-        Ok(Response::from_bytes(reply)?.with_headers(headers))
-    }
-
-    /// Streams one authorised blob from R2 (row already proven stored).
-    async fn stream_blob(&self, vault_id: &VaultId, blob_id: &BlobId) -> Result<Response> {
-        let bucket = self.env.bucket(BLOBS_BUCKET)?;
-        let object = bucket
-            .get(Self::blob_key(vault_id, blob_id))
-            .execute()
-            .await?
-            .ok_or_else(|| worker::Error::RustError("blob missing in R2".into()))?;
-        let body = object
-            .body()
-            .ok_or_else(|| worker::Error::RustError("blob missing in R2".into()))?;
-        let stream = body.response_body()?;
-        let headers = Headers::new();
-        headers.set("Content-Type", "application/octet-stream")?;
-        Ok(Response::from_body(stream)?
-            .with_status(200)
-            .with_headers(headers))
     }
 
     async fn alarm_inner(&self) -> Result<Response> {
@@ -1147,10 +932,7 @@ impl VaultObject {
         }
         let Some(record) = record else {
             // No vault row (never created, or already purged): release.
-            let _ = storage.delete_alarm().await;
-            if storage.delete_all().await.is_err() {
-                let _ = storage.set_alarm(PURGE_RETRY_MS).await;
-            }
+            self.release().await;
             return Response::empty();
         };
         // Every alarm firing sweeps expired pairing sessions first
@@ -1167,28 +949,7 @@ impl VaultObject {
             }
             VaultState::Deleting { since_ms } => {
                 if now_ms().saturating_sub(since_ms) >= DELETE_GRACE_MS {
-                    match self.purge_r2_prefix(&vault_id).await {
-                        Ok(()) => {
-                            let _ = self.run_tx(
-                                &store,
-                                move |s| {
-                                    s.set_defer_purge(false);
-                                    crate::purge_if_due(s, &vault_id, now_ms())
-                                },
-                                |_, _| false,
-                            );
-                            let _ = storage.delete_alarm().await;
-                            if storage.delete_all().await.is_err() {
-                                // Rows are gone but storage remains:
-                                // the retry alarm re-enters above and
-                                // finishes the release (m3).
-                                let _ = storage.set_alarm(PURGE_RETRY_MS).await;
-                            }
-                        }
-                        Err(()) => {
-                            let _ = storage.set_alarm(PURGE_RETRY_MS).await;
-                        }
-                    }
+                    self.release().await;
                 } else {
                     let offset = (since_ms + DELETE_GRACE_MS - now_ms()).max(PURGE_RETRY_MS);
                     let _ = storage.set_alarm(offset).await;
@@ -1196,25 +957,6 @@ impl VaultObject {
             }
         }
         Response::empty()
-    }
-}
-
-fn is_bad_signature(body: &[u8]) -> bool {
-    is_error_code(body, "bad_signature")
-}
-
-fn is_error_code(body: &[u8], code: &str) -> bool {
-    serde_json::from_slice::<serde_json::Value>(body)
-        .is_ok_and(|value| value["error"]["code"].as_str() == Some(code))
-}
-
-/// Parses the blob id from a `…/blobs/{id}` path (query ignored).
-fn blob_id_from_path(path: &str) -> Option<BlobId> {
-    let segments: Vec<&str> = path.split('?').next().unwrap_or(path).split('/').collect();
-    if segments.len() == 6 && segments[4] == "blobs" {
-        segments[5].parse().ok()
-    } else {
-        None
     }
 }
 

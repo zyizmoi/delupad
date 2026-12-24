@@ -614,12 +614,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         if response.is_success() {
             return Ok(response);
         }
-        let value: serde_json::Value =
-            serde_json::from_slice(&response.body).map_err(|_| ClientError::BadResponse)?;
-        let code = value["error"]["code"]
-            .as_str()
-            .ok_or(ClientError::BadResponse)?
-            .to_string();
+        let code = refusal_code(response.status, &response.body).ok_or(ClientError::BadResponse)?;
         let retry_after_secs = response
             .headers
             .iter()
@@ -1787,8 +1782,43 @@ pub(crate) fn blobs_reply<'a>(reply: &'a [u8], asked: &[BlobId]) -> Option<Vec<O
     (!entries.is_empty()).then_some(entries)
 }
 
+/// The protocol code of a refusal: the one in the server's error envelope, or
+/// the one that stands for a page Cloudflare answers with itself, in front of
+/// or instead of the server. Such a page has no envelope, only its error
+/// number (`error code: 1027`, or the same number in the HTML form). `None`
+/// for any other answer.
+///
+/// ```
+/// use delu_sync::client::refusal_code;
+/// let page = b"error code: 1027";
+/// assert_eq!(refusal_code(429, page).as_deref(), Some("daily_limit"));
+/// ```
+#[must_use]
+pub fn refusal_code(status: u16, body: &[u8]) -> Option<String> {
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) {
+        return value["error"]["code"].as_str().map(str::to_owned);
+    }
+    let page = String::from_utf8_lossy(body);
+    let numbered = |number: &str| {
+        ["error code: ", "Error ", "cf-error-code\">"]
+            .iter()
+            .any(|before| page.contains(&format!("{before}{number}")))
+    };
+    let code = if numbered("1027") {
+        "daily_limit"
+    } else if numbered("1102") {
+        "server_limit"
+    } else if status == 429 {
+        "rate_limited"
+    } else {
+        return None;
+    };
+    Some(code.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    use delu_ports::PortFuture;
     use proptest::prelude::*;
 
     use super::*;
@@ -1829,7 +1859,86 @@ mod tests {
         }
     }
 
+    /// Answers every request with one page, as Cloudflare's edge does.
+    struct Page(u16, &'static str);
+
+    impl HttpClient for Page {
+        fn send(&self, _: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+            let response = HttpResponse {
+                status: self.0,
+                headers: Vec::new(),
+                body: self.1.as_bytes().to_vec(),
+            };
+            Box::pin(async move { Ok(response) })
+        }
+    }
+
+    struct Still;
+
+    impl Clock for Still {
+        fn now_ms(&self) -> i64 {
+            0
+        }
+    }
+
+    #[test]
+    fn a_limit_page_is_a_refusal_the_app_knows() {
+        let answer = |status, page| {
+            let http = Page(status, page);
+            let secrets = delu_ports::MemorySecretStore::new();
+            let mut rng = delu_ports::SequenceRandomSource::repeated(1);
+            let config = ClientConfig {
+                server_origin: "https://sync.example".into(),
+                device_name: "Laptop".into(),
+                creation_secret: None,
+            };
+            let mut client =
+                Client::try_new(&http, &secrets, &Still, config, &mut rng).expect("valid origin");
+            let told = futures::executor::block_on(client.call(
+                HttpMethod::Get,
+                "/v1/creation",
+                b"",
+                None,
+                false,
+            ));
+            match told {
+                Err(ClientError::Rejected { code, .. }) => Some(code),
+                Err(ClientError::BadResponse) => None,
+                other => panic!("{other:?}"),
+            }
+        };
+        for (status, page, code) in [
+            (429, "error code: 1027", Some("daily_limit")),
+            (
+                429,
+                "<title>Error 1027</title><p>Worker exceeded free tier limit</p>",
+                Some("daily_limit"),
+            ),
+            (503, "error code: 1102", Some("server_limit")),
+            (
+                503,
+                "<span class=\"cf-error-code\">1102</span>",
+                Some("server_limit"),
+            ),
+            (429, "error code: 1015", Some("rate_limited")),
+            (500, "error code: 1101", None),
+            (502, "<h1>Bad gateway</h1>", None),
+        ] {
+            assert_eq!(answer(status, page).as_deref(), code, "{status} {page}");
+        }
+    }
+
     proptest! {
+        #[test]
+        fn any_page_is_read_without_a_fault(
+            status in 300u16..600,
+            body in prop::collection::vec(any::<u8>(), 0..200),
+        ) {
+            let code = refusal_code(status, &body);
+            let envelope = serde_json::from_slice::<serde_json::Value>(&body).is_ok();
+            prop_assert!(envelope || status != 429 || code.is_some());
+        }
+
         #[test]
         fn a_batched_reply_of_any_bytes_answers_at_most_what_was_asked(
             reply in prop::collection::vec(any::<u8>(), 0..200),

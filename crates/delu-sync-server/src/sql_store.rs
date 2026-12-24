@@ -4,13 +4,11 @@
 //! [`SqlExec`] trait so the same store runs the protocol natively over
 //! SQLite and in workerd over the Durable Object storage API.
 //!
-//! Blob *bytes* never enter SQL on the Worker: `put_blob` stages them
-//! (pending row, no sequence number, no change row — slice-5 review C2)
-//! and the object flushes the staged bytes to R2 before
-//! [`Store::commit_blob`] marks the blob stored and sequences it. The
-//! staged bytes are also kept in a per-instance map so a native store
-//! (no object store behind it) can serve `get_blob` itself; the Worker
-//! never reads that map (it streams from R2 after authorisation).
+//! Blob bytes go into the database (the Worker) or into files
+//! ([`BlobFiles`], the self-host server). In the database they are rows of
+//! at most [`BLOB_PART_BYTES`], written by the request that stores the
+//! blob, inside its one transaction: an upload that does not finish leaves
+//! nothing, and whatever drops a blob's row drops its pieces too.
 //!
 //! Schema is created lazily by `create_vault` only — after the handler
 //! has verified the creator signature and the creation gate — so an
@@ -109,8 +107,8 @@ fn col(row: &Row, index: usize) -> Option<&SqlValue> {
     row.get(index)
 }
 
-/// DDL for the per-vault database, `WITHOUT ROWID` throughout (the
-/// tables are keyed by their primary keys; a rowid index per table is
+/// DDL for the per-vault database, `WITHOUT ROWID` but for the file pieces
+/// (the tables are keyed by their primary keys; a rowid index per table is
 /// pure write overhead — slice-5 review I7). Run lazily, once per
 /// database, from `create_vault` (see module docs).
 const KEY_RECORDS_TABLE: &str = "CREATE TABLE IF NOT EXISTS key_records (vault_id TEXT NOT NULL, epoch INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY (vault_id, epoch)) WITHOUT ROWID";
@@ -118,6 +116,10 @@ const KEY_RECORDS_TABLE: &str = "CREATE TABLE IF NOT EXISTS key_records (vault_i
 const RECOVERY_KEYS_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovery_keys (vault_id TEXT PRIMARY KEY, recovery_pub BLOB NOT NULL) WITHOUT ROWID";
 
 const HELD_TABLE: &str = "CREATE TABLE IF NOT EXISTS held (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID";
+
+/// A blob's bytes in pieces. A table with rowids, as SQLite advises for
+/// rows this large (<https://sqlite.org/withoutrowid.html>).
+const PARTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS blob_parts (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (vault_id, blob_id, part))";
 
 /// The root each device holds back; the key lets it have only one.
 const ROOTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS roots (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, blob_id TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID";
@@ -130,6 +132,7 @@ const SCHEMA: &[&str] = &[
     RECOVERY_KEYS_TABLE,
     HELD_TABLE,
     ROOTS_TABLE,
+    PARTS_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS seq_counter (vault_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL) WITHOUT ROWID",
@@ -141,9 +144,12 @@ const SCHEMA: &[&str] = &[
 
 const MINUTE_MS: i64 = 60_000;
 
-/// Blob bytes a store keeps itself, outside the database (the self-host
-/// server's files). Without one, `put_blob` stages the bytes for the
-/// adapter to place (the Worker's R2).
+/// The most of a blob one row holds: well under the largest value Cloudflare
+/// takes in a Durable Object's database.
+pub const BLOB_PART_BYTES: usize = 1 << 20;
+
+/// Blob bytes kept outside the database (the self-host server's files).
+/// Without one, they are kept in the database.
 pub trait BlobFiles {
     /// Writes the bytes so that they survive a power cut, before returning.
     ///
@@ -158,21 +164,6 @@ pub trait BlobFiles {
     fn read(&self, blob_id: &BlobId, size: u64) -> Result<Vec<u8>, SqlExecError>;
 }
 
-/// Bytes staged by `put_blob` in this request, awaiting the adapter's
-/// external flush + [`Store::commit_blob`] (Worker: one blob per PUT).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedBlob {
-    /// The blob being stored.
-    pub blob_id: BlobId,
-    /// Envelope bytes (the hash below is over exactly these).
-    pub bytes: Vec<u8>,
-    /// Raw SHA-256 of `bytes` — the hash the object places in R2's
-    /// `sha256` put option (it guards the object→R2 hop; the client's
-    /// bytes are covered by the request signature, M3).
-    pub sha256: [u8; 32],
-    /// Envelope kind byte.
-    pub kind: u8,
-}
 /// Shared per-vault counters, owned by the Durable Object (one
 /// instance per vault) and lent to each request's store, so windows
 /// survive across requests (N1). Past a quarter of a limit the count
@@ -197,15 +188,13 @@ impl SharedCounters {
     }
 }
 
-/// [`Store`] over any [`SqlExec`], plus the per-request staging maps.
+/// [`Store`] over any [`SqlExec`].
 pub struct SqlStore<E: SqlExec> {
     exec: E,
     schema_ready: Cell<bool>,
     error: Cell<bool>,
-    staged: Vec<StagedBlob>,
-    /// Blobs whose rows this request dropped: their bytes are to go too.
+    /// Blobs whose rows this request dropped: their files are to go too.
     dropped: Vec<BlobId>,
-    local_bytes: HashMap<BlobId, Vec<u8>>,
     purge_requested: Cell<bool>,
     defer_purge: bool,
     counters: SharedCounters,
@@ -230,6 +219,7 @@ impl<E: SqlExec> SqlStore<E> {
                 RECOVERY_KEYS_TABLE,
                 HELD_TABLE,
                 ROOTS_TABLE,
+                PARTS_TABLE,
             ]
             .iter()
             .any(|table| exec.exec(table, &[]).is_err())
@@ -241,9 +231,7 @@ impl<E: SqlExec> SqlStore<E> {
             exec,
             schema_ready: Cell::new(ready),
             error: Cell::new(error),
-            staged: Vec::new(),
             dropped: Vec::new(),
-            local_bytes: HashMap::new(),
             purge_requested: Cell::new(false),
             defer_purge: false,
             counters: SharedCounters::new(),
@@ -251,8 +239,7 @@ impl<E: SqlExec> SqlStore<E> {
         }
     }
 
-    /// Keeps blob bytes in `files`: `put_blob` writes them there and the
-    /// handler commits at once, with no external flush.
+    /// Keeps blob bytes in `files` instead of the database.
     #[must_use]
     pub fn with_blob_files(mut self, files: Box<dyn BlobFiles>) -> Self {
         self.files = Some(files);
@@ -351,32 +338,14 @@ impl<E: SqlExec> SqlStore<E> {
             crate::adapter_support::BAD_SIG_PER_SOURCE_PER_MIN,
         );
     }
-    /// Defers `purge_vault` row deletions (records the request instead)
-    /// until the adapter has removed the vault's external bytes (I1).
+    /// Defers `purge_vault`: records the request and leaves the rows, for an
+    /// adapter that removes the vault's files and database itself.
     pub fn set_defer_purge(&mut self, defer: bool) {
         self.defer_purge = defer;
     }
 
-    /// Performs a deferred purge now (adapter: after R2 cleanup).
-    pub fn purge_now(&mut self, vault_id: &VaultId) {
-        self.defer_purge = false;
-        self.purge_vault(vault_id);
-    }
-
-    /// Bytes staged by this request's `put_blob`, awaiting flush.
-    #[must_use]
-    pub fn staged(&self) -> &[StagedBlob] {
-        &self.staged
-    }
-
-    /// Drains the staged bytes (the Worker flushes them to R2, then
-    /// commits; a failed flush leaves the pending row for a retry).
-    pub fn take_staged(&mut self) -> Vec<StagedBlob> {
-        std::mem::take(&mut self.staged)
-    }
-
     /// The blobs whose rows this request dropped. The adapter deletes their
-    /// bytes once the request's writes are kept, never before.
+    /// files once the request's writes are kept, never before.
     pub fn take_dropped(&mut self) -> Vec<BlobId> {
         std::mem::take(&mut self.dropped)
     }
@@ -425,14 +394,18 @@ impl<E: SqlExec> SqlStore<E> {
         .is_some()
     }
 
-    /// Deletes one blob's row unless it is in the feed, and notes its bytes.
+    /// Deletes one blob's row and bytes unless it is in the feed.
     fn drop_unsent_blob(&mut self, vault: &str, blob_id: BlobId) -> Result<(), StoreError> {
+        let id = blob_id.to_string();
+        self.run(
+            "DELETE FROM blob_parts WHERE vault_id = ? AND blob_id IN \
+             (SELECT blob_id FROM blobs WHERE vault_id = ? AND blob_id = ? AND state != 'stored')",
+            vec![text(vault), text(vault), text(&id)],
+        )?;
         self.run(
             "DELETE FROM blobs WHERE vault_id = ? AND blob_id = ? AND state != 'stored'",
-            vec![text(vault), text(&blob_id.to_string())],
+            vec![text(vault), text(&id)],
         )?;
-        self.staged.retain(|staged| staged.blob_id != blob_id);
-        self.local_bytes.remove(&blob_id);
         self.dropped.push(blob_id);
         Ok(())
     }
@@ -446,28 +419,65 @@ impl<E: SqlExec> SqlStore<E> {
         .is_some()
     }
 
-    /// Native serving: staged bytes stay with this instance.
-    fn keep_staged(&mut self, blob_id: &BlobId) {
-        if let Some(pos) = self.staged.iter().position(|s| s.blob_id == *blob_id) {
-            let staged = self.staged.remove(pos);
-            self.local_bytes.insert(*blob_id, staged.bytes);
-        }
-    }
-
-    fn stage(&mut self, blob_id: BlobId, bytes: Vec<u8>, sha256: [u8; 32], kind: u8) {
+    /// Writes a blob's bytes where this store keeps them. A failure is
+    /// recorded, so the request is rolled back.
+    fn write_bytes(&mut self, vault: &str, blob_id: BlobId, bytes: &[u8]) {
         if let Some(files) = &self.files {
-            if files.write(&blob_id, &bytes).is_err() {
+            if files.write(&blob_id, bytes).is_err() {
                 self.error.set(true);
             }
             return;
         }
-        self.staged.retain(|s| s.blob_id != blob_id);
-        self.staged.push(StagedBlob {
-            blob_id,
-            bytes,
-            sha256,
-            kind,
-        });
+        let id = blob_id.to_string();
+        // A blob sent again is written afresh.
+        if self
+            .run(
+                "DELETE FROM blob_parts WHERE vault_id = ? AND blob_id = ?",
+                vec![text(vault), text(&id)],
+            )
+            .is_err()
+        {
+            return;
+        }
+        for (part, piece) in (0i64..).zip(bytes.chunks(BLOB_PART_BYTES)) {
+            if self
+                .run(
+                    "INSERT INTO blob_parts (vault_id, blob_id, part, bytes) VALUES (?, ?, ?, ?)",
+                    vec![text(vault), text(&id), int(part), blob(piece)],
+                )
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+
+    /// Joins a blob's pieces, one row at a time, so a large one is held only
+    /// once.
+    fn read_parts(
+        &self,
+        vault_id: &VaultId,
+        blob_id: &BlobId,
+        size: u64,
+    ) -> Result<Vec<u8>, SqlExecError> {
+        let size = usize::try_from(size).map_err(|_| SqlExecError)?;
+        let (vault, id) = (vault_id.to_string(), blob_id.to_string());
+        let mut bytes = Vec::with_capacity(size);
+        for part in (0i64..).take(size.div_ceil(BLOB_PART_BYTES)) {
+            let piece = self
+                .one(
+                    "SELECT bytes FROM blob_parts WHERE vault_id = ? AND blob_id = ? AND part = ?",
+                    vec![text(&vault), text(&id), int(part)],
+                )
+                .and_then(|row| as_bytes(col(&row, 0)?))
+                .ok_or(SqlExecError)?;
+            bytes.extend_from_slice(&piece);
+        }
+        if bytes.len() == size {
+            Ok(bytes)
+        } else {
+            Err(SqlExecError)
+        }
     }
 }
 
@@ -590,6 +600,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             "held",
             "roots",
             "blobs",
+            "blob_parts",
             "changes",
             "seq_counter",
             "pairings",
@@ -599,8 +610,6 @@ impl<E: SqlExec> Store for SqlStore<E> {
             let query = format!("DELETE FROM {table} WHERE vault_id = ?");
             let _ = self.run(&query, vec![text(&vault)]);
         }
-        self.staged.clear();
-        self.local_bytes.clear();
         let _ = self.run("DELETE FROM rate_persist", Vec::new());
         lock(&self.counters.rate).clear();
         lock(&self.counters.pairing_polls).clear();
@@ -867,7 +876,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 // A held root's bytes are not written over: a request that
                 // then failed would take them with it.
                 if !self.is_placed(vault_id, &blob_id) {
-                    self.stage(blob_id, bytes, hash, kind_byte);
+                    self.write_bytes(&vault_id.to_string(), blob_id, &bytes);
                 }
                 return PutOutcome::ExistsPending;
             }
@@ -887,7 +896,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
         );
         match inserted {
             Ok(_) => {
-                self.stage(blob_id, bytes, hash, kind_byte);
+                self.write_bytes(&vault, blob_id, &bytes);
                 PutOutcome::CreatedPending
             }
             // Error recorded in has_error(); the adapter rolls back and
@@ -937,7 +946,6 @@ impl<E: SqlExec> Store for SqlStore<E> {
                         vec![text(&vault), text(&blob_id.to_string())],
                     )
                     .ok()?;
-                    self.keep_staged(blob_id);
                     return Some(0);
                 }
                 let prior = self
@@ -969,14 +977,9 @@ impl<E: SqlExec> Store for SqlStore<E> {
                     vec![int(seq), text(&vault)],
                 )
                 .ok()?;
-                self.keep_staged(blob_id);
                 Some(u64::try_from(seq).unwrap_or(0))
             }
         }
-    }
-
-    fn needs_external_flush(&self) -> bool {
-        self.files.is_none()
     }
 
     fn has_error(&self) -> bool {
@@ -988,23 +991,15 @@ impl<E: SqlExec> Store for SqlStore<E> {
     }
 
     fn get_blob(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>> {
-        let Some(files) = &self.files else {
-            // Empty on the Worker, so it asks nothing more there.
-            let bytes = self.local_bytes.get(blob_id)?;
-            let stored = matches!(
-                self.blob_state(vault_id, blob_id),
-                Some(BlobState::Stored { .. })
-            );
-            return stored.then(|| bytes.clone());
-        };
         let Some(BlobState::Stored { size, .. }) = self.blob_state(vault_id, blob_id) else {
             return None;
         };
+        let bytes = match &self.files {
+            Some(files) => files.read(blob_id, size),
+            None => self.read_parts(vault_id, blob_id, size),
+        };
         // A stored row whose bytes are gone is a fault, never "not found".
-        files
-            .read(blob_id, size)
-            .map_err(|_| self.error.set(true))
-            .ok()
+        bytes.map_err(|_| self.error.set(true)).ok()
     }
 
     fn changes(&self, vault_id: &VaultId, since: u64, limit: usize) -> (Vec<ChangeEntry>, bool) {

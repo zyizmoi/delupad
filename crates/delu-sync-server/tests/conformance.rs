@@ -35,9 +35,8 @@ use std::sync::{
 };
 
 /// A server the conformance scenarios run against: the memory store, the
-/// SQL store (with the adapter duties the Worker object performs around
-/// `handle`: flush staged bytes, then commit), and the self-host server over
-/// HTTP.
+/// SQL store (the database the Worker object runs, bytes and all), and the
+/// self-host server over HTTP.
 trait TestServer {
     fn fresh() -> Self;
     fn answer(
@@ -89,20 +88,9 @@ impl TestServer for SqlStore<RusqliteExec> {
         request: Request,
         now_ms: i64,
         rng: &mut SequenceRandomSource,
-        vault: VaultId,
+        _vault: VaultId,
     ) -> Response {
-        let mut resp = handle(self, config, request, now_ms, rng);
-        if let Some(blob_id) = self.staged().first().map(|staged| staged.blob_id) {
-            let seq = self
-                .commit_blob(&vault, &blob_id)
-                .expect("commit staged blob");
-            if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&resp.body)
-                && value.get("seq").is_some()
-            {
-                value["seq"] = serde_json::json!(seq);
-                resp.body = serde_json::to_vec(&value).unwrap_or_else(|_| resp.body.clone());
-            }
-        }
+        let resp = handle(self, config, request, now_ms, rng);
         assert!(!self.has_error(), "store recorded a SQL error");
         resp
     }
@@ -1032,7 +1020,8 @@ fn a_root_is_held_back_until_the_removal_names_it_impl<S: TestServer>() {
         assert_eq!(h.get_blob(client, root).status, 404);
     }
     let mut absent = Vec::new();
-    delu_sync_server::push_blob(&mut absent, root, None);
+    absent.extend_from_slice(&root.as_bytes());
+    absent.extend_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(h.get_blobs(&mut b, &[root]).body, absent);
 
     assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[&b], root)).0, 201);
@@ -2068,25 +2057,25 @@ fn blobs_in(resp: &Response) -> Vec<(BlobId, Option<Vec<u8>>)> {
     out
 }
 
-/// The Worker's object wakes with its rows and no blob bytes, which are in R2:
-/// the handler then answers with what to fetch.
+/// The Worker's object wakes with nothing but its database, bytes and all.
 #[test]
-fn a_store_without_the_bytes_names_what_a_batched_read_needs() {
+fn a_store_opened_anew_answers_a_batched_read_from_its_database() {
     let exec = RusqliteExec::new();
     let mut h = Harness::<SqlStore<RusqliteExec>>::new(CreationGate::Open);
     h.server = SqlStore::new(exec.clone());
     let mut a = Client::new(1);
     h.create_open(&mut a);
-    let (one, _) = stored(&mut h, &mut a, 105, Kind::DataBlob, 10);
+    let (one, sealed) = stored(&mut h, &mut a, 105, Kind::DataBlob, 10);
     let missing = BlobId::from_bytes([106; 16]);
     h.server = SqlStore::new(exec);
     let resp = h.get_blobs(&mut a, &[one, missing]);
     assert_eq!(resp.status, 200);
-    assert!(resp.header(delu_sync_server::BLOBS_ELSEWHERE).is_some());
-    assert_eq!(
-        json(&resp),
-        serde_json::json!([[one.to_string(), true], [missing.to_string(), false]])
-    );
+    let mut expected = one.as_bytes().to_vec();
+    expected.extend_from_slice(&u32::try_from(sealed.len()).unwrap().to_le_bytes());
+    expected.extend_from_slice(&sealed);
+    expected.extend_from_slice(&missing.as_bytes());
+    expected.extend_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(resp.body, expected);
 }
 
 /// Stores one blob of about `len` bytes and gives back its sealed bytes.

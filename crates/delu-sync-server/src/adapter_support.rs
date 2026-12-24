@@ -313,6 +313,57 @@ pub fn challenge_secret_from_setup(setup: &str) -> Option<[u8; 32]> {
     Some(mac.finalize().into_bytes().into())
 }
 
+/// Why Cloudflare's storage would not serve a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageRefusal {
+    /// The database is at its size limit. It still reads and deletes.
+    Full,
+    /// The free plan's allowance for the day is used up.
+    DailyLimit,
+}
+
+impl StorageRefusal {
+    /// Read from the text of the error Cloudflare raised; `None` for any
+    /// other failure.
+    #[must_use]
+    pub fn of(error: &str) -> Option<Self> {
+        if error.contains("SQLITE_FULL") || error.contains("database or disk is full") {
+            Some(Self::Full)
+        } else if error.contains("free tier") {
+            Some(Self::DailyLimit)
+        } else {
+            None
+        }
+    }
+
+    /// The protocol's answer. A full database answers as the self-host
+    /// server's full disk does; the day's allowance comes back at midnight
+    /// UTC.
+    #[must_use]
+    pub fn response(self, now_ms: i64) -> crate::Response {
+        let (status, code, message) = match self {
+            Self::Full => (507, "storage_full", "The server has no room left."),
+            Self::DailyLimit => (
+                429,
+                "daily_limit",
+                "Cloudflare's free limit for today is used up.",
+            ),
+        };
+        let response = crate::Response::json(
+            status,
+            serde_json::json!({ "error": { "code": code, "message": message } }),
+        );
+        match self {
+            Self::Full => response,
+            Self::DailyLimit => {
+                const DAY_MS: i64 = 86_400_000;
+                let secs = (DAY_MS - now_ms.rem_euclid(DAY_MS) + 999) / 1000;
+                response.with_header("Retry-After", secs.to_string())
+            }
+        }
+    }
+}
+
 /// Origins the adapters answer CORS for by default (slice 6): the local web
 /// dev ports on both loopback names, for pages served from a developer's
 /// machine. They are the ports of `just web` (8791) and `just web-demo`
@@ -447,6 +498,54 @@ mod tests {
         let other = challenge_secret_from_setup("0123456789abcdefABCDEG").expect("strong");
         assert_ne!(first, other);
         assert_ne!(first, [0u8; 32]);
+    }
+
+    #[test]
+    fn cloudflare_errors_become_refusals() {
+        for full in [
+            "Error: database or disk is full: SQLITE_FULL",
+            "database or disk is full",
+        ] {
+            assert_eq!(
+                StorageRefusal::of(full),
+                Some(StorageRefusal::Full),
+                "{full}"
+            );
+        }
+        for spent in [
+            "Error: Exceeded allowed rows written in Durable Objects free tier.",
+            "Exceeded allowed rows read in Durable Objects free tier.",
+            "Exceeded allowed duration in Durable Objects free tier.",
+        ] {
+            assert_eq!(
+                StorageRefusal::of(spent),
+                Some(StorageRefusal::DailyLimit),
+                "{spent}"
+            );
+        }
+        for other in [
+            "",
+            "Network connection lost.",
+            "UNIQUE constraint failed: blobs.blob_id",
+        ] {
+            assert_eq!(StorageRefusal::of(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_full_database_and_a_spent_day_say_which_they_are() {
+        let full = StorageRefusal::Full.response(0);
+        assert_eq!(full.status, 507);
+        assert!(String::from_utf8_lossy(&full.body).contains("\"storage_full\""));
+        let retry = |now_ms| {
+            let spent = StorageRefusal::DailyLimit.response(now_ms);
+            assert_eq!(spent.status, 429);
+            assert!(String::from_utf8_lossy(&spent.body).contains("\"daily_limit\""));
+            header_value(&spent.headers, "Retry-After").map(str::to_owned)
+        };
+        assert_eq!(retry(3 * 86_400_000).as_deref(), Some("86400"));
+        assert_eq!(retry(4 * 86_400_000 - 1).as_deref(), Some("1"));
+        assert_eq!(retry(3 * 86_400_000 + 3_600_000).as_deref(), Some("82800"));
     }
 
     #[test]

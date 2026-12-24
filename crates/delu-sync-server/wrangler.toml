@@ -1,6 +1,6 @@
 # Delu Sync Worker: workers-rs build into a
-# per-vault Durable Object (SQLite) + R2 blob bucket + Rate Limiting
-# bindings. Slice 5 ships this config for dry runs only — nothing is
+# per-vault Durable Object (its SQLite database holds the files too) + Rate
+# Limiting bindings. Slice 5 ships this config for dry runs only — nothing is
 # deployed or provisioned until the maintainer approves the first deploy,
 # and only delu-sync-* resources in the maintainer's account are ever touched.
 name = "delu-sync"
@@ -27,10 +27,6 @@ new_sqlite_classes = ["VaultObject"]
 [[durable_objects.bindings]]
 name = "VAULTS"
 class_name = "VaultObject"
-
-[[r2_buckets]]
-binding = "BLOBS"
-bucket_name = "delu-sync-blobs"
 
 # Per-source limiters for the unauthenticated classes, a per-source
 # limiter for shape-failing signed-route traffic + creation attempts,

@@ -609,22 +609,10 @@ pub const MAX_BLOBS_PER_READ: usize = 256;
 /// first blob.
 const BLOBS_REPLY_CAP: u64 = 8 << 20;
 
-/// Set on a batched read's answer where the store does not hold blob bytes
-/// itself: the body is then `[[id, stored], …]`, and the adapter reads each
-/// stored one and builds the reply with [`push_blob`].
-pub const BLOBS_ELSEWHERE: &str = "X-Delu-Blobs-Elsewhere";
-
 /// Adds one entry to the reply to a batched read: the 16-byte id, the length
 /// as a little-endian `u32`, then the bytes. `None`, a blob that is not
 /// there, is the length `u32::MAX` and no bytes.
-///
-/// ```
-/// let mut reply = Vec::new();
-/// let id = delu_crypt::BlobId::from_bytes([7; 16]);
-/// delu_sync_server::push_blob(&mut reply, id, Some(b"ab"));
-/// assert_eq!(reply[16..], [2, 0, 0, 0, b'a', b'b']);
-/// ```
-pub fn push_blob(reply: &mut Vec<u8>, blob_id: BlobId, bytes: Option<&[u8]>) {
+fn push_blob(reply: &mut Vec<u8>, blob_id: BlobId, bytes: Option<&[u8]>) {
     // An envelope is capped far below `u32::MAX`.
     let len = bytes.map_or(u32::MAX, |b| u32::try_from(b.len()).unwrap_or(u32::MAX));
     reply.extend_from_slice(&blob_id.as_bytes());
@@ -715,14 +703,6 @@ fn read_blobs<S: Store>(
         let bytes = stored
             .then(|| store.get_blob(&vault_id, &blob_id))
             .flatten();
-        if stored && bytes.is_none() {
-            let plan: Vec<(String, bool)> = taken
-                .iter()
-                .map(|(id, stored)| (id.to_string(), *stored))
-                .collect();
-            return Ok(Response::json(200, serde_json::json!(plan))
-                .with_header(BLOBS_ELSEWHERE, "1".into()));
-        }
         push_blob(&mut reply, blob_id, bytes.as_deref());
     }
     Ok(Response::bytes(200, reply))
@@ -1206,10 +1186,6 @@ fn handle_inner<S: Store, R: RandomSource>(
                 std::mem::take(&mut req.body),
                 kind_byte,
             ) {
-                // Staged pending. Stores without an external byte sink
-                // commit here and now; external-flush adapters (Worker
-                // R2) place the bytes after this call and commit then,
-                // rewriting the placeholder seq (0) in this response.
                 PutOutcome::CreatedPending | PutOutcome::ExistsPending => {
                     if root {
                         store
@@ -1217,13 +1193,9 @@ fn handle_inner<S: Store, R: RandomSource>(
                             .map_err(|_| internal())?;
                     }
                     // A root commits to number 0: it is not in the feed.
-                    if store.needs_external_flush() {
-                        (201, 0)
-                    } else {
-                        match store.commit_blob(&vault_id, &blob_id) {
-                            Some(seq) => (201, seq),
-                            None => return Err(internal()),
-                        }
+                    match store.commit_blob(&vault_id, &blob_id) {
+                        Some(seq) => (201, seq),
+                        None => return Err(internal()),
                     }
                 }
                 PutOutcome::ExistsSame { seq } => (200, seq),
