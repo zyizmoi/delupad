@@ -2478,6 +2478,18 @@ impl Workspace {
 }
 
 #[cfg(test)]
+impl Workspace {
+    /// The words on the card of `row`.
+    pub(crate) fn card_words(&self, row: &EntryKey) -> String {
+        let card = self.entry_at(row).map(|e| self.thumb(e));
+        card.iter()
+            .flat_map(|t| &t.blocks)
+            .map(|b| b.text.plain_text())
+            .collect()
+    }
+}
+
+#[cfg(test)]
 mod sort_tests {
     // Not `use super::*`: it would bring in gpui's `test` attribute macro.
     use super::{Order, PageSort, SortDir, held_generation, hold, release_visits, sort_entries};

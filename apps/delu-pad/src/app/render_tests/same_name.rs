@@ -732,3 +732,29 @@ fn a_cards_earlier_note_opens_in_its_own_folder(cx: &mut TestAppContext) {
     });
     assert!(shown.contains("BRAVO"), "{shown}");
 }
+
+/// A card shows its own note's words, whichever of the two was opened last.
+#[gpui::test]
+fn a_card_shows_its_own_notes_words(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    let words = ws.read_with(cx, |w, _| [w.card_words(&a), w.card_words(&b)]);
+    assert!(words[0].contains("from a"), "{words:?}");
+    assert!(words[1].contains("from b"), "{words:?}");
+}
+
+/// Reading mode is set on the open note's row, not its namesake's.
+#[gpui::test]
+fn reading_mode_stays_with_the_open_note(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    ws.update_in(cx, |w, window, cx| w.set_mode(true, window, cx));
+    cx.run_until_parked();
+    let reading =
+        |key: &EntryKey| ws.read_with(cx, |w, _| w.entry_at(key).is_some_and(|e| e.meta.reading));
+    assert_eq!([reading(&a), reading(&b)], [false, true]);
+}
