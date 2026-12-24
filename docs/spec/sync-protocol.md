@@ -20,17 +20,18 @@ Sources of truth in code: merge rules in [`crates/delu-sync`](../../crates/delu-
 | `.delu/library/trash/**` except `trash/index.json*` | Trashed documents | Yes. A delete travels with the note files |
 | `.delu/library/themes/**`, `.delu/library/.gitignore` | Shared themes; the rules git reads | Yes |
 | `.delu/library/index.json`, `settings.json`, `.lock`, `history/`, `history-trash/`, `moving/`, `removed-assets/`, `migration.json*`, `before-folders-*/`, `local/<device>/`, `meta/*.tmp/`, `meta/*.json.single`, `*.corrupt-*`, `index.json.bak` | Per-device or transient state: derived index, this-device settings, locks, version history, in-flight moves and migrations | Never. Rebuilt locally or owned by one device; syncing them causes conflicts and churn |
+| `*.tmp`, `*.json.single`, `*.corrupt-*`, `.DS_Store`, `Thumbs.db` under `.delu/` | Half-written and damaged files, the system's own | Never |
 | `.delu/identity.jsonl`, `.delu/move-records.jsonl`, `.delu/move-journal.json`, `.delu/pending/`, and **anything else under `.delu/` that is not named above** | What one device knows about its own files and reads | Never |
 | `.assets/thumbs/` | Generated thumbnails | Never |
 | `.gitattributes` | Written by the app in a git vault (section 5) | Yes |
 | Other files (images, PDFs, any attachments) | Not interpreted by Delu | Yes, kept as they are |
-| `.delu-tmp-*`, `*.delu-part` | Half-written files from an interrupted save or copy | Never. `.delu-tmp-*` is ignored by the file walk, the watcher and git sync. The walk removes a `.delu-tmp-<pid>-<n>` file, the name the native atomic write gives, once it is 5 minutes old: a quit while downloading would otherwise leave a note's text there |
+| `.delu-tmp-*`, `*.delu-part` | Half-written files from an interrupted save or copy | Never. `.delu-tmp-*` is ignored by the file walk, the watcher and both syncs. The walk removes a `.delu-tmp-<pid>-<n>` file, the name the native atomic write gives, once it is 5 minutes old: a quit while downloading would otherwise leave a note's text there |
 | `.git/` (any `.git` path segment, at any depth) | The repository | Never listed as vault content |
 
 A note is tied to its annotations by an `id:` line (a ULID) in the note's frontmatter. The id is added the first time the note gets an annotation; notes without annotations are never touched. Renaming or moving a note keeps its id, so its log follows it. Other tools may rename files freely.
 
 
-**Under `.delu/` it is an allow list.** Delu Sync carries what a row above marks "Yes" and nothing else under `.delu/`, at any depth ([`is_synced`](../../crates/delu-sync/src/synced.rs), the one list). Where the app's settings folder lies inside the library (Android, `DELU_HOME`), `.delu/library/` holds the preferences and Delu Sync's own state, so a deny list would upload any state file somebody forgot to add to it. A new kind of file that should travel is added to the list. The other methods do not read this list: a folder-sync tool copies what it is told to, and git sync leaves out what `.delu/library/.gitignore` names.
+**Under `.delu/` it is an allow list.** Delu Sync and the built-in git sync carry what a row above marks "Yes" and nothing else under `.delu/`, at any depth ([`is_synced`](../../crates/delu-annot/src/synced.rs), the one list). Where the app's settings folder lies inside the library (Android, `DELU_HOME`), `.delu/library/` holds the preferences and Delu Sync's own state, so a deny list would upload any state file somebody forgot to add to it. A new kind of file that should travel is added to the list. A folder-sync tool does not read the list: it copies what it is told to. For git run by hand, a new library gets `.delu/library/.gitignore`, which says the same list in git's words. It is written once and never rewritten, so a folder added under `.delu/library/` later needs an answer for the libraries made before.
 
 Paths are UTF-8, use `/` as the separator, and are relative to the vault folder. A path cannot climb out of the vault.
 
@@ -142,13 +143,13 @@ An optional switch. The app commits after 2 minutes without edits and on quit, t
 .delu/annotations/*.jsonl merge=union
 ```
 
-**Commits.** One commit holds every change since the last (new, edited and deleted files, minus `.delu-tmp-*`). The author is the device name, the time is passed in by the caller. Nothing is committed if nothing changed. Debounce: [`CommitDebounce`](../../crates/delu-git/src/debounce.rs), 120 s after the last edit, and immediately on quit if anything is pending.
+**Commits.** One commit holds every change since the last (new, edited and deleted files) to what section 1 says travels; a person's own `.gitignore` leaves out more. A file that does not travel but is already in git, as an earlier version committed it, is taken out by the next commit: it stays on disk, and earlier commits are not rewritten, so the git host keeps those copies in its history. The author is the device name, the time is passed in by the caller. Nothing is committed if nothing changed. Debounce: [`CommitDebounce`](../../crates/delu-git/src/debounce.rs), 120 s after the last edit, and immediately on quit if anything is pending.
 
 **Sync.** One call does, in order:
 
 1. Commit pending edits.
 2. Fetch the remote branch.
-3. Integrate:
+3. Integrate. What the remote holds that does not travel is left out of what is taken, so another device's state is never written here, and a commit takes it out of git before the push:
    - remote empty, or we are ahead: nothing to take;
    - the remote is ahead and we have nothing it lacks: fast-forward (files are updated);
    - both sides have new commits: merge **with Delu's rules, path by path** (sections 3 and 4) on the trees of the two heads and their common ancestor. Git's own merge is never used, so there are no git conflict markers. The result is a merge commit with both heads as parents, then the folder is updated;

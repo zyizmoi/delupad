@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use delu_annot::is_synced;
 use delu_crypt::{
     BlobId, HistoryRoot, Kind, OpenedEnvelope, Recipient, VaultKey, content_hash,
     device_fingerprint, device_fingerprint_text, hex_encode, parse_header, sign_change,
@@ -47,7 +48,6 @@ use crate::planner::{
     TextLoader, plan_paths,
 };
 use crate::rotation::{Follow, Keys, entry_fingerprint, signed_its_wrap_key};
-use crate::synced::is_synced;
 
 mod own_words;
 

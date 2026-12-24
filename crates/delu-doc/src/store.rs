@@ -3015,7 +3015,7 @@ impl Store {
                     // A vault already in git keeps Delupad's local files out of it; once, so the person's edits stay.
                     let ignore = internal.join(".gitignore");
                     if !ignore.fs_exists() {
-                        let _ = write_atomic(&ignore, crate::shown::library_gitignore().as_bytes());
+                        let _ = write_atomic(&ignore, delu_annot::library_gitignore().as_bytes());
                     }
                 }
             }
@@ -18508,10 +18508,16 @@ mod tests {
         let ignore = lib.0.join(INTERNAL).join(".gitignore");
         drop(lib.open());
         let g = crate::vfs::read_to_string(&ignore).unwrap();
-        assert!(
-            g.lines().any(|l| l == "history/") && g.lines().any(|l| l == "index.json"),
-            "{g}"
-        );
+        assert_eq!(g, delu_annot::library_gitignore());
+        // The library's scanner reads it as git does: this computer's own stays out.
+        let rules = [crate::shown::Ignore::parse("", &g)];
+        for (path, dir) in [
+            ("index.json", false),
+            ("history", true),
+            ("settings.json", false),
+        ] {
+            assert!(crate::shown::ignored(&rules, path, dir), "{path}");
+        }
         // The person's own rules stay: it is not written again, nor brought back.
         crate::vfs::write(&ignore, "mine\n").unwrap();
         drop(lib.open());
