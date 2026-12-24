@@ -542,6 +542,12 @@ impl Workspace {
         self.sync.native.last_focus_ms = now_ms;
         // Focus return is a Delu Sync trigger (section 7.6): one look at the remote.
         if self.dsync_effective_root().is_some() && !self.sync.native.delu_running {
+            // After a failed round the debounce holds the retry's time, later
+            // than now, and an earlier time never replaces it: forget it, so
+            // coming back tries at once. A wait the server asked for stays.
+            if self.sync.native.delu_failed.is_some() {
+                self.sync.native.delu_debounce.committed();
+            }
             self.sync
                 .native
                 .delu_debounce
@@ -665,7 +671,7 @@ impl Workspace {
         let delu_on = self.dsync_effective_root().is_some();
         // One status line for both syncs (section 7.6): a running round wins, then
         // a Delu failure, then git's ladder, with Delu's own facts when git is off.
-        let next = if n.running || n.delu_running {
+        let next = if n.running || n.delu_running || (delu_on && n.delu_waiting) {
             Status::Syncing
         } else if delu_on && let Some(why) = &n.delu_failed {
             Status::Failed(why.clone())

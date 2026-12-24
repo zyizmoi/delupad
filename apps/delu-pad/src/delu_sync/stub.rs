@@ -200,7 +200,11 @@ impl Workspace {
         if !crate::web::storage::is_leader() {
             return;
         }
-        if self.sync.native.delu_running || self.dsync_effective_root().is_none() {
+        // A pause the server asked for is left to run its time.
+        if self.sync.native.delu_running
+            || self.sync.native.delu_waiting
+            || self.dsync_effective_root().is_none()
+        {
             return;
         }
         thread_local! {

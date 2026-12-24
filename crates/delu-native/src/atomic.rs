@@ -6,6 +6,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use delu_ports::Clock;
+
+use crate::clock::{SystemClock, to_unix_ms};
+
 /// Name prefix of temporary files. The walk skips files with this prefix, so a temporary file
 /// left behind by a crash never shows up as a note.
 pub(crate) const TEMP_PREFIX: &str = ".delu-tmp-";
@@ -14,6 +18,34 @@ pub(crate) const TEMP_PREFIX: &str = ".delu-tmp-";
 const NAME_ATTEMPTS: u32 = 100;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// How long after its last change a temporary file counts as left behind. A
+/// write is done in seconds, and one that somehow is not only fails: its
+/// target stays as it was.
+const LEFTOVER_AFTER_MS: i64 = 5 * 60 * 1000;
+
+/// Removes the file at `path` if a write of this module left it behind, such
+/// as a download cut off by a quit: it holds a note's text. Only the exact
+/// names `create_temp` makes, only a plain file, and never a recent one.
+/// Best effort: what cannot be removed stays for the next time.
+pub(crate) fn remove_leftover(path: &Path, name: &str) {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let ours = name
+        .strip_prefix(TEMP_PREFIX)
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(pid, n)| number(pid) && number(n));
+    let old = || {
+        fs::symlink_metadata(path).is_ok_and(|meta| {
+            meta.is_file()
+                && meta.modified().is_ok_and(|at| {
+                    SystemClock.now_ms().saturating_sub(to_unix_ms(at)) >= LEFTOVER_AFTER_MS
+                })
+        })
+    };
+    if ours && old() {
+        let _ = fs::remove_file(path);
+    }
+}
 
 /// Replaces the file at `target` with `bytes`, all at once.
 ///
@@ -143,9 +175,10 @@ fn sync_dir(_dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::fs::{self, File};
+    use std::time::SystemTime;
 
-    use super::{Access, TEMP_PREFIX, create_temp, write_atomic, write_atomic_as};
+    use super::{Access, TEMP_PREFIX, create_temp, remove_leftover, write_atomic, write_atomic_as};
 
     fn names(dir: &std::path::Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
@@ -209,10 +242,20 @@ mod tests {
     #[test]
     fn temporary_names_are_unique_and_prefixed() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let (a, _fa) = create_temp(dir.path(), Access::Default).expect("first temp");
+        let (a, first) = create_temp(dir.path(), Access::Default).expect("first temp");
         let (b, _fb) = create_temp(dir.path(), Access::Default).expect("second temp");
         assert_ne!(a, b);
         let name = a.file_name().expect("name").to_string_lossy().into_owned();
         assert!(name.starts_with(TEMP_PREFIX));
+        // The names made here are the ones the sweep removes, once old.
+        drop(first);
+        File::options()
+            .write(true)
+            .open(&a)
+            .expect("open")
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .expect("age");
+        remove_leftover(&a, &name);
+        assert!(!a.exists() && b.exists());
     }
 }
