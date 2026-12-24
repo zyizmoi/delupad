@@ -1552,6 +1552,68 @@ mod tests {
         );
     }
 
+    /// A picture written inside a line of words is followed as one on its own line is: from a page
+    /// that stays and one that moves with it, written as it was. What only looks like one is words.
+    #[test]
+    fn a_picture_inside_a_line_is_followed_when_its_folder_is_renamed() {
+        for held in [false, true] {
+            let page = "see ![p](Pics/p.png) here, ![a](<Pics/p.png>) and ![b](Pics/p%20q.png)\n\n\
+                        - `![c](Pics/p.png)` ![gone](Pics/gone.png) ![web](https://e.x/Pics/p.png)\n\n\
+                        ```\n![d](Pics/p.png)\n```\n";
+            let (dir, mut s) = library(
+                &format!("inline-picture-{held}"),
+                &[
+                    ("Page.md", page),
+                    ("Pics/p.png", "png"),
+                    ("Pics/p q.png", "png"),
+                    (
+                        "Pics/in.md",
+                        "see ![p](p.png) and ![up](../Pics/p.png) here\n",
+                    ),
+                ],
+            );
+            let pics = id_at(&mut s, "Pics");
+            renamed(&mut s, &pics, "My Art", held);
+            assert_eq!(
+                std::fs::read_to_string(dir.join("Page.md")).unwrap(),
+                page.replacen("(Pics/p.png) here", "(<My Art/p.png>) here", 1)
+                    .replacen("(<Pics/p.png>)", "(<My Art/p.png>)", 1)
+                    .replacen("Pics/p%20q.png", "My%20Art/p%20q.png", 1),
+                "held: {held}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.join("My Art/in.md")).unwrap(),
+                "see ![p](p.png) and ![up](<../My Art/p.png>) here\n",
+                "held: {held}"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The note open in an editor follows a picture inside a line too, so its next save does not
+    /// write the old path back.
+    #[test]
+    fn an_open_note_follows_a_picture_inside_a_line() {
+        let (dir, mut s) = library(
+            "inline-picture-open",
+            &[
+                ("Pics/n.md", "n\n"),
+                ("Page.md", "see ![p](Pics/p.png) here\n"),
+                ("Pics/p.png", "png"),
+            ],
+        );
+        let page = id_at(&mut s, "Page.md");
+        let mut open = s.load_for_edit(&page, false).unwrap();
+        let pics = id_at(&mut s, "Pics");
+        renamed(&mut s, &pics, "Art", false);
+        let relinks = s
+            .follow_relinks(&page)
+            .expect("the editor has a link to follow");
+        assert!(relinks.apply(&mut open));
+        assert_eq!(open.blocks[0].text.text, "see ![p](Art/p.png) here");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_name_means_the_note_in_its_own_folder_first_then_the_shortest_path() {
         let n = names(&[
