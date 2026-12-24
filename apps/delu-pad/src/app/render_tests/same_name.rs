@@ -6,6 +6,7 @@ use super::editor::recovery_files_with;
 use crate::app::{Confirm, SaveStatus, Workspace};
 use crate::shared_store::SharedStore;
 use delu_doc::editor::core::{Pos, Selection, TITLE};
+use delu_doc::model::{Block, Document, RichText};
 use gpui::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -85,6 +86,60 @@ fn a_save_refused_for_a_namesake_keeps_what_was_typed(cx: &mut TestAppContext) {
         assert!(!w.save_before(cx, |_, _, _| {}), "nothing is left behind");
         assert!(matches!(w.confirm, Some(Confirm::SaveFailed)));
     });
+}
+
+/// Refused for a namesake: the dialog's own button saves a copy, and both files stay.
+#[gpui::test]
+fn the_dialog_for_a_namesake_saves_a_copy(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let (_, home) = open_note(&ws, cx);
+    turn_away(&ws, cx, home);
+    type_at_end(&ws, cx, false);
+    let notes = ws.update_in(cx, |w, window, cx| {
+        let notes = w.entries.len();
+        assert!(!w.save_before(cx, |_, _, _| {}));
+        assert!(w.save_refused_for_namesake());
+        w.confirm_ok(window, cx);
+        notes
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, _| assert_eq!(w.entries.len(), notes + 1));
+    assert_eq!(file(&dirs[0]), "from a\n");
+    assert_eq!(file(&dirs[1]), "from b\n");
+}
+
+/// Two windows on a DocxXML page with words to save at a system quit: both save; neither is
+/// refused because the other let go of the opened text.
+#[gpui::test]
+fn a_quit_with_two_windows_on_a_page_saves_both(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |dir| {
+        if dir.ends_with("a") {
+            let mut s = delu_doc::store::Store::open_top_folder(dir).expect("library");
+            let page = Document {
+                title: RichText::plain("Paper"),
+                blocks: vec![Block::text("page")],
+                ..Default::default()
+            };
+            s.create_from(&page).expect("page");
+        }
+    });
+    let id = ws.read_with(cx, |w, _| {
+        let page = w.entries.iter().find(|e| e.title == "Paper");
+        page.expect("listed").id.clone()
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    let mut app = cx.cx.clone();
+    let (other, other_cx) = app.add_window_view(Workspace::new);
+    other_cx.run_until_parked();
+    other.update_in(other_cx, |w, window, cx| w.open(&id, window, cx));
+    other_cx.run_until_parked();
+    type_at_end(&ws, cx, false);
+    type_at_end(&other, other_cx, false);
+    ws.update(cx, |w, cx| w.before_quit(cx));
+    other.update(other_cx, |w, cx| w.before_quit(cx));
+    assert!(recovery_files_with("typed").is_empty());
 }
 
 /// Two folders' notes of one name in the Trash: one row's "Delete for good" cannot say which, so it

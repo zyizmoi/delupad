@@ -1335,6 +1335,9 @@ impl Workspace {
             Confirm::Purge(id) => self.purge_doc(&id, cx),
             Confirm::EmptyTrash => self.empty_trash(cx),
             Confirm::RemoveUnused(files) => self.remove_unused_assets(files, window, cx),
+            Confirm::SaveFailed if self.save_refused_for_namesake() => {
+                self.save_failed_copy(window, cx)
+            }
             Confirm::SaveFailed => self.resolve_save_failed(true, window, cx),
             Confirm::CommentSaveFailed => self.resolve_comment_failed(true, window, cx),
             Confirm::Migrate(_) => self.migrate_library(window, cx),
@@ -1423,6 +1426,7 @@ impl Workspace {
                 .len(),
             _ => 0,
         };
+        let namesake = matches!(c, Confirm::SaveFailed) && self.save_refused_for_namesake();
         let (title, body, action, danger) = match c {
             Confirm::Delete { ids, batch } => (
                 if *batch || ids.len() > 1 { crate::localized_count!(ids.len(), "是否删除所选的 {} 项？", "Delete the {} selected item?", "Delete the {} selected items?", ids.len()) } else { crate::localized_format!("是否删除： {}？", "Delete {}?", title_of(&ids[0])) },
@@ -1536,9 +1540,24 @@ impl Workspace {
                 crate::settings::tr("移除", "Remove"),
                 true,
             ),
+            Confirm::SaveFailed if namesake => (
+                crate::settings::text("文档保存失败").to_string(),
+                crate::settings::tr(
+                    "另一个打开的文件夹里有同名笔记，因此没有写入任何内容。请另存副本以保留你的文字。",
+                    "Another open folder has a note with this name, so nothing was written. Save a copy to keep your words.",
+                )
+                .to_string(),
+                crate::settings::tr("另存副本", "Save a copy"),
+                false,
+            ),
             Confirm::SaveFailed => (
                 crate::settings::text("文档保存失败").to_string(),
-                crate::localized_format!("{}。可以重试或另存副本；重新载入将放弃未保存的修改并载入磁盘内容。", "{}. Retry or save a copy. Reload discards unsaved changes and loads the note from disk.", self.save_error()),
+                // Reload keeps the given-up words in History, except a file outside the library's.
+                if self.current_has_history() {
+                    crate::localized_format!("{}。可以重试或另存副本；重新载入将载入磁盘内容，未保存的修改保留在版本历史中。", "{}. Retry or save a copy. Reload loads the note from disk and keeps your unsaved words in History.", self.save_error())
+                } else {
+                    crate::localized_format!("{}。可以重试或另存副本；重新载入将放弃未保存的修改并载入磁盘内容。", "{}. Retry or save a copy. Reload discards unsaved changes and loads the note from disk.", self.save_error())
+                },
                 crate::settings::text("重试"),
                 false,
             ),
@@ -1684,13 +1703,16 @@ impl Workspace {
                         )
                     })
                     .when(matches!(c, Confirm::SaveFailed), |d| {
-                        d.child(
-                            Button::outline("confirm-save-copy")
-                                .label(crate::settings::tr("另存副本", "Save a copy"))
-                                .on_click(cx.listener(|w, _, window, cx| {
-                                    w.save_failed_copy(window, cx);
-                                })),
-                        )
+                        // For a namesake, saving a copy is the dialog's own button.
+                        d.when(!namesake, |d| {
+                            d.child(
+                                Button::outline("confirm-save-copy")
+                                    .label(crate::settings::tr("另存副本", "Save a copy"))
+                                    .on_click(cx.listener(|w, _, window, cx| {
+                                        w.save_failed_copy(window, cx);
+                                    })),
+                            )
+                        })
                         .child(
                             Button::destructive("confirm-discard")
                                 .label(crate::settings::tr("重新载入", "Reload"))

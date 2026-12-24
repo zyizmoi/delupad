@@ -764,7 +764,7 @@ impl Workspace {
         expect_current: &str,
     ) -> Option<crate::model::Document> {
         self.store
-            .with(Some(id), |s| s.replace_text(id, text, expect_current))
+            .with_opened(id, |s| s.replace_text(id, text, expect_current))
             .ok()
     }
 

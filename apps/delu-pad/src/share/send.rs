@@ -861,7 +861,7 @@ impl Workspace {
         }
         let id = crate::delu_reader::clock::UlidIds.new_id();
         self.store
-            .with(Some(entry), |s| s.set_note_id(entry, Some(&id)))
+            .with_opened(entry, |s| s.set_note_id(entry, Some(&id)))
             .is_ok_and(|changed| changed)
             .then_some(id)
     }

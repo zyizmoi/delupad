@@ -5419,9 +5419,11 @@ impl Workspace {
             else {
                 continue;
             };
-            if let Err(e) = self.store.with(Some(&entry), |s| {
-                s.set_note_id(&entry, id.as_deref()).map(|_| ())
-            }) {
+            // Never into another folder's note of the open one's id.
+            if let Err(e) = self
+                .store
+                .with_opened(&entry, |s| s.set_note_id(&entry, id.as_deref()).map(|_| ()))
+            {
                 crate::logging::write(&format!("Could not set the id of note {entry}: {e:#}"));
             }
         }

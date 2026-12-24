@@ -43,6 +43,9 @@ pub(crate) struct PendingRename {
     /// 重命名 in the sidebar: what to go back to when it fails. `None`: a
     /// title typed in the editor and saved already, whose file name follows.
     pub gesture: Option<RenameGesture>,
+    /// A typed title's: the top-level folder its note was read from, so that another folder's
+    /// note with the same id is never renamed. `None` (重命名): wherever the id answers.
+    pub top: Option<String>,
 }
 
 #[derive(Clone)]
@@ -294,7 +297,10 @@ impl Workspace {
     pub(crate) fn queue_tree_write(&mut self, write: TreeWrite, cx: &mut Context<Self>) {
         // A title typed on: only the last name is worth following.
         if let TreeWrite::Rename(PendingRename {
-            id, gesture: None, ..
+            id,
+            gesture: None,
+            top,
+            ..
         }) = &write
         {
             let first = usize::from(self.tree_writes.saving);
@@ -302,7 +308,7 @@ impl Workspace {
             self.tree_writes.pending.retain(|w| {
                 i += 1;
                 i <= first
-                    || !matches!(w, TreeWrite::Rename(r) if r.gesture.is_none() && r.id == *id)
+                    || !matches!(w, TreeWrite::Rename(r) if r.gesture.is_none() && r.id == *id && r.top == *top)
             });
         }
         self.tree_writes.pending.push_back(write);
@@ -326,6 +332,7 @@ impl Workspace {
             id: id.to_string(),
             title: title.to_string(),
             gesture: None,
+            top: None,
         };
         self.apply_tree_rename(&rename);
         let new = self.entries.iter().find(|e| e.id == id).cloned();
@@ -402,7 +409,12 @@ impl Workspace {
         if r.gesture.is_none() && self.current.as_deref() == Some(r.id.as_str()) {
             return;
         }
-        let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == r.id) else {
+        let Some(e) = self
+            .entries
+            .edit()
+            .iter_mut()
+            .find(|e| e.id == r.id && r.top.as_ref().is_none_or(|top| e.top == *top))
+        else {
             return;
         };
         if e.title != r.title {
@@ -464,7 +476,13 @@ impl Workspace {
         {
             return self.save_cross_write(m.clone(), from, to, cx);
         }
-        let Some((key, n, mut writer)) = self.store.tree_writer_at(write.id()) else {
+        let writer = match &write {
+            TreeWrite::Rename(PendingRename { top: Some(top), .. }) => {
+                self.store.tree_writer_in(top.clone())
+            }
+            _ => self.store.tree_writer_at(write.id()),
+        };
+        let Some((key, n, mut writer)) = writer else {
             self.tree_writes.pending.pop_front();
             return self.save_next_tree_write(cx);
         };
@@ -859,9 +877,15 @@ impl Workspace {
                 continue;
             }
             let result = self.tree_write_place(&write).and_then(|(parent, before)| {
-                self.store.with(Some(write.id()), |s| {
+                let made = |s: &mut Store| {
                     Self::write_tree(s, &write, parent.as_deref(), before.as_deref())
-                })
+                };
+                match &write {
+                    TreeWrite::Rename(PendingRename { top: Some(top), .. }) => {
+                        self.store.with_top(top, made)
+                    }
+                    _ => self.store.with(Some(write.id()), made),
+                }
             });
             let changes = journal.take();
             match (result, &write) {

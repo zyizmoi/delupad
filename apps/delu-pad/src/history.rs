@@ -2175,10 +2175,7 @@ impl Workspace {
             && let Some(p) = &self.preview
         {
             let live = p.core.doc.clone();
-            let _ = self.store.with(Some(&id), |s| {
-                s.keep_unsaved(&id, &live);
-                Ok(())
-            });
+            self.store.with_home(&id, |s| s.keep_unsaved(&id, &live));
         }
         // Leave the preview first: from here on the editor holds the live
         // document again, undo history and all, and `flush` must work.

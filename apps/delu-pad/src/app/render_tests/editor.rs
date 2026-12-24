@@ -1265,6 +1265,7 @@ fn window_inactive_with_a_tree_write_pending_recovers_then_flushes_when_landed(
                 id,
                 title,
                 gesture: None,
+                top: None,
             }),
             cx,
         );

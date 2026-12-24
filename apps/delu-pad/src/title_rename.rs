@@ -93,7 +93,7 @@ impl Workspace {
     /// The rename a title asked for failed: the file has its old title, so a later save tries again.
     pub(crate) fn title_not_followed(&mut self, id: &str) {
         if self.current.as_deref() == Some(id)
-            && let Ok(title) = self.store.with(Some(id), |s| s.file_title(id))
+            && let Ok(title) = self.store.with_opened(id, |s| s.file_title(id))
         {
             self.title_was = title;
         }
@@ -125,7 +125,7 @@ impl Workspace {
         {
             return;
         }
-        if let Ok(title) = self.store.with(Some(&id), |s| s.file_title(&id))
+        if let Ok(title) = self.store.with_opened(&id, |s| s.file_title(&id))
             && title != self.title_was.trim()
         {
             self.take_file_title(&title, cx);

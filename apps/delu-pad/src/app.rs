@@ -3613,6 +3613,18 @@ impl Workspace {
         // What was written last stays a version, as when the page is left (#488).
         if !self.unsaved
             && let Some(id) = &self.current
+            // Another window on it with something still to save needs the opened text to save
+            // it (a DocxXML window is not made clean by a sibling's save); that window's turn
+            // comes, and it lets go of it.
+            && !Self::other_workspaces(cx).iter().any(|peer| {
+                let w = peer.read(cx);
+                w.current.as_ref() == Some(id)
+                    && w.preview.is_none()
+                    && (w.unsaved
+                        || w.editor
+                            .as_ref()
+                            .is_some_and(|e| e.read(cx).core.doc.title.text != w.title_was))
+            })
         {
             self.forget_loaded(id, cx);
         }
@@ -4883,12 +4895,13 @@ impl Workspace {
             self.graph.update(cx, |g, cx| g.ensure_fresh(cx));
         }
         // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
-        if name_due {
+        if name_due && let Some(top) = self.store.home_of(id) {
             self.queue_tree_write(
                 crate::tree_writes::TreeWrite::Rename(crate::tree_writes::PendingRename {
                     id: id.clone(),
                     title: title.trim().to_string(),
                     gesture: None,
+                    top: Some(top),
                 }),
                 cx,
             );
@@ -4982,7 +4995,9 @@ impl Workspace {
             return false;
         };
         let mut doc = ed.read(cx).core.doc.clone();
-        let got = self.store.with(Some(id), |s| {
+        // Only through the folder the note was opened from: the id can come to answer another
+        // while a background save is on its way.
+        let got = self.store.with_opened(id, |s| {
             // A title half typed is no part of the text being merged: `adopt_external` keeps it.
             if s.is_markdown(id)
                 && let Ok(title) = s.file_title(id)
@@ -5000,7 +5015,7 @@ impl Workspace {
             return false;
         };
         let merged = delu_sync::merge_markdown(&base, &ours, &disk, ("Delupad", "outside")).text;
-        let landed = self.store.with(Some(id), |s| {
+        let landed = self.store.with_opened(id, |s| {
             s.keep_unsaved(id, &doc);
             s.adopt_merged(id, &merged, &disk)
                 .map(|(_, written)| written)
@@ -5008,7 +5023,7 @@ impl Workspace {
         let Ok(written) = landed else {
             return false;
         };
-        let loaded = self.store.with(Some(id), |s| s.load_for_edit(id, false));
+        let loaded = self.store.with_opened(id, |s| s.load_for_edit(id, false));
         let Ok(adopted) = loaded else {
             return false;
         };
@@ -5107,32 +5122,37 @@ impl Workspace {
             // In the background the app may be ended without a word: a title being typed is done.
             self.finish_title(cx);
             if !self.store.file_task_busy() && !self.tree_writes_pending() {
-                self.flush(cx);
-            } else if self.unsaved {
-                // One copy per note, replaced at each busy pause and tracked
-                // by the edit count it holds: a later normal save holding at
-                // least that text discards it (see `discard_pause_copies`),
-                // so returning and typing, or pausing busy twice, never
-                // leaves an older copy to resurrect as a second note.
-                if let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) {
-                    let doc = &ed.read(cx).core.doc;
-                    match self.store.recover_later_for(&id, doc) {
-                        Ok(path) => {
-                            self.pause_copies.insert(id, (path, self.edits));
-                        }
-                        Err(error) => {
-                            crate::logging::write(&format!(
-                                "Could not preserve unsaved note: {error:#}"
-                            ));
-                        }
-                    }
+                // A refused save leaves the words in memory only, and this may be the last
+                // chance to put them on disk.
+                if !self.flush(cx) && self.unsaved {
+                    self.keep_pause_copy(cx);
                 }
+            } else if self.unsaved {
+                self.keep_pause_copy(cx);
                 self.spawn_landed_flush(window, cx);
             }
             // A shared note's waiting change goes now rather than after its pause.
             self.share_flush(cx);
             #[cfg(not(target_family = "wasm"))]
             self.dsync_background_flush(cx);
+        }
+    }
+
+    /// The unsaved open note as a recovery copy: one per note, replaced at each pause and
+    /// tracked by the edit count it holds. A later normal save holding at least that text
+    /// discards it (see `discard_pause_copies`), so returning and typing, or pausing twice,
+    /// never leaves an older copy to resurrect as a second note.
+    fn keep_pause_copy(&mut self, cx: &App) {
+        let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
+            return;
+        };
+        match self.store.recover_later_for(&id, &ed.read(cx).core.doc) {
+            Ok(path) => {
+                self.pause_copies.insert(id, (path, self.edits));
+            }
+            Err(error) => {
+                crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
+            }
         }
     }
 
@@ -5387,6 +5407,23 @@ impl Workspace {
         false
     }
 
+    /// Whether the open note's save is refused because another open folder has a note of its
+    /// name: the dialog then says so, and offers only what helps.
+    pub(crate) fn save_refused_for_namesake(&self) -> bool {
+        self.current
+            .as_deref()
+            .is_some_and(|id| self.store.refused_for_namesake(id))
+    }
+
+    /// Whether what is given up in the open note is kept in History: not for a file outside
+    /// the library's tree (本机文件).
+    pub(crate) fn current_has_history(&self) -> bool {
+        !self
+            .entries
+            .iter()
+            .any(|e| Some(e.id.as_str()) == self.current.as_deref() && e.meta.local())
+    }
+
     /// Which save-failed dialog a failed flush gets: the comment's own
     /// when a comment is the blocker, the note's otherwise.
     pub(crate) fn save_failed_confirm(&self) -> Confirm {
@@ -5493,6 +5530,9 @@ impl Workspace {
                 self.store
                     .with_home(&id, |s| s.keep_unsaved(&id, &ed.read(cx).core.doc));
             }
+            // Listed first: a listing can change which folder the id answers, and what is
+            // loaded must be where the next save goes.
+            self.store.list();
             match self.store.load_for_edit(&id, false) {
                 Ok(doc) => {
                     if self.store.is_markdown(&id) {
