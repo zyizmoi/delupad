@@ -2785,7 +2785,16 @@ fn joining_with_notes_keeps_both_inside_and_damages_nothing() {
         .map(|p| (p.clone(), read(pair.vault_b, p)))
         .collect();
     let preview = futures::executor::block_on(pair.b.join_preview()).expect("preview");
-    assert_eq!((preview.same, preview.differ), (1, 1), "notes only");
+    assert_eq!(
+        preview,
+        delu_sync::engine::JoinPreview {
+            same: 1,
+            differ: 1,
+            only_here: 1,
+            only_there: 0,
+        },
+        "notes only"
+    );
     assert_eq!(files_in(pair.vault_b).len(), before.len());
     for (path, bytes) in before {
         assert_eq!(read(pair.vault_b, &path), bytes, "{path} untouched");
@@ -2888,6 +2897,79 @@ enum Held {
 fn held() -> impl proptest::strategy::Strategy<Value = Held> {
     use proptest::prelude::*;
     prop_oneof![Just(Held::Nothing), Just(Held::Same), Just(Held::Different)]
+}
+
+/// What one device did to one note since both last had it.
+#[derive(Debug, Clone, Copy)]
+enum Since {
+    Left,
+    Wrote(u8),
+    Deleted,
+}
+
+fn since() -> impl proptest::strategy::Strategy<Value = Since> {
+    use proptest::prelude::*;
+    prop_oneof![
+        Just(Since::Left),
+        (0u8..3).prop_map(Since::Wrote),
+        Just(Since::Deleted),
+    ]
+}
+
+/// A device that joins again, after both sides wrote and deleted as they liked:
+/// the join sheet's four counts put every note on either side in exactly one.
+fn join_counts(ops: &[(Since, Since)]) {
+    let h = Harness::new();
+    let mut s = Stores::new();
+    // Four notes nobody touches keep the deletions under the mass-delete guard.
+    // Then pairs of names: some both devices have had, some new since.
+    let anchors = ["a0.md", "a1.md", "a2.md", "a3.md"];
+    let pool: Vec<String> = (0..ops.len()).map(|i| format!("p{i}.md")).collect();
+    let mut first: Vec<&str> = anchors.to_vec();
+    first.extend(pool.iter().step_by(2).map(String::as_str));
+    let mut pair = synced_pair(&h, &mut s, &first);
+    seed(pair.vault_a, "picture.png", b"not a note");
+    for (path, (on_a, on_b)) in pool.iter().zip(ops) {
+        for (vault, did) in [(pair.vault_a, on_a), (pair.vault_b, on_b)] {
+            match did {
+                Since::Left => {}
+                Since::Wrote(text) => seed(vault, path, format!("text {text}\n").as_bytes()),
+                Since::Deleted => {
+                    if read(vault, path).is_some() {
+                        remove(vault, path);
+                    }
+                }
+            }
+        }
+    }
+    round(&mut pair.a);
+    let preview = futures::executor::block_on(pair.b.join_preview()).expect("preview");
+    let mut expected = delu_sync::engine::JoinPreview::default();
+    for path in anchors
+        .iter()
+        .copied()
+        .chain(pool.iter().map(String::as_str))
+    {
+        match (read(pair.vault_b, path), read(pair.vault_a, path)) {
+            (Some(here), Some(there)) if here == there => expected.same += 1,
+            (Some(_), Some(_)) => expected.differ += 1,
+            (Some(_), None) => expected.only_here += 1,
+            (None, Some(_)) => expected.only_there += 1,
+            (None, None) => {}
+        }
+    }
+    assert_eq!(preview, expected, "{ops:?}");
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn the_join_counts_put_every_note_in_one_group(
+        ops in proptest::collection::vec((since(), since()), 1..7),
+    ) {
+        join_counts(&ops);
+    }
 }
 
 proptest::proptest! {

@@ -90,14 +90,19 @@ fn same_devices(a: &[RosterEntry], b: &[RosterEntry]) -> bool {
 /// pauses whatever the count.
 const MOST_DELETES_FLOOR: usize = 3;
 
-/// The notes a joining device holds under the same name as the synced
-/// copy, counted before its first round ([`SyncEngine::join_preview`]).
+/// How a joining device's notes stand against the synced copy, counted before
+/// its first round ([`SyncEngine::join_preview`]). Every note on either side is
+/// in exactly one of the four.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct JoinPreview {
-    /// Notes with the same text on both sides: they stay as they are.
+    /// Notes with the same text on both sides.
     pub same: usize,
-    /// Notes that differ: the round keeps both versions inside the note.
+    /// Notes on both sides whose text differs, whichever side changed it.
     pub differ: usize,
+    /// Notes in this folder and not in the synced copy.
+    pub only_here: usize,
+    /// Notes in the synced copy and not in this folder.
+    pub only_there: usize,
 }
 
 /// Why a sync round failed.
@@ -3874,7 +3879,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         Ok(removed)
     }
 
-    /// Counts the notes this folder shares with the synced copy, for the
+    /// Counts how this folder's notes stand against the synced copy, for the
     /// screen that asks before the first round. It only reads: no file in
     /// the folder changes and nothing is uploaded.
     ///
@@ -3913,24 +3918,23 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
+        let is_note = |path: &str| {
+            crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
+                && !crate::strategy::is_own_file(path)
+                && is_synced(path)
+        };
         let mut preview = JoinPreview::default();
-        for (path, file) in &local {
-            let is_note = crate::strategy::classify(path)
-                == crate::strategy::MergeStrategy::Markdown3Way
-                && !crate::strategy::is_own_file(path);
-            let Some(theirs) = remote.get(path).filter(|_| is_note) else {
-                continue;
-            };
-            if theirs.h == file.hash {
-                preview.same += 1;
-            } else if state
-                .snapshot
-                .get(path)
-                .is_none_or(|base| base.h != file.hash && base.h != theirs.h)
-            {
-                preview.differ += 1;
+        for (path, file) in local.iter().filter(|(path, _)| is_note(path)) {
+            match remote.get(path) {
+                Some(theirs) if theirs.h == file.hash => preview.same += 1,
+                Some(_) => preview.differ += 1,
+                None => preview.only_here += 1,
             }
         }
+        preview.only_there = remote
+            .keys()
+            .filter(|path| is_note(path) && !local.contains_key(*path))
+            .count();
         Ok(preview)
     }
 

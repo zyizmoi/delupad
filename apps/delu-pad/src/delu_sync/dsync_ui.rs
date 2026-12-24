@@ -3601,7 +3601,11 @@ impl Workspace {
                 ui.sheet = DeluSheet::Consent;
                 ui.consent_return = 1;
                 ui.join_checking = false;
-                ui.join_preview = Some(delu_sync::engine::JoinPreview { same: 9, differ: 3 });
+                ui.join_preview = Some(delu_sync::engine::JoinPreview {
+                    same: 9,
+                    differ: 3,
+                    ..Default::default()
+                });
             }
             15 => {
                 ui.sheet = DeluSheet::Consent;

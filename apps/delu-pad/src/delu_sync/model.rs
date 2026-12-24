@@ -268,6 +268,10 @@ pub(crate) fn removed_too_sentence(names: &[&str]) -> Option<String> {
     }
 }
 
+/// How a merge at join ends. A note changed on one side only takes that change, so it does not
+/// promise two versions of every note that differs.
+const BOTH_KEPT: &str = "and keeps both versions inside a note where it cannot choose for you.";
+
 /// What the consent sheet says about the notes a joining device shares with the synced copy,
 /// before its first sync. None when there are none.
 pub(crate) fn join_preview_sentence(same: usize, differ: usize) -> Option<String> {
@@ -279,22 +283,18 @@ pub(crate) fn join_preview_sentence(same: usize, differ: usize) -> Option<String
     let rest = match (same, differ) {
         (1, 0) => "It is the same and stays as it is.".to_owned(),
         (_, 0) => "They are the same and stay as they are.".to_owned(),
-        (0, 1) => "It differs: the first sync keeps both versions inside the note, and you choose."
-            .to_owned(),
-        (0, _) => {
-            "They differ: the first sync keeps both versions inside each note, and you choose."
-                .to_owned()
-        }
+        (0, 1) => format!("It differs: the first sync merges it, {BOTH_KEPT}"),
+        (0, _) => format!("They differ: the first sync merges them, {BOTH_KEPT}"),
         _ => {
             let same = match same {
                 1 => "1 is the same and stays as it is.".to_owned(),
                 n => format!("{n} are the same and stay as they are."),
             };
             let differ = match differ {
-                1 => "1 differs: the first sync keeps both versions inside the note".to_owned(),
-                n => format!("{n} differ: the first sync keeps both versions inside each note"),
+                1 => "1 differs: the first sync merges it".to_owned(),
+                n => format!("{n} differ: the first sync merges them"),
             };
-            format!("{same} {differ}, and you choose.")
+            format!("{same} {differ}, {BOTH_KEPT}")
         }
     };
     Some(format!("{head} {rest}"))
@@ -310,17 +310,19 @@ mod tests {
         assert_eq!(
             join_preview_sentence(9, 3).unwrap(),
             "12 notes here are also in the synced copy. 9 are the same and stay as they are. \
-             3 differ: the first sync keeps both versions inside each note, and you choose."
+             3 differ: the first sync merges them, and keeps both versions inside a note where it \
+             cannot choose for you."
         );
         assert_eq!(
             join_preview_sentence(1, 1).unwrap(),
             "2 notes here are also in the synced copy. 1 is the same and stays as it is. \
-             1 differs: the first sync keeps both versions inside the note, and you choose."
+             1 differs: the first sync merges it, and keeps both versions inside a note where it \
+             cannot choose for you."
         );
         assert_eq!(
             join_preview_sentence(0, 1).unwrap(),
-            "1 note here is also in the synced copy. It differs: the first sync keeps both \
-             versions inside the note, and you choose."
+            "1 note here is also in the synced copy. It differs: the first sync merges it, and \
+             keeps both versions inside a note where it cannot choose for you."
         );
         assert_eq!(
             join_preview_sentence(2, 0).unwrap(),
