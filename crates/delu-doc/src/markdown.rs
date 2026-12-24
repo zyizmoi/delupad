@@ -416,16 +416,16 @@ pub fn clipboard(title: Option<&str>, blocks: &[Block], library_dir: &Path) -> S
 
 /// One top-level block as written, and the separator before it. `para`:
 /// a plain paragraph, which a file may set off by one line break (#463).
-struct Piece {
+pub(crate) struct Piece {
     sep: &'static str,
-    text: String,
+    pub(crate) text: String,
     para: bool,
     /// A list item.
     list: bool,
     /// List-kind group for match soundness: bullets and to-dos group
     /// together, ordered items apart (a bullet line and an ordered item
     /// can write the same text in different lists).
-    list_group: u8,
+    pub(crate) list_group: u8,
 }
 
 fn list_group(kind: &BlockKind) -> u8 {
@@ -2202,7 +2202,7 @@ pub const DELU_TITLE: &str = "delu-title";
 
 /// The EOL a new front-matter line in `layout` uses: the block's own opening EOL, else the
 /// first body line's, else `\n`.
-fn front_eol(layout: &delu_md::NoteLayout<'_>) -> &'static str {
+pub(crate) fn front_eol(layout: &delu_md::NoteLayout<'_>) -> &'static str {
     layout
         .front_matter
         .as_ref()
@@ -2387,6 +2387,15 @@ pub(crate) fn write_file_with_layout(
         pieces.pop();
     }
     let canonical = joined(&pieces);
+    // The file is read once, for every way of keeping its lines.
+    let file = opts
+        .original
+        .and_then(|_| file_blocks(body_of(layout), &opts));
+    // A list whose words, a tick or one item changed keeps its lines (`list_lines`).
+    let relined = file
+        .as_deref()
+        .filter(|_| !refusal_armed() && list_lines_on())
+        .and_then(|file| crate::list_lines::save(layout, file, &pieces, &canonical, &opts));
     // Kept lines must still read back as the document. The strict forms keep
     // the file's own spacing verbatim (blank lines included) and are tried
     // first: a looser spacing that also reads back would still rewrite bytes
@@ -2403,10 +2412,20 @@ pub(crate) fn write_file_with_layout(
     // say), where the preserving candidate is the least wrong text there is.
     const REFUSAL_MSG: &str = "Delupad could not save this note without rewriting parts you did not touch, so the file was left as it was. Your words are kept in the editor; copy them or save a copy elsewhere.";
     let (body, refusal) = match opts.original {
+        _ if let Some(body) = relined => (body, None),
         // Test seam (audit H3): an armed refusal takes the fallback outcome
         // directly, whatever the attempts would have done.
         _ if refusal_armed() => (
-            preserve(layout, &pieces, &opts, false, true, false, 0),
+            preserve(
+                layout,
+                file.as_deref(),
+                &pieces,
+                &opts,
+                false,
+                true,
+                false,
+                0,
+            ),
             Some(REFUSAL_MSG.to_string()),
         ),
         Some(_) => {
@@ -2429,14 +2448,32 @@ pub(crate) fn write_file_with_layout(
             ]
             .into_iter()
             .map(|(strict, least, loose, fresh)| {
-                preserve(layout, &pieces, &opts, strict, least, loose, fresh)
+                preserve(
+                    layout,
+                    file.as_deref(),
+                    &pieces,
+                    &opts,
+                    strict,
+                    least,
+                    loose,
+                    fresh,
+                )
             })
             .find(|body| reads_as(body, &canonical, &opts))
             .unwrap_or_else(|| {
                 if reads_as(&canonical, &canonical, &opts) {
                     refusal = Some(REFUSAL_MSG.to_string());
                 }
-                preserve(layout, &pieces, &opts, false, true, false, 0)
+                preserve(
+                    layout,
+                    file.as_deref(),
+                    &pieces,
+                    &opts,
+                    false,
+                    true,
+                    false,
+                    0,
+                )
             });
             (body, refusal)
         }
@@ -2497,12 +2534,99 @@ pub(crate) fn blocks_with_lines(norm: &str) -> Option<(Vec<Block>, Vec<(usize, u
     Some((blocks, spans))
 }
 
+/// A block of the file being saved: its text as written now (ending `\0` where it is never kept),
+/// the lines it came from, whether it is a plain paragraph, and its `list_group`.
+pub(crate) type DiskBlock = (String, (usize, usize), bool, u8);
+
+/// The file's body: what follows its front matter. The BOM is not body data: the caller
+/// reattaches it (store) or carries it in `front` (merge_file). The parser's `bom_len` is the one
+/// decision; without front matter the body starts there.
+pub(crate) fn body_of<'a>(layout: &delu_md::NoteLayout<'a>) -> &'a str {
+    if layout.front_matter.is_none() {
+        layout.body()
+    } else {
+        split_front(layout).1
+    }
+}
+
+/// The blocks of a file's `body`; None where they do not pair with its lines.
+fn file_blocks(body: &str, opts: &Options) -> Option<Vec<DiskBlock>> {
+    let norm = body.replace("\r\n", "\n").replace('\r', "\n");
+    let (mut blocks, spans) = blocks_with_lines(&norm)?;
+    // As written, before the sources resolve and `![[…]]` embeds are found (as absolute paths):
+    // those stay written as they are.
+    let absolute: Vec<bool> = blocks
+        .iter()
+        .map(|b| opts.dir.is_some() && stale(b, opts, true))
+        .collect();
+    if let Some(dir) = opts.base {
+        resolve_images(&mut blocks, dir);
+    }
+    if let Some(dir) = opts.dir {
+        resolve_present(&mut blocks, dir);
+    }
+    if let Some((dir, vault)) = opts.wiki {
+        wiki_images(&mut blocks, dir, vault);
+    }
+    // The file's blocks as written now, each with the lines it came from.
+    let mut old: Vec<DiskBlock> = vec![];
+    {
+        let mut w = Writer {
+            opts,
+            files: vec![],
+            missing: 0,
+        };
+        let mut prev_list = false;
+        let mut seq = 0u32;
+        // `pieces` drops empty blocks; walk the same way to keep each span.
+        for ((b, span), absolute) in blocks.iter().zip(&spans).zip(absolute) {
+            let list = b.kind.is_list();
+            match &b.kind {
+                BlockKind::Ordered { seq: Some(n) } => seq = *n,
+                BlockKind::Ordered { seq: None } => {
+                    seq = if prev_list && seq > 0 { seq + 1 } else { 1 }
+                }
+                _ => seq = 0,
+            }
+            let s = w.block(b, seq);
+            if s.is_empty() && !list {
+                continue;
+            }
+            // (as `pieces` writes it: a space first under a list held)
+            let s = match s.strip_prefix(' ') {
+                Some(rest) if prev_list && !list && opts.file && b.kind == BlockKind::Text => {
+                    format!("&#32;{rest}")
+                }
+                _ => s,
+            };
+            // A picture found only from the library (the file moved, or an older build
+            // wrote `.assets/…` or an absolute path) is written again, relative to the file: never kept as it was.
+            // (as absolute paths too: the file's `.assets/…` is only the library's address)
+            let s = if absolute || ((opts.dir.is_some() || opts.absolute) && stale(b, opts, false))
+            {
+                format!("{s}\u{0}")
+            } else {
+                s
+            };
+            old.push((
+                s,
+                *span,
+                b.kind == BlockKind::Text && b.children.is_empty(),
+                list_group(&b.kind),
+            ));
+            prev_list = list;
+        }
+    }
+    Some(old)
+}
+
 /// The body of `original` (a whole file) rewritten to `pieces`: a piece
 /// that matches one of the file's blocks (same text when written) is that
 /// block's lines as they are; between two such neighbours the file's own
 /// blank lines stay too. Only changed blocks take the written form.
 fn preserve(
     layout: &delu_md::NoteLayout<'_>,
+    file: Option<&[DiskBlock]>,
     pieces: &[Piece],
     opts: &Options,
     strict: bool,
@@ -2510,15 +2634,10 @@ fn preserve(
     loose: bool,
     fresh: u8,
 ) -> String {
-    // The BOM is not body data: the caller reattaches it (store) or carries it in `front`
-    // (merge_file), so the preserve walk starts at the first body byte. The parser's
-    // `bom_len` is the one decision; without front matter the body starts there.
-    let body = if layout.front_matter.is_none() {
-        layout.body()
-    } else {
-        split_front(layout).1
+    let Some(old) = file else {
+        return joined(pieces);
     };
-    let norm = body.replace("\r\n", "\n").replace('\r', "\n");
+    let body = body_of(layout);
     // Every line of the body keeps its own bytes: content and the terminator it came with.
     // Only lines written fresh pick an EOL, from their neighbour.
     let mut lines: Vec<&str> = Vec::new();
@@ -2568,73 +2687,6 @@ fn preserve(
             .filter(|e| !e.is_empty())
             .unwrap_or(default_eol)
     };
-    let Some((mut blocks, spans)) = blocks_with_lines(&norm) else {
-        return joined(pieces);
-    };
-    // As written, before the sources resolve and `![[…]]` embeds are found (as absolute paths):
-    // those stay written as they are.
-    let absolute: Vec<bool> = blocks
-        .iter()
-        .map(|b| opts.dir.is_some() && stale(b, opts, true))
-        .collect();
-    if let Some(dir) = opts.base {
-        resolve_images(&mut blocks, dir);
-    }
-    if let Some(dir) = opts.dir {
-        resolve_present(&mut blocks, dir);
-    }
-    if let Some((dir, vault)) = opts.wiki {
-        wiki_images(&mut blocks, dir, vault);
-    }
-    // The file's blocks as written now, each with the lines it came from.
-    let mut old: Vec<(String, (usize, usize), bool, u8)> = vec![];
-    {
-        let mut w = Writer {
-            opts,
-            files: vec![],
-            missing: 0,
-        };
-        let mut prev_list = false;
-        let mut seq = 0u32;
-        // `pieces` drops empty blocks; walk the same way to keep each span.
-        for ((b, span), absolute) in blocks.iter().zip(&spans).zip(absolute) {
-            let list = b.kind.is_list();
-            match &b.kind {
-                BlockKind::Ordered { seq: Some(n) } => seq = *n,
-                BlockKind::Ordered { seq: None } => {
-                    seq = if prev_list && seq > 0 { seq + 1 } else { 1 }
-                }
-                _ => seq = 0,
-            }
-            let s = w.block(b, seq);
-            if s.is_empty() && !list {
-                continue;
-            }
-            // (as `pieces` writes it: a space first under a list held)
-            let s = match s.strip_prefix(' ') {
-                Some(rest) if prev_list && !list && opts.file && b.kind == BlockKind::Text => {
-                    format!("&#32;{rest}")
-                }
-                _ => s,
-            };
-            // A picture found only from the library (the file moved, or an older build
-            // wrote `.assets/…` or an absolute path) is written again, relative to the file: never kept as it was.
-            // (as absolute paths too: the file's `.assets/…` is only the library's address)
-            let s = if absolute || ((opts.dir.is_some() || opts.absolute) && stale(b, opts, false))
-            {
-                format!("{s}\u{0}")
-            } else {
-                s
-            };
-            old.push((
-                s,
-                *span,
-                b.kind == BlockKind::Text && b.children.is_empty(),
-                list_group(&b.kind),
-            ));
-            prev_list = list;
-        }
-    }
     let text_of = |(a, b): (usize, usize)| -> String {
         let mut out = String::new();
         for i in a..b {
@@ -3123,7 +3175,7 @@ fn breaks_as_written(text: &str, was: &str) -> String {
 /// by one, the first 64 of them; the rest stay. An escape `was` (the
 /// block's lines before the edit) has before the same words stays too: the
 /// author wrote `\<b>` to show the tag.
-fn least_escaped(text: &str, canonical: &str, was: &str, opts: &Options) -> String {
+pub(crate) fn least_escaped(text: &str, canonical: &str, was: &str, opts: &Options) -> String {
     let escapes = |s: &str| -> Vec<usize> {
         let mut at = vec![];
         let mut it = s.char_indices().peekable();
@@ -3183,7 +3235,7 @@ fn ends_in_break(s: &str) -> bool {
 }
 
 /// Pieces joined as written, ending in one line break.
-fn joined(pieces: &[Piece]) -> String {
+pub(crate) fn joined(pieces: &[Piece]) -> String {
     pieces
         .iter()
         .flat_map(|p| [p.sep, p.text.as_str()])
@@ -3191,6 +3243,22 @@ fn joined(pieces: &[Piece]) -> String {
         .trim_end()
         .to_string()
         + "\n"
+}
+
+/// Test seam (`tests/save_meaning`): the judges save the same note with and without the rule.
+#[cfg(any(test, feature = "test-dir"))]
+#[doc(hidden)]
+pub mod list_lines_seam {
+    std::thread_local! {
+    /// Set to write every list as a save without the rule does.
+    pub static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };    }
+}
+
+fn list_lines_on() -> bool {
+    #[cfg(any(test, feature = "test-dir"))]
+    return !list_lines_seam::OFF.get();
+    #[cfg(not(any(test, feature = "test-dir")))]
+    true
 }
 
 #[cfg(test)]
@@ -3212,7 +3280,7 @@ fn refusal_armed() -> bool {
 }
 
 /// Whether `body` reads back as the blocks that were written as `canonical`.
-fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
+pub(crate) fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
     let mut blocks = crate::paste::markdown_to_blocks(
         body,
         crate::paste::Off {
