@@ -191,11 +191,7 @@ pub fn to_markdown(doc: &Document) -> String {
 }
 
 pub fn export(doc: &Document, opts: &Options) -> Export {
-    let mut w = Writer {
-        opts,
-        files: vec![],
-        missing: 0,
-    };
+    let mut w = Writer::new(opts);
     let mut out = String::new();
     let title = doc.title.text.trim();
     if !title.is_empty() && !opts.in_place {
@@ -400,11 +396,7 @@ pub fn clipboard(title: Option<&str>, blocks: &[Block], library_dir: &Path) -> S
         library_dir: Some(library_dir),
         ..Default::default()
     };
-    let mut w = Writer {
-        opts: &opts,
-        files: vec![],
-        missing: 0,
-    };
+    let mut w = Writer::new(&opts);
     let mut out = title
         .map(str::trim)
         .filter(|t| !t.is_empty())
@@ -443,9 +435,21 @@ struct Writer<'a> {
     missing: usize,
     opts: &'a Options<'a>,
     files: Vec<(PathBuf, String)>,
+    /// Inside a paragraph's or a heading's children: they are written indented under words and
+    /// read back beside them, so no line of theirs can carry on with a backslash.
+    under_words: bool,
 }
 
-impl Writer<'_> {
+impl<'a> Writer<'a> {
+    fn new(opts: &'a Options<'a>) -> Self {
+        Self {
+            opts,
+            missing: 0,
+            files: vec![],
+            under_words: false,
+        }
+    }
+
     /// Blocks separated by blank lines; consecutive list items stay tight.
     fn blocks(&mut self, bs: &[Block]) -> String {
         self.pieces(bs)
@@ -554,7 +558,7 @@ impl Writer<'_> {
                 | BlockKind::Ordered { .. }
                 | BlockKind::Todo { .. }
         );
-        let hard = breaks && !self.opts.br && !one_line.text.contains('\0');
+        let hard = breaks && !self.opts.br && !self.under_words && !one_line.text.contains('\0');
         let br = if hard { BREAK } else { "<br>" };
         let text = inline(&one_line, br, &mut |k| self.object_link(k));
         let text = if !self.opts.file {
@@ -573,7 +577,11 @@ impl Writer<'_> {
             let kids = if b.children.is_empty() {
                 String::new()
             } else {
-                w.blocks(&b.children)
+                let outer = w.under_words;
+                w.under_words |= !item;
+                let kids = w.blocks(&b.children);
+                w.under_words = outer;
+                kids
             };
             if kids.is_empty() {
                 return head;
@@ -2481,11 +2489,7 @@ pub(crate) fn write_file_with_layout(
         br: opts.br,
         ..Default::default()
     };
-    let mut w = Writer {
-        opts: &opts,
-        files: vec![],
-        missing: 0,
-    };
+    let mut w = Writer::new(&opts);
     let mut pieces = w.pieces(&doc.blocks);
     // Empty lines at the very end show nothing (the editor adds one for a click below the text),
     // nor does an empty one with only empty ones indented under it.
@@ -2696,11 +2700,7 @@ fn file_blocks(body: &str, opts: &Options, props: bool) -> Option<Vec<DiskBlock>
     // The file's blocks as written now, each with the lines it came from.
     let mut old: Vec<DiskBlock> = vec![];
     {
-        let mut w = Writer {
-            opts,
-            files: vec![],
-            missing: 0,
-        };
+        let mut w = Writer::new(opts);
         let mut prev_list = false;
         let mut seq = 0u32;
         // `pieces` drops empty blocks; walk the same way to keep each span.
@@ -3449,11 +3449,7 @@ pub(crate) fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
     if let Some((dir, vault)) = opts.wiki {
         wiki_images(&mut blocks, dir, vault);
     }
-    let mut w = Writer {
-        opts,
-        files: vec![],
-        missing: 0,
-    };
+    let mut w = Writer::new(opts);
     joined(&w.pieces(&blocks)) == canonical
 }
 
@@ -4202,12 +4198,7 @@ pub(crate) fn plain_words(t: &RichText, mut spelled: Spelled) -> String {
 /// The address a note's file writes for a file card or a picture it holds (`opts` as for
 /// saving it).
 pub(crate) fn file_address(file: &FileBlock, opts: &Options) -> Option<String> {
-    Writer {
-        opts,
-        files: vec![],
-        missing: 0,
-    }
-    .file_link(file)
+    Writer::new(opts).file_link(file)
 }
 
 /// Whether a formula's source has a `$` of its own that would read as its closing one. Not one
@@ -5548,6 +5539,25 @@ mod tests {
                 back.len() == 2 && back[1].kind.is_list() && back[1].text.is_empty(),
                 "{back:?}"
             );
+        }
+    }
+
+    /// A paragraph indented under another or under a heading is read back with its indent as
+    /// words, so no line of it can carry on with a backslash: its breaks are written `<br>`.
+    #[test]
+    fn a_break_in_an_indented_paragraph_adds_no_backslash() {
+        for head in ["p", "h1"] {
+            for (child, words) in [
+                ("<p><br/>b</p>", "\nb"),
+                ("<p>b<br/>c</p>", "b\nc"),
+                ("<ul><li>b<br/>c</li></ul>", "b\nc"),
+            ] {
+                let xml = format!("<title></title><{head}>a{child}</{head}>");
+                let md = write_file(&crate::docxml::parse(&xml).unwrap(), "", None);
+                let back = parse_file(&md, "", None).blocks;
+                assert_eq!(back.len(), 2, "{md:?} {back:?}");
+                assert_eq!(back[1].text.text.trim_start_matches(' '), words, "{md:?}");
+            }
         }
     }
 
