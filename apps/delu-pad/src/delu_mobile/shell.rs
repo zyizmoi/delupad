@@ -18,6 +18,7 @@ use crate::delu_shell::LibraryList;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::HoldsFocus as _;
 use crate::design::motion;
+use crate::store::EntryKey;
 use crate::theme::Theme;
 use crate::ui::{TipExt as _, TitleBarExt as _, icon};
 
@@ -491,6 +492,8 @@ impl Workspace {
     fn touch_row(
         &self,
         key: &str,
+        // The top-level folder of the entry the row shows; empty for a row that shows none.
+        top: &str,
         id: &str,
         label: String,
         sub: Option<String>,
@@ -504,6 +507,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
+        let open_key = EntryKey::new(top, id);
         let refused_path = refused.map(|f| f.path.clone());
 
         let is_refused = refused.is_some();
@@ -859,9 +863,9 @@ impl Workspace {
                     w.mobile.notify_layer(cx);
                     w.seed_title(&open_id, &open_id, window);
                     if from_drawer {
-                        w.open_from_drawer(&open_id, window, cx);
+                        w.open_from_drawer(&open_key, window, cx);
                     } else {
-                        w.open(&open_id, window, cx);
+                        w.open_entry(&open_key, window, cx);
                     }
                 }
             }));
@@ -919,7 +923,10 @@ impl Workspace {
                 }
                 TouchItem::Tree(k) => {
                     let active = rows.get(k).is_some_and(|r| {
-                        r.hidden.is_none() && !r.folder && current.as_deref() == Some(r.id.as_str())
+                        r.hidden.is_none()
+                            && !r.folder
+                            && current.as_deref() == Some(r.id.as_str())
+                            && self.is_open_row(r)
                     });
                     if active {
                         active_y = Some(row_y);
@@ -1026,6 +1033,7 @@ impl Workspace {
         let n = self.sidebar_model.quick[kind.index()].len();
         self.touch_row(
             "quick",
+            "",
             kind.title(),
             kind.title().to_string(),
             None,
@@ -1074,6 +1082,7 @@ impl Workspace {
                 .px(px(8.))
                 .child(self.touch_row(
                     "graph",
+                    "",
                     "graph",
                     "Graph".to_string(),
                     None,
@@ -1159,6 +1168,7 @@ impl Workspace {
                             crate::design::focus::touch_target_close(lead).into_any_element();
                         self.touch_row(
                             "doc",
+                            &r.top,
                             &r.id,
                             r.title.to_string(),
                             None,
@@ -1172,11 +1182,12 @@ impl Workspace {
                             cx,
                         )
                     } else {
-                        let active = current == Some(r.id.as_str());
+                        let active = current == Some(r.id.as_str()) && self.is_open_row(r);
                         let sub =
                             phone.then(|| note_meta(r, active, if active { now_notes } else { 0 }));
                         self.touch_row(
                             "doc",
+                            &r.top,
                             &r.id,
                             r.title.to_string(),
                             sub,
@@ -1200,6 +1211,7 @@ impl Workspace {
                 };
                 let row = self.touch_row(
                     "refused",
+                    &f.top,
                     &crate::tree_keys::refused_key(f),
                     f.rel.clone(),
                     refused_sub.then(|| delu_doc::not_utf8::NOT_UTF8_LABEL.to_string()),
@@ -1329,7 +1341,7 @@ impl Workspace {
             .flatten();
         self.mobile.drawer_active_ix = current.as_deref().and_then(|cur| {
             rows.iter()
-                .position(|r| r.hidden.is_none() && !r.folder && r.id == cur)
+                .position(|r| r.hidden.is_none() && !r.folder && r.id == cur && self.is_open_row(r))
                 .map(|k| layout.head() + k)
         });
         // The pinned scroller's offset is not this list's: `mobile_drawer`'s opening scroll
@@ -1956,6 +1968,7 @@ impl Workspace {
                     .px(px(8.))
                     .child(self.touch_row(
                         "new-note",
+                        "",
                         "new-note",
                         crate::settings::tr("新建笔记", "New note").to_string(),
                         None,
@@ -2449,19 +2462,19 @@ impl Workspace {
     /// cancels it: the note stays where it was and the drawer is back.
     pub(crate) fn open_from_drawer(
         &mut self,
-        id: &str,
+        key: &EntryKey,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.mobile.drawer_open_token = self.mobile.drawer_open_token.wrapping_add(1);
         let token = self.mobile.drawer_open_token;
         let this = cx.entity().downgrade();
-        let id = id.to_string();
+        let key = key.clone();
         window.on_next_frame(move |window, _| {
             window.on_next_frame(move |window, cx| {
                 let _ = this.update(cx, |w, cx| {
                     if w.mobile.drawer_open_token == token && !w.mobile.drawer {
-                        w.open(&id, window, cx);
+                        w.open_entry(&key, window, cx);
                     }
                 });
             });
@@ -2839,6 +2852,7 @@ mod touch_layout_tests {
     fn note_meta_says_the_comment_count_and_no_more() {
         let row = crate::sidebar_model::TreeRow {
             id: "n".into(),
+            top: String::new(),
             title: "N".into(),
             depth: 0,
             folder: false,
