@@ -5,13 +5,14 @@ use std::path::Path;
 
 use delu_ports::{PortError, VaultPath};
 
-use crate::atomic::TEMP_PREFIX;
+use crate::atomic::{TEMP_PREFIX, remove_leftover};
 use crate::error::port_error;
 
 /// The files under `start`, recursively and sorted.
 ///
 /// `root` is the canonical vault root, and `start_rel` is the vault path of `start` ("" for
-/// the root). The walk skips `.git` entries and temporary files left by an interrupted write.
+/// the root). The walk skips `.git` entries and temporary files, and removes those a write left
+/// behind long ago.
 /// A symbolic link is listed only if it points at a file inside `root`. Links to folders are
 /// not entered, which rules out cycles. A `start` that is missing or not a folder holds no
 /// files.
@@ -41,7 +42,11 @@ pub(crate) fn files_under(
             let Some(name) = file_name.to_str() else {
                 continue;
             };
-            if name == ".git" || name.starts_with(TEMP_PREFIX) {
+            if name == ".git" {
+                continue;
+            }
+            if name.starts_with(TEMP_PREFIX) {
+                remove_leftover(&entry.path(), name);
                 continue;
             }
             let child = if rel.is_empty() {
@@ -98,6 +103,38 @@ mod tests {
         fs::write(root.join("sub").join(".git2"), "kept").expect("write");
         fs::write(root.join("a.md"), "a").expect("write");
         assert_eq!(names(&root), ["a.md", "sub/.git2"]);
+    }
+
+    /// A quit while downloading leaves a temporary file with a note's text. The walk removes it
+    /// once it is old, and nothing else: not one being written now, not a name we do not make.
+    #[test]
+    fn removes_only_old_temporary_files_of_its_own() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = fs::canonicalize(dir.path()).expect("canonical");
+        fs::create_dir(root.join("sub")).expect("mkdir");
+        let put = |name: &str, old: bool| {
+            let file = fs::File::create(root.join("sub").join(name)).expect("create");
+            if old {
+                file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+                    .expect("age");
+            }
+        };
+        put(".delu-tmp-4231-298", true);
+        let kept = [
+            (".delu-tmp-4231-299", false),
+            (".delu-tmp-mine", true),
+            (".delu-tmp-4231-298.md", true),
+            (".delu-tmp-12", true),
+            ("4231-298.md", true),
+        ];
+        for (name, old) in kept {
+            put(name, old);
+        }
+        names(&root);
+        assert!(!root.join("sub/.delu-tmp-4231-298").exists());
+        for (name, _) in kept {
+            assert!(root.join("sub").join(name).exists(), "{name}");
+        }
     }
 
     #[test]

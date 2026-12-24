@@ -13,6 +13,7 @@
 //! * [`detect_conflict_copy`] recognises copies made by Syncthing, Dropbox or Delu itself.
 //! * [`find_conflicts`] and [`resolve_conflict`] read and clear legacy callouts; [`find_clashes`]
 //!   reads the clash pairs new merges write.
+//! * [`is_synced`]: the files of a library that travel, and so which never do.
 //! * [`classify`] picks the [`MergeStrategy`] for a path; [`conflict_copy_name`] names the
 //!   file kept beside the original; [`gitattributes`] is the text the app writes for git.
 //! * [`word_diff`] lines two texts up token by token, for history scrubbing and picking edits.
@@ -66,6 +67,7 @@ mod resolve;
 mod rotation;
 pub mod shared;
 mod strategy;
+mod synced;
 mod words;
 pub use detect::{ConflictCopy, ConflictSource, detect_conflict_copy};
 pub use diff3::merge_words;
@@ -78,6 +80,7 @@ pub use resolve::{
     resolve_conflict,
 };
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
+pub use synced::is_synced;
 pub use words::{MAX_TOKENS, WordKind, WordOp, word_diff, word_token_ranges};
 
 /// Merges two copies of `.delu/format.json`: the larger epoch wins.

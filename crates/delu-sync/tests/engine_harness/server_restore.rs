@@ -1088,7 +1088,8 @@ fn a_refused_resend_says_what_the_server_answered() {
         let mut pair = synced_pair(&h, &mut stores, &FILES);
         h.refuse_manifests(Some((status, code)));
         remove(pair.vault_a, "c.md");
-        try_round(&mut pair.a).expect_err("refused");
+        // "Slow down" is a wait from the first send, not a failed round.
+        assert_eq!(try_round(&mut pair.a).is_ok(), status == 429);
         let again = round(&mut pair.a);
         assert!(again.pending_push);
         assert_eq!(again.refusal.map(|r| r.status), Some(status));
