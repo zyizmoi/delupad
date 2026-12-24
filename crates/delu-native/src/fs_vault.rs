@@ -268,19 +268,6 @@ impl Vault for FsVault {
         self.root.to_str().map(str::to_owned)
     }
 
-    fn read_at<'a>(
-        &'a self,
-        place: &'a str,
-        path: &'a VaultPath,
-    ) -> PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
-        let read = match fs::read(Path::new(place).join(path.as_str())) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(port_error(path.as_str(), &e)),
-        };
-        Box::pin(ready(read))
-    }
-
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         Box::pin(ready(self.list_now(prefix)))
     }

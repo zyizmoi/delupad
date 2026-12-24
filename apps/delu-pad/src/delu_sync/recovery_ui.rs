@@ -329,7 +329,7 @@ impl Workspace {
         let busy = cx.global::<SyncUi>().busy;
         SheetContent {
             step: None,
-            pinned: self.dsync_stops_line(),
+            pinned: self.dsync_folder_lines(self.sync_library_root()),
             title: TITLE.into(),
             description: None,
             careful: false,

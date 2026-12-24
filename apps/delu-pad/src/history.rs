@@ -1281,14 +1281,15 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The library folder the person is in: the top-level folder of the open note.
+    /// The library folder on the screen: the open note's, else the one in front, whose page
+    /// (or empty state) is shown with no note open.
     pub(crate) fn sync_library_root(&self) -> Option<PathBuf> {
         let top = self
             .current
             .as_ref()
             .and_then(|id| self.entries.iter().find(|e| &e.id == id))
             .map(|e| e.top.clone())
-            .or_else(|| self.store.top_folders().into_iter().next().map(|r| r.0))?;
+            .or_else(|| self.store.active_top())?;
         self.store.top_path(&top)
     }
 

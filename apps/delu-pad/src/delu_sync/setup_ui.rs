@@ -566,7 +566,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .children(self.dsync_stops_line())
+                    .children(self.dsync_folder_lines(self.sync_library_root()))
                     .child(tick)
                     .into_any_element(),
             ),

@@ -3271,10 +3271,12 @@ mod restored_server {
             (app, session, key, files)
         }
 
-        /// A second folder with these notes, added and then shown the way the app does both:
-        /// it is taken into the window, and one of its notes is opened. The sync page is
-        /// left open over it.
-        fn another_folder(app: &mut App<'_>, holds: &[(String, String)]) -> std::path::PathBuf {
+        /// A second folder with these notes, added to the window the way the app does it: its
+        /// key and where it is.
+        fn add_second_folder(
+            app: &mut App<'_>,
+            holds: &[(String, String)],
+        ) -> (String, std::path::PathBuf) {
             let dir = delu_doc::test_dir::test_dir("delu-folder");
             std::fs::create_dir_all(&dir).expect("dir");
             for (name, text) in holds {
@@ -3287,6 +3289,26 @@ mod restored_server {
                 key
             });
             app.cx.run_until_parked();
+            (key, dir)
+        }
+
+        /// Checks that `dir` is the folder the window shows, and leaves the sync page open
+        /// over it.
+        fn sync_page_over(app: &mut App<'_>, dir: &std::path::Path) -> std::path::PathBuf {
+            let shown = app.ws.read_with(app.cx, |w, _| w.sync_library_root());
+            let shown = shown.expect("a folder is shown");
+            assert_eq!(
+                std::fs::canonicalize(&shown).expect("shown"),
+                std::fs::canonicalize(dir).expect("added"),
+                "the second folder is not the one open"
+            );
+            open_page(&app.ws, app.cx, "sync", false);
+            shown
+        }
+
+        /// A second folder with these notes, one of them open.
+        fn another_folder(app: &mut App<'_>, holds: &[(String, String)]) -> std::path::PathBuf {
+            let (key, dir) = add_second_folder(app, holds);
             app.ws.update_in(app.cx, |w, window, cx| {
                 // The folder's own row has its key too, and opening it shows no other note.
                 let note = w
@@ -3299,15 +3321,32 @@ mod restored_server {
                 w.open(&note, window, cx);
             });
             app.cx.run_until_parked();
-            let shown = app.ws.read_with(app.cx, |w, _| w.sync_library_root());
-            let shown = shown.expect("a folder is shown");
-            assert_eq!(
-                std::fs::canonicalize(&shown).expect("shown"),
-                std::fs::canonicalize(&dir).expect("added"),
-                "the second folder is not the one open"
-            );
-            open_page(&app.ws, app.cx, "sync", false);
-            shown
+            sync_page_over(app, &dir)
+        }
+
+        /// With a folder's page on the screen and no note open, that folder is the one that
+        /// syncs, not the first in the sidebar, and the sheet names it.
+        #[gpui::test]
+        fn use_key_with_no_note_open_ties_the_folder_on_the_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, session, key, files) = ten_synced(cx);
+            let (top, dir) = add_second_folder(&mut app, &[]);
+            app.ws.update_in(app.cx, |w, window, cx| {
+                w.open_folder(&crate::shared_store::top_row(&top), window, cx);
+            });
+            app.cx.run_until_parked();
+            assert_eq!(app.ws.read_with(app.cx, |w, _| w.current.clone()), None);
+            let folder = sync_page_over(&mut app, &dir);
+            app.press("delu-recover-open");
+            let name = folder.file_name().expect("a name").to_string_lossy();
+            let says = format!("The folder \u{201c}{name}\u{201d} will sync.");
+            let said = heard(&mut app);
+            assert!(said.contains(&says), "{said:#?}");
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+            app.cx.run_until_parked();
+            use_key(&mut app, session.vault_id, &key);
+            assert_eq!(prefs::get().delu_root, folder.to_string_lossy());
+            assert_holds_all(&folder, &files);
         }
 
         /// "Use key…" with the whole page, then "Start syncing".

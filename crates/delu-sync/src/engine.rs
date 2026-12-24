@@ -1040,32 +1040,22 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             .map_err(|_| EngineError::BadState)
     }
 
-    /// Whether `state` was last saved for this folder: the folder holds the
-    /// stamp saved with it, and is not a copy of another that still does.
+    /// Whether `state` was last saved for this folder: the folder is at the
+    /// path the record was saved at and holds the stamp saved with it. A folder
+    /// moved, renamed or copied is new to this device, so its first sync keeps
+    /// both sides.
     async fn is_this_folder(&self, state: &SyncState) -> Result<bool, EngineError> {
         let stamp = state.folder.stamp.as_bytes();
-        if stamp.is_empty() {
+        if stamp.is_empty() || state.folder.place != self.vault.place() {
             return Ok(false);
         }
-        let holds = |mark: &[u8]| mark.split(|b| *b == b'\n').any(|line| line == stamp);
         let Some(path) = self.mark_path().await? else {
             return Ok(false);
         };
         match self.vault.read(&path).await {
-            Ok(mark) if holds(&mark) => {}
-            Ok(_) | Err(PortError::NotFound(_)) => return Ok(false),
-            Err(error) => return Err(error.into()),
-        }
-        match &state.folder.place {
-            Some(then) if self.vault.place().as_ref() != Some(then) => {
-                // Moved here, or copied: a copy leaves the stamp where it
-                // was. When that cannot be told, it counts as a copy.
-                Ok(match self.vault.read_at(then, &path).await {
-                    Ok(there) => there.is_none_or(|there| !holds(&there)),
-                    Err(_) => false,
-                })
-            }
-            _ => Ok(true),
+            Ok(mark) => Ok(mark.split(|b| *b == b'\n').any(|line| line == stamp)),
+            Err(PortError::NotFound(_)) => Ok(false),
+            Err(error) => Err(error.into()),
         }
     }
 

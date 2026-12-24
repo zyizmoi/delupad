@@ -1060,7 +1060,7 @@ impl Workspace {
                 let waits = wanted && super::setup_ui::typed_password(cx).is_none();
                 Some(SheetContent {
                     step: None,
-                    pinned: None,
+                    pinned: self.dsync_folder_lines(self.sync_library_root()),
                     title: "Start over on this server?".into(),
                     description: None,
                     careful: true,
@@ -1588,20 +1588,32 @@ impl Workspace {
         self.dsync_setup_open(cx);
     }
 
-    /// What a sheet that would tie the folder open now to a synced copy says
-    /// when another folder is syncing: that one stops.
-    pub(super) fn dsync_stops_line(&self) -> Option<AnyElement> {
+    /// What a sheet that ties `folder` to a synced copy says before the press:
+    /// its name, and that another folder syncing now stops.
+    pub(super) fn dsync_folder_lines(&self, folder: Option<PathBuf>) -> Option<AnyElement> {
         let p = prefs::get();
-        let here = self.sync_library_root()?;
-        if !p.delu_enabled || p.delu_vault_id.is_empty() || p.delu_root == here.to_string_lossy() {
-            return None;
-        }
-        let name = std::path::Path::new(&p.delu_root).file_name()?;
-        let says = format!(
-            "Sync works with one folder on this device. \u{201c}{}\u{201d} stops syncing; its notes stay here.",
-            name.to_string_lossy()
-        );
-        Some(ink(says).into_any_element())
+        let folder = folder?;
+        let name = folder.file_name()?.to_string_lossy();
+        let other = (p.delu_enabled
+            && !p.delu_vault_id.is_empty()
+            && p.delu_root != folder.to_string_lossy())
+        .then(|| std::path::Path::new(&p.delu_root).file_name())
+        .flatten();
+        let stops = other.map(|other| {
+            ink(format!(
+                "Sync works with one folder on this device. \u{201c}{}\u{201d} stops syncing; its notes stay here.",
+                other.to_string_lossy()
+            ))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(ink(format!("The folder \u{201c}{name}\u{201d} will sync.")))
+                .children(stops)
+                .into_any_element(),
+        )
     }
 
     /// The server field is the one place a server address comes from. Before a
