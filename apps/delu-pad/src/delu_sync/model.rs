@@ -242,6 +242,18 @@ pub(crate) fn removed_back_sentence(back: &[&str]) -> String {
     }
 }
 
+/// What a removal or Merge and sync says when the server signed out devices
+/// besides those chosen: `others` of them. None when nobody else went.
+pub(crate) fn signed_out_too_sentence(others: usize) -> Option<String> {
+    match others {
+        0 => None,
+        1 => Some("1 other device was signed out too. Add it again if it is yours.".to_owned()),
+        _ => Some(format!(
+            "{others} other devices were signed out too. Add them again if they are yours."
+        )),
+    }
+}
+
 /// The Remove sheet's first line.
 pub(crate) fn remove_sentence(name: &str) -> String {
     format!(
@@ -340,6 +352,19 @@ mod tests {
         assert_eq!(
             removed_back_sentence(&["Pixel", "", "Studio"]),
             "Pixel, A device and Studio were removed, but this older server let them back in. Merge and sync removes them again."
+        );
+    }
+
+    #[test]
+    fn devices_signed_out_besides_the_chosen_one_are_said() {
+        assert_eq!(signed_out_too_sentence(0), None);
+        assert_eq!(
+            signed_out_too_sentence(1).as_deref(),
+            Some("1 other device was signed out too. Add it again if it is yours.")
+        );
+        assert_eq!(
+            signed_out_too_sentence(3).as_deref(),
+            Some("3 other devices were signed out too. Add them again if they are yours.")
         );
     }
 

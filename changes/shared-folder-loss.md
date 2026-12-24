@@ -1,3 +1,3 @@
 Fixed 0.2.0-beta.5
 
-**A deleted note is now always in Trash.** When a file came back under the same name, deleting it could be refused, or it left Trash at the next start if you had emptied Trash before.
+**A note made again under the same name can be deleted.** Deleting it was refused while the first one was still in Trash.

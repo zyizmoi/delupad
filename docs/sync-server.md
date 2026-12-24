@@ -227,6 +227,8 @@ The server does not start if the folder cannot be written, another server is usi
 
 If the disk fills up, the server refuses new changes and keeps nothing half written. The app says "Your sync server is full. Your changes are saved on this device and will sync when there is room." Free some space. The app tries again on its own, or press **Sync now**.
 
+The server sets no room aside: when its disk is full, sync stops saving, deletes and device removals included, until you free space.
+
 If a device says syncing stopped because the server sent a change that can't be traced to one of your devices, or a key that Delupad could not check, and **Sync now** does not clear it, the copy on the server holds something none of your devices made. Removing a device still works while syncing is stopped, but does not clear the stop. You can restore the server from a backup, or press **Start over…** beside **Sync now**.
 
 ## Start over

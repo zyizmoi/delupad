@@ -19,15 +19,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use delu_crypt::{
-    BlobId, RecoveryKey, VaultId, b64_encode, canonical_request, device_fingerprint_text,
-    nonce_text, sign_request,
-};
+use delu_crypt::{BlobId, RecoveryKey, VaultId, b64_encode};
 #[cfg(not(target_family = "wasm"))]
 use delu_native::{FsVault, OsRandomSource, SystemClock};
 use delu_ports::{
-    Clock, HttpClient, HttpMethod, HttpRequest, Meta, PortError, PortFuture, RandomSource,
-    SecretStore, SyncStateStore, Vault, VaultPath,
+    Clock, HttpClient, HttpMethod, HttpRequest, Meta, PortError, PortFuture, SecretStore,
+    SyncStateStore, Vault, VaultPath,
 };
 use delu_sync::client::{
     Client, ClientConfig, DeviceIdentity, PreparedVault, RemovedDevice, VaultSession,
@@ -1221,6 +1218,14 @@ pub(crate) enum DeluFailure {
     UnknownDevice,
     /// The server has no room left (507). The change waits on this device.
     ServerFull,
+    /// The server's host takes no more requests until midnight UTC (the
+    /// free plan's allowance for the day is used up).
+    DailyLimit,
+    /// The server's host stopped a request that ran over one of its limits.
+    ServerLimit,
+    /// The server is from before this app (§7.5). The notes wait on this
+    /// device until the server is updated.
+    OldServer,
     /// The server sent a key that no device this one trusts signed. Syncing
     /// stays stopped until the person has seen to the server.
     UncheckedKey,
@@ -1265,6 +1270,7 @@ impl DeluFailure {
             | Self::VaultDeleting
             | Self::MassDeletePaused(_)
             | Self::ServerFull
+            | Self::OldServer
             | Self::ClockSkew
             | Self::DamagedState
             | Self::KeyLost
@@ -1280,6 +1286,8 @@ impl DeluFailure {
             | Self::Expired
             | Self::AlreadyActive
             | Self::RateLimited { .. }
+            | Self::DailyLimit
+            | Self::ServerLimit
             | Self::Unreachable
             | Self::Other(_) => false,
         }
@@ -1338,6 +1346,15 @@ impl DeluFailure {
                 "Your sync server is full. Your changes are saved on this device and will sync when there is room."
                     .to_owned()
             }
+            Self::DailyLimit => {
+                "Your sync server has used up Cloudflare's free limit for today. Your changes are saved on this device and will sync after midnight UTC."
+                    .to_owned()
+            }
+            Self::ServerLimit => {
+                "Your sync server ran over a Cloudflare limit. Your changes are saved on this device, and Delupad will try again."
+                    .to_owned()
+            }
+            Self::OldServer => delu_sync::client::ClientError::OldServer.to_string(),
             Self::UncheckedKey => {
                 "This server sent a key that Delupad could not check, so syncing stopped. Your notes are unchanged. Check the server address, or ask whoever runs the server."
                     .to_owned()
@@ -1417,11 +1434,17 @@ pub(crate) fn failure_of_client(
             "vault_not_found" => DeluFailure::VaultGone,
             "vault_deleting" => DeluFailure::VaultDeleting,
             "invalid_state" => DeluFailure::AlreadyActive,
+            "too_many_devices" => DeluFailure::Other(format!(
+                "This library already has {} devices, the most it can have. Remove one to add another.",
+                delu_crypt::MAX_DEVICES
+            )),
             "clock_skew" => DeluFailure::ClockSkew,
             "rate_limited" => DeluFailure::RateLimited {
                 retry_after_secs: *retry_after_secs,
             },
             "storage_full" => DeluFailure::Other("Your sync server is full.".into()),
+            "daily_limit" => DeluFailure::DailyLimit,
+            "server_limit" => DeluFailure::ServerLimit,
             _ => DeluFailure::Other(format!(
                 "Your sync server refused the request ({code}). Your notes are unchanged. Try again later, or ask whoever runs the server."
             )),
@@ -1430,6 +1453,7 @@ pub(crate) fn failure_of_client(
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
         ClientError::UnfamiliarSigner => DeluFailure::NewSigner,
+        ClientError::OldServer => DeluFailure::OldServer,
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -1468,10 +1492,6 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         EngineError::Rollback => DeluFailure::ServerWentBack,
         EngineError::NotListed => DeluFailure::Other("Sync once, then remove the device.".into()),
         EngineError::RecoveryKeyDiffers { .. } => DeluFailure::Other(error.to_string()),
-        EngineError::UnnamedDevices => DeluFailure::Other(
-            "Another device turned up. Check the names here, then press Remove device again."
-                .into(),
-        ),
         EngineError::MassDeletePaused { deletes, .. } => DeluFailure::MassDeletePaused(*deletes),
         EngineError::RootRefused => DeluFailure::RootRefused,
         EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))
@@ -1508,7 +1528,8 @@ pub(crate) fn failure_of_refusal(refusal: Option<&delu_sync::engine::Refusal>) -
 /// failure count. Terminal kinds (`Revoked`, `VaultGone`, `AlreadyActive`)
 /// never re-arm. A 429 holds the count (the round made journal progress
 /// before the server said slow down) and retries at `Retry-After`, capped
-/// at 60 s (default 60 s when the server sent none). Everything else backs
+/// at 60 s (default 60 s when the server sent none). A daily limit holds the
+/// count too and waits for midnight UTC. Everything else backs
 /// off exponentially from 120 s: in front it stays at 2 minutes, so a server
 /// that is back is found soon; `away` it grows to 30 minutes. Zed's
 /// reconnect doubles to a fixed cap the same way (`zed:crates/client/src/client.rs`,
@@ -1544,6 +1565,13 @@ pub(crate) fn retry_edit_at(
                 Some((now_ms + wait_ms).saturating_sub(IDLE_MS)),
                 failures_before,
             )
+        }
+        // The host takes nothing more until midnight UTC, which is what a
+        // server's Retry-After says too. Coming back to the app still tries.
+        DeluFailure::DailyLimit => {
+            const DAY_MS: u64 = 86_400_000;
+            let midnight = (now_ms / DAY_MS + 1) * DAY_MS;
+            (Some(midnight.saturating_sub(IDLE_MS)), failures_before)
         }
         _ => {
             let failures = failures_before.saturating_add(1);
@@ -1828,7 +1856,8 @@ pub(crate) enum EngineCall {
     Remove(Vec<RemovedDevice>),
 }
 
-/// Runs `call` and returns the devices it lists (none for the other calls).
+/// Runs `call` and returns the devices it lists, or for `Merge` and `Remove`
+/// those the server signed out. A list by fingerprint, with no names.
 pub(crate) async fn engine_call(
     ports: &Ports,
     secrets: &(dyn SecretStore + Send + Sync),
@@ -1870,74 +1899,59 @@ pub(crate) async fn engine_call(
         session,
         false,
     );
-    match call {
-        EngineCall::Merge => engine.merge_with_server().await.map(|()| Vec::new()),
-        EngineCall::ReturnedDevices => engine.returned_devices().await,
-        EngineCall::Unlisted(gone) => Ok(engine
-            .unlisted_devices(&gone)
-            .await?
-            .into_iter()
-            .map(|fingerprint| RemovedDevice {
-                fingerprint,
-                name: String::new(),
-            })
-            .collect()),
-        EngineCall::Remove(gone) => engine.remove_devices(&gone).await.map(|()| Vec::new()),
-    }
+    let fingerprints = match call {
+        EngineCall::ReturnedDevices => return engine.returned_devices().await,
+        EngineCall::Merge => engine.merge_with_server().await?,
+        EngineCall::Unlisted(gone) => engine.unlisted_devices(&gone).await?,
+        EngineCall::Remove(gone) => engine.remove_devices(&gone).await?,
+    };
+    Ok(fingerprints
+        .into_iter()
+        .map(|fingerprint| RemovedDevice {
+            fingerprint,
+            name: String::new(),
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------------------
-// Signed vault calls the client ceremonies do not expose (devices, delete)
+// The vault calls outside a ceremony (devices, delete)
 // ---------------------------------------------------------------------------
 
-async fn signed_call(
-    ports: &Ports,
-    config: &ClientConfig,
-    identity: &DeviceIdentity,
-    method: HttpMethod,
-    path: &str,
-    body: &[u8],
-) -> Result<(u16, Vec<u8>), DeluFailure> {
-    let origin = config.server_origin.trim_end_matches('/');
-    let mut rng = platform_random();
-    let mut nonce = [0u8; 16];
-    rng.fill(&mut nonce).map_err(|_| DeluFailure::Unreachable)?;
-    let now_ms = ports.clock.now_ms();
-    let fingerprint = device_fingerprint_text(&identity.ed_pub());
-    let method_name = match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Delete => "DELETE",
-        _ => "PUT",
-    };
-    let canonical = canonical_request(
-        method_name,
-        origin,
-        path,
-        body,
-        now_ms,
-        &nonce,
-        &fingerprint,
-    )
-    .map_err(|_| DeluFailure::Other("that request could not be signed".into()))?;
-    let signature = sign_request(&identity.signing, &canonical);
-    let request = HttpRequest::new(method, format!("{origin}{path}"))
-        .body(body.to_vec())
-        .header("X-Delu-Device", fingerprint)
-        .header("X-Delu-Timestamp", now_ms.to_string())
-        .header("X-Delu-Nonce", nonce_text(&nonce))
-        .header("X-Delu-Signature", b64_encode(&signature));
-    let response = ports
-        .http
-        .send(request)
-        .await
-        .map_err(|_| DeluFailure::Unreachable)?;
-    Ok((response.status, response.body))
+/// A refused devices, delete or cancel call. A 401 or 403 with no sentence of
+/// its own is a device the server no longer lets in.
+fn failure_of_vault_call(error: delu_sync::client::ClientError) -> DeluFailure {
+    use delu_sync::client::ClientError;
+    match &error {
+        ClientError::Rejected {
+            status: 401 | 403,
+            code,
+            ..
+        } if !matches!(code.as_str(), "clock_skew" | "creation_closed") => DeluFailure::Revoked,
+        _ => failure_of_client(&error, false),
+    }
 }
 
 fn server_code(body: &[u8]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     value["error"]["code"].as_str().map(ToOwned::to_owned)
+}
+
+/// Runs one of the client's vault calls. None of them reads a stored key: the
+/// identity is handed in.
+macro_rules! vault_call {
+    ($ports:ident, $config:ident, |$client:ident| $call:expr) => {{
+        let secrets = delu_ports::MemorySecretStore::new();
+        let mut rng = platform_random();
+        let mut $client = Client::try_new(
+            $ports.http.as_ref(),
+            &secrets,
+            &$ports.clock,
+            $config.clone(),
+            &mut rng,
+        )?;
+        $call.await.map_err(failure_of_vault_call)
+    }};
 }
 
 /// One enrolled device as the server lists it (mockup section 4).
@@ -2008,46 +2022,17 @@ pub(crate) async fn list_devices(
     config: &ClientConfig,
     vault_id: VaultId,
 ) -> Result<Vec<ServerDevice>, DeluFailure> {
-    let path = format!("/v1/vaults/{vault_id}/devices");
-    let (status, body) = signed_call(ports, config, identity, HttpMethod::Get, &path, b"").await?;
-    if !(200..300).contains(&status) {
-        return Err(failure_for_status(status, &body));
-    }
-    let value: serde_json::Value = serde_json::from_slice(&body)
-        .map_err(|_| DeluFailure::Other("unexpected server response".into()))?;
-    let mut devices = Vec::new();
-    if let Some(rows) = value["devices"].as_array() {
-        for row in rows {
-            let fingerprint = row["fingerprint"].as_str().unwrap_or_default().to_owned();
-            let name = row["name"].as_str().unwrap_or_default().to_owned();
-            if !fingerprint.is_empty() {
-                devices.push(ServerDevice {
-                    fingerprint,
-                    name,
-                    added_ms: None,
-                    is_own: false,
-                });
-            }
-        }
-    }
-    Ok(devices)
-}
-
-fn failure_for_status(status: u16, body: &[u8]) -> DeluFailure {
-    match server_code(body).as_deref() {
-        Some("revoked") => DeluFailure::Revoked,
-        Some("gone") => DeluFailure::Expired,
-        Some("vault_not_found") => DeluFailure::VaultGone,
-        Some("vault_deleting") => DeluFailure::VaultDeleting,
-        Some("invalid_state") => DeluFailure::AlreadyActive,
-        Some("clock_skew") => DeluFailure::ClockSkew,
-        Some("creation_closed") => DeluFailure::Gated,
-        Some("rate_limited") => DeluFailure::RateLimited {
-            retry_after_secs: None,
-        },
-        _ if status == 401 || status == 403 => DeluFailure::Revoked,
-        _ => DeluFailure::Other(format!("The server refused ({status}).")),
-    }
+    let listed = vault_call!(ports, config, |client| client
+        .list_devices(identity, vault_id))?;
+    Ok(listed
+        .into_iter()
+        .map(|device| ServerDevice {
+            fingerprint: device.fingerprint,
+            name: device.name,
+            added_ms: None,
+            is_own: false,
+        })
+        .collect())
 }
 
 /// Soft-deletes the vault on the server (7-day purge grace, section 7.5).
@@ -2057,14 +2042,8 @@ pub(crate) async fn delete_vault(
     config: &ClientConfig,
     vault_id: VaultId,
 ) -> Result<(), DeluFailure> {
-    let path = format!("/v1/vaults/{vault_id}");
-    let (status, body) =
-        signed_call(ports, config, identity, HttpMethod::Delete, &path, b"").await?;
-    if (200..300).contains(&status) {
-        Ok(())
-    } else {
-        Err(failure_for_status(status, &body))
-    }
+    vault_call!(ports, config, |client| client
+        .delete_vault(identity, vault_id))
 }
 
 /// Cancels a soft-delete within its grace.
@@ -2074,14 +2053,8 @@ pub(crate) async fn cancel_delete(
     config: &ClientConfig,
     vault_id: VaultId,
 ) -> Result<(), DeluFailure> {
-    let path = format!("/v1/vaults/{vault_id}/cancel-delete");
-    let (status, body) =
-        signed_call(ports, config, identity, HttpMethod::Post, &path, b"{}").await?;
-    if (200..300).contains(&status) {
-        Ok(())
-    } else {
-        Err(failure_for_status(status, &body))
-    }
+    vault_call!(ports, config, |client| client
+        .cancel_delete(identity, vault_id))
 }
 
 /// How "Start over"'s last step ended.
@@ -2265,6 +2238,104 @@ pub(crate) fn format_fingerprint(bytes: &[u8; 16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a person sees for every error a round or a removal can end with.
+    /// `EngineError` is non-exhaustive, so the compiler cannot ask for an arm
+    /// in `failure_of_engine`: an arm that is lost fails here.
+    #[test]
+    fn every_engine_error_says_what_the_person_sees() {
+        use delu_sync::client::ClientError;
+        use delu_sync::engine::EngineError;
+        use delu_sync::graph::GraphError;
+        use delu_sync::manifest::ManifestError;
+        use delu_sync::planner::PlannerError;
+
+        let refused = |status, code: &str| {
+            EngineError::Client(ClientError::Rejected {
+                status,
+                code: code.into(),
+                retry_after_secs: None,
+            })
+        };
+        let other = |sentence: &str| DeluFailure::Other(sentence.to_owned());
+        let unreadable = || other(UNREADABLE);
+        let cases = [
+            (refused(507, "storage_full"), DeluFailure::ServerFull),
+            (refused(401, "bad_signature"), DeluFailure::UnknownDevice),
+            (
+                EngineError::Client(ClientError::OldServer),
+                DeluFailure::OldServer,
+            ),
+            (
+                EngineError::Port(PortError::Io("down".into())),
+                DeluFailure::Unreachable,
+            ),
+            (
+                EngineError::Manifest(ManifestError::UnknownVersion(9)),
+                DeluFailure::UpdateNeeded,
+            ),
+            (EngineError::Manifest(ManifestError::Json), unreadable()),
+            (
+                EngineError::Crypto(delu_crypt::Error::UnknownVersion(9)),
+                DeluFailure::UpdateNeeded,
+            ),
+            (
+                EngineError::Crypto(delu_crypt::Error::Authentication),
+                unreadable(),
+            ),
+            (EngineError::Graph(GraphError::Cycle), unreadable()),
+            (
+                EngineError::Planner(PlannerError::Annotation(delu_sync::Error::InvalidPiece(
+                    "piece".into(),
+                ))),
+                unreadable(),
+            ),
+            (EngineError::Rollback, DeluFailure::ServerWentBack),
+            (
+                EngineError::NotListed,
+                other("Sync once, then remove the device."),
+            ),
+            (
+                EngineError::RecoveryKeyDiffers {
+                    added_by: "Pixel".into(),
+                },
+                other(
+                    &EngineError::RecoveryKeyDiffers {
+                        added_by: "Pixel".into(),
+                    }
+                    .to_string(),
+                ),
+            ),
+            (
+                EngineError::UpdateNeeded,
+                other("Update Delupad, then remove the device."),
+            ),
+            (EngineError::RootRefused, DeluFailure::RootRefused),
+            (
+                EngineError::MissingContent {
+                    path: "a.md".into(),
+                },
+                unreadable(),
+            ),
+            (
+                EngineError::BlobHashMismatch {
+                    path: "a.md".into(),
+                },
+                unreadable(),
+            ),
+            (EngineError::BadState, DeluFailure::DamagedState),
+            (
+                EngineError::MassDeletePaused {
+                    deletes: 3,
+                    base: 4,
+                },
+                DeluFailure::MassDeletePaused(3),
+            ),
+        ];
+        for (error, seen) in cases {
+            assert_eq!(failure_of_engine(&error), seen, "{error:?}");
+        }
+    }
 
     proptest::proptest! {
         /// The line another device copies reads back as it was written, with
@@ -2842,21 +2913,29 @@ mod tests {
     /// generic refusal (the substring check it replaces never matched).
     #[test]
     fn vault_not_found_and_invalid_state_are_typed() {
-        use super::failure_for_status;
-        let body = |code: &str| format!("{{\"error\":{{\"code\":\"{code}\",\"message\":\"x\"}}}}");
+        let refused = |status, code: &str| {
+            super::failure_of_vault_call(delu_sync::client::ClientError::Rejected {
+                status,
+                code: code.into(),
+                retry_after_secs: None,
+            })
+        };
         assert_eq!(
-            failure_for_status(404, body("vault_not_found").as_bytes()),
+            refused(404, "vault_not_found"),
             super::DeluFailure::VaultGone
         );
         assert_eq!(
-            failure_for_status(409, body("invalid_state").as_bytes()),
+            refused(409, "invalid_state"),
             super::DeluFailure::AlreadyActive
         );
+        assert_eq!(refused(401, "unauthorized"), super::DeluFailure::Revoked);
+        assert_eq!(refused(401, "clock_skew"), super::DeluFailure::ClockSkew);
         assert_eq!(
-            failure_for_status(429, body("rate_limited").as_bytes()),
-            super::DeluFailure::RateLimited {
-                retry_after_secs: None
-            }
+            refused(409, "too_many_devices"),
+            super::DeluFailure::Other(
+                "This library already has 32 devices, the most it can have. Remove one to add another."
+                    .into()
+            )
         );
         let rejected = delu_sync::client::ClientError::Rejected {
             status: 429,
@@ -2878,6 +2957,21 @@ mod tests {
             super::failure_of_client(&gone, false),
             super::DeluFailure::VaultGone
         );
+    }
+
+    /// A day's allowance comes back at midnight UTC, in front or away.
+    #[test]
+    fn a_daily_limit_waits_for_midnight_utc() {
+        use super::{DeluFailure, retry_edit_at};
+        let midnight = 20_000 * 86_400_000u64;
+        for (now, away) in [(midnight - 7_200_000, false), (midnight - 30_000, true)] {
+            let (at, failures) = retry_edit_at(&DeluFailure::DailyLimit, 2, now, away);
+            assert_eq!(at.map(|at| at + 120_000), Some(midnight));
+            assert_eq!(failures, 2);
+        }
+        // Reached at midnight itself, the next one.
+        let (at, _) = retry_edit_at(&DeluFailure::DailyLimit, 0, midnight, false);
+        assert_eq!(at.map(|at| at + 120_000), Some(midnight + 86_400_000));
     }
 
     /// Rate-limit advice: 429 holds the backoff counter and retries at
@@ -3664,6 +3758,57 @@ mod flow_tests {
         );
     }
 
+    /// A 200 that names no server version is no delete, list or cancel.
+    #[test]
+    fn delete_list_and_cancel_refuse_an_answer_without_a_version() {
+        struct Bare(&'static str);
+        impl HttpClient for Bare {
+            fn send(
+                &self,
+                _: HttpRequest,
+            ) -> PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>>
+            {
+                let body = self.0.as_bytes().to_vec();
+                Box::pin(async move {
+                    Ok(delu_ports::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body,
+                    })
+                })
+            }
+        }
+        let identity = DeviceIdentity::generate(&mut XorShift(5)).expect("identity");
+        let vault = VaultId::from_bytes([1; 16]);
+        let config = ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "alpha".into(),
+            creation_secret: None,
+        };
+        for page in [r#"{"devices":[]}"#, "<html>Sign in</html>"] {
+            let ports = super::Ports {
+                http: Arc::new(Bare(page)),
+                clock: super::PlatformClock::default(),
+            };
+            let refused = |result: Result<(), DeluFailure>| {
+                assert!(
+                    matches!(result, Err(DeluFailure::OldServer | DeluFailure::Other(_))),
+                    "{page}: {result:?}"
+                );
+            };
+            refused(futures::executor::block_on(super::delete_vault(
+                &ports, &identity, &config, vault,
+            )));
+            refused(futures::executor::block_on(super::cancel_delete(
+                &ports, &identity, &config, vault,
+            )));
+            refused(
+                futures::executor::block_on(super::list_devices(&ports, &identity, &config, vault))
+                    .map(drop),
+            );
+        }
+    }
+
     /// The other two stops of a restored or full server have their own words.
     #[test]
     fn an_unknown_device_and_a_full_server_say_so() {
@@ -3684,6 +3829,16 @@ mod flow_tests {
             )
         );
         assert_eq!(refused(507, "storage_full"), DeluFailure::ServerFull);
+        // Cloudflare's own limits, from the server or from its edge's pages:
+        // each passes by itself and has its own sentence.
+        for (status, code, why) in [
+            (429, "daily_limit", DeluFailure::DailyLimit),
+            (503, "server_limit", DeluFailure::ServerLimit),
+        ] {
+            assert_eq!(refused(status, code), why);
+            assert!(!why.needs_you(), "{why:?}");
+            assert!(!why.sentence("h").contains(code), "{why:?}");
+        }
         assert!(
             !DeluFailure::ServerFull
                 .sentence("h")
@@ -3696,6 +3851,12 @@ mod flow_tests {
                 .0
                 .is_some()
         );
+        // A server from before this app stays until somebody updates it, and
+        // the rounds go on trying, so an update is found.
+        let old = super::failure_of_client(&delu_sync::client::ClientError::OldServer, false);
+        assert_eq!(old, DeluFailure::OldServer);
+        assert!(old.needs_you());
+        assert!(super::retry_edit_at(&old, 0, now, true).0.is_some());
         let crypto = |error| {
             failure_of_engine(&delu_sync::engine::EngineError::Client(
                 delu_sync::client::ClientError::Crypto(error),
@@ -4564,6 +4725,13 @@ mod flow_tests {
         )
         .expect("load")
         .expect("session");
+        let refused = |status, body: &[u8]| {
+            super::failure_of_vault_call(delu_sync::client::ClientError::Rejected {
+                status,
+                code: delu_sync::client::refusal_code(status, body).expect("a refusal"),
+                retry_after_secs: None,
+            })
+        };
         // Cancel on a live vault: invalid_state, typed.
         let (status, body) = signed_call(
             &h,
@@ -4574,10 +4742,7 @@ mod flow_tests {
             b"{}",
         );
         assert_eq!(status, 409);
-        assert_eq!(
-            super::failure_for_status(status, &body),
-            super::DeluFailure::AlreadyActive
-        );
+        assert_eq!(refused(status, &body), super::DeluFailure::AlreadyActive);
         // Delete, purge past the grace, then cancel: vault_not_found, typed.
         assert_eq!(
             signed_delete(
@@ -4601,10 +4766,7 @@ mod flow_tests {
             b"{}",
         );
         assert_eq!(status, 404);
-        assert_eq!(
-            super::failure_for_status(status, &body),
-            super::DeluFailure::VaultGone
-        );
+        assert_eq!(refused(status, &body), super::DeluFailure::VaultGone);
     }
 
     /// Rate-limit advice: a 300-note first sync converges under a synthetic

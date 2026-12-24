@@ -86,14 +86,15 @@ impl World {
                     .expect("removed");
             }
         }
-        for (epoch, record) in real.key_records(&vault, shown.epoch(&vault)) {
+        for (epoch, record) in real.key_records(&vault, shown.epoch(&vault), usize::MAX) {
             shown.add_key_record(&vault, epoch, record).expect("record");
         }
         for row in real.changes(&vault, 0, 10_000).0 {
             if shown.get_blob(&vault, &row.blob_id).is_none() {
                 let bytes = real.get_blob(&vault, &row.blob_id).expect("stored");
+                let sender = signer(&vault, row.blob_id, &bytes);
                 shown.put_blob(&vault, row.blob_id, bytes, row.kind);
-                shown.commit_blob(&vault, &row.blob_id);
+                shown.commit_blob(&vault, &row.blob_id, &sender);
             }
         }
         server.store = shown;
@@ -175,8 +176,16 @@ impl World {
 pub(super) fn inject_into(store: &mut MemoryStore, vault: VaultId, rows: &Rows) {
     for (blob, kind, bytes) in rows {
         store.put_blob(&vault, *blob, bytes.clone(), *kind);
-        store.commit_blob(&vault, blob);
+        store.commit_blob(&vault, blob, &signer(&vault, *blob, bytes));
     }
+}
+
+/// The device a server would have taken a change from: the one that signed it.
+/// Unsigned blobs are not manifests, whose sender nothing asks for.
+fn signer(vault: &VaultId, blob: BlobId, bytes: &[u8]) -> [u8; 16] {
+    delu_crypt::verify_change(bytes, *vault, blob).map_or([0; 16], |change| {
+        delu_crypt::device_fingerprint(&change.signer)
+    })
 }
 
 #[test]
@@ -399,9 +408,10 @@ fn a_change_no_signature_holds_for_is_left_out() {
 fn a_change_that_lands_while_the_removal_is_made_still_counts() {
     let mut w = World::new(3);
     let fork = w.h.backup();
+    // From a device that stays.
     let rows = w.pass_on(&fork, |w| {
-        w.write(1, "just.md", "sent in time\n");
-        w.round(1).expect("sends");
+        w.write(2, "just.md", "sent in time\n");
+        w.round(2).expect("sends");
     });
     let vault = w.vault_id;
     w.before_removal(move |store| inject_into(store, vault, &rows));
@@ -430,7 +440,7 @@ fn a_removal_that_meets_another_is_made_after_it() {
 }
 
 #[test]
-fn a_device_added_while_the_removal_is_made_is_not_left_without_the_key() {
+fn a_device_added_while_the_removal_is_made_goes_with_it() {
     let mut w = World::new(3);
     let phone = w.fingerprint(1);
     let before = w.h.backup();
@@ -455,11 +465,15 @@ fn a_device_added_while_the_removal_is_made_is_not_left_without_the_key() {
     let removal = w.with(0, |e| {
         futures::executor::block_on(e.remove_devices(&[gone]))
     });
-    assert!(
-        matches!(removal, Err(EngineError::UnnamedDevices)),
-        "{removal:?}"
-    );
-    assert_eq!(w.server_epoch(), 1, "nothing was removed");
+    // The one nobody named is reported with the one chosen.
+    let added = w.session(new).identity.fingerprint();
+    let mut went = removal.expect("removed");
+    went.sort();
+    let mut both = [w.fingerprint(1), w.fingerprint(new)];
+    both.sort();
+    assert_eq!(went, both);
+    assert_eq!(w.server_epoch(), 2);
+    assert!(!w.enrolled(added), "signed out too");
 }
 
 #[test]

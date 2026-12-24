@@ -58,6 +58,7 @@ tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 bytes = "1"
 tempfile.workspace = true
+proptest.workspace = true
 rusqlite = { version = "0.43", features = ["bundled"] }
 futures.workspace = true
 
