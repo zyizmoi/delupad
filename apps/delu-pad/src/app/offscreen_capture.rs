@@ -866,7 +866,7 @@ fn note_page_offscreen() {
 /// sign and sign-library (the "Not syncing" sign on a note, and on a phone's
 /// library), server,
 /// server-password, sends, recovery (the three steps of set-up),
-/// add, approve, join, join-waiting, join-done, consent-join, recover,
+/// add, add-by-hand, add-wrong-digits, approve, join, join-pasted, join-by-hand, join-waiting, join-done, consent-join, recover,
 /// recover-working, recover-done, consent-recover, remove, delete, start-over; general and
 /// delu-ai, the page's neighbours; a `gated-` before a page draws it as a release does, with
 /// sync off),
@@ -961,7 +961,11 @@ fn dsync_offscreen() {
         .unwrap_or_else(|| lib.to_string_lossy().into_owned());
     // The page while off, and the steps of set-up drawn over it: no vault yet.
     let setting_up = matches!(screen.as_str(), "server-password" | "sends" | "recovery");
-    let unbound = setting_up || matches!(screen.as_str(), "off" | "server");
+    let unbound = setting_up
+        || matches!(
+            screen.as_str(),
+            "off" | "server" | "join" | "join-pasted" | "join-by-hand"
+        );
     let on = !unbound && screen != "vault-gone";
     // What waits for the person, as a round would have saved it.
     let stop = {
@@ -1094,11 +1098,15 @@ fn dsync_offscreen() {
         "sends" => Some(19),
         "recovery" => Some(1),
         "add" => Some(3),
+        "add-by-hand" => Some(20),
+        "add-wrong-digits" => Some(21),
         "approve" => Some(4),
         _ => None,
     };
     let which = which.or(match screen.as_str() {
         "join" => Some(5),
+        "join-pasted" => Some(22),
+        "join-by-hand" => Some(6),
         "join-waiting" => Some(7),
         "join-done" => Some(8),
         "consent-join" => Some(14),

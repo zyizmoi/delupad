@@ -43,6 +43,9 @@ pub(super) struct SheetContent {
     /// out and the sheet is announced as an alert.
     pub(super) careful: bool,
     pub(super) body: Vec<AnyElement>,
+    /// What the action waits on: kept with the buttons, so a sheet that
+    /// scrolls never shows a grey button and hides why.
+    pub(super) pinned: Option<AnyElement>,
     pub(super) action: Option<Button>,
 }
 
@@ -106,6 +109,7 @@ pub(super) fn frame(
         description,
         careful,
         body,
+        pinned,
         action,
     } = content;
     let button_size = if phone {
@@ -128,23 +132,15 @@ pub(super) fn frame(
     }
     let mut buttons = vec![out];
     buttons.extend(action.map(|action| action.sized(button_size)));
-    let foot = div()
-        .debug_selector(|| "sync-sheet-foot".into())
-        .flex_none()
+    let buttons = div()
         .flex()
         .gap(px(8.))
-        .px(px(side))
         .map(|d| {
             if phone {
                 // The action is drawn on top; the keyboard still meets the way out first.
-                let foot = if keyboard > 0. {
-                    insets::GAP
-                } else {
-                    insets::foot(20.)
-                };
-                d.flex_col_reverse().pt(px(10.)).pb(px(foot))
+                d.flex_col_reverse()
             } else {
-                d.flex_wrap().justify_end().pt(px(12.)).pb(px(24.))
+                d.flex_wrap().justify_end()
             }
         })
         .children(
@@ -152,6 +148,27 @@ pub(super) fn frame(
                 .into_iter()
                 .map(|button| button.when(phone, |b| b.w_full().min_w_0().overflow_hidden())),
         );
+    let foot = div()
+        .debug_selector(|| "sync-sheet-foot".into())
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(side))
+        .map(|d| {
+            if phone {
+                let foot = if keyboard > 0. {
+                    insets::GAP
+                } else {
+                    insets::foot(20.)
+                };
+                d.pt(px(10.)).pb(px(foot))
+            } else {
+                d.pt(px(12.)).pb(px(24.))
+            }
+        })
+        .children(pinned)
+        .child(buttons);
 
     let title_el = div()
         .text_size(px(if phone { 19. } else { 18. }))

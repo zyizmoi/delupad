@@ -34,7 +34,7 @@ const ASKS_PASSWORD: [&str; 3] = [
 pub(super) const WRONG_PASSWORD: &str = "That is not this server\u{2019}s setup password.";
 const NO_SERVER: &str =
     "Nothing answers at that address. Check it, and that the server is running.";
-const NOT_HTTPS: &str = "The address must start with https://.";
+pub(super) const NOT_HTTPS: &str = "The address must start with https://.";
 
 /// A box's label.
 pub(super) fn box_label(text: &'static str) -> Div {
@@ -144,12 +144,12 @@ pub(super) fn in_fours(id: &str) -> String {
     out
 }
 
-fn compact() -> bool {
+pub(super) fn compact() -> bool {
     metrics::current() == Layout::Compact
 }
 
 /// One term and what it says: beside it on a desktop, under it on a phone.
-fn pair(term: &'static str, width: f32, value: Div) -> Div {
+pub(super) fn pair(term: &'static str, width: f32, value: Div) -> Div {
     let term = div().flex_none().font_weight(FontWeight(600.)).child(term);
     div().w_full().flex().map(|d| {
         if compact() {
@@ -221,6 +221,11 @@ impl Workspace {
         ui.checking = false;
         ui.delu_error = None;
         ui.consent_return = 0;
+        let address = ui.delu_server_own.clone();
+        address.update(cx, |f, cx| {
+            f.name = Some("Address".into());
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -383,6 +388,7 @@ impl Workspace {
         let ready = !address.is_empty() && (!wanted || typed_password(cx).is_some());
         SheetContent {
             step: Some("1 of 3"),
+            pinned: None,
             title: "Where is your server?".into(),
             description: None,
             careful: false,
@@ -427,6 +433,7 @@ impl Workspace {
         body.extend(error.map(|why| alert(why.into(), None).into_any_element()));
         SheetContent {
             step: Some("2 of 3"),
+            pinned: None,
             title: format!("What {} gets", prefs::get().delu_host()).into(),
             description: None,
             careful: false,
@@ -519,7 +526,6 @@ impl Workspace {
             well.into_any_element(),
             keep.into_any_element(),
             dim("Anyone who has all three can read your notes.").into_any_element(),
-            tick.into_any_element(),
         ];
         if replacing {
             body.push(
@@ -530,6 +536,7 @@ impl Workspace {
         body.extend(error.map(|why| alert(why.into(), None).into_any_element()));
         SheetContent {
             step: (!replacing).then_some("3 of 3"),
+            pinned: Some(tick.into_any_element()),
             title: "Keep your recovery key".into(),
             description: None,
             // Start over's Finish deletes the old copy.

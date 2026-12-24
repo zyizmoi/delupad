@@ -1267,12 +1267,10 @@ impl DeluFailure {
                 "That recovery key doesn't open this copy. Check the key belongs to this vault, then try again. Nothing was changed.".to_owned()
             }
             Self::WrongCode => {
-                "That code doesn't work. Check it, or make a new one on the other device."
-                    .to_owned()
+                "Those digits don\u{2019}t match. Check them on the other device.".to_owned()
             }
             Self::Expired => {
-                "That code has expired. Make a new one on the other device, then try again."
-                    .to_owned()
+                "That invite has run out. Press Add on the other device again.".to_owned()
             }
             Self::Revoked => format!(
                 "This device was removed from Delu Sync on {host}. It can no longer sync. Files already on this device are unchanged."
@@ -2122,21 +2120,58 @@ pub(crate) fn approver_head(session: &VaultSession) -> Option<BlobId> {
     session.head_manifest_id
 }
 
-/// Parses a typed vault id (Crockford text, dashes and case tolerated by the
-/// id parser).
+/// An ID as it was typed, without the spaces and hyphens it is read in.
+fn bare_id(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
+}
+
+/// Parses a typed vault id (Crockford text in either case; spaces and hyphens
+/// are dropped).
 pub(crate) fn parse_vault_id(text: &str) -> Result<VaultId, DeluFailure> {
-    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    cleaned
+    bare_id(text)
         .parse::<VaultId>()
         .map_err(|_| DeluFailure::Other("That vault id doesn't look right. Copy it again.".into()))
 }
 
 /// Parses a pairing id the same way.
 pub(crate) fn parse_pairing_id(text: &str) -> Result<delu_crypt::PairingId, DeluFailure> {
-    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    cleaned.parse::<delu_crypt::PairingId>().map_err(|_| {
+    bare_id(text).parse::<delu_crypt::PairingId>().map_err(|_| {
         DeluFailure::Other("That pairing id doesn't look right. Copy it again.".into())
     })
+}
+
+/// What is wrong with an ID typed by hand, for the line under its box. One
+/// that is short is not wrong while it is being `typing`.
+pub(crate) fn id_says(text: &str, typing: bool) -> Option<String> {
+    const LENGTH: usize = 26;
+    let id = bare_id(text);
+    if id.is_empty() {
+        return None;
+    }
+    if id
+        .chars()
+        .any(|c| matches!(c.to_ascii_uppercase(), 'I' | 'L' | 'O' | 'U'))
+    {
+        return Some("IDs never have I, L, O or U.".to_owned());
+    }
+    let length = id.chars().count();
+    if length > LENGTH {
+        let over = length - LENGTH;
+        let characters = if over == 1 { "character" } else { "characters" };
+        return Some(format!("{over} {characters} too many. It has {LENGTH}."));
+    }
+    if length < LENGTH {
+        return (!typing).then(|| match LENGTH - length {
+            1 => format!("One character is missing. It has {LENGTH}."),
+            short => format!("{short} characters are missing. It has {LENGTH}."),
+        });
+    }
+    // The right length: only what no ID can hold is left.
+    id.parse::<VaultId>()
+        .is_err()
+        .then(|| "That is not an ID. Copy it again.".to_owned())
 }
 
 /// The first word of the line a device that is already in copies for one that
@@ -2228,6 +2263,56 @@ mod tests {
             let plain = line.replace("https://", "http://");
             proptest::prop_assert_eq!(parse_pairing_text(&plain), None);
         }
+    }
+
+    proptest::proptest! {
+        /// Slice 5: an ID shown in fours reads back with spaces, hyphens and
+        /// small letters, and says nothing is wrong with it.
+        #[test]
+        fn an_id_shown_in_fours_is_read_back_as_typed(
+            bytes: [u8; 16],
+            between in "[ -]{0,2}",
+            small: bool,
+        ) {
+            let id = VaultId::from_bytes(bytes);
+            let text = id.to_string();
+            let typed: String = text
+                .chars()
+                .enumerate()
+                .flat_map(|(i, c)| {
+                    let gap = (i > 0 && i % 4 == 0).then_some(between.as_str());
+                    let c = if small { c.to_ascii_lowercase() } else { c };
+                    gap.unwrap_or("").chars().chain([c])
+                })
+                .collect();
+            proptest::prop_assert_eq!(parse_vault_id(&typed).ok(), Some(id));
+            proptest::prop_assert_eq!(id_says(&typed, false), None);
+        }
+    }
+
+    #[test]
+    fn an_id_typed_by_hand_says_what_is_wrong_with_it() {
+        let whole = "7K2Q 4M9X 8T3A 6BPD K5R9 2W7C 9H";
+        assert_eq!(id_says("", false), None);
+        assert_eq!(id_says(whole, false), None);
+        let short = &whole[..whole.len() - 1];
+        assert_eq!(
+            id_says(short, false).as_deref(),
+            Some("One character is missing. It has 26.")
+        );
+        assert_eq!(id_says(short, true), None, "still being typed");
+        assert_eq!(
+            id_says(&whole[..whole.len() - 2], false).as_deref(),
+            Some("2 characters are missing. It has 26.")
+        );
+        assert_eq!(
+            id_says(&format!("{whole}7"), true).as_deref(),
+            Some("1 character too many. It has 26.")
+        );
+        assert_eq!(
+            id_says("7K2O", true).as_deref(),
+            Some("IDs never have I, L, O or U.")
+        );
     }
 
     #[test]
@@ -2631,7 +2716,7 @@ mod tests {
         assert!(
             DeluFailure::WrongCode
                 .sentence("h")
-                .contains("doesn't work")
+                .contains("digits don\u{2019}t match")
         );
     }
 
@@ -2857,6 +2942,8 @@ pub(crate) mod test_server {
         pub(crate) asked: Vec<String>,
         /// The server is one from before `GET /v1/creation`.
         pub(crate) no_creation_route: bool,
+        /// Every request is answered with this status and error code.
+        pub(crate) refuse: Option<(u16, &'static str)>,
     }
 
     #[derive(Clone)]
@@ -2903,6 +2990,14 @@ pub(crate) mod test_server {
                         status: 404,
                         headers: vec![],
                         body: br#"{"error":{"code":"not_found","message":"no"}}"#.to_vec(),
+                    });
+                }
+                if let Some((status, code)) = net.refuse {
+                    return Ok(HttpResponse {
+                        status,
+                        headers: vec![],
+                        body: format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#)
+                            .into_bytes(),
                     });
                 }
                 let mut answer_lost = false;

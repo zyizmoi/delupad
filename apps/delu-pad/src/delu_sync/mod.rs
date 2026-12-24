@@ -59,6 +59,7 @@ mod scan;
 mod stub;
 #[cfg(target_family = "wasm")]
 pub(crate) use stub::web_files_kept;
+mod invite_ui;
 mod setup_ui;
 mod sheet;
 pub(crate) mod ui;

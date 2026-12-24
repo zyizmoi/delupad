@@ -65,6 +65,17 @@ pub(crate) enum JoinPhase {
     Done,
 }
 
+/// Why the invite on the Add a device sheet is no good any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AddEnd {
+    /// Its ten minutes are over.
+    TimeUp,
+    /// The digits typed on the new device did not match.
+    Digits,
+    /// The new device stopped.
+    Stopped,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum RecoverPhase {
     #[default]
@@ -88,9 +99,22 @@ pub(crate) struct SyncUi {
     pub(crate) secret_wanted: bool,
     /// Set up's step 1 is asking the server.
     pub(crate) checking: bool,
+    /// The box a copied invite is pasted into.
+    pub(crate) delu_invite: Entity<TextField>,
     pub(crate) delu_vault: Entity<TextField>,
     pub(crate) delu_pairing: Entity<TextField>,
     pub(crate) delu_code: Entity<TextField>,
+    /// The join sheet shows the three boxes instead of the invite.
+    pub(crate) join_by_hand: bool,
+    /// The server named by the invite that filled the join form.
+    pub(crate) join_host: Option<String>,
+    /// The join sheet shows the box for this device's name.
+    pub(crate) join_naming: bool,
+    /// What the join sheet says is wrong is about the invite box.
+    pub(crate) invite_wrong: bool,
+    /// The Add a device sheet shows the IDs, for where nothing can be pasted.
+    pub(crate) add_by_hand: bool,
+    pub(crate) add_end: Option<AddEnd>,
     pub(crate) delu_recovery: Entity<TextField>,
     pub(crate) delu_delete: Entity<TextField>,
     pub(crate) sheet: DeluSheet,
@@ -182,9 +206,23 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     let delu_secret = make("", "", true, true, cx);
     delu_secret.update(cx, |f, _| f.name = Some("Setup password".into()));
     delu_server_own.update(cx, |f, _| f.name = Some("Address".into()));
-    let delu_vault = make("Vault ID", "", true, false, cx);
-    let delu_pairing = make("Pairing ID", "", true, false, cx);
-    let delu_code = make("8 digits", "", true, false, cx);
+    let delu_invite = make("", "", true, false, cx);
+    delu_invite.update(cx, |f, _| f.name = Some("Invite".into()));
+    let delu_vault = make("", "", true, false, cx);
+    delu_vault.update(cx, |f, _| f.name = Some("Library ID".into()));
+    let delu_pairing = make("", "", true, false, cx);
+    delu_pairing.update(cx, |f, _| f.name = Some("Invite ID".into()));
+    let delu_code = make("0000 0000", "", true, false, cx);
+    delu_code.update(cx, |f, _| {
+        f.name = Some("8 digits".into());
+        // As large as the box it is read into.
+        f.size = if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
+            22.
+        } else {
+            20.
+        };
+        f.line_height = f.size + 8.;
+    });
     let delu_recovery = make(
         "Paste or type it with or without dashes",
         "",
@@ -266,10 +304,14 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             _ => {}
         }),
     );
-    for field in [&delu_vault, &delu_pairing, &delu_code] {
+    for field in [&delu_invite, &delu_vault, &delu_pairing, &delu_code] {
         subs.push(cx.subscribe(field, |w, f, ev: &TextFieldEvent, cx| {
             if matches!(ev, TextFieldEvent::Changed) {
                 w.dsync_paste_pairing(&f, cx);
+            } else if matches!(ev, TextFieldEvent::Submit)
+                && cx.global::<SyncUi>().sheet == DeluSheet::Join
+            {
+                w.dsync_join_submit(cx);
             }
         }));
     }
@@ -290,9 +332,16 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         delu_secret,
         secret_wanted: false,
         checking: false,
+        delu_invite,
         delu_vault,
         delu_pairing,
         delu_code,
+        join_by_hand: false,
+        join_host: None,
+        join_naming: false,
+        invite_wrong: false,
+        add_by_hand: false,
+        add_end: None,
         delu_recovery,
         delu_delete,
         sheet: DeluSheet::None,

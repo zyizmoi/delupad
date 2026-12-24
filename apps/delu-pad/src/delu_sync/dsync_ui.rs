@@ -26,11 +26,13 @@ use super::model::{CardLine, Item, ItemKind, Status};
 use super::native::shared_secrets;
 use super::prefs;
 use super::sheet::{SheetContent, WayOut, labelled, sheet_box};
+use super::ui::AddEnd;
 use super::ui::{DeluSheet, JoinPhase, RecoverPhase, SyncUi, field, row_box};
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, ButtonSize};
 use crate::input::TextField;
+use delu_sync::client::{ClientError, InviteEnd};
 
 pub(super) fn ink(s: impl Into<SharedString>) -> Div {
     div()
@@ -86,19 +88,6 @@ fn tinted_box(child: AnyElement) -> AnyElement {
         .py(px(14.))
         .child(child)
         .into_any_element()
-}
-
-fn code_display(text: &str) -> AnyElement {
-    tinted_box(
-        div()
-            .w_full()
-            .text_center()
-            .font_family(crate::theme::MONO_FONT)
-            .text_size(px(20.))
-            .text_color(delu::color(Token::Ink))
-            .child(text.to_owned())
-            .into_any_element(),
-    )
 }
 
 fn fp_box(text: &str) -> AnyElement {
@@ -440,6 +429,7 @@ impl Workspace {
         ui.delu_error = None;
         ui.checking = false;
         ui.secret_wanted = false;
+        ui.add_end = None;
         ui.poll_gen += 1;
         cx.notify();
     }
@@ -828,6 +818,7 @@ impl Workspace {
                 "Add a device",
                 "Pair another device with an 8-digit code.",
                 crate::settings::button("delu-add-device", "Add a device")
+                    .debug_name("delu-add-device")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_add_begin(cx))),
             ));
             rows.push(super::ui::row_pub(
@@ -1000,7 +991,7 @@ impl Workspace {
     }
 
     /// What the open sheet says and offers.
-    fn dsync_content(&self, cx: &mut Context<Self>) -> Option<SheetContent> {
+    fn dsync_content(&self, window: &Window, cx: &mut Context<Self>) -> Option<SheetContent> {
         let p = prefs::get();
         let host = p.delu_host();
         let ui = cx.global::<SyncUi>();
@@ -1042,6 +1033,7 @@ impl Workspace {
                 body.extend(err_el);
                 Some(SheetContent {
                     step: None,
+                    pinned: None,
                     title: "Delu Sync".into(),
                     description: Some(host.into()),
                     careful: false,
@@ -1056,7 +1048,7 @@ impl Workspace {
                 })
             }
             DeluSheet::AddDevice => Some(self.dsync_add_sheet(cx, &err)),
-            DeluSheet::Join => Some(self.dsync_join_sheet(cx, &err)),
+            DeluSheet::Join => Some(self.dsync_join_sheet(window, cx, &err)),
             DeluSheet::Recover => Some(self.dsync_recover_sheet(cx, &err)),
             DeluSheet::RemoveDevice => {
                 let target = ui.remove_target.clone().unwrap_or(ServerDevice {
@@ -1086,6 +1078,7 @@ impl Workspace {
                 body.extend(err_el);
                 Some(SheetContent {
                     step: None,
+                    pinned: None,
                     title: format!("Remove {name}?").into(),
                     description: Some(detail.into()),
                     careful: true,
@@ -1113,6 +1106,7 @@ impl Workspace {
                 let waits = wanted && super::setup_ui::typed_password(cx).is_none();
                 Some(SheetContent {
                     step: None,
+                    pinned: None,
                     title: "Start over on this server?".into(),
                     description: None,
                     careful: true,
@@ -1142,6 +1136,7 @@ impl Workspace {
                 body.extend(err_el);
                 Some(SheetContent {
                     step: None,
+                    pinned: None,
                     title: "Delete vault on server?".into(),
                     description: None,
                     careful: true,
@@ -1179,7 +1174,7 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let open = self.dsync_sheet_is_open(cx);
         let way_out = open.then(|| self.dsync_way_out(cx)).flatten();
-        let content = open.then(|| self.dsync_content(cx)).flatten();
+        let content = open.then(|| self.dsync_content(window, cx)).flatten();
         let shown = way_out.as_ref().map(|way| way.id);
         if !cx.has_global::<SyncUi>() {
             return None;
@@ -1544,18 +1539,11 @@ impl Workspace {
         cx.notify();
     }
 
-    fn dsync_expiry_text(&self, cx: &App) -> String {
+    pub(super) fn dsync_expiry_text(&self, cx: &App) -> String {
         let ui = cx.global::<SyncUi>();
-        let left_ms = ui.pairing_expiry_ms - crate::time::now_ms() as i64;
-        if left_ms <= 0 {
-            return "This code has expired. Make a new code.".to_owned();
-        }
-        let secs = left_ms / 1000;
-        format!(
-            "Expires in {}:{:02} \u{b7} after 10 minutes, make a new code",
-            secs / 60,
-            secs % 60
-        )
+        // Rounded up: "0:00" is never shown beside an invite that still works.
+        let secs = ((ui.pairing_expiry_ms - crate::time::now_ms() as i64).max(0) + 999) / 1000;
+        format!("Good for {}:{:02}", secs / 60, secs % 60)
     }
 
     fn dsync_add_sheet(&self, cx: &mut Context<Self>, err: &str) -> SheetContent {
@@ -1566,33 +1554,7 @@ impl Workspace {
         let busy = ui.busy;
         match ui.join_payload.clone() {
             // Approving is offered only beside the fingerprint it is about.
-            None => {
-                let mut body = vec![
-                    code_display(&ui.manual_code),
-                    mono_small(self.dsync_expiry_text(cx)).into_any_element(),
-                    mono_small(format!("Vault ID {}", p.delu_vault_id)).into_any_element(),
-                    mono_small(format!("Pairing ID {}", ui.pairing_id_text)).into_any_element(),
-                    div()
-                        .flex()
-                        .child(
-                            crate::settings::button("delu-add-copy", "Copy address and IDs")
-                                .debug_name("delu-add-copy")
-                                .icon("copy")
-                                .on_click(cx.listener(|w, _, _, cx| w.dsync_copy_pairing(cx))),
-                        )
-                        .into_any_element(),
-                    ink("Waiting for a device. The new device connects on its own. When it does, its name and fingerprint appear here for approval.").into_any_element(),
-                ];
-                body.extend(err_el);
-                SheetContent {
-                    step: None,
-                    title: "Add a device".into(),
-                    description: Some("On the new device, press Add this device. Paste or type what is below, then type the code.".into()),
-                    careful: false,
-                    body,
-                    action: None,
-                }
-            }
+            None => self.dsync_invite_sheet(cx),
             Some(payload) => {
                 let name = if payload.device_name.is_empty() {
                     "The new device".to_owned()
@@ -1610,6 +1572,7 @@ impl Workspace {
                 body.extend(err_el);
                 SheetContent {
                     step: None,
+                    pinned: None,
                     title: format!("{name} wants to join").into(),
                     description: Some(format!("{host} \u{b7} this library").into()),
                     careful: true,
@@ -1626,56 +1589,12 @@ impl Workspace {
         }
     }
 
-    fn dsync_join_sheet(&self, cx: &mut Context<Self>, err: &str) -> SheetContent {
+    fn dsync_join_sheet(&self, window: &Window, cx: &mut Context<Self>, err: &str) -> SheetContent {
         let p = prefs::get();
         let ui = cx.global::<SyncUi>();
         let err_el = (!err.is_empty()).then(|| dim(err.to_owned()).into_any_element());
-        let busy = ui.busy;
         match ui.join_phase {
-            JoinPhase::Form => {
-                let mut body = vec![
-                    labelled(
-                        dim("Delu Sync server \u{b7} your own server's https address"),
-                        sheet_server_box(ui, "delu-join-server"),
-                        None,
-                    ),
-                    labelled(
-                        dim("Vault ID \u{b7} from the other device's screen"),
-                        sheet_box("delu-join-vault", &ui.delu_vault),
-                        None,
-                    ),
-                    labelled(
-                        dim("Pairing ID \u{b7} from the other device's screen"),
-                        sheet_box("delu-join-pairing", &ui.delu_pairing),
-                        None,
-                    ),
-                    labelled(
-                        dim("Pairing code \u{b7} 8 digits"),
-                        sheet_box("delu-join-code", &ui.delu_code),
-                        None,
-                    ),
-                    labelled(
-                        dim("This device's name \u{b7} your other devices see it"),
-                        sheet_box("delu-join-device", &ui.device),
-                        None,
-                    ),
-                ];
-                body.extend(err_el);
-                SheetContent {
-                    step: None,
-                    title: "Join a Delu Sync library".into(),
-                    description: Some("Type the code from a device that is already in.".into()),
-                    careful: false,
-                    body,
-                    action: Some(
-                        Button::primary("delu-join-go")
-                            .debug_name("delu-join-go")
-                            .label("Join")
-                            .disabled(busy)
-                            .on_click(cx.listener(|w, _, _, cx| w.dsync_join_submit(cx))),
-                    ),
-                }
-            }
+            JoinPhase::Form => self.dsync_join_form(window, cx),
             JoinPhase::Waiting(fingerprint) => {
                 let fp = super::dsync::format_fingerprint(&fingerprint);
                 let mut body = vec![
@@ -1686,6 +1605,7 @@ impl Workspace {
                 body.extend(err_el);
                 SheetContent {
                     step: None,
+                    pinned: None,
                     title: "Waiting for approval".into(),
                     description: None,
                     careful: false,
@@ -1695,6 +1615,7 @@ impl Workspace {
             }
             JoinPhase::Done => SheetContent {
                 step: None,
+                pinned: None,
                 title: format!("{} is in", p.device_name()).into(),
                 description: None,
                 careful: false,
@@ -1728,6 +1649,7 @@ impl Workspace {
                 body.extend(err_el);
                 SheetContent {
                     step: None,
+                    pinned: None,
                     title: "Recover on this device".into(),
                     description: Some("Use the recovery key from when Delu Sync was turned on.".into()),
                     careful: false,
@@ -1743,6 +1665,7 @@ impl Workspace {
             }
             RecoverPhase::Working => SheetContent {
                 step: None,
+                pinned: None,
                 title: "Recover on this device".into(),
                 description: None,
                 careful: false,
@@ -1755,6 +1678,7 @@ impl Workspace {
             },
             RecoverPhase::Done => SheetContent {
                 step: None,
+                pinned: None,
                 title: "Library recovered".into(),
                 description: None,
                 careful: false,
@@ -3034,7 +2958,7 @@ impl Workspace {
         .detach();
     }
 
-    fn dsync_add_begin(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn dsync_add_begin(&mut self, cx: &mut Context<Self>) {
         let p = prefs::get();
         let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
             return;
@@ -3046,6 +2970,8 @@ impl Workspace {
         let ui = cx.global_mut::<SyncUi>();
         ui.busy = true;
         ui.delu_error = None;
+        ui.add_end = None;
+        ui.add_by_hand = false;
         ui.poll_gen += 1;
         let stamp = ui.poll_gen;
         cx.spawn(async move |this, cx| {
@@ -3164,8 +3090,7 @@ impl Workspace {
                 }
                 if expired {
                     let _ = this.update(cx, |_w, cx| {
-                        cx.global_mut::<SyncUi>().delu_error =
-                            Some(DeluFailure::Expired.sentence(&prefs::get().delu_host()));
+                        cx.global_mut::<SyncUi>().add_end = Some(AddEnd::TimeUp);
                         cx.notify();
                     });
                     break;
@@ -3206,6 +3131,7 @@ impl Workspace {
                         if has_approver && tick_key.is_none() {
                             match client.poll_manual_msg_a(&session, ctx).await {
                                 Ok(msg_a) => return Ok(Tick::MsgA(msg_a)),
+                                Err(ClientError::Ended(why)) => return Ok(Tick::ended(why)),
                                 Err(e) if gone(&e) => return Err(e),
                                 Err(_) => {}
                             }
@@ -3217,6 +3143,13 @@ impl Workspace {
                             }
                             match client.poll_manual_join(&session, ctx, &arr).await {
                                 Ok(payload) => return Ok(Tick::Found(payload)),
+                                Err(ClientError::Ended(why)) => return Ok(Tick::ended(why)),
+                                // Sealed with other digits: one try, and the
+                                // invite is over for both.
+                                Err(ClientError::Crypto(_)) => {
+                                    let _ = client.end_wrong_digits(&session, ctx).await;
+                                    return Ok(Tick::Ended(AddEnd::Digits));
+                                }
                                 Err(e) if gone(&e) => return Err(e),
                                 Err(_) => {}
                             }
@@ -3244,25 +3177,31 @@ impl Workspace {
                         if let Some(app) = approver.take() {
                             match app.finish(&msg_a) {
                                 Ok(key) => manual_key = Some(key.to_vec()),
+                                // A message no digit exchange can use.
                                 Err(_) => {
-                                    let _ = this.update(cx, |_w, cx| {
-                                        cx.global_mut::<SyncUi>().delu_error = Some(
-                                            DeluFailure::WrongCode
-                                                .sentence(&prefs::get().delu_host()),
-                                        );
+                                    let _ = this.update(cx, |w, cx| {
+                                        cx.global_mut::<SyncUi>().add_end = Some(AddEnd::Digits);
+                                        w.dsync_end_wrong_digits(ctx, cx);
                                         cx.notify();
                                     });
+                                    break;
                                 }
                             }
                         }
                     }
                     Ok(Tick::Waiting) => {}
+                    Ok(Tick::Ended(end)) => {
+                        let _ = this.update(cx, |_w, cx| {
+                            cx.global_mut::<SyncUi>().add_end = Some(end);
+                            cx.notify();
+                        });
+                        break;
+                    }
                     Err(e) => {
                         let f = super::dsync::failure_of_client(&e, false);
                         if matches!(f, DeluFailure::Expired) {
                             let _ = this.update(cx, |_w, cx| {
-                                let ui = cx.global_mut::<SyncUi>();
-                                ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
+                                cx.global_mut::<SyncUi>().add_end = Some(AddEnd::TimeUp);
                                 cx.notify();
                             });
                             break;
@@ -3286,6 +3225,31 @@ impl Workspace {
                 }
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    /// Ends an invite the typed digits did not match. A server from before
+    /// that keeps it until it runs out.
+    fn dsync_end_wrong_digits(&mut self, ctx: PairContext, cx: &mut Context<Self>) {
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let config = self.dsync_config(None);
+        cx.spawn(async move |_, cx| {
+            off_ui!(cx, async move {
+                let mut rng = platform_random();
+                if let Ok(mut client) = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                ) && let Ok(Some(session)) = client.load_session(ctx.vault_id).await
+                {
+                    let _ = client.end_wrong_digits(&session, ctx).await;
+                }
+            })
+            .await;
         })
         .detach();
     }
@@ -3380,7 +3344,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn dsync_copy_pairing(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn dsync_copy_pairing(&mut self, cx: &mut Context<Self>) {
         let p = prefs::get();
         let text = super::dsync::pairing_text(
             &p.delu_server_origin(),
@@ -3388,40 +3352,7 @@ impl Workspace {
             &cx.global::<SyncUi>().pairing_id_text,
         );
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        self.show_toast("Address and IDs copied", cx);
-    }
-
-    /// Fills the join form when the line another device copied was pasted,
-    /// into whichever box.
-    pub(crate) fn dsync_paste_pairing(&mut self, into: &Entity<TextField>, cx: &mut Context<Self>) {
-        let ui = cx.global::<SyncUi>();
-        if ui.sheet != DeluSheet::Join || !matches!(ui.join_phase, JoinPhase::Form) {
-            return;
-        }
-        let Some((server, vault, pairing)) = super::dsync::parse_pairing_text(&into.read(cx).text)
-        else {
-            return;
-        };
-        let server_field = ui.delu_server_own.clone();
-        let (vault_field, pairing_field) = (ui.delu_vault.clone(), ui.delu_pairing.clone());
-        into.update(cx, |f, cx| f.set_text("", cx));
-        let p = prefs::get();
-        // A device that already has a server keeps it, and says so.
-        let other = if p.delu_vault_origin.trim().is_empty() {
-            server_field.update(cx, |f, cx| f.set_text(&server, cx));
-            false
-        } else {
-            prefs::server_name(&server) != prefs::server_name(&p.delu_server_origin())
-        };
-        vault_field.update(cx, |f, cx| f.set_text(&vault.to_string(), cx));
-        pairing_field.update(cx, |f, cx| f.set_text(&pairing.to_string(), cx));
-        cx.global_mut::<SyncUi>().delu_error = other.then(|| {
-            format!(
-                "That was copied for another server. This library is on {}.",
-                p.delu_host()
-            )
-        });
-        cx.notify();
+        self.show_toast("Invite copied", cx);
     }
 
     /// The recovery form, empty but for the vault this device already knows.
@@ -3443,8 +3374,14 @@ impl Workspace {
         // Pairing is by typed code only (owner decision): the form is the join.
         ui.join_phase = JoinPhase::Form;
         ui.delu_error = None;
+        ui.join_by_hand = false;
+        ui.join_host = None;
+        ui.join_naming = false;
+        ui.invite_wrong = false;
         let device = ui.device.clone();
+        let server = ui.delu_server_own.clone();
         let spent = [
+            ui.delu_invite.clone(),
             ui.delu_vault.clone(),
             ui.delu_pairing.clone(),
             ui.delu_code.clone(),
@@ -3453,6 +3390,10 @@ impl Workspace {
         for field in spent {
             field.update(cx, |f, cx| f.set_text("", cx));
         }
+        server.update(cx, |f, cx| {
+            f.name = Some("Server address".into());
+            cx.notify();
+        });
         // A name to start with, which can be changed before joining.
         if device.read(cx).text.trim().is_empty() {
             device.update(cx, |f, cx| f.set_text(&prefs::default_device(), cx));
@@ -3461,7 +3402,7 @@ impl Workspace {
     }
 
     /// Test-only sheet opener for the render tests (mockup sections 1-8):
-    /// `which` 0 consent, 1 recovery, 3 add-show, 4 add-approve,
+    /// `which` 0 set-up's step 1, 1 recovery, 3 add-show, 4 add-approve,
     /// 5 join-form, 7 join-waiting, 8 join-done, 9 recover-form,
     /// 10 recover-working, 11 recover-done, 12 remove, 13 delete,
     /// 14 consent-after-join, 15 consent-after-recover, 18 start over.
@@ -3473,6 +3414,12 @@ impl Workspace {
         ui.busy = false;
         ui.checking = false;
         ui.secret_wanted = false;
+        ui.add_end = None;
+        ui.add_by_hand = false;
+        ui.join_by_hand = false;
+        ui.join_host = None;
+        ui.join_naming = false;
+        ui.invite_wrong = false;
         match which {
             0 => ui.sheet = DeluSheet::Server,
             1 => {
@@ -3503,9 +3450,41 @@ impl Workspace {
                 ui.sheet = DeluSheet::Join;
                 ui.join_phase = JoinPhase::Form;
             }
-            6 => {
+            // The drawing's join sheets: by hand with one character short, and
+            // after a paste.
+            6 | 22 => {
                 ui.sheet = DeluSheet::Join;
                 ui.join_phase = JoinPhase::Form;
+                ui.join_by_hand = which == 6;
+                ui.join_host = (which == 22).then(|| "sync.example.com".to_owned());
+                let pairing = if which == 6 {
+                    "3F8A 0DVN YQ51 HZ6E 4RTC W9KJ 2"
+                } else {
+                    "3F8A 0DVN YQ51 HZ6E 4RTC W9KJ 2G"
+                };
+                let filled = [
+                    (ui.delu_server_own.clone(), "https://sync.example.com"),
+                    (ui.delu_vault.clone(), "7K2Q 4M9X 8T3A 6BPD K5R9 2W7C 9H"),
+                    (ui.delu_pairing.clone(), pairing),
+                    (ui.delu_code.clone(), "4829 1357"),
+                ];
+                for (field, text) in filled {
+                    field.update(cx, |f, cx| f.set_text(text, cx));
+                }
+            }
+            20 => {
+                ui.sheet = DeluSheet::AddDevice;
+                ui.join_payload = None;
+                ui.add_by_hand = true;
+                ui.manual_code = "4829 1357".into();
+                ui.pairing_id_text = "3F8A0DVNYQ51HZ6E4RTCW9KJ2G".into();
+                ui.pairing_expiry_ms = crate::time::now_ms() as i64 + 9 * 60 * 1000;
+            }
+            21 => {
+                ui.sheet = DeluSheet::AddDevice;
+                ui.join_payload = None;
+                ui.add_end = Some(AddEnd::Digits);
+                ui.manual_code = "4829 1357".into();
             }
             7 => {
                 ui.sheet = DeluSheet::Join;
@@ -3581,38 +3560,24 @@ impl Workspace {
         cx.notify();
     }
 
-    fn dsync_join_submit(&mut self, cx: &mut Context<Self>) {
-        if cx.global::<SyncUi>().busy || !self.dsync_server_ready(cx) {
+    pub(super) fn dsync_join_submit(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<SyncUi>().busy {
             return;
         }
-        let ui = cx.global::<SyncUi>();
-        let vault_text = ui.delu_vault.read(cx).text.trim().to_owned();
-        let pairing_text = ui.delu_pairing.read(cx).text.trim().to_owned();
-        let code = ui.delu_code.read(cx).text.trim().to_owned();
-        let vault_id = match super::dsync::parse_vault_id(&vault_text) {
-            Ok(v) => v,
-            Err(f) => {
-                cx.global_mut::<SyncUi>().delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                cx.notify();
-                return;
-            }
+        let Some((vault_id, pairing_id, code)) = self.dsync_join_typed(cx) else {
+            return;
         };
-        let pairing_id = match super::dsync::parse_pairing_id(&pairing_text) {
-            Ok(v) => v,
-            Err(f) => {
-                cx.global_mut::<SyncUi>().delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                cx.notify();
-                return;
-            }
-        };
-        if code.is_empty() {
-            cx.global_mut::<SyncUi>().delu_error =
-                Some("Type the 8-digit code from the other device.".to_owned());
+        self.dsync_commit_server(cx);
+        let origin = prefs::get().delu_server_origin();
+        let ui = cx.global_mut::<SyncUi>();
+        ui.invite_wrong = false;
+        if delu_sync::qr::validate_server_origin(origin.trim_end_matches('/')).is_err() {
+            ui.delu_error = Some(super::setup_ui::NOT_HTTPS.to_owned());
             cx.notify();
             return;
         }
-        cx.global_mut::<SyncUi>().busy = true;
-        cx.global_mut::<SyncUi>().delu_error = None;
+        ui.busy = true;
+        ui.delu_error = None;
         cx.global_mut::<SyncUi>().poll_gen += 1;
         let stamp = cx.global::<SyncUi>().poll_gen;
         let ports = self.dsync_ports();
@@ -3651,17 +3616,7 @@ impl Workspace {
                     let _ = this.update(cx, |_w, cx| {
                         let ui = cx.global_mut::<SyncUi>();
                         ui.busy = false;
-                        let f = super::dsync::failure_of_client(&e, false);
-                        // L2: only a code/authentication failure reads as a wrong
-                        // code; offline/clock/gated/revoked failures say so.
-                        ui.delu_error = Some(match f {
-                            DeluFailure::Expired
-                            | DeluFailure::Unreachable
-                            | DeluFailure::ClockSkew
-                            | DeluFailure::Gated
-                            | DeluFailure::Revoked => f.sentence(&prefs::get().delu_host()),
-                            _ => DeluFailure::WrongCode.sentence(&prefs::get().delu_host()),
-                        });
+                        ui.delu_error = Some(super::invite_ui::ask_says(&e));
                         cx.notify();
                     });
                 }
@@ -3738,12 +3693,23 @@ impl Workspace {
                     }
                     Err(delu_sync::client::ClientError::Pending) => {}
                     Err(e) => {
-                        let _ = this.update(cx, |_w, cx| {
+                        let _ = this.update(cx, |w, cx| {
+                            // An invite the other side ended, or that ran out,
+                            // is spent: the form starts again without it.
+                            let spent = matches!(e, ClientError::Ended(_))
+                                || matches!(
+                                    &e,
+                                    ClientError::Rejected { code, .. }
+                                        if code == "gone" || code == "not_found"
+                                );
+                            if spent {
+                                w.dsync_invite_clear(cx);
+                                let code = cx.global::<SyncUi>().delu_code.clone();
+                                code.update(cx, |f, cx| f.set_text("", cx));
+                            }
                             let ui = cx.global_mut::<SyncUi>();
-                            ui.delu_error = Some(
-                                super::dsync::failure_of_client(&e, false)
-                                    .sentence(&prefs::get().delu_host()),
-                            );
+                            ui.invite_wrong = false;
+                            ui.delu_error = Some(super::invite_ui::wait_says(&e));
                             ui.join_phase = JoinPhase::Form;
                             cx.notify();
                         });
@@ -4118,4 +4084,15 @@ enum Tick {
     Waiting,
     MsgA(Vec<u8>),
     Found(delu_crypt::JoinPayload),
+    Ended(AddEnd),
+}
+
+impl Tick {
+    /// What the adding device says when the server tells it the invite ended.
+    fn ended(why: InviteEnd) -> Self {
+        Self::Ended(match why {
+            InviteEnd::Digits => AddEnd::Digits,
+            _ => AddEnd::Stopped,
+        })
+    }
 }
