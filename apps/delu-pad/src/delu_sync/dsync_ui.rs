@@ -316,17 +316,16 @@ fn add_again_button(cx: &mut Context<Workspace>) -> AnyElement {
 }
 
 /// A row with more than one thing to press, or one that says why syncing stopped. A phone puts
-/// the buttons under the text: beside it, they would squeeze the words into a narrow column.
+/// the buttons under the words: beside them, they would squeeze them into a narrow column. They
+/// stay inside the row, so each is still read as the row's title first.
 fn buttons_row(title: String, desc: Option<SharedString>, buttons: Vec<AnyElement>) -> AnyElement {
     let column = div().flex().flex_col().gap(px(6.)).children(buttons);
-    let row = |control: Div| crate::settings::row_named(title, desc, control, "sync-row-title");
-    if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
-        row(div())
-            .child(column.items_start().pb(px(7.)))
-            .into_any_element()
+    let column = if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
+        column.items_start()
     } else {
-        row(column.items_end()).into_any_element()
-    }
+        column.items_end()
+    };
+    crate::settings::row_under(title, desc, column, "sync-row-title").into_any_element()
 }
 
 /// The card's line about the last round that had something to say, with the ×

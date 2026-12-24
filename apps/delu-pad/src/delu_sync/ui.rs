@@ -372,7 +372,7 @@ pub(crate) fn box_row(
     desc: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> AnyElement {
-    crate::settings::row_field(title, Some(desc.into()), control, "sync-row-title")
+    crate::settings::row_under(title, Some(desc.into()), control, "sync-row-title")
         .into_any_element()
 }
 

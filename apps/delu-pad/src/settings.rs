@@ -1738,9 +1738,9 @@ pub(crate) fn row(
     row_named(title, desc, control, "settings-row-title")
 }
 
-/// A row whose control is a text box: on a phone the box goes under the words, and the box's
-/// own width fills the row.
-pub(crate) fn row_field(
+/// A row whose control goes under the words on a phone: a text box, whose own width fills the
+/// row there, or buttons.
+pub(crate) fn row_under(
     title: impl Into<SharedString>,
     desc: Option<SharedString>,
     control: impl IntoElement,

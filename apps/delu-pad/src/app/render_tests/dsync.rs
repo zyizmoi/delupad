@@ -356,8 +356,7 @@ fn a_restored_server_stop_says_why_and_what_to_press(cx: &mut TestAppContext) {
             cx.notify();
         });
         assert_says(cx, &ws, &[why.sentence("").as_str()]);
-        // Its button is under the text on a phone and in the row on a desktop,
-        // where it is read as the row's title first.
+        // Its button is under the text on a phone and beside it on a desktop.
         for size in [(1100., TALL), (390., TALL)] {
             listen(cx, &ws, size);
             let tree = said(cx);
@@ -3080,6 +3079,36 @@ fn on_a_phone_the_coming_soon_badge_is_under_the_rows_words(cx: &mut TestAppCont
             "at {width}: {badge:?} beside {title:?}"
         );
         assert!(badge.top() > title.bottom(), "at {width}: {badge:?}");
+    }
+    crate::delu_sync::gate::set_for_test(None);
+}
+
+/// A box, a switch or a badge under a row's words is read by the same name as beside them.
+#[gpui::test]
+fn a_rows_controls_keep_their_names_on_a_phone(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let rows = [
+        "Delu Sync server",
+        "This device's name",
+        "Delu Sync",
+        "Send to a git host",
+    ];
+    for gated in [false, true] {
+        crate::delu_sync::gate::set_for_test(Some(gated));
+        ws.update(cx, |_, cx| cx.notify());
+        let [desktop, phone] = names_at_both_sizes(cx, &ws).map(|mut names| {
+            names.retain(|name| {
+                rows.iter().any(|row| {
+                    name.strip_prefix(row)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(", "))
+                })
+            });
+            names.sort();
+            names
+        });
+        assert!(!desktop.is_empty(), "gated {gated}");
+        assert_eq!(desktop, phone, "gated {gated}");
     }
     crate::delu_sync::gate::set_for_test(None);
 }
