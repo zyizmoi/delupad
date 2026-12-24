@@ -5441,6 +5441,7 @@ fn the_status_popover_names_the_state_and_the_fix(cx: &mut TestAppContext) {
             probe_gen: 0,
             started_ms: crate::delu_reader::clock::now_ms(),
             note_key: key.clone(),
+            top: ws.read(cx).reader.top.clone(),
             provider,
             window: ws.downgrade(),
         });

@@ -758,3 +758,43 @@ fn reading_mode_stays_with_the_open_note(cx: &mut TestAppContext) {
         |key: &EntryKey| ws.read_with(cx, |w, _| w.entry_at(key).is_some_and(|e| e.meta.reading));
     assert_eq!([reading(&a), reading(&b)], [false, true]);
 }
+
+/// A press that waits on a look at the local server is dropped when the namesake is on screen by
+/// then: its text was never asked about.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_waiting_press_never_checks_the_namesake(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, DESK);
+    click(&ws, cx, &b);
+    super::check_nav::recording_bridge_with(&ws, cx, delu_ai::MockLlm::new());
+    let pressed_in = |top: &str, cx: &mut VisualTestContext| {
+        ws.update(cx, |w, cx| {
+            w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+            let note_key = w.reader.note_key().expect("a note").to_owned();
+            let provider =
+                crate::delu_settings::effective_provider(&crate::settings::prefs().reader);
+            let window = cx.entity().downgrade();
+            cx.global_mut::<crate::delu_settings::ReaderUi>()
+                .press_recheck = Some(crate::delu_settings::PressRecheck {
+                kind: crate::delu_reader::CheckKind::Whole,
+                probe_gen: 0,
+                started_ms: crate::delu_reader::clock::now_ms(),
+                note_key,
+                top: Some(top.to_owned()),
+                provider,
+                window,
+            });
+            w.shell.check_at.set(None);
+            w.reader_after_models_looked(cx);
+            w.shell.check_at.get().is_some()
+        })
+    };
+    assert!(!pressed_in(a.folder(), cx), "pressed on the namesake");
+    assert!(pressed_in(b.folder(), cx), "pressed on this note");
+}

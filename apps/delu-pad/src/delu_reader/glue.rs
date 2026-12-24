@@ -2829,6 +2829,7 @@ impl Workspace {
             probe_gen,
             started_ms: now,
             note_key: key.to_owned(),
+            top: self.reader.top.clone(),
             provider: active,
             window: cx.entity().downgrade(),
         });
@@ -2875,6 +2876,7 @@ impl Workspace {
         let prefs_now = crate::settings::prefs().reader;
         if crate::delu_settings::effective_provider(&prefs_now) != pending.provider
             || self.reader.note_key() != Some(pending.note_key.as_str())
+            || self.reader.top != pending.top
         {
             cx.notify();
             return;
