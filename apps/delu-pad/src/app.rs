@@ -2640,6 +2640,13 @@ impl Workspace {
                         // Only the app's own `.delu`/`.git` writes: the note list cannot change.
                         continue;
                     }
+                    // A picked folder is a mirror here: what changes in it goes out to the folder
+                    // now, not only when the app leaves. Android's alone: elsewhere the watched
+                    // files are the folder's own.
+                    #[cfg(target_os = "android")]
+                    if changed.rescan || !changed.paths.is_empty() {
+                        crate::android::write_back();
+                    }
                     // The same watcher follows `folders.json`: a folder added or removed by
                     // another program joins or leaves every window before the checks below.
                     if this

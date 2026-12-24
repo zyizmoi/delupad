@@ -4,7 +4,7 @@ Short tests that drive Delupad on a real phone from outside, with Appium and its
 
 | Flow | What it does | Checks a third argument can break |
 |---|---|---|
-| `newnote` | writes a note, leaves, ends the app, opens it again | `typed left saved reopen kept` |
+| `newnote` | writes a note, reads its file with the app in front (new, then changed), leaves, ends the app, opens it again | `typed new-file changed-file left saved reopen kept` |
 | `selection` | holds a word, drags the handle, Aa, Bold, Undo | `typed bar handle-shown bold handle undo` |
 | `back` | the Back gesture from the comments sheet, the drawer, Settings and a note, until the phone's home screen | `keyboard card drawer about settings note out` |
 | `drawer` | opens a note from the drawer, switches library and back | `drawer opened switched returned` |
@@ -67,7 +67,7 @@ The capabilities are `noReset` (the driver would otherwise clear the app's data)
 - Find controls by name (`press`, `wait`). A control a test cannot name is a fault in the app.
 - Wait for something you can name, never for a time. `still` waits until a node stops moving: a tap on a drawer that is still sliding in lands on something else.
 - After the app copies, or the clipboard is set, wait with `previewGone()` before touching the bottom of the screen.
-- Read a note's file after `leave()`. The phone's app writes it when it goes off screen, not while it is in front.
+- A note's file is written while the app is in front, about half a second after the last key. `newnote` holds it to 2 seconds.
 - `input` from adb does the touching, so that the guard and the tap are one command. Appium reads the tree and the clipboard.
 - The selection handles have no name; `selection` finds the end one by what changed on screen.
 - WebDriver calls, `check` and the report line are shared with the Mac tests (`../mac-ui/shared.mjs`).
