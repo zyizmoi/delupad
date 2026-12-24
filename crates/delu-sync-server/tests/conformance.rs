@@ -694,6 +694,21 @@ fn concurrent_manifests_both_sequence_impl<S: TestServer>() {
 }
 
 fn enrol<S: TestServer>(h: &mut Harness<S>, admin: &mut Client, device: &Client) {
+    let resp = enrol_answer(h, admin, device);
+    assert_eq!(
+        resp.status,
+        201,
+        "direct enrol: {}",
+        String::from_utf8_lossy(&resp.body)
+    );
+}
+
+/// What `POST …/devices` answers when `admin` asks for `device`.
+fn enrol_answer<S: TestServer>(
+    h: &mut Harness<S>,
+    admin: &mut Client,
+    device: &Client,
+) -> Response {
     let path = h.vpath("/devices");
     let body = serde_json::json!({
         "ed_pub": b64(&device.ed_pub),
@@ -703,13 +718,96 @@ fn enrol<S: TestServer>(h: &mut Harness<S>, admin: &mut Client, device: &Client)
     .to_string()
     .into_bytes();
     let req = admin.signed_at("POST", &path, &body, h.now_ms);
+    h.call(&req)
+}
+
+/// Opens an invite, joins it as `joiner` and has `approver` approve it: the
+/// invite's id and the answer to the approval.
+fn pair_up<S: TestServer>(
+    h: &mut Harness<S>,
+    approver: &mut Client,
+    joiner: &Client,
+) -> (String, Response) {
+    let id = open_session(h, approver, None);
+    let ctx = PairContext {
+        vault_id: h.vault_id,
+        pairing_id: id.parse().unwrap(),
+    };
+    let mut rng = SequenceRandomSource::new(vec![21u8; 256]);
+    let key = pair_key(&[5; 32], ctx).unwrap();
+    let ephemeral = generate_wrap_secret(&mut rng).unwrap();
+    let payload = JoinPayload {
+        ed_public: joiner.ed_pub,
+        x25519_public: joiner.x_pub,
+        wrap_signature: [0; 64],
+        ephemeral_public: wrap_public_bytes(&ephemeral),
+        device_name: "Phone".into(),
+    };
+    let sealed = seal_join(&mut rng, &key, ctx, &payload).unwrap();
+    let body = serde_json::json!({ "sealed": b64(&sealed) })
+        .to_string()
+        .into_bytes();
+    let path = h.vpath(&format!("/pairings/{id}/join"));
+    assert_eq!(h.call(&Client::unsigned("POST", &path, &body)).status, 200);
+    let wrap = seal_wrap(
+        &mut rng,
+        &key,
+        ctx,
+        &approver.signing,
+        &payload,
+        &WrapPayload {
+            vault_key: VaultKey::from_bytes([9; 32]),
+            epoch: 1,
+            head_manifest_id: BlobId::from_bytes([8; 16]),
+            recovery_public: [7; 32],
+        },
+    )
+    .unwrap();
+    let body = serde_json::json!({ "sealed_wrap": b64(&wrap) })
+        .to_string()
+        .into_bytes();
+    let path = h.vpath(&format!("/pairings/{id}/approve"));
+    let req = approver.signed_at("POST", &path, &body, h.now_ms);
     let resp = h.call(&req);
-    assert_eq!(
-        resp.status,
-        201,
-        "direct enrol: {}",
-        String::from_utf8_lossy(&resp.body)
-    );
+    (id, resp)
+}
+
+/// Enrols `device` with the recovery key: a fresh challenge, signed.
+fn recover<S: TestServer>(h: &mut Harness<S>, device: &Client) -> Response {
+    let path = h.vpath("/recovery-challenge");
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    let challenge: [u8; 32] = b64_decode(json(&resp)["challenge"].as_str().unwrap())
+        .try_into()
+        .expect("32-byte challenge");
+    let expires = json(&resp)["expires_at_ms"].as_i64().unwrap();
+    let wrapping = delu_crypt::recovery_wrapping_key(
+        &delu_crypt::RecoveryKey::from_bytes([9; 16]),
+        &(0u8..16).collect::<Vec<u8>>(),
+        delu_crypt::SlotParams {
+            memory_kib: 16 * 1024,
+            iterations: 1,
+            lanes: 1,
+        },
+    )
+    .unwrap();
+    let signature = sign_enrolment(
+        &wrapping,
+        h.vault_id,
+        &challenge,
+        &device.ed_pub,
+        &device.x_pub,
+    )
+    .unwrap();
+    let body = serde_json::json!({
+        "ed_pub": b64(&device.ed_pub),
+        "x25519_pub": b64(&device.x_pub),
+        "signature": b64(&signature),
+        "expires_at_ms": expires,
+    })
+    .to_string()
+    .into_bytes();
+    let path = h.vpath("/devices/recovery");
+    h.call(&Client::unsigned("POST", &path, &body))
 }
 
 fn revoke_then_reads_and_writes_stop_impl<S: TestServer>() {
@@ -1003,7 +1101,7 @@ fn removals_of_nobody_do_not_stop_the_delete_impl<S: TestServer>() {
     assert_eq!(resp.status, 200, "{}", error_code(&resp));
 }
 
-fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestServer>() {
+fn key_records_come_a_page_at_a_time_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -1022,12 +1120,12 @@ fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestSe
         h.now_ms += 60_000;
         h.call(&req).status
     };
-    // A record for 512 devices kept, as many removed and their last changes,
-    // naming a root.
+    // A record for 32 devices kept, 64 removed and their last changes, naming
+    // a root.
     let largest =
-        1 + 2 + 32 + 32 + 75 + 203 + 48 + 2 + 512 * 16 + 2 + 512 * 80 + 2 + 512 * 219 + 32 + 64;
+        1 + 2 + 32 + 32 + 75 + 203 + 48 + 2 + 64 * 16 + 2 + 64 * 80 + 2 + 32 * 219 + 32 + 64;
     assert_eq!(post(&mut h, 2, &vec![1; largest]), 201);
-    assert_eq!(post(&mut h, 3, &vec![1; 160 * 1024 + 1]), 400);
+    assert_eq!(post(&mut h, 3, &vec![1; 16 * 1024 + 1]), 400);
     for epoch in 3..=20 {
         assert_eq!(post(&mut h, epoch, &[1; 40]), 201);
     }
@@ -1042,6 +1140,131 @@ fn key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl<S: TestSe
     let rest = read(&mut h, 17);
     assert_eq!(rest["records"].as_array().map(Vec::len), Some(3));
     assert_eq!(rest["has_more"], false);
+}
+
+/// Each limit counts for the device that signed, so one that spends its own
+/// share leaves the others theirs.
+fn a_thief_spends_only_its_own_limit_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut thief = Client::new(2);
+    vault_of(&mut h, &mut a, &[&thief]);
+    let mut put = |h: &mut Harness<S>, n: u128| {
+        let blob = BlobId::from_bytes(n.to_be_bytes());
+        let sealed = h.seal_blob(blob, Kind::DataBlob, b"x");
+        h.put(&mut thief, blob, &sealed).status
+    };
+    for n in 0..120 {
+        assert_eq!(put(&mut h, 1000 + n), 201, "{n}");
+    }
+    assert_eq!(put(&mut h, 2000), 429);
+    // The person's removal gets its root in.
+    h.hold_root(&mut a, 200, 2);
+}
+
+/// Calls that change who is in, or the library itself, have a limit of their
+/// own: 30 a minute a device, which bounds the replay records.
+fn changes_to_who_is_in_are_limited_per_device_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut thief = Client::new(2);
+    vault_of(&mut h, &mut a, &[&thief]);
+    h.now_ms += 60_000;
+    let again = Client::new(2);
+    for n in 0..30 {
+        let resp = enrol_answer(&mut h, &mut thief, &again);
+        assert_eq!(resp.status, 409, "{n}");
+    }
+    let resp = enrol_answer(&mut h, &mut thief, &again);
+    assert_eq!(status_and_code(&resp), (429, "rate_limited".to_owned()));
+    assert!(resp.header("Retry-After").is_some());
+    let req = thief.signed_at("DELETE", &h.vpath(""), b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 429);
+    // The others have their own.
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    let req = a.signed_at("POST", &h.vpath("/cancel-delete"), b"{}", h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+}
+
+/// Any added device may cancel an ordinary delete, whoever asked for it.
+fn any_added_device_cancels_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    let c = Client::new(3);
+    vault_of(&mut h, &mut a, &[&b, &c]);
+    let mut devices = [a, b, c];
+    for asks in 0..devices.len() {
+        for cancels in 0..devices.len() {
+            let req = devices[asks].signed_at("DELETE", &h.vpath(""), b"", h.now_ms);
+            assert_eq!(h.call(&req).status, 200, "{asks} deletes");
+            let path = h.vpath("/cancel-delete");
+            let req = devices[cancels].signed_at("POST", &path, b"{}", h.now_ms);
+            assert_eq!(h.call(&req).status, 200, "{cancels} cancels {asks}'s");
+        }
+    }
+}
+
+/// A library takes 32 devices. The recovery key still gets in.
+fn the_33rd_device_is_refused_and_recover_is_not_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    for seed in 2..=32 {
+        if seed == 20 {
+            h.now_ms += 60_000;
+        }
+        enrol(&mut h, &mut a, &Client::new(seed));
+    }
+    h.now_ms += 60_000;
+    let full = (409, "too_many_devices".to_owned());
+    let one_more = Client::new(33);
+    let resp = enrol_answer(&mut h, &mut a, &one_more);
+    assert_eq!(status_and_code(&resp), full);
+    let (_, resp) = pair_up(&mut h, &mut a, &one_more);
+    assert_eq!(status_and_code(&resp), full);
+    // One already in is told that, and its approval can be sent again.
+    let resp = enrol_answer(&mut h, &mut a, &Client::new(2));
+    assert_eq!(status_and_code(&resp), (409, "device_exists".to_owned()));
+    assert_eq!(pair_up(&mut h, &mut a, &Client::new(2)).1.status, 200);
+    assert_eq!(h.peek(|store, vault| store.devices(&vault).len()), 32);
+    assert_eq!(recover(&mut h, &Client::new(34)).status, 201);
+}
+
+/// A removal takes at most 64 names and a 16 KiB record, and closes every
+/// invite still open. One already approved is still collected.
+fn a_removal_is_bounded_and_closes_open_invites_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let open = open_session(&mut h, &mut a, Some(&[4; 33]));
+    let joiner = Client::new(7);
+    let (approved, resp) = pair_up(&mut h, &mut a, &joiner);
+    assert_eq!(resp.status, 200);
+    let root = h.hold_root(&mut a, 200, 2);
+    let keep = named(&[&a, &joiner]);
+    let names = |more: u8| -> Vec<String> {
+        named(&[&b])
+            .into_iter()
+            .chain((0..more).map(|i| made_up(1, i)))
+            .collect()
+    };
+    let ask = |gone: &[String], record: usize| {
+        epoch_request(2, gone, &keep, u64::MAX, &vec![2; record], root)
+    };
+    let bad = (400, "bad_request".to_owned());
+    assert_eq!(remove(&mut h, &mut a, &ask(&names(64), 40)), bad);
+    assert_eq!(remove(&mut h, &mut a, &ask(&names(0), 16 * 1024 + 1)), bad);
+    let largest = ask(&names(63), 16 * 1024);
+    assert_eq!(remove(&mut h, &mut a, &largest), (201, String::new()));
+    let status = |h: &mut Harness<S>, id: &str| {
+        let path = h.vpath(&format!("/pairings/{id}/join-status"));
+        h.call(&Client::unsigned("GET", &path, b""))
+    };
+    assert_eq!(status(&mut h, &open).status, 404);
+    assert_eq!(json(&status(&mut h, &approved))["status"], "ready");
 }
 
 /// A vault of the first of `clients` with the others enrolled.
@@ -2717,11 +2940,16 @@ conformance! {
     a_change_from_a_device_that_stays_still_makes_it_stale: a_change_from_a_device_that_stays_still_makes_it_stale_impl,
     a_refused_removal_writes_no_row: a_refused_removal_writes_no_row_impl,
     removals_of_nobody_do_not_stop_the_delete: removals_of_nobody_do_not_stop_the_delete_impl,
+    a_thief_spends_only_its_own_limit: a_thief_spends_only_its_own_limit_impl,
+    changes_to_who_is_in_are_limited_per_device: changes_to_who_is_in_are_limited_per_device_impl,
+    the_33rd_device_is_refused_and_recover_is_not: the_33rd_device_is_refused_and_recover_is_not_impl,
+    a_removal_is_bounded_and_closes_open_invites: a_removal_is_bounded_and_closes_open_invites_impl,
+    any_added_device_cancels: any_added_device_cancels_impl,
     a_root_is_held_back_until_the_removal_names_it: a_root_is_held_back_until_the_removal_names_it_impl,
     a_removal_naming_no_held_root_is_refused: a_removal_naming_no_held_root_is_refused_impl,
     of_two_removals_one_lands_and_the_other_root_is_dropped: of_two_removals_one_lands_and_the_other_root_is_dropped_impl,
     a_device_holds_one_root_at_a_time: a_device_holds_one_root_at_a_time_impl,
-    key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices: key_records_come_a_page_at_a_time_and_hold_hundreds_of_devices_impl,
+    key_records_come_a_page_at_a_time: key_records_come_a_page_at_a_time_impl,
     wrong_scope_device_is_refused: wrong_scope_device_is_refused_impl,
     pairing_happy_path_forged_wrap_and_wrong_secret: pairing_happy_path_forged_wrap_and_wrong_secret_impl,
     pairing_expires: pairing_expires_impl,

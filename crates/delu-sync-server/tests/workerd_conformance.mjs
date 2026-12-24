@@ -326,7 +326,7 @@ if (PHASE === "full") {
       remove: [device.fingerprint],
       keep: [creator.fingerprint],
       after: Number.MAX_SAFE_INTEGER,
-      record: b64url(randomBytes(160 * 1024)),
+      record: b64url(randomBytes(16 * 1024)),
       root: rootId,
     }),
   );
@@ -334,6 +334,70 @@ if (PHASE === "full") {
   check("full: the device is removed", removed.status === 201, JSON.stringify(removed.json));
   const last2 = await signedCall(creator, "DELETE", vpath(""));
   check("full: delete after the removal 200", last2.status === 200, JSON.stringify(last2.json));
+
+  // A thief with two devices adds devices and removes them, each removal
+  // leaving a smaller root, until the room for removals is used up.
+  const back = await signedCall(creator, "POST", vpath("/cancel-delete"));
+  check("full: cancel again 200", back.status === 200, JSON.stringify(back.json));
+  const enrolled2 = (who) =>
+    Buffer.from(JSON.stringify({ ed_pub: b64url(who.edPub), x25519_pub: b64url(who.xPub) }));
+  const thieves = [new Client(), new Client()];
+  for (const thief of thieves) {
+    const added = await signedCall(creator, "POST", vpath("/devices"), enrolled2(thief));
+    check("full: a thief is added", added.status === 201, JSON.stringify(added.json));
+  }
+  let epoch = 3;
+  // A root of `size`, then a device added and removed with a record of
+  // `record` bytes: the first step refused, and what it answered.
+  const round = async (thief, size, record) => {
+    const id = encode128(randomBytes(16));
+    const bytes = Buffer.alloc(size, 7);
+    bytes.set([1, 5, 0, epoch]);
+    const held = await signedCall(thief, "PUT", vpath(`/blobs/${id}`), bytes);
+    if (held.status !== 201) return ["root", held];
+    const victim = new Client();
+    const added = await signedCall(thief, "POST", vpath("/devices"), enrolled2(victim));
+    if (added.status !== 201) return ["add", added];
+    const removal = Buffer.from(
+      JSON.stringify({
+        epoch,
+        remove: [victim.fingerprint],
+        keep: [creator.fingerprint, ...thieves.map((t) => t.fingerprint)],
+        after: Number.MAX_SAFE_INTEGER,
+        record: b64url(randomBytes(record)),
+        root: id,
+      }),
+    );
+    const made = await signedCall(thief, "POST", vpath("/epochs"), removal);
+    if (made.status === 201) epoch += 1;
+    return ["remove", made];
+  };
+  let size = 16 * 1024 * 1024;
+  let landed = 0;
+  while (size >= 8 * 1024 && landed < 24) {
+    const [step, answer] = await round(thieves[landed < 6 ? 0 : 1], size, 40);
+    if (answer.status === 201) landed += 1;
+    else if (code(answer) === "storage_full") size /= 2;
+    else {
+      check(`full: the thief's ${step}`, false, `${answer.status} ${code(answer)}`);
+      break;
+    }
+  }
+  check("full: removals landed past the files", landed >= 4, `landed=${landed}`);
+  const [step, answer] = await round(thieves[1], 64, 16 * 1024);
+  check(
+    "full: a removal is refused for room",
+    step === "remove" && answer.status === 507 && code(answer) === "storage_full",
+    `${step} ${answer.status} ${code(answer)}`,
+  );
+  for (const [name, method, path] of [
+    ["delete", "DELETE", vpath("")],
+    ["cancel delete", "POST", vpath("/cancel-delete")],
+    ["delete again", "DELETE", vpath("")],
+  ]) {
+    const out = await signedCall(creator, method, path);
+    check(`full: the person's ${name} 200`, out.status === 200, JSON.stringify(out.json));
+  }
   finish();
 }
 

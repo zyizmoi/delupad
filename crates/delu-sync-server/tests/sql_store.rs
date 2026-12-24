@@ -8,7 +8,7 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use base64::Engine as _;
 use common::RusqliteExec;
@@ -18,12 +18,14 @@ use delu_crypt::{
     signing_public_bytes, wrap_public_bytes,
 };
 use delu_ports::SequenceRandomSource;
+use delu_sync_server::adapter_support::BAD_SIG_PER_SOURCE_PER_MIN;
 use delu_sync_server::sql_store::{BLOB_PART_BYTES, SqlExec, SqlExecError, SqlStore, SqlValue};
 use delu_sync_server::{
     CreationGate, Limits, PutOutcome, ROOT_CEILING, RateClass, Request, Response, STORAGE_CEILING,
     ServerConfig, Store, VaultRecord, VaultState, handle, purge_if_due,
 };
 use ed25519_dalek::SigningKey;
+use proptest::prelude::*;
 use x25519_dalek::StaticSecret;
 
 const ORIGIN: &str = "https://sync.example";
@@ -740,7 +742,7 @@ fn a_full_library_can_still_be_cleaned_up() {
         "remove": [device_fingerprint_text(&b.ed_pub)],
         "keep": [device_fingerprint_text(&a.ed_pub)],
         "after": u64::from(u32::MAX),
-        "record": b64(&vec![9; 160 * 1024]),
+        "record": b64(&vec![9; 16 * 1024]),
         "root": root.to_string(),
     })
     .to_string()
@@ -828,4 +830,273 @@ fn removals_of_nobody_until_refused_leave_the_delete() {
     let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
     let resp = h.call(&req);
     assert_eq!(resp.status, 200, "{}", error_code(&resp));
+}
+
+fn fingerprints(devices: &[&Client]) -> Vec<String> {
+    devices
+        .iter()
+        .map(|d| device_fingerprint_text(&d.ed_pub))
+        .collect()
+}
+
+fn enrol_body(device: &Client) -> Vec<u8> {
+    serde_json::json!({ "ed_pub": b64(&device.ed_pub), "x25519_pub": b64(&device.x_pub) })
+        .to_string()
+        .into_bytes()
+}
+
+/// A removal of `gone` with the largest record there is.
+fn removal_body(epoch: u16, gone: &[String], keep: &[String], root: BlobId) -> Vec<u8> {
+    serde_json::json!({
+        "epoch": epoch,
+        "remove": gone,
+        "keep": keep,
+        "after": u64::from(u32::MAX),
+        "record": b64(&vec![9; 16 * 1024]),
+        "root": root.to_string(),
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// A small file sealed for key epoch `epoch`.
+fn file_for(epoch: u16, payload: u8) -> Vec<u8> {
+    let mut bytes = vec![1, 1];
+    bytes.extend_from_slice(&epoch.to_be_bytes());
+    bytes.resize(64, payload);
+    bytes
+}
+
+/// The last 20 MB are for getting out: a device that adds devices and removes
+/// them is refused short of them, and the person still deletes.
+#[test]
+fn a_thief_cannot_use_the_last_slice() {
+    let full = Arc::new(AtomicBool::new(false));
+    let plan = |db, filled| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    };
+    let mut h = Harness::over(|db| plan(db, 0));
+    let [mut a, mut thief] = [1, 2].map(Client::new);
+    h.create_open(&mut a);
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol_body(&thief), NOW);
+    assert_eq!(h.call(&req).status, 201);
+    h.store = SqlStore::new(plan(h.exec.clone(), ROOT_CEILING - 3 * MIB as u64));
+
+    let keep = fingerprints(&[&a, &thief]);
+    let mut epoch = 2u16;
+    let refused = loop {
+        assert!(epoch < 10, "never refused");
+        let low = u8::try_from(epoch).unwrap();
+        let added = Client::new(10 + low);
+        let req = thief.signed_at("POST", &h.vpath("/devices"), &enrol_body(&added), NOW);
+        assert_eq!(h.call(&req).status, 201);
+        let root = BlobId::from_bytes([100 + low; 16]);
+        let held = h.put(&mut thief, root, &root_for(epoch, MIB));
+        if held.status != 201 {
+            break error_code(&held);
+        }
+        let body = removal_body(epoch, &fingerprints(&[&added]), &keep, root);
+        let req = thief.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+        assert_eq!(h.call(&req).status, 201);
+        epoch += 1;
+    };
+    assert_eq!(refused, "storage_full");
+    assert!(epoch > 2, "no removal landed");
+
+    // At the line, nothing that grows the library gets in.
+    let used = h.exec.database_size().unwrap();
+    h.store = SqlStore::new(plan(h.exec.clone(), ROOT_CEILING - used));
+    let root = BlobId::from_bytes([90; 16]);
+    let gone = [b64(&[0xee; 16])];
+    let asks: [(&str, String, Vec<u8>); 5] = [
+        ("POST", h.vpath("/devices"), enrol_body(&Client::new(40))),
+        ("POST", h.vpath("/pairings"), b"{}".to_vec()),
+        (
+            "POST",
+            h.vpath("/epochs"),
+            removal_body(epoch, &gone, &keep, root),
+        ),
+        (
+            "PUT",
+            h.vpath(&format!("/blobs/{root}")),
+            root_for(epoch, 60),
+        ),
+        (
+            "PUT",
+            h.vpath(&format!("/blobs/{}", BlobId::from_bytes([91; 16]))),
+            file_for(epoch - 1, 1),
+        ),
+    ];
+    for (method, path, body) in asks {
+        let before = h.exec.database_size().unwrap();
+        let req = thief.signed_at(method, &path, &body, NOW);
+        let resp = h.call(&req);
+        assert_eq!(
+            (resp.status, error_code(&resp).as_str()),
+            (507, "storage_full"),
+            "{method} {path}"
+        );
+        assert_eq!(h.exec.database_size().unwrap(), before, "{method} {path}");
+    }
+
+    // Delete, cancel and delete again, by the person.
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+    let req = a.signed_at("POST", &h.vpath("/cancel-delete"), b"{}", NOW);
+    assert_eq!(h.call(&req).status, 200);
+    let req = a.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+}
+
+/// Counts the key records the database hands back.
+#[derive(Clone)]
+struct CountsRecords {
+    db: RusqliteExec,
+    read: Arc<AtomicUsize>,
+}
+
+impl SqlExec for CountsRecords {
+    fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError> {
+        let rows = self.db.exec(query, params)?;
+        if query.contains("record FROM key_records") {
+            self.read.fetch_add(rows.len(), Ordering::SeqCst);
+        }
+        Ok(rows)
+    }
+}
+
+/// A page of key records takes a page from the database, however many there
+/// are.
+#[test]
+fn a_page_of_records_reads_a_page() {
+    let read = Arc::new(AtomicUsize::new(0));
+    let mut h = Harness::over(|db| CountsRecords {
+        db,
+        read: read.clone(),
+    });
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    for epoch in 2..=101 {
+        h.store
+            .add_key_record(&h.vault_id, epoch, vec![1; 40])
+            .expect("added");
+    }
+    read.store(0, Ordering::SeqCst);
+    let req = a.signed_at("GET", &h.vpath("/epochs?since=0"), b"", NOW);
+    let reply = json(&h.call(&req));
+    assert_eq!(reply["records"].as_array().map(Vec::len), Some(16));
+    assert_eq!(reply["has_more"], true);
+    let read = read.load(Ordering::SeqCst);
+    assert!(read <= 17, "{read} records read for one page");
+}
+
+/// A count kept for a minute that has passed goes when the next is written.
+#[test]
+fn old_bad_signature_rows_go() {
+    let mut h = Harness::new();
+    h.create_open(&mut Client::new(1));
+    let counted = BAD_SIG_PER_SOURCE_PER_MIN / 4;
+    h.store.record_bad_sig("10.0.0.1", 100, counted);
+    h.store.record_bad_sig("10.0.0.2", 105, counted);
+    let rows = h
+        .exec
+        .exec(
+            "SELECT counter_key FROM rate_persist WHERE counter_key LIKE 'bad:%'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(rows, [[SqlValue::Text("bad:10.0.0.2".into())]]);
+}
+
+/// What one of the devices asks for, in any order.
+#[derive(Debug, Clone, Copy)]
+enum Asked {
+    File,
+    Root,
+    Add,
+    Invite,
+    Remove,
+    Delete,
+    Cancel,
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// Whatever the devices ask near the ceiling, nothing but a delete and its
+    /// cancel is written past it.
+    #[test]
+    fn only_getting_out_writes_past_the_ceiling(
+        room in 0u64..100_000,
+        asked in proptest::collection::vec(
+            (
+                prop_oneof![
+                    Just(Asked::File),
+                    Just(Asked::Root),
+                    Just(Asked::Add),
+                    Just(Asked::Invite),
+                    Just(Asked::Remove),
+                    Just(Asked::Delete),
+                    Just(Asked::Cancel),
+                ],
+                0usize..3,
+            ),
+            1..60,
+        ),
+    ) {
+        let full = Arc::new(AtomicBool::new(false));
+        let plan = |db, filled| FreePlan { db, filled, full: full.clone() };
+        let mut h = Harness::over(|db| plan(db, 0));
+        let mut devices = [1, 2, 3].map(Client::new);
+        h.create_open(&mut devices[0]);
+        for n in 1..3 {
+            let body = enrol_body(&devices[n]);
+            let req = devices[0].signed_at("POST", &h.vpath("/devices"), &body, NOW);
+            prop_assert_eq!(h.call(&req).status, 201);
+        }
+        let used = h.exec.database_size().unwrap();
+        let filled = ROOT_CEILING - used - room;
+        h.store = SqlStore::new(plan(h.exec.clone(), filled));
+        let keep = fingerprints(&[&devices[0], &devices[1], &devices[2]]);
+        let mut epoch = 2u16;
+        for (n, (ask, by)) in asked.into_iter().enumerate() {
+            let low = u8::try_from(n).unwrap();
+            let blob = BlobId::from_bytes([low + 100; 16]);
+            let (method, path, body) = match ask {
+                Asked::File => ("PUT", h.vpath(&format!("/blobs/{blob}")), file_for(epoch - 1, low)),
+                Asked::Root => ("PUT", h.vpath(&format!("/blobs/{blob}")), root_for(epoch, 4096)),
+                Asked::Add => ("POST", h.vpath("/devices"), enrol_body(&Client::new(low + 10))),
+                Asked::Invite => ("POST", h.vpath("/pairings"), b"{}".to_vec()),
+                Asked::Remove => {
+                    let root = h.put(&mut devices[by], blob, &root_for(epoch, 60));
+                    if root.status != 201 {
+                        continue;
+                    }
+                    let gone = [b64(&[low; 16])];
+                    ("POST", h.vpath("/epochs"), removal_body(epoch, &gone, &keep, blob))
+                }
+                Asked::Delete => ("DELETE", h.vpath(""), Vec::new()),
+                Asked::Cancel => ("POST", h.vpath("/cancel-delete"), b"{}".to_vec()),
+            };
+            let before = h.exec.database_size().unwrap() + filled;
+            let req = devices[by].signed_at(method, &path, &body, NOW);
+            let resp = h.call(&req);
+            let after = h.exec.database_size().unwrap() + filled;
+            if matches!(ask, Asked::Delete | Asked::Cancel) {
+                prop_assert_ne!(resp.status, 507, "{:?}", ask);
+            } else if !matches!(ask, Asked::Root) && before + body.len() as u64 > ROOT_CEILING {
+                // A root may drop the held ones first, so what it finds is
+                // judged by what it leaves, below.
+                prop_assert!(resp.status >= 400, "{:?} got {}", ask, resp.status);
+                prop_assert_eq!(after, before, "{:?} wrote", ask);
+            }
+            // Page overhead, and the rows of the calls that get out.
+            prop_assert!(after <= ROOT_CEILING + 128 * 1024, "{:?} left {}", ask, after);
+            if matches!(ask, Asked::Remove) && resp.status == 201 {
+                epoch += 1;
+            }
+        }
+    }
 }
