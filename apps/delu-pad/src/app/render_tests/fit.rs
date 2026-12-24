@@ -35,7 +35,7 @@ const SIZES: [(f32, f32); 5] = [
     (1360., 900.),
 ];
 /// How many controls a failing line names.
-const SHOWN: usize = 4;
+const SHOWN: usize = 400;
 /// The large text a phone's owner can ask for.
 const LARGE: f32 = 1.3;
 /// How much of a phone the on-screen keyboard takes.
@@ -627,6 +627,25 @@ impl gpui::Render for Planted {
                     .child(button("hidden", 20., 20.))
                     .child(div().absolute().inset_0().occlude()),
             )
+            // rows under a scroller's fold, wider than the phone: one of its own, and one of a
+            // scroller inside it that the fold hides whole
+            .child(
+                div()
+                    .id("scroller")
+                    .w_full()
+                    .h(px(60.))
+                    .overflow_y_scroll()
+                    .child(div().h(px(200.)))
+                    .child(button("below-the-fold", 420., 48.).child("Under the fold"))
+                    .child(
+                        div()
+                            .id("inner-scroller")
+                            .w_full()
+                            .h(px(60.))
+                            .overflow_y_scroll()
+                            .child(button("in-the-inner", 420., 48.).child("Inner")),
+                    ),
+            )
     }
 }
 
@@ -657,6 +676,8 @@ fn planted_faults_are_found() {
     };
     for (rule, control) in [
         (Rule::CutOff, "too-wide"),
+        (Rule::CutOff, "below-the-fold"),
+        (Rule::CutOff, "in-the-inner"),
         (Rule::LabelCut, "Check me and notes"),
         (Rule::SmallTarget, "too-small"),
         (Rule::Overlap, "under"),

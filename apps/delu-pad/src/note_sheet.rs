@@ -78,7 +78,7 @@ impl Workspace {
                 .store
                 .file_path(&id)
                 .or_else(|| self.store.local_path(&id)),
-            shown: self.shown_path(&id, crate::local_folders::PATHS_READABLE),
+            shown: self.shown_path(&id, crate::local_folders::paths_readable()),
             local: meta.local(),
             place: self
                 .entries
@@ -468,8 +468,8 @@ fn details_body(info: &DocInfo, compact: bool) -> AnyElement {
                                         .child(explain),
                                 ),
                         )
-                        // Android has no file manager to reveal in (V02-13): no button there
-                        .when(!cfg!(target_os = "android"), |d| {
+                        // no file manager to show it in on a phone or in a browser
+                        .when(crate::local_folders::paths_readable(), |d| {
                             d.child(
                                 div().flex().child(
                                     crate::design::Button::outline("note-sheet-reveal")
@@ -520,8 +520,8 @@ fn details_body(info: &DocInfo, compact: bool) -> AnyElement {
                                         .child(explain),
                                 ),
                         )
-                        // Android has no file manager to reveal in (V02-13): no button there
-                        .when(!cfg!(target_os = "android"), |d| {
+                        // no file manager to show it in on a phone or in a browser
+                        .when(crate::local_folders::paths_readable(), |d| {
                             d.child(
                                 crate::design::Button::outline("note-sheet-reveal")
                                     .sized(crate::design::ButtonSize::Sm)

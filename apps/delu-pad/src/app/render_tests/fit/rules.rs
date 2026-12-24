@@ -246,14 +246,23 @@ pub(super) fn check(records: &[PaintRecord], frame: &Frame<'_>) -> Vec<Fault> {
             || SCROLLS
                 .iter()
                 .any(|(name, _)| rec.path.iter().any(|p| p == name));
+        let clip = Rect::of(rec.clip).meet(window);
         if visible(rec, window).empty() {
             // Off the window: a fault only for what the scene opened to be seen.
             if in_root && !across && !down && !bounds.empty() {
                 fault(Rule::CutOff, "off the screen".into());
             }
-            continue;
+            // Above or below what a scroller shows is one scroll away, so its width counts all
+            // the same: a row under the fold runs off the side as one on the first screen does.
+            // Not what a scroller that is itself off the window holds (a drawer parked aside).
+            // A scroller inside another below the fold has no height left to show, only a width.
+            let scrolled_away = down
+                && clip.width() > 0.5
+                && (bounds.top >= clip.bottom || bounds.bottom <= clip.top);
+            if !scrolled_away {
+                continue;
+            }
         }
-        let clip = Rect::of(rec.clip).meet(window);
         let is_control = matches!(rec.what, Painted::Control { .. });
         let boxed = matches!(
             rec.what,

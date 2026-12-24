@@ -4851,3 +4851,160 @@ fn the_phone_keyboard_bar_pins_undo_and_keeps_link_whole(cx: &mut TestAppContext
     assert_eq!(body_text(&ws, cx, body), "hello");
     crate::delu_mobile::set_keyboard(0.);
 }
+
+/// The bar over the keyboard follows the field being typed in: in a reply it is undo, redo and
+/// Done, its keys act on the reply and never on the note behind it, and Done sends nothing.
+#[gpui::test]
+fn phone_a_reply_has_its_bar_and_the_keys_act_on_the_reply(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always loves this idea and nobody disagrees with it at all.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    let card = super::a_card(&ws, cx);
+    ready_remote(&ws, cx);
+    let mock = super::ai::fake_bridge(&ws, cx);
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    // the note has a step of its own to take back
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_input("Truly. ");
+    cx.run_until_parked();
+    let (block, _) = text_block(&ws, cx);
+    let note = body_text(&ws, cx, block);
+    crate::delu_mobile::set_keyboard(320.);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update_in(cx, |w, window, cx| w.reader_begin_reply(&card, window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let bar = cx.debug_bounds("kb-toolbar").expect("a reply has the bar");
+    assert!(cx.debug_bounds("tb-done").is_some(), "with Done");
+    assert!(cx.debug_bounds("tb-check").is_none(), "and no note keys");
+    assert!(cx.debug_bounds("tb-link").is_none(), "nor any format");
+    let sheet = cx.debug_bounds("touch-sheet").expect("the reply's sheet");
+    assert!(
+        sheet.bottom() <= bar.top() + px(1.),
+        "the sheet stands on the bar: {sheet:?} {bar:?}"
+    );
+    // and its shadow does not fall on it: the bar is painted after the sheet
+    let done = cx.debug_bounds("tb-done").expect("with Done");
+    let painted = cx.update(|window, cx| {
+        window.debug_record_paint();
+        window.draw(cx).clear(cx);
+        window.debug_paint_records().to_vec()
+    });
+    let at = |b: gpui::Bounds<gpui::Pixels>| painted.iter().position(|r| r.bounds == b);
+    assert!(
+        at(sheet).is_some() && at(done) > at(sheet),
+        "Done {:?} is painted after the sheet {:?}",
+        at(done),
+        at(sheet)
+    );
+    cx.simulate_input("seats matter");
+    cx.run_until_parked();
+    let reply = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| w.reader.reply_field.read(cx).text.to_string())
+    };
+    let press = |cx: &mut VisualTestContext, ws: &Entity<Workspace>, key: &'static str| {
+        draw(cx, ws, (390., 844.));
+        let at = cx.debug_bounds(key).expect("the key").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, &ws, "tb-undo");
+    assert_eq!(reply(&ws, cx), "", "undo takes back the reply's typing");
+    // with nothing left in the reply, the key still never reaches the note
+    press(cx, &ws, "tb-undo");
+    assert_eq!(body_text(&ws, cx, block), note, "the note is as it was");
+    press(cx, &ws, "tb-redo");
+    assert_eq!(reply(&ws, cx), "seats matter", "redo puts it again");
+    press(cx, &ws, "tb-done");
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.replying.is_none(), "Done leaves the reply");
+        assert_eq!(
+            w.reader.drafts.get(&card).map(String::as_str),
+            Some("seats matter"),
+            "its words wait as the draft"
+        );
+    });
+    assert_eq!(mock.calls(), 0, "Done sends nothing");
+    assert_eq!(body_text(&ws, cx, block), note);
+    assert!(cx.debug_bounds("kb-toolbar").is_none(), "the bar goes");
+    crate::design::motion::freeze(None);
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Your own margin note has the same short bar; Done saves it, as the card's Done does.
+#[gpui::test]
+fn phone_own_note_bar_undoes_the_field_and_done_saves(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five six\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 7);
+    let note = body_text(&ws, cx, block);
+    crate::delu_mobile::set_keyboard(320.);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("tb-done").is_some(), "the short bar");
+    assert!(cx.debug_bounds("tb-check").is_none(), "no note keys");
+    cx.simulate_input("my margin words");
+    cx.run_until_parked();
+    let field = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| w.reader.note_field.read(cx).text.to_string())
+    };
+    let press = |cx: &mut VisualTestContext, ws: &Entity<Workspace>, key: &'static str| {
+        draw(cx, ws, (390., 844.));
+        let at = cx.debug_bounds(key).expect("the key").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, &ws, "tb-undo");
+    assert_eq!(field(&ws, cx), "");
+    press(cx, &ws, "tb-redo");
+    assert_eq!(field(&ws, cx), "my margin words");
+    press(cx, &ws, "tb-done");
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.editing.is_none(), "Done leaves the field");
+        assert!(
+            w.reader
+                .cards
+                .iter()
+                .any(|c| c.is_own() && !c.is_draft() && c.body == "my margin words"),
+            "and saves the note"
+        );
+    });
+    assert_eq!(
+        body_text(&ws, cx, block),
+        note,
+        "the note's words are untouched"
+    );
+    crate::design::motion::freeze(None);
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Only the note, your own note and a reply keep a bar: search's field has none.
+#[gpui::test]
+fn phone_search_field_has_no_writing_bar(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three\n");
+    draw(cx, &ws, (390., 844.));
+    crate::delu_mobile::set_keyboard(320.);
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("kb-toolbar").is_none());
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}

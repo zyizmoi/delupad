@@ -298,11 +298,12 @@ impl Workspace {
         let escape = move |_: &mut Window, cx: &mut App| {
             let _ = ws.update(cx, |w, cx| w.close_refused(cx));
         };
-        // The absolute path on desktop; the relative one on the web, as 复制路径 does.
-        #[cfg(target_family = "wasm")]
-        let copy = PathBuf::from(&f.rel);
-        #[cfg(not(target_family = "wasm"))]
-        let copy = f.path.clone();
+        // The absolute path where it says something; else the file within the library.
+        let copy = if crate::local_folders::paths_readable() {
+            f.path.clone()
+        } else {
+            PathBuf::from(&f.rel)
+        };
         let facts = facts(f);
         let body = div()
             .flex()

@@ -6555,11 +6555,10 @@ impl Workspace {
         // ends where the keyboard toolbar starts, so the caret is revealed above it.
         let typing_short = !drawer_up && mobile_env.typing_in_short_window();
         let toolbar_room = if typing_short
-            && self.editor.as_ref().is_some_and(|e| {
-                mobile_env
-                    .input
-                    .keyboard_toolbar(e.read(cx).touch_typing(window))
-            }) {
+            && mobile_env
+                .input
+                .keyboard_toolbar(self.writing(window, cx).is_some())
+        {
             crate::delu_mobile::toolbar::HEIGHT
         } else {
             0.

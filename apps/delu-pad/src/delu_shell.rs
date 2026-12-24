@@ -1817,7 +1817,7 @@ impl Workspace {
         .size_full();
 
         // no path a person can read (a phone, a browser): the library's name stands in for it
-        let path = if !crate::local_folders::PATHS_READABLE {
+        let path = if !crate::local_folders::paths_readable() {
             if lib_name.is_empty() {
                 "notes".to_string()
             } else {
@@ -3362,12 +3362,12 @@ impl Workspace {
     /// Where the note in front is, as the status bar writes it.
     pub(crate) fn status_path(&self) -> String {
         self.current.as_deref().map_or_else(String::new, |id| {
-            self.shown_path(id, crate::local_folders::PATHS_READABLE)
+            self.shown_path(id, crate::local_folders::paths_readable())
         })
     }
 
     /// Where note `id` is, as a person reads it: its path where `paths` are readable
-    /// (`local_folders::PATHS_READABLE`), else the library's name and the file within it.
+    /// (`local_folders::paths_readable`), else the library's name and the file within it.
     pub(crate) fn shown_path(&self, id: &str, paths: bool) -> String {
         if let Some(file) = self.outside_file(id) {
             return match file.file_name() {

@@ -2471,20 +2471,26 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
             .text_color(st.color("code.color").unwrap_or(text))
             .child(s)
     };
+    // a piece of the first paragraph wraps inside itself when it is wider than the page
+    let piece = |s: &'static str| div().min_w_0().child(s);
     let para = p(div().flex().flex_wrap().items_center())
-        .child(tr("Delupad 是一款", "Delupad is a "))
+        .child(piece(tr("Delupad 是一款", "Delupad is a ")))
         .child(
             div()
+                .min_w_0()
                 .font_weight(FontWeight(st.num("strong.weight")))
                 .text_color(st.color("strong.color").unwrap_or(text))
                 .child(tr("安静的本地笔记应用", "writing app")),
         )
-        .child(tr("，", ", "))
-        .child(tr("文档就是电脑上的文件。", "your notes are files. "))
-        .child(tr("输入 ", "Type "))
+        .child(piece(tr("，", ", ")))
+        .child(piece(tr(
+            "文档就是电脑上的文件。",
+            "your notes are files. ",
+        )))
+        .child(piece(tr("输入 ", "Type ")))
         .child(chip("/"))
-        .child(tr(" 插入内容，", " to insert, "))
-        .child(tr("详见", "see "))
+        .child(piece(tr(" 插入内容，", " to insert, ")))
+        .child(piece(tr("详见", "see ")))
         // The full stop rides with the link, so it never wraps alone.
         .child(
             div()
@@ -2544,30 +2550,38 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         tr("Walden, 1854", "Walden"),
     );
     let indent = sc(st.num("list.indent")).max(px(10.));
-    let marker = |m: Div| div().flex_none().w(indent).flex().justify_center().child(m);
+    // a row's marker sits on its first line; the words take the rest of the row and wrap there
+    let marker = |m: Div| {
+        div()
+            .flex_none()
+            .w(indent)
+            .h(sc(line))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(m)
+    };
+    let item = |c: Div| p(c.flex_1().min_w_0());
     let bullet_c = st.color("bullet.color").unwrap_or(text);
     let bullet = |s: &'static str| {
         div()
             .flex()
-            .items_center()
             .child(marker(
                 div().size(sc(6.).max(px(3.))).rounded_full().bg(bullet_c),
             ))
-            .child(p(div()).child(s))
+            .child(item(div()).child(s))
     };
     let num_c = st.color("number.color").unwrap_or(text);
     let number = |n: &'static str, s: &'static str| {
         div()
             .flex()
-            .items_center()
             .child(marker(p(div()).text_color(num_c).child(n)))
-            .child(p(div()).child(s))
+            .child(item(div()).child(s))
     };
     let task_size = st.num("task.size");
     let task = |done: bool, label: &'static str| {
         div()
             .flex()
-            .items_center()
             .child(marker(
                 div()
                     .size(sc(task_size))
@@ -2592,7 +2606,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
                         )
                     }),
             ))
-            .child(p(div()).child(label).when(done, |d| {
+            .child(item(div()).child(label).when(done, |d| {
                 d.text_color(
                     st.color("done.color")
                         .unwrap_or_else(|| st.token("todo_done")),
@@ -2613,7 +2627,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
                     .unwrap_or_else(|| st.token("quote_bar"))),
         )
         .child(
-            p(div())
+            item(div())
                 .text_color(st.color("quote.color").unwrap_or(text))
                 .when(st.flag("quote.italic"), |d| d.italic())
                 .child(tr(
@@ -2659,6 +2673,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
     let cell = |s: &'static str, head: bool| {
         div()
             .flex_1()
+            .min_w_0()
             .px(px(6.))
             .py(px(3.))
             .when(head, |d| {
@@ -2743,7 +2758,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
     .w_full()
     .h(px(hr_w));
     let syn = |k: &str| st.color(&format!("syntax.{k}")).unwrap_or(text);
-    let tok = |s: &'static str, c: Hsla| div().text_color(c).child(s);
+    let tok = |s: &'static str, c: Hsla| div().min_w_0().text_color(c).child(s);
     let code_line = |n: &'static str, parts: Vec<Div>| {
         div()
             .flex()
@@ -2760,7 +2775,8 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
                         .child(n),
                 )
             })
-            .children(parts)
+            // a line longer than the sample wraps under its own start
+            .child(div().flex_1().min_w_0().flex().flex_wrap().children(parts))
     };
     let code = div()
         .w_full()
@@ -2843,7 +2859,15 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
                 .min_w_0()
                 .overflow_hidden()
                 .max_w((sc(st.num("page.width")) * 1.5).min(px(880.)))
-                .px(px(40.))
+                // a phone's own page margin
+                .px(px(
+                    if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
+                    {
+                        20.
+                    } else {
+                        40.
+                    },
+                ))
                 .pt(px(28.))
                 .flex()
                 .flex_col()
@@ -4853,7 +4877,8 @@ impl Workspace {
                 d.child(
                     div()
                         .flex_none()
-                        .w(px(52.))
+                        // holds "Costs" on one line at the largest text
+                        .w(px(56.))
                         .border_r_1()
                         .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule))
                         .px(px(8.))
@@ -5033,7 +5058,11 @@ impl Workspace {
                         let next = (pt + d).clamp(themes::DOC_MIN, themes::DOC_MAX);
                         if next != pt { w.set_doc_size_soon(format!("{next}"), cx) }
                     };
-                    div().flex_none().flex().flex_col().items_end().gap(px(10.))
+                    // never wider than the row: the presets take a second line on a phone
+                    div().max_w_full().min_w_0().flex().flex_col().gap(px(10.))
+                        // under its name on a phone, from the left edge; else at the row's end
+                        .when(compact, |d| d.items_start())
+                        .when(!compact, |d| d.items_end())
                         .child(segmented("doc-size", &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large"), tr("特大", "Extra large"), tr("自定义", "Custom")], sel,
                             move |w, i, cx| {
                                 DOC_CUSTOM.with(|c| c.set(i == 4));
@@ -5152,28 +5181,27 @@ impl Workspace {
             .into_iter()
             .map(|(key, name, path, error)| {
                 let (k, n, p) = (key.clone(), name.clone(), path.clone());
-                let sub: SharedString = match error {
-                    Some(e) => format!("{} · {}", short(&path), diagnostic(&e)).into(),
-                    None => short(&path).into(),
+                // where a path means nothing, the folder's name above is all there is to say
+                let at = crate::local_folders::paths_readable().then(|| short(&path));
+                let sub: Option<SharedString> = match (at, error) {
+                    (Some(at), Some(e)) => Some(format!("{at} · {}", diagnostic(&e)).into()),
+                    (Some(at), None) => Some(at.into()),
+                    (None, e) => e.map(|e| diagnostic(&e).into()),
                 };
                 row(
                     name,
-                    Some(sub),
+                    sub,
                     div()
                         .flex_none()
                         .flex()
                         .gap(px(8.))
-                        // a browser tab has no file manager to show it in, and Android
-                        // cannot be handed a file:// path (V02-13)
-                        .when(
-                            !cfg!(target_family = "wasm") && !cfg!(target_os = "android"),
-                            |d| {
-                                d.child(
-                                    button(SharedString::from(format!("reveal-{key}")), reveal)
-                                        .on_click(move |_, _, cx| cx.reveal_path(&p)),
-                                )
-                            },
-                        )
+                        // no file manager to show it in on a phone or in a browser
+                        .when(crate::local_folders::paths_readable(), |d| {
+                            d.child(
+                                button(SharedString::from(format!("reveal-{key}")), reveal)
+                                    .on_click(move |_, _, cx| cx.reveal_path(&p)),
+                            )
+                        })
                         // A test run's one top-level folder (`DELU_HOME`) is fixed.
                         // and the only folder stays: a library with none is a dead end
                         .when(

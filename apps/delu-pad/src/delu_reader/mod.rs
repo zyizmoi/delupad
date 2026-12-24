@@ -9,7 +9,7 @@ pub(crate) mod margin;
 pub(crate) mod own;
 pub(crate) mod state;
 mod touch_card;
-pub(crate) use glue::CheckKind;
+pub(crate) use glue::{CheckKind, Writing};
 pub(crate) use state::DeluReader;
 
 /// The notes with a Check me left for a resume, sorted (tests only).
