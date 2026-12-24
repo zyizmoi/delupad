@@ -31,6 +31,7 @@ macro_rules! off_ui {
         }
         #[cfg(target_family = "wasm")]
         {
+            let _ = &$cx;
             $fut
         }
     }};
