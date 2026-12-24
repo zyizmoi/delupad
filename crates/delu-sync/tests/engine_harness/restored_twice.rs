@@ -389,3 +389,44 @@ fn a_merge_the_server_hid_and_shows_later_loses_nothing() {
     w.settle(&[0, 1, 2]).expect("settled");
     all_there(&w, &["one", "two", "three", "four", "five"], false);
 }
+
+/// A deleted note is only missing from the folder. When the merge that said so
+/// is dropped, the next one says it: the note goes on every device, and comes
+/// back on none.
+#[test]
+fn a_delete_in_a_dropped_merge_is_sent_again() {
+    const GONE: &str = "gone.md";
+    let mut w = World::new(3);
+    w.write(0, NOTE, "one\n\ntwo\n");
+    w.write(0, GONE, "to be deleted\n");
+    for d in 0..3 {
+        w.round(d).expect("before");
+    }
+    super::super::remove(&w.devices[2].vault, GONE);
+    w.write(2, NOTE, "two\n");
+    assert!(refused_round(&mut w).is_err());
+    add_line(&w, 0, "three");
+    w.round(0).expect("sent");
+    refused_round(&mut w).expect("a refused resend still pulls");
+    assert_eq!(w.read(2, NOTE), "two\n\nthree\n", "taken in");
+    let there = |w: &World, d: usize| w.library(d).iter().any(|(path, _)| path == GONE);
+    assert!(!there(&w, 2), "still deleted here");
+
+    // One manifest says it all. The old one sent late would need a second to
+    // join it with device 0's change.
+    let manifests = |w: &World| w.stored_manifests(2);
+    let before = manifests(&w);
+    w.round(2).expect("a new one is made");
+    assert_eq!(manifests(&w), before + 1);
+    w.round(0).expect("read");
+    assert!(!there(&w, 0), "the delete arrived");
+    w.settle(&[0, 1, 2]).expect("settled");
+    for d in 0..3 {
+        assert!(!there(&w, d), "{d}: the deleted note is back");
+        assert_eq!(
+            w.read(d, NOTE),
+            "two\n\nthree\n",
+            "{d}: the cut line is back"
+        );
+    }
+}
