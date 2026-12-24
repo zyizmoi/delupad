@@ -194,8 +194,7 @@ impl Workspace {
         }
         // Before the path is forgotten: leaving writes the deletions whose Undo it ends.
         self.reader_reset_note(cx);
-        self.reader.path = None;
-        self.reader.doc = None;
+        self.reader.set_note(None, None);
         self.reader.margin = None;
         // Left as when another page opens: what was written last stays a version (#488).
         if let Some(previous) = self.current.take()

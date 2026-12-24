@@ -943,3 +943,39 @@ fn a_crumb_and_a_new_note_stay_in_the_folder_on_screen(cx: &mut TestAppContext) 
     save(&ws, cx);
     assert_eq!((count(&dirs[0]), count(&dirs[1])), (1, 2), "the new note");
 }
+
+/// What Delu said of one note is not shown on its namesake, and a check out on one does not show
+/// the other as being read.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_read_and_its_trouble_stay_with_their_note(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, DESK);
+    click(&ws, cx, &a);
+    super::check_nav::recording_bridge_with(&ws, cx, delu_ai::MockLlm::new());
+    let why = "could not read it";
+    ws.update(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.set_trouble_at(&key, why.to_owned());
+        w.seed_run_for_test(&key);
+    });
+    let said = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            assert!(w.reader.note_key().is_some(), "a note");
+            (w.reader.error().map(str::to_owned), w.reader.reading())
+        })
+    };
+
+    click(&ws, cx, &b);
+    let (line, reading) = said(cx);
+    assert_ne!(line.as_deref(), Some(why), "said of the other");
+    assert!(!reading, "the other is being read");
+
+    click(&ws, cx, &a);
+    assert_eq!(said(cx), (Some(why.to_owned()), true));
+}

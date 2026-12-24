@@ -122,7 +122,7 @@ const TEST_PACE_BUDGET: Duration = Duration::from_millis(1_500);
 struct CheckKey {
     /// The top-level library folder (None for a note with no folder).
     top: Option<String>,
-    /// The note's app id, which a rename does not change.
+    /// The note's run key, which a rename does not change.
     note: String,
 }
 
@@ -475,8 +475,10 @@ impl Workspace {
         {
             return key.to_owned();
         }
-        self.entry_of_reader_path(path)
-            .map_or_else(|| path.to_owned(), |e| e.id.clone())
+        let id = self
+            .entry_of_reader_path(path)
+            .map_or(path, |e| e.id.as_str());
+        super::state::run_key(self.reader.top.as_deref(), id)
     }
 
     /// The note at `path` in the folder the reader works in: every folder can hold a file of
@@ -1202,8 +1204,7 @@ impl Workspace {
                 let (check, _) = self.reader_off_reason();
                 crate::logging::write(&format!("Delu is off the open note: {check}"));
             }
-            self.reader.path = None;
-            self.reader.doc = None;
+            self.reader.set_note(None, None);
             self.reader.margin = None;
             return;
         };
@@ -1236,7 +1237,8 @@ impl Workspace {
                     self.reader.read_only = b.access().is_read_only();
                     self.reader.bridge = Some(b);
                     self.reader_stamp_bridge(cx);
-                    if let Some(key) = self.current.clone() {
+                    if let Some(id) = &self.current {
+                        let key = super::state::run_key(top.as_deref(), id);
                         self.reader.clear_hint_at(&key);
                     }
                     self.reader.choice = None;
@@ -1260,8 +1262,7 @@ impl Workspace {
                 Err(e) => self.reader_comments_failed(CommentsTrouble::NotSaved, e.friendly(), cx),
             }
         }
-        self.reader.path = Some(path);
-        self.reader.doc = self.current.clone();
+        self.reader.set_note(Some(path), self.current.clone());
         self.reader_reopen_own(cx);
         self.reader.window_active = window.is_window_active();
         self.voice_count_unfiled();
@@ -3733,10 +3734,9 @@ impl Workspace {
         };
         // A note deleted while its check was out has no line left and no result to store: the run
         // is settled as failed (nothing is written, no note file is made again).
-        let live = self
-            .entries
-            .iter()
-            .any(|e| e.id == key && run_top.as_ref().is_none_or(|t| *t == e.top));
+        let live = self.entries.iter().any(|e| {
+            e.id == super::state::key_id(key) && run_top.as_ref().is_none_or(|t| *t == e.top)
+        });
         if let Err(e) = &result {
             self.reader_note_model_refused(e, cx);
         }
