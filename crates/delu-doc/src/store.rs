@@ -7944,6 +7944,45 @@ impl Store {
         (gone, r)
     }
 
+    /// Move the file at `rel` (under the top folder, `/` between names) to the 回收站, for one
+    /// another app removed from the folder this one mirrors. A page goes as a deleted page does;
+    /// any other file (a picture) is kept under `trash/shared/`, never over one already there.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be moved, or `rel` is not a plain relative path.
+    pub fn trash_file(&mut self, rel: &str) -> Result<()> {
+        anyhow::ensure!(
+            !rel.is_empty() && rel.split('/').all(|part| !matches!(part, "" | "." | "..")),
+            "Not a path in this folder"
+        );
+        if self.ids_at(rel).is_empty() {
+            self.list();
+        }
+        if let Some(id) = self.ids_at(rel).into_iter().next() {
+            self.delete(&id, None)?;
+        }
+        let from = self.top_dir.join(rel);
+        if !from.fs_is_file() {
+            return Ok(());
+        }
+        let _lock = self.begin_write()?;
+        let kept = self.trash_dir().join("shared");
+        let to = kept.join(rel);
+        crate::vfs::create_dir_all(to.parent().unwrap_or(&kept))?;
+        let mut n = 1;
+        let mut free = to.clone();
+        while free.fs_try_exists()? {
+            n += 1;
+            free = to.with_file_name(format!(
+                "{n} {}",
+                to.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
+        crate::vfs::rename(&from, &free)?;
+        Ok(())
+    }
+
     /// Put one entry in the 回收站: a document's file, or a folder with what is left in it.
     fn trash_one(&mut self, id: &str, root: Option<String>) -> Result<()> {
         self.trash_many(&[(id.to_string(), root)], false)
@@ -15648,6 +15687,40 @@ mod tests {
             Some(a.as_str())
         );
         assert!(s.list_trash().is_empty());
+    }
+
+    /// A file another app removed from the folder a mirror copies goes to the Trash: a note
+    /// as a deleted one does, anything else kept beside them.
+    #[test]
+    fn a_file_removed_elsewhere_goes_to_the_trash() {
+        let lib = Lib::new("trash-file");
+        let mut s = lib.open();
+        crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
+        crate::vfs::write(lib.0.join("sub/theirs.md"), "their words\n").unwrap();
+        for text in ["one", "two"] {
+            crate::vfs::write(lib.0.join("sub/pic.png"), text).unwrap();
+            s.trash_file("sub/pic.png").unwrap();
+        }
+        // Not listed yet when it goes: the library looks first.
+        s.trash_file("sub/theirs.md").unwrap();
+        assert!(!lib.0.join("sub/theirs.md").fs_exists());
+        let t = s.list_trash();
+        assert_eq!(t.len(), 1);
+        assert!(!s.restore(&t[0].id).unwrap());
+        assert_eq!(
+            crate::vfs::read_to_string(lib.0.join("sub/theirs.md")).unwrap(),
+            "their words\n"
+        );
+        let kept = s.trash_dir().join("shared/sub");
+        assert_eq!(
+            crate::vfs::read_to_string(kept.join("pic.png")).unwrap(),
+            "one"
+        );
+        assert_eq!(
+            crate::vfs::read_to_string(kept.join("2 pic.png")).unwrap(),
+            "two"
+        );
+        assert!(s.trash_file("../out.md").is_err());
     }
 
     /// 自动删除 after the chosen days, never past `TRASH_DAYS`.

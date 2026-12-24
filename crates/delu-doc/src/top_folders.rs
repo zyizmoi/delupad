@@ -798,20 +798,29 @@ impl TopFolders {
         } else {
             std::env::var_os("DELU_HOME").map(PathBuf::from)
         };
-        self.can_rename_beside(key, started_on.as_deref())
+        let mirrors = std::env::var_os("DELU_SHARED_MIRRORS").map(PathBuf::from);
+        self.can_rename_beside(key, started_on.as_deref(), mirrors.as_deref())
     }
 
     /// `can_rename`, `started_on` the folder the run's launch named, which stays where it put it:
     /// it is where the run's library lives (a preview's is the real one), and renaming it would
-    /// move that.
-    fn can_rename_beside(&self, key: &str, started_on: Option<&Path>) -> bool {
+    /// move that. `mirrors` holds the shared folders' mirrors (Android): a picked folder keeps its
+    /// name, since the list of picked folders names its mirror by path.
+    fn can_rename_beside(
+        &self,
+        key: &str,
+        started_on: Option<&Path>,
+        mirrors: Option<&Path>,
+    ) -> bool {
         if cfg!(target_family = "wasm") {
             return false;
         }
         let Some(r) = self.folder(key).filter(|r| r.store.is_some()) else {
             return false;
         };
-        if started_on.is_some_and(|h| canonical(h) == canonical(&r.path)) {
+        if started_on.is_some_and(|h| canonical(h) == canonical(&r.path))
+            || mirrors.is_some_and(|m| canonical(&r.path).starts_with(canonical(m)))
+        {
             return false;
         }
         let system = [
@@ -1307,18 +1316,33 @@ mod tests {
         };
         let (kh, ko) = (tops.add(&home).unwrap(), tops.add(&other).unwrap());
         assert!(
-            !tops.can_rename_beside(&kh, Some(&home))
-                && !tops.can_rename_beside(&kh, Some(&home.join("."))),
+            !tops.can_rename_beside(&kh, Some(&home), None)
+                && !tops.can_rename_beside(&kh, Some(&home.join(".")), None),
             "the run's own folder, however written"
         );
         assert!(
-            tops.can_rename_beside(&ko, Some(&home)),
+            tops.can_rename_beside(&ko, Some(&home), None),
             "a folder added in the run renames"
         );
         assert!(
-            tops.can_rename_beside(&kh, None) && tops.can_rename_beside(&ko, None),
+            tops.can_rename_beside(&kh, None, None) && tops.can_rename_beside(&ko, None, None),
             "an ordinary launch renames both"
         );
+    }
+
+    #[test]
+    fn a_picked_folders_mirror_keeps_its_name() {
+        let mirrors = dir("mirrors");
+        let (picked, own) = (mirrors.join("0a1b").join("Notes"), dir("own").join("lib"));
+        crate::vfs::create_dir_all(&picked).unwrap();
+        crate::vfs::create_dir_all(&own).unwrap();
+        let mut tops = TopFolders {
+            fixed: true,
+            ..Default::default()
+        };
+        let (kp, ko) = (tops.add(&picked).unwrap(), tops.add(&own).unwrap());
+        assert!(!tops.can_rename_beside(&kp, None, Some(&mirrors)));
+        assert!(tops.can_rename_beside(&ko, None, Some(&mirrors)));
     }
 
     #[test]
