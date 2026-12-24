@@ -2355,6 +2355,78 @@ mod tests {
         assert_ne!(entry_at(&mut b, "日"), folder);
     }
 
+    /// Another program writes into a note that moves, and into one that stays and links to it,
+    /// before their links are rewritten: the words stay, and both links still follow.
+    #[test]
+    fn an_edit_made_before_the_links_are_rewritten_is_not_lost() {
+        for other in [false, true] {
+            let (la, lb) = (Lib::new("relink-a"), Lib::new("relink-b"));
+            put_file(&la, "甲.md", "[留](留.md)\n");
+            put_file(&la, "留.md", "[甲](甲.md)\n");
+            let (mut a, mut b) = (la.open(), lb.open());
+            let was = entry_at(&mut a, "甲.md");
+            let _ = b.list();
+            let (moving, staying) = (la.0.join("甲.md"), la.0.join("留.md"));
+            let _meanwhile = Meanwhile::at("arrive", move || {
+                assert!(append(&moving, "typed in the moved one\n"));
+                assert!(append(&staying, "typed in the other\n"));
+            });
+            // (to another disk the newer note also stays where it was)
+            let _ = over(&mut a, &mut b, &was, other);
+            assert!(says(&la.0, "typed in the other"), "other disk {other}");
+            assert!(
+                says(&la.0, "typed in the moved one") || says(&lb.0, "typed in the moved one"),
+                "other disk {other}"
+            );
+            if !other {
+                let back = written(&la.0.join("留.md"), &lb.0);
+                assert_eq!(
+                    lb.read("甲.md"),
+                    format!("[留]({back})\ntyped in the moved one\n")
+                );
+            }
+        }
+    }
+
+    /// A page of the other folder that led to a note there before it arrived follows it.
+    #[test]
+    fn a_link_from_the_other_folder_follows_a_note_that_moves_to_it() {
+        let (la, lb) = (Lib::new("toward-a"), Lib::new("toward-b"));
+        put_file(&la, "内/甲.md", "words\n");
+        put_file(
+            &lb,
+            "看.md",
+            &format!("[甲]({})\n", written(&la.0.join("内/甲.md"), &lb.0)),
+        );
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "内/甲.md");
+        let _ = b.list();
+        over(&mut a, &mut b, &was, false).unwrap();
+        assert_eq!(lb.read("看.md"), "[甲](甲.md)\n");
+    }
+
+    /// What a moved page already led to outside its own folder is still found from its new place.
+    #[test]
+    fn a_link_that_led_out_of_both_folders_still_does_after_a_move() {
+        let (la, lb) = (Lib::new("outside-a"), Lib::new("outside-b"));
+        let beside = la.0.parent().unwrap().join("shared.md");
+        std::fs::write(&beside, "shared\n").unwrap();
+        put_file(&la, "内/甲.md", "[s](../../shared.md)\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "内/甲.md");
+        let _ = b.list();
+        over(&mut a, &mut b, &was, false).unwrap();
+        assert_eq!(
+            lb.read("甲.md"),
+            format!("[s]({})\n", written(&beside, &lb.0))
+        );
+    }
+
+    /// `path` as a file in folder `from` writes it.
+    fn written(path: &Path, from: &Path) -> String {
+        crate::paths::portable(path, from).unwrap()
+    }
+
     /// At every step of a move, another program adds to the note and to its folder: the words are
     /// in one of the two folders afterwards.
     #[test]
@@ -2364,7 +2436,10 @@ mod tests {
             loop {
                 let (la, lb) = (Lib::new("steps-a"), Lib::new("steps-b"));
                 let rel = if folder { "日/甲.md" } else { "甲.md" };
-                put_file(&la, rel, "from a\n");
+                let up = if folder { "../" } else { "" };
+                put_file(&la, rel, &format!("from a\n\n[留]({up}留.md)\n"));
+                put_file(&la, "留.md", &format!("[甲]({rel})\n"));
+                let linking = la.0.join("留.md");
                 let (mut a, mut b) = (la.open(), lb.open());
                 let was = entry_at(&mut a, if folder { "日" } else { rel });
                 let _ = b.list();
@@ -2376,15 +2451,20 @@ mod tests {
                     if at == n {
                         let edited = append(&source, "typed elsewhere\n");
                         let added = folder && make(&late, "made meanwhile\n");
-                        seen.set(Some((edited, added)));
+                        let linked = append(&linking, "typed beside\n");
+                        seen.set(Some((edited, added, linked)));
                     }
                     at += 1;
                 });
                 let moved = over(&mut a, &mut b, &was, other);
-                let Some((edited, added)) = wrote.get() else {
+                let Some((edited, added, linked)) = wrote.get() else {
                     break;
                 };
-                for (wrote, text) in [(edited, "typed elsewhere"), (added, "made meanwhile")] {
+                for (wrote, text) in [
+                    (edited, "typed elsewhere"),
+                    (added, "made meanwhile"),
+                    (linked, "typed beside"),
+                ] {
                     assert!(
                         !wrote || says(&la.0, text) || says(&lb.0, text),
                         "other disk {other}, folder {folder}, step {n}: {text}; {moved:?}"
