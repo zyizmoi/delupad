@@ -43,11 +43,11 @@ The download asks for no account at all, but the app needs https from other devi
 
 The first upload takes about 8 minutes (our limit: 120 files a minute). Old versions are never cleared, so 1 GB is roughly two years of text, less with pictures. (Cloudflare's page names both 1 GB and 10 GB for one object; this plans for 1.)
 
-**At a limit** nothing is charged and notes stay on the devices. Past the daily limit Cloudflare refuses requests until midnight UTC. A full database still reads but does not save. The app has no clear sentence for either yet (slice 2). The way out is a new synced copy or Workers Paid, from $5 a month.
+**At a limit** nothing is charged and notes stay on the devices. Past the daily limit Cloudflare refuses requests until midnight UTC. A library stops taking files at 900 MB, so that it can still be deleted and a device removed (`sync-protocol.md` §7.5). The way out is a new synced copy or Workers Paid, from $5 a month.
 
 ## The setup password
 
-Delupad makes it (128 random bits), sends it to Cloudflare as a secret and keeps it in the keychain. Nobody types it. [Cloudflare never shows a secret again](https://developers.cloudflare.com/workers/configuration/secrets/); **New setup password** replaces a lost one. It is only needed to start another library, not to add a device. The Worker's second secret, `DELU_SYNC_CHALLENGE_SECRET`, is derived from it.
+Delupad makes it (128 random bits, written as 32 characters of 0-9 and a-f, the only form the server takes), sends it to Cloudflare as a secret and keeps it in the keychain. Nobody types it. [Cloudflare never shows a secret again](https://developers.cloudflare.com/workers/configuration/secrets/); **New setup password** replaces a lost one. It is only needed to start another library, not to add a device. The Worker's second secret, `DELU_SYNC_CHALLENGE_SECRET`, is derived from it.
 
 ## Updates
 

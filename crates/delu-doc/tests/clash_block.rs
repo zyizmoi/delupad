@@ -549,6 +549,54 @@ fn opening_a_note_of_many_pairs_grows_with_the_pairs() {
     assert!(large < small * 24, "400 pairs {small:?}, 3200 {large:?}");
 }
 
+/// A device that typed at the top of the note before it had the clash, and whose name sorts first.
+#[test]
+fn a_later_merge_puts_no_line_above_a_propertys_clash() {
+    let note = |mood: &str, top: &str| format!("---\nmood: {mood}\n---\n\n{top}End.\n");
+    let clashed = merged(&note("flat", ""), &note("calm", ""), &note("bright", ""));
+    let out = delu_sync::merge_markdown(
+        &note("bright", ""),
+        &note("bright", "New top.\n\n"),
+        &clashed,
+        ("Air", "laptop"),
+    )
+    .text;
+    let core = Core::new(parse_file(&out, "Note", None));
+    assert!(
+        matches!(core.doc.blocks[0].kind, BlockKind::Clash(_)),
+        "the marks are words on the page: {out:?}"
+    );
+}
+
+/// What the app asks before it says "Both versions deleted": numbers, a word that stands
+/// elsewhere in the note, and one version that is a deletion.
+#[test]
+fn a_clash_taken_out_is_gone_whatever_its_words_are() {
+    for src in [
+        merged(
+            "Intro.\n\n10\n\nEnd.\n",
+            "Intro.\n\n12\n\nEnd.\n",
+            "Intro.\n\n15\n\nEnd.\n",
+        ),
+        merged(
+            "Yes it is.\n\nmaybe\n",
+            "Yes it is.\n\nYes\n",
+            "Yes it is.\n\nNo\n",
+        ),
+        around("The old words.", "", "The old words, rewritten at length."),
+    ] {
+        let mut core = Core::new(parse_file(&src, "Note", None));
+        let id = clash_id(&core);
+        let held = core.doc.blocks.iter().find(|b| b.id == id).cloned();
+        let Some(BlockKind::Clash(clash)) = held.map(|b| b.kind) else {
+            panic!("no clash at the top level: {src:?}");
+        };
+        core.delete_block(id);
+        let left = delu_doc::markdown::export(&core.doc, &Default::default()).text;
+        assert!(clash.gone_from(&left), "{src:?} left {left:?}");
+    }
+}
+
 #[test]
 fn copy_carries_both_versions_and_no_mark() {
     let doc = parse_file(&sentence(), "", None);

@@ -30,9 +30,10 @@
 //!   endpoints) answer `404 not_found` in v1.
 
 use delu_crypt::{
-    BlobId, Kind, PairContext, PairingId, VaultId, b64_decode as crypt_b64_decode, b64_encode,
-    canonical_request, device_fingerprint, device_fingerprint_text, parse_fingerprint_text,
-    parse_nonce_text, verify_enrolment, verify_request, verify_wrap_signature,
+    BlobId, Kind, MAX_DEVICES, PairContext, PairingId, VaultId, b64_decode as crypt_b64_decode,
+    b64_encode, canonical_request, device_fingerprint, device_fingerprint_text,
+    parse_fingerprint_text, parse_nonce_text, verify_enrolment, verify_request,
+    verify_wrap_signature,
 };
 use delu_ports::RandomSource;
 use hmac::{Hmac, Mac};
@@ -64,6 +65,14 @@ fn challenge_mac(
     out.copy_from_slice(&tag);
     Ok(out)
 }
+
+/// The version of this server, on every answer (`sync-protocol.md` §7.5). Raise
+/// it with a change an app can tell apart. A server keeps serving the app
+/// release before it.
+pub const SERVER_VERSION: u32 = 1;
+
+/// The response header that carries [`SERVER_VERSION`].
+pub const VERSION_HEADER: &str = "x-delu-sync-version";
 
 /// One parsed HTTP-shaped request. Adapters fill this from their native
 /// request and pass the full path **including the query string**, because
@@ -215,23 +224,29 @@ impl core::fmt::Debug for CreationGate {
 /// Rate and size limits (§7.5 abuse floor, hosted defaults).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
-    /// Blob PUTs per vault per minute.
+    /// Blob PUTs per device per minute. This and the limits below on signed
+    /// calls count for the device that signed, so one that spends its own
+    /// share leaves the others theirs.
     pub put_per_min: u32,
-    /// Blob GETs per vault per minute: high, as a new device reads one small
+    /// Blob GETs per device per minute: high, as a new device reads one small
     /// blob for every change there is.
     pub get_blob_per_min: u32,
-    /// Bytes those reads return per vault per minute: what bounds the
+    /// Bytes those reads return per device per minute: what bounds the
     /// traffic. No more than 600 of the largest file blobs.
     pub get_blob_bytes_per_min: u32,
-    /// Feed and key record reads per vault per minute. A device reads the
+    /// Feed and key record reads per device per minute. A device reads the
     /// feed from its start to join and to remove a device, at most 500 rows
     /// a reply, so a long history has to pass.
     pub changes_per_min: u32,
     /// Status polls per pairing session per minute. Their callers are not
     /// signed in.
     pub pairing_polls_per_min: u32,
-    /// Pairing-session creations per vault per minute.
+    /// Pairing-session creations per device per minute.
     pub pairings_per_min: u32,
+    /// Calls per device per minute that change who is in, or delete the
+    /// library or take that back. Each is taken once, so this also bounds the
+    /// replay records.
+    pub admin_per_min: u32,
     // Recovery has no core rate limit: unauthenticated callers cannot be
     // told apart in the core, so throttling is the adapter's per-source
     // job — verification N2. (A plain comment, not a field doc: it
@@ -251,6 +266,7 @@ impl Default for Limits {
             changes_per_min: 600,
             pairing_polls_per_min: 60,
             pairings_per_min: 10,
+            admin_per_min: 30,
             data_envelope_max: 2 * 1024 * 1024,
             manifest_envelope_max: 16 * 1024 * 1024,
         }
@@ -304,6 +320,17 @@ const MAX_CHANGES_PAGE: usize = 500;
 /// creation past this answers `429` until sessions expire or complete.
 /// Expired rows are pruned before the count, so the cap bounds live rows.
 const MAX_OPEN_PAIRINGS: usize = 16;
+/// The most a vault's database holds and still takes files. Cloudflare's Free
+/// plan stops a Durable Object's database at 1 GB, 10^9 bytes, and a full one
+/// refuses every INSERT and UPDATE
+/// (<https://developers.cloudflare.com/durable-objects/platform/limits/>): the
+/// rows of a delete too, and of a removal. The 100 MB left is for those, so a
+/// full vault can always be cleaned up.
+pub const STORAGE_CEILING: u64 = 900_000_000;
+/// The root of a removal, the removal itself, a new device and an invite are
+/// taken up to here: room for the largest roots past the ceiling. The 20 MB
+/// left are for getting out: delete, cancel and recovery.
+pub const ROOT_CEILING: u64 = STORAGE_CEILING + 80_000_000;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApiError {
@@ -311,6 +338,7 @@ pub(crate) struct ApiError {
     code: &'static str,
     message: &'static str,
     server_time_ms: Option<i64>,
+    retry_after_secs: Option<i64>,
 }
 
 impl ApiError {
@@ -320,6 +348,14 @@ impl ApiError {
             code,
             message,
             server_time_ms: None,
+            retry_after_secs: None,
+        }
+    }
+
+    fn rate_limited(retry_after_secs: i64) -> Self {
+        Self {
+            retry_after_secs: Some(retry_after_secs.max(1)),
+            ..Self::new(429, "rate_limited", "Too many requests. Try again later.")
         }
     }
 
@@ -329,6 +365,7 @@ impl ApiError {
             code: "clock_skew",
             message: "This device clock looks wrong. Check the date and time, then sync again.",
             server_time_ms: Some(now_ms),
+            retry_after_secs: None,
         }
     }
 
@@ -337,7 +374,11 @@ impl ApiError {
         if let Some(t) = self.server_time_ms {
             error["server_time_ms"] = serde_json::json!(t);
         }
-        Response::json(self.status, serde_json::json!({ "error": error }))
+        let response = Response::json(self.status, serde_json::json!({ "error": error }));
+        match self.retry_after_secs {
+            Some(secs) => response.with_header("Retry-After", secs.to_string()),
+            None => response,
+        }
     }
 }
 
@@ -365,10 +406,11 @@ fn vault_deleting() -> ApiError {
 fn internal() -> ApiError {
     ApiError::new(500, "internal_error", "Something went wrong on the server.")
 }
+fn storage_full() -> ApiError {
+    ApiError::new(507, "storage_full", "The server has no room left.")
+}
 fn rate_limited(retry_after_secs: i64) -> Response {
-    ApiError::new(429, "rate_limited", "Too many requests. Try again later.")
-        .into_response()
-        .with_header("Retry-After", retry_after_secs.max(1).to_string())
+    ApiError::rate_limited(retry_after_secs).into_response()
 }
 
 // URL-safe base64 without padding is the wire encoding everywhere (one
@@ -480,15 +522,33 @@ pub(crate) fn parse_signed_headers(req: &Request) -> ApiResult<SignedHeaders<'_>
     })
 }
 
+/// What a signed call may do, which decides what is checked before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Call {
+    /// Reads, and writes that add nothing.
+    Read,
+    /// A file, whose room is known only from its bytes: [`room_for`] is asked
+    /// once they are read.
+    Upload,
+    /// A message on an invite already open.
+    Invite,
+    /// Changes who is in: it needs room, is limited per device and is taken
+    /// once.
+    Change,
+    /// Deletes the library or takes that back: never refused for room,
+    /// limited per device and taken once.
+    Leave,
+}
+
 /// The §7.5 check order for an authenticated call (see module docs). On
-/// success for admin-class calls the nonce is recorded for replay refusal.
+/// success for a call taken once, the nonce is recorded for replay refusal.
 fn authenticate<S: Store>(
     store: &mut S,
     cfg: &ServerConfig,
     req: &Request,
     vault_id: VaultId,
     now_ms: i64,
-    admin_class: bool,
+    call: Call,
 ) -> ApiResult<Authed> {
     let SignedHeaders {
         fingerprint_text,
@@ -523,26 +583,6 @@ fn authenticate<S: Store>(
     )
     .map_err(|_| bad_signature())?;
     verify_request(&record.ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
-    // A device being removed reads on and writes nothing, but for a removal of
-    // its own, root included: any device may remove any other, and one that
-    // got in first, with a removal made to be refused, would otherwise hold
-    // the rest and never be removed itself.
-    // A batched read is a POST only to carry its ids.
-    let reads =
-        req.method == "GET" || req.method == "POST" && req.path_only().ends_with("/blobs:get");
-    if !reads
-        && store
-            .held_until(&vault_id, &fingerprint)
-            .is_some_and(|until| until > now_ms)
-        && !(req.method == "POST" && req.path.ends_with("/epochs")
-            || req.method == "PUT" && is_new_root(&req.body, store.epoch(&vault_id)))
-    {
-        return Err(ApiError::new(
-            429,
-            "removal_pending",
-            "This device is being removed from this vault.",
-        ));
-    }
     if record.scope != "admin" {
         return Err(ApiError::new(
             403,
@@ -551,13 +591,26 @@ fn authenticate<S: Store>(
         ));
     }
     check_clock_skew(timestamp, now_ms)?;
-    if admin_class {
+    if matches!(call, Call::Invite | Call::Change) {
+        room_for(store, req.body.len(), ROOT_CEILING)?;
+    }
+    if matches!(call, Call::Change | Call::Leave) {
         if store.replay_seen(&vault_id, &fingerprint, &nonce_text, now_ms) {
             return Err(ApiError::new(
                 401,
                 "replay",
                 "This request was already used.",
             ));
+        }
+        if !store.rate_allow(
+            &vault_id,
+            &fingerprint,
+            RateClass::Admin,
+            now_ms,
+            1,
+            cfg.limits.admin_per_min,
+        ) {
+            return Err(ApiError::rate_limited(retry_after_secs(now_ms)));
         }
         store.record_replay(&vault_id, &fingerprint, nonce_text, now_ms);
     }
@@ -591,12 +644,14 @@ fn retry_after_secs(now_ms: i64) -> i64 {
 fn rate_check<S: Store>(
     store: &mut S,
     vault_id: VaultId,
+    auth: &Authed,
     class: RateClass,
     cost: u32,
     limit: u32,
     now_ms: i64,
 ) -> Option<Response> {
-    if store.rate_allow(&vault_id, class, now_ms, cost, limit) {
+    let device = &auth.record.fingerprint;
+    if store.rate_allow(&vault_id, device, class, now_ms, cost, limit) {
         return None;
     }
     Some(rate_limited(retry_after_secs(now_ms)))
@@ -609,22 +664,10 @@ pub const MAX_BLOBS_PER_READ: usize = 256;
 /// first blob.
 const BLOBS_REPLY_CAP: u64 = 8 << 20;
 
-/// Set on a batched read's answer where the store does not hold blob bytes
-/// itself: the body is then `[[id, stored], …]`, and the adapter reads each
-/// stored one and builds the reply with [`push_blob`].
-pub const BLOBS_ELSEWHERE: &str = "X-Delu-Blobs-Elsewhere";
-
 /// Adds one entry to the reply to a batched read: the 16-byte id, the length
 /// as a little-endian `u32`, then the bytes. `None`, a blob that is not
 /// there, is the length `u32::MAX` and no bytes.
-///
-/// ```
-/// let mut reply = Vec::new();
-/// let id = delu_crypt::BlobId::from_bytes([7; 16]);
-/// delu_sync_server::push_blob(&mut reply, id, Some(b"ab"));
-/// assert_eq!(reply[16..], [2, 0, 0, 0, b'a', b'b']);
-/// ```
-pub fn push_blob(reply: &mut Vec<u8>, blob_id: BlobId, bytes: Option<&[u8]>) {
+fn push_blob(reply: &mut Vec<u8>, blob_id: BlobId, bytes: Option<&[u8]>) {
     // An envelope is capped far below `u32::MAX`.
     let len = bytes.map_or(u32::MAX, |b| u32::try_from(b.len()).unwrap_or(u32::MAX));
     reply.extend_from_slice(&blob_id.as_bytes());
@@ -646,6 +689,7 @@ fn count_read<S: Store>(
     store: &mut S,
     cfg: &ServerConfig,
     vault_id: VaultId,
+    auth: &Authed,
     size: Option<u64>,
     now_ms: i64,
 ) -> Option<Response> {
@@ -653,6 +697,7 @@ fn count_read<S: Store>(
     rate_check(
         store,
         vault_id,
+        auth,
         RateClass::GetBlob,
         1,
         limits.get_blob_per_min,
@@ -662,6 +707,7 @@ fn count_read<S: Store>(
         rate_check(
             store,
             vault_id,
+            auth,
             RateClass::GetBytes,
             u32::try_from(size?).unwrap_or(u32::MAX),
             limits.get_blob_bytes_per_min,
@@ -684,7 +730,7 @@ fn read_blobs<S: Store>(
     vault_id: VaultId,
     now_ms: i64,
 ) -> ApiResult<Response> {
-    let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+    let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Read)?;
     let body: ReadBlobsBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
     if body.ids.is_empty() || body.ids.len() > MAX_BLOBS_PER_READ {
         return Err(bad_request());
@@ -702,7 +748,7 @@ fn read_blobs<S: Store>(
         if !taken.is_empty() && total > BLOBS_REPLY_CAP {
             break;
         }
-        if let Some(limited) = count_read(store, cfg, vault_id, size, now_ms) {
+        if let Some(limited) = count_read(store, cfg, vault_id, &auth, size, now_ms) {
             if taken.is_empty() {
                 return Ok(limited);
             }
@@ -715,14 +761,6 @@ fn read_blobs<S: Store>(
         let bytes = stored
             .then(|| store.get_blob(&vault_id, &blob_id))
             .flatten();
-        if stored && bytes.is_none() {
-            let plan: Vec<(String, bool)> = taken
-                .iter()
-                .map(|(id, stored)| (id.to_string(), *stored))
-                .collect();
-            return Ok(Response::json(200, serde_json::json!(plan))
-                .with_header(BLOBS_ELSEWHERE, "1".into()));
-        }
         push_blob(&mut reply, blob_id, bytes.as_deref());
     }
     Ok(Response::bytes(200, reply))
@@ -891,6 +929,34 @@ struct ChangeJson {
     kind: u8,
 }
 
+/// Whether a new file of `len` bytes may be kept, the one rule for a full
+/// vault. Every other write is a few small rows, and is never weighed.
+fn room_for<S: Store>(store: &S, len: usize, most: u64) -> ApiResult<()> {
+    let len = u64::try_from(len).unwrap_or(u64::MAX);
+    if store.database_size().saturating_add(len) > most {
+        return Err(storage_full());
+    }
+    Ok(())
+}
+
+/// Room for a new file. The root of a removal gets past the ceiling, but not
+/// beside every root a device holds back: those go first.
+fn room_for_file<S: Store>(
+    store: &mut S,
+    vault_id: VaultId,
+    len: usize,
+    root: bool,
+) -> ApiResult<()> {
+    let fits = room_for(store, len, STORAGE_CEILING);
+    if !root || fits.is_ok() {
+        return fits;
+    }
+    store
+        .drop_unsent_manifests(&vault_id)
+        .map_err(|_| internal())?;
+    room_for(store, len, ROOT_CEILING)
+}
+
 /// Handles one request end to end. `now_ms` is the server clock (injected so
 /// the core reads no clock itself) and `rng` supplies challenge and pairing
 /// randomness; time and entropy are inputs, per the workspace rule.
@@ -903,10 +969,14 @@ pub fn handle<S: Store, R: RandomSource>(
     now_ms: i64,
     rng: &mut R,
 ) -> Response {
-    match handle_inner(store, cfg, &mut req, now_ms, rng) {
+    let mut response = match handle_inner(store, cfg, &mut req, now_ms, rng) {
         Ok(response) => response,
         Err(error) => error.into_response(),
-    }
+    };
+    response
+        .headers
+        .push((VERSION_HEADER.to_owned(), SERVER_VERSION.to_string()));
+    response
 }
 
 // Reason: one routing function over the whole v1 route table; splitting it
@@ -1025,7 +1095,7 @@ fn handle_inner<S: Store, R: RandomSource>(
 
     match rest {
         ["devices"] if req.method == "GET" => {
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Read)?;
             let devices: Vec<serde_json::Value> =
                 store.devices(&vault_id).iter().map(device_json).collect();
             Ok(Response::json(
@@ -1034,9 +1104,10 @@ fn handle_inner<S: Store, R: RandomSource>(
             ))
         }
         ["devices"] if req.method == "POST" => {
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
             let (record, _) = parse_enrol_body(&req.body)?;
             let fingerprint = device_fingerprint_text(&record.ed_pub);
+            place_for(store, vault_id, &record.fingerprint)?;
             store.add_device(&vault_id, record).map_err(enrol_error)?;
             Ok(Response::json(
                 201,
@@ -1044,14 +1115,15 @@ fn handle_inner<S: Store, R: RandomSource>(
             ))
         }
         ["epochs"] if req.method == "POST" => {
-            let auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
-            start_epoch(store, req, vault_id, &auth, now_ms)
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
+            start_epoch(store, req, vault_id, &auth)
         }
         ["epochs"] if req.method == "GET" => {
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Read)?;
             if let Some(limited) = rate_check(
                 store,
                 vault_id,
+                &auth,
                 RateClass::Changes,
                 1,
                 cfg.limits.changes_per_min,
@@ -1063,7 +1135,8 @@ fn handle_inner<S: Store, R: RandomSource>(
                 Some(text) => text.trim().parse().map_err(|_| bad_request())?,
                 None => 0,
             };
-            let mut found = store.key_records(&vault_id, since);
+            // One more than a page, to know whether there are more.
+            let mut found = store.key_records(&vault_id, since, KEY_RECORD_PAGE + 1);
             let has_more = found.len() > KEY_RECORD_PAGE;
             found.truncate(KEY_RECORD_PAGE);
             let records: Vec<serde_json::Value> = found
@@ -1082,7 +1155,7 @@ fn handle_inner<S: Store, R: RandomSource>(
             ))
         }
         ["pairings"] if req.method == "POST" => {
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
             // Bound abandoned sessions (C02-01 review): sweep this vault's
             // expired rows first, then the creation rate class, then the
             // open-session cap — an enrolled device looping here gets 429,
@@ -1091,6 +1164,7 @@ fn handle_inner<S: Store, R: RandomSource>(
             if let Some(limited) = rate_check(
                 store,
                 vault_id,
+                &auth,
                 RateClass::Pairing,
                 1,
                 cfg.limits.pairings_per_min,
@@ -1125,7 +1199,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["pairings", pairing_text] if req.method == "GET" => {
             let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Read)?;
             // The adding device signs this, so it is told of an ended session.
             let record = known_pairing(store, vault_id, pairing_id, now_ms)?;
             let status = match record.state {
@@ -1147,7 +1221,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["pairings", pairing_text, "end"] if req.method == "POST" => {
             let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
             let parsed: EndBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
             let why = match parsed.reason.as_str() {
                 "digits" => PairingEnd::Digits,
@@ -1159,15 +1233,16 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["pairings", pairing_text, "approve"] if req.method == "POST" => {
             let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
-            let auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
             pairing_approve(store, req, vault_id, pairing_id, &auth, now_ms)
         }
         ["blobs", blob_text] if req.method == "PUT" => {
             let blob_id: BlobId = blob_text.parse().map_err(|_| bad_request())?;
-            let auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Upload)?;
             if let Some(limited) = rate_check(
                 store,
                 vault_id,
+                &auth,
                 RateClass::Put,
                 1,
                 cfg.limits.put_per_min,
@@ -1210,16 +1285,16 @@ fn handle_inner<S: Store, R: RandomSource>(
             {
                 return Err(stale_epoch());
             }
+            // Bytes the server has already keep answering on a full vault.
+            if store.blob_state(&vault_id, &blob_id).is_none() {
+                room_for_file(store, vault_id, req.body.len(), root)?;
+            }
             let (status, seq) = match store.put_blob(
                 &vault_id,
                 blob_id,
                 std::mem::take(&mut req.body),
                 kind_byte,
             ) {
-                // Staged pending. Stores without an external byte sink
-                // commit here and now; external-flush adapters (Worker
-                // R2) place the bytes after this call and commit then,
-                // rewriting the placeholder seq (0) in this response.
                 PutOutcome::CreatedPending | PutOutcome::ExistsPending => {
                     if root {
                         store
@@ -1227,13 +1302,9 @@ fn handle_inner<S: Store, R: RandomSource>(
                             .map_err(|_| internal())?;
                     }
                     // A root commits to number 0: it is not in the feed.
-                    if store.needs_external_flush() {
-                        (201, 0)
-                    } else {
-                        match store.commit_blob(&vault_id, &blob_id) {
-                            Some(seq) => (201, seq),
-                            None => return Err(internal()),
-                        }
+                    match store.commit_blob(&vault_id, &blob_id, &auth.record.fingerprint) {
+                        Some(seq) => (201, seq),
+                        None => return Err(internal()),
                     }
                 }
                 PutOutcome::ExistsSame { seq } => (200, seq),
@@ -1253,9 +1324,9 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["blobs", blob_text] if req.method == "GET" => {
             let blob_id: BlobId = blob_text.parse().map_err(|_| bad_request())?;
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Read)?;
             let size = stored_size(store, vault_id, blob_id);
-            if let Some(limited) = count_read(store, cfg, vault_id, size, now_ms) {
+            if let Some(limited) = count_read(store, cfg, vault_id, &auth, size, now_ms) {
                 return Ok(limited);
             }
             let bytes = store.get_blob(&vault_id, &blob_id).ok_or_else(not_found)?;
@@ -1263,10 +1334,11 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["blobs:get"] if req.method == "POST" => read_blobs(store, cfg, req, vault_id, now_ms),
         ["changes"] if req.method == "GET" => {
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Read)?;
             if let Some(limited) = rate_check(
                 store,
                 vault_id,
+                &auth,
                 RateClass::Changes,
                 1,
                 cfg.limits.changes_per_min,
@@ -1296,7 +1368,7 @@ fn handle_inner<S: Store, R: RandomSource>(
             // these that the key changed, or that the server went back.
             let epoch = store.epoch(&vault_id);
             let record = store
-                .key_records(&vault_id, epoch.saturating_sub(1))
+                .key_records(&vault_id, epoch.saturating_sub(1), 1)
                 .pop()
                 .map(|(_, bytes)| delu_crypt::sha256_hex(&bytes));
             Ok(Response::json(
@@ -1311,7 +1383,7 @@ fn handle_inner<S: Store, R: RandomSource>(
             ))
         }
         [] if req.method == "DELETE" => {
-            let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Leave)?;
             let purge_after_ms = now_ms.saturating_add(DELETE_GRACE_MS);
             store
                 .set_vault_state(&vault_id, VaultState::Deleting { since_ms: now_ms })
@@ -1344,7 +1416,7 @@ fn cancel_delete<S: Store>(
         ));
     }
     // Replay-recorded like other admin-class calls (review M4).
-    let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+    let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Leave)?;
     store
         .set_vault_state(&vault_id, VaultState::Active)
         .map_err(|_| internal())?;
@@ -1579,16 +1651,14 @@ struct EpochBody {
     root: String,
 }
 
-/// The most bytes a key record may take: room for [`MAX_REMOVED_AT_ONCE`]
-/// devices kept (219 bytes each) and as many removed, with their last changes.
-const MAX_KEY_RECORD_LEN: usize = 160 * 1024;
+/// The most bytes a key record may take: room for [`MAX_DEVICES`] devices
+/// kept (219 bytes each) and [`MAX_REMOVED_AT_ONCE`] removed, with their last
+/// changes.
+const MAX_KEY_RECORD_LEN: usize = 16 * 1024;
 /// The most devices one removal names.
-const MAX_REMOVED_AT_ONCE: usize = 512;
+const MAX_REMOVED_AT_ONCE: usize = 64;
 /// The most key records one reply carries.
 const KEY_RECORD_PAGE: usize = 16;
-/// How long devices being removed are refused writes after a removal had to
-/// be tried again.
-const HOLD_MS: i64 = 10 * 60 * 1000;
 
 fn enrol_error(error: StoreError) -> ApiError {
     match error {
@@ -1604,6 +1674,20 @@ fn enrol_error(error: StoreError) -> ApiError {
     }
 }
 
+/// Refuses a device there is no place for. One already in keeps its own.
+fn place_for<S: Store>(store: &S, vault_id: VaultId, fingerprint: &[u8; 16]) -> ApiResult<()> {
+    if store.device(&vault_id, fingerprint).is_none()
+        && store.devices(&vault_id).len() >= MAX_DEVICES
+    {
+        return Err(ApiError::new(
+            409,
+            "too_many_devices",
+            "This library already has the most devices it can have. Remove one to add another.",
+        ));
+    }
+    Ok(())
+}
+
 fn stale_epoch() -> ApiError {
     ApiError::new(409, "stale_epoch", "This vault has a newer key.")
 }
@@ -1617,7 +1701,6 @@ fn start_epoch<S: Store>(
     req: &Request,
     vault_id: VaultId,
     auth: &Authed,
-    now_ms: i64,
 ) -> ApiResult<Response> {
     let parsed: EpochBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
     if store.epoch(&vault_id).checked_add(1) != Some(parsed.epoch) {
@@ -1635,11 +1718,7 @@ fn start_epoch<S: Store>(
     for text in &parsed.remove {
         let fingerprint = parse_fingerprint_text(text).map_err(|_| bad_request())?;
         if fingerprint == auth.record.fingerprint {
-            return Err(ApiError::new(
-                409,
-                "self_remove",
-                "A device cannot remove itself.",
-            ));
+            return Err(self_remove());
         }
         if remove.contains(&fingerprint) {
             return Err(bad_request());
@@ -1655,40 +1734,37 @@ fn start_epoch<S: Store>(
             "The new copy of the library is not on the server. Try again.",
         ));
     }
-    // The caller's view has to be the server's: every device that stays is one
-    // it made a wrap for, and it has read every change the removed ones sent.
-    let unnamed = store.devices(&vault_id).iter().any(|device| {
-        !remove.contains(&device.fingerprint)
-            && !parsed
-                .keep
-                .contains(&device_fingerprint_text(&device.ed_pub))
-    });
-    let stale = if unnamed {
-        Some("devices_changed")
-    } else if store.latest_manifest(&vault_id) > parsed.after {
-        Some("changes_arrived")
-    } else {
-        None
-    };
-    if let Some(code) = stale {
-        // So that the next try cannot be held off the same way: the devices
-        // being removed write nothing more meanwhile.
-        for fingerprint in &remove {
-            store
-                .hold_device(&vault_id, fingerprint, now_ms.saturating_add(HOLD_MS))
-                .map_err(|_| internal())?;
-        }
+    if !parsed
+        .keep
+        .contains(&device_fingerprint_text(&auth.record.ed_pub))
+    {
+        return Err(self_remove());
+    }
+    // Every device that does not stay goes, named or not.
+    let (staying, going) = split_devices(store, vault_id, &parsed.keep, &remove);
+    // The caller has to have read what the devices that stay sent. What one
+    // that goes sent does not count, so it cannot put its removal off. It
+    // stays in that device's own files.
+    if store
+        .manifest_senders(&vault_id, parsed.after)
+        .iter()
+        .any(|sender| staying.contains(sender))
+    {
         return Err(ApiError::new(
             409,
-            code,
+            "changes_arrived",
             "The vault changed while this was being made. Try again.",
         ));
     }
-    for fingerprint in &remove {
+    // Those named go too, enrolled or not: a server restored from a backup
+    // may never have heard of one that holds its key.
+    for fingerprint in going.iter().chain(&remove) {
         store
             .remove_device(&vault_id, fingerprint)
             .map_err(|_| internal())?;
     }
+    // An invite made while a device that goes was still in does not outlive it.
+    store.close_open_pairings(&vault_id);
     // Before the rest are dropped, so that it is not one of them.
     store
         .release_root(&vault_id, &auth.record.fingerprint)
@@ -1699,21 +1775,35 @@ fn start_epoch<S: Store>(
     store
         .add_key_record(&vault_id, parsed.epoch, record)
         .map_err(|_| internal())?;
-    // Those that stay are let go: a device just removed may have held them.
-    for device in store.devices(&vault_id) {
-        if store
-            .held_until(&vault_id, &device.fingerprint)
-            .is_some_and(|until| until > now_ms)
-        {
-            store
-                .hold_device(&vault_id, &device.fingerprint, now_ms)
-                .map_err(|_| internal())?;
-        }
-    }
     Ok(Response::json(
         201,
-        serde_json::json!({ "epoch": parsed.epoch }),
+        serde_json::json!({
+            "epoch": parsed.epoch,
+            "removed": going.iter().map(|fp| b64_encode(fp)).collect::<Vec<_>>(),
+        }),
     ))
+}
+
+fn self_remove() -> ApiError {
+    ApiError::new(409, "self_remove", "A device cannot remove itself.")
+}
+
+/// The enrolled devices, as those that stay and those that go: `keep` names
+/// who stays, and one also in `named` goes all the same. Signing out every
+/// device not kept is one rule, whoever asks for it.
+fn split_devices<S: Store>(
+    store: &S,
+    vault_id: VaultId,
+    keep: &[String],
+    named: &[[u8; 16]],
+) -> (Vec<[u8; 16]>, Vec<[u8; 16]>) {
+    let (staying, going): (Vec<DeviceRecord>, Vec<DeviceRecord>) =
+        store.devices(&vault_id).into_iter().partition(|device| {
+            !named.contains(&device.fingerprint)
+                && keep.contains(&device_fingerprint_text(&device.ed_pub))
+        });
+    let fingerprints = |devices: Vec<DeviceRecord>| devices.iter().map(|d| d.fingerprint).collect();
+    (fingerprints(staying), fingerprints(going))
 }
 
 fn pairing_join<S: Store>(
@@ -1862,7 +1952,7 @@ fn pairing_ack<S: Store>(
     // The joiner was enrolled at approval, so the ordinary signed-call
     // checks apply; the handler then pins the signer to the wrap's
     // pending device — any other enrolled device is refused too.
-    let auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+    let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Read)?;
     let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
     if record.state != PairingState::Approved {
         return Err(ApiError::new(
@@ -1897,7 +1987,7 @@ fn pairing_hello_post<S: Store>(
     now_ms: i64,
 ) -> ApiResult<Response> {
     load_vault(store, vault_id, now_ms)?;
-    let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+    let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Invite)?;
     let mut record = live_pairing(store, vault_id, pairing_id, now_ms)?;
     if record.state != PairingState::Open || record.hello.is_some() {
         return Err(ApiError::new(
@@ -2012,6 +2102,7 @@ fn pairing_approve<S: Store>(
         scope: "admin".into(),
     };
     let fingerprint = device_fingerprint_text(&pending.ed_public);
+    place_for(store, vault_id, &device.fingerprint)?;
     match store.add_device(&vault_id, device.clone()) {
         Ok(()) => {}
         Err(StoreError::DeviceExists) => {

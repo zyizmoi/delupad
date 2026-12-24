@@ -1,6 +1,6 @@
 # Delu Sync Worker: workers-rs build into a
-# per-vault Durable Object (SQLite) + R2 blob bucket + Rate Limiting
-# bindings. Slice 5 ships this config for dry runs only — nothing is
+# per-vault Durable Object (its SQLite database holds the files too) + Rate
+# Limiting bindings. Slice 5 ships this config for dry runs only — nothing is
 # deployed or provisioned until the maintainer approves the first deploy,
 # and only delu-sync-* resources in the maintainer's account are ever touched.
 name = "delu-sync"
@@ -27,10 +27,6 @@ new_sqlite_classes = ["VaultObject"]
 [[durable_objects.bindings]]
 name = "VAULTS"
 class_name = "VaultObject"
-
-[[r2_buckets]]
-binding = "BLOBS"
-bucket_name = "delu-sync-blobs"
 
 # Per-source limiters for the unauthenticated classes, a per-source
 # limiter for shape-failing signed-route traffic + creation attempts,
@@ -71,10 +67,12 @@ namespace_id = "771004"
 limit = 120
 period = 60
 
-# Non-secret vars only. The challenge secret and the optional creation
-# secret are secret bindings (wrangler secret put), never values in
-# this file. DELU_SYNC_ORIGIN may be set here once the public hostname
-# exists; unset means the request scheme+host.
+# Non-secret vars only. The one secret, DELU_SYNC_CREATION_SECRET (32 or more
+# of 0-9 and a-f: make it with `openssl rand -hex 32`, do not think one up),
+# is a secret binding (wrangler secret put), never a value
+# in this file; without a strong one every route answers 500.
+# DELU_SYNC_ORIGIN may be set here once the public hostname exists; unset
+# means the request scheme+host.
 # CORS for the web client (slice 6): comma-separated origins appended to
 # the built-in defaults (localhost and 127.0.0.1 on the local web dev
 # ports: 8791 and 8792, the pages of just web and just web-demo, and
