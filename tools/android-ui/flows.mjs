@@ -143,7 +143,11 @@ const FLOWS = {
     await check('typed', holds(title, 'maple stone', 'green river'));
     // The file, with the app still in front: there within 2 seconds of the last key.
     const inFront = (name, want) => check(name, saved(title, want), typedAt + 2000 - Date.now());
-    if (broken === 'new-file') await phone.type('\b');
+    if (broken === 'new-file') {
+      // A deleted letter would be read too early to show: take the file away once it is there.
+      await sleep(3000);
+      phone.removeNote(title);
+    }
     await inFront('new-file', 'maple stone\n\ngreen river');
     // And a change to a note that already has a file.
     if (broken !== 'changed-file') await phone.type(' oak');
