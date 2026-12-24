@@ -243,15 +243,14 @@ pub(crate) fn removed_back_sentence(back: &[&str]) -> String {
 }
 
 /// The Remove sheet's first line.
-pub(crate) fn remove_sentence(name: &str) -> String {
-    format!(
-        "{name} can no longer sync, and cannot read anything you save from now on. It keeps what it already has."
-    )
-}
+pub(crate) const REMOVE_SENTENCE: &str = "It stops syncing and cannot read anything you save from now on. It keeps the notes it already has.";
 
-/// The Remove sheet's smaller last line: the app cannot know where the
-/// recovery key was saved.
-pub(crate) const RECOVERY_KEY_THERE: &str = "If your recovery key is saved on that device, delete the synced copy and turn sync on again to get a new one.";
+/// The one case where removing is not enough, its question and what to do then: the app
+/// cannot know where the recovery key was saved.
+pub(crate) const RECOVERY_KEY_THERE: [&str; 2] = [
+    "Is your recovery key saved on it?",
+    "Then removing is not enough. Delete the synced copy and set up sync again.",
+];
 
 /// The Remove sheet's line about devices this one cannot give the new key to,
 /// which go with the removal. None when there are none.

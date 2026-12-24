@@ -165,6 +165,8 @@ pub(crate) struct SyncUi {
     pub(crate) delu_error: Option<String>,
     pub(crate) busy: bool,
     pub(crate) poll_gen: u64,
+    /// Each device's safety code stands under its name, until Hide or turning sync off.
+    pub(crate) codes_shown: bool,
     pub(crate) remove_target: Option<super::dsync::ServerDevice>,
     /// The devices the open Remove sheet's removal would leave without the
     /// new key, by name; `None` while that is being checked.
@@ -399,6 +401,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         prepared: None,
         devices: Vec::new(),
         devices_row: std::rc::Rc::default(),
+        codes_shown: false,
         seek_stop: std::rc::Rc::default(),
         delu_error: None,
         busy: false,
@@ -501,21 +504,6 @@ pub(crate) fn coming_soon_row(title: &'static str, desc: &'static str) -> AnyEle
             .child(Switch::new(false).disabled(true)),
     )
     .into_any_element()
-}
-
-/// "This device's name", on the Sync page. The join sheet draws the field itself, so under it
-/// the row shows the words.
-pub(crate) fn device_name_row(id: &'static str, cx: &App) -> AnyElement {
-    let ui = cx.global::<SyncUi>();
-    div()
-        .w_full()
-        .debug_selector(|| "sync-device-name".into())
-        .child(box_row(
-            "This device's name",
-            super::dsync_ui::DEVICE_NAME_DESC,
-            super::dsync_ui::page_field(id, &ui.device, 160., ui.sheet == DeluSheet::Join, cx),
-        ))
-        .into_any_element()
 }
 
 /// The wall clock in Unix seconds, for Delu Sync status lines.
@@ -634,6 +622,7 @@ impl Workspace {
             ui.token.clone(),
             ui.editing_token,
         );
+        let device = ui.device.clone();
         let p = prefs::get();
         let mut rows = vec![row(
             GIT_ROW,
@@ -773,6 +762,28 @@ impl Workspace {
                     action,
                 ));
             }
+        }
+        // Git writes this name into each commit. While Delu Sync lists its devices, the box is
+        // in that list.
+        if p.enabled && !self.dsync_names_device() {
+            let name = box_row(
+                "This device's name",
+                "Git sync writes it into each commit.",
+                super::dsync_ui::page_field(
+                    "sync-device",
+                    &device,
+                    160.,
+                    cx.global::<SyncUi>().sheet == DeluSheet::Join,
+                    cx,
+                ),
+            );
+            rows.push(
+                div()
+                    .w_full()
+                    .debug_selector(|| "sync-device-name".into())
+                    .child(name)
+                    .into_any_element(),
+            );
         }
         let mut groups =
             vec![crate::settings::group("group-sync", Some(GIT_GROUP), rows).into_any_element()];

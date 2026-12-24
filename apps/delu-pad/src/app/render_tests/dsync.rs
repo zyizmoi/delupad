@@ -151,14 +151,24 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
             ],
         ),
         (10, &["Opening the synced copy\u{2026}", "Cancel"]),
-        (12, &["Remove Pixel 9?", "Cancel", "Remove device"]),
+        (
+            12,
+            &[
+                "Remove Pixel 9?",
+                "It stops syncing and cannot read anything you save from now on. It keeps the notes it already has.",
+                "Safety code",
+                "Cancel",
+                "Remove device",
+            ],
+        ),
         (
             13,
             &[
-                "Delete vault on server?",
-                "Type DELETE to begin",
+                "Delete the synced copy?",
+                "Sync stops on all your devices. Your notes stay on each of them.",
+                "Type DELETE to confirm",
                 "Cancel",
-                "Delete vault",
+                "Delete the copy",
             ],
         ),
         (
@@ -279,14 +289,28 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
     };
     delu_prefs(false, &root);
     open_page(&ws, cx, "sync", false);
-    // A row's button is read as the row's title, then its own words.
-    assert_says(cx, &ws, &["Turn on Delu Sync, Turn on Delu Sync"]);
+    assert_says(
+        cx,
+        &ws,
+        &[
+            "Sync this library",
+            "Off on this device. Nothing is sent or fetched. Your other devices go on syncing.",
+        ],
+    );
     delu_prefs(true, &root);
     redraw(&ws, cx);
-    assert_says(cx, &ws, &["Sync now, Sync now"]);
+    // A row's button is read as the row's title, then its own words.
+    assert_says(cx, &ws, &["Sync this library, Sync now"]);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_paused = true);
     redraw(&ws, cx);
-    assert_says(cx, &ws, &["Paused here, Resume"]);
+    assert_says(
+        cx,
+        &ws,
+        &[
+            "Paused on this device. Nothing is sent from here.",
+            "Sync this library, Resume",
+        ],
+    );
     let _ = crate::delu_sync::prefs::update(|p| {
         p.delu_paused = false;
         p.enabled = true;
@@ -333,7 +357,7 @@ fn turn_on_with_no_server_typed_waits_in_step_1(cx: &mut TestAppContext) {
     close(&ws, cx);
 }
 
-/// H1 regression: after Delete vault on server, Turn on must not dead-end —
+/// H1 regression: after the synced copy is deleted, Turn on must not dead-end —
 /// with no session to cancel with (purge already final), it clears the dead
 /// vault binding and reaches set-up for a fresh one.
 #[gpui::test]
@@ -1974,8 +1998,8 @@ mod restored_server {
             assert!(after.contains(&fingerprint), "{after:#?}");
         }
 
-        /// Each device in the list, and on the sheet that removes it, says its
-        /// name, when it was added and its fingerprint.
+        /// Each device in the list says its name and when it was added. Its safety
+        /// code waits behind Show.
         #[gpui::test]
         fn devices_can_be_told_apart(cx: &mut TestAppContext) {
             let _serial = serial_guard();
@@ -1993,14 +2017,38 @@ mod restored_server {
             draw(app.cx, &app.ws, (1100., 820.));
             app.sync();
             app.assert_synced();
-            let detail = format!(
-                "Added just now \u{b7} {}",
-                format_fingerprint(&device_fingerprint(&phone.identity.ed_pub()))
-            );
+            let code = format_fingerprint(&device_fingerprint(&phone.identity.ed_pub()));
             let list = heard(&mut app);
-            assert!(list.iter().any(|name| name == "Pocket phone"), "{list:#?}");
-            assert!(list.contains(&detail), "{list:#?}");
+            for words in ["Pocket phone", "Added just now", "This device"] {
+                assert!(list.iter().any(|name| name == words), "{words}: {list:#?}");
+            }
+            assert!(!list.contains(&code), "{list:#?}");
+            app.press("delu-safety-codes");
+            let list = heard(&mut app);
+            assert!(list.contains(&code), "{list:#?}");
+            app.press("delu-safety-codes");
+            let list = heard(&mut app);
+            assert!(!list.contains(&code), "{list:#?}");
+        }
 
+        /// Slice 7: Remove shows the device's safety code, and the case where
+        /// removing is not enough.
+        #[gpui::test]
+        fn remove_shows_the_safety_code_and_the_recovery_key_warning(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let mut session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            let phone_secrets = MemorySecretStore::new();
+            let phone = pair(
+                &app.http,
+                &app.secrets,
+                &mut session,
+                &phone_secrets,
+                "Pocket phone",
+            );
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.sync();
             app.cx.update(|_, cx| {
                 let ui = cx.global_mut::<SyncUi>();
                 let other = ui.devices.iter().find(|d| !d.is_own).cloned();
@@ -2009,12 +2057,119 @@ mod restored_server {
                 // Only the sheet is left to say it.
                 ui.devices.clear();
             });
-            let remove = heard(&mut app);
-            assert!(
-                remove.iter().any(|name| name == "Remove Pocket phone?"),
-                "{remove:#?}"
-            );
-            assert!(remove.contains(&detail), "{remove:#?}");
+            let code = format_fingerprint(&device_fingerprint(&phone.identity.ed_pub()));
+            let said = heard(&mut app);
+            for words in [
+                "Remove Pocket phone?",
+                "Is your recovery key saved on it? Then removing is not enough. Delete the synced copy and set up sync again.",
+                "Safety code",
+                code.as_str(),
+                "Added",
+                "just now",
+            ] {
+                assert!(said.iter().any(|name| name == words), "{words}: {said:#?}");
+            }
+        }
+
+        /// Slice 7: turning off keeps the address and the key, and turning on
+        /// again needs no set-up.
+        #[gpui::test]
+        fn turning_off_keeps_what_turning_on_again_needs(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            app.press("delu-sync-enabled");
+            let p = prefs::get();
+            assert!(!p.delu_enabled);
+            assert_eq!(p.delu_vault_id, session.vault_id.to_string());
+            assert_eq!(p.delu_vault_origin, ORIGIN);
+            let off =
+                "Off on this device. Nothing is sent or fetched. Your other devices go on syncing.";
+            let said = heard(&mut app);
+            assert!(said.iter().any(|name| name == off), "{said:#?}");
+
+            app.press("delu-sync-enabled");
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            assert!(prefs::get().delu_enabled);
+            app.write("Back.md", "written after sync came back\n");
+            app.sync();
+            app.assert_synced();
+        }
+
+        /// Slice 7: Delete needs the typed word. While the copy is being
+        /// deleted the way back is offered, and it puts sync back on.
+        #[gpui::test]
+        fn delete_needs_the_typed_word(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.press("delu-delete-vault");
+            assert_eq!(sheet(&mut app).0, DeluSheet::DeleteVault);
+            type_into(&mut app, |ui| &ui.delu_delete, "delete it", false);
+            app.press("delu-delete-confirm");
+            app.cx.run_until_parked();
+            assert!(!prefs::get().delu_deleting, "deleted without the word");
+
+            type_into(&mut app, |ui| &ui.delu_delete, "DELETE", false);
+            app.press("delu-delete-confirm");
+            app.cx.run_until_parked();
+            assert!(prefs::get().delu_deleting, "{:?}", sheet(&mut app));
+            let said = heard(&mut app);
+            for words in [
+                "The synced copy is being deleted",
+                "The synced copy is being deleted, Keep the copy",
+            ] {
+                assert!(said.iter().any(|name| name == words), "{words}: {said:#?}");
+            }
+            assert!(app.cx.debug_bounds("delu-sync-enabled").is_none());
+
+            app.press("delu-cancel-delete");
+            app.cx.run_until_parked();
+            let p = prefs::get();
+            assert!(!p.delu_deleting && p.delu_enabled);
+            app.sync();
+            app.assert_synced();
+        }
+
+        /// Slice 7: another sync tool in the folder keeps its row.
+        #[gpui::test]
+        fn another_sync_tool_in_the_folder_keeps_its_row(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.write(".dropbox", "");
+            app.bind(session.vault_id);
+            let said = heard(&mut app);
+            for words in [
+                "Another sync tool uses this folder, Keep both on",
+                "Another sync tool uses this folder, Pause Delu Sync here",
+            ] {
+                assert!(said.iter().any(|name| name == words), "{words}: {said:#?}");
+            }
+        }
+
+        /// With git sync on and no synced copy, this device's name stands among
+        /// git's rows: it is what each commit carries.
+        #[gpui::test]
+        fn git_sync_alone_still_names_this_device(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let root = app.root.to_string_lossy().into_owned();
+            let _ = prefs::update(|p| {
+                p.enabled = true;
+                p.root = root;
+                p.remote = String::new();
+            });
+            app.ws.update(app.cx, |_, cx| cx.notify());
+            draw(app.cx, &app.ws, (1100., TALL));
+            let git = app.cx.debug_bounds("sync-enabled").expect("git's switch");
+            let name = app.cx.debug_bounds("sync-device-name").expect("the name");
+            assert!(name.top() >= git.bottom(), "{name:?} above {git:?}");
         }
 
         /// A field the settings page shares with a sheet, or two groups of the
@@ -3185,7 +3340,7 @@ mod restored_server {
             );
         }
 
-        /// "Cancel deletion" and "Turn on" after a deletion answer for the copy
+        /// "Keep the copy" answers for the copy
         /// being deleted, not for one that has taken its place.
         #[gpui::test]
         fn review_a_late_answer_about_a_deleted_copy_leaves_the_next_one(cx: &mut TestAppContext) {
@@ -3193,27 +3348,22 @@ mod restored_server {
             let next = VaultId::from_bytes([5; 16]).to_string();
             let mut app = App::open(cx);
             let session = create(&app.http, &app.secrets);
-            let calls: [fn(&mut Workspace, &mut gpui::Context<Workspace>); 2] = [
-                Workspace::dsync_cancel_delete,
-                Workspace::dsync_turn_on_begin,
-            ];
-            for (i, call) in calls.into_iter().enumerate() {
-                app.bind(session.vault_id);
+            app.bind(session.vault_id);
+            let _ = prefs::update(|p| {
+                p.delu_enabled = false;
+                p.delu_deleting = true;
+            });
+            app.http.server.lock().unwrap().net.refuse = Some((404, "vault_not_found"));
+            app.ws.update(app.cx, |w, cx| {
+                // "Keep the copy".
+                w.dsync_turn_on_begin(cx);
                 let _ = prefs::update(|p| {
-                    p.delu_enabled = false;
-                    p.delu_deleting = true;
+                    p.delu_vault_id = next.clone();
+                    p.delu_deleting = false;
                 });
-                app.http.server.lock().unwrap().net.refuse = Some((404, "vault_not_found"));
-                app.ws.update(app.cx, |w, cx| {
-                    call(w, cx);
-                    let _ = prefs::update(|p| {
-                        p.delu_vault_id = next.clone();
-                        p.delu_deleting = false;
-                    });
-                });
-                app.cx.run_until_parked();
-                assert_eq!(prefs::get().delu_vault_id, next, "call {i}");
-            }
+            });
+            app.cx.run_until_parked();
+            assert_eq!(prefs::get().delu_vault_id, next);
         }
 
         /// Review: Enter in the server box of the join sheet saves what it holds.
@@ -4200,7 +4350,7 @@ mod restored_server {
             watch_keys(&mut leaks, "first", &load(&app.http, &app.secrets, first));
 
             // A phone joins with the code the app shows, and the person approves it.
-            say(&mut app, "Add a device, Add a device");
+            say(&mut app, "Another phone or computer, Add\u{2026}");
             let (code, pairing) = app.cx.update(|_, cx| {
                 let ui = cx.global::<SyncUi>();
                 (ui.manual_code.clone(), ui.pairing_id_text.clone())
@@ -4804,9 +4954,9 @@ fn general_has_no_sync_row(cx: &mut TestAppContext) {
         });
         for names in names_at_both_sizes(cx, &ws) {
             assert!(
-                !names
-                    .iter()
-                    .any(|n| n.contains("Delu Sync") || n.contains("git host")),
+                !names.iter().any(|n| n.contains("Delu Sync")
+                    || n.contains("Sync this library")
+                    || n.contains("git host")),
                 "gated {gated}: {names:#?}"
             );
         }
@@ -4928,26 +5078,28 @@ fn on_a_phone_a_rows_text_box_is_under_its_words_and_fills_the_width(cx: &mut Te
     let root = ws
         .read_with(cx, |w, _| w.sync_library_root())
         .expect("library root");
-    // On, with the server's box bound, and then off, with the server still to be typed.
-    for on in [true, false] {
-        if !on {
-            delu_prefs(false, &root);
-            ws.update(cx, |_, cx| cx.notify());
-        }
-        for width in [390., 320.] {
-            draw(cx, &ws, (width, TALL));
-            let toggle = bounds(cx, "delu-sync-enabled");
-            let row = bounds(cx, "sync-device-name");
-            for name in ["box-delu-server", "box-delu-device"] {
-                let at = bounds(cx, name);
-                // The box starts where the rows do, so it is not beside its words, and ends
-                // where the switch of the row above does.
-                assert!(
-                    (at.left() - row.left()).abs() <= gpui::px(1.)
-                        && (at.right() - toggle.right()).abs() <= gpui::px(1.),
-                    "{name}, on {on}, at {width}: {at:?} in {row:?}"
-                );
-            }
+    // Git sync alone, on: its boxes, and the one for this device's name.
+    delu_prefs(false, &root);
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_vault_id = String::new();
+        p.enabled = true;
+        p.root = root.to_string_lossy().into_owned();
+        p.remote = "https://github.com/you/notes.git".into();
+    });
+    ws.update(cx, |_, cx| cx.notify());
+    for width in [390., 320.] {
+        draw(cx, &ws, (width, TALL));
+        let toggle = bounds(cx, "sync-enabled");
+        let row = bounds(cx, "sync-device-name");
+        for name in ["box-sync-remote", "box-sync-device"] {
+            let at = bounds(cx, name);
+            // The box starts where the rows do, so it is not beside its words, and ends
+            // where the switch of the row above does.
+            assert!(
+                (at.left() - row.left()).abs() <= gpui::px(1.)
+                    && (at.right() - toggle.right()).abs() <= gpui::px(1.),
+                "{name} at {width}: {at:?} in {row:?}"
+            );
         }
     }
 }
@@ -5010,8 +5162,9 @@ fn a_rows_controls_keep_their_names_on_a_phone(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = on_the_sync_page(cx);
     let rows = [
-        "Delu Sync server",
-        "This device's name",
+        "Address",
+        "This device",
+        "Sync this library",
         "Delu Sync",
         "Send to a git host",
     ];

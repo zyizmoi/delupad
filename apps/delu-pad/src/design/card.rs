@@ -91,6 +91,7 @@ pub struct Item {
     title_selector: Option<&'static str>,
     description: Option<SharedString>,
     description_key_hints: bool,
+    code: Option<SharedString>,
     disabled: bool,
     stacked: bool,
     actions: Vec<AnyElement>,
@@ -113,6 +114,7 @@ impl Item {
             title_selector: None,
             description: None,
             description_key_hints: false,
+            code: None,
             disabled: false,
             stacked: false,
             actions: vec![],
@@ -133,6 +135,12 @@ impl Item {
     pub fn description_with_key_hints(mut self, s: Option<impl Into<SharedString>>) -> Self {
         self.description = s.map(Into::into);
         self.description_key_hints = true;
+        self
+    }
+
+    /// A code to read out or compare, in the fixed-width face under the description.
+    pub fn code(mut self, s: Option<impl Into<SharedString>>) -> Self {
+        self.code = s.map(Into::into);
         self
     }
 
@@ -159,6 +167,7 @@ impl RenderOnce for Item {
             title_selector,
             description,
             description_key_hints,
+            code,
             disabled,
             stacked,
             actions,
@@ -220,7 +229,18 @@ impl RenderOnce for Item {
                     .flex_col()
                     .gap(px(4.))
                     .child(title_row)
-                    .when_some(description, |d, s| d.child(s)),
+                    .when_some(description, |d, s| d.child(s))
+                    .when_some(code, |d, code| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "settings-row-code".into())
+                                .font_family(crate::theme::MONO_FONT)
+                                .text_size(px(12.))
+                                .line_height(px(17.))
+                                .text_color(desc_words)
+                                .child(code),
+                        )
+                    }),
             )
             .child(
                 div()
